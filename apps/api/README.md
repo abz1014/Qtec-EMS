@@ -27,7 +27,7 @@ DATABASE_URL=postgres://ems_ro:***@127.0.0.1:5432/ems pnpm --filter @qtech-ems/a
 | `API_PORT`         | `3000`      | Listen port.                                                         |
 | `API_ALLOW_REMOTE` | unset       | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).  |
 
-Use a **read-only database role** (`SELECT` on `site`, `device`, `tag`). Sessions are also
+Use a **read-only database role** (`SELECT` on `site`, `device`, `tag` and the history tables below). Sessions are also
 opened with `default_transaction_read_only=on`; the pool has at most 5 connections and every
 query is parameterised.
 
@@ -43,6 +43,24 @@ query is parameterised.
 `:id` must match `^[A-Za-z0-9_.-]{1,64}$`, otherwise 400. Errors are JSON
 `{statusCode, error, message}` with no stack traces (a database outage on data endpoints is 503).
 Logs are structured JSON, one object per line.
+
+### History endpoints (read the query layer from migration 0004)
+
+| Method | Path                           | Notes                                                                                                                                                                                                                                              |
+| ------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/devices/:id/tags/:key/trend` | `from`, `to` (ISO 8601 with offset, `from < to`, span <= 5 years), `maxPoints` 10..5000 (default 2000). `{deviceId, tagKey, unit, resolution, points:[{ts, avg, min, max, nGood}]}`.                                                               |
+| GET    | `/energy`                      | `deviceId`, `tagKey` (repeat or comma list, max 50 combinations, counter tags only), `from`, `to`, `grain=hour\|day\|month`. Per tag `series:[{ts, energy (string), energyKwh (Wh only), nOk, nGap, nReset, minutes, expectedMinutes, complete}]`. |
+| GET    | `/events`                      | optional `deviceId`, `kind`, `from`, `to`; `limit` 1..500 (default 100); `cursor` (opaque, resend the same filters). Newest first: `{items:[{id, time, deviceId, kind, detail}], nextCursor}`.                                                     |
+
+Query timestamps need an explicit offset (`Z` or `+hh:mm`; encode `+` as `%2B`). Missing or
+malformed parameters give a 400 listing every problem; unknown device or tag gives 404. The
+database role also needs `SELECT` on `sample_1m`, `sample_1h`, `sample_1d`, `energy_1m`,
+`energy_1h`, `energy_1d` and `event`, and `EXECUTE` on `ems_trend` / `ems_energy`.
+
+The API contract is in `openapi.yaml` (static file, checked by a unit test against the route list).
+We did not add `@nestjs/swagger`: the handlers parse query strings with plain functions rather than
+decorated DTO classes, so swagger would need a decorator on every parameter, extra runtime
+dependencies, and a second source of truth that can drift just the same.
 
 ## Develop
 
