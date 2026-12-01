@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/simonvetter/modbus"
@@ -15,11 +16,37 @@ import (
 
 const defaultTimeout = 2 * time.Second
 
+// inflightMargin is added to the request timeout when waiting for an
+// abandoned in-flight operation to release its handle.
+const inflightMargin = 500 * time.Millisecond
+
+// reader holds at most one open client handle at any time (single-handle
+// guarantee). This matters for serial RTU, where a COM port is exclusive: a
+// second Open while the first is still held fails with "access denied".
+//
+// When a read is abandoned (ctx cancelled or Close called) the call returns at
+// once, but the worker still owns the client until the library read ends (at
+// most the request timeout). That operation stays registered in pending; the
+// next ReadRegisters waits for it (bounded by timeout plus inflightMargin)
+// before opening a new client, and fails with ErrConnection instead of opening
+// a second handle if it is still busy after that bound.
 type reader struct {
 	conf    modbus.ClientConfiguration // Logger and Timeout filled per connection
 	timeout time.Duration
-	client  *modbus.ModbusClient // nil when not connected
+
+	mu      sync.Mutex
+	client  *modbus.ModbusClient // idle connected client; nil when not connected or in flight
 	closed  bool
+	pending chan struct{} // closed when the in-flight operation released its handle; nil when none
+	quit    chan struct{} // closed by Close; lazily created
+}
+
+// quitCh returns the quit channel. Callers must hold r.mu.
+func (r *reader) quitCh() chan struct{} {
+	if r.quit == nil {
+		r.quit = make(chan struct{})
+	}
+	return r.quit
 }
 
 func newTCPReader(o Options) (*reader, error) {
@@ -59,11 +86,31 @@ func (r *reader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCode,
 	if uint32(wireAddr)+uint32(count)-1 > 0xFFFF {
 		return nil, fmt.Errorf("%w: address range overflows 0xFFFF", ErrInvalidRequest)
 	}
+	r.mu.Lock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil, ErrClosed
 	}
+	prev, quit := r.pending, r.quitCh()
+	r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, ctxError(err)
+	}
+
+	// Single-handle guarantee: the previous operation must have released its
+	// handle before a new one may open.
+	if prev != nil {
+		wait := time.NewTimer(r.timeout + inflightMargin)
+		defer wait.Stop()
+		select {
+		case <-prev:
+		case <-ctx.Done():
+			return nil, ctxError(ctx.Err())
+		case <-quit:
+			return nil, ErrClosed
+		case <-wait.C:
+			return nil, fmt.Errorf("%w: previous request still holds the connection", ErrConnection)
+		}
 	}
 
 	regType := modbus.HOLDING_REGISTER
@@ -72,8 +119,25 @@ func (r *reader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCode,
 	}
 
 	// Hand the client to the worker goroutine; it comes back via the result.
+	fin := make(chan struct{})
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, ErrClosed
+	}
 	c := r.client
 	r.client = nil
+	r.pending = fin
+	r.mu.Unlock()
+	finish := func() {
+		r.mu.Lock()
+		if r.pending == fin {
+			r.pending = nil
+		}
+		r.mu.Unlock()
+		close(fin)
+	}
+
 	done := make(chan readResult, 1)
 	conf, timeout := r.conf, r.timeout
 	go func() {
@@ -98,31 +162,56 @@ func (r *reader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCode,
 		done <- readResult{words: w, err: err, client: c}
 	}()
 
+	abandon := func() {
+		// The in-flight request ends within the client timeout; the cleanup
+		// goroutine then closes the (possibly desynchronised) connection and
+		// only afterwards releases pending.
+		go func() {
+			if res := <-done; res.client != nil {
+				_ = res.client.Close()
+			}
+			finish()
+		}()
+	}
+
 	select {
 	case res := <-done:
+		defer finish()
 		if res.err == nil {
-			r.client = res.client
-			return res.words, nil
+			return r.keep(res.client, res.words)
 		}
 		out, drop := classify(res.err)
 		if drop {
 			if res.client != nil {
 				_ = res.client.Close()
 			}
-		} else {
-			r.client = res.client
+		} else if _, err := r.keep(res.client, nil); err != nil {
+			return nil, err
 		}
 		return nil, out
 	case <-ctx.Done():
-		// The in-flight request ends within the client timeout; its
-		// goroutine then discards the (possibly desynchronised) connection.
-		go func() {
-			if res := <-done; res.client != nil {
-				_ = res.client.Close()
-			}
-		}()
+		abandon()
 		return nil, ctxError(ctx.Err())
+	case <-quit:
+		abandon()
+		return nil, ErrClosed
 	}
+}
+
+// keep stores c as the idle client, or closes it when the reader was closed
+// meanwhile.
+func (r *reader) keep(c *modbus.ModbusClient, words []uint16) ([]uint16, error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+		return nil, ErrClosed
+	}
+	r.client = c
+	r.mu.Unlock()
+	return words, nil
 }
 
 func ctxError(err error) error {
@@ -132,14 +221,36 @@ func ctxError(err error) error {
 	return err
 }
 
-// Close drops the connection. Further reads fail with ErrClosed.
+// Close drops the connection. Further reads fail with ErrClosed. A read in
+// flight on another goroutine is abandoned (it returns ErrClosed) and Close
+// waits, bounded by the request timeout plus a margin, for it to release its
+// handle; if it does not, ErrConnection is returned and the handle is closed
+// by the abandoned worker as soon as the library read ends.
 func (r *reader) Close() error {
-	r.closed = true
-	if r.client == nil {
-		return nil
+	r.mu.Lock()
+	if !r.closed {
+		r.closed = true
+		close(r.quitCh())
 	}
-	err := r.client.Close()
+	c, p := r.client, r.pending
 	r.client = nil
+	r.mu.Unlock()
+
+	var err error
+	if c != nil {
+		err = c.Close()
+	}
+	if p != nil {
+		wait := time.NewTimer(r.timeout + inflightMargin)
+		defer wait.Stop()
+		select {
+		case <-p:
+		case <-wait.C:
+			if err == nil {
+				err = fmt.Errorf("%w: in-flight request still holds the connection", ErrConnection)
+			}
+		}
+	}
 	return err
 }
 
