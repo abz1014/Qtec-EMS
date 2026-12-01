@@ -67,7 +67,7 @@ jobs:
           db/scripts/apply-migrations.sh "$EMS_TEST_DSN" down
           db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
       - name: go test -race
-        run: go test -race ./...
+        run: go test -race -v ./...
 
   test-windows:
     runs-on: windows-latest
