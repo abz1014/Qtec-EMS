@@ -1,0 +1,35 @@
+import { Controller, Get, Param, Query } from '@nestjs/common';
+import { DeviceIdPipe } from '../devices/id.pipe';
+import { TagKeyPipe } from './tag-key.pipe';
+import { parseEnergyQuery, parseEventsQuery, parseTrendQuery, Query as Q } from './dto';
+import { EnergyService } from './energy.service';
+import { EventsService } from './events.service';
+import { TrendService } from './trend.service';
+
+@Controller()
+export class HistoryController {
+  constructor(
+    private readonly trends: TrendService,
+    private readonly energy: EnergyService,
+    private readonly events: EventsService,
+  ) {}
+
+  @Get('devices/:id/tags/:key/trend')
+  trend(
+    @Param('id', DeviceIdPipe) id: string,
+    @Param('key', TagKeyPipe) key: string,
+    @Query() query: Q,
+  ) {
+    return this.trends.trend(id, key, parseTrendQuery(query));
+  }
+
+  @Get('energy')
+  energySeries(@Query() query: Q) {
+    return this.energy.energy(parseEnergyQuery(query));
+  }
+
+  @Get('events')
+  eventList(@Query() query: Q) {
+    return this.events.list(parseEventsQuery(query));
+  }
+}
