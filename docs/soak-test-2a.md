@@ -638,3 +638,46 @@ run_start= run_end= modbus_out= pg_out= restart= reboot= extra_excl=
 ## Sign-off
 Phase 2a exit: <PASS / PASS with deviations / FAIL>   Date:   Signed:
 ```
+
+## 11. Automated run (soak-run.ps1)
+
+The whole disruption timeline can run unattended after ONE elevated launch. The manual sections above remain the reference for what is checked; the driver does 6.1 to 6.9 and section 7 for you, except the reboot and the two Modbus Slave tests.
+
+```powershell
+# admin PowerShell, after tools\dev-admin-setup.ps1 succeeded and the collector service is healthy
+Set-ExecutionPolicy -Scope Process Bypass
+& D:\Qtec-EMS\tools\soak-run.ps1 -DryRun        # print the plan with computed timestamps, changes nothing
+& D:\Qtec-EMS\tools\soak-run.ps1                # the real 8 h run; leave the PC on, do not touch anything
+```
+
+If you launch it through RunAs as another account, add `-SecretsPath <your profile>\.qtech-ems\dev-db-secrets.txt` (the postgres password is read from there, never printed).
+
+What it does, with offsets from its start (`-Compressed` scales offsets and durations by 1/60, 8 h becomes 8 min, for a test):
+
+| Offset | Action | Evidence |
+|---|---|---|
+| preflight | service Running, healthz 200 with `db=true`, emssim on 5020 (started detached if missing), `w32tm` status, collector/PostgreSQL/TimescaleDB versions, git HEAD | `preflight.txt`; a failed check aborts before anything is changed (exit 2) |
+| T+0:30, 5 min | kill emssim, restart it detached | `disruptions.csv` row 1; `metrics\*pre-modbus-stop*` |
+| T+1:00, 30 min | `Stop-Service postgresql-x64-17`, then `Start-Service`; samples every 10 min and at 1, 2, 3, 4, 5, 7, 10 min after the restart | row 2; buffer peak and drain time in `results.md` |
+| T+2:00 | `Restart-Service QtechEmsCollector` (capture at second 10 to 40 of a minute, per section 3) | row 3 |
+| T+2:30 | reboot: NOT done. Recorded as deferred. After the run, reboot yourself and run `tools\soak-post-reboot-check.ps1` | row 4 |
+| T+3:00 / T+3:30 | PF lead/lag flip and block split: emssim has no command for them (only `o`, `r`, `s`, `q`), recorded "manual/not run" | rows 6, 7 |
+| T+4:30 | kill the collector service process by PID, SCM must bring it back within 30 s | row 8 |
+| every 30 min | sample to `soak-mem.csv` (same columns as section 4) | `soak-mem.csv` |
+| T+8:00 | wait for buffer 0, final capture, run `soak_check.sql` with all window variables, evaluate, write `results.md` | `soak_check.txt`, `checks.csv`, `results.md` |
+
+Everything is written to `C:\ProgramData\QtecEMS\soak\<yyyyMMdd-HHmm>\` (`-OutDir` to change). `transcript.log` is the full log. Stopped services and emssim are always restarted, even if a step fails. Exit code 0 means no FAIL among the evaluated items, 1 means at least one FAIL (or an evaluation error), 2 means preflight failed.
+
+Pass/fail the driver evaluates itself: no gaps outside the excluded windows (blocks 1), no duplicates (2, 2b, 2c), no unexplained counter decrease (5), `comm_fail` and `comm_restored` within 20 s of the emssim stop/start on every device with exactly one `comm_fail` in the window (4c), buffer rows 0 and `db_up` 1 at the end, DB rows equal to `ems_rows_enqueued_total` per process lifetime (section 8, tolerance one minute tick), RSS growth at most 10 percent after 60 min uptime for lifetimes over 90 min plus no application fault events (section 9 F8a), service restart recovery, kill recovery within 30 s, health listener on 127.0.0.1, no password in the service config or logs. F items that need your hands (F1 to F3, F7, F9, F10) show `MANUAL`; F8e shows `PARTIAL` (decode checked, PF lead/lag not run); F6 and F8d show `PENDING` until the post-reboot check has run; F8f shows `N-A`.
+
+emssim is killed and restarted for the Modbus outage, so its counters restart: expect one `counter_reset` event per counter tag per device after T+0:35. Block 5 marks them explained.
+
+After the run: reboot the PC (issue it at second 10 to 40 of a minute if you want an exact comparison), log in, start emssim by hand (the check script prints the command), then
+
+```powershell
+& D:\Qtec-EMS\tools\soak-post-reboot-check.ps1      # no elevation needed
+```
+
+It verifies the service auto-started (Automatic start mode, System event 7036 entries since boot), healthz 200, new `counter_reading` rows arriving, finds `reboot_start` (event 1074 or `-RebootStart`) and `reboot_end` (first `service_start` after it), re-runs `soak_check.sql` over the whole window with the reboot excluded, and appends a "Post-reboot check" section with F6 / F8d verdicts to the latest `results.md` (the run folder is read from `C:\ProgramData\QtecEMS\soak\latest.txt`, or pass `-RunDir`).
+
+Test modes (no admin needed): `-Compressed -NoServiceControl -SkipPreflight` runs the whole schedule in 8 minutes, really kills and restarts emssim, and only logs the PostgreSQL and collector actions as SIMULATED.
