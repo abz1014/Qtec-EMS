@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,10 @@ const (
 )
 
 // Event is a discrete occurrence. DeviceID is nil for service-level events.
+//
+// Detail values must be JSON-serializable (it is stored as JSON). Events read
+// back from the buffer carry numbers as json.Number, so large integers such as
+// counter values SHOULD be stored as decimal strings to stay lossless.
 type Event struct {
 	ID       uuid.UUID
 	Time     time.Time
@@ -38,10 +43,13 @@ type Event struct {
 }
 
 // NewEvent creates an Event with a UUIDv7 id and the current UTC time truncated
-// to the millisecond. A nil detail becomes an empty map.
+// to the millisecond. A nil detail becomes an empty map; a non-nil detail is
+// shallow-cloned, so later changes to the caller's map do not affect the event.
 func NewEvent(kind string, dev *string, detail map[string]any) Event {
 	if detail == nil {
 		detail = map[string]any{}
+	} else {
+		detail = maps.Clone(detail)
 	}
 	return Event{
 		ID:       uuid.Must(uuid.NewV7()),

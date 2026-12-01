@@ -137,3 +137,24 @@ func TestKeywordDSNHasNoPassword(t *testing.T) {
 		t.Fatalf("dsn %q mentions password", got)
 	}
 }
+
+func TestValidateBatchQuality(t *testing.T) {
+	v := 1.0
+	ok := model.Batch{Samples: []model.Sample{{DeviceID: "d", TagKey: "k", Value: &v, Quality: model.QualityGood}}}
+	if err := validateBatch(ok); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []model.Quality{model.QualityStale, model.Quality(9)} {
+		if err := validateBatch(model.Batch{Samples: []model.Sample{{Quality: q}}}); err == nil {
+			t.Fatalf("sample quality %v accepted", q)
+		}
+		if err := validateBatch(model.Batch{Counters: []model.CounterReading{{Quality: q}}}); err == nil {
+			t.Fatalf("counter quality %v accepted", q)
+		}
+	}
+	// Write rejects before touching the pool (nil Store fields are never used).
+	var s Store
+	if _, err := s.Write(context.Background(), model.Batch{Samples: []model.Sample{{Quality: model.QualityStale}}}, PathLive); err == nil {
+		t.Fatal("Write accepted stale sample")
+	}
+}

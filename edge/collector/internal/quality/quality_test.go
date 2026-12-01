@@ -59,7 +59,7 @@ func TestCounterTracker(t *testing.T) {
 	require.NotNil(t, e)
 	require.Equal(t, model.EventCounterReset, e.Kind)
 	require.Equal(t, "d", *e.DeviceID)
-	require.Equal(t, map[string]any{"tag": "e", "prev": int64(150), "new": int64(10)}, e.Detail)
+	require.Equal(t, map[string]any{"tag": "e", "prev": "150", "new": "10"}, e.Detail)
 	require.Nil(t, c.Observe("d", "e", 11, at)) // baseline moved
 	require.Nil(t, c.Observe("d2", "e", 1, at)) // independent key
 }
@@ -69,7 +69,7 @@ func TestCounterSeed(t *testing.T) {
 	c.Seed(map[Key]int64{{"d", "e"}: 500})
 	e := c.Observe("d", "e", 400, time.Now())
 	require.NotNil(t, e)
-	require.Equal(t, int64(500), e.Detail["prev"])
+	require.Equal(t, "500", e.Detail["prev"])
 	require.Nil(t, c.Observe("d", "other", 1, time.Now()))
 }
 

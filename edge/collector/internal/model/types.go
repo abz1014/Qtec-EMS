@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -87,7 +88,12 @@ func ParseWordOrder(s string) (WordOrder, error) {
 }
 
 // Now returns the current time in UTC truncated to the millisecond.
-func Now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
+func Now() time.Time { return Trunc(time.Now()) }
+
+// Trunc returns t in UTC truncated to the millisecond. Every timestamp stored
+// or buffered must pass through Trunc (or Now) so keys stay bit-identical
+// across the SQLite to PostgreSQL replay, which is what makes it idempotent.
+func Trunc(t time.Time) time.Time { return t.UTC().Truncate(time.Millisecond) }
 
 // Sample is one analog reading. A nil Value means no usable value (see Quality).
 type Sample struct {
@@ -117,9 +123,11 @@ type Batch struct {
 // Len returns the total number of rows in the batch.
 func (b Batch) Len() int { return len(b.Samples) + len(b.Counters) + len(b.Events) }
 
-// Append adds all rows of other to b.
+// Append adds all rows of other to b. The result never shares backing arrays
+// with the previous slices of b or with other: appending to b later cannot
+// overwrite another Batch that was copied from b before.
 func (b *Batch) Append(other Batch) {
-	b.Samples = append(b.Samples, other.Samples...)
-	b.Counters = append(b.Counters, other.Counters...)
-	b.Events = append(b.Events, other.Events...)
+	b.Samples = slices.Concat(b.Samples, other.Samples)
+	b.Counters = slices.Concat(b.Counters, other.Counters)
+	b.Events = slices.Concat(b.Events, other.Events)
 }

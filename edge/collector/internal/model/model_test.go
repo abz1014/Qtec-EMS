@@ -87,3 +87,47 @@ func TestBatch(t *testing.T) {
 	require.Len(t, a.Counters, 2)
 	require.Len(t, a.Events, 1)
 }
+
+func TestTrunc(t *testing.T) {
+	loc := time.FixedZone("x", 5*3600)
+	in := time.Date(2026, 1, 2, 8, 4, 5, 123456789, loc)
+	got := Trunc(in)
+	require.Equal(t, time.UTC, got.Location())
+	require.True(t, got.Equal(time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.UTC)))
+	require.Equal(t, got, Trunc(got))
+	n := Now()
+	require.Equal(t, n, Trunc(n))
+}
+
+func TestNewEventClonesDetail(t *testing.T) {
+	d := map[string]any{"a": 1}
+	e := NewEvent(EventServiceStart, nil, d)
+	d["a"] = 2
+	d["b"] = 3
+	require.Equal(t, map[string]any{"a": 1}, e.Detail)
+	e.Detail["c"] = 4
+	require.NotContains(t, d, "c")
+}
+
+func TestBatchAppendNoAliasing(t *testing.T) {
+	base := make([]Sample, 1, 10) // spare capacity: a plain append would write into it
+	base[0] = Sample{TagKey: "a"}
+	a := Batch{Samples: base}
+	snapshot := a // shares base's backing array
+	a.Append(Batch{Samples: []Sample{{TagKey: "b"}}})
+	other := snapshot
+	other.Append(Batch{Samples: []Sample{{TagKey: "c"}}})
+	require.Equal(t, "b", a.Samples[1].TagKey)
+	require.Equal(t, "c", other.Samples[1].TagKey)
+	require.Len(t, snapshot.Samples, 1)
+	require.Equal(t, Sample{}, base[:2][1], "receiver's old backing array must stay untouched")
+}
+
+func TestQualityPersistable(t *testing.T) {
+	for q, want := range map[Quality]bool{
+		QualityGood: true, QualityStale: false, QualityCommFail: true,
+		QualityBadValue: true, QualityConfigError: true, Quality(5): false, Quality(255): false,
+	} {
+		require.Equal(t, want, q.Persistable(), q.String())
+	}
+}

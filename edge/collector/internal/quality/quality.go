@@ -3,6 +3,7 @@
 package quality
 
 import (
+	"strconv"
 	"sync"
 	"time"
 
@@ -57,7 +58,7 @@ func (s *DeviceState) Online() bool { return s.state == StateOnline }
 func (s *DeviceState) event(kind string, at time.Time, detail map[string]any) *model.Event {
 	id := s.id
 	e := model.NewEvent(kind, &id, detail)
-	e.Time = at.UTC().Truncate(time.Millisecond)
+	e.Time = model.Trunc(at)
 	return &e
 }
 
@@ -129,7 +130,7 @@ func (c *CounterTracker) Seed(m map[Key]int64) {
 
 // Observe records a good counter value. With no baseline it becomes the
 // baseline (nil). A value below the baseline yields a counter_reset event
-// {tag, prev, new}; the baseline then moves to v. Otherwise the baseline is
+// {tag, prev, new} (prev and new as decimal strings, to stay lossless); the baseline then moves to v. Otherwise the baseline is
 // updated and nil is returned.
 func (c *CounterTracker) Observe(dev, key string, v int64, at time.Time) *model.Event {
 	k := Key{Device: dev, Tag: key}
@@ -141,7 +142,9 @@ func (c *CounterTracker) Observe(dev, key string, v int64, at time.Time) *model.
 		return nil
 	}
 	id := dev
-	e := model.NewEvent(model.EventCounterReset, &id, map[string]any{"tag": key, "prev": prev, "new": v})
-	e.Time = at.UTC().Truncate(time.Millisecond)
+	e := model.NewEvent(model.EventCounterReset, &id, map[string]any{
+		"tag": key, "prev": strconv.FormatInt(prev, 10), "new": strconv.FormatInt(v, 10),
+	})
+	e.Time = model.Trunc(at)
 	return &e
 }

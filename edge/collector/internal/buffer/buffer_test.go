@@ -2,6 +2,7 @@ package buffer
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -30,7 +31,7 @@ func TestRoundTrip(t *testing.T) {
 	b, _ := open(t, 1<<30)
 	ts := time.UnixMilli(1700000000123).UTC()
 	dev := "dev-1"
-	ev := model.NewEvent(model.EventCommFail, &dev, map[string]any{"s": "x", "n": 3.5, "nested": map[string]any{"a": true}, "l": []any{"p", 1.0}})
+	ev := model.NewEvent(model.EventCommFail, &dev, map[string]any{"s": "x", "n": json.Number("3.5"), "nested": map[string]any{"a": true}, "l": []any{"p", json.Number("1")}, "big": json.Number("9007199254740993")})
 	evNil := model.NewEvent(model.EventServiceStart, nil, nil)
 	in := model.Batch{
 		Samples: []model.Sample{
@@ -209,5 +210,32 @@ func TestPathWithSpaces(t *testing.T) {
 	}
 	if b.Stats().Samples != 1 {
 		t.Fatal("row missing")
+	}
+}
+
+func TestEventDetailLosslessIntegers(t *testing.T) {
+	ctx := context.Background()
+	b, _ := open(t, 1<<30)
+	ev := model.NewEvent(model.EventCounterReset, nil, map[string]any{
+		"big_int": int64(9007199254740993), // 2^53 + 1, not representable as float64
+		"max":     int64(math.MaxInt64),
+		"str":     "9007199254740993",
+	})
+	if _, err := b.Append(ctx, model.Batch{Events: []model.Event{ev}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := b.Peek(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := out.Events[0].Detail
+	if got, ok := d["big_int"].(json.Number); !ok || got.String() != "9007199254740993" {
+		t.Fatalf("big_int = %#v", d["big_int"])
+	}
+	if n, err := d["max"].(json.Number).Int64(); err != nil || n != math.MaxInt64 {
+		t.Fatalf("max = %v %v", n, err)
+	}
+	if d["str"] != "9007199254740993" {
+		t.Fatalf("str = %#v", d["str"])
 	}
 }

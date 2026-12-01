@@ -38,3 +38,15 @@ func (q Quality) String() string {
 		return fmt.Sprintf("quality(%d)", uint8(q))
 	}
 }
+
+// Persistable reports whether rows with this quality may be written to the
+// database or buffer: good, comm_fail, bad_value and config_error. Stale
+// (cache only) and unknown values are not persistable.
+func (q Quality) Persistable() bool {
+	switch q {
+	case QualityGood, QualityCommFail, QualityBadValue, QualityConfigError:
+		return true
+	default:
+		return false
+	}
+}

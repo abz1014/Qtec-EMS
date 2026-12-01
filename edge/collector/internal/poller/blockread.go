@@ -131,12 +131,12 @@ func (br *BlockReader) Read(ctx context.Context, dev *registry.Device, blk *regi
 
 	metrics.PollDuration.WithLabelValues(br.connID, dev.ID, blk.Name).Observe(time.Since(began).Seconds())
 	if out.Err != nil && ctx.Err() == nil {
-		typ := "exception"
+		typ := metrics.ErrTypeException
 		switch {
 		case errors.Is(out.Err, driver.ErrTimeout):
-			typ = "timeout"
+			typ = metrics.ErrTypeTimeout
 		case errors.Is(out.Err, driver.ErrConnection), errors.Is(out.Err, driver.ErrClosed):
-			typ = "conn"
+			typ = metrics.ErrTypeConn
 		}
 		metrics.PollErrors.WithLabelValues(dev.ID, typ).Inc()
 	}

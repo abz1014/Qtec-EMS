@@ -18,9 +18,9 @@ type Path string
 // Write paths.
 const (
 	// PathLive is a normal flush of freshly produced rows.
-	PathLive Path = "live"
+	PathLive Path = metrics.PathLive
 	// PathBackfill is a replay of rows buffered during a database outage.
-	PathBackfill Path = "backfill"
+	PathBackfill Path = metrics.PathBackfill
 )
 
 // WriteResult reports what one Write did.
@@ -165,18 +165,23 @@ SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE device_id IS NO
 // path labels ems_rows_written_total (PathLive or PathBackfill; empty means
 // live). Metrics are updated only after the commit succeeded; on any failure
 // the transaction is rolled back and ems_db_write_errors_total is incremented.
+// A batch holding a sample or counter row with a non-persistable quality
+// (stale or unknown) is rejected before any database work.
 func (s *Store) Write(ctx context.Context, b model.Batch, path Path) (WriteResult, error) {
 	if path == "" {
 		path = PathLive
+	}
+	if err := validateBatch(b); err != nil {
+		return WriteResult{}, err
 	}
 	res, err := s.write(ctx, b)
 	if err != nil {
 		metrics.DBWriteErrors.Inc()
 		return WriteResult{}, s.scrub(err)
 	}
-	metrics.RowsWritten.WithLabelValues("sample", string(path)).Add(float64(res.Samples))
-	metrics.RowsWritten.WithLabelValues("counter_reading", string(path)).Add(float64(res.Counters))
-	metrics.RowsWritten.WithLabelValues("event", string(path)).Add(float64(res.Events))
+	metrics.RowsWritten.WithLabelValues(metrics.TableSample, string(path)).Add(float64(res.Samples))
+	metrics.RowsWritten.WithLabelValues(metrics.TableCounter, string(path)).Add(float64(res.Counters))
+	metrics.RowsWritten.WithLabelValues(metrics.TableEvent, string(path)).Add(float64(res.Events))
 	return res, nil
 }
 
@@ -222,4 +227,20 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 		return WriteResult{}, fmt.Errorf("store: write commit: %w", err)
 	}
 	return res, nil
+}
+
+// validateBatch rejects rows whose quality must never be persisted (stale or
+// unknown values), matching the database CHECK (quality IN (0,2,3,4)).
+func validateBatch(b model.Batch) error {
+	for i, s := range b.Samples {
+		if !s.Quality.Persistable() {
+			return fmt.Errorf("store: sample %d (%s/%s) has non-persistable quality %s", i, s.DeviceID, s.TagKey, s.Quality)
+		}
+	}
+	for i, c := range b.Counters {
+		if !c.Quality.Persistable() {
+			return fmt.Errorf("store: counter reading %d (%s/%s) has non-persistable quality %s", i, c.DeviceID, c.TagKey, c.Quality)
+		}
+	}
+	return nil
 }

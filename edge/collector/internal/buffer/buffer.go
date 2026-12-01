@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,7 @@ const (
 	evictChunk = 1000
 )
 
-var kindNames = [3]string{"sample", "counter", "event"}
+var kindNames = [3]string{metrics.TableSample, metrics.TableCounter, metrics.TableEvent}
 
 // Evicted reports how many rows of each kind an Append evicted.
 type Evicted struct {
@@ -303,7 +304,10 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 				e.DeviceID = &d
 			}
 			if dt.Valid && dt.String != "" {
-				if err := json.Unmarshal([]byte(dt.String), &e.Detail); err != nil {
+				// UseNumber keeps numbers lossless (json.Number) instead of float64.
+				dec := json.NewDecoder(strings.NewReader(dt.String))
+				dec.UseNumber()
+				if err := dec.Decode(&e.Detail); err != nil {
 					return model.Batch{}, 0, fmt.Errorf("buffer: bad event detail: %w", err)
 				}
 				if e.Detail == nil {

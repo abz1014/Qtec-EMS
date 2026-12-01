@@ -39,3 +39,15 @@ func TestRegistryGathersAllMetrics(t *testing.T) {
 	// process collector is platform-dependent but available on windows and linux
 	require.True(t, got["process_resident_memory_bytes"], "missing process_resident_memory_bytes")
 }
+
+func TestLabelConstants(t *testing.T) {
+	require.Equal(t, "timeout", ErrTypeTimeout)
+	require.Equal(t, "exception", ErrTypeException)
+	require.Equal(t, "conn", ErrTypeConn)
+	require.Equal(t, "crc", ErrTypeCRC)
+	require.Equal(t, "sample", TableSample)
+	require.Equal(t, "counter_reading", TableCounter)
+	require.Equal(t, "event", TableEvent)
+	require.Equal(t, "live", PathLive)
+	require.Equal(t, "backfill", PathBackfill)
+}
