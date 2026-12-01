@@ -1,0 +1,139 @@
+# Inert until the GitHub remote exists; first run may need small fixes.
+name: collector-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: collector-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      EMS_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    defaults:
+      run:
+        working-directory: edge/collector
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: edge/collector/go.mod
+          cache-dependency-path: edge/collector/go.sum
+      - name: Install postgresql-client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: gofmt check
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "gofmt needed on:"
+            echo "$out"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: edge/collector
+      - name: Migrations up, down, up
+        working-directory: .
+        run: |
+          chmod +x db/scripts/apply-migrations.sh
+          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
+          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" down
+          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
+      - name: go test -race
+        run: go test -race ./...
+
+  test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: edge/collector
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: edge/collector/go.mod
+          cache-dependency-path: edge/collector/go.sum
+      - name: go vet
+        run: go vet ./...
+      - name: go test (DB tests skip without EMS_TEST_DSN)
+        run: go test ./...
+
+  build:
+    runs-on: ubuntu-latest
+    needs: [test-linux, test-windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: linux
+            goarch: amd64
+            ext: ""
+          - goos: linux
+            goarch: arm64
+            ext: ""
+    defaults:
+      run:
+        working-directory: edge/collector
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: edge/collector/go.mod
+          cache-dependency-path: edge/collector/go.sum
+      - name: Check for cmd/collector
+        id: guard
+        run: |
+          if [ -d cmd/collector ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::edge/collector/cmd/collector does not exist yet; skipping build"
+          fi
+      - name: Build
+        if: steps.guard.outputs.present == 'true'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: >-
+          go build -trimpath
+          -ldflags "-s -w -X main.version=${{ github.sha }}"
+          -o "dist/collector-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
+          ./cmd/collector
+      - name: Upload artifact
+        if: steps.guard.outputs.present == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: collector-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: edge/collector/dist/collector-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          if-no-files-found: error
