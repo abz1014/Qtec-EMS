@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -156,5 +157,23 @@ func TestValidateBatchQuality(t *testing.T) {
 	var s Store
 	if _, err := s.Write(context.Background(), model.Batch{Samples: []model.Sample{{Quality: model.QualityStale}}}, PathLive); err == nil {
 		t.Fatal("Write accepted stale sample")
+	}
+}
+
+func TestSentinelErrors(t *testing.T) {
+	err := validateBatch(model.Batch{Samples: []model.Sample{{Quality: model.QualityStale}}})
+	if !errors.Is(err, ErrInvalidBatch) {
+		t.Fatalf("sample: %v is not ErrInvalidBatch", err)
+	}
+	err = validateBatch(model.Batch{Counters: []model.CounterReading{{Quality: model.QualityStale}}})
+	if !errors.Is(err, ErrInvalidBatch) {
+		t.Fatalf("counter: %v is not ErrInvalidBatch", err)
+	}
+	_, err = buildEventArrays([]model.Event{{Detail: map[string]any{"bad": make(chan int)}}})
+	if !errors.Is(err, ErrInvalidEventDetail) {
+		t.Fatalf("event: %v is not ErrInvalidEventDetail", err)
+	}
+	if errors.Is(err, ErrInvalidBatch) {
+		t.Fatal("event error must not match ErrInvalidBatch")
 	}
 }

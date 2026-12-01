@@ -757,8 +757,10 @@ func TestIsTransient(t *testing.T) {
 		{fmt.Errorf("x: %w", context.Canceled), true},
 		{pg("08006"), true}, {pg("53300"), true}, {pg("57P01"), true}, {pg("58030"), true}, {pg("40001"), true},
 		{pg("22003"), false}, {pg("23505"), false}, {pg("42P01"), false}, {pg("22P02"), false},
-		{errors.New("store: sample 0 (d/t) has non-persistable quality stale"), false},
-		{errors.New("store: write: event x detail: json: unsupported type"), false},
+		{fmt.Errorf("%w: sample 0 (d/t) has non-persistable quality stale", store.ErrInvalidBatch), false},
+		{fmt.Errorf("store: write events: event x detail: %w: json: unsupported type", store.ErrInvalidEventDetail), false},
+		{errors.New("store: sample 0 (d/t) has non-persistable quality stale"), true},
+		{errors.New("store: write: event x detail: json: unsupported type"), true},
 	}
 	for _, c := range cases {
 		if got := isTransient(c.err); got != c.want {

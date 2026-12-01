@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,14 @@ import (
 	"qtech-ems/edge/collector/internal/metrics"
 	"qtech-ems/edge/collector/internal/model"
 )
+
+// ErrInvalidBatch is wrapped by errors for rows the store refuses to persist
+// (for example non-persistable quality). Retrying cannot succeed.
+var ErrInvalidBatch = errors.New("store: invalid batch")
+
+// ErrInvalidEventDetail is wrapped by errors for event details that cannot be
+// serialised to JSON. Retrying cannot succeed.
+var ErrInvalidEventDetail = errors.New("store: invalid event detail")
 
 // Path is the value of the "path" label of ems_rows_written_total.
 type Path string
@@ -101,7 +110,7 @@ func buildEventArrays(in []model.Event) (eventArrays, error) {
 		}
 		b, err := json.Marshal(d)
 		if err != nil {
-			return a, fmt.Errorf("event %s detail: %w", e.ID, err)
+			return a, fmt.Errorf("event %s detail: %w: %w", e.ID, ErrInvalidEventDetail, err)
 		}
 		a.ids[i], a.times[i], a.devices[i], a.kinds[i], a.details[i] = e.ID.String(), e.Time.UTC(), e.DeviceID, e.Kind, string(b)
 	}
@@ -234,12 +243,12 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 func validateBatch(b model.Batch) error {
 	for i, s := range b.Samples {
 		if !s.Quality.Persistable() {
-			return fmt.Errorf("store: sample %d (%s/%s) has non-persistable quality %s", i, s.DeviceID, s.TagKey, s.Quality)
+			return fmt.Errorf("%w: sample %d (%s/%s) has non-persistable quality %s", ErrInvalidBatch, i, s.DeviceID, s.TagKey, s.Quality)
 		}
 	}
 	for i, c := range b.Counters {
 		if !c.Quality.Persistable() {
-			return fmt.Errorf("store: counter reading %d (%s/%s) has non-persistable quality %s", i, c.DeviceID, c.TagKey, c.Quality)
+			return fmt.Errorf("%w: counter reading %d (%s/%s) has non-persistable quality %s", ErrInvalidBatch, i, c.DeviceID, c.TagKey, c.Quality)
 		}
 	}
 	return nil

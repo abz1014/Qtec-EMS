@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -42,12 +41,7 @@ func isTransient(err error) bool {
 		return true
 	}
 	// store.Write errors that are not PgErrors but are caused by the rows.
-	// (The store has no sentinel for them.)
-	msg := err.Error()
-	if strings.Contains(msg, "non-persistable quality") || strings.Contains(msg, " detail: ") {
-		return false
-	}
-	return true
+	return !errors.Is(err, store.ErrInvalidBatch) && !errors.Is(err, store.ErrInvalidEventDetail)
 }
 
 func sqlState(err error) string {
