@@ -284,9 +284,10 @@ func (e *env) n(q string, args ...any) int {
 	return v
 }
 
-// totalRows is the number of rows in sample, counter_reading and event.
+// totalRows is the number of rows in sample, sample_1m, counter_reading and event.
 func (e *env) totalRows() int {
-	return e.n(`SELECT (SELECT count(*) FROM sample) + (SELECT count(*) FROM counter_reading) + (SELECT count(*) FROM event)`)
+	return e.n(`SELECT (SELECT count(*) FROM sample) + (SELECT count(*) FROM sample_1m)
+		+ (SELECT count(*) FROM counter_reading) + (SELECT count(*) FROM event)`)
 }
 
 // reading is one stored sample or counter row.

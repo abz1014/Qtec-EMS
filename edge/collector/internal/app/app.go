@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/agg"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/clockwatch"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
@@ -46,6 +47,9 @@ type Options struct {
 	HealthListen string
 	// Version is recorded in the service_start event (default "dev").
 	Version string
+	// AggInterval is the aggregation bucket length (default one minute; it must
+	// be a multiple of one minute because aggregate rows are minute-aligned).
+	AggInterval time.Duration
 }
 
 // App is the assembled collector. Create it with New and call Run once.
@@ -62,6 +66,7 @@ type App struct {
 	sink     *sink.Sink
 	workers  []*poller.Worker
 	sampler  *sampler.Sampler
+	agg      *agg.Aggregator
 	clock    *clockwatch.Watcher
 	health   *health.Server
 }
@@ -146,6 +151,8 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	}
 
 	a.sampler = sampler.New(a.cache, counterKeys(reg), cfg.Polling.SampleInterval, a.sink, log)
+	a.agg = agg.New(counterKeys(reg), opts.AggInterval, cfg.Polling.Fast, a.sink, nil, log)
+	a.cache.SetObserver(a.agg.Observer())
 	a.clock = clockwatch.New(a.sink, log, clockwatch.Options{})
 
 	if !opts.SkipHealth {
@@ -241,6 +248,7 @@ func (a *App) Run(ctx context.Context) error {
 		wg.Go(func() { _ = w.Run(runCtx) })
 	}
 	wg.Go(func() { a.sampler.Run(runCtx) })
+	wg.Go(func() { a.agg.Run(runCtx) })
 	wg.Go(func() { a.clock.Run(runCtx) })
 	a.log.Info("collector running", "devices", len(a.reg.AllDevices()),
 		"connections", len(a.reg.Connections), "health", a.HealthAddr())
@@ -256,6 +264,11 @@ func (a *App) Run(ctx context.Context) error {
 		a.log.Error("workers did not stop in time")
 	}
 
+	// The workers have stopped: flush the partial bucket to the sink before
+	// service_stop, so no observation is lost.
+	if n := a.agg.Close(); n > 0 {
+		a.log.Info("flushed partial aggregate bucket", "rows", n)
+	}
 	a.sink.Enqueue(model.Batch{Events: []model.Event{
 		model.NewEvent(model.EventServiceStop, nil, map[string]any{"version": a.opts.Version}),
 	}})
