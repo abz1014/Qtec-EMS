@@ -185,13 +185,7 @@ func TestRequestValidation(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	_, err := New(Options{Type: "modbus_rtu"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "2b")
-	_, err = New(Options{Type: "modbus_rtu_over_tcp"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "2b")
-	_, err = New(Options{Type: "bogus"})
+	_, err := New(Options{Type: "bogus"})
 	require.Error(t, err)
 	_, err = New(Options{Type: "modbus_tcp", Host: "", Port: 502})
 	require.Error(t, err)
@@ -223,7 +217,8 @@ func TestClassifyTable(t *testing.T) {
 		{"eof", errors.New("EOF"), want{sentinel: ErrConnection, drop: true}},
 		{"bad unit", modbus.ErrBadUnitId, want{sentinel: ErrConnection, drop: true}},
 		{"protocol", modbus.ErrProtocolError, want{sentinel: ErrConnection, drop: true}},
-		{"short frame", modbus.ErrShortFrame, want{sentinel: ErrConnection, drop: true}},
+		{"bad crc", modbus.ErrBadCRC, want{sentinel: ErrCRC, drop: true}},
+		{"short frame", modbus.ErrShortFrame, want{sentinel: ErrCRC, drop: true}},
 		{"bad params", modbus.ErrUnexpectedParameters, want{sentinel: ErrInvalidRequest}},
 	}
 	for _, c := range cases {

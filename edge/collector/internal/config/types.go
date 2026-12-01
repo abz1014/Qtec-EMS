@@ -14,11 +14,11 @@ import (
 
 // Connection types.
 const (
-	// TypeModbusTCP is Modbus over TCP (the only type supported in Phase 2a).
+	// TypeModbusTCP is Modbus over TCP.
 	TypeModbusTCP = "modbus_tcp"
-	// TypeModbusRTU is serial Modbus RTU (Phase 2b).
+	// TypeModbusRTU is serial Modbus RTU.
 	TypeModbusRTU = "modbus_rtu"
-	// TypeModbusRTUOverTCP is Modbus RTU framing tunnelled over TCP (Phase 2b).
+	// TypeModbusRTUOverTCP is Modbus RTU framing tunnelled over TCP.
 	TypeModbusRTUOverTCP = "modbus_rtu_over_tcp"
 )
 
@@ -108,7 +108,7 @@ type Connection struct {
 	Retries           int           `yaml:"retries"`
 	InterRequestDelay time.Duration `yaml:"inter_request_delay"`
 
-	// Serial fields: parsed so that 2b files load, but rejected in 2a.
+	// Serial fields (modbus_rtu only). parity is none, even or odd.
 	SerialPort string `yaml:"serial_port"`
 	Baud       int    `yaml:"baud"`
 	DataBits   int    `yaml:"data_bits"`

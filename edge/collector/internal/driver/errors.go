@@ -14,6 +14,10 @@ var (
 	// ErrConnection: dial, I/O or framing failure. The connection was dropped
 	// and will be re-opened by the next call.
 	ErrConnection = errors.New("modbus: connection error")
+	// ErrCRC: a response frame failed its CRC check or was short/truncated.
+	// Typical of RTU line noise; the connection is dropped and the request may
+	// be retried.
+	ErrCRC = errors.New("modbus: bad CRC or short frame")
 	// ErrInvalidRequest: the request was refused locally before any I/O
 	// (forbidden function code, bad count, address overflow).
 	ErrInvalidRequest = errors.New("modbus: invalid request")
@@ -47,6 +51,8 @@ func classify(err error) (out error, dropConn bool) {
 	switch {
 	case errors.Is(err, modbus.ErrRequestTimedOut):
 		return fmt.Errorf("%w: %v", ErrTimeout, err), true
+	case errors.Is(err, modbus.ErrBadCRC), errors.Is(err, modbus.ErrShortFrame):
+		return fmt.Errorf("%w: %v", ErrCRC, err), true
 	case errors.Is(err, modbus.ErrIllegalFunction):
 		exc = 0x01
 	case errors.Is(err, modbus.ErrIllegalDataAddress):
@@ -69,7 +75,7 @@ func classify(err error) (out error, dropConn bool) {
 		// Rejected by the library before I/O; connection untouched.
 		return fmt.Errorf("%w: %v", ErrInvalidRequest, err), false
 	default:
-		// io.EOF, resets, bad unit id, short frame, protocol error, dial errors...
+		// io.EOF, resets, bad unit id, protocol error, dial errors...
 		return fmt.Errorf("%w: %v", ErrConnection, err), true
 	}
 	return &ExceptionError{Code: exc}, false

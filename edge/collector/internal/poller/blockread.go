@@ -18,6 +18,7 @@ const (
 	ReasonTimeout    = "timeout"
 	ReasonConnection = "connection"
 	ReasonGateway    = "gateway"
+	ReasonCRC        = "crc"
 )
 
 // BlockData is the result of one block read, always at full block length.
@@ -91,7 +92,9 @@ func NewBlockReader(r driver.Reader, retries int, pacer Pacer, connID string) *B
 
 func planKey(dev *registry.Device, blk *registry.Block) string { return dev.ID + "\x00" + blk.Name }
 
-// request sends one request with retries (timeout and connection errors only).
+// request sends one request with retries (timeout, connection and CRC errors only).
+// Every CRC error is counted in PollErrors{type=crc} as it happens, retried
+// ones included.
 func (br *BlockReader) request(ctx context.Context, dev *registry.Device, blk *registry.Block,
 	start, count uint16, probe bool, attempts *int) ([]uint16, error) {
 	max := br.retry
@@ -114,7 +117,10 @@ func (br *BlockReader) request(ctx context.Context, dev *registry.Device, blk *r
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if !errors.Is(err, driver.ErrTimeout) && !errors.Is(err, driver.ErrConnection) {
+		if errors.Is(err, driver.ErrCRC) {
+			metrics.PollErrors.WithLabelValues(dev.ID, metrics.ErrTypeCRC).Inc()
+		}
+		if !errors.Is(err, driver.ErrTimeout) && !errors.Is(err, driver.ErrConnection) && !errors.Is(err, driver.ErrCRC) {
 			return nil, err
 		}
 	}
@@ -137,8 +143,12 @@ func (br *BlockReader) Read(ctx context.Context, dev *registry.Device, blk *regi
 			typ = metrics.ErrTypeTimeout
 		case errors.Is(out.Err, driver.ErrConnection), errors.Is(out.Err, driver.ErrClosed):
 			typ = metrics.ErrTypeConn
+		case errors.Is(out.Err, driver.ErrCRC):
+			typ = "" // already counted per occurrence in request
 		}
-		metrics.PollErrors.WithLabelValues(dev.ID, typ).Inc()
+		if typ != "" {
+			metrics.PollErrors.WithLabelValues(dev.ID, typ).Inc()
+		}
 	}
 	return data, out
 }
@@ -154,6 +164,8 @@ func (br *BlockReader) fail(data *BlockData, out *Outcome, err error) {
 	switch {
 	case errors.Is(err, driver.ErrTimeout):
 		out.CommFail, out.Reason = true, ReasonTimeout
+	case errors.Is(err, driver.ErrCRC):
+		out.CommFail, out.Reason = true, ReasonCRC
 	case errors.Is(err, driver.ErrConnection), errors.Is(err, driver.ErrClosed):
 		out.CommFail, out.Reason = true, ReasonConnection
 	case errors.As(err, &ex) && ex.IsGatewayFailure():
