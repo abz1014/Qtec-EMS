@@ -95,7 +95,11 @@ func TestSchema(t *testing.T) {
 		got = append(got, s)
 	}
 	rows.Close()
-	if strings.Join(got, ",") != "counter_reading,event,sample" {
-		t.Fatalf("hypertables = %v", got)
+	// Later migrations add more hypertables; the 0001 ones must exist.
+	have := "," + strings.Join(got, ",") + ","
+	for _, want := range []string{"counter_reading", "event", "sample"} {
+		if !strings.Contains(have, ","+want+",") {
+			t.Fatalf("hypertables = %v, missing %s", got, want)
+		}
 	}
 }
