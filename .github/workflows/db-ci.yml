@@ -91,6 +91,8 @@ jobs:
           SELECT format('CALL refresh_continuous_aggregate(%L, NULL, NULL)', format('%I.%I', hypertable_schema, view_name))
             FROM timescaledb_information.continuous_aggregates ORDER BY view_name \gexec
           SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('counter_reading') c;
+          -- sample has a compression policy too: compress it here so the restored copy's background job cannot make it differ
+          SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('sample') c;
           SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('energy_1m') c WHERE to_regclass('energy_1m') IS NOT NULL;
           SQL
           psql -X -q -v ON_ERROR_STOP=1 -d "$SRC_DSN" -f seed.sql
