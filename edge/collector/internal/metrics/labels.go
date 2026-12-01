@@ -21,6 +21,8 @@ const (
 	TableCounter = "counter_reading"
 	// TableEvent is the event table.
 	TableEvent = "event"
+	// TableAggregate is the sample_1m (1-minute aggregate) table.
+	TableAggregate = "sample_1m"
 )
 
 // Label values for ems_rows_written_total{path}.

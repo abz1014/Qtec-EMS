@@ -83,6 +83,18 @@ var (
 	}, []string{"table", "path"})
 )
 
+// Aggregation metrics.
+var (
+	// AggRows counts 1-minute aggregate rows produced.
+	AggRows = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ems_agg_rows_total", Help: "1-minute aggregate rows produced.",
+	}, []string{"device"})
+	// AggLateReads counts reads that arrived after their minute bucket was closed.
+	AggLateReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ems_agg_late_reads_total", Help: "Reads that arrived after their minute bucket was closed.",
+	}, []string{"device"})
+)
+
 func init() {
 	registry.MustRegister(
 		collectors.NewGoCollector(),
@@ -91,5 +103,6 @@ func init() {
 		LastGoodRead, DeviceOnline,
 		BufferRows, BufferBytes, BufferDroppedRows,
 		DBUp, DBWriteErrors, RowsEnqueued, RowsWritten,
+		AggRows, AggLateReads,
 	)
 }

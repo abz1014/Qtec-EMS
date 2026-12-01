@@ -20,6 +20,8 @@ func TestRegistryGathersAllMetrics(t *testing.T) {
 	DBWriteErrors.Inc()
 	RowsEnqueued.WithLabelValues("sample").Inc()
 	RowsWritten.WithLabelValues("sample", "live").Inc()
+	AggRows.WithLabelValues("d").Inc()
+	AggLateReads.WithLabelValues("d").Inc()
 
 	mfs, err := Registry().Gather()
 	require.NoError(t, err)
@@ -32,6 +34,7 @@ func TestRegistryGathersAllMetrics(t *testing.T) {
 		"ems_last_good_read_timestamp_seconds", "ems_device_online",
 		"ems_buffer_rows", "ems_buffer_bytes", "ems_buffer_dropped_rows_total",
 		"ems_db_up", "ems_db_write_errors_total", "ems_rows_enqueued_total", "ems_rows_written_total",
+		"ems_agg_rows_total", "ems_agg_late_reads_total",
 		"go_memstats_alloc_bytes",
 	} {
 		require.True(t, got[n], "missing metric %s", n)
@@ -48,6 +51,7 @@ func TestLabelConstants(t *testing.T) {
 	require.Equal(t, "sample", TableSample)
 	require.Equal(t, "counter_reading", TableCounter)
 	require.Equal(t, "event", TableEvent)
+	require.Equal(t, "sample_1m", TableAggregate)
 	require.Equal(t, "live", PathLive)
 	require.Equal(t, "backfill", PathBackfill)
 }
