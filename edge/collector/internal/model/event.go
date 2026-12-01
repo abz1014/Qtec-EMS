@@ -27,6 +27,8 @@ const (
 	EventBufferEviction = "buffer_eviction"
 	// EventConfigError is emitted when a tag or block is unreadable because of configuration.
 	EventConfigError = "config_error"
+	// EventConfigChanged is emitted by store.Sync when the synced site/device/tag spec changes.
+	EventConfigChanged = "config_changed"
 )
 
 // Event is a discrete occurrence. DeviceID is nil for service-level events.

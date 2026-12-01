@@ -2,13 +2,18 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
@@ -156,8 +161,91 @@ ON CONFLICT (device_id, key) DO UPDATE SET
 			return s.scrub(fmt.Errorf("store: sync tags of %s: %w", d.ID, err))
 		}
 	}
+	if err := recordRevision(ctx, tx, spec); err != nil {
+		return s.scrub(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return s.scrub(fmt.Errorf("store: sync commit: %w", err))
+	}
+	return nil
+}
+
+// canonicalSpec returns a copy of spec with devices sorted by id, tags sorted
+// by key and nil maps normalised to empty ones, so its JSON encoding (struct
+// field order is fixed, map keys are sorted by encoding/json) is deterministic.
+func canonicalSpec(spec SyncSpec) SyncSpec {
+	out := SyncSpec{Site: spec.Site, Devices: make([]DeviceSpec, len(spec.Devices))}
+	for i, d := range spec.Devices {
+		d.Tags = append([]TagSpec{}, d.Tags...)
+		for j := range d.Tags {
+			if d.Tags[j].Meta == nil {
+				d.Tags[j].Meta = map[string]any{}
+			}
+		}
+		sort.Slice(d.Tags, func(a, b int) bool { return d.Tags[a].Key < d.Tags[b].Key })
+		if d.Meta == nil {
+			d.Meta = map[string]any{}
+		}
+		out.Devices[i] = d
+	}
+	sort.Slice(out.Devices, func(a, b int) bool { return out.Devices[a].ID < out.Devices[b].ID })
+	return out
+}
+
+// SpecHash returns the canonical JSON of spec and its hex sha256. The hash is
+// independent of device and tag order in the input.
+func SpecHash(spec SyncSpec) (canonical []byte, hash string, err error) {
+	canonical, err = json.Marshal(canonicalSpec(spec))
+	if err != nil {
+		return nil, "", fmt.Errorf("store: canonical spec: %w", err)
+	}
+	sum := sha256.Sum256(canonical)
+	return canonical, hex.EncodeToString(sum[:]), nil
+}
+
+// recordRevision appends a config_revision row when spec's hash differs from
+// the site's latest revision (highest id), and, if a previous revision
+// existed, a config_changed event. The first revision of a site has no
+// event. Reverting to an older config adds a new row (sha256 is not unique).
+// The caller's site upsert holds the site row lock, serialising concurrent syncs.
+func recordRevision(ctx context.Context, tx pgx.Tx, spec SyncSpec) error {
+	canonical, hash, err := SpecHash(spec)
+	if err != nil {
+		return err
+	}
+	var prev string
+	err = tx.QueryRow(ctx,
+		`SELECT sha256 FROM config_revision WHERE site_id = $1 ORDER BY id DESC LIMIT 1`,
+		spec.Site.ID).Scan(&prev)
+	hadPrev := true
+	if errors.Is(err, pgx.ErrNoRows) {
+		hadPrev = false
+	} else if err != nil {
+		return fmt.Errorf("store: sync latest revision: %w", err)
+	}
+	if hadPrev && prev == hash {
+		return nil
+	}
+	var revID int64
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO config_revision (site_id, sha256, spec) VALUES ($1, $2, $3::jsonb) RETURNING id`,
+		spec.Site.ID, hash, string(canonical)).Scan(&revID); err != nil {
+		return fmt.Errorf("store: sync insert revision: %w", err)
+	}
+	if !hadPrev {
+		return nil
+	}
+	ev := model.NewEvent(model.EventConfigChanged, nil, map[string]any{
+		"from": prev, "to": hash, "revision_id": strconv.FormatInt(revID, 10),
+	})
+	detail, err := json.Marshal(ev.Detail)
+	if err != nil {
+		return fmt.Errorf("store: sync event detail: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO event (id, time, device_id, kind, detail) VALUES ($1, $2, NULL, $3, $4::jsonb)`,
+		ev.ID, ev.Time, ev.Kind, string(detail)); err != nil {
+		return fmt.Errorf("store: sync insert event: %w", err)
 	}
 	return nil
 }
