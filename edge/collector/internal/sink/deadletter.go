@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
 )
 
 // isTransient classifies a Store.Write error. Transient errors (connection

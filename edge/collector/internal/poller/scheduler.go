@@ -4,8 +4,8 @@ import (
 	"container/heap"
 	"time"
 
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 // task is one (device, block) poll with its next due time.

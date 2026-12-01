@@ -13,6 +13,10 @@ formatters:
   enable:
     - gofmt
     - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/abz1014/Qtec-EMS
 
 run:
   timeout: 5m

@@ -7,12 +7,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/quality"
-	"qtech-ems/edge/collector/internal/registry"
-	"qtech-ems/edge/collector/internal/store"
-	"qtech-ems/edge/collector/internal/testutil/pgtest"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 // newStore creates a throwaway database, a Store on it and a raw connection.

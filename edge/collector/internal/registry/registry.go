@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"math"
 
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/decode"
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/decode"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // DerivedType is the Meta["type"] value of tags derived from another tag

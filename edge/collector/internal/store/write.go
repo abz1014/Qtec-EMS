@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // ErrInvalidBatch is wrapped by errors for rows the store refuses to persist

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"qtech-ems/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 )
 
 func load(t *testing.T, name string) *config.Config {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"qtech-ems/edge/collector/internal/quality"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 )
 
 // LatestCounters returns, for every counter tag, the most recent good

@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 // SiteSpec is the site row.

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // Defaults.

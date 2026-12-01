@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"math"
 
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // TagSpec is the decode-relevant part of a tag definition.

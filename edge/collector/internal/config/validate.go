@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // ValidationError aggregates every problem found in one file.

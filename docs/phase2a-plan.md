@@ -31,7 +31,7 @@ D:\Qtec-EMS\                         (monorepo root = "qtech-ems")
 │   ├── modbus-slave-setup.md
 │   ├── soak-test-2a.md
 │   └── collector-design.md          (decisions in section B, incl. PF convention)
-└── edge/collector/                  module: qtech-ems/edge/collector
+└── edge/collector/                  module: github.com/abz1014/Qtec-EMS/edge/collector
     ├── go.mod go.sum .golangci.yml README.md
     ├── cmd/collector/               main.go, service.go, logging.go
     ├── cmd/emssim/                  main.go (optional standalone Go simulator, fallback for soak)
@@ -519,7 +519,7 @@ The critical path is T0 → T1 → T3/T4 → T11 → T16 → T18 → T19 → T21
    - Port 502 conflicts and Windows firewall prompts.
    - Static values mean counters never increase, so counter-reset and delta checks are only exercised by simserver/emssim.
 5. **Time sync.** Windows on a non-domain PC syncs rarely by default, and collector timestamps are the record of truth. Configure an NTP peer in T0. Collector `clock_jump` events flag steps. Phase 3 interval energy assumes monotonic-ish UTC.
-6. **Module path.** `qtech-ems/edge/collector` is a placeholder. Rename with `go mod edit -module <new>` plus a find/replace of the import prefix across `*.go` before the first push (all imports are internal, so low risk). CI needs no change.
+6. **Module path.** `qtech-ems/edge/collector` is a placeholder. Rename with `go mod edit -module <new>` plus a find/replace of the import prefix across `*.go` before the first push (all imports are internal, so low risk). CI needs no change. **Resolved: renamed to `github.com/abz1014/Qtec-EMS/edge/collector` on 2026-12-02.**
 7. **Password for the Windows service.** Machine-scope env vars only reach services after SCM or service restart (reboot to be safe). `password_file` with an ACL is the alternative. Never put the password in YAML.
 8. **simonvetter server.** Tests may need to work around the lack of `:0` port reporting (pre-pick a free port, small race). The library's server goroutine model allows Silent mode via sleep. Check current releases and licences of all deps in T1.
 9. **Sample policy.** Analog samples at 60 s snapshots and the `comm_fail` timestamp semantics are design choices; confirm with Phase 3 and UI expectations. They are easy to change in the sampler.

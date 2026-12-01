@@ -307,7 +307,7 @@ Logging: `slog` JSON to stdout and a rotating file (lumberjack); service start/s
 | Direct-Ethernet PM5500 unit ID (likely 255) and serial settings | 2b; config already permits 255 on `modbus_tcp` |
 | SQLite `synchronous=FULL` on slow SD-card ARM gateways | re-evaluate in 2b (plan E11) |
 | Migration tool (golang-migrate vs dbmate) | open; files are golang-migrate-native, must stay free of BEGIN/COMMIT; decide before first cloud deploy (E2) |
-| Go module path `qtech-ems/edge/collector` | placeholder; rename via `go mod edit -module` plus import-prefix replace before first push (E6) |
+| Go module path `github.com/abz1014/Qtec-EMS/edge/collector` | placeholder; rename via `go mod edit -module` plus import-prefix replace before first push (E6) |
 | `p_dmd_last` (3764), `p_dmd_predicted` (3768) | template-only addition later (E1) |
 | Sample policy (60 s snapshots, `comm_fail` timestamp semantics) | confirm with Phase 3/UI expectations; change lives in `sampler` (E9) |
 | Windows service password delivery | machine env vars need service restart/reboot; `password_file` with ACL is the alternative (E7) |

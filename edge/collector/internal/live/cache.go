@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // DefaultStaleFactor is the default multiple of Interval after which a good

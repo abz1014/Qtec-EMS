@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"qtech-ems/edge/collector/internal/driver"
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 // Comm failure reasons.

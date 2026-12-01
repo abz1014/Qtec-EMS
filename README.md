@@ -9,7 +9,7 @@ them to PostgreSQL/TimescaleDB. It is read-only toward the meters.
 ```
 db/                  SQL migrations and apply scripts
 docs/                plans, setup guides, design notes
-edge/collector/      Go module qtech-ems/edge/collector (the collector service)
+edge/collector/      Go module github.com/abz1014/Qtec-EMS/edge/collector (the collector service)
 ```
 
 ## Documentation

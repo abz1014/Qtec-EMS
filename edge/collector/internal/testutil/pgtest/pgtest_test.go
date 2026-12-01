@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"qtech-ems/edge/collector/internal/testutil/pgtest"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 func TestWithDatabase(t *testing.T) {

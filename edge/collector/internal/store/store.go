@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"qtech-ems/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 )
 
 // Store wraps a pgx connection pool.

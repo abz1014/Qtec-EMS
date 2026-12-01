@@ -3,12 +3,12 @@ package poller
 import (
 	"time"
 
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/decode"
-	"qtech-ems/edge/collector/internal/live"
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/decode"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 func allValid(valid []bool, off, n uint16) bool {

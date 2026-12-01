@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"qtech-ems/edge/collector/internal/driver"
-	"qtech-ems/edge/collector/test/simserver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
 func newTestSim(t *testing.T, units ...uint8) (*Sim, *simserver.Server) {

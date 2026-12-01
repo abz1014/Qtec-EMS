@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"qtech-ems/edge/collector/test/simserver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
 // Register numbers (Schneider 1-based) of the PM5500 tags, see

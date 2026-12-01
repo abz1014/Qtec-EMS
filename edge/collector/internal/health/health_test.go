@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"qtech-ems/edge/collector/internal/live"
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 type fakeStatus struct{ sched, db, buf bool }

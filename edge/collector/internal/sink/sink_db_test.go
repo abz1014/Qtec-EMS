@@ -9,13 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"qtech-ems/edge/collector/internal/buffer"
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/registry"
-	"qtech-ems/edge/collector/internal/store"
-	"qtech-ems/edge/collector/internal/testutil/pgtest"
-	"qtech-ems/edge/collector/test/tcpproxy"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/tcpproxy"
 )
 
 // TestOutageThroughProxyRealStoreAndBuffer cuts the database connection for a

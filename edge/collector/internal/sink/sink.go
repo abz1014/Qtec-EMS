@@ -33,10 +33,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"qtech-ems/edge/collector/internal/buffer"
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
 )
 
 // Store is the database side of the sink. It is satisfied by *store.Store.

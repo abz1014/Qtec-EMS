@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"qtech-ems/edge/collector/internal/buffer"
-	"qtech-ems/edge/collector/internal/config"
-	"qtech-ems/edge/collector/internal/testutil/pgtest"
-	"qtech-ems/edge/collector/test/simserver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
 const (

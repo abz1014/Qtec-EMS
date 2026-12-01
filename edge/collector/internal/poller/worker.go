@@ -5,12 +5,12 @@ import (
 	"log/slog"
 	"time"
 
-	"qtech-ems/edge/collector/internal/driver"
-	"qtech-ems/edge/collector/internal/live"
-	"qtech-ems/edge/collector/internal/metrics"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/quality"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 // Defaults used when a WorkerConfig field is zero.

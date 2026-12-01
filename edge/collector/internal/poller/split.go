@@ -4,8 +4,8 @@ import (
 	"errors"
 	"sort"
 
-	"qtech-ems/edge/collector/internal/driver"
-	"qtech-ems/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
 // span is a contiguous register range inside a block, in block offsets.

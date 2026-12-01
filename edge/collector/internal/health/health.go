@@ -15,7 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"qtech-ems/edge/collector/internal/live"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
 )
 
 // StatusSource reports the collector's internal health.

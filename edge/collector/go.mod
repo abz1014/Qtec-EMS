@@ -1,4 +1,4 @@
-module qtech-ems/edge/collector
+module github.com/abz1014/Qtec-EMS/edge/collector
 
 go 1.27.4
 

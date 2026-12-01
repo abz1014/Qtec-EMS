@@ -2,7 +2,7 @@
 
 Go service that polls Modbus TCP meters read-only, keeps readings in a local
 SQLite buffer and writes them to PostgreSQL/TimescaleDB. Module path:
-`qtech-ems/edge/collector`. See [../../docs/phase2a-plan.md](../../docs/phase2a-plan.md).
+`github.com/abz1014/Qtec-EMS/edge/collector`. See [../../docs/phase2a-plan.md](../../docs/phase2a-plan.md).
 
 ## Build and test
 

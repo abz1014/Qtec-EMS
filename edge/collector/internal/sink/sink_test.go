@@ -16,9 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"qtech-ems/edge/collector/internal/buffer"
-	"qtech-ems/edge/collector/internal/model"
-	"qtech-ems/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
 )
 
 var errDown = errors.New("fake: database down")

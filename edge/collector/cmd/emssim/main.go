@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	"qtech-ems/edge/collector/test/simserver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
 const statusEvery = 60 * time.Second
