@@ -35,3 +35,15 @@ imported by production code from being pruned by `go mod tidy`.
 | gopkg.in/natefinch/lumberjack.v2 | v2.2.1 | MIT |
 
 Licences were read from each module's LICENSE file in the Go module cache.
+
+### Third-party code bundled by modernc.org/sqlite
+
+`modernc.org/sqlite` is itself BSD-3-Clause, but the driver bundles other
+third-party code, listed in the module's `LICENSE-3RD-PARTY.md` (for example the
+SQLite C library, transpiled to Go, which is in the public domain, and
+`sqlite-vec`, MIT, which this project does not import). It also pulls
+`modernc.org/libc`, `modernc.org/mathutil` and `modernc.org/memory`, all
+BSD-3-Clause (verified from the Go module cache: libc v1.80.1, mathutil v1.7.1,
+memory v1.12.1); libc in turn carries notices for musl libc and others. When
+redistributing a collector binary, ship these notices with it. These modules are
+indirect dependencies, so they appear in `go.mod` but not in the table above.
