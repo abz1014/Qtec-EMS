@@ -1,0 +1,73 @@
+name: api-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'db/**'
+      - '.github/workflows/api-ci.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'db/**'
+      - '.github/workflows/api-ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: api-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGPASSWORD: postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations (smoke check on the service DB)
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -c "CREATE DATABASE ems_ci"
+          db/scripts/apply-migrations.sh "postgres://postgres:postgres@localhost:5432/ems_ci?sslmode=disable" up
+
+      - run: pnpm -r lint
+      - run: pnpm -r test
+      - run: pnpm -r build
+
+      # The e2e suite creates and drops its own throwaway database and applies the migrations itself.
+      - name: e2e
+        run: pnpm --filter @qtech-ems/api test:e2e

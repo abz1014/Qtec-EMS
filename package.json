@@ -1,0 +1,15 @@
+{
+  "name": "qtech-ems",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Q-Tech EMS monorepo (apps/*, packages/*)",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build"
+  }
+}
