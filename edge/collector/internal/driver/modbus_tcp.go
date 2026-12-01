@@ -15,29 +15,26 @@ import (
 
 const defaultTimeout = 2 * time.Second
 
-type tcpReader struct {
-	url     string
+type reader struct {
+	conf    modbus.ClientConfiguration // Logger and Timeout filled per connection
 	timeout time.Duration
 	client  *modbus.ModbusClient // nil when not connected
 	closed  bool
 }
 
-func newTCPReader(o Options) (*tcpReader, error) {
+func newTCPReader(o Options) (*reader, error) {
 	if o.Host == "" {
 		return nil, errors.New("driver: host is required")
 	}
 	if o.Port < 1 || o.Port > 65535 {
 		return nil, fmt.Errorf("driver: invalid port %d", o.Port)
 	}
-	t := o.Timeout
-	if t < 0 {
-		return nil, errors.New("driver: negative timeout")
+	t, err := resolveTimeout(o.Timeout)
+	if err != nil {
+		return nil, err
 	}
-	if t == 0 {
-		t = defaultTimeout
-	}
-	return &tcpReader{
-		url:     "tcp://" + net.JoinHostPort(o.Host, strconv.Itoa(o.Port)),
+	return &reader{
+		conf:    modbus.ClientConfiguration{URL: "tcp://" + net.JoinHostPort(o.Host, strconv.Itoa(o.Port))},
 		timeout: t,
 	}, nil
 }
@@ -51,7 +48,7 @@ type readResult struct {
 // ReadRegisters implements Reader. It connects lazily, applies the per-request
 // timeout (and returns early when ctx is done), and drops the connection on
 // any non-exception error so the next call reconnects.
-func (r *tcpReader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCode, wireAddr, count uint16) ([]uint16, error) {
+func (r *reader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCode, wireAddr, count uint16) ([]uint16, error) {
 	// Runtime read-only guard: runs before any network I/O.
 	if !fc.Valid() {
 		return nil, fmt.Errorf("%w: function code %d is not allowed (read-only driver)", ErrInvalidRequest, uint8(fc))
@@ -78,15 +75,13 @@ func (r *tcpReader) ReadRegisters(ctx context.Context, unit uint8, fc FunctionCo
 	c := r.client
 	r.client = nil
 	done := make(chan readResult, 1)
-	url, timeout := r.url, r.timeout
+	conf, timeout := r.conf, r.timeout
 	go func() {
 		if c == nil {
 			var err error
-			c, err = modbus.NewClient(&modbus.ClientConfiguration{
-				URL:     url,
-				Timeout: timeout,
-				Logger:  log.New(io.Discard, "", 0),
-			})
+			conf.Timeout = timeout
+			conf.Logger = log.New(io.Discard, "", 0)
+			c, err = modbus.NewClient(&conf)
 			if err == nil {
 				err = c.Open()
 			}
@@ -138,7 +133,7 @@ func ctxError(err error) error {
 }
 
 // Close drops the connection. Further reads fail with ErrClosed.
-func (r *tcpReader) Close() error {
+func (r *reader) Close() error {
 	r.closed = true
 	if r.client == nil {
 		return nil
@@ -146,4 +141,14 @@ func (r *tcpReader) Close() error {
 	err := r.client.Close()
 	r.client = nil
 	return err
+}
+
+func resolveTimeout(t time.Duration) (time.Duration, error) {
+	if t < 0 {
+		return 0, errors.New("driver: negative timeout")
+	}
+	if t == 0 {
+		return defaultTimeout, nil
+	}
+	return t, nil
 }

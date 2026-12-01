@@ -8,26 +8,34 @@ import (
 	"testing"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/rtubridge"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
 const retries = 2
 
 type fixture struct {
-	sim *simserver.Server
-	dev *registry.Device
-	blk *registry.Block
-	br  *BlockReader
+	sim    *simserver.Server
+	bridge *rtubridge.Bridge // nil for modbus_tcp
+	dev    *registry.Device
+	blk    *registry.Block
+	br     *BlockReader
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureVia(t, "modbus_tcp") }
+
+// newFixtureVia builds the fixture with the given transport; "modbus_rtu_over_tcp"
+// goes through an RTU bridge in front of the simulator (see fixture.bridge).
+func newFixtureVia(t *testing.T, typ string) *fixture {
 	t.Helper()
 	cfg, err := config.Load("../../config/site.dev.yaml")
 	require.NoError(t, err)
@@ -49,12 +57,19 @@ func newFixture(t *testing.T) *fixture {
 	sim.SetSilentDuration(300 * time.Millisecond)
 
 	addr := sim.Addr()
+	var bridge *rtubridge.Bridge
+	if typ == "modbus_rtu_over_tcp" {
+		bridge, err = rtubridge.Start("127.0.0.1:0", addr)
+		require.NoError(t, err)
+		t.Cleanup(bridge.Close)
+		addr = bridge.Addr()
+	}
 	i := strings.LastIndex(addr, ":")
 	port, _ := strconv.Atoi(addr[i+1:])
-	r, err := driver.New(driver.Options{Type: "modbus_tcp", Host: addr[:i], Port: port, Timeout: 100 * time.Millisecond})
+	r, err := driver.New(driver.Options{Type: typ, Host: addr[:i], Port: port, Timeout: 100 * time.Millisecond})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Close() })
-	return &fixture{sim: sim, dev: dev, blk: blk, br: NewBlockReader(r, retries, nil, "c1")}
+	return &fixture{sim: sim, bridge: bridge, dev: dev, blk: blk, br: NewBlockReader(r, retries, nil, "c1")}
 }
 
 func (f *fixture) tag(key string) registry.TagRef {
@@ -241,4 +256,54 @@ func TestPacerBetweenRequests(t *testing.T) {
 	for i := 1; i < len(reqs); i++ {
 		assert.GreaterOrEqual(t, reqs[i].Time.Sub(reqs[i-1].Time), delay-5*time.Millisecond)
 	}
+}
+
+func crcCount(t *testing.T, dev string) float64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, metrics.PollErrors.WithLabelValues(dev, metrics.ErrTypeCRC).Write(&m))
+	return m.GetCounter().GetValue()
+}
+
+func TestRTUOverTCPRead(t *testing.T) {
+	f := newFixtureVia(t, "modbus_rtu_over_tcp")
+	d, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+	require.NoError(t, out.Err)
+	assert.False(t, out.CommFail)
+	assert.Equal(t, 1, out.Attempts)
+	f.allTagsValid(t, d)
+	assert.Zero(t, f.bridge.WriteAttempts())
+}
+
+func TestCRCErrorRetriedThenGood(t *testing.T) {
+	f := newFixtureVia(t, "modbus_rtu_over_tcp")
+	before := crcCount(t, f.dev.ID)
+	f.bridge.CorruptNext(1)
+	d, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+	require.NoError(t, out.Err)
+	assert.False(t, out.CommFail)
+	assert.Equal(t, 2, out.Attempts, "one corrupted response, one retry")
+	f.allTagsValid(t, d)
+	assert.Equal(t, before+1, crcCount(t, f.dev.ID))
+}
+
+func TestCRCErrorExhaustsRetries(t *testing.T) {
+	f := newFixtureVia(t, "modbus_rtu_over_tcp")
+	before := crcCount(t, f.dev.ID)
+	f.bridge.CorruptNext(100)
+	_, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+	assert.True(t, out.CommFail)
+	assert.Equal(t, ReasonCRC, out.Reason)
+	assert.Equal(t, retries+1, out.Attempts)
+	assert.ErrorIs(t, out.Err, driver.ErrCRC)
+	assert.Equal(t, before+float64(retries+1), crcCount(t, f.dev.ID), "each CRC error counted once")
+}
+
+func TestRTUOverTCPSilentTimesOut(t *testing.T) {
+	f := newFixtureVia(t, "modbus_rtu_over_tcp")
+	f.bridge.SetSilent(true)
+	_, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+	assert.True(t, out.CommFail)
+	assert.Equal(t, ReasonTimeout, out.Reason)
+	assert.ErrorIs(t, out.Err, driver.ErrTimeout)
 }

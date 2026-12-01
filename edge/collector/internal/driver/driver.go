@@ -55,10 +55,17 @@ type Reader interface {
 
 // Options configures New.
 type Options struct {
-	Type    string        // "modbus_tcp" (2a); RTU variants arrive in Phase 2b
-	Host    string        // TCP host or IP
-	Port    int           // TCP port
+	Type    string        // "modbus_tcp", "modbus_rtu" or "modbus_rtu_over_tcp"
+	Host    string        // TCP host or IP (modbus_tcp, modbus_rtu_over_tcp)
+	Port    int           // TCP port (modbus_tcp, modbus_rtu_over_tcp)
 	Timeout time.Duration // per-request timeout (default 2s when zero)
+
+	// Serial settings (modbus_rtu only).
+	SerialPort string // device, e.g. COM3 or /dev/ttyUSB0
+	Baud       int    // 1200..115200
+	DataBits   int    // 8
+	Parity     string // "none", "even" or "odd"
+	StopBits   int    // 1 or 2
 }
 
 // New builds a Reader for the given transport type.
@@ -66,8 +73,10 @@ func New(o Options) (Reader, error) {
 	switch o.Type {
 	case "modbus_tcp":
 		return newTCPReader(o)
-	case "modbus_rtu", "modbus_rtu_over_tcp":
-		return nil, fmt.Errorf("driver: transport %q is not supported until Phase 2b", o.Type)
+	case "modbus_rtu":
+		return newRTUReader(o)
+	case "modbus_rtu_over_tcp":
+		return newRTUOverTCPReader(o)
 	default:
 		return nil, fmt.Errorf("driver: unknown transport type %q", o.Type)
 	}

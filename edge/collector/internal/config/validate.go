@@ -155,20 +155,39 @@ func (c *Config) validate() error {
 		connSeen[cn.ID] = true
 		connType[cn.ID] = cn.Type
 		switch cn.Type {
-		case TypeModbusTCP:
+		case TypeModbusTCP, TypeModbusRTUOverTCP:
 			if cn.Host == "" {
-				ve.add(f("host"), "required for modbus_tcp")
+				ve.add(f("host"), "required for %s", cn.Type)
 			}
 			if cn.Port < 1 || cn.Port > 65535 {
 				ve.add(f("port"), "must be 1-65535 (got %d)", cn.Port)
 			}
 			if cn.SerialPort != "" || cn.Baud != 0 || cn.DataBits != 0 || cn.Parity != "" || cn.StopBits != 0 {
-				ve.add(f("serial_port"), "serial settings (serial_port, baud, data_bits, parity, stop_bits) are not valid on modbus_tcp")
+				ve.add(f("serial_port"), "serial settings (serial_port, baud, data_bits, parity, stop_bits) are not valid on %s", cn.Type)
 			}
-		case TypeModbusRTU, TypeModbusRTUOverTCP:
-			ve.add(f("type"), "%q is not supported until Phase 2b; use modbus_tcp", cn.Type)
+		case TypeModbusRTU:
+			if cn.SerialPort == "" {
+				ve.add(f("serial_port"), "required for modbus_rtu (e.g. COM3 or /dev/ttyUSB0)")
+			}
+			if cn.Baud < 1200 || cn.Baud > 115200 {
+				ve.add(f("baud"), "must be 1200-115200 (got %d)", cn.Baud)
+			}
+			switch cn.Parity {
+			case "none", "even", "odd":
+			default:
+				ve.add(f("parity"), "must be none, even or odd (got %q)", cn.Parity)
+			}
+			if cn.DataBits != 8 {
+				ve.add(f("data_bits"), "must be 8 (got %d)", cn.DataBits)
+			}
+			if cn.StopBits != 1 && cn.StopBits != 2 {
+				ve.add(f("stop_bits"), "must be 1 or 2 (got %d)", cn.StopBits)
+			}
+			if cn.Host != "" || cn.Port != 0 {
+				ve.add(f("host"), "host/port are not valid on modbus_rtu (use serial_port)")
+			}
 		default:
-			ve.add(f("type"), "unknown connection type %q (Phase 2a supports only modbus_tcp)", cn.Type)
+			ve.add(f("type"), "unknown connection type %q (supported: modbus_tcp, modbus_rtu, modbus_rtu_over_tcp)", cn.Type)
 		}
 		if cn.Timeout <= 0 {
 			ve.add(f("timeout"), "must be > 0 (got %s)", cn.Timeout)

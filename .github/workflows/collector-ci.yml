@@ -40,10 +40,10 @@ jobs:
         with:
           go-version-file: edge/collector/go.mod
           cache-dependency-path: edge/collector/go.sum
-      - name: Install postgresql-client
+      - name: Install postgresql-client and socat
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          sudo apt-get install -y postgresql-client socat
       - name: gofmt check
         run: |
           out="$(gofmt -l .)"

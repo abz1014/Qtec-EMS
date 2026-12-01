@@ -151,22 +151,74 @@ func TestUnitID255(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestRTURejectedMentions2b(t *testing.T) {
-	for _, typ := range []string{"modbus_rtu", "modbus_rtu_over_tcp"} {
-		y := strings.Replace(baseSite, "type: modbus_tcp, host: 10.0.0.1, port: 502",
-			"type: "+typ+", serial_port: COM3, baud: 9600, data_bits: 8, parity: N, stop_bits: 1", 1)
-		_, err := Parse([]byte(y), "s.yaml")
-		require.Error(t, err, typ)
-		assert.Contains(t, err.Error(), "Phase 2b")
-		assert.Contains(t, err.Error(), typ)
+const rtuConn = "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, parity: none, stop_bits: 1"
+
+func withConn(conn string) string {
+	return strings.Replace(baseSite, "type: modbus_tcp, host: 10.0.0.1, port: 502", conn, 1)
+}
+
+func TestRTUAccepted(t *testing.T) {
+	for _, conn := range []string{
+		rtuConn,
+		"type: modbus_rtu, serial_port: /dev/ttyUSB0, baud: 115200, data_bits: 8, parity: even, stop_bits: 1",
+		"type: modbus_rtu, serial_port: COM12, baud: 1200, data_bits: 8, parity: odd, stop_bits: 2",
+		"type: modbus_rtu_over_tcp, host: 10.0.0.9, port: 4001",
+	} {
+		_, err := Parse([]byte(withConn(conn)), "s.yaml")
+		require.NoError(t, err, conn)
+	}
+	cfg, err := Parse([]byte(withConn(rtuConn)), "s.yaml")
+	require.NoError(t, err)
+	cn := cfg.Connections[0]
+	assert.Equal(t, TypeModbusRTU, cn.Type)
+	assert.Equal(t, "COM3", cn.SerialPort)
+	assert.Equal(t, 9600, cn.Baud)
+	assert.Equal(t, "none", cn.Parity)
+	assert.Equal(t, 8, cn.DataBits)
+	assert.Equal(t, 1, cn.StopBits)
+}
+
+func TestRTURejected(t *testing.T) {
+	cases := []struct{ name, conn, want string }{
+		{"no serial_port", "type: modbus_rtu, baud: 9600, data_bits: 8, parity: none, stop_bits: 1", "serial_port"},
+		{"baud low", "type: modbus_rtu, serial_port: COM3, baud: 600, data_bits: 8, parity: none, stop_bits: 1", "baud"},
+		{"baud high", "type: modbus_rtu, serial_port: COM3, baud: 230400, data_bits: 8, parity: none, stop_bits: 1", "baud"},
+		{"baud missing", "type: modbus_rtu, serial_port: COM3, data_bits: 8, parity: none, stop_bits: 1", "baud"},
+		{"parity N", "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, parity: N, stop_bits: 1", "parity"},
+		{"parity missing", "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, stop_bits: 1", "parity"},
+		{"data bits 7", "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 7, parity: none, stop_bits: 1", "data_bits"},
+		{"stop bits 3", "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, parity: none, stop_bits: 3", "stop_bits"},
+		{"stop bits 0", "type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, parity: none", "stop_bits"},
+		{"rtu with host", rtuConn + ", host: 10.0.0.1, port: 502", "host/port"},
+		{"rtu_over_tcp no host", "type: modbus_rtu_over_tcp, port: 4001", "host"},
+		{"rtu_over_tcp bad port", "type: modbus_rtu_over_tcp, host: gw, port: 0", "port"},
+		{"rtu_over_tcp with serial", "type: modbus_rtu_over_tcp, host: gw, port: 4001, baud: 9600", "serial settings"},
+		{"tcp with serial", "type: modbus_tcp, host: gw, port: 502, serial_port: COM3", "serial settings"},
+		{"unknown type", "type: modbus_udp, host: gw, port: 502", "unknown connection type"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(withConn(c.conn)), "s.yaml")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.want)
+			assert.NotContains(t, err.Error(), "Phase 2b")
+		})
 	}
 }
 
-func TestUnit255RejectedOnRTU(t *testing.T) {
-	// RTU is rejected outright, but 255 must additionally be flagged.
-	y := strings.Replace(baseSite, "type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_rtu", 1)
-	y = strings.Replace(y, "unit_id: 10", "unit_id: 255", 1)
-	_, err := Parse([]byte(y), "s.yaml")
+func TestUnitIDRangeOnRTUVariants(t *testing.T) {
+	for _, conn := range []string{rtuConn, "type: modbus_rtu_over_tcp, host: gw, port: 4001"} {
+		for _, id := range []string{"1", "247"} {
+			_, err := Parse([]byte(strings.Replace(withConn(conn), "unit_id: 10", "unit_id: "+id, 1)), "s.yaml")
+			assert.NoError(t, err, conn+" unit "+id)
+		}
+		for _, id := range []string{"0", "248", "255"} {
+			_, err := Parse([]byte(strings.Replace(withConn(conn), "unit_id: 10", "unit_id: "+id, 1)), "s.yaml")
+			require.Error(t, err, conn+" unit "+id)
+			assert.Contains(t, err.Error(), "unit_id")
+		}
+	}
+	_, err := Parse([]byte(strings.Replace(withConn(rtuConn), "unit_id: 10", "unit_id: 255", 1)), "s.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only allowed on modbus_tcp")
 }
