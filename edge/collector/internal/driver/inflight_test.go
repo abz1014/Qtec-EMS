@@ -114,7 +114,7 @@ func TestCloseDuringInflightRead(t *testing.T) {
 
 	start := time.Now()
 	_ = r.Close()
-	assert.Less(t, time.Since(start), timeout+inflightMargin+300*time.Millisecond)
+	assert.Less(t, time.Since(start), closeWait+200*time.Millisecond)
 
 	select {
 	case err := <-errc:

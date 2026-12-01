@@ -20,6 +20,11 @@ const defaultTimeout = 2 * time.Second
 // abandoned in-flight operation to release its handle.
 const inflightMargin = 500 * time.Millisecond
 
+// closeWait bounds how long Close waits for an abandoned in-flight operation.
+// It is deliberately short so shutdown stays prompt even with a long request
+// timeout; the worker closes the handle itself when its read ends.
+const closeWait = 250 * time.Millisecond
+
 // reader holds at most one open client handle at any time (single-handle
 // guarantee). This matters for serial RTU, where a COM port is exclusive: a
 // second Open while the first is still held fails with "access denied".
@@ -222,10 +227,11 @@ func ctxError(err error) error {
 }
 
 // Close drops the connection. Further reads fail with ErrClosed. A read in
-// flight on another goroutine is abandoned (it returns ErrClosed) and Close
-// waits, bounded by the request timeout plus a margin, for it to release its
-// handle; if it does not, ErrConnection is returned and the handle is closed
-// by the abandoned worker as soon as the library read ends.
+// flight on another goroutine is abandoned (it returns ErrClosed). Close then
+// waits briefly (at most closeWait, never more than the request timeout plus
+// margin) for it to release its handle; if the library read is still blocked,
+// the abandoned worker closes the handle as soon as that read ends, and any
+// later ReadRegisters on a new reader is the caller's concern.
 func (r *reader) Close() error {
 	r.mu.Lock()
 	if !r.closed {
@@ -241,14 +247,11 @@ func (r *reader) Close() error {
 		err = c.Close()
 	}
 	if p != nil {
-		wait := time.NewTimer(r.timeout + inflightMargin)
+		wait := time.NewTimer(min(closeWait, r.timeout+inflightMargin))
 		defer wait.Stop()
 		select {
 		case <-p:
 		case <-wait.C:
-			if err == nil {
-				err = fmt.Errorf("%w: in-flight request still holds the connection", ErrConnection)
-			}
 		}
 	}
 	return err
