@@ -55,7 +55,7 @@ if [ -n "$exists" ]; then
 fi
 echo "[restore] creating $target on $(printf '%s' "$admin" | mask)"
 psqla -c "CREATE DATABASE \"$target\""
-psqlt -c "CREATE EXTENSION timescaledb"
+psqlt -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
 psqlt -c "SELECT timescaledb_pre_restore()" >/dev/null
 
 errs="$(mktemp)"; trap 'rm -f "$errs"' EXIT

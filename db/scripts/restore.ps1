@@ -69,7 +69,7 @@ if (Invoke-Psql $AdminDsn "SELECT 1 FROM pg_database WHERE datname = '$Target'")
 }
 Write-Host "[restore] creating $Target on $masked"
 Invoke-Psql $AdminDsn "CREATE DATABASE `"$Target`"" | Out-Null
-Invoke-Psql $tdsn 'CREATE EXTENSION timescaledb' | Out-Null
+Invoke-Psql $tdsn 'CREATE EXTENSION IF NOT EXISTS timescaledb' | Out-Null
 Invoke-Psql $tdsn 'SELECT timescaledb_pre_restore()' | Out-Null
 
 $errFile = [System.IO.Path]::GetTempFileName()
