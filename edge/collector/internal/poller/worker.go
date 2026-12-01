@@ -1,0 +1,225 @@
+package poller
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"qtech-ems/edge/collector/internal/driver"
+	"qtech-ems/edge/collector/internal/live"
+	"qtech-ems/edge/collector/internal/metrics"
+	"qtech-ems/edge/collector/internal/model"
+	"qtech-ems/edge/collector/internal/quality"
+	"qtech-ems/edge/collector/internal/registry"
+)
+
+// Defaults used when a WorkerConfig field is zero.
+const (
+	DefaultFast       = 2 * time.Second
+	DefaultSlow       = 60 * time.Second
+	DefaultBackoffMin = time.Second
+	DefaultBackoffMax = 30 * time.Second
+
+	configErrLogEvery = 10 * time.Minute
+)
+
+// Enqueuer receives the rows a worker produces. Enqueue must not block.
+type Enqueuer interface {
+	Enqueue(model.Batch)
+}
+
+// WorkerConfig tunes one connection worker.
+type WorkerConfig struct {
+	Fast              time.Duration // fast block interval (default 2 s)
+	Slow              time.Duration // slow block interval, wall-clock aligned (default 60 s)
+	Retries           int           // retries per request after timeout or connection error
+	InterRequestDelay time.Duration // minimum gap between two requests on the connection
+	// Timeout is the per-request timeout. It is applied by the driver the
+	// caller built; the worker only reports it in log lines.
+	Timeout time.Duration
+	// BackoffMin and BackoffMax bound the reconnect backoff after consecutive
+	// connection failures (default 1 s and 30 s).
+	BackoffMin time.Duration
+	BackoffMax time.Duration
+}
+
+func (c *WorkerConfig) setDefaults() {
+	if c.Fast <= 0 {
+		c.Fast = DefaultFast
+	}
+	if c.Slow <= 0 {
+		c.Slow = DefaultSlow
+	}
+	if c.BackoffMin <= 0 {
+		c.BackoffMin = DefaultBackoffMin
+	}
+	if c.BackoffMax < c.BackoffMin {
+		c.BackoffMax = max(DefaultBackoffMax, c.BackoffMin)
+	}
+}
+
+// Worker polls every device of one connection from a single goroutine, so at
+// most one request is in flight on the connection.
+type Worker struct {
+	conn     registry.Connection
+	reader   driver.Reader
+	br       *BlockReader
+	cache    *live.Cache
+	counters *quality.CounterTracker
+	sink     Enqueuer
+	cfg      WorkerConfig
+	log      *slog.Logger
+
+	states    map[string]*quality.DeviceState
+	sched     *scheduler
+	hb        beat
+	connFails int       // consecutive connection-level failures
+	exempt    time.Time // tasks due before this are not counted as overruns (backoff)
+	lastCfgLg map[string]time.Time
+}
+
+// NewWorker builds a worker for conn. It takes ownership of reader and closes
+// it when Run returns. cache, counters and sink may be shared between workers.
+func NewWorker(conn registry.Connection, reader driver.Reader, cache *live.Cache,
+	counters *quality.CounterTracker, sink Enqueuer, cfg WorkerConfig, log *slog.Logger) *Worker {
+	cfg.setDefaults()
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	w := &Worker{
+		conn: conn, reader: reader, cache: cache, counters: counters, sink: sink, cfg: cfg,
+		log:       log.With("connection", conn.Config.ID),
+		states:    make(map[string]*quality.DeviceState, len(conn.Devices)),
+		lastCfgLg: map[string]time.Time{},
+	}
+	pacer := beatPacer{b: &w.hb, inner: NewPacer(cfg.InterRequestDelay)}
+	w.br = NewBlockReader(reader, cfg.Retries, pacer, conn.Config.ID)
+	for _, d := range conn.Devices {
+		w.states[d.ID] = quality.NewDeviceState(d.ID)
+	}
+	return w
+}
+
+// Heartbeat returns when this worker last made progress.
+func (w *Worker) Heartbeat() time.Time { return w.hb.last() }
+
+// Run polls until ctx is done, then closes the reader and returns nil.
+func (w *Worker) Run(ctx context.Context) error {
+	registerBeat(&w.hb)
+	defer unregisterBeat(&w.hb)
+	defer func() { _ = w.reader.Close() }()
+
+	w.sched = newScheduler(w.conn.Devices, w.cfg.Fast, w.cfg.Slow, time.Now())
+	for {
+		w.hb.touch()
+		t := w.sched.peek()
+		if t == nil { // nothing to poll
+			<-ctx.Done()
+			return nil
+		}
+		if !w.sleepUntil(ctx, t.due) {
+			return nil
+		}
+		at := time.Now()
+		w.sched.pop()
+		w.runTask(ctx, t, at)
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+// sleepUntil waits for the given time, beating at least every Fast/2. It
+// returns false if ctx ended first.
+func (w *Worker) sleepUntil(ctx context.Context, until time.Time) bool {
+	step := max(w.cfg.Fast/2, time.Millisecond)
+	for {
+		d := time.Until(until)
+		if d <= 0 {
+			return ctx.Err() == nil
+		}
+		tm := time.NewTimer(min(d, step))
+		select {
+		case <-ctx.Done():
+			tm.Stop()
+			return false
+		case <-tm.C:
+		}
+		w.hb.touch()
+	}
+}
+
+// backoff is the wait after n consecutive connection failures: BackoffMin
+// doubling up to BackoffMax.
+func (w *Worker) backoff(n int) time.Duration {
+	d := w.cfg.BackoffMin
+	for i := 1; i < n && d < w.cfg.BackoffMax; i++ {
+		d *= 2
+	}
+	return min(d, w.cfg.BackoffMax)
+}
+
+func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
+	dev, blk := t.dev, t.blk
+	st := w.states[dev.ID]
+	interval := w.cfg.Fast
+	if t.slow() {
+		interval = w.cfg.Slow
+	}
+	first := len(dev.Blocks) > 0 && dev.Blocks[0] == blk
+
+	if st.State() == quality.StateOffline && !first {
+		// Offline: only the first block is probed. Others are skipped, but
+		// slow counter blocks still record explicit comm_fail gaps.
+		if b := w.commFailCounters(dev, blk, model.Now()); b.Len() > 0 {
+			w.sink.Enqueue(b)
+		}
+		w.reschedule(t, at, interval, t.slow())
+		return
+	}
+	probe := st.State() == quality.StateOffline
+
+	data, out := w.br.Read(ctx, dev, blk, probe)
+	if ctx.Err() != nil {
+		return
+	}
+
+	var batch model.Batch
+	switch {
+	case out.CommFail:
+		batch = w.processCommFail(dev, blk, out, probe)
+	default:
+		batch = w.processRead(dev, blk, data, out, interval)
+	}
+	if batch.Len() > 0 {
+		w.sink.Enqueue(batch)
+	}
+
+	// Next due time: an offline device is probed once per fast cycle.
+	aligned := t.slow()
+	if st.State() == quality.StateOffline && first {
+		interval, aligned = w.cfg.Fast, false
+	}
+	w.reschedule(t, at, interval, aligned)
+
+	if out.CommFail && out.Reason == ReasonConnection {
+		w.connFails++
+		d := w.backoff(w.connFails)
+		w.log.Warn("connection failed, backing off", "device", dev.ID, "failures", w.connFails, "wait", d)
+		if !w.sleepUntil(ctx, time.Now().Add(d)) {
+			return
+		}
+		w.exempt = time.Now()
+	} else {
+		w.connFails = 0
+	}
+}
+
+func (w *Worker) reschedule(t *task, at time.Time, interval time.Duration, aligned bool) {
+	due := t.due
+	if w.sched.reschedule(t, at, interval, aligned) && !due.Before(w.exempt) {
+		metrics.PollOverrun.WithLabelValues(w.conn.Config.ID).Inc()
+		w.log.Debug("poll overrun, skipping ahead", "device", t.dev.ID, "block", t.blk.Name,
+			"late", at.Sub(due), "interval", interval)
+	}
+}
