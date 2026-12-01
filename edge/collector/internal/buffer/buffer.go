@@ -1,0 +1,385 @@
+// Package buffer is an on-disk SQLite buffer that holds rows while PostgreSQL
+// is unavailable. It enforces a size cap by evicting the oldest rows.
+package buffer
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite" // database/sql driver "sqlite"
+
+	"qtech-ems/edge/collector/internal/metrics"
+	"qtech-ems/edge/collector/internal/model"
+)
+
+const (
+	kindSample  = 0
+	kindCounter = 1
+	kindEvent   = 2
+
+	evictChunk = 1000
+)
+
+var kindNames = [3]string{"sample", "counter", "event"}
+
+// Evicted reports how many rows of each kind an Append evicted.
+type Evicted struct {
+	Samples, Counters, Events int
+}
+
+// Total returns the total number of evicted rows.
+func (e Evicted) Total() int { return e.Samples + e.Counters + e.Events }
+
+// Stats is a snapshot of buffer contents.
+type Stats struct {
+	Samples, Counters, Events int
+	UsedBytes                 int64
+}
+
+// Rows returns the total number of buffered rows.
+func (s Stats) Rows() int { return s.Samples + s.Counters + s.Events }
+
+// Buffer is a size-capped SQLite row buffer. It is safe for concurrent use.
+type Buffer struct {
+	mu       sync.Mutex
+	db       *sql.DB
+	maxBytes int64
+}
+
+// Open opens or creates the buffer database at path, creating parent
+// directories. maxBytes is the size cap on used database bytes.
+func Open(path string, maxBytes int64) (*Buffer, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("buffer: create dir: %w", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("buffer: open: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	// auto_vacuum must be set before any table exists in a new file.
+	for _, stmt := range []string{
+		`PRAGMA busy_timeout=5000`,
+		`PRAGMA auto_vacuum=INCREMENTAL`,
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA synchronous=FULL`,
+		`CREATE TABLE IF NOT EXISTS rows(
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind INTEGER NOT NULL,
+			time_ms INTEGER NOT NULL,
+			device_id TEXT,
+			tag_key TEXT,
+			fval REAL,
+			ival INTEGER,
+			quality INTEGER,
+			event_id TEXT,
+			event_kind TEXT,
+			detail TEXT)`,
+		`CREATE INDEX IF NOT EXISTS rows_kind_id ON rows(kind, id)`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("buffer: init %q: %w", firstWord(stmt), err)
+		}
+	}
+	b := &Buffer{db: db, maxBytes: maxBytes}
+	b.updateMetrics(ctx)
+	return b, nil
+}
+
+func firstWord(s string) string {
+	if len(s) > 40 {
+		return s[:40]
+	}
+	return s
+}
+
+// Close closes the database.
+func (b *Buffer) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.db.Close()
+}
+
+// Append stores the batch in one transaction, then enforces the size cap.
+func (b *Buffer) Append(ctx context.Context, batch model.Batch) (Evicted, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if batch.Len() > 0 {
+		if err := b.insert(ctx, batch); err != nil {
+			return Evicted{}, err
+		}
+	}
+	ev, err := b.enforceCap(ctx)
+	b.updateMetrics(ctx)
+	return ev, err
+}
+
+func (b *Buffer) insert(ctx context.Context, batch model.Batch) error {
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("buffer: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if len(batch.Samples) > 0 {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,fval,quality) VALUES(?,?,?,?,?,?)`)
+		if err != nil {
+			return fmt.Errorf("buffer: prepare: %w", err)
+		}
+		for _, s := range batch.Samples {
+			var f any
+			if s.Value != nil {
+				f = *s.Value
+			}
+			if _, err := st.ExecContext(ctx, kindSample, s.Time.UnixMilli(), s.DeviceID, s.TagKey, f, int(s.Quality)); err != nil {
+				_ = st.Close()
+				return fmt.Errorf("buffer: insert sample: %w", err)
+			}
+		}
+		_ = st.Close()
+	}
+	if len(batch.Counters) > 0 {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality) VALUES(?,?,?,?,?,?)`)
+		if err != nil {
+			return fmt.Errorf("buffer: prepare: %w", err)
+		}
+		for _, c := range batch.Counters {
+			var v any
+			if c.Value != nil {
+				v = *c.Value
+			}
+			if _, err := st.ExecContext(ctx, kindCounter, c.Time.UnixMilli(), c.DeviceID, c.TagKey, v, int(c.Quality)); err != nil {
+				_ = st.Close()
+				return fmt.Errorf("buffer: insert counter: %w", err)
+			}
+		}
+		_ = st.Close()
+	}
+	if len(batch.Events) > 0 {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,event_id,event_kind,detail) VALUES(?,?,?,?,?,?)`)
+		if err != nil {
+			return fmt.Errorf("buffer: prepare: %w", err)
+		}
+		for _, e := range batch.Events {
+			detail := e.Detail
+			if detail == nil {
+				detail = map[string]any{}
+			}
+			js, err := json.Marshal(detail)
+			if err != nil {
+				_ = st.Close()
+				return fmt.Errorf("buffer: marshal event detail: %w", err)
+			}
+			var dev any
+			if e.DeviceID != nil {
+				dev = *e.DeviceID
+			}
+			if _, err := st.ExecContext(ctx, kindEvent, e.Time.UnixMilli(), dev, e.ID.String(), e.Kind, string(js)); err != nil {
+				_ = st.Close()
+				return fmt.Errorf("buffer: insert event: %w", err)
+			}
+		}
+		_ = st.Close()
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("buffer: commit: %w", err)
+	}
+	return nil
+}
+
+func (b *Buffer) usedBytes(ctx context.Context) (int64, error) {
+	var pages, free, size int64
+	if err := b.db.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pages); err != nil {
+		return 0, err
+	}
+	if err := b.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free); err != nil {
+		return 0, err
+	}
+	if err := b.db.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&size); err != nil {
+		return 0, err
+	}
+	return (pages - free) * size, nil
+}
+
+func (b *Buffer) enforceCap(ctx context.Context) (Evicted, error) {
+	var ev Evicted
+	used, err := b.usedBytes(ctx)
+	if err != nil {
+		return ev, fmt.Errorf("buffer: size: %w", err)
+	}
+	if used <= b.maxBytes {
+		return ev, nil
+	}
+	counts := [3]*int{&ev.Samples, &ev.Events, &ev.Counters}
+	order := [3]int{kindSample, kindEvent, kindCounter}
+	for i, kind := range order {
+		for used > b.maxBytes {
+			res, err := b.db.ExecContext(ctx,
+				`DELETE FROM rows WHERE id IN (SELECT id FROM rows WHERE kind=? ORDER BY id LIMIT ?)`, kind, evictChunk)
+			if err != nil {
+				return ev, fmt.Errorf("buffer: evict: %w", err)
+			}
+			n, _ := res.RowsAffected()
+			if n == 0 {
+				break
+			}
+			*counts[i] += int(n)
+			metrics.BufferDroppedRows.WithLabelValues(kindNames[kind]).Add(float64(n))
+			if kind == kindCounter {
+				slog.Error("buffer over size cap, evicting counter rows (last resort)", "rows", n, "max_bytes", b.maxBytes)
+			}
+			if used, err = b.usedBytes(ctx); err != nil {
+				return ev, fmt.Errorf("buffer: size: %w", err)
+			}
+		}
+	}
+	if _, err := b.db.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {
+		return ev, fmt.Errorf("buffer: vacuum: %w", err)
+	}
+	return ev, nil
+}
+
+// Peek returns up to limit of the oldest buffered rows (by id, across kinds)
+// and the id of the newest returned row. lastID is 0 when the buffer is empty.
+func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	var out model.Batch
+	var lastID int64
+	rs, err := b.db.QueryContext(ctx,
+		`SELECT id,kind,time_ms,device_id,tag_key,fval,ival,quality,event_id,event_kind,detail FROM rows ORDER BY id LIMIT ?`, limit)
+	if err != nil {
+		return out, 0, fmt.Errorf("buffer: peek: %w", err)
+	}
+	defer func() { _ = rs.Close() }()
+	for rs.Next() {
+		var (
+			id, kind, ms             int64
+			dev, tag, eid, ekind, dt sql.NullString
+			fv                       sql.NullFloat64
+			iv, q                    sql.NullInt64
+		)
+		if err := rs.Scan(&id, &kind, &ms, &dev, &tag, &fv, &iv, &q, &eid, &ekind, &dt); err != nil {
+			return model.Batch{}, 0, fmt.Errorf("buffer: scan: %w", err)
+		}
+		lastID = id
+		t := time.UnixMilli(ms).UTC()
+		switch kind {
+		case kindSample:
+			s := model.Sample{Time: t, DeviceID: dev.String, TagKey: tag.String, Quality: model.Quality(q.Int64)}
+			if fv.Valid {
+				v := fv.Float64
+				s.Value = &v
+			}
+			out.Samples = append(out.Samples, s)
+		case kindCounter:
+			c := model.CounterReading{Time: t, DeviceID: dev.String, TagKey: tag.String, Quality: model.Quality(q.Int64)}
+			if iv.Valid {
+				v := iv.Int64
+				c.Value = &v
+			}
+			out.Counters = append(out.Counters, c)
+		case kindEvent:
+			uid, err := uuid.Parse(eid.String)
+			if err != nil {
+				return model.Batch{}, 0, fmt.Errorf("buffer: bad event id %q: %w", eid.String, err)
+			}
+			e := model.Event{ID: uid, Time: t, Kind: ekind.String, Detail: map[string]any{}}
+			if dev.Valid {
+				d := dev.String
+				e.DeviceID = &d
+			}
+			if dt.Valid && dt.String != "" {
+				if err := json.Unmarshal([]byte(dt.String), &e.Detail); err != nil {
+					return model.Batch{}, 0, fmt.Errorf("buffer: bad event detail: %w", err)
+				}
+				if e.Detail == nil {
+					e.Detail = map[string]any{}
+				}
+			}
+			out.Events = append(out.Events, e)
+		default:
+			return model.Batch{}, 0, errors.New("buffer: unknown row kind")
+		}
+	}
+	if err := rs.Err(); err != nil {
+		return model.Batch{}, 0, fmt.Errorf("buffer: peek: %w", err)
+	}
+	return out, lastID, nil
+}
+
+// Ack deletes all rows with id <= upToID.
+func (b *Buffer) Ack(ctx context.Context, upToID int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, err := b.db.ExecContext(ctx, `DELETE FROM rows WHERE id<=?`, upToID); err != nil {
+		return fmt.Errorf("buffer: ack: %w", err)
+	}
+	if _, err := b.db.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {
+		return fmt.Errorf("buffer: vacuum: %w", err)
+	}
+	b.updateMetrics(ctx)
+	return nil
+}
+
+// Stats returns current row counts per kind and used bytes. On a database
+// error it returns the zero value.
+func (b *Buffer) Stats() Stats {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, _ := b.stats(context.Background())
+	return s
+}
+
+func (b *Buffer) stats(ctx context.Context) (Stats, error) {
+	var s Stats
+	rs, err := b.db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM rows GROUP BY kind`)
+	if err != nil {
+		return Stats{}, err
+	}
+	defer func() { _ = rs.Close() }()
+	for rs.Next() {
+		var k, n int
+		if err := rs.Scan(&k, &n); err != nil {
+			return Stats{}, err
+		}
+		switch k {
+		case kindSample:
+			s.Samples = n
+		case kindCounter:
+			s.Counters = n
+		case kindEvent:
+			s.Events = n
+		}
+	}
+	if err := rs.Err(); err != nil {
+		return Stats{}, err
+	}
+	_ = rs.Close()
+	s.UsedBytes, err = b.usedBytes(ctx)
+	return s, err
+}
+
+func (b *Buffer) updateMetrics(ctx context.Context) {
+	s, err := b.stats(ctx)
+	if err != nil {
+		return
+	}
+	metrics.BufferRows.WithLabelValues(kindNames[kindSample]).Set(float64(s.Samples))
+	metrics.BufferRows.WithLabelValues(kindNames[kindCounter]).Set(float64(s.Counters))
+	metrics.BufferRows.WithLabelValues(kindNames[kindEvent]).Set(float64(s.Events))
+	metrics.BufferBytes.Set(float64(s.UsedBytes))
+}
