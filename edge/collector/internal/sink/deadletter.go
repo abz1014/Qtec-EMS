@@ -112,6 +112,15 @@ func (s *Sink) deadLetter(b model.Batch, werr error, path store.Path) {
 		}
 		rows = append(rows, d)
 	}
+	for _, a := range b.Aggregates {
+		d := base
+		d.Kind, d.Time, d.Device, d.Tag, d.Quality = "aggregate", a.Bucket.Format("2006-01-02T15:04:05.000Z07:00"), a.DeviceID, a.TagKey, int(a.Quality)
+		if a.Avg != nil {
+			d.Value = *a.Avg
+		}
+		d.Detail = map[string]any{"n_good": a.NGood, "n_total": a.NTotal, "min": a.Min, "max": a.Max}
+		rows = append(rows, d)
+	}
 	for _, e := range b.Events {
 		d := base
 		d.Kind, d.Time, d.EventID, d.EventKind, d.Detail = "event", e.Time.Format("2006-01-02T15:04:05.000Z07:00"), e.ID.String(), e.Kind, e.Detail
@@ -120,7 +129,10 @@ func (s *Sink) deadLetter(b model.Batch, werr error, path store.Path) {
 		}
 		rows = append(rows, d)
 	}
-	s.addCounter(func(c *Stats) { c.DeadLettered += int64(len(rows)) })
+	s.addCounter(func(c *Stats) {
+		c.DeadLettered += int64(len(rows))
+		c.DeadLetteredAggregates += int64(len(b.Aggregates))
+	})
 	var f *os.File
 	if s.cfg.DeadLetterPath != "" {
 		var err error
