@@ -111,3 +111,50 @@ func TestConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestObserver(t *testing.T) {
+	c := New(3)
+	// nil observer: no panic.
+	c.Set("a", "x", Entry{Value: f(1), Quality: model.QualityGood, Time: time.Now()})
+	c.SetDeviceComm("a", model.QualityCommFail, time.Now())
+
+	type call struct {
+		dev, key string
+		e        Entry
+	}
+	var mu sync.Mutex
+	var calls []call
+	c.SetObserver(func(dev, key string, e Entry) {
+		// the lock must not be held: reading the cache must not deadlock.
+		c.DeviceOnline(dev)
+		mu.Lock()
+		calls = append(calls, call{dev, key, e})
+		mu.Unlock()
+	})
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c.Set("a", "x", Entry{Value: f(1), Quality: model.QualityGood, Time: t0})
+	c.Set("a", "y", Entry{Value: f(2), Quality: model.QualityGood, Time: t0})
+	require.Len(t, calls, 1+1)
+	require.Equal(t, "x", calls[0].key)
+	require.Equal(t, 1.0, *calls[0].e.Value)
+	*calls[0].e.Value = 99 // observer copy is private
+	e, _ := c.Get("a", "x", t0)
+	require.Equal(t, 1.0, *e.Value)
+
+	at := t0.Add(5 * time.Second)
+	c.SetDeviceComm("a", model.QualityCommFail, at)
+	require.Len(t, calls, 4)
+	for _, cl := range calls[2:] {
+		require.Equal(t, "a", cl.dev)
+		require.Equal(t, model.QualityCommFail, cl.e.Quality)
+		require.Nil(t, cl.e.Value)
+		require.Equal(t, at, cl.e.Time)
+	}
+	e, _ = c.Get("a", "x", t0)
+	require.Equal(t, t0, e.Time)
+
+	c.SetObserver(nil)
+	c.Set("a", "x", Entry{Value: f(1), Quality: model.QualityGood, Time: t0})
+	c.SetDeviceComm("a", model.QualityCommFail, at)
+	require.Len(t, calls, 4)
+}
