@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Cross-builds the collector for windows/amd64, linux/amd64 and linux/arm64 into dist/.
+  Cross-builds the collector (windows/amd64, linux/amd64, linux/arm64) and the
+  emssim simulator (windows/amd64) into dist/.
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,20 +21,26 @@ try {
 $ldflags = "-s -w -X main.version=$version"
 
 $targets = @(
-    @{ os = 'windows'; arch = 'amd64'; ext = '.exe' },
-    @{ os = 'linux';   arch = 'amd64'; ext = '' },
-    @{ os = 'linux';   arch = 'arm64'; ext = '' }
+    @{ cmd = 'collector'; os = 'windows'; arch = 'amd64'; ext = '.exe' },
+    @{ cmd = 'collector'; os = 'linux';   arch = 'amd64'; ext = '' },
+    @{ cmd = 'collector'; os = 'linux';   arch = 'arm64'; ext = '' },
+    @{ cmd = 'emssim';    os = 'windows'; arch = 'amd64'; ext = '.exe' }
 )
 
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
 $env:CGO_ENABLED = '0'
 foreach ($t in $targets) {
+    if (-not (Test-Path (Join-Path $root "cmd/$($t.cmd)"))) { continue }
     $env:GOOS = $t.os
     $env:GOARCH = $t.arch
-    $out = "dist/collector-$($t.os)-$($t.arch)$($t.ext)"
+    $out = "dist/$($t.cmd)-$($t.os)-$($t.arch)$($t.ext)"
     Write-Host "build: $out (version $version)"
-    & go build -trimpath -ldflags $ldflags -o $out ./cmd/collector
-    if ($LASTEXITCODE -ne 0) { Write-Error "build failed for $($t.os)/$($t.arch)"; exit 1 }
+    & go build -trimpath -ldflags $ldflags -o $out "./cmd/$($t.cmd)"
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item Env:GOOS, Env:GOARCH -ErrorAction SilentlyContinue
+        Write-Error "build failed for $($t.cmd) $($t.os)/$($t.arch)"
+        exit 1
+    }
 }
 Remove-Item Env:GOOS, Env:GOARCH -ErrorAction SilentlyContinue
 Write-Host 'build: done.'
