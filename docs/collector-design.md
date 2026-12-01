@@ -323,3 +323,7 @@ Logging: `slog` JSON to stdout and a rotating file (lumberjack); service start/s
 | Sample policy (60 s snapshots, `comm_fail` timestamp semantics) | confirm with Phase 3/UI expectations; change lives in `sampler` (E9) |
 | Windows service password delivery | machine env vars need service restart/reboot; `password_file` with ACL is the alternative (E7) |
 | TimescaleDB native Windows build availability | confirmed in T0; fallback WSL2 (E3) |
+
+## 18. Stall watchdog
+
+If the poll scheduler stops making progress the collector restarts itself instead of hanging silently. `poller.Heartbeat()` is the oldest liveness stamp of any running worker. A watchdog goroutine (`internal/app/watchdog.go`) checks it every `polling.fast`. When the heartbeat is older than `polling.watchdog_factor` x `polling.fast` (default 10; `0` disables; otherwise >= 3) **continuously for 30 s**, it logs an error, enqueues a `watchdog_restart` event (best effort) and cancels the app with `ErrWatchdog` as the cause. `App.Run` then shuts down in the normal order (the event is flushed by the sink's bounded close; workers stuck in I/O are abandoned after 2 s) and returns `ErrWatchdog`. `cmd/collector` treats any non-nil `Run` error that was not requested by a stop as fatal and exits 1, so Windows service recovery restarts the process after 10 s. It never fires before the first worker heartbeat, and a single recovery within the 30 s hold resets the timer.

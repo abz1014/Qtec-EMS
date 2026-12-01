@@ -29,6 +29,8 @@ const (
 	EventConfigError = "config_error"
 	// EventConfigChanged is emitted by store.Sync when the synced site/device/tag spec changes.
 	EventConfigChanged = "config_changed"
+	// EventWatchdogRestart is emitted when the stall watchdog restarts the collector.
+	EventWatchdogRestart = "watchdog_restart"
 )
 
 // Event is a discrete occurrence. DeviceID is nil for service-level events.

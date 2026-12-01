@@ -135,6 +135,9 @@ func (c *Config) validate() error {
 	if p.StaleFactor < 1 {
 		ve.add("polling.stale_factor", "must be >= 1 (got %d)", p.StaleFactor)
 	}
+	if p.WatchdogFactor != 0 && p.WatchdogFactor < 3 {
+		ve.add("polling.watchdog_factor", "must be 0 (disabled) or >= 3 (got %d)", p.WatchdogFactor)
+	}
 	if c.TemplatesDir == "" {
 		ve.add("templates_dir", "must not be empty")
 	}

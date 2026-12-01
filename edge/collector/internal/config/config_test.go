@@ -67,6 +67,7 @@ func TestDefaultsAndExplicitZero(t *testing.T) {
 	assert.Equal(t, 500, cfg.Database.BatchSize)
 	assert.Equal(t, 2*time.Second, cfg.Polling.Fast)
 	assert.Equal(t, 3, cfg.Polling.StaleFactor)
+	assert.Equal(t, 10, cfg.Polling.WatchdogFactor)
 	assert.Equal(t, 2048, cfg.Buffer.MaxSizeMB)
 	assert.Equal(t, "EMS_DB_PASSWORD", cfg.Database.PasswordEnv)
 
@@ -109,6 +110,7 @@ func TestSiteValidation(t *testing.T) {
 		{"bad log level", "devices:", "logging: {level: loud}\ndevices:", "logging.level"},
 		{"slow < fast", "devices:", "polling: {fast: 5s, slow: 1s}\ndevices:", "polling.slow"},
 		{"stale factor 0", "devices:", "polling: {stale_factor: 0}\ndevices:", "polling.stale_factor"},
+		{"watchdog factor 2", "devices:", "polling: {watchdog_factor: 2}\ndevices:", "polling.watchdog_factor"},
 		{"buffer size 0", "devices:", "buffer: {max_size_mb: 0}\ndevices:", "buffer.max_size_mb"},
 		{"duration as integer", "port: 502}", "port: 502, timeout: 1000}", "time.Duration"},
 		{"unknown key", "devices:", "bogus: 1\ndevices:", "bogus"},

@@ -26,6 +26,7 @@ const (
 	DefaultSlow              = 60 * time.Second
 	DefaultSampleInterval    = 60 * time.Second
 	DefaultStaleFactor       = 3
+	DefaultWatchdogFactor    = 10
 	DefaultBatchSize         = 500
 	DefaultFlushInterval     = 2 * time.Second
 	DefaultRetryInterval     = 10 * time.Second
@@ -52,7 +53,7 @@ func defaultConfig() Config {
 		Buffer:       Buffer{Path: "./data/buffer.db", MaxSizeMB: DefaultMaxSizeMB},
 		Health:       Health{Listen: DefaultHealthListen},
 		Logging:      Logging{Level: "info", MaxSizeMB: 50, MaxBackups: 5},
-		Polling:      Polling{Fast: DefaultFast, Slow: DefaultSlow, SampleInterval: DefaultSampleInterval, StaleFactor: DefaultStaleFactor},
+		Polling:      Polling{Fast: DefaultFast, Slow: DefaultSlow, SampleInterval: DefaultSampleInterval, StaleFactor: DefaultStaleFactor, WatchdogFactor: DefaultWatchdogFactor},
 		TemplatesDir: "templates",
 	}
 }

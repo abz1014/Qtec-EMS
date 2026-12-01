@@ -69,6 +69,11 @@ type App struct {
 	agg      *agg.Aggregator
 	clock    *clockwatch.Watcher
 	health   *health.Server
+
+	// watchdogHold overrides DefaultWatchdogHold (tests).
+	watchdogHold time.Duration
+	// watchdogExit, when set, replaces the default exit (cancel Run with ErrWatchdog) (tests).
+	watchdogExit func(error)
 }
 
 // noDB is the sink's Store when the database cannot even be configured
@@ -241,9 +246,12 @@ func (a *App) Run(ctx context.Context) error {
 	sinkWG.Add(1)
 	go func() { defer sinkWG.Done(); a.sink.Run(sinkCtx) }()
 
+	ctx, cancelCause := context.WithCancelCause(ctx)
+	defer cancelCause(nil)
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	var wg sync.WaitGroup
+	a.startWatchdog(&wg, runCtx, cancelCause)
 	for _, w := range a.workers {
 		wg.Go(func() { _ = w.Run(runCtx) })
 	}
@@ -293,6 +301,9 @@ func (a *App) Run(ctx context.Context) error {
 			a.log.Warn("health shutdown", "err", err)
 		}
 		hcancel()
+	}
+	if errors.Is(context.Cause(ctx), ErrWatchdog) {
+		return errors.Join(ErrWatchdog, runErr)
 	}
 	return runErr
 }
