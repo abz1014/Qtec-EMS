@@ -1,13 +1,21 @@
 <#
 .SYNOPSIS
-  Apply db/migrations up or down with psql.
+  Apply db/migrations up or down with psql, tracking golang-migrate's schema_migrations table.
+.DESCRIPTION
+  up   [-Steps N]: apply pending NNNN_*.up.sql (version > current), ascending (default all).
+  down [-Steps N]: apply NNNN_*.down.sql for versions <= current, descending (default all).
+  Each file and its state update run in ONE psql --single-transaction. A file whose first line is
+  "-- ems:no-transaction" runs without one (state row dirty=true before, false after).
+  A dirty database is refused.
 .EXAMPLE
   .\apply-migrations.ps1 -Dsn postgres://ems@localhost:5432/ems_dev -Direction up
+  .\apply-migrations.ps1 -Dsn postgres://ems@localhost:5432/ems_dev -Direction down -Steps 1
   (password via PGPASSWORD or the DSN; it is masked in log output)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Dsn,
-    [Parameter(Mandatory = $true)][ValidateSet('up', 'down')][string]$Direction
+    [Parameter(Mandatory = $true)][ValidateSet('up', 'down')][string]$Direction,
+    [ValidateRange(0, 100000)][int]$Steps = 0
 )
 $ErrorActionPreference = 'Stop'
 
@@ -21,16 +29,60 @@ if (-not $psql) {
 $migDir = Join-Path $PSScriptRoot '..\migrations'
 $masked = $Dsn -replace '(://[^:/@]*):[^@]*@', '$1:****@'
 
+function Get-Ver([string]$name) { [int64]($name -replace '_.*$', '') }
+
+function Set-VerSql([int64]$v, [string]$dirty) {
+    if ($v -eq 0) { return 'DELETE FROM schema_migrations;' }
+    return "DELETE FROM schema_migrations; INSERT INTO schema_migrations (version, dirty) VALUES ($v, $dirty);"
+}
+
+function Invoke-Psql([string[]]$PsqlArgs) {
+    & $psql -X -q -v ON_ERROR_STOP=1 @PsqlArgs
+    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE)" }
+}
+
+function Get-Scalar([string]$sql) {
+    $out = & $psql -X -q -At -F ' ' -v ON_ERROR_STOP=1 -d $Dsn -c $sql
+    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE)" }
+    return ($out | Out-String).Trim()
+}
+
+Invoke-Psql @('-d', $Dsn, '-c', 'CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)')
+$row = Get-Scalar 'SELECT version, dirty FROM schema_migrations LIMIT 1'
+$cur = [int64]0; $dirty = 'f'
+if ($row) { $p = $row -split ' '; $cur = [int64]$p[0]; $dirty = $p[1] }
+if ($dirty -eq 't') {
+    throw "schema_migrations is dirty at version $cur ($masked): a previous migration failed part-way. Repair the schema by hand, then fix the state row."
+}
+
+$ups = Get-ChildItem $migDir -Filter '*.up.sql' | Sort-Object Name
+if (-not $ups) { throw "no up migrations found in $migDir" }
+$versions = @($ups | ForEach-Object { Get-Ver $_.Name })
+
 if ($Direction -eq 'up') {
-    $files = Get-ChildItem $migDir -Filter '*.up.sql' | Sort-Object Name
+    $files = $ups
 } else {
     $files = Get-ChildItem $migDir -Filter '*.down.sql' | Sort-Object Name -Descending
 }
-if (-not $files) { throw "no $Direction migrations found in $migDir" }
 
+$n = 0
 foreach ($f in $files) {
+    $v = Get-Ver $f.Name
+    if ($Direction -eq 'up') { if ($v -le $cur) { continue } } else { if ($v -gt $cur) { continue } }
+    if ($Steps -gt 0 -and $n -ge $Steps) { break }
+    if ($Direction -eq 'up') { $after = $v } else {
+        $lower = @($versions | Where-Object { $_ -lt $v })
+        $after = if ($lower) { ($lower | Measure-Object -Maximum).Maximum } else { 0 }
+    }
     Write-Host "[$Direction] $($f.Name) -> $masked"
-    & $psql -v ON_ERROR_STOP=1 --single-transaction -d $Dsn -f $f.FullName
-    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE) on $($f.Name)" }
+    $first = (Get-Content -LiteralPath $f.FullName -TotalCount 1)
+    if ($first -and $first.TrimEnd("`r") -eq '-- ems:no-transaction') {
+        Invoke-Psql @('-d', $Dsn, '-c', (Set-VerSql $v 'true'))
+        Invoke-Psql @('-d', $Dsn, '-f', $f.FullName)
+        Invoke-Psql @('-d', $Dsn, '-c', (Set-VerSql $after 'false'))
+    } else {
+        Invoke-Psql @('--single-transaction', '-d', $Dsn, '-f', $f.FullName, '-c', (Set-VerSql $after 'false'))
+    }
+    $cur = $after; $n++
 }
-Write-Host "done ($Direction)"
+Write-Host "done ($Direction, $n applied, version $cur)"

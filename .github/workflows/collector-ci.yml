@@ -59,13 +59,23 @@ jobs:
         with:
           version: v2.15.0
           working-directory: edge/collector
-      - name: Migrations up, down, up
+      - name: Migrations up, down, up, no-op up, migrate CLI version
         working-directory: .
         run: |
           chmod +x db/scripts/apply-migrations.sh
-          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
-          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" down
-          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
+          M=db/scripts/apply-migrations.sh
+          ver() { psql "$EMS_TEST_DSN" -Atc "SELECT version || '/' || dirty FROM schema_migrations"; }
+          $M "$EMS_TEST_DSN" up
+          $M "$EMS_TEST_DSN" down
+          $M "$EMS_TEST_DSN" up
+          before=$(ver)
+          $M "$EMS_TEST_DSN" up
+          after=$(ver)
+          [ "$before" = "$after" ] || { echo "second up changed version: $before -> $after"; exit 1; }
+          want=$((10#$(ls db/migrations/*.up.sql | xargs -n1 basename | cut -d_ -f1 | sort -n | tail -1)))
+          got=$(cd edge/collector && go run -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.3 -path ../../db/migrations -database "$EMS_TEST_DSN" version 2>&1 | tail -1)
+          echo "migrate CLI version: $got (want $want)"
+          [ "$got" = "$want" ] || { echo "version mismatch"; exit 1; }
       - name: go test -race
         run: go test -race -v ./...
 
