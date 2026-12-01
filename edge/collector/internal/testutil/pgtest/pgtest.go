@@ -1,0 +1,168 @@
+// Package pgtest creates throwaway PostgreSQL databases (with TimescaleDB and
+// the project migrations applied) for tests.
+//
+// Tests that call New are skipped unless EMS_TEST_DSN is set, e.g.
+//
+//	postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+//
+// The role in that DSN needs CREATEDB and the right to create the timescaledb
+// extension (a superuser in CI).
+package pgtest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// EnvDSN is the environment variable holding the admin DSN.
+const EnvDSN = "EMS_TEST_DSN"
+
+// New creates a fresh database named ems_it_<random hex>, installs the
+// timescaledb extension, applies every db/migrations/*.up.sql in ascending
+// order and returns a DSN for it. The database is dropped in t.Cleanup.
+// The test is skipped when EMS_TEST_DSN is unset.
+func New(t testing.TB) (dsn string) {
+	t.Helper()
+	adminDSN := os.Getenv(EnvDSN)
+	if adminDSN == "" {
+		t.Skipf("%s not set; skipping database test", EnvDSN)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	admin, err := pgx.Connect(ctx, adminDSN)
+	if err != nil {
+		t.Fatalf("pgtest: connect admin: %v", err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+
+	name, err := randomName()
+	if err != nil {
+		t.Fatalf("pgtest: random name: %v", err)
+	}
+	// name is "ems_it_" + hex, so it is safe to splice into SQL.
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("pgtest: create database: %v", err)
+	}
+	t.Cleanup(func() { drop(t, adminDSN, name) })
+
+	dsn, err = WithDatabase(adminDSN, name)
+	if err != nil {
+		t.Fatalf("pgtest: build dsn: %v", err)
+	}
+	if err := migrate(ctx, dsn); err != nil {
+		t.Fatalf("pgtest: migrate: %v", err)
+	}
+	return dsn
+}
+
+func randomName() (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "ems_it_" + hex.EncodeToString(b), nil
+}
+
+// WithDatabase returns dsn with its database name replaced by dbname. It
+// supports URL-style DSNs and keyword/value DSNs.
+func WithDatabase(dsn, dbname string) (string, error) {
+	if _, err := pgx.ParseConfig(dsn); err != nil {
+		return "", fmt.Errorf("parse dsn: %w", err)
+	}
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", fmt.Errorf("parse dsn url: %w", err)
+		}
+		u.Path = "/" + dbname
+		u.RawPath = ""
+		return u.String(), nil
+	}
+	// Keyword/value form: a later dbname overrides an earlier one.
+	return dsn + " dbname=" + dbname, nil
+}
+
+func migrate(ctx context.Context, dsn string) error {
+	dir, err := FindMigrationsDir()
+	if err != nil {
+		return err
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+	if err != nil {
+		return err
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		return fmt.Errorf("no *.up.sql files in %s", dir)
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect new database: %w", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	// The extension must be the first thing created in a fresh session.
+	if _, err := conn.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS timescaledb"); err != nil {
+		return fmt.Errorf("create extension timescaledb: %w", err)
+	}
+	for _, f := range files {
+		sql, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		// No arguments: simple protocol, so a multi-statement file is allowed
+		// and runs as one implicit transaction.
+		if _, err := conn.Exec(ctx, string(sql)); err != nil {
+			return fmt.Errorf("apply %s: %w", filepath.Base(f), err)
+		}
+	}
+	return nil
+}
+
+// FindMigrationsDir walks up from the working directory until it finds a
+// db/migrations directory.
+func FindMigrationsDir() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	dir := wd
+	for {
+		cand := filepath.Join(dir, "db", "migrations")
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			return cand, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("db/migrations not found above %s", wd)
+		}
+		dir = parent
+	}
+}
+
+func drop(t testing.TB, adminDSN, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := pgx.Connect(ctx, adminDSN)
+	if err != nil {
+		t.Errorf("pgtest: cleanup connect: %v", err)
+		return
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	_, _ = admin.Exec(ctx,
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", name)
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		t.Errorf("pgtest: drop database %s: %v", name, err)
+	}
+}
