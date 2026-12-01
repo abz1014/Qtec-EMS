@@ -1,0 +1,166 @@
+// Command emssim is a standalone Modbus TCP simulator of PM5500 meters with
+// increasing energy counters. It is the fallback for the Phase 2a soak test
+// when the Modbus Slave program's evaluation limits block long runs.
+//
+// Usage:
+//
+//	emssim [-listen 127.0.0.1:5020] [-units 10,11,12,13] [-tick 1s]
+//
+// -listen must be a loopback address. Interactive commands on stdin:
+//
+//	o <unit>  toggle the unit offline (silent, clients time out) / online
+//	r <unit>  reset the unit's energy counters to 0 (counter reset test)
+//	s         print status (online, p_total, e_act_del per unit)
+//	q         quit
+//
+// Ctrl+C also quits cleanly. The simulator is read-only (writes are refused).
+package main
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"time"
+
+	"qtech-ems/edge/collector/test/simserver"
+)
+
+const statusEvery = 60 * time.Second
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "emssim:", err)
+		os.Exit(1)
+	}
+}
+
+// validateListen rejects any non-loopback listen address.
+func validateListen(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("bad -listen %q: %w", addr, err)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 0 || p > 65535 {
+		return fmt.Errorf("bad port in -listen %q", addr)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("-listen %q is not a loopback address (use 127.0.0.1 or ::1)", addr)
+	}
+	return nil
+}
+
+// parseUnits parses "10,11,12,13".
+func parseUnits(s string) ([]uint8, error) {
+	var out []uint8
+	seen := map[int]bool{}
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 247 {
+			return nil, fmt.Errorf("bad unit %q (want 1..247)", p)
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, uint8(n))
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("-units is empty")
+	}
+	return out, nil
+}
+
+func logf(out io.Writer, format string, a ...any) {
+	_, _ = fmt.Fprintf(out, "%s %s\n", time.Now().Format("2006-01-02T15:04:05.000Z07:00"), fmt.Sprintf(format, a...))
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	fs := flag.NewFlagSet("emssim", flag.ContinueOnError)
+	fs.SetOutput(out)
+	listen := fs.String("listen", "127.0.0.1:5020", "Modbus TCP listen address (loopback only)")
+	units := fs.String("units", "10,11,12,13", "comma-separated unit IDs to simulate")
+	tick := fs.Duration("tick", time.Second, "simulation tick interval")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := validateListen(*listen); err != nil {
+		return err
+	}
+	ids, err := parseUnits(*units)
+	if err != nil {
+		return err
+	}
+	if *tick <= 0 {
+		return fmt.Errorf("-tick must be positive")
+	}
+
+	srv, err := simserver.Start(*listen)
+	if err != nil {
+		return err
+	}
+	defer srv.Stop()
+	sim := NewSim(srv, ids)
+	logf(out, "emssim listening on %s units=%v tick=%s (commands: o <unit>, r <unit>, s, q)", srv.Addr(), ids, *tick)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	lines := make(chan string)
+	go func() {
+		sc := bufio.NewScanner(in)
+		for sc.Scan() {
+			select {
+			case lines <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	tk := time.NewTicker(*tick)
+	defer tk.Stop()
+	st := time.NewTicker(statusEvery)
+	defer st.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			logf(out, "shutting down")
+			return nil
+		case now := <-tk.C:
+			sim.Tick(now.Sub(last))
+			last = now
+		case <-st.C:
+			logf(out, "status\n%s", sim.Status())
+		case line := <-lines:
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			res, err := sim.Apply(line)
+			if err != nil {
+				logf(out, "command %q: error: %v", strings.TrimSpace(line), err)
+				continue
+			}
+			logf(out, "command %q: %s", strings.TrimSpace(line), res.Msg)
+			if res.Quit {
+				return nil
+			}
+		}
+	}
+}
