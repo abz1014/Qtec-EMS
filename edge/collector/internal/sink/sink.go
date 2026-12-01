@@ -9,9 +9,9 @@
 //   - A batch is only dropped from memory after it was committed to the
 //     database or appended to the buffer. If both fail the rows stay in the
 //     memory queue (bounded by Config.MemQueueMax) and are retried.
-//   - When the memory queue overflows, the oldest samples go first; counters
-//     and events are only dropped when no samples are left, events before
-//     counters, and that is logged at error level.
+//   - When the memory queue overflows, the oldest samples go first, then
+//     1-minute aggregates, then events; counters are the last resort. Anything
+//     beyond samples is logged at error level.
 //   - Replays are idempotent: every row has a deterministic key (tag, time) or
 //     (event id, time) and the database ignores duplicates (ON CONFLICT DO
 //     NOTHING). A crash between a committed Write and the buffer Ack, a failed
@@ -100,14 +100,29 @@ func (c *Config) applyDefaults() {
 // Stats is a snapshot of sink counters, mainly for tests and diagnostics.
 type Stats struct {
 	// Enqueued is the number of rows accepted by Enqueue (including internal
-	// buffer_eviction events).
+	// buffer_eviction events and aggregates).
 	Enqueued int64
+	// EnqueuedAggregates is the part of Enqueued that are 1-minute aggregates.
+	EnqueuedAggregates int64
+	// WrittenAggregates counts aggregates handed to successful database
+	// writes (live and backfill; rows the database already had included).
+	WrittenAggregates int64
+	// BufferedAggregates counts aggregates appended to the SQLite buffer.
+	BufferedAggregates int64
+	// DroppedMemAggregates counts aggregates dropped by memory queue overflow.
+	DroppedMemAggregates int64
+	// DeadLetteredAggregates is the part of DeadLettered that are aggregates.
+	DeadLetteredAggregates int64
+	// DroppedInvalidAggregates is the part of DroppedStale that are aggregates
+	// failing model.Aggregate.Valid (e.g. stale quality, bad bucket).
+	DroppedInvalidAggregates int64
 	// WrittenLive and WrittenBackfill count rows handed to successful database
 	// writes (rows the database already had are included).
 	WrittenLive, WrittenBackfill int64
 	// Buffered is the number of rows appended to the SQLite buffer.
 	Buffered int64
-	// DroppedStale counts rows rejected for a non-persistable quality.
+	// DroppedStale counts rows rejected for a non-persistable quality or, for
+	// aggregates, for failing validation.
 	DroppedStale int64
 	// DroppedMemSamples/Counters/Events count rows dropped by memory queue overflow.
 	DroppedMemSamples, DroppedMemCounters, DroppedMemEvents int64
@@ -187,7 +202,8 @@ func (s *Sink) Stats() Stats {
 
 // Enqueue adds rows to the memory queue. It never blocks on I/O and the
 // caller may reuse b afterwards. Rows with a non-persistable quality (stale or
-// unknown) are dropped, logged and counted, never written.
+// unknown) and invalid aggregates are dropped, logged and counted, never
+// written.
 func (s *Sink) Enqueue(b model.Batch) {
 	var in model.Batch
 	var stale int
@@ -211,31 +227,48 @@ func (s *Sink) Enqueue(b model.Batch) {
 			}
 		}
 	}
+	var badAgg int
+	if len(b.Aggregates) > 0 {
+		in.Aggregates = make([]model.Aggregate, 0, len(b.Aggregates))
+		for _, a := range b.Aggregates {
+			if a.Valid() == nil {
+				in.Aggregates = append(in.Aggregates, a)
+			} else {
+				stale++
+				badAgg++
+			}
+		}
+	}
 	in.Events = append(in.Events, b.Events...)
 	if stale > 0 {
 		s.log.Warn("sink: dropped rows with non-persistable quality", "rows", stale)
 	}
-	s.add(in, stale)
+	s.add(in, stale, badAgg)
 }
 
-// add appends already-filtered rows to the queue.
-func (s *Sink) add(in model.Batch, stale int) {
+// add appends already-filtered rows to the queue. badAgg is the part of stale
+// that are invalid aggregates.
+func (s *Sink) add(in model.Batch, stale, badAgg int) {
 	s.mu.Lock()
 	s.counters.DroppedStale += int64(stale)
+	s.counters.DroppedInvalidAggregates += int64(badAgg)
 	if s.closed {
 		s.counters.DroppedClosed += int64(in.Len())
 		s.mu.Unlock()
 		if in.Len() > 0 {
 			s.log.Error("sink: rows enqueued after Close were dropped",
-				"samples", len(in.Samples), "counters", len(in.Counters), "events", len(in.Events))
+				"samples", len(in.Samples), "aggregates", len(in.Aggregates),
+				"counters", len(in.Counters), "events", len(in.Events))
 		}
 		return
 	}
 	s.counters.Enqueued += int64(in.Len())
+	s.counters.EnqueuedAggregates += int64(len(in.Aggregates))
 	// Direct appends: the queue slices are owned by the sink, and Batch.Append
 	// would copy the whole queue on every Enqueue.
 	s.queue.Samples = append(s.queue.Samples, in.Samples...)
 	s.queue.Counters = append(s.queue.Counters, in.Counters...)
+	s.queue.Aggregates = append(s.queue.Aggregates, in.Aggregates...)
 	s.queue.Events = append(s.queue.Events, in.Events...)
 	dr := s.capLocked()
 	n := s.queue.Len()
@@ -247,6 +280,7 @@ func (s *Sink) add(in model.Batch, stale int) {
 
 	metrics.RowsEnqueued.WithLabelValues(metrics.TableSample).Add(float64(len(in.Samples)))
 	metrics.RowsEnqueued.WithLabelValues(metrics.TableCounter).Add(float64(len(in.Counters)))
+	metrics.RowsEnqueued.WithLabelValues(metrics.TableAggregate).Add(float64(len(in.Aggregates)))
 	metrics.RowsEnqueued.WithLabelValues(metrics.TableEvent).Add(float64(len(in.Events)))
 	s.reportDrops(dr, logNow)
 	if n >= s.cfg.BatchSize {
@@ -257,12 +291,12 @@ func (s *Sink) add(in model.Batch, stale int) {
 	}
 }
 
-type drops struct{ samples, counters, events int }
+type drops struct{ samples, aggregates, counters, events int }
 
-func (d drops) total() int { return d.samples + d.counters + d.events }
+func (d drops) total() int { return d.samples + d.aggregates + d.counters + d.events }
 
-// capLocked enforces MemQueueMax. Oldest samples go first, then events, then
-// counters (the last resort). The caller holds s.mu.
+// capLocked enforces MemQueueMax. Oldest samples go first, then aggregates,
+// then events, then counters (the last resort). The caller holds s.mu.
 func (s *Sink) capLocked() drops {
 	var d drops
 	over := s.queue.Len() - s.cfg.MemQueueMax
@@ -278,11 +312,14 @@ func (s *Sink) capLocked() drops {
 	}
 	d.samples = take(len(s.queue.Samples))
 	s.queue.Samples = dropFront(s.queue.Samples, d.samples)
+	d.aggregates = take(len(s.queue.Aggregates))
+	s.queue.Aggregates = dropFront(s.queue.Aggregates, d.aggregates)
 	d.events = take(len(s.queue.Events))
 	s.queue.Events = dropFront(s.queue.Events, d.events)
 	d.counters = take(len(s.queue.Counters))
 	s.queue.Counters = dropFront(s.queue.Counters, d.counters)
 	s.counters.DroppedMemSamples += int64(d.samples)
+	s.counters.DroppedMemAggregates += int64(d.aggregates)
 	s.counters.DroppedMemEvents += int64(d.events)
 	s.counters.DroppedMemCounters += int64(d.counters)
 	return d
@@ -307,14 +344,16 @@ func (s *Sink) reportDrops(d drops, logNow bool) {
 		return
 	}
 	metrics.BufferDroppedRows.WithLabelValues(metrics.TableSample).Add(float64(d.samples))
+	metrics.BufferDroppedRows.WithLabelValues(metrics.TableAggregate).Add(float64(d.aggregates))
 	metrics.BufferDroppedRows.WithLabelValues(metrics.TableCounter).Add(float64(d.counters))
 	metrics.BufferDroppedRows.WithLabelValues(metrics.TableEvent).Add(float64(d.events))
 	if !logNow {
 		return
 	}
-	if d.counters > 0 || d.events > 0 {
-		s.log.Error("sink: memory queue overflow dropped counters/events (no samples left)",
-			"samples", d.samples, "counters", d.counters, "events", d.events, "max", s.cfg.MemQueueMax)
+	if d.aggregates > 0 || d.counters > 0 || d.events > 0 {
+		s.log.Error("sink: memory queue overflow dropped aggregates/counters/events (no samples left)",
+			"samples", d.samples, "aggregates", d.aggregates, "counters", d.counters, "events", d.events,
+			"max", s.cfg.MemQueueMax)
 		return
 	}
 	s.log.Warn("sink: memory queue overflow dropped oldest samples", "samples", d.samples, "max", s.cfg.MemQueueMax)
@@ -404,7 +443,7 @@ func (s *Sink) flush(dbCtx, parent context.Context, force bool) {
 		s.toBuffer(parent, b)
 		return
 	}
-	for len(b.Samples)+len(b.Counters)+len(b.Events) > 0 {
+	for b.Len() > 0 {
 		chunk, rest := splitChunk(b, s.cfg.BatchSize)
 		b = rest
 		if !s.DBUp() {
@@ -418,7 +457,10 @@ func (s *Sink) flush(dbCtx, parent context.Context, force bool) {
 			s.toBuffer(parent, chunk)
 			continue
 		}
-		s.addCounter(func(c *Stats) { c.WrittenLive += int64(chunk.Len()) })
+		s.addCounter(func(c *Stats) {
+			c.WrittenLive += int64(chunk.Len())
+			c.WrittenAggregates += int64(len(chunk.Aggregates))
+		})
 	}
 }
 
@@ -429,8 +471,8 @@ func (s *Sink) warnSkipped(res store.WriteResult) {
 	}
 }
 
-// splitChunk takes up to n rows from b in the order samples, counters,
-// events.
+// splitChunk takes up to n rows from b in the order samples, aggregates,
+// counters, events.
 func splitChunk(b model.Batch, n int) (chunk, rest model.Batch) {
 	take := func(avail int) int {
 		k := min(avail, n)
@@ -439,6 +481,8 @@ func splitChunk(b model.Batch, n int) (chunk, rest model.Batch) {
 	}
 	k := take(len(b.Samples))
 	chunk.Samples, rest.Samples = b.Samples[:k], b.Samples[k:]
+	k = take(len(b.Aggregates))
+	chunk.Aggregates, rest.Aggregates = b.Aggregates[:k], b.Aggregates[k:]
 	k = take(len(b.Counters))
 	chunk.Counters, rest.Counters = b.Counters[:k], b.Counters[k:]
 	k = take(len(b.Events))
@@ -502,11 +546,15 @@ func (s *Sink) toBuffer(parent context.Context, b model.Batch) {
 	if err != nil {
 		s.bufOK.Store(false)
 		s.log.Error("sink: buffer append failed, keeping rows in memory",
-			"err", err, "samples", len(b.Samples), "counters", len(b.Counters), "events", len(b.Events))
+			"err", err, "samples", len(b.Samples), "aggregates", len(b.Aggregates),
+			"counters", len(b.Counters), "events", len(b.Events))
 		s.requeue(b)
 	} else {
 		s.bufOK.Store(true)
-		s.addCounter(func(c *Stats) { c.Buffered += int64(b.Len()) })
+		s.addCounter(func(c *Stats) {
+			c.Buffered += int64(b.Len())
+			c.BufferedAggregates += int64(len(b.Aggregates))
+		})
 	}
 	if ev.Total() > 0 {
 		s.evicted(ev)
@@ -516,16 +564,19 @@ func (s *Sink) toBuffer(parent context.Context, b model.Batch) {
 // evicted logs a buffer eviction and enqueues a buffer_eviction event.
 func (s *Sink) evicted(ev buffer.Evicted) {
 	detail := map[string]any{
-		"samples":  strconv.Itoa(ev.Samples),
-		"counters": strconv.Itoa(ev.Counters),
-		"events":   strconv.Itoa(ev.Events),
+		"samples":    strconv.Itoa(ev.Samples),
+		"aggregates": strconv.Itoa(ev.Aggregates),
+		"counters":   strconv.Itoa(ev.Counters),
+		"events":     strconv.Itoa(ev.Events),
 	}
 	if ev.Counters > 0 {
-		s.log.Error("sink: buffer full, evicted counter rows", "samples", ev.Samples, "counters", ev.Counters, "events", ev.Events)
+		s.log.Error("sink: buffer full, evicted counter rows", "samples", ev.Samples, "aggregates", ev.Aggregates,
+			"counters", ev.Counters, "events", ev.Events)
 	} else {
-		s.log.Warn("sink: buffer full, evicted rows", "samples", ev.Samples, "counters", ev.Counters, "events", ev.Events)
+		s.log.Warn("sink: buffer full, evicted rows", "samples", ev.Samples, "aggregates", ev.Aggregates,
+			"counters", ev.Counters, "events", ev.Events)
 	}
-	s.add(model.Batch{Events: []model.Event{model.NewEvent(model.EventBufferEviction, nil, detail)}}, 0)
+	s.add(model.Batch{Events: []model.Event{model.NewEvent(model.EventBufferEviction, nil, detail)}}, 0, 0)
 }
 
 func (s *Sink) backfillLoop(ctx context.Context) {
@@ -563,7 +614,10 @@ func (s *Sink) backfill(ctx context.Context) {
 			}
 			return
 		}
-		s.addCounter(func(c *Stats) { c.WrittenBackfill += int64(b.Len()) })
+		s.addCounter(func(c *Stats) {
+			c.WrittenBackfill += int64(b.Len())
+			c.WrittenAggregates += int64(len(b.Aggregates))
+		})
 		// A failure (or crash) between the commit above and this Ack only
 		// replays the chunk; the database ignores the duplicates.
 		ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.CloseTimeout)
@@ -623,9 +677,10 @@ func (s *Sink) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	if rem.Len() > 0 {
 		s.log.Error("sink: rows not persisted at close",
-			"samples", len(rem.Samples), "counters", len(rem.Counters), "events", len(rem.Events))
-		return fmt.Errorf("sink: %w: %d samples, %d counters, %d events",
-			ErrNotPersisted, len(rem.Samples), len(rem.Counters), len(rem.Events))
+			"samples", len(rem.Samples), "aggregates", len(rem.Aggregates),
+			"counters", len(rem.Counters), "events", len(rem.Events))
+		return fmt.Errorf("sink: %w: %d samples, %d aggregates, %d counters, %d events",
+			ErrNotPersisted, len(rem.Samples), len(rem.Aggregates), len(rem.Counters), len(rem.Events))
 	}
 	return nil
 }

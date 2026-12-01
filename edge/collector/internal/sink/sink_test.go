@@ -44,8 +44,10 @@ type fakeStore struct {
 	calls     []call
 	keys      map[string]int
 	bad       []string
-	started   chan struct{}  // receives once a write reaches the gate
-	poison    map[int64]bool // counter values whose batch fails with SQLSTATE 22003
+	started   chan struct{}              // receives once a write reaches the gate
+	poison    map[int64]bool             // counter values whose batch fails with SQLSTATE 22003
+	poisonAgg map[string]bool            // aggregate tag keys whose batch fails with SQLSTATE 22003
+	aggs      map[string]model.Aggregate // stored aggregates by (device, tag, bucket)
 }
 
 func newFake() *fakeStore {
@@ -113,7 +115,24 @@ func (f *fakeStore) Write(ctx context.Context, b model.Batch, path store.Path) (
 			return store.WriteResult{}, &pgconn.PgError{Code: "22003", Message: "numeric value out of range"}
 		}
 	}
+	for _, a := range b.Aggregates {
+		if f.poisonAgg[a.TagKey] {
+			c.rejected = true
+			f.calls = append(f.calls, c)
+			return store.WriteResult{}, &pgconn.PgError{Code: "22003", Message: "numeric value out of range"}
+		}
+	}
 	var res store.WriteResult
+	for _, a := range b.Aggregates {
+		k := fmt.Sprintf("a|%s|%s|%d", a.DeviceID, a.TagKey, a.Bucket.UnixMilli())
+		if f.aggs == nil {
+			f.aggs = map[string]model.Aggregate{}
+		}
+		if _, ok := f.aggs[k]; !ok {
+			f.aggs[k] = a // ON CONFLICT DO NOTHING keeps the first
+		}
+		f.put(k, &res.Aggregates)
+	}
 	for _, s := range b.Samples {
 		if !s.Quality.Persistable() {
 			f.bad = append(f.bad, "sample "+s.TagKey)
