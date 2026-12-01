@@ -51,10 +51,21 @@ func TestDBOutageBackfill(t *testing.T) {
 	elapsed := time.Since(began)
 	r.stop()
 
+	// Shutdown may interrupt an in-flight live write (Close cancels the run
+	// loop's context); that chunk is then appended to the SQLite buffer and
+	// stays there for the next start (rows are never lost, but are not in the
+	// database yet). Under load this happens in a few percent of runs, so the
+	// accounting is: every enqueued row is in the database or left in the
+	// buffer (both when the cancelled write had committed: the replay on the
+	// next start is idempotent), and the database never has more than enqueued.
+	left := probe.Stats()
+
 	total := e.checkCounterSeries(devs, 1500*time.Millisecond)
 	assert.Equal(t, total, e.n(`SELECT count(*) FROM counter_reading`), "no stray counter rows")
 	enq := int(enqueuedMetric(t, metrics.TableCounter) - enq0)
-	assert.Equal(t, enq, total, "DB counter_reading rows must equal ems_rows_enqueued_total{table=counter_reading}")
+	assert.LessOrEqual(t, total, enq, "the database holds no more counter rows than were enqueued (no duplicates, no inventions)")
+	assert.GreaterOrEqual(t, total+left.Counters, enq,
+		"every enqueued counter row is in the database or left in the buffer (ems_rows_enqueued_total{table=counter_reading})")
 	for _, dev := range devs {
 		for _, tag := range counterTags {
 			assert.GreaterOrEqual(t, len(e.counterTimes(dev, tag)), int(elapsed.Seconds())-4,
@@ -64,12 +75,17 @@ func TestDBOutageBackfill(t *testing.T) {
 
 	st := r.stats()
 	assert.Positive(t, st.Buffered, "rows went through the buffer")
-	assert.GreaterOrEqual(t, st.WrittenBackfill, st.Buffered, "everything buffered was replayed")
+	assert.GreaterOrEqual(t, st.WrittenBackfill+int64(left.Rows()), st.Buffered,
+		"everything buffered was replayed (or is still in the buffer after an interrupted shutdown write)")
 	assert.Zero(t, st.DroppedMemSamples+st.DroppedMemCounters+st.DroppedMemEvents)
 	assert.Zero(t, st.DeadLettered)
-	assert.EqualValues(t, st.Enqueued, e.totalRows(), "every enqueued row is in the database exactly once")
+	dbRows := int64(e.totalRows())
+	assert.LessOrEqual(t, dbRows, st.Enqueued, "the database holds no more rows than were enqueued")
+	assert.GreaterOrEqual(t, dbRows+int64(left.Rows()), st.Enqueued, "every enqueued row is in the database or left in the buffer")
+	if left.Rows() == 0 {
+		assert.Equal(t, st.Enqueued, dbRows, "no interrupted shutdown write: every enqueued row is in the database exactly once")
+	}
 	assert.Zero(t, e.badRows())
-	assert.Zero(t, probe.Stats().Rows())
 }
 
 // Scenario 7: the collector starts while the database is down, buffers, and

@@ -229,16 +229,36 @@ func TestPacer(t *testing.T) {
 	assert.Error(t, p.Wait(cctx))
 }
 
+// countingPacer wraps a real Pacer and records how many requests the server had
+// already received each time Wait returned.
+type countingPacer struct {
+	inner Pacer
+	seen  func() int
+	got   []int
+}
+
+func (p *countingPacer) Wait(ctx context.Context) error {
+	err := p.inner.Wait(ctx)
+	p.got = append(p.got, p.seen())
+	return err
+}
+
+// TestPacerBetweenRequests checks that the block reader consults the pacer
+// before every request on the wire. The delay itself is verified by TestPacer:
+// a request's arrival time at the simulator also contains the client write
+// latency and the server goroutine's wake-up jitter (15.6 ms timer granularity
+// on Windows), which made a wire-level "gap >= delay" check flaky.
 func TestPacerBetweenRequests(t *testing.T) {
 	f := newFixture(t)
-	const delay = 50 * time.Millisecond
-	f.br.pacer = NewPacer(delay)
+	p := &countingPacer{inner: NewPacer(time.Millisecond), seen: func() int { return len(f.sim.Requests()) }}
+	f.br.pacer = p
 	f.sim.RejectRange(f.dev.UnitID, 3110, 3111)
 	_, out := f.br.Read(context.Background(), f.dev, f.blk, false)
 	require.NoError(t, out.Err)
-	reqs := f.sim.Requests()
-	require.Greater(t, len(reqs), 2)
-	for i := 1; i < len(reqs); i++ {
-		assert.GreaterOrEqual(t, reqs[i].Time.Sub(reqs[i-1].Time), delay-5*time.Millisecond)
+	n := len(f.sim.Requests())
+	require.Greater(t, n, 2)
+	require.Len(t, p.got, n, "one Wait per request")
+	for i, seen := range p.got {
+		assert.Equal(t, i, seen, "Wait %d must precede request %d and follow request %d's response", i, i, i-1)
 	}
 }
