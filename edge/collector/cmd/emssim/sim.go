@@ -34,6 +34,8 @@ var sqrt3 = math.Sqrt(3)
 type meter struct {
 	id     uint8
 	online bool
+	gap    bool    // block-split test: ranges 3034-3035 and 3094-3109 answer exception 02
+	pfRaw  float64 // forced raw PF register value (0 = computed from P and S)
 	phase  float64 // radians, differs per unit
 
 	// nominal values (before variation)
@@ -171,6 +173,9 @@ func (s *Sim) publish(m *meter) {
 	if sApp > 0 {
 		pf = m.pTotal / sApp
 	}
+	if m.pfRaw != 0 {
+		pf = m.pfRaw
+	}
 	f(regPF, pf)
 	f(regHz, 50+0.02*math.Sin(2*math.Pi*s.t/120+m.phase))
 	s.srv.SetInt64(m.id, regEActDel, m.eActDel)
@@ -201,8 +206,18 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 		return Result{Msg: "quit requested", Quit: true}, nil
 	case "s":
 		return Result{Msg: s.statusLocked()}, nil
-	case "o", "r":
-		if len(fields) != 2 {
+	case "alloff", "allon":
+		on := fields[0] == "allon"
+		for _, id := range s.order {
+			s.setOnline(s.meters[id], on)
+		}
+		return Result{Msg: fmt.Sprintf("all %d units %s", len(s.order), map[bool]string{true: "online", false: "offline (silent)"}[on])}, nil
+	case "on", "off", "o", "r", "pf", "gap":
+		want := 2
+		if fields[0] == "pf" || fields[0] == "gap" {
+			want = 3
+		}
+		if len(fields) != want {
 			return Result{}, fmt.Errorf("usage: %s <unit>", fields[0])
 		}
 		n, err := strconv.Atoi(fields[1])
@@ -213,21 +228,72 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 		if m == nil {
 			return Result{}, fmt.Errorf("unit %d not simulated", n)
 		}
-		if fields[0] == "o" {
-			m.online = !m.online
-			if m.online {
-				s.srv.SetUnitMode(m.id, simserver.Normal)
-				return Result{Msg: fmt.Sprintf("unit %d online", m.id)}, nil
+		switch fields[0] {
+		case "o":
+			s.setOnline(m, !m.online)
+			return Result{Msg: unitState(m)}, nil
+		case "on", "off":
+			s.setOnline(m, fields[0] == "on")
+			return Result{Msg: unitState(m)}, nil
+		case "pf":
+			switch fields[2] {
+			case "lead":
+				m.pfRaw = pfRawLead
+			case "lag":
+				m.pfRaw = pfRawLag
+			case "auto":
+				m.pfRaw = 0
+			default:
+				return Result{}, fmt.Errorf("usage: pf <unit> lead|lag")
 			}
-			s.srv.SetUnitMode(m.id, simserver.Silent)
-			return Result{Msg: fmt.Sprintf("unit %d offline (silent)", m.id)}, nil
+			s.publish(m)
+			return Result{Msg: fmt.Sprintf("unit %d pf %s (raw %.2f)", m.id, fields[2], m.pfRaw)}, nil
+		case "gap":
+			switch fields[2] {
+			case "on":
+				if !m.gap {
+					s.srv.RejectRange(m.id, 3034, 3035)
+					s.srv.RejectRange(m.id, 3094, 3109)
+				}
+				m.gap = true
+			case "off":
+				s.srv.ClearRejects(m.id)
+				m.gap = false
+			default:
+				return Result{}, fmt.Errorf("usage: gap <unit> on|off")
+			}
+			return Result{Msg: fmt.Sprintf("unit %d gap %s", m.id, fields[2])}, nil
 		}
 		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec = 0, 0, 0, 0
 		m.remActDel, m.remReactDel = 0, 0
 		s.publish(m)
 		return Result{Msg: fmt.Sprintf("unit %d energy counters reset to 0", m.id)}, nil
 	}
-	return Result{}, fmt.Errorf("unknown command %q (o <unit>, r <unit>, s, q)", fields[0])
+	return Result{}, fmt.Errorf("unknown command %q (o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, alloff, allon, s, q)", fields[0])
+}
+
+// Raw PF register values: lag 0.92 gives pf_total 0.92; lead 1.05 gives
+// pf_total 0.95 with pf_total_lead 1 (soak doc section 6.6).
+const (
+	pfRawLag  = 0.92
+	pfRawLead = 1.05
+)
+
+// setOnline switches a unit between Normal and Silent. Caller holds s.mu.
+func (s *Sim) setOnline(m *meter, on bool) {
+	m.online = on
+	if on {
+		s.srv.SetUnitMode(m.id, simserver.Normal)
+	} else {
+		s.srv.SetUnitMode(m.id, simserver.Silent)
+	}
+}
+
+func unitState(m *meter) string {
+	if m.online {
+		return fmt.Sprintf("unit %d online", m.id)
+	}
+	return fmt.Sprintf("unit %d offline (silent)", m.id)
 }
 
 // Status returns the per-unit status text.
@@ -248,7 +314,7 @@ func (s *Sim) statusLocked() string {
 		if !m.online {
 			st = "offline"
 		}
-		fmt.Fprintf(&b, "unit %d %s p_total=%.3f kW e_act_del=%d Wh", m.id, st, m.pTotal, m.eActDel)
+		fmt.Fprintf(&b, "unit %d %s p_total=%.3f kW e_act_del=%d Wh pf_raw=%.2f gap=%t", m.id, st, m.pTotal, m.eActDel, m.pfRaw, m.gap)
 	}
 	return b.String()
 }

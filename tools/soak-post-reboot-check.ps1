@@ -154,9 +154,11 @@ $portUp = $false; $c = New-Object Net.Sockets.TcpClient
 try { $ar = $c.BeginConnect('127.0.0.1', 5020, $null, $null); $portUp = $ar.AsyncWaitHandle.WaitOne(1000) -and $c.Connected } catch { } finally { $c.Close() }
 if ($portUp) { W "- emssim: answering on 127.0.0.1:5020 (PIDs: $(($sim | ForEach-Object { $_.Id }) -join ','))" }
 else {
-    W '- emssim: NOT running (it is not a service). Start it by hand, the collector reports comm_fail until then:'
-    W ('  `"{0}" -listen 127.0.0.1:5020 -units 10,11,12,13`' -f $SimExe)
-    Write-Host "  >>> start emssim now:  Start-Process -WindowStyle Hidden '$SimExe' -ArgumentList '-listen','127.0.0.1:5020','-units','10,11,12,13'" -ForegroundColor Yellow
+    $simState = Join-Path (Split-Path $RunDir -Parent) 'emssim-state.json'
+    $simCmd = "& '$SimExe' -listen 127.0.0.1:5020 -units 10,11,12,13 -control 127.0.0.1:5021 -state '$simState'"
+    W '- emssim: NOT running (it is not a service). Start it by hand; with -state the counters continue (no counter_reset), the collector reports comm_fail until then:'
+    W ('  `{0}`' -f $simCmd)
+    Write-Host "  >>> start emssim now (own console):  $simCmd" -ForegroundColor Yellow
 }
 
 # ---- reboot_end and soak_check
@@ -187,7 +189,7 @@ else {
     $c5 = ''; foreach ($c in [regex]::Split($r.Out, '(?m)^=== ')) { if ($c.StartsWith('5. COUNTER')) { $c5 = $c } }
     $unexpl = ([regex]::Matches($c5, '(?m)\|\s*f\s*$')).Count
     W "- soak_check over run_start..now with reboot window: gaps(1)=$gaps, duplicates(2/2b/2c)=$dup/$dup2/$dup3, unexplained counter decreases(5)=$unexpl; full output: $(Split-Path $out -Leaf)"
-    W '- Expected after a reboot: counter_reset events (emssim restarted by hand) and comm_fail rows between boot and emssim start; both are explained, not failures.'
+    W '- Expected after a reboot: comm_fail rows between boot and the emssim start (explained). If emssim was started without -state, counter_reset events are explained too.'
     if ($gaps -ne 0) { $fail += "gaps outside excluded windows: $gaps" }
     if ($dup -ne 0 -or $dup2 -ne 0 -or $dup3 -ne 0) { $fail += 'duplicates present' }
     if ($unexpl -ne 0) { $fail += "unexplained counter decreases: $unexpl" }

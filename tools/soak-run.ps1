@@ -8,13 +8,15 @@
   and the collector service is up. It then, without any further input:
     - runs preflight (service, healthz db=true, emssim on 5020, time sync, versions, git HEAD),
     - executes the disruption timeline (offsets from start, see -Compressed):
-        T+0:30  emssim killed for 5 min, then restarted detached
+        T+0:30  all emssim units offline ("alloff" on the emssim control port
+                127.0.0.1:5021) for 5 min, then "allon" (simulated cable pull;
+                meter counters are NOT reset)
         T+1:00  postgresql-x64-17 stopped for 30 min, then started
         T+2:00  Restart-Service QtechEmsCollector
         T+2:30  PC reboot: NOT done by this script (recorded as deferred; run
                 tools\soak-post-reboot-check.ps1 after you reboot)
-        T+3:00  PF lead/lag flip, T+3:30 block split: need Modbus Slave (emssim has
-                no command for them) -> recorded "manual/not run"
+        T+3:00  "pf 11 lead" for 5 min, then "pf 11 lag" (F8e from sample rows)
+        T+3:30  "gap 10 on", left on to the end (F8f: block_split event, tags good)
         T+4:30  collector service process killed, SCM must restart it within 30 s
     - captures /metrics with a label before every stop and samples every 30 min,
     - writes exact UTC start/end of every disruption to disruptions.csv,
@@ -39,6 +41,9 @@
 .PARAMETER NoServiceControl
   Test mode: never touch Windows services (PostgreSQL, collector); those steps are
   logged as SIMULATED. emssim is still really killed and restarted. No elevation needed.
+.PARAMETER KillSimAt
+  Optional extra test (default 0 = off): minutes from start (full scale) at which the emssim
+  PROCESS is killed for 2 min and restarted with its saved state (counters must not reset).
 .PARAMETER SkipPreflight
   Continue even if preflight checks fail (test mode, collector not installed yet).
 
@@ -59,6 +64,8 @@ param(
     [string]$SimExe = 'D:\Qtec-EMS\edge\collector\dist\emssim-windows-amd64.exe',
     [string]$SimListen = '127.0.0.1:5020',
     [string]$SimUnits = '10,11,12,13',
+    [string]$SimControl = '127.0.0.1:5021',
+    [double]$KillSimAt = 0,
     [string]$DbName = 'ems_dev'
 )
 
@@ -79,6 +86,7 @@ $HealthBase = 'http://127.0.0.1:9108'
 $PgHost     = '127.0.0.1'
 $PgPort     = 5432
 $SimPort    = [int]($SimListen.Split(':')[-1])
+$CtlPort    = [int]($SimControl.Split(':')[-1])
 $Scale      = if ($Compressed) { 1.0 / 60.0 } else { 1.0 }
 $TotalSpan  = [TimeSpan]::FromHours($DurationHours * $Scale)
 $SampleEvery = [TimeSpan]::FromMinutes(30 * $Scale)
@@ -86,6 +94,7 @@ if ($SampleEvery.TotalSeconds -lt 10) { $SampleEvery = [TimeSpan]::FromSeconds(1
 $DrainLimitS = if ($Compressed) { 120 } else { 600 }      # buffer must reach 0 within this after PG start
 $StampName  = Get-Date -Format 'yyyyMMdd-HHmm'
 if (-not $OutDir) { $OutDir = Join-Path $QRoot "soak\$StampName" }
+$SimState = Join-Path (Split-Path $OutDir -Parent) 'emssim-state.json'     # shared by all runs and by the post-reboot restart
 
 # ------------------------------------------------------------------- helpers
 function UtcNow { [DateTime]::UtcNow }
@@ -251,6 +260,11 @@ function Test-Port([int]$Port) {
 function Get-SimProcs { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'emssim*' }) }
 function Stop-Sim {
     $p = Get-SimProcs
+    if ($p.Count -and (Test-Port $CtlPort)) {       # graceful: q makes emssim save its counters
+        try { $null = Sim-Cmd 'q'; $end = (Get-Date).AddSeconds(5); while ((Get-Date) -lt $end -and (Get-SimProcs).Count -gt 0) { Start-Sleep -Milliseconds 200 } } catch { Log "graceful emssim stop failed: $($_.Exception.Message)" }
+        $p = Get-SimProcs | Where-Object { $true }
+        if (-not $p) { return 1 }
+    }
     foreach ($x in $p) { Log "killing emssim PID $($x.Id)"; Stop-Process -Id $x.Id -Force -ErrorAction SilentlyContinue }
     $end = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $end -and ((Get-SimProcs).Count -gt 0 -or (Test-Port $SimPort))) { Start-Sleep -Milliseconds 300 }
@@ -258,17 +272,32 @@ function Stop-Sim {
     return $p.Count
 }
 function Start-Sim {
-    if (Test-Port $SimPort) { $x = @(Get-SimProcs); Log "emssim already listening on $SimPort"; return $(if ($x.Count) { $x[0].Id } else { 0 }) }
+    if ((Test-Port $SimPort) -and (Test-Port $CtlPort)) { $x = @(Get-SimProcs); Log "emssim already listening on $SimPort (control $CtlPort)"; return $(if ($x.Count) { $x[0].Id } else { 0 }) }
     if (-not (Test-Path $SimExe)) { throw "emssim not found: $SimExe" }
-    $o = Join-Path $OutDir 'emssim-out.log'; $e = Join-Path $OutDir 'emssim-err.log'; $in = Join-Path $OutDir 'emssim-stdin.txt'
+    $tag = Get-Date -Format 'HHmmss'
+    $o = Join-Path $OutDir "emssim-out-$tag.log"; $e = Join-Path $OutDir "emssim-err-$tag.log"; $in = Join-Path $OutDir 'emssim-stdin.txt'
     if (-not (Test-Path $in)) { Set-Content -Path $in -Value '' }
-    $p = Start-Process -FilePath $SimExe -ArgumentList @('-listen', $SimListen, '-units', $SimUnits) -WindowStyle Hidden -PassThru `
+    $p = Start-Process -FilePath $SimExe -ArgumentList @('-listen', $SimListen, '-units', $SimUnits, '-control', $SimControl, '-state', $SimState) -WindowStyle Hidden -PassThru `
         -RedirectStandardInput $in -RedirectStandardOutput $o -RedirectStandardError $e
     $end = (Get-Date).AddSeconds(15)
-    while ((Get-Date) -lt $end -and -not (Test-Port $SimPort)) { Start-Sleep -Milliseconds 300 }
-    if (-not (Test-Port $SimPort)) { throw "emssim (PID $($p.Id)) did not listen on $SimListen within 15 s (see $e)" }
+    while ((Get-Date) -lt $end -and -not ((Test-Port $SimPort) -and (Test-Port $CtlPort))) { Start-Sleep -Milliseconds 300 }
+    if (-not ((Test-Port $SimPort) -and (Test-Port $CtlPort))) { throw "emssim (PID $($p.Id)) did not listen on $SimListen / $SimControl within 15 s (see $e)" }
     Log "emssim started detached, PID $($p.Id)"
     return $p.Id
+}
+
+# One line to the emssim control port; returns the "ok ..." reply, throws on "err" or no answer.
+function Sim-Cmd([string]$line) {
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        $c.Connect('127.0.0.1', $CtlPort); $c.ReceiveTimeout = 5000; $c.SendTimeout = 5000
+        $st = $c.GetStream()
+        $w = New-Object IO.StreamWriter($st); $w.NewLine = "`n"; $w.WriteLine($line); $w.Flush()
+        $reply = (New-Object IO.StreamReader($st)).ReadLine()
+    } finally { $c.Close() }
+    if ($null -eq $reply -or -not $reply.StartsWith('ok')) { throw "emssim control '$line' -> $reply" }
+    Log "emssim <- '$line' : $reply"
+    return $reply
 }
 
 # ---- services ----------------------------------------------------------------
@@ -283,18 +312,21 @@ function Wait-Healthy([int]$Seconds) {
 # ------------------------------------------------------------------ timeline
 # Offsets/durations in minutes at full scale. Kind: sim | pg | restart | kill | deferred | manual
 $Timeline = @(
-    @{ Id = 1; Key = 'modbus_out';  Name = 'Modbus outage (emssim killed)'; OffMin = 30;  DurMin = 5;  Kind = 'sim' },
+    @{ Id = 1; Key = 'modbus_out';  Name = 'Modbus outage (emssim alloff/allon)'; OffMin = 30;  DurMin = 5;  Kind = 'sim' },
     @{ Id = 2; Key = 'pg_out';      Name = 'PG outage';                     OffMin = 60;  DurMin = 30; Kind = 'pg' },
     @{ Id = 3; Key = 'restart';     Name = 'Service restart';               OffMin = 120; DurMin = 0;  Kind = 'restart' },
     @{ Id = 4; Key = 'reboot';      Name = 'PC reboot';                     OffMin = 150; DurMin = 0;  Kind = 'deferred' },
-    @{ Id = 6; Key = 'pf_lead';     Name = 'PF lead test';                  OffMin = 180; DurMin = 10; Kind = 'manual' },
-    @{ Id = 7; Key = 'block_split'; Name = 'Block-split test';              OffMin = 210; DurMin = 15; Kind = 'manual' },
+    @{ Id = 6; Key = 'pf_lead';     Name = 'PF lead test (pf 11 lead/lag)'; OffMin = 180; DurMin = 5;  Kind = 'pf' },
+    @{ Id = 7; Key = 'block_split'; Name = 'Block-split test (gap 10 on)';  OffMin = 210; DurMin = 0;  Kind = 'gap' },
     @{ Id = 8; Key = 'kill';        Name = 'Process kill';                  OffMin = 270; DurMin = 0;  Kind = 'kill' }
 )
+if ($KillSimAt -gt 0) { $Timeline += @{ Id = 10; Key = 'sim_kill'; Name = 'emssim process kill (-KillSimAt test)'; OffMin = $KillSimAt; DurMin = 2; Kind = 'simkill' } }
 function Scaled-Dur([hashtable]$t) {
     $s = $t.DurMin * 60 * $Scale
     if ($t.Key -eq 'modbus_out' -and $s -lt 20) { $s = 20 }      # compressed floor: comm_fail must be observable
     if ($t.Key -eq 'pg_out' -and $s -lt 30) { $s = 30 }
+    if ($t.Key -eq 'pf_lead' -and $s -lt 150) { $s = 150 }       # compressed floor: >= 2 slow samples inside the window
+    if ($t.Key -eq 'sim_kill' -and $s -lt 20) { $s = 20 }
     return [TimeSpan]::FromSeconds($s)
 }
 
@@ -306,15 +338,17 @@ function Show-Plan([datetime]$t0) {
         $off = [TimeSpan]::FromMinutes($t.OffMin * $Scale); $dur = Scaled-Dur $t
         $fits = ($off + $dur + [TimeSpan]::FromSeconds(30)) -lt $TotalSpan
         $act = switch ($t.Kind) {
-            'sim'      { "kill emssim (capture pre-modbus-stop), restart detached after $([int]$dur.TotalSeconds) s" }
+            'sim'      { "capture pre-modbus-stop, emssim 'alloff' via control port, 'allon' after $([int]$dur.TotalSeconds) s" }
+            'pf'       { "emssim 'pf 11 lead', after $([int]$dur.TotalSeconds) s 'pf 11 lag' (F8e from sample rows)" }
+            'gap'      { "emssim 'gap 10 on', left on to the end (F8f: block_split event, mtr-10 tags good)" }
+            'simkill'  { "kill emssim process for $([int]$dur.TotalSeconds) s, restart with saved state (counters must not reset)" }
             'pg'       { "Stop-Service $PgService (capture pre-pg-stop), Start-Service after $([int]$dur.TotalSeconds) s, recovery samples" }
             'restart'  { "capture pre-restart, Restart-Service $SvcName, wait healthz 200" }
             'kill'     { "capture pre-kill, Stop-Process service PID, SCM must restart it within 30 s" }
             'deferred' { 'NOT performed: deferred to user, run tools\soak-post-reboot-check.ps1 after reboot' }
-            'manual'   { 'manual/not run (emssim has no command for it; needs Modbus Slave)' }
         }
         Write-Host ("  #{0} T+{1,-6} {2}  {3}" -f $t.Id, (HM $off), (IsoS ($t0 + $off)), $t.Name)
-        Write-Host ("       {0}{1}" -f $act, $(if (-not $fits -and $t.Kind -notin 'manual', 'deferred') { '   [SKIPPED: beyond duration]' } else { '' }))
+        Write-Host ("       {0}{1}" -f $act, $(if (-not $fits -and $t.Kind -notin 'deferred') { '   [SKIPPED: beyond duration]' } else { '' }))
     }
     Write-Host ("  #9 T+{0,-6} {1}  Final: wait buffer drain, capture final, soak_check.sql, results.md" -f (HM $TotalSpan), (IsoS ($t0 + $TotalSpan)))
 }
@@ -354,7 +388,7 @@ if ($DryRun) {
     Head 'Read-only probes'
     Write-Host ("  service {0}: {1}; PostgreSQL {2}: {3}" -f $SvcName, (SvcStatus $SvcName), $PgService, (SvcStatus $PgService))
     $h = Get-Health; Write-Host ("  healthz: HTTP {0} db={1}" -f $h.Code, $h.Db)
-    Write-Host ("  emssim exe present: {0}; port {1} listening: {2}; emssim PIDs: {3}" -f (Test-Path $SimExe), $SimPort, (Test-Port $SimPort), ((Get-SimProcs | ForEach-Object { $_.Id }) -join ','))
+    Write-Host ("  emssim exe present: {0}; port {1} listening: {2}; control port {4} listening: {5}; emssim PIDs: {3}" -f (Test-Path $SimExe), $SimPort, (Test-Port $SimPort), ((Get-SimProcs | ForEach-Object { $_.Id }) -join ','), $CtlPort, (Test-Port $CtlPort))
     Write-Host ("  psql: {0}; secrets file: {1}" -f $(try { Get-PsqlPath } catch { 'NOT FOUND' }), $(if (Resolve-SecretsPath) { 'found' } else { 'NOT FOUND' }))
     Write-Host "  soak_check.sql present: $(Test-Path $SqlFile)"
     exit 0
@@ -372,6 +406,7 @@ $Checks   = New-Object System.Collections.ArrayList
 $Versions = [ordered]@{}
 $Pre      = New-Object System.Collections.ArrayList     # preflight lines
 $script:SimStopped = $false; $script:PgStopped = $false; $script:SvcStopped = $false
+$script:AllOff = $false; $script:PfLead = $false; $script:GapOn = $false
 $script:BufPeak = 0.0; $script:PgWindowOpen = $false
 $script:DrainOk = $null
 $script:KillRecoveredS = $null; $script:RestartRecoveredS = $null
@@ -400,10 +435,14 @@ try {
     $h = Get-Health
     Pre-Line ("healthz: HTTP {0} db={1}" -f $h.Code, $h.Db)
     if ($h.Code -ne 200 -or $h.Db -ne $true) { $pfFail += "healthz not 200 with db=true (HTTP $($h.Code), db=$($h.Db))" }
-    if (-not (Test-Port $SimPort)) {
-        Pre-Line "emssim not listening on ${SimPort}: starting it detached"
-        try { $null = Start-Sim } catch { $pfFail += "emssim could not be started: $($_.Exception.Message)" }
-    } else { Pre-Line ("emssim listening on {0} (PIDs {1})" -f $SimPort, ((Get-SimProcs | ForEach-Object { $_.Id }) -join ',')) }
+    try {
+        if ((Test-Port $SimPort) -and -not (Test-Port $CtlPort)) {
+            Pre-Line "emssim on $SimPort has no control port ($SimControl): replacing it with a build started with -control and -state"
+            $null = Stop-Sim
+        }
+        if (-not ((Test-Port $SimPort) -and (Test-Port $CtlPort))) { Pre-Line "starting emssim detached (control $SimControl)"; $null = Start-Sim }
+        Pre-Line ("emssim listening on {0}, control {1} (PIDs {2}): {3}" -f $SimPort, $CtlPort, ((Get-SimProcs | ForEach-Object { $_.Id }) -join ','), (Sim-Cmd 's'))
+    } catch { $pfFail += "emssim not usable: $($_.Exception.Message)" }
     if (-not (Test-Path $SqlFile)) { $pfFail += "soak_check.sql missing: $SqlFile" }
     try { $null = Get-PsqlPath } catch { $pfFail += $_.Exception.Message }
     try { $null = Get-Secrets; Pre-Line 'secrets file readable' } catch { $pfFail += $_.Exception.Message }
@@ -470,14 +509,35 @@ try {
     function A-ModbusStart {
         $d = $Dis['modbus_out']; Take-Sample 'pre-modbus-stop'
         $d.Start = UtcNow; $d.Status = 'running'; Write-Disruptions
-        $n = Stop-Sim; $script:SimStopped = $true
-        Log "emssim stopped ($n process(es)); disruption 1 start $(Iso $d.Start)"
+        $r = Sim-Cmd 'alloff'; $script:AllOff = $true
+        Log "emssim: $r; disruption 1 start $(Iso $d.Start)"
     }
     function A-ModbusEnd {
         $d = $Dis['modbus_out']
-        $pid2 = Start-Sim; $script:SimStopped = $false
-        $d.End = UtcNow; $d.Status = 'done'; $d.Note = "emssim restarted as PID $pid2 (counters restart: counter_reset events expected)"; Write-Disruptions
-        Log "emssim back; disruption 1 end $(Iso $d.End)"
+        $r = Sim-Cmd 'allon'; $script:AllOff = $false
+        $d.End = UtcNow; $d.Status = 'done'; $d.Note = "emssim alloff/allon via control port (meter counters keep running, no reset)"; Write-Disruptions
+        Log "emssim back ($r); disruption 1 end $(Iso $d.End)"
+    }
+    function A-PfStart {
+        $d = $Dis['pf_lead']; $d.Start = UtcNow; $d.Status = 'running'; Write-Disruptions
+        $null = Sim-Cmd 'pf 11 lead'; $script:PfLead = $true
+    }
+    function A-PfEnd {
+        $d = $Dis['pf_lead']; $null = Sim-Cmd 'pf 11 lag'; $script:PfLead = $false
+        $d.End = UtcNow; $d.Status = 'done'; $d.Note = 'unit 11 (mtr-11) raw PF 1.05 (lead) then 0.92 (lag)'; Write-Disruptions
+    }
+    function A-GapStart {
+        $d = $Dis['block_split']; $d.Start = UtcNow; $d.Status = 'running'; Write-Disruptions
+        $null = Sim-Cmd 'gap 10 on'; $script:GapOn = $true
+        $d.Note = 'unit 10 (mtr-10) gap on until the end of the run'
+    }
+    function A-SimKillStart {
+        $d = $Dis['sim_kill']; $d.Start = UtcNow; $d.Status = 'running'; Write-Disruptions
+        $n = Stop-Sim; $script:SimStopped = $true; Log "emssim process stopped ($n)"
+    }
+    function A-SimKillEnd {
+        $d = $Dis['sim_kill']; $pid2 = Start-Sim; $script:SimStopped = $false
+        $d.End = UtcNow; $d.Status = 'done'; $d.Note = "emssim restarted as PID $pid2 with saved state (no counter_reset expected)"; Write-Disruptions
     }
     function A-PgStart {
         $d = $Dis['pg_out']; Take-Sample 'pre-pg-stop'
@@ -555,7 +615,9 @@ try {
         }
         if (-not $NoServiceControl) { Wait-SecondWindow }
         Take-Sample 'final'
-        $f.Start = UtcNow; $f.End = $f.Start; $f.Status = 'done'; Write-Disruptions
+        $f.Start = UtcNow; $f.End = $f.Start; $f.Status = 'done'
+        $g = $Dis['block_split']; if ($g.Status -eq 'running') { $g.End = $f.Start; $g.Status = 'done' }
+        Write-Disruptions
     }
 
     # build the plan
@@ -571,6 +633,15 @@ try {
                 Add-Plan ($StartUtc + $off) 'pg-stop' { A-PgStart }
                 foreach ($m in 10, 20) { $x = $off + [TimeSpan]::FromMinutes($m * $Scale); if ($x -lt ($off + $dur)) { Add-Plan ($StartUtc + $x) "pg-down-$m" { Take-Sample 'pg-down' } } }
                 Add-Plan ($StartUtc + $off + $dur) 'pg-start' { A-PgEnd }
+            }
+            'pf' {
+                Add-Plan ($StartUtc + $off) 'pf-lead' { A-PfStart }
+                Add-Plan ($StartUtc + $off + $dur) 'pf-lag' { A-PfEnd }
+            }
+            'gap'     { Add-Plan ($StartUtc + $off) 'gap-on' { A-GapStart } }
+            'simkill' {
+                Add-Plan ($StartUtc + $off) 'sim-stop' { A-SimKillStart }
+                Add-Plan ($StartUtc + $off + $dur) 'sim-start' { A-SimKillEnd }
             }
             'restart' { Add-Plan ($StartUtc + $off) 'service-restart' { A-Restart } }
             'kill'    { Add-Plan ($StartUtc + $off) 'process-kill' { A-Kill } }
@@ -604,6 +675,14 @@ catch {
 }
 finally {
     # always bring things back
+    if ($script:AllOff -or $script:PfLead -or $script:GapOn) {
+        try {
+            if ($script:AllOff) { $null = Sim-Cmd 'allon' }
+            if ($script:PfLead) { $null = Sim-Cmd 'pf 11 lag' }
+            if ($script:GapOn) { $null = Sim-Cmd 'gap 10 off' }
+            $script:AllOff = $false; $script:PfLead = $false; $script:GapOn = $false
+        } catch { Add-Finding "finally: emssim control cleanup failed: $($_.Exception.Message)" }
+    }
     if ($script:SimStopped) { try { Log 'finally: restarting emssim'; $null = Start-Sim; $script:SimStopped = $false } catch { Add-Finding "finally: emssim restart failed: $($_.Exception.Message)" } }
     if ($script:PgStopped -and -not $NoServiceControl) { try { Log "finally: starting $PgService"; Start-Service -Name $PgService; $script:PgStopped = $false } catch { Add-Finding "finally: PostgreSQL start failed: $($_.Exception.Message)" } }
     if ($script:SvcStopped -and -not $NoServiceControl) { try { Log "finally: starting $SvcName"; Start-Service -Name $SvcName; $script:SvcStopped = $false } catch { Add-Finding "finally: collector start failed: $($_.Exception.Message)" } }
@@ -637,6 +716,11 @@ try {
     if (-not $NoServiceControl) { $vars += Win-Vars 'restart' 'restart' }
     $killLong = $Dis['kill'] -and $Dis['kill'].Start -and $Dis['kill'].End -and (($Dis['kill'].End - $Dis['kill'].Start).TotalSeconds -gt 90)
     if ($killLong) { $vars += Win-Vars 'kill' 'extra_excl'; Add-Finding 'collector took > 90 s to return after the kill: kill window passed as extra_excl' }
+    elseif ($Dis['block_split'].Start -and $Dis['block_split'].Status -eq 'done') {
+        # re-planning right after the gap is switched on may disturb one poll: exclude 2 min (doc 2, row 7)
+        $b0 = $Dis['block_split'].Start
+        $vars += @('-v', "extra_excl_start=$(IsoS $b0.AddSeconds(-1))", '-v', "extra_excl_end=$(IsoS $b0.AddSeconds(120))")
+    }
     $sqlOut = Join-Path $OutDir 'soak_check.txt'
     $paramLine = ($vars | Where-Object { $_ -ne '-v' }) -join ' '
     Log "running soak_check.sql ($paramLine)"
@@ -783,6 +867,46 @@ try {
         $nDev = [int]$m[0][0]; $nBadQ = [int]$m[0][1]
     } catch { }
 
+    # ---- F8e: PF lead/lag from the sample rows of mtr-11 ; F8f: block_split for mtr-10
+    $pfRes = 'FAIL'; $pfEv = 'pf test did not run'
+    $pw = $Dis['pf_lead']
+    if ($pw.Status -eq 'done' -and $SqlOk) {
+        try {
+            $ps = $pw.Start.AddSeconds(5); $pe = $pw.End.AddSeconds(-5)
+            $in = Query-Rows ("SELECT t.key, round(s.value::numeric,2), count(*) FROM sample s JOIN tag t ON t.id=s.tag_id WHERE t.device_id='mtr-11' AND t.key IN ('pf_total','pf_total_lead') AND s.quality=0 AND s.time BETWEEN '$(IsoS $ps)'::timestamptz AND '$(IsoS $pe)'::timestamptz GROUP BY 1,2 ORDER BY 1,2")
+            $bad = @(); $parts = @()
+            $pfv = @($in | Where-Object { $_[0] -eq 'pf_total' }); $ldv = @($in | Where-Object { $_[0] -eq 'pf_total_lead' })
+            foreach ($x in $in) { $parts += "$($x[0])=$($x[1]) x$($x[2])" }
+            if ($pfv.Count -ne 1 -or [double]::Parse($pfv[0][1], $ci) -ne 0.95) { $bad += 'in-window pf_total is not only 0.95' }
+            if ($ldv.Count -ne 1 -or [double]::Parse($ldv[0][1], $ci) -ne 1) { $bad += 'in-window pf_total_lead is not only 1' }
+            $oth = Query-Rows ("SELECT count(*) FROM sample s JOIN tag t ON t.id=s.tag_id WHERE t.key='pf_total_lead' AND t.device_id<>'mtr-11' AND s.value>0.5 AND s.time BETWEEN '$RunStartS'::timestamptz AND '$RunEndS'::timestamptz")
+            if ([int]$oth[0][0] -ne 0) { $bad += "pf_total_lead=1 on other devices ($($oth[0][0]) rows)" }
+            $after = $pw.End.AddSeconds(90)
+            if (($FinalCap - $after).TotalSeconds -gt 60) {
+                $lg = Query-Rows ("SELECT t.key, round(s.value::numeric,2), count(*) FROM sample s JOIN tag t ON t.id=s.tag_id WHERE t.device_id='mtr-11' AND t.key IN ('pf_total','pf_total_lead') AND s.quality=0 AND s.time BETWEEN '$(IsoS $after)'::timestamptz AND '$(IsoS $FinalCap)'::timestamptz GROUP BY 1,2 ORDER BY 1,2")
+                foreach ($x in $lg) { $parts += "after: $($x[0])=$($x[1]) x$($x[2])" }
+                $lp = @($lg | Where-Object { $_[0] -eq 'pf_total' -and $_[1] -eq '0.92' }); $ll = @($lg | Where-Object { $_[0] -eq 'pf_total_lead' -and [double]::Parse($_[1], $ci) -eq 0 })
+                if (-not $lp.Count -or -not $ll.Count) { $bad += 'no lag pair (0.92 / 0) after the window' }
+            }
+            $pfRes = if ($bad.Count) { 'FAIL' } else { 'PASS' }
+            $pfEv = ($parts -join '; ') + $(if ($bad.Count) { ' | ' + ($bad -join '; ') } else { '' })
+        } catch { $pfEv = "query error: $($_.Exception.Message)" }
+    } elseif ($pw.Status -ne 'done') { $pfEv = "pf test status $($pw.Status)" }
+    $gpRes = 'FAIL'; $gpEv = 'gap test did not run'
+    $gp = $Dis['block_split']
+    if ($gp.Status -eq 'done' -and $SqlOk) {
+        try {
+            $G = IsoS $gp.Start; $G2 = IsoS $gp.Start.AddSeconds(120)
+            $ev = Query-Rows ("SELECT count(*), coalesce(min(time)::text,'') FROM event WHERE kind='block_split' AND device_id='mtr-10' AND time >= '$G'::timestamptz AND time <= '$RunEndS'::timestamptz")
+            $nb = Query-Rows ("SELECT count(*) FROM (SELECT time, quality, tag_id FROM sample UNION ALL SELECT time, quality, tag_id FROM counter_reading) x JOIN tag t ON t.id=x.tag_id WHERE t.device_id='mtr-10' AND x.quality<>0 AND x.time > '$G2'::timestamptz AND x.time <= '$RunEndS'::timestamptz AND NOT EXISTS (SELECT 1 FROM event e WHERE e.kind='service_start' AND x.time BETWEEN e.time AND e.time + interval '120 seconds')")
+            $bad = @()
+            if ([int]$ev[0][0] -lt 1) { $bad += 'no block_split event for mtr-10 after the gap was switched on' }
+            if ([int]$nb[0][0] -ne 0) { $bad += "$($nb[0][0]) non-good mtr-10 rows after the split settled" }
+            $gpRes = if ($bad.Count) { 'FAIL' } else { 'PASS' }
+            $gpEv = "block_split events for mtr-10: $($ev[0][0]) (first $($ev[0][1]); one more per collector restart is normal); non-good mtr-10 rows after +120 s: $($nb[0][0])" + $(if ($bad.Count) { ' | ' + ($bad -join '; ') } else { '' })
+        } catch { $gpEv = "query error: $($_.Exception.Message)" }
+    } elseif ($gp.Status -ne 'done') { $gpEv = "gap test status $($gp.Status)" }
+
     # ---- (f) restart recovery
     $rsRes = 'FAIL'; $rsEv = ''
     $rs = $Dis['restart']
@@ -833,13 +957,13 @@ try {
     Add-Check 'F8c' 'PG outage: buffer, backfill, no gaps/dups, counts equal' $f8c ("gaps(1): $($gap[1]); dups(2/2b): $($dup[1])/$($dup2[1]); buffer peak $(Fmt $peak), drained by $(if ($drainBy) { IsoS $drainBy } else { 'n/a' }); final buffer: $bufEv; counts: $cmpEv" + $(if ($NoServiceControl) { ' [PG stop SIMULATED]' } else { '' }))
     $f8d = if (($dup[0], $dup2[0], $dup3[0], $rsRes) -contains 'FAIL') { 'FAIL' } elseif ($NoServiceControl) { 'N-A' } else { 'PENDING' }
     Add-Check 'F8d' 'Restart and reboot: no dups, events, replay' $f8d "service restart: $rsRes ($rsEv); dups 2/2b/2c: $($dup[1])/$($dup2[1])/$($dup3[1]); reboot part PENDING (post-reboot check)"
-    $f8e = if ($nogood[0] -eq 'FAIL' -or ($nBadQ -gt 0)) { 'FAIL' } else { 'PARTIAL' }
-    Add-Check 'F8e' '27 tags + pf_total_lead decode, PF lead/lag' $f8e "tags with no good sample (8b): $($nogood[1]); bad_value/config_error rows: $nBadQ; PF lead flip NOT run (manual, needs Modbus Slave); compare block 8 with simulator values by hand"
-    Add-Check 'F8f' 'Block-split test' 'N-A' 'manual/not run: emssim cannot split blocks; integration scenario 5 is the evidence'
+    $f8e = if ($nogood[0] -eq 'FAIL' -or ($nBadQ -gt 0) -or $pfRes -eq 'FAIL') { 'FAIL' } else { 'PASS' }
+    Add-Check 'F8e' '27 tags + pf_total_lead decode, PF lead/lag' $f8e "tags with no good sample (8b): $($nogood[1]); bad_value/config_error rows: $nBadQ; PF lead/lag (mtr-11): $pfRes ($pfEv); block 8 values still to be compared with the simulator by hand"
+    Add-Check 'F8f' 'Block-split test' $gpRes $gpEv
     Add-Check 'F9' 'Docs complete' 'MANUAL' 'not run by the driver'
     Add-Check 'F10' 'E1/E2/E3 recorded; verify: true' 'MANUAL' 'not run by the driver'
     # driver-level checks
-    Add-Check 'D1' 'comm_fail+comm_restored within 20 s of emssim stop/start' $mbRes $mbEv
+    Add-Check 'D1' 'comm_fail+comm_restored within 20 s of emssim alloff/allon' $mbRes $mbEv
     Add-Check 'D2' 'No gaps outside excluded windows (block 1)' $gap[0] $gap[1]
     Add-Check 'D3' 'No duplicates (blocks 2, 2b, 2c)' $(if (($dup[0], $dup2[0], $dup3[0]) -contains 'FAIL') { 'FAIL' } else { 'PASS' }) "$($dup[1]) / $($dup2[1]) / $($dup3[1])"
     Add-Check 'D4' 'No unexplained counter decrease (block 5)' $unexpl $unexplEv
@@ -885,7 +1009,7 @@ try {
     W '| # | Item | Result (PASS/FAIL/N-A/PENDING/PARTIAL/MANUAL) | Evidence (file, query block, number) |'; W '|---|---|---|---|'
     foreach ($c in $Checks) { W ("| {0} | {1} | **{2}** | {3} |" -f $c.Id, $c.Item, $c.Result, (("$($c.Evidence)") -replace '\|', '/' -replace "`n", ' ')) }
     W ''
-    W 'Evidence files: soak_check.txt (all SQL blocks), soak-mem.csv, metrics\ (raw /metrics before each stop), disruptions.csv, transcript.log, preflight.txt, w32tm-before.txt, w32tm-after.txt, emssim-out.log.'
+    W 'Evidence files: soak_check.txt (all SQL blocks), soak-mem.csv, metrics\ (raw /metrics before each stop), disruptions.csv, transcript.log, preflight.txt, w32tm-before.txt, w32tm-after.txt, emssim-out-*.log (emssim-state.json lives in the parent folder).'
     W ''
     W '## Memory (per process lifetime)'
     W '| process_start_unix | samples | minutes | rss@60min MB | rss_end MB | rss_max MB | growth % | goroutines_end | verdict |'; W '|---|---|---|---|---|---|---|---|---|'
@@ -909,8 +1033,8 @@ try {
     W '## Findings and deviations'
     if ($Findings.Count -eq 0) { W '- none recorded by the driver' } else { foreach ($f in $Findings) { W "- $f" } }
     W '- Reboot (T+2:30) deferred to the user: run tools\soak-post-reboot-check.ps1 after the reboot; it appends to this file.'
-    W '- PF lead/lag flip (T+3:00) and block-split (T+3:30): manual/not run (emssim cannot do them).'
-    W '- emssim is killed/restarted for the Modbus outage: its counters restart, so counter_reset events per counter tag are expected (block 5 marks them explained).'
+    W '- Modbus outage is emssim alloff/allon (control port): meter counters keep running, no counter_reset expected. emssim state file: <soak root>\emssim-state.json (counters persist across emssim restarts).'
+    W '- Block split: gap 10 stays on from T+3:30 to the end; extra_excl covers the first 2 min of it.'
     W ''
     W '## Open items'
     W '- E1/E2/E3 and template verify flags: record by hand'

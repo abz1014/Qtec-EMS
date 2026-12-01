@@ -10,8 +10,16 @@
 //
 //	o <unit>  toggle the unit offline (silent, clients time out) / online
 //	r <unit>  reset the unit's energy counters to 0 (counter reset test)
+//	on|off <unit>  set the unit online / offline explicitly
+//	pf <unit> lead|lag  force the raw PF register to 1.05 (lead) or 0.92 (lag)
+//	gap <unit> on|off   reject registers 3034-3035 and 3094-3109 (exception 02, block split)
+//	alloff | allon      all units offline / online (simulated cable pull)
 //	s         print status (online, p_total, e_act_del per unit)
 //	q         quit
+//
+// -control <loopback addr> (default off) serves the same commands over TCP, one
+// line per command, one reply line "ok ..." or "err ...". -state <file>
+// persists the energy counters every 10 s and on exit and loads them at start.
 //
 // Ctrl+C also quits cleanly. The simulator is read-only (writes are refused).
 package main
@@ -25,6 +33,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +105,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	listen := fs.String("listen", "127.0.0.1:5020", "Modbus TCP listen address (loopback only)")
 	units := fs.String("units", "10,11,12,13", "comma-separated unit IDs to simulate")
 	tick := fs.Duration("tick", time.Second, "simulation tick interval")
+	control := fs.String("control", "", "optional loopback TCP control listener, e.g. 127.0.0.1:5021 (default off)")
+	statePath := fs.String("state", "", "optional JSON file that persists the energy counters")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -109,6 +120,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	if *tick <= 0 {
 		return fmt.Errorf("-tick must be positive")
 	}
+	if *control != "" {
+		if err := validateListen(*control); err != nil {
+			return fmt.Errorf("-control: %w", err)
+		}
+	}
+	out = &syncWriter{w: out}
 
 	srv, err := simserver.Start(*listen)
 	if err != nil {
@@ -116,10 +133,49 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	defer srv.Stop()
 	sim := NewSim(srv, ids)
-	logf(out, "emssim listening on %s units=%v tick=%s (commands: o <unit>, r <unit>, s, q)", srv.Addr(), ids, *tick)
+	logf(out, "emssim listening on %s units=%v tick=%s (commands: o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, alloff, allon, s, q)", srv.Addr(), ids, *tick)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	if *statePath != "" {
+		p, err := filepath.Abs(*statePath)
+		if err != nil {
+			return err
+		}
+		loaded, err := sim.LoadState(p)
+		if err != nil {
+			logf(out, "state: %v (starting from defaults)", err)
+		} else if loaded {
+			logf(out, "state: counters restored from %s", p)
+		}
+		defer func() {
+			if err := sim.SaveState(p); err != nil {
+				logf(out, "state: save on exit failed: %v", err)
+			}
+		}()
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if err := sim.SaveState(p); err != nil {
+						logf(out, "state: save failed: %v", err)
+					}
+				}
+			}
+		}()
+	}
+	if *control != "" {
+		ln, err := ServeControl(ctx, *control, sim, cancel, func(f string, a ...any) { logf(out, f, a...) })
+		if err != nil {
+			return err
+		}
+		logf(out, "control listening on %s", ln.Addr())
+	}
 
 	lines := make(chan string)
 	go func() {
