@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,6 +34,14 @@ type Server struct {
 	srv    *http.Server
 	ln     net.Listener
 	done   chan error
+
+	streamInterval time.Duration
+	pingInterval   time.Duration
+	streamSlots    chan struct{}
+	closing        chan struct{}
+	closeOnce      sync.Once
+	shutOnce       sync.Once
+	shutErr        error
 }
 
 // New validates the listen address (must be loopback) and builds the server.
@@ -43,11 +52,18 @@ func New(listen string, cache *live.Cache, status StatusSource, reg *prometheus.
 	if cache == nil || status == nil || reg == nil {
 		return nil, errors.New("health: cache, status and registry are required")
 	}
-	s := &Server{listen: listen, cache: cache, status: status}
+	s := &Server{
+		listen: listen, cache: cache, status: status,
+		streamInterval: DefaultStreamInterval,
+		pingInterval:   DefaultPingInterval,
+		streamSlots:    make(chan struct{}, MaxStreamClients),
+		closing:        make(chan struct{}),
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", getOnly(http.HandlerFunc(s.handleHealthz)))
 	mux.Handle("/metrics", getOnly(promhttp.HandlerFor(reg, promhttp.HandlerOpts{})))
 	mux.Handle("/live", getOnly(http.HandlerFunc(s.handleLive)))
+	mux.Handle("/live/stream", getOnly(http.HandlerFunc(s.handleStream)))
 	s.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -56,6 +72,7 @@ func New(listen string, cache *live.Cache, status StatusSource, reg *prometheus.
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
+	s.srv.RegisterOnShutdown(func() { s.closeOnce.Do(func() { close(s.closing) }) })
 	return s, nil
 }
 
@@ -111,11 +128,14 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.ln == nil {
 		return nil
 	}
-	err := s.srv.Shutdown(ctx)
-	if serveErr := <-s.done; err == nil {
-		err = serveErr
-	}
-	return err
+	s.shutOnce.Do(func() {
+		err := s.srv.Shutdown(ctx)
+		if serveErr := <-s.done; err == nil {
+			err = serveErr
+		}
+		s.shutErr = err
+	})
+	return s.shutErr
 }
 
 func getOnly(h http.Handler) http.Handler {
@@ -172,7 +192,11 @@ type liveBody struct {
 }
 
 func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
-	now := time.Now()
+	writeJSON(w, http.StatusOK, s.buildBody(time.Now()))
+}
+
+// buildBody renders the cache as the /live payload at time now.
+func (s *Server) buildBody(now time.Time) liveBody {
 	snap := s.cache.Snapshot(now)
 	body := liveBody{
 		GeneratedAt: now.UTC().Format(time.RFC3339Nano),
@@ -200,7 +224,7 @@ func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
 		}
 		body.Devices[dev] = d
 	}
-	writeJSON(w, http.StatusOK, body)
+	return body
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
