@@ -26,28 +26,33 @@ const (
 	kindSample  = 0
 	kindCounter = 1
 	kindEvent   = 2
+	kindAgg     = 3
+
+	// schemaVersion is the current PRAGMA user_version. v0 is the Phase 2a
+	// layout (no aggregate columns); v1 adds fmin, fmax, n_good, n_total.
+	schemaVersion = 1
 
 	evictChunk = 1000
 )
 
-var kindNames = [3]string{metrics.TableSample, metrics.TableCounter, metrics.TableEvent}
+var kindNames = [4]string{metrics.TableSample, metrics.TableCounter, metrics.TableEvent, metrics.TableAggregate}
 
 // Evicted reports how many rows of each kind an Append evicted.
 type Evicted struct {
-	Samples, Counters, Events int
+	Samples, Counters, Events, Aggregates int
 }
 
 // Total returns the total number of evicted rows.
-func (e Evicted) Total() int { return e.Samples + e.Counters + e.Events }
+func (e Evicted) Total() int { return e.Samples + e.Counters + e.Events + e.Aggregates }
 
 // Stats is a snapshot of buffer contents.
 type Stats struct {
-	Samples, Counters, Events int
-	UsedBytes                 int64
+	Samples, Counters, Events, Aggregates int
+	UsedBytes                             int64
 }
 
 // Rows returns the total number of buffered rows.
-func (s Stats) Rows() int { return s.Samples + s.Counters + s.Events }
+func (s Stats) Rows() int { return s.Samples + s.Counters + s.Events + s.Aggregates }
 
 // Buffer is a size-capped SQLite row buffer. It is safe for concurrent use.
 type Buffer struct {
@@ -74,7 +79,45 @@ func Open(path string, maxBytes int64) (*Buffer, error) {
 		`PRAGMA auto_vacuum=INCREMENTAL`,
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=FULL`,
-		`CREATE TABLE IF NOT EXISTS rows(
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("buffer: init %q: %w", firstWord(stmt), err)
+		}
+	}
+	if err := migrate(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	b := &Buffer{db: db, maxBytes: maxBytes}
+	b.updateMetrics(ctx)
+	return b, nil
+}
+
+// migrate creates the schema in a new file at the current version, or upgrades
+// an older file, all in one transaction.
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("buffer: migrate begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var ver int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&ver); err != nil {
+		return fmt.Errorf("buffer: read user_version: %w", err)
+	}
+	var tables int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rows'`).Scan(&tables); err != nil {
+		return fmt.Errorf("buffer: inspect schema: %w", err)
+	}
+	if ver > schemaVersion {
+		return fmt.Errorf("buffer: file schema version %d is newer than supported %d", ver, schemaVersion)
+	}
+	var stmts []string
+	switch {
+	case tables == 0:
+		stmts = []string{`CREATE TABLE rows(
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			kind INTEGER NOT NULL,
 			time_ms INTEGER NOT NULL,
@@ -85,17 +128,32 @@ func Open(path string, maxBytes int64) (*Buffer, error) {
 			quality INTEGER,
 			event_id TEXT,
 			event_kind TEXT,
-			detail TEXT)`,
-		`CREATE INDEX IF NOT EXISTS rows_kind_id ON rows(kind, id)`,
-	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("buffer: init %q: %w", firstWord(stmt), err)
+			detail TEXT,
+			fmin REAL,
+			fmax REAL,
+			n_good INTEGER,
+			n_total INTEGER)`}
+	case ver == 0:
+		stmts = []string{
+			`ALTER TABLE rows ADD COLUMN fmin REAL`,
+			`ALTER TABLE rows ADD COLUMN fmax REAL`,
+			`ALTER TABLE rows ADD COLUMN n_good INTEGER`,
+			`ALTER TABLE rows ADD COLUMN n_total INTEGER`,
 		}
 	}
-	b := &Buffer{db: db, maxBytes: maxBytes}
-	b.updateMetrics(ctx)
-	return b, nil
+	stmts = append(stmts, `CREATE INDEX IF NOT EXISTS rows_kind_id ON rows(kind, id)`)
+	if tables == 0 || ver == 0 {
+		stmts = append(stmts, fmt.Sprintf(`PRAGMA user_version=%d`, schemaVersion))
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("buffer: migrate %q: %w", firstWord(stmt), err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("buffer: migrate commit: %w", err)
+	}
+	return nil
 }
 
 func firstWord(s string) string {
@@ -194,10 +252,31 @@ func (b *Buffer) insert(ctx context.Context, batch model.Batch) error {
 		}
 		_ = st.Close()
 	}
+	if len(batch.Aggregates) > 0 {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,fval,fmin,fmax,n_good,n_total,quality) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+		if err != nil {
+			return fmt.Errorf("buffer: prepare: %w", err)
+		}
+		for _, a := range batch.Aggregates {
+			if _, err := st.ExecContext(ctx, kindAgg, a.Bucket.UnixMilli(), a.DeviceID, a.TagKey,
+				nullable(a.Avg), nullable(a.Min), nullable(a.Max), a.NGood, a.NTotal, int(a.Quality)); err != nil {
+				_ = st.Close()
+				return fmt.Errorf("buffer: insert aggregate: %w", err)
+			}
+		}
+		_ = st.Close()
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("buffer: commit: %w", err)
 	}
 	return nil
+}
+
+func nullable(p *float64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func (b *Buffer) usedBytes(ctx context.Context) (int64, error) {
@@ -223,8 +302,8 @@ func (b *Buffer) enforceCap(ctx context.Context) (Evicted, error) {
 	if used <= b.maxBytes {
 		return ev, nil
 	}
-	counts := [3]*int{&ev.Samples, &ev.Events, &ev.Counters}
-	order := [3]int{kindSample, kindEvent, kindCounter}
+	counts := [4]*int{&ev.Samples, &ev.Aggregates, &ev.Events, &ev.Counters}
+	order := [4]int{kindSample, kindAgg, kindEvent, kindCounter}
 	for i, kind := range order {
 		for used > b.maxBytes {
 			res, err := b.db.ExecContext(ctx,
@@ -261,7 +340,7 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 	var out model.Batch
 	var lastID int64
 	rs, err := b.db.QueryContext(ctx,
-		`SELECT id,kind,time_ms,device_id,tag_key,fval,ival,quality,event_id,event_kind,detail FROM rows ORDER BY id LIMIT ?`, limit)
+		`SELECT id,kind,time_ms,device_id,tag_key,fval,ival,quality,event_id,event_kind,detail,fmin,fmax,n_good,n_total FROM rows ORDER BY id LIMIT ?`, limit)
 	if err != nil {
 		return out, 0, fmt.Errorf("buffer: peek: %w", err)
 	}
@@ -270,10 +349,10 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 		var (
 			id, kind, ms             int64
 			dev, tag, eid, ekind, dt sql.NullString
-			fv                       sql.NullFloat64
-			iv, q                    sql.NullInt64
+			fv, fmin, fmax           sql.NullFloat64
+			iv, q, ng, nt            sql.NullInt64
 		)
-		if err := rs.Scan(&id, &kind, &ms, &dev, &tag, &fv, &iv, &q, &eid, &ekind, &dt); err != nil {
+		if err := rs.Scan(&id, &kind, &ms, &dev, &tag, &fv, &iv, &q, &eid, &ekind, &dt, &fmin, &fmax, &ng, &nt); err != nil {
 			return model.Batch{}, 0, fmt.Errorf("buffer: scan: %w", err)
 		}
 		lastID = id
@@ -293,6 +372,22 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 				c.Value = &v
 			}
 			out.Counters = append(out.Counters, c)
+		case kindAgg:
+			a := model.Aggregate{Bucket: t, DeviceID: dev.String, TagKey: tag.String,
+				NGood: int32(ng.Int64), NTotal: int32(nt.Int64), Quality: model.Quality(q.Int64)}
+			if fv.Valid {
+				v := fv.Float64
+				a.Avg = &v
+			}
+			if fmin.Valid {
+				v := fmin.Float64
+				a.Min = &v
+			}
+			if fmax.Valid {
+				v := fmax.Float64
+				a.Max = &v
+			}
+			out.Aggregates = append(out.Aggregates, a)
 		case kindEvent:
 			uid, err := uuid.Parse(eid.String)
 			if err != nil {
@@ -367,6 +462,8 @@ func (b *Buffer) stats(ctx context.Context) (Stats, error) {
 			s.Counters = n
 		case kindEvent:
 			s.Events = n
+		case kindAgg:
+			s.Aggregates = n
 		}
 	}
 	if err := rs.Err(); err != nil {
@@ -385,5 +482,6 @@ func (b *Buffer) updateMetrics(ctx context.Context) {
 	metrics.BufferRows.WithLabelValues(kindNames[kindSample]).Set(float64(s.Samples))
 	metrics.BufferRows.WithLabelValues(kindNames[kindCounter]).Set(float64(s.Counters))
 	metrics.BufferRows.WithLabelValues(kindNames[kindEvent]).Set(float64(s.Events))
+	metrics.BufferRows.WithLabelValues(kindNames[kindAgg]).Set(float64(s.Aggregates))
 	metrics.BufferBytes.Set(float64(s.UsedBytes))
 }
