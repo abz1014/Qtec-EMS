@@ -246,8 +246,7 @@ func TestUpDownUp(t *testing.T) {
 	_, err = conn.Exec(ctx, insertMinute, ts("2026-11-10T10:00:00Z"), 1.0, 1.0, 1.0, 1, 1, 0)
 	require.NoError(t, err)
 
-	_, err = conn.Exec(ctx, down)
-	require.NoError(t, err)
+	pgtest.DownFrom(ctx, t, conn, 2) // 0002 and every later migration, descending
 	var left int
 	require.NoError(t, conn.QueryRow(ctx,
 		`SELECT count(*) FROM pg_class WHERE relname IN ('sample_1m','sample_1h','sample_1d')`).Scan(&left))
@@ -262,8 +261,7 @@ func TestUpDownUp(t *testing.T) {
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM sample`).Scan(&left))
 	require.Equal(t, 1, left)
 
-	_, err = conn.Exec(ctx, up)
-	require.NoError(t, err)
+	pgtest.UpFrom(ctx, t, conn, 2)
 	pauseJobs(ctx, t, conn)
 	_, err = conn.Exec(ctx, insertMinute, ts("2026-12-01T10:00:00Z"), 1.0, 1.0, 1.0, 1, 1, 0)
 	require.NoError(t, err)

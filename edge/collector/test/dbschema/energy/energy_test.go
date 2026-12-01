@@ -4,8 +4,6 @@ package energy_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -288,19 +286,6 @@ func TestRollover(t *testing.T) {
 
 func TestUpDownUp(t *testing.T) {
 	e := newEnv(t)
-	dir, err := pgtest.FindMigrationsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(name string) {
-		sql, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.conn.Exec(e.ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
 	present := func() (n int) {
 		e.one(&n, `SELECT (to_regclass('energy_1m') IS NOT NULL)::int + (to_regclass('energy_1h') IS NOT NULL)::int
 		  + (to_regclass('energy_1d') IS NOT NULL)::int + (to_regproc('ems_compute_energy') IS NOT NULL)::int
@@ -310,7 +295,7 @@ func TestUpDownUp(t *testing.T) {
 	if present() != 6 {
 		t.Fatalf("up did not create everything: %d", present())
 	}
-	run("0003_interval_energy.down.sql")
+	pgtest.DownFrom(e.ctx, t, e.conn, 3) // 0003 and every later migration, descending
 	if present() != 0 {
 		t.Fatalf("down left objects: %d", present())
 	}
@@ -319,7 +304,7 @@ func TestUpDownUp(t *testing.T) {
 	if nCol != 0 {
 		t.Fatalf("down left %d policies", nCol)
 	}
-	run("0003_interval_energy.up.sql")
+	pgtest.UpFrom(e.ctx, t, e.conn, 3)
 	if present() != 6 {
 		t.Fatalf("second up incomplete: %d", present())
 	}
