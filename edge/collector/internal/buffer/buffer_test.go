@@ -99,7 +99,11 @@ func TestPeekOrderAckReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b2.Close()
+	t.Cleanup(func() {
+		if err := b2.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	out, last, err = b2.Peek(ctx, 10)
 	if err != nil || out.Len() != 2 || last != 4 || len(out.Events) != 1 || out.Samples[0].TagKey != "b" {
 		t.Fatalf("reopen: %+v last=%d err=%v", out, last, err)
@@ -195,7 +199,11 @@ func TestPathWithSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if _, err := b.Append(ctx, model.Batch{Samples: []model.Sample{{Time: model.Now(), DeviceID: "d", TagKey: "t", Value: f64(1)}}}); err != nil {
 		t.Fatal(err)
 	}

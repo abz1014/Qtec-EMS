@@ -25,7 +25,7 @@ func startEcho(t *testing.T) string {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_, _ = io.Copy(c, c)
 			}()
 		}
@@ -60,11 +60,11 @@ func expectClosed(t *testing.T, c net.Conn, within time.Duration) {
 func TestPassesWhileEnabled(t *testing.T) {
 	p, err := Start("127.0.0.1:0", startEcho(t))
 	require.NoError(t, err)
-	defer p.Close()
+	t.Cleanup(func() { require.NoError(t, p.Close()) })
 	require.True(t, p.Enabled())
 	c, err := net.Dial("tcp", p.Addr())
 	require.NoError(t, err)
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	roundTrip(t, c, "hello")
 	roundTrip(t, c, "world")
 }
@@ -72,10 +72,10 @@ func TestPassesWhileEnabled(t *testing.T) {
 func TestDisableSeversExisting(t *testing.T) {
 	p, err := Start("127.0.0.1:0", startEcho(t))
 	require.NoError(t, err)
-	defer p.Close()
+	t.Cleanup(func() { require.NoError(t, p.Close()) })
 	c, err := net.Dial("tcp", p.Addr())
 	require.NoError(t, err)
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	roundTrip(t, c, "x")
 	p.SetEnabled(false)
 	require.False(t, p.Enabled())
@@ -85,17 +85,17 @@ func TestDisableSeversExisting(t *testing.T) {
 func TestDisabledClosesNewAndReenable(t *testing.T) {
 	p, err := Start("127.0.0.1:0", startEcho(t))
 	require.NoError(t, err)
-	defer p.Close()
+	t.Cleanup(func() { require.NoError(t, p.Close()) })
 	p.SetEnabled(false)
 	c, err := net.Dial("tcp", p.Addr())
 	if err == nil {
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		expectClosed(t, c, 200*time.Millisecond)
 	}
 	p.SetEnabled(true)
 	c2, err := net.Dial("tcp", p.Addr())
 	require.NoError(t, err)
-	defer c2.Close()
+	defer func() { _ = c2.Close() }()
 	roundTrip(t, c2, "back")
 }
 
@@ -140,7 +140,7 @@ func TestCloseAndRestartNoLeak(t *testing.T) {
 func TestConcurrentToggle(t *testing.T) {
 	p, err := Start("127.0.0.1:0", startEcho(t))
 	require.NoError(t, err)
-	defer p.Close()
+	t.Cleanup(func() { require.NoError(t, p.Close()) })
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for i := 0; i < 4; i++ {
@@ -176,6 +176,6 @@ func TestConcurrentToggle(t *testing.T) {
 	p.SetEnabled(true)
 	c, err := net.Dial("tcp", p.Addr())
 	require.NoError(t, err)
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	roundTrip(t, c, "ok")
 }
