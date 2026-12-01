@@ -190,9 +190,12 @@ type Tag struct {
 	Min     *float64       `yaml:"min"`
 	Max     *float64       `yaml:"max"`
 	Counter bool           `yaml:"counter"`
-	Verify  bool           `yaml:"verify"`
-	LeadTag string         `yaml:"lead_tag"`
-	Note    string         `yaml:"note"`
+	// RolloverBits is the counter register width (16, 32 or 64) after which
+	// the meter wraps to zero; nil when unset. Counter tags only.
+	RolloverBits *int   `yaml:"rollover_bits"`
+	Verify       bool   `yaml:"verify"`
+	LeadTag      string `yaml:"lead_tag"`
+	Note         string `yaml:"note"`
 }
 
 // Words returns the number of registers the tag occupies.

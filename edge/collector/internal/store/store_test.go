@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +191,53 @@ func TestValidateBatchAggregate(t *testing.T) {
 	err := validateBatch(model.Batch{Aggregates: []model.Aggregate{ok, bad}})
 	if !errors.Is(err, ErrInvalidBatch) {
 		t.Fatalf("err = %v, want ErrInvalidBatch", err)
+	}
+}
+
+func TestSpecFromRegistryCarriesRolloverModulus(t *testing.T) {
+	dir := t.TempDir()
+	tpl := `template: rt
+vendor: V
+model: M
+max_block: 125
+blocks:
+  - {name: b1, function: 3, start: 100, count: 20, rate: fast}
+tags:
+  - {key: e32, block: b1, addr: 100, type: uint32, unit: Wh, counter: true, rollover_bits: 32}
+  - {key: e64, block: b1, addr: 102, type: int64, unit: Wh, counter: true}
+`
+	site := `site: {id: s1, name: S, timezone: UTC}
+database: {name: n, user: u}
+templates_dir: .
+connections:
+  - {id: c1, type: modbus_tcp, host: 127.0.0.1, port: 502}
+devices:
+  - {id: d1, name: D, connection: c1, unit_id: 1, template: rt}
+`
+	if err := os.WriteFile(filepath.Join(dir, "rt.yaml"), []byte(tpl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp := filepath.Join(dir, "site.yaml")
+	if err := os.WriteFile(sp, []byte(site), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := SpecFromRegistry(cfg, reg)
+	got := map[string]any{}
+	for _, tg := range spec.Devices[0].Tags {
+		got[tg.Key] = tg.Meta["rollover_modulus"]
+	}
+	if got["e32"] != "4294967296" {
+		t.Errorf("e32 modulus = %v", got["e32"])
+	}
+	if v, ok := got["e64"]; ok && v != nil {
+		t.Errorf("e64 modulus = %v, want absent", v)
 	}
 }

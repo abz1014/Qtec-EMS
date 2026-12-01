@@ -207,6 +207,17 @@ Event kinds in 2a: `service_start`, `service_stop`, `comm_fail`, `comm_restored`
 - The reset detector keeps the last good value per counter tag. It is seeded at startup from the database (`max(time)` row) when reachable; otherwise the first reading is the baseline.
 - A lower value than the last emits `counter_reset {tag, prev, new}` and the raw value is still stored. The collector never corrects, clamps or back-fills.
 
+**Reset vs rollover.** The DB interval-energy function labels a drop as status 2
+(reset: counter went backwards, delta NULL) or status 3 (rollover: the counter
+wrapped at `tag.meta->>'rollover_modulus'`, delta = new + modulus - prev). A tag
+declares its wrap point with the optional template field `rollover_bits`
+(16, 32 or 64; counter tags only, anything else fails validation). The registry
+writes `meta.rollover_modulus` as the decimal string of 2^bits (for example
+`4294967296` for 32; 64 gives `18446744073709551616`, effectively never
+reached). Unset means no modulus, so every drop is a reset; PM5500 INT64 counters
+leave it unset. DB sync rebuilds tag meta from the template on every run, so
+manual meta edits are overwritten: configure rollover in the template.
+
 Reason: resets, meter swaps and rollovers are facts about the field; correcting
 them in the collector would destroy the evidence downstream analytics need.
 

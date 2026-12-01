@@ -49,7 +49,10 @@ tags:
   # Power factor (four-quadrant encoding) and frequency
   - {key: pf_total, block: basic, addr: 3084, type: pf4q, unit: "", lead_tag: pf_total_lead, min: -1, max: 1, verify: true}
   - {key: freq,     block: basic, addr: 3110, type: float32, unit: Hz, min: 42, max: 70, verify: true}
-  # Energy counters
+  # Energy counters. INT64 registers do not wrap in practice, so rollover_bits is
+  # left unset. On meters with 32-bit counters add rollover_bits: 32 (allowed:
+  # 16, 32, 64; counter tags only) so the DB can tell a wrap (status 3) from a
+  # reset (status 2).
   - {key: e_act_del,   block: energy, addr: 3204, type: int64, unit: Wh,   counter: true, verify: true}
   - {key: e_act_rec,   block: energy, addr: 3208, type: int64, unit: Wh,   counter: true, verify: true}
   - {key: e_react_del, block: energy, addr: 3220, type: int64, unit: VARh, counter: true, verify: true}
