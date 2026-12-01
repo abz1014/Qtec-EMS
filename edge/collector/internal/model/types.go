@@ -113,15 +113,54 @@ type CounterReading struct {
 	Quality  Quality
 }
 
+// Aggregate is the 1-minute aggregate of one analog tag. Bucket is the UTC
+// minute start. Avg, Min and Max cover the good samples of the minute and are
+// nil when there were none (NGood == 0). Quality is QualityGood if NGood > 0,
+// otherwise the last non-good persistable code observed in the minute
+// (QualityCommFail, QualityBadValue or QualityConfigError).
+type Aggregate struct {
+	Bucket   time.Time
+	DeviceID string
+	TagKey   string
+	Avg      *float64
+	Min      *float64
+	Max      *float64
+	NGood    int32
+	NTotal   int32
+	Quality  Quality
+}
+
+// Valid checks the invariants of an Aggregate.
+func (a Aggregate) Valid() error {
+	if a.NGood < 0 {
+		return fmt.Errorf("model: aggregate %s/%s: n_good %d is negative", a.DeviceID, a.TagKey, a.NGood)
+	}
+	if a.NGood > a.NTotal {
+		return fmt.Errorf("model: aggregate %s/%s: n_good %d exceeds n_total %d", a.DeviceID, a.TagKey, a.NGood, a.NTotal)
+	}
+	none := a.NGood == 0
+	if none != (a.Avg == nil) || none != (a.Min == nil) || none != (a.Max == nil) {
+		return fmt.Errorf("model: aggregate %s/%s: avg/min/max must be nil exactly when n_good is 0", a.DeviceID, a.TagKey)
+	}
+	if !a.Quality.Persistable() {
+		return fmt.Errorf("model: aggregate %s/%s: quality %s is not persistable", a.DeviceID, a.TagKey, a.Quality)
+	}
+	if a.Bucket.Location() != time.UTC || !a.Bucket.Equal(a.Bucket.Truncate(time.Minute)) {
+		return fmt.Errorf("model: aggregate %s/%s: bucket %s is not a minute-aligned UTC time", a.DeviceID, a.TagKey, a.Bucket)
+	}
+	return nil
+}
+
 // Batch is a group of rows written or buffered together.
 type Batch struct {
-	Samples  []Sample
-	Counters []CounterReading
-	Events   []Event
+	Samples    []Sample
+	Counters   []CounterReading
+	Events     []Event
+	Aggregates []Aggregate
 }
 
 // Len returns the total number of rows in the batch.
-func (b Batch) Len() int { return len(b.Samples) + len(b.Counters) + len(b.Events) }
+func (b Batch) Len() int { return len(b.Samples) + len(b.Counters) + len(b.Events) + len(b.Aggregates) }
 
 // Append adds all rows of other to b. The result never shares backing arrays
 // with the previous slices of b or with other: appending to b later cannot
@@ -130,4 +169,5 @@ func (b *Batch) Append(other Batch) {
 	b.Samples = slices.Concat(b.Samples, other.Samples)
 	b.Counters = slices.Concat(b.Counters, other.Counters)
 	b.Events = slices.Concat(b.Events, other.Events)
+	b.Aggregates = slices.Concat(b.Aggregates, other.Aggregates)
 }
