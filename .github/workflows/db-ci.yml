@@ -87,8 +87,9 @@ jobs:
           SQL
           cat > seed2.sql <<'SQL'
           -- continuous aggregates + columnstore (compressed chunks must survive the round trip)
-          SELECT format('CALL refresh_continuous_aggregate(%L, NULL, NULL)', c)
-            FROM unnest(ARRAY['energy_1h','energy_1d','sample_1m','sample_1h']) c WHERE to_regclass('public.'||c) IS NOT NULL \gexec
+          -- discovered from the catalog (plain hypertables such as sample_1m are not continuous aggregates)
+          SELECT format('CALL refresh_continuous_aggregate(%L, NULL, NULL)', format('%I.%I', hypertable_schema, view_name))
+            FROM timescaledb_information.continuous_aggregates ORDER BY view_name \gexec
           SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('counter_reading') c;
           SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('energy_1m') c WHERE to_regclass('energy_1m') IS NOT NULL;
           SQL
@@ -115,8 +116,10 @@ jobs:
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v') AND c.relispartition = false
            ORDER BY c.relname;
-          SELECT 'sum ' || c || ' = ' || (xpath('/row/s/text()', query_to_xml(format('SELECT coalesce(sum(energy), 0) AS s FROM %I', c), false, true, '')))[1]::text
-            FROM unnest(ARRAY['energy_1h', 'energy_1d']) c WHERE to_regclass('public.' || c) IS NOT NULL ORDER BY c;
+          SELECT 'sum ' || view_name || ' = ' || (xpath('/row/s/text()', query_to_xml(format('SELECT coalesce(sum(energy), 0) AS s FROM %I.%I', hypertable_schema, view_name), false, true, '')))[1]::text
+            FROM timescaledb_information.continuous_aggregates
+           WHERE view_name LIKE 'energy\_%' AND EXISTS (SELECT 1 FROM information_schema.columns k WHERE k.table_schema = hypertable_schema AND k.table_name = view_name AND k.column_name = 'energy')
+           ORDER BY view_name;
           SELECT 'migration ' || version || ' dirty=' || dirty FROM schema_migrations;
           SELECT 'job ' || proc_name || ' x' || count(*) FROM timescaledb_information.jobs GROUP BY proc_name ORDER BY proc_name;
           SELECT 'chunks ' || hypertable_name || ' total=' || count(*) || ' compressed=' || count(*) FILTER (WHERE is_compressed) FROM timescaledb_information.chunks GROUP BY hypertable_name ORDER BY hypertable_name;
