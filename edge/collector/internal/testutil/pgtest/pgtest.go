@@ -33,7 +33,22 @@ const EnvDSN = "EMS_TEST_DSN"
 // timescaledb extension, applies every db/migrations/*.up.sql in ascending
 // order and returns a DSN for it. The database is dropped in t.Cleanup.
 // The test is skipped when EMS_TEST_DSN is unset.
+//
+// All TimescaleDB background jobs are paused (see NewWithJobs to keep them),
+// so continuous-aggregate and retention policies cannot race with the test.
 func New(t testing.TB) (dsn string) {
+	t.Helper()
+	return create(t, true)
+}
+
+// NewWithJobs is New but leaves the TimescaleDB background jobs scheduled, for
+// tests that exercise the policies themselves.
+func NewWithJobs(t testing.TB) (dsn string) {
+	t.Helper()
+	return create(t, false)
+}
+
+func create(t testing.TB, pause bool) (dsn string) {
 	t.Helper()
 	adminDSN := os.Getenv(EnvDSN)
 	if adminDSN == "" {
@@ -62,7 +77,7 @@ func New(t testing.TB) (dsn string) {
 	if err != nil {
 		t.Fatalf("pgtest: build dsn: %v", err)
 	}
-	if err := migrate(ctx, dsn); err != nil {
+	if err := migrate(ctx, dsn, pause); err != nil {
 		t.Fatalf("pgtest: migrate: %v", err)
 	}
 	return dsn
@@ -95,7 +110,7 @@ func WithDatabase(dsn, dbname string) (string, error) {
 	return dsn + " dbname=" + dbname, nil
 }
 
-func migrate(ctx context.Context, dsn string) error {
+func migrate(ctx context.Context, dsn string, pause bool) error {
 	dir, err := FindMigrationsDir()
 	if err != nil {
 		return err
@@ -128,7 +143,41 @@ func migrate(ctx context.Context, dsn string) error {
 			return fmt.Errorf("apply %s: %w", filepath.Base(f), err)
 		}
 	}
-	return recordVersion(ctx, conn, files[len(files)-1])
+	if err := recordVersion(ctx, conn, files[len(files)-1]); err != nil {
+		return err
+	}
+	if pause {
+		return pauseJobs(ctx, conn)
+	}
+	return nil
+}
+
+// pauseJobs unschedules every TimescaleDB job (user jobs and policies have ids
+// >= 1000) and waits until no background worker other than the scheduler is
+// still running, so a job that had already started cannot race with the test.
+func pauseJobs(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.Exec(ctx, `SELECT alter_job(job_id, scheduled => false)
+		FROM timescaledb_information.jobs WHERE job_id >= 1000`); err != nil {
+		return fmt.Errorf("pause jobs: %w", err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var n int
+		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid()
+			AND backend_type LIKE '%Background Worker%'
+			AND application_name NOT LIKE '%Scheduler%'`).Scan(&n)
+		if err != nil {
+			return fmt.Errorf("wait for jobs: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timescaledb background workers still active after 30s (%d)", n)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // recordVersion writes golang-migrate's schema_migrations state (single row)
