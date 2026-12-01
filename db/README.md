@@ -4,12 +4,19 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 
 ## Layout
 
-- `migrations/NNNN_name.up.sql` / `.down.sql` - schema migrations (no BEGIN/COMMIT inside; the applier wraps each file in a transaction).
+- `migrations/NNNN_name.up.sql` / `.down.sql` - schema migrations (no BEGIN/COMMIT inside; the applier wraps each file in a transaction unless it starts with `-- ems:no-transaction`).
 - `scripts/apply-migrations.ps1` - Windows applier.
 - `scripts/apply-migrations.sh` - Linux/CI applier.
 - `scripts/dev-bootstrap.sql` - creates role `ems` and database `ems_dev` (already done on the dev PC; for other machines).
 
-Migration tool undecided (golang-migrate or dbmate); files follow golang-migrate `NNNN_name.up/down.sql` naming; dbmate would need merging into one file with `-- migrate:up/down` markers.
+## Decision (T26): golang-migrate format and state, applied by our scripts
+
+Files use golang-migrate naming (`NNNN_name.up.sql` / `.down.sql`) and the state table is exactly golang-migrate's postgres one: `schema_migrations(version bigint PRIMARY KEY, dirty boolean NOT NULL)`, a single row. Our scripts (`apply-migrations.ps1` / `.sh`) do the applying, so the `migrate` CLI is not a runtime dependency, but it stays compatible (`migrate -path db/migrations -database <dsn> version` reads our state; CI checks this).
+
+- `up [N]` creates the table if missing, refuses a dirty database, then applies each pending file (version > current) ascending. Each file and its version update run in one `psql --single-transaction`, so a failure leaves the version unchanged. A second `up` is a no-op.
+- `down [N]` applies `.down.sql` for versions <= current, descending, N steps (default all); the version drops to the previous migration, and the row is deleted at 0.
+- A file whose first line is `-- ems:no-transaction` (e.g. `CREATE INDEX CONCURRENTLY`) runs without a transaction; the row is set dirty before and clean after. If it fails the database stays dirty and must be repaired by hand.
+- Go tests (`pgtest`) apply the files directly and then record the highest version in `schema_migrations`.
 
 ## Apply / roll back
 
@@ -22,10 +29,10 @@ Password comes from `PGPASSWORD` (or the DSN); it is masked in script output.
 
 ```sh
 scripts/apply-migrations.sh postgres://ems@localhost:5432/ems_dev up
-scripts/apply-migrations.sh postgres://ems@localhost:5432/ems_dev down
+scripts/apply-migrations.sh postgres://ems@localhost:5432/ems_dev down 1   # one step; omit for all
 ```
 
-Up applies `*.up.sql` ascending; down applies `*.down.sql` descending. Each file runs with `psql -v ON_ERROR_STOP=1 --single-transaction`. Down leaves the timescaledb extension installed.
+PowerShell: add `-Steps N` to limit (0 or omitted = all). Down leaves the timescaledb extension installed.
 
 ## Quality codes
 

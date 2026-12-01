@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,26 @@ func migrate(ctx context.Context, dsn string) error {
 		if _, err := conn.Exec(ctx, string(sql)); err != nil {
 			return fmt.Errorf("apply %s: %w", filepath.Base(f), err)
 		}
+	}
+	return recordVersion(ctx, conn, files[len(files)-1])
+}
+
+// recordVersion writes golang-migrate's schema_migrations state (single row)
+// at the version of last, so test databases look like migrated ones.
+func recordVersion(ctx context.Context, conn *pgx.Conn, last string) error {
+	prefix, _, _ := strings.Cut(filepath.Base(last), "_")
+	ver, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil {
+		return fmt.Errorf("migration %s: version prefix: %w", filepath.Base(last), err)
+	}
+	if _, err := conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)"); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "DELETE FROM schema_migrations"); err != nil {
+		return fmt.Errorf("reset schema_migrations: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version, dirty) VALUES ($1, false)", ver); err != nil {
+		return fmt.Errorf("record schema_migrations: %w", err)
 	}
 	return nil
 }
