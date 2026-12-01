@@ -229,9 +229,10 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	dropped := int(droppedMetric(t, metrics.TableSample) - dropSamples0)
 	evictions := e.events(model.EventBufferEviction, "")
 	require.NotEmpty(t, evictions, "evictions are reported as buffer_eviction events")
-	var evSamples, evCounters, evEvents int
+	var evSamples, evAggregates, evCounters, evEvents int
 	for _, ev := range evictions {
 		evSamples += detailInt(t, ev.Detail, "samples")
+		evAggregates += detailInt(t, ev.Detail, "aggregates")
 		evCounters += detailInt(t, ev.Detail, "counters")
 		evEvents += detailInt(t, ev.Detail, "events")
 	}
@@ -244,8 +245,20 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	st := r.stats()
 	assert.Zero(t, st.DroppedMemSamples+st.DroppedMemCounters+st.DroppedMemEvents, "the memory queue never overflowed")
 	assert.Zero(t, st.DeadLettered)
-	assert.EqualValues(t, st.Enqueued, e.totalRows()+evSamples+evCounters+evEvents,
-		"enqueued rows = rows in the database + rows evicted from the buffer")
+
+	// Accounting (same invariant as scenario 6): shutdown may interrupt an
+	// in-flight live write, whose chunk then stays in the SQLite buffer. Every
+	// enqueued row is in the database, evicted (and reported), or left in the
+	// buffer; the database and the evictions never exceed what was enqueued.
+	left := probe.Stats().Rows()
+	accounted := e.totalRows() + evSamples + evAggregates + evCounters + evEvents
+	assert.LessOrEqual(t, int64(accounted), st.Enqueued,
+		"rows in the database + evicted never exceed the rows enqueued")
+	assert.GreaterOrEqual(t, int64(accounted+left), st.Enqueued,
+		"enqueued rows = rows in the database + rows evicted + rows left in the buffer")
+	if left == 0 {
+		assert.EqualValues(t, st.Enqueued, accounted, "nothing left in the buffer: every enqueued row is in the database or evicted")
+	}
 	assert.Zero(t, e.n(`SELECT count(*) FROM counter_reading WHERE quality <> 0`))
 }
 

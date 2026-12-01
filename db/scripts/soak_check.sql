@@ -457,5 +457,89 @@ WHERE e.kind = 'block_split' AND e.time >= p.run_start AND e.time <= p.run_end
   AND s.quality <> 0
 ORDER BY t.device_id, t.key, s.time;
 
+-- ---------------------------------------------------------------- 9. sample_1m (Phase 3)
+-- Guarded: only runs when the table exists, so the script still works on a Phase 2 schema.
+SELECT to_regclass('sample_1m') IS NOT NULL AS has_sample_1m \gset
+\if :has_sample_1m
+\echo
+\echo '=== 9. sample_1m: aggregate rows per device per hour (expect about 60 x analog tags per device per full hour; the first minute after a start is skipped, the last partial minute is flushed at stop) ==='
+SELECT t.device_id AS device, date_trunc('hour', m.bucket) AS hour,
+       count(*) AS rows, count(DISTINCT m.bucket) AS minutes, count(DISTINCT m.tag_id) AS tags
+FROM sample_1m m JOIN tag t ON t.id = m.tag_id CROSS JOIN soak_par p
+WHERE m.bucket >= p.run_start AND m.bucket <= p.run_end
+GROUP BY t.device_id, date_trunc('hour', m.bucket)
+ORDER BY t.device_id, hour;
+
+\echo
+\echo '=== 9b. sample_1m: n_good distribution per tag class (fast tags ~ 60 / fast interval, slow tags ~ 60 / slow interval; low n_good marks outages or partial minutes) ==='
+SELECT t.key AS tag, count(*) AS rows, min(m.n_good) AS min_n_good,
+       percentile_disc(0.5) WITHIN GROUP (ORDER BY m.n_good) AS median_n_good,
+       max(m.n_good) AS max_n_good,
+       count(*) FILTER (WHERE m.n_good < m.n_total) AS minutes_with_bad_reads
+FROM sample_1m m JOIN tag t ON t.id = m.tag_id CROSS JOIN soak_par p
+WHERE m.bucket >= p.run_start AND m.bucket <= p.run_end
+GROUP BY t.key
+ORDER BY t.key;
+
+\echo
+\echo '=== 9c. sample_1m: quality summary per device (0 good, 2 comm_fail, 3 bad_value, 4 config_error; comm_fail minutes should only appear around the Modbus outage) ==='
+SELECT t.device_id AS device,
+       count(*) FILTER (WHERE m.quality = 0) AS good_minutes,
+       count(*) FILTER (WHERE m.quality = 2) AS comm_fail_minutes,
+       count(*) FILTER (WHERE m.quality = 3) AS bad_value_minutes,
+       count(*) FILTER (WHERE m.quality = 4) AS config_error_minutes,
+       sum(m.n_good) AS n_good, sum(m.n_total) AS n_total
+FROM sample_1m m JOIN tag t ON t.id = m.tag_id CROSS JOIN soak_par p
+WHERE m.bucket >= p.run_start AND m.bucket <= p.run_end
+GROUP BY t.device_id
+ORDER BY t.device_id;
+
+\echo
+\echo '=== 9d. sample_1m: counter tags must never be aggregated (expect 0 rows) ==='
+SELECT t.device_id AS device, t.key AS tag, count(*) AS rows
+FROM sample_1m m JOIN tag t ON t.id = m.tag_id
+WHERE t.is_counter
+GROUP BY t.device_id, t.key
+ORDER BY t.device_id, t.key;
+\endif
+
+-- ---------------------------------------------------------------- 10. energy_1m (Phase 3)
+SELECT to_regclass('energy_1m') IS NOT NULL AS has_energy_1m \gset
+\if :has_energy_1m
+\echo
+\echo '=== 10. energy_1m: interval status counts per device (0 ok, 1 gap, 2 reset, 3 rollover; run ems_compute_energy over the run window first, the jobs may not have caught up) ==='
+SELECT t.device_id AS device,
+       count(*) FILTER (WHERE e.status = 0) AS ok,
+       count(*) FILTER (WHERE e.status = 1) AS gap,
+       count(*) FILTER (WHERE e.status = 2) AS reset,
+       count(*) FILTER (WHERE e.status = 3) AS rollover,
+       sum(e.delta) AS energy_wh
+FROM energy_1m e JOIN tag t ON t.id = e.tag_id CROSS JOIN soak_par p
+WHERE e.bucket >= p.run_start AND e.bucket <= p.run_end
+GROUP BY t.device_id
+ORDER BY t.device_id;
+
+\echo
+\echo '=== 10b. energy_1m: reset intervals (status 2) and whether a counter_reset event explains each. Expect explained = true for every row ==='
+SELECT t.device_id AS device, t.key AS tag, e.bucket, e.prev_value, e.cur_value,
+       EXISTS (SELECT 1 FROM event ev
+               WHERE ev.kind = 'counter_reset' AND ev.device_id = t.device_id
+                 AND ev.detail ->> 'tag' = t.key
+                 AND ev.time >= e.prev_time - interval '1 second'
+                 AND ev.time <= e.cur_time + interval '1 second') AS explained
+FROM energy_1m e JOIN tag t ON t.id = e.tag_id CROSS JOIN soak_par p
+WHERE e.status = 2 AND e.bucket >= p.run_start AND e.bucket <= p.run_end
+ORDER BY explained, t.device_id, t.key, e.bucket;
+
+\echo
+\echo '=== 10c. energy_1m: gap intervals (status 1) per device; each should match a documented disruption (informational) ==='
+SELECT t.device_id AS device, count(*) AS gap_intervals, sum(e.span_minutes) AS minutes_covered,
+       min(e.bucket) AS first_gap, max(e.bucket) AS last_gap
+FROM energy_1m e JOIN tag t ON t.id = e.tag_id CROSS JOIN soak_par p
+WHERE e.status = 1 AND e.bucket >= p.run_start AND e.bucket <= p.run_end
+GROUP BY t.device_id
+ORDER BY t.device_id;
+\endif
+
 \echo
 \echo '=== END soak_check ==='
