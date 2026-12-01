@@ -63,7 +63,7 @@ func ServeControl(ctx context.Context, addr string, sim *Sim, onQuit func(), log
 }
 
 func serveControlConn(ctx context.Context, c net.Conn, sim *Sim, onQuit func(), logf func(string, ...any)) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	go func() { <-ctx.Done(); _ = c.Close() }()
 	sc := bufio.NewScanner(c)
 	for sc.Scan() {

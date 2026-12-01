@@ -81,7 +81,7 @@ func TestControlServerEffectsViaDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	br := bufio.NewReader(c)
 	send := func(cmd string) string {
 		t.Helper()
