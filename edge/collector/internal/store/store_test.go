@@ -1,0 +1,139 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"qtech-ems/edge/collector/internal/config"
+	"qtech-ems/edge/collector/internal/model"
+	"qtech-ems/edge/collector/internal/registry"
+)
+
+func TestSpecFromRegistry(t *testing.T) {
+	cfg, err := config.Load("../../config/site.dev.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := SpecFromRegistry(cfg, reg)
+	if spec.Site.ID != cfg.Site.ID || spec.Site.Timezone != cfg.Site.Timezone {
+		t.Fatalf("site %+v", spec.Site)
+	}
+	if len(spec.Devices) != 4 {
+		t.Fatalf("devices = %d, want 4", len(spec.Devices))
+	}
+	for _, d := range spec.Devices {
+		if len(d.Tags) != 28 {
+			t.Errorf("%s: %d tags, want 28", d.ID, len(d.Tags))
+		}
+		if d.Connection == "" || d.Template == "" || d.UnitID == 0 {
+			t.Errorf("%s incomplete: %+v", d.ID, d)
+		}
+		counters := 0
+		for _, tg := range d.Tags {
+			if tg.IsCounter {
+				counters++
+			}
+		}
+		if counters != 4 {
+			t.Errorf("%s: %d counters, want 4", d.ID, counters)
+		}
+	}
+}
+
+func TestBuildArrays(t *testing.T) {
+	v, c := 1.5, int64(1234567)
+	dev := "mtr-10"
+	ts := time.Date(2026, 12, 1, 10, 0, 0, 5_000_000, time.FixedZone("x", 5*3600))
+	b := model.Batch{
+		Samples:  []model.Sample{{Time: ts, DeviceID: dev, TagKey: "p_total", Value: &v}, {Time: ts, DeviceID: dev, TagKey: "freq", Quality: model.Quality(2)}},
+		Counters: []model.CounterReading{{Time: ts, DeviceID: dev, TagKey: "e_act_del", Value: &c}, {Time: ts, DeviceID: dev, TagKey: "e_act_rec", Quality: model.Quality(2)}},
+		Events:   []model.Event{model.NewEvent("service_start", nil, nil), model.NewEvent("comm_fail", &dev, map[string]any{"reason": "timeout"})},
+	}
+	sa := buildSampleArrays(b.Samples)
+	if len(sa.times) != 2 || sa.values[0] == nil || sa.values[1] != nil || sa.quality[1] != 2 {
+		t.Fatalf("sample arrays: %+v", sa)
+	}
+	if sa.times[0].Location() != time.UTC {
+		t.Error("sample time not UTC")
+	}
+	ca := buildCounterArrays(b.Counters)
+	if *ca.values[0] != c || ca.values[1] != nil {
+		t.Fatalf("counter arrays: %+v", ca)
+	}
+	ea, err := buildEventArrays(b.Events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ea.devices[0] != nil || *ea.devices[1] != dev {
+		t.Fatalf("event devices: %v", ea.devices)
+	}
+	if ea.details[0] != "{}" || ea.details[1] != `{"reason":"timeout"}` {
+		t.Fatalf("event details: %v", ea.details)
+	}
+	if len(ea.ids[0]) != 36 {
+		t.Fatalf("event id %q", ea.ids[0])
+	}
+}
+
+func TestPasswordNeverLeaks(t *testing.T) {
+	const pw = "S3cr3t-pw-do-not-log"
+	db := config.Database{
+		Host: "127.0.0.1", Port: 1, Name: "ems", User: "ems", SSLMode: "disable",
+		ConnectTimeout: 500 * time.Millisecond,
+	}
+	ctx := context.Background()
+	s, err := New(ctx, db, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var all []string
+	all = append(all, fmt.Sprintf("%v|%+v|%#v|%s", s, s, s, s))
+	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := s.Ping(pctx); err == nil {
+		t.Fatal("ping to closed port succeeded")
+	} else {
+		all = append(all, err.Error(), fmt.Sprintf("%v %+v", err, err))
+	}
+	if _, err := s.Write(pctx, model.Batch{Events: []model.Event{model.NewEvent("x", nil, nil)}}, PathLive); err == nil {
+		t.Fatal("write to closed port succeeded")
+	} else {
+		all = append(all, err.Error())
+	}
+	if err := s.Sync(pctx, SyncSpec{Site: SiteSpec{ID: "s"}}); err == nil {
+		t.Fatal("sync to closed port succeeded")
+	} else {
+		all = append(all, err.Error())
+	}
+	for _, s := range all {
+		if strings.Contains(s, pw) {
+			t.Errorf("password leaked in %q", s)
+		}
+	}
+}
+
+func TestScrub(t *testing.T) {
+	err := scrub(fmt.Errorf("dial failed for password=abc123 host"), "abc123")
+	if strings.Contains(err.Error(), "abc123") || !strings.Contains(err.Error(), "***") {
+		t.Fatalf("not scrubbed: %v", err)
+	}
+	if scrub(nil, "x") != nil {
+		t.Fatal("nil error changed")
+	}
+}
+
+func TestKeywordDSNHasNoPassword(t *testing.T) {
+	got := keywordDSN(config.Database{Host: "h", Port: 5432, Name: "d", User: "u", SSLMode: "disable"})
+	if strings.Contains(strings.ToLower(got), "password") {
+		t.Fatalf("dsn %q mentions password", got)
+	}
+}

@@ -1,0 +1,105 @@
+// Package store is the PostgreSQL/TimescaleDB access layer of the collector:
+// config sync, idempotent batch writes and counter baselines.
+//
+// The password is only ever placed in the pgx ConnConfig, never in a DSN
+// string, and every error leaving this package is scrubbed of it.
+package store
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"qtech-ems/edge/collector/internal/config"
+)
+
+// Store wraps a pgx connection pool.
+type Store struct {
+	pool     *pgxpool.Pool
+	password string
+	desc     string
+}
+
+// New builds a Store for the configured database. It does not connect: the
+// pool dials lazily, so the collector can start (and buffer) while the
+// database is down. Use Ping to check reachability.
+func New(ctx context.Context, db config.Database, password string) (*Store, error) {
+	pc, err := pgxpool.ParseConfig(keywordDSN(db))
+	if err != nil {
+		return nil, scrub(fmt.Errorf("store: invalid database settings: %w", err), password)
+	}
+	pc.ConnConfig.Password = password
+	if db.ConnectTimeout > 0 {
+		pc.ConnConfig.ConnectTimeout = db.ConnectTimeout
+	}
+	pc.ConnConfig.Tracer = nil // no query tracing/logging: statements carry data
+	pc.MaxConns = 4
+	pc.MinConns = 0
+	pc.MaxConnLifetime = time.Hour
+	pc.HealthCheckPeriod = 30 * time.Second
+
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		return nil, scrub(fmt.Errorf("store: create pool: %w", err), password)
+	}
+	return &Store{
+		pool:     pool,
+		password: password,
+		desc:     fmt.Sprintf("store{%s@%s:%d/%s}", db.User, db.Host, db.Port, db.Name),
+	}, nil
+}
+
+// keywordDSN builds a libpq keyword/value string WITHOUT the password.
+func keywordDSN(db config.Database) string {
+	parts := []string{}
+	add := func(k, v string) {
+		if v != "" {
+			parts = append(parts, k+"="+quote(v))
+		}
+	}
+	add("host", db.Host)
+	if db.Port > 0 {
+		add("port", strconv.Itoa(db.Port))
+	}
+	add("dbname", db.Name)
+	add("user", db.User)
+	add("sslmode", db.SSLMode)
+	return strings.Join(parts, " ")
+}
+
+func quote(v string) string {
+	r := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	return "'" + r.Replace(v) + "'"
+}
+
+// String describes the store without any secret.
+func (s *Store) String() string { return s.desc }
+
+// GoString implements fmt.GoStringer so %#v does not dump the pool.
+func (s *Store) GoString() string { return s.desc }
+
+// Ping checks that the database is reachable.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return s.scrub(fmt.Errorf("store: ping: %w", err))
+	}
+	return nil
+}
+
+// Close releases all pool connections.
+func (s *Store) Close() { s.pool.Close() }
+
+func (s *Store) scrub(err error) error { return scrub(err, s.password) }
+
+// scrub returns err unchanged unless its text contains the password, in which
+// case it returns an error with the password masked.
+func scrub(err error, password string) error {
+	if err == nil || password == "" || !strings.Contains(err.Error(), password) {
+		return err
+	}
+	return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), password, "***"))
+}
