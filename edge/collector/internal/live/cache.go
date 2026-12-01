@@ -1,0 +1,162 @@
+// Package live holds the in-memory latest-value cache served at /live.
+package live
+
+import (
+	"sort"
+	"sync"
+	"time"
+
+	"qtech-ems/edge/collector/internal/model"
+)
+
+// DefaultStaleFactor is the default multiple of Interval after which a good
+// entry is reported stale.
+const DefaultStaleFactor = 3
+
+// Entry is the latest value of one tag. Time is the time of the last read
+// attempt that produced the entry's value. Interval is the tag's block poll
+// interval (zero disables staleness).
+type Entry struct {
+	Value    *float64
+	Int      *int64
+	Lead     *bool
+	Quality  model.Quality
+	Time     time.Time
+	Interval time.Duration
+}
+
+func (e Entry) clone() Entry {
+	if e.Value != nil {
+		v := *e.Value
+		e.Value = &v
+	}
+	if e.Int != nil {
+		v := *e.Int
+		e.Int = &v
+	}
+	if e.Lead != nil {
+		v := *e.Lead
+		e.Lead = &v
+	}
+	return e
+}
+
+type device struct {
+	online  bool
+	entries map[string]Entry
+}
+
+// Cache is a goroutine-safe latest-value store. Stale is computed on read and
+// never stored.
+type Cache struct {
+	mu          sync.RWMutex
+	staleFactor int
+	devs        map[string]*device
+}
+
+// New returns a Cache. staleFactor <= 0 selects DefaultStaleFactor.
+func New(staleFactor int) *Cache {
+	if staleFactor <= 0 {
+		staleFactor = DefaultStaleFactor
+	}
+	return &Cache{staleFactor: staleFactor, devs: map[string]*device{}}
+}
+
+func (c *Cache) dev(name string) *device {
+	d := c.devs[name]
+	if d == nil {
+		d = &device{entries: map[string]Entry{}}
+		c.devs[name] = d
+	}
+	return d
+}
+
+// Set stores an entry (deep-copied). A good entry marks the device online.
+func (c *Cache) Set(dev, key string, e Entry) {
+	e = e.clone()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := c.dev(dev)
+	d.entries[key] = e
+	if e.Quality == model.QualityGood {
+		d.online = true
+	}
+}
+
+// SetDeviceComm marks every existing entry of dev with quality q and clears
+// its values; each entry keeps its Time (time of the last good read). The
+// "at" argument is accepted for API symmetry but not stored on entries. If q
+// is comm_fail the device is marked offline.
+func (c *Cache) SetDeviceComm(dev string, q model.Quality, at time.Time) {
+	_ = at
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := c.dev(dev)
+	for k, e := range d.entries {
+		e.Value, e.Int, e.Lead = nil, nil, nil
+		e.Quality = q
+		d.entries[k] = e
+	}
+	if q == model.QualityCommFail {
+		d.online = false
+	}
+}
+
+// DeviceOnline reports whether dev is online: true after a good Set, false
+// after SetDeviceComm(comm_fail) and for unknown devices.
+func (c *Cache) DeviceOnline(dev string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	d := c.devs[dev]
+	return d != nil && d.online
+}
+
+func (c *Cache) applyStale(e Entry, now time.Time) Entry {
+	if e.Quality == model.QualityGood && e.Interval > 0 &&
+		now.Sub(e.Time) > time.Duration(c.staleFactor)*e.Interval {
+		e.Quality = model.QualityStale
+	}
+	return e
+}
+
+// Get returns a copy of the entry with stale applied.
+func (c *Cache) Get(dev, key string, now time.Time) (Entry, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	d := c.devs[dev]
+	if d == nil {
+		return Entry{}, false
+	}
+	e, ok := d.entries[key]
+	if !ok {
+		return Entry{}, false
+	}
+	return c.applyStale(e.clone(), now), true
+}
+
+// Snapshot returns a deep copy of all entries with stale applied.
+func (c *Cache) Snapshot(now time.Time) map[string]map[string]Entry {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make(map[string]map[string]Entry, len(c.devs))
+	for name, d := range c.devs {
+		m := make(map[string]Entry, len(d.entries))
+		for k, e := range d.entries {
+			m[k] = c.applyStale(e.clone(), now)
+		}
+		out[name] = m
+	}
+	return out
+}
+
+// Devices returns the sorted device names known to the cache.
+func (c *Cache) Devices() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]string, 0, len(c.devs))
+	for n := range c.devs {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
