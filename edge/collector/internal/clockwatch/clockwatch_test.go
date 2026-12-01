@@ -30,12 +30,23 @@ func (r *rec) n() int {
 }
 
 type fake struct {
+	mu   sync.Mutex
 	wall time.Time
 	mono time.Duration
 }
 
-func (f *fake) clock() (time.Time, time.Duration) { return f.wall, f.mono }
-func (f *fake) advance(d time.Duration)           { f.wall = f.wall.Add(d); f.mono += d }
+func (f *fake) clock() (time.Time, time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.wall, f.mono
+}
+
+func (f *fake) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wall = f.wall.Add(d)
+	f.mono += d
+}
 
 func TestNoJump(t *testing.T) {
 	f := &fake{wall: time.Now()}
