@@ -1,0 +1,82 @@
+# Example site config, gateway style: several meters behind one Modbus TCP
+# gateway (one connection, one request in flight at a time, several unit IDs).
+#
+# Durations are Go duration strings ("2s", "1000ms"). Relative paths resolve
+# against the directory of this file (a Windows service starts in System32).
+# Keys shown with their defaults are optional.
+site:
+  id: site-001
+  name: Example Factory
+  timezone: Asia/Karachi
+
+database:
+  host: localhost
+  port: 5432
+  name: ems
+  user: ems
+  # The password is NEVER stored in this file (a "password:" key is rejected).
+  # It is read from this environment variable (Machine scope for a service)...
+  password_env: EMS_DB_PASSWORD
+  # ...or from a file readable only by the service account (takes precedence):
+  # password_file: C:/ProgramData/QtechEMS/db.pass
+  sslmode: prefer          # disable|allow|prefer|require|verify-ca|verify-full
+  batch_size: 500
+  flush_interval: 2s
+  retry_interval: 10s
+  connect_timeout: 5s
+
+buffer:
+  path: ./data/buffer.db
+  max_size_mb: 2048
+
+health:
+  listen: 127.0.0.1:9108   # must be loopback
+
+logging:
+  level: info              # debug|info|warn|error
+  file: ./logs/collector.log
+  max_size_mb: 50
+  max_backups: 5
+
+polling:
+  fast: 2s
+  slow: 60s
+  sample_interval: 60s
+  stale_factor: 3
+
+templates_dir: ../templates
+
+connections:
+  - id: gw1
+    type: modbus_tcp       # modbus_rtu / modbus_rtu_over_tcp arrive in Phase 2b
+    host: 192.168.1.50
+    port: 502
+    timeout: 1000ms
+    retries: 2
+    inter_request_delay: 20ms
+
+devices:
+  - id: mtr-10
+    name: Main incomer
+    connection: gw1
+    unit_id: 10            # 1-247
+    template: schneider_pm5500
+    enabled: true
+    meta:
+      location: Panel A
+  - id: mtr-11
+    name: Compressor feeder
+    connection: gw1
+    unit_id: 11
+    template: schneider_pm5500
+  - id: mtr-12
+    name: HVAC feeder
+    connection: gw1
+    unit_id: 12
+    template: schneider_pm5500
+  - id: mtr-13
+    name: Lighting feeder
+    connection: gw1
+    unit_id: 13
+    template: schneider_pm5500
+    enabled: false         # kept for history, not polled

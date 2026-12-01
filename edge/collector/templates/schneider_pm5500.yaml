@@ -1,0 +1,59 @@
+# Schneider Electric PowerLogic PM5500 series register template.
+#
+# Source register list: PM556x_PublicModbusRegisterList_10th_August-23.xlsx
+# (Schneider public Modbus register list, 10 Aug 2023).
+#
+# Every tag is marked verify: true: the registers, types and units below come
+# from the public list only. Verify against real meters in Phase 2b, then clear
+# the flags.
+#
+# addr is the 1-based register number as printed in the register list; the
+# collector sends addr-1 on the wire (addressing: one_based).
+# pf_total (pf4q) additionally yields the derived tag pf_total_lead
+# (1 leading, 0 lagging/unity), which is not listed under tags.
+template: schneider_pm5500
+vendor: Schneider Electric
+model: PM5500
+addressing: one_based
+word_order: big_endian
+max_block: 125
+
+blocks:
+  - {name: basic,  function: 3, start: 3000, count: 112, rate: fast}
+  - {name: energy, function: 3, start: 3204, count: 24,  rate: slow}
+  - {name: demand, function: 3, start: 3764, count: 8,   rate: slow}
+
+tags:
+  # Currents
+  - {key: i_a,   block: basic, addr: 3000, type: float32, unit: A, min: 0, verify: true}
+  - {key: i_b,   block: basic, addr: 3002, type: float32, unit: A, min: 0, verify: true}
+  - {key: i_c,   block: basic, addr: 3004, type: float32, unit: A, min: 0, verify: true}
+  - {key: i_n,   block: basic, addr: 3006, type: float32, unit: A, min: 0, verify: true}
+  - {key: i_avg, block: basic, addr: 3010, type: float32, unit: A, min: 0, verify: true}
+  # Voltages line-to-line, line-to-neutral
+  - {key: v_ab,     block: basic, addr: 3020, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_bc,     block: basic, addr: 3022, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_ca,     block: basic, addr: 3024, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_ll_avg, block: basic, addr: 3026, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_an,     block: basic, addr: 3028, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_bn,     block: basic, addr: 3030, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_cn,     block: basic, addr: 3032, type: float32, unit: V, min: 0, verify: true}
+  - {key: v_ln_avg, block: basic, addr: 3036, type: float32, unit: V, min: 0, verify: true}
+  # Power
+  - {key: p_a,     block: basic, addr: 3054, type: float32, unit: kW,   verify: true}
+  - {key: p_b,     block: basic, addr: 3056, type: float32, unit: kW,   verify: true}
+  - {key: p_c,     block: basic, addr: 3058, type: float32, unit: kW,   verify: true}
+  - {key: p_total, block: basic, addr: 3060, type: float32, unit: kW,   verify: true}
+  - {key: q_total, block: basic, addr: 3068, type: float32, unit: kVAR, verify: true}
+  - {key: s_total, block: basic, addr: 3076, type: float32, unit: kVA,  min: 0, verify: true}
+  # Power factor (four-quadrant encoding) and frequency
+  - {key: pf_total, block: basic, addr: 3084, type: pf4q, unit: "", lead_tag: pf_total_lead, min: -1, max: 1, verify: true}
+  - {key: freq,     block: basic, addr: 3110, type: float32, unit: Hz, min: 42, max: 70, verify: true}
+  # Energy counters
+  - {key: e_act_del,   block: energy, addr: 3204, type: int64, unit: Wh,   counter: true, verify: true}
+  - {key: e_act_rec,   block: energy, addr: 3208, type: int64, unit: Wh,   counter: true, verify: true}
+  - {key: e_react_del, block: energy, addr: 3220, type: int64, unit: VARh, counter: true, verify: true}
+  - {key: e_react_rec, block: energy, addr: 3224, type: int64, unit: VARh, counter: true, verify: true}
+  # Demand
+  - {key: p_dmd_present, block: demand, addr: 3766, type: float32, unit: kW, verify: true}
+  - {key: p_dmd_peak,    block: demand, addr: 3770, type: float32, unit: kW, verify: true}

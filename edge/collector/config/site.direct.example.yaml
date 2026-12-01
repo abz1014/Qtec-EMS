@@ -1,0 +1,47 @@
+# Example site config, direct-Ethernet style: each PM5500 has its own IP, so
+# each meter is its own connection and the collector polls them in parallel.
+# See site.example.yaml for the full list of optional keys and their defaults.
+site:
+  id: site-002
+  name: Example Factory (direct Ethernet)
+  timezone: Asia/Karachi
+
+database:
+  host: localhost
+  port: 5432
+  name: ems
+  user: ems
+  password_env: EMS_DB_PASSWORD   # never put the password in this file
+  sslmode: prefer
+
+templates_dir: ../templates
+
+buffer:
+  path: ./data/buffer.db
+
+connections:
+  - id: eth-10
+    type: modbus_tcp
+    host: 192.168.1.10
+    port: 502
+  - id: eth-11
+    type: modbus_tcp
+    host: 192.168.1.11
+    port: 502
+  - id: eth-12
+    type: modbus_tcp
+    host: 192.168.1.12
+    port: 502
+  - id: eth-13
+    type: modbus_tcp
+    host: 192.168.1.13
+    port: 502
+
+devices:
+  - {id: mtr-10, name: Meter 10, connection: eth-10, unit_id: 1,   template: schneider_pm5500}
+  - {id: mtr-11, name: Meter 11, connection: eth-11, unit_id: 1,   template: schneider_pm5500}
+  # unit_id 255 is accepted on modbus_tcp only. It is a common "ignore unit"
+  # value for directly connected Ethernet devices. The real PM5500 direct-
+  # Ethernet unit ID is verified against hardware in Phase 2b.
+  - {id: mtr-12, name: Meter 12, connection: eth-12, unit_id: 255, template: schneider_pm5500}
+  - {id: mtr-13, name: Meter 13, connection: eth-13, unit_id: 1,   template: schneider_pm5500}
