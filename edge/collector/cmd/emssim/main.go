@@ -21,6 +21,11 @@
 // line per command, one reply line "ok ..." or "err ...". -state <file>
 // persists the energy counters every 10 s and on exit and loads them at start.
 //
+// -rtu-over-tcp <loopback addr> (default off) additionally serves the simulated
+// units as Modbus RTU framing over TCP (a serial gateway in transparent mode):
+// an rtubridge in front of the Modbus TCP listener, so the collector's
+// modbus_rtu_over_tcp connection type can be tested end to end.
+//
 // Ctrl+C also quits cleanly. The simulator is read-only (writes are refused).
 package main
 
@@ -38,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/rtubridge"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
 
@@ -106,6 +112,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	units := fs.String("units", "10,11,12,13", "comma-separated unit IDs to simulate")
 	tick := fs.Duration("tick", time.Second, "simulation tick interval")
 	control := fs.String("control", "", "optional loopback TCP control listener, e.g. 127.0.0.1:5021 (default off)")
+	rtuOverTCP := fs.String("rtu-over-tcp", "", "optional loopback listener serving the simulator as Modbus RTU over TCP, e.g. 127.0.0.1:5022 (default off)")
 	statePath := fs.String("state", "", "optional JSON file that persists the energy counters")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -125,6 +132,11 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			return fmt.Errorf("-control: %w", err)
 		}
 	}
+	if *rtuOverTCP != "" {
+		if err := validateListen(*rtuOverTCP); err != nil {
+			return fmt.Errorf("-rtu-over-tcp: %w", err)
+		}
+	}
 	out = &syncWriter{w: out}
 
 	srv, err := simserver.Start(*listen)
@@ -134,6 +146,15 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	defer srv.Stop()
 	sim := NewSim(srv, ids)
 	logf(out, "emssim listening on %s units=%v tick=%s (commands: o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, alloff, allon, s, q)", srv.Addr(), ids, *tick)
+
+	if *rtuOverTCP != "" {
+		br, err := rtubridge.Start(*rtuOverTCP, srv.Addr())
+		if err != nil {
+			return fmt.Errorf("-rtu-over-tcp: %w", err)
+		}
+		defer br.Close()
+		logf(out, "rtu-over-tcp listening on %s (RTU framing + CRC, forwards to %s)", br.Addr(), srv.Addr())
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

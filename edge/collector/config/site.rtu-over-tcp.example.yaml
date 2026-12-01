@@ -1,0 +1,48 @@
+# Example: four PM5500 meters behind an Ethernet-to-RS485 gateway that is set
+# to RTU-over-TCP (raw RTU frames with CRC over a TCP socket, NOT Modbus/TCP
+# with an MBAP header). Read-only: the collector never writes to a meter.
+#
+# Gateway setup: TCP server mode, "Modbus RTU over TCP" / transparent mode,
+# serial side 19200 8E1 to match the meters. RS485 wiring rules on the serial
+# side: daisy-chain only, shielded twisted pair with the shield grounded at one
+# end, 120 ohm termination at the two bus ends only, one bias pair, unique unit
+# ids (10..13). The gateway serves one request at a time, so the collector
+# polls this connection strictly sequentially.
+# Database password: set EMS_DB_PASSWORD in the environment. Never put it here.
+# Relative paths resolve against this file's directory.
+site:
+  id: site-rtu-01
+  name: RTU example site
+  timezone: UTC
+
+database:
+  host: localhost
+  port: 5432
+  name: ems
+  user: ems
+  password_env: EMS_DB_PASSWORD
+  sslmode: disable
+
+templates_dir: ../templates
+
+buffer:
+  path: ./data/buffer.db
+
+logging:
+  level: info
+  file: ./logs/collector.log
+
+connections:
+  - id: rs485-1
+    type: modbus_rtu_over_tcp
+    host: 192.168.1.50
+    port: 4001
+    timeout: 1s
+    retries: 2
+    inter_request_delay: 20ms
+
+devices:
+  - {id: mtr-10, name: Meter 10, connection: rs485-1, unit_id: 10, template: schneider_pm5500}
+  - {id: mtr-11, name: Meter 11, connection: rs485-1, unit_id: 11, template: schneider_pm5500}
+  - {id: mtr-12, name: Meter 12, connection: rs485-1, unit_id: 12, template: schneider_pm5500}
+  - {id: mtr-13, name: Meter 13, connection: rs485-1, unit_id: 13, template: schneider_pm5500}

@@ -135,7 +135,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 
 	for _, conn := range reg.Connections {
 		cc := conn.Config
-		rd, err := driver.New(driver.Options{Type: cc.Type, Host: cc.Host, Port: cc.Port, Timeout: cc.Timeout})
+		rd, err := driver.New(driverOptions(cc))
 		if err != nil {
 			return nil, fmt.Errorf("app: connection %q: %w", cc.ID, err)
 		}
@@ -296,4 +296,20 @@ func (a *App) seedCounters(ctx context.Context) {
 	}
 	a.counters.Seed(m)
 	a.log.Info("counter baselines seeded", "counters", len(m))
+}
+
+// driverOptions maps a validated connection config to driver options,
+// including the serial settings of modbus_rtu connections.
+func driverOptions(cc config.Connection) driver.Options {
+	return driver.Options{
+		Type:       cc.Type,
+		Host:       cc.Host,
+		Port:       cc.Port,
+		Timeout:    cc.Timeout,
+		SerialPort: cc.SerialPort,
+		Baud:       cc.Baud,
+		DataBits:   cc.DataBits,
+		Parity:     cc.Parity,
+		StopBits:   cc.StopBits,
+	}
 }

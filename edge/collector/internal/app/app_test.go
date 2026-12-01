@@ -15,6 +15,7 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
@@ -160,4 +161,30 @@ func TestSmokeWithDatabase(t *testing.T) {
 	assert.Positive(t, n(`SELECT count(*) FROM sample`))
 	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_start'`))
 	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_stop'`))
+}
+
+func TestDriverOptionsCarrySerialSettings(t *testing.T) {
+	cc := config.Connection{
+		ID: "rs485", Type: config.TypeModbusRTU, SerialPort: "COM3", Baud: 19200,
+		DataBits: 8, Parity: "even", StopBits: 1, Timeout: 500 * time.Millisecond,
+	}
+	got := driverOptions(cc)
+	require.Equal(t, driver.Options{
+		Type: "modbus_rtu", SerialPort: "COM3", Baud: 19200, DataBits: 8,
+		Parity: "even", StopBits: 1, Timeout: 500 * time.Millisecond,
+	}, got)
+
+	tcp := driverOptions(config.Connection{Type: config.TypeModbusRTUOverTCP, Host: "10.0.0.5", Port: 4001, Timeout: time.Second})
+	require.Equal(t, driver.Options{Type: "modbus_rtu_over_tcp", Host: "10.0.0.5", Port: 4001, Timeout: time.Second}, tcp)
+}
+
+func TestExampleConfigsLoad(t *testing.T) {
+	for _, f := range []string{"site.rtu.example.yaml", "site.rtu-over-tcp.example.yaml"} {
+		cfg, err := config.Load("../../config/" + f)
+		require.NoError(t, err, f)
+		require.Len(t, cfg.Devices, 4, f)
+		cc := cfg.Connections[0]
+		_, err = driver.New(driverOptions(cc)) // serial open is lazy; validates options
+		require.NoError(t, err, f)
+	}
 }

@@ -1,0 +1,52 @@
+# Example: four PM5500 meters on one RS485 bus read through a local serial
+# port (modbus_rtu). Read-only: the collector never writes to a meter.
+#
+# RS485 wiring rules (one shared 2-wire bus, one request in flight at a time):
+#   - Daisy-chain only (A to A, B to B, shield to shield); no stars or stubs.
+#   - Shielded twisted pair; ground the shield at ONE end only.
+#   - Terminate the two physical ends of the bus with 120 ohm; no other terminators.
+#   - One bias (pull-up/pull-down) pair on the whole bus, normally in the adapter.
+#   - Every device uses the same baud/parity/stop bits as below, and a unique
+#     unit id (here 10..13). Meters: 19200 baud, even parity, 1 stop bit (8E1).
+#   - Keep inter_request_delay >= 3.5 character times of silence (about 2 ms at 19200).
+# Database password: set EMS_DB_PASSWORD in the environment. Never put it here.
+# Relative paths resolve against this file's directory.
+site:
+  id: site-rtu-01
+  name: RTU example site
+  timezone: UTC
+
+database:
+  host: localhost
+  port: 5432
+  name: ems
+  user: ems
+  password_env: EMS_DB_PASSWORD
+  sslmode: disable
+
+templates_dir: ../templates
+
+buffer:
+  path: ./data/buffer.db
+
+logging:
+  level: info
+  file: ./logs/collector.log
+
+connections:
+  - id: rs485-1
+    type: modbus_rtu
+    serial_port: COM3        # Linux: /dev/ttyUSB0
+    baud: 19200
+    data_bits: 8
+    parity: even             # none | even | odd
+    stop_bits: 1
+    timeout: 1s
+    retries: 2
+    inter_request_delay: 20ms
+
+devices:
+  - {id: mtr-10, name: Meter 10, connection: rs485-1, unit_id: 10, template: schneider_pm5500}
+  - {id: mtr-11, name: Meter 11, connection: rs485-1, unit_id: 11, template: schneider_pm5500}
+  - {id: mtr-12, name: Meter 12, connection: rs485-1, unit_id: 12, template: schneider_pm5500}
+  - {id: mtr-13, name: Meter 13, connection: rs485-1, unit_id: 13, template: schneider_pm5500}
