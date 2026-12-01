@@ -177,3 +177,17 @@ func TestSentinelErrors(t *testing.T) {
 		t.Fatal("event error must not match ErrInvalidBatch")
 	}
 }
+
+func TestValidateBatchAggregate(t *testing.T) {
+	b := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	ok := model.Aggregate{Bucket: b, DeviceID: "d", TagKey: "k", NGood: 0, NTotal: 1, Quality: model.QualityCommFail}
+	if err := validateBatch(model.Batch{Aggregates: []model.Aggregate{ok}}); err != nil {
+		t.Fatal(err)
+	}
+	bad := ok
+	bad.NGood = 5
+	err := validateBatch(model.Batch{Aggregates: []model.Aggregate{ok, bad}})
+	if !errors.Is(err, ErrInvalidBatch) {
+		t.Fatalf("err = %v, want ErrInvalidBatch", err)
+	}
+}

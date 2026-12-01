@@ -34,10 +34,10 @@ const (
 
 // WriteResult reports what one Write did.
 type WriteResult struct {
-	// Samples, Counters and Events are the rows actually inserted (rows that
-	// already existed are not counted).
-	Samples, Counters, Events int64
-	// UnknownTags counts sample and counter rows skipped because no tag row
+	// Samples, Counters, Events and Aggregates are the rows actually inserted
+	// (rows that already existed are not counted).
+	Samples, Counters, Events, Aggregates int64
+	// UnknownTags counts sample, counter and aggregate rows skipped because no tag row
 	// exists for their (device_id, key).
 	UnknownTags int
 	// UnknownEventDevices counts events skipped because their device_id has
@@ -46,7 +46,7 @@ type WriteResult struct {
 }
 
 // Inserted returns the total number of rows inserted.
-func (r WriteResult) Inserted() int64 { return r.Samples + r.Counters + r.Events }
+func (r WriteResult) Inserted() int64 { return r.Samples + r.Counters + r.Events + r.Aggregates }
 
 // sampleArrays are the unnest inputs for the sample statement.
 type sampleArrays struct {
@@ -62,6 +62,18 @@ type counterArrays struct {
 	devices []string
 	keys    []string
 	values  []*int64
+	quality []int16
+}
+
+type aggregateArrays struct {
+	buckets []time.Time
+	devices []string
+	keys    []string
+	avg     []*float64
+	min     []*float64
+	max     []*float64
+	nGood   []int32
+	nTotal  []int32
 	quality []int16
 }
 
@@ -93,6 +105,21 @@ func buildCounterArrays(in []model.CounterReading) counterArrays {
 	}
 	for i, c := range in {
 		a.times[i], a.devices[i], a.keys[i], a.values[i], a.quality[i] = c.Time.UTC(), c.DeviceID, c.TagKey, c.Value, int16(c.Quality)
+	}
+	return a
+}
+
+func buildAggregateArrays(in []model.Aggregate) aggregateArrays {
+	n := len(in)
+	a := aggregateArrays{
+		buckets: make([]time.Time, n), devices: make([]string, n), keys: make([]string, n),
+		avg: make([]*float64, n), min: make([]*float64, n), max: make([]*float64, n),
+		nGood: make([]int32, n), nTotal: make([]int32, n), quality: make([]int16, n),
+	}
+	for i, g := range in {
+		a.buckets[i], a.devices[i], a.keys[i] = g.Bucket.UTC(), g.DeviceID, g.TagKey
+		a.avg[i], a.min[i], a.max[i] = g.Avg, g.Min, g.Max
+		a.nGood[i], a.nTotal[i], a.quality[i] = g.NGood, g.NTotal, int16(g.Quality)
 	}
 	return a
 }
@@ -165,8 +192,24 @@ WITH r AS (
 )
 SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE device_id IS NOT NULL AND known_device IS NULL)`
 
-// Write inserts the batch in ONE transaction using three unnest statements
-// (samples, counter readings, events). Rows that already exist are skipped
+const insertAggregatesSQL = `
+WITH r AS (
+  SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::float8[], $5::float8[],
+                       $6::float8[], $7::int[], $8::int[], $9::smallint[])
+    AS r(bucket, device_id, key, avg, min, max, n_good, n_total, quality)
+), j AS (
+  SELECT r.bucket, t.id AS tag_id, r.avg, r.min, r.max, r.n_good, r.n_total, r.quality
+  FROM r LEFT JOIN tag t ON t.device_id = r.device_id AND t.key = r.key
+), ins AS (
+  INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+  SELECT bucket, tag_id, avg, min, max, n_good, n_total, quality FROM j WHERE tag_id IS NOT NULL
+  ON CONFLICT (tag_id, bucket) DO NOTHING
+  RETURNING 1
+)
+SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE tag_id IS NULL)`
+
+// Write inserts the batch in ONE transaction using four unnest statements
+// (samples, counter readings, events, 1-minute aggregates). Rows that already exist are skipped
 // (ON CONFLICT DO NOTHING), so replays are idempotent. Sample and counter rows
 // are matched to tags by (device_id, key); rows with no tag row are skipped
 // and counted in WriteResult.UnknownTags.
@@ -191,6 +234,7 @@ func (s *Store) Write(ctx context.Context, b model.Batch, path Path) (WriteResul
 	metrics.RowsWritten.WithLabelValues(metrics.TableSample, string(path)).Add(float64(res.Samples))
 	metrics.RowsWritten.WithLabelValues(metrics.TableCounter, string(path)).Add(float64(res.Counters))
 	metrics.RowsWritten.WithLabelValues(metrics.TableEvent, string(path)).Add(float64(res.Events))
+	metrics.RowsWritten.WithLabelValues(metrics.TableAggregate, string(path)).Add(float64(res.Aggregates))
 	return res, nil
 }
 
@@ -232,6 +276,15 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 		}
 		res.Events, res.UnknownEventDevices = ins, int(unk)
 	}
+	if len(b.Aggregates) > 0 {
+		a := buildAggregateArrays(b.Aggregates)
+		var ins, unk int64
+		if err := tx.QueryRow(ctx, insertAggregatesSQL, a.buckets, a.devices, a.keys, a.avg, a.min, a.max,
+			a.nGood, a.nTotal, a.quality).Scan(&ins, &unk); err != nil {
+			return WriteResult{}, fmt.Errorf("store: write aggregates: %w", err)
+		}
+		res.Aggregates, res.UnknownTags = ins, res.UnknownTags+int(unk)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return WriteResult{}, fmt.Errorf("store: write commit: %w", err)
 	}
@@ -249,6 +302,11 @@ func validateBatch(b model.Batch) error {
 	for i, c := range b.Counters {
 		if !c.Quality.Persistable() {
 			return fmt.Errorf("%w: counter reading %d (%s/%s) has non-persistable quality %s", ErrInvalidBatch, i, c.DeviceID, c.TagKey, c.Quality)
+		}
+	}
+	for i, a := range b.Aggregates {
+		if err := a.Valid(); err != nil {
+			return fmt.Errorf("%w: aggregate %d: %w", ErrInvalidBatch, i, err)
 		}
 	}
 	return nil
