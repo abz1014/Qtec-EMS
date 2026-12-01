@@ -172,3 +172,29 @@ func TestValidation(t *testing.T) {
 		t.Errorf("want uint8, got %v", err)
 	}
 }
+
+func TestRolloverModulusMeta(t *testing.T) {
+	two := func(n int) *int { return &n }
+	mk := func(bits *int) *Registry {
+		tpl := &config.Template{Tags: []config.Tag{{Key: "e", Block: "b", Type: "int32", Counter: true, RolloverBits: bits}}}
+		d := &Device{ID: "d1", Template: tpl}
+		return &Registry{byID: map[string]*Device{"d1": d}}
+	}
+	cases := []struct {
+		bits *int
+		want string
+	}{{two(16), "65536"}, {two(32), "4294967296"}, {two(64), "18446744073709551616"}, {nil, ""}}
+	for _, c := range cases {
+		m := mk(c.bits).AllTags("d1")[0].Meta
+		got, ok := m["rollover_modulus"]
+		if c.want == "" {
+			if ok {
+				t.Errorf("unset bits: modulus present: %v", got)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("modulus = %v, want %s", got, c.want)
+		}
+	}
+}

@@ -341,6 +341,8 @@ func TestTemplateValidation(t *testing.T) {
 		{"tag before block start", "addr: 100, type: float32", "addr: 99, type: float32", "outside block"},
 		{"tags overlap", "addr: 102, type: int64", "addr: 101, type: int64", "overlap"},
 		{"counter float", "type: int64, unit: Wh, counter: true", "type: float32, unit: Wh, counter: true", "integer type"},
+		{"rollover on non-counter", "type: float32, unit: A", "type: float32, unit: A, rollover_bits: 32", "only valid on counter"},
+		{"rollover 12 bits", "type: int64, unit: Wh, counter: true", "type: int64, unit: Wh, counter: true, rollover_bits: 12", "must be 16, 32 or 64"},
 		{"counter pf4q", "type: pf4q, lead_tag: c_lead", "type: pf4q, counter: true, lead_tag: c_lead", "cannot be a counter"},
 		{"pf4q without lead_tag", ", lead_tag: c_lead", "", "require lead_tag"},
 		{"lead_tag on float", "type: float32, unit: A", "type: float32, unit: A, lead_tag: x", "only valid on pf4q"},
@@ -424,4 +426,14 @@ func TestLoadCrossValidation(t *testing.T) {
 
 	_, err = Load(filepath.Join(dir, "nope.yaml"))
 	assert.Error(t, err)
+}
+
+func TestTemplateRolloverBitsAccepted(t *testing.T) {
+	for _, bits := range []int{16, 32, 64} {
+		y := strings.Replace(baseTpl, "type: int64, unit: Wh, counter: true", fmt.Sprintf("type: int64, unit: Wh, counter: true, rollover_bits: %d", bits), 1)
+		tpl, err := ParseTemplate([]byte(y), "t.yaml")
+		require.NoError(t, err)
+		require.NotNil(t, tpl.Tags[1].RolloverBits)
+		assert.Equal(t, bits, *tpl.Tags[1].RolloverBits)
+	}
 }

@@ -6,6 +6,7 @@ package registry
 import (
 	"fmt"
 	"math"
+	"math/big"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/decode"
@@ -187,12 +188,16 @@ func (r *Registry) AllTags(deviceID string) []TagInfo {
 	}
 	var out []TagInfo
 	for _, t := range d.Template.Tags {
+		meta := map[string]any{
+			"register": t.Addr, "type": string(t.Type),
+			"block": t.Block, "verify": t.Verify,
+		}
+		if t.RolloverBits != nil && t.Counter {
+			// 2^bits as decimal digits; the DB energy function parses digits only.
+			meta["rollover_modulus"] = new(big.Int).Lsh(big.NewInt(1), uint(*t.RolloverBits)).String()
+		}
 		out = append(out, TagInfo{
-			Key: t.Key, Unit: t.Unit, IsCounter: t.Counter,
-			Meta: map[string]any{
-				"register": t.Addr, "type": string(t.Type),
-				"block": t.Block, "verify": t.Verify,
-			},
+			Key: t.Key, Unit: t.Unit, IsCounter: t.Counter, Meta: meta,
 		})
 		if t.LeadTag != "" {
 			out = append(out, TagInfo{

@@ -344,6 +344,14 @@ func (t *Template) validate() error {
 				ve.add(f("counter"), "tag %q: counter tags must use an integer type (got %q)", tg.Key, tg.Type)
 			}
 		}
+		if tg.RolloverBits != nil {
+			switch {
+			case !tg.Counter:
+				ve.add(f("rollover_bits"), "tag %q: rollover_bits is only valid on counter tags", tg.Key)
+			case *tg.RolloverBits != 16 && *tg.RolloverBits != 32 && *tg.RolloverBits != 64:
+				ve.add(f("rollover_bits"), "tag %q: rollover_bits must be 16, 32 or 64 (got %d)", tg.Key, *tg.RolloverBits)
+			}
+		}
 		if tg.Type == model.PF4Q {
 			switch {
 			case tg.LeadTag == "":
