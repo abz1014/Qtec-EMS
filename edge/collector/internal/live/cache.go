@@ -52,6 +52,20 @@ type Cache struct {
 	mu          sync.RWMutex
 	staleFactor int
 	devs        map[string]*device
+	observer    func(dev, key string, e Entry)
+}
+
+// SetObserver installs fn, called after every Set and, for every entry
+// affected by SetDeviceComm, with the new (comm_fail) entry. For SetDeviceComm
+// the entry's Time is the "at" argument (the observation time), not the
+// stored time of the last good read. fn is called on the caller's goroutine
+// after the cache lock is released, so it may read the cache, but it must be
+// cheap and must never block: it sits on the poll hot path. The entry passed
+// is a private deep copy. nil switches the observer off.
+func (c *Cache) SetObserver(fn func(dev, key string, e Entry)) {
+	c.mu.Lock()
+	c.observer = fn
+	c.mu.Unlock()
 }
 
 // New returns a Cache. staleFactor <= 0 selects DefaultStaleFactor.
@@ -75,30 +89,48 @@ func (c *Cache) dev(name string) *device {
 func (c *Cache) Set(dev, key string, e Entry) {
 	e = e.clone()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	d := c.dev(dev)
 	d.entries[key] = e
 	if e.Quality == model.QualityGood {
 		d.online = true
 	}
+	obs := c.observer
+	c.mu.Unlock()
+	if obs != nil {
+		obs(dev, key, e.clone())
+	}
 }
 
 // SetDeviceComm marks every existing entry of dev with quality q and clears
 // its values; each entry keeps its Time (time of the last good read). The
-// "at" argument is accepted for API symmetry but not stored on entries. If q
+// "at" argument is not stored on entries (it is only passed to the observer
+// as the entry Time, see SetObserver). If q
 // is comm_fail the device is marked offline.
 func (c *Cache) SetDeviceComm(dev string, q model.Quality, at time.Time) {
-	_ = at
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	d := c.dev(dev)
+	obs := c.observer
+	var affected map[string]Entry
+	if obs != nil {
+		affected = make(map[string]Entry, len(d.entries))
+	}
 	for k, e := range d.entries {
 		e.Value, e.Int, e.Lead = nil, nil, nil
 		e.Quality = q
 		d.entries[k] = e
+		if obs != nil {
+			if !at.IsZero() {
+				e.Time = at
+			}
+			affected[k] = e
+		}
 	}
 	if q == model.QualityCommFail {
 		d.online = false
+	}
+	c.mu.Unlock()
+	for k, e := range affected {
+		obs(dev, k, e)
 	}
 }
 
