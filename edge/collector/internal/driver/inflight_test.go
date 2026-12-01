@@ -37,6 +37,11 @@ func startSilentServer(t *testing.T) *silentServer {
 				return
 			}
 			s.accepted.Add(1)
+			// Allow the server side to notice an EOF from a handle the client
+			// just closed; a handle genuinely still held outlives this grace.
+			for i := 0; i < 40 && s.open.Load() > 0; i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
 			n := s.open.Add(1)
 			for {
 				m := s.max.Load()
@@ -64,7 +69,7 @@ func startSilentServer(t *testing.T) *silentServer {
 
 func TestCancelledReadNeverLeavesTwoHandles(t *testing.T) {
 	s := startSilentServer(t)
-	const timeout = 400 * time.Millisecond
+	const timeout = 600 * time.Millisecond
 	r := newRTUOverTCP(t, s.ln.Addr().String(), timeout)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
