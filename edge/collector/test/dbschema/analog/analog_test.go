@@ -160,10 +160,18 @@ func TestDailyBucketBoundaryKarachi(t *testing.T) {
 	require.InDelta(t, 1.0, *next.avg, 1e-9)
 }
 
+// ownJobs selects the policy jobs created by migration 0002 only (later
+// migrations add their own continuous aggregate policies).
+const ownJobs = `SELECT j.proc_name, coalesce(c.view_name, j.hypertable_name) AS target
+	FROM timescaledb_information.jobs j
+	LEFT JOIN timescaledb_information.continuous_aggregates c
+	  ON c.materialization_hypertable_name = j.hypertable_name
+	WHERE j.proc_name IN ('policy_refresh_continuous_aggregate','policy_compression','policy_retention')
+	  AND coalesce(c.view_name, j.hypertable_name) IN ('sample','sample_1m','sample_1h','sample_1d')`
+
 func TestPoliciesPresent(t *testing.T) {
 	ctx, conn := setup(t)
-	rows, err := conn.Query(ctx, `SELECT proc_name, hypertable_name FROM timescaledb_information.jobs
-		WHERE proc_name IN ('policy_refresh_continuous_aggregate','policy_compression','policy_retention')`)
+	rows, err := conn.Query(ctx, ownJobs)
 	require.NoError(t, err)
 	got := map[string]int{}
 	seen := map[string]bool{}
@@ -177,7 +185,8 @@ func TestPoliciesPresent(t *testing.T) {
 	require.Equal(t, 2, got["policy_refresh_continuous_aggregate"])
 	require.Equal(t, 2, got["policy_compression"])
 	require.Equal(t, 2, got["policy_retention"])
-	for _, k := range []string{"policy_compression/sample", "policy_compression/sample_1m",
+	for _, k := range []string{"policy_refresh_continuous_aggregate/sample_1h",
+		"policy_refresh_continuous_aggregate/sample_1d", "policy_compression/sample", "policy_compression/sample_1m",
 		"policy_retention/sample", "policy_retention/sample_1m"} {
 		require.True(t, seen[k], k)
 	}
@@ -243,9 +252,7 @@ func TestUpDownUp(t *testing.T) {
 	require.NoError(t, conn.QueryRow(ctx,
 		`SELECT count(*) FROM pg_class WHERE relname IN ('sample_1m','sample_1h','sample_1d')`).Scan(&left))
 	require.Equal(t, 0, left)
-	require.NoError(t, conn.QueryRow(ctx,
-		`SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name IN
-		 ('policy_refresh_continuous_aggregate','policy_compression','policy_retention')`).Scan(&left))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM (`+ownJobs+`) x`).Scan(&left))
 	require.Equal(t, 0, left)
 	// sample is back to no columnstore, data intact.
 	var cols bool
@@ -260,8 +267,6 @@ func TestUpDownUp(t *testing.T) {
 	pauseJobs(ctx, t, conn)
 	_, err = conn.Exec(ctx, insertMinute, ts("2026-12-01T10:00:00Z"), 1.0, 1.0, 1.0, 1, 1, 0)
 	require.NoError(t, err)
-	require.NoError(t, conn.QueryRow(ctx,
-		`SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name IN
-		 ('policy_refresh_continuous_aggregate','policy_compression','policy_retention')`).Scan(&left))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM (`+ownJobs+`) x`).Scan(&left))
 	require.Equal(t, 6, left)
 }
