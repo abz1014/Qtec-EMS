@@ -1,0 +1,143 @@
+name: db-ci
+
+on:
+  push:
+    branches: [main]
+    paths: ['db/**', '.github/workflows/db-ci.yml']
+  pull_request:
+    paths: ['db/**', '.github/workflows/db-ci.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: db-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backup-restore:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGPASSWORD: postgres
+      PG_BIN: /usr/lib/postgresql/17/bin
+      ADMIN_DSN: postgres://postgres@localhost:5432/postgres?sslmode=disable
+      SRC_DSN: postgres://postgres@localhost:5432/ems_src?sslmode=disable
+      DST_DSN: postgres://postgres@localhost:5432/ems_restored?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      # pg_dump must be the same major version as the server (17), so install it from PGDG
+      # and point the scripts at it with PG_BIN (the runner image ships other versions).
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          "$PG_BIN/pg_dump" --version
+          echo "$PG_BIN" >> "$GITHUB_PATH"
+
+      - name: Create source database and apply migrations
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DSN" -c "CREATE DATABASE ems_src"
+          db/scripts/apply-migrations.sh "$SRC_DSN" up
+
+      - name: Seed data
+        run: |
+          cat > seed.sql <<'SQL'
+          INSERT INTO site (id, name) VALUES ('s1', 'Test site');
+          INSERT INTO device (id, site_id, name, template, unit_id, connection)
+            VALUES ('mtr-10', 's1', 'Meter 10', 'generic', 10, 'tcp1'), ('mtr-11', 's1', 'Meter 11', 'generic', 11, 'tcp1');
+          INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+            ('mtr-10', 'e_import', 'Wh', true), ('mtr-11', 'e_import', 'Wh', true), ('mtr-10', 'p_total', 'W', false);
+          -- two days of 1-minute counter readings, 20 days back (old enough for columnstore); tag 1 resets at minute 700
+          INSERT INTO counter_reading (time, tag_id, value, quality)
+          SELECT t, 1, CASE WHEN i < 700 THEN 100000 + i * 5 ELSE (i - 700) * 5 END, 0
+            FROM (SELECT date_trunc('day', now()) - interval '20 days' + i * interval '1 minute' AS t, i
+                    FROM generate_series(0, 2879) i) s;
+          INSERT INTO counter_reading (time, tag_id, value, quality)
+          SELECT date_trunc('day', now()) - interval '20 days' + i * interval '1 minute', 2, 5000 + i * 3, 0
+            FROM generate_series(0, 2879) i;
+          INSERT INTO sample (time, tag_id, value, quality)
+          SELECT date_trunc('day', now()) - interval '20 days' + i * interval '1 minute', 3, 1000 + (i % 50), 0
+            FROM generate_series(0, 2879) i;
+          INSERT INTO event (id, time, device_id, kind, detail)
+          SELECT gen_random_uuid(), date_trunc('day', now()) - interval '20 days' + i * interval '1 hour', 'mtr-10', 'comm_fail', '{}'
+            FROM generate_series(1, 5) i;
+          -- sample_1m (only if a later migration adds it): insert nothing generic; its rows come from the migration's own jobs
+          DO $$
+          BEGIN
+            IF to_regprocedure('ems_compute_energy(timestamptz,timestamptz)') IS NOT NULL THEN
+              PERFORM ems_compute_energy(date_trunc('day', now()) - interval '21 days', date_trunc('day', now()) - interval '17 days');
+            END IF;
+          END $$;
+          SQL
+          cat > seed2.sql <<'SQL'
+          -- continuous aggregates + columnstore (compressed chunks must survive the round trip)
+          SELECT format('CALL refresh_continuous_aggregate(%L, NULL, NULL)', c)
+            FROM unnest(ARRAY['energy_1h','energy_1d','sample_1m','sample_1h']) c WHERE to_regclass('public.'||c) IS NOT NULL \gexec
+          SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('counter_reading') c;
+          SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('energy_1m') c WHERE to_regclass('energy_1m') IS NOT NULL;
+          SQL
+          psql -X -q -v ON_ERROR_STOP=1 -d "$SRC_DSN" -f seed.sql
+          psql -X -q -v ON_ERROR_STOP=1 -d "$SRC_DSN" -f seed2.sql
+          # sample_1m / sample_1h: a later migration may add them; refresh_continuous_aggregate in seed2.sql
+          # already covers them when present (conditional on to_regclass).
+
+      - name: Backup
+        run: db/scripts/backup.sh -d "$SRC_DSN" -o "$RUNNER_TEMP/backups" -k 3
+
+      - name: Restore into ems_restored
+        run: |
+          dump="$(ls "$RUNNER_TEMP"/backups/*.dump | tail -n 1)"
+          db/scripts/restore.sh -b "$dump" -a "$ADMIN_DSN" -t ems_restored
+
+      - name: Compare source and restored
+        run: |
+          cat > compare.sql <<'SQL'
+          -- one deterministic text line per fact; diff the output of two databases
+          SELECT 'rows+md5 ' || c.relname || ' = ' ||
+                 (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text || ' ' ||
+                 coalesce((xpath('/row/h/text()', query_to_xml(format('SELECT md5(string_agg(t::text, ''|'' ORDER BY t::text)) AS h FROM %I t', c.relname), false, true, '')))[1]::text, 'empty')
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v') AND c.relispartition = false
+           ORDER BY c.relname;
+          SELECT 'sum ' || c || ' = ' || (xpath('/row/s/text()', query_to_xml(format('SELECT coalesce(sum(energy), 0) AS s FROM %I', c), false, true, '')))[1]::text
+            FROM unnest(ARRAY['energy_1h', 'energy_1d']) c WHERE to_regclass('public.' || c) IS NOT NULL ORDER BY c;
+          SELECT 'migration ' || version || ' dirty=' || dirty FROM schema_migrations;
+          SELECT 'job ' || proc_name || ' x' || count(*) FROM timescaledb_information.jobs GROUP BY proc_name ORDER BY proc_name;
+          SELECT 'chunks ' || hypertable_name || ' total=' || count(*) || ' compressed=' || count(*) FILTER (WHERE is_compressed) FROM timescaledb_information.chunks GROUP BY hypertable_name ORDER BY hypertable_name;
+          SQL
+          psql -X -q -At -v ON_ERROR_STOP=1 -d "$SRC_DSN" -f compare.sql > src.txt
+          psql -X -q -At -v ON_ERROR_STOP=1 -d "$DST_DSN" -f compare.sql > dst.txt
+          echo "--- source facts"; cat src.txt
+          test "$(wc -l < src.txt)" -gt 10
+          if ! diff -u src.txt dst.txt; then echo "::error::restored database differs from source"; exit 1; fi
+          echo "restored database matches source ($(wc -l < src.txt) facts)"
+          # the data must actually have been exercised
+          grep -q '^rows+md5 counter_reading = 5760 ' src.txt
+          grep -q '^rows+md5 energy_1m = [1-9]' src.txt
+          grep -q 'compressed=[1-9]' src.txt
+
+      - name: Backup prunes old dumps and rejects a corrupted one
+        run: |
+          for i in 1 2 3 4; do sleep 1; db/scripts/backup.sh -d "$SRC_DSN" -o "$RUNNER_TEMP/backups" -k 3 >/dev/null; done
+          test "$(ls "$RUNNER_TEMP"/backups/*.dump | wc -l)" -eq 3
+          bad="$RUNNER_TEMP/backups/bad.dump"
+          cp "$(ls "$RUNNER_TEMP"/backups/ems_src-*.dump | head -n 1)" "$bad"
+          cp "$(ls "$RUNNER_TEMP"/backups/ems_src-*.dump.sha256 | head -n 1)" "$bad.sha256"
+          echo junk >> "$bad"
+          if db/scripts/restore.sh -b "$bad" -a "$ADMIN_DSN" -t ems_should_not_exist; then echo "corrupted dump was accepted"; exit 1; fi
