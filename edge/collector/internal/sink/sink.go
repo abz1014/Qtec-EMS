@@ -167,6 +167,9 @@ type Sink struct {
 	runMu   sync.Mutex
 	cancel  context.CancelFunc
 	runDone chan struct{}
+
+	quit     chan struct{} // closed by Close: the run loop finishes its flush, then exits
+	quitOnce sync.Once
 }
 
 // New creates a sink. The logger may be nil.
@@ -177,7 +180,7 @@ func New(st Store, buf Buffer, cfg Config, spec storage.SyncSpec, log *slog.Logg
 	}
 	s := &Sink{
 		st: st, buf: buf, cfg: cfg, spec: spec, log: log,
-		wake: make(chan struct{}, 1), bfWake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), bfWake: make(chan struct{}, 1), quit: make(chan struct{}),
 	}
 	s.bufOK.Store(true)
 	metrics.DBUp.Set(0)
@@ -421,6 +424,11 @@ func (s *Sink) Run(ctx context.Context) {
 		case <-runCtx.Done():
 			wg.Wait()
 			return
+		case <-s.quit:
+			// Close asked for a graceful stop: no flush is in flight here.
+			cancel()
+			wg.Wait()
+			return
 		case <-t.C:
 		case <-s.wake:
 		}
@@ -644,22 +652,32 @@ func (s *Sink) Close(ctx context.Context) error {
 	cctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
-	s.runMu.Lock()
-	stop, done := s.cancel, s.runDone
-	s.runMu.Unlock()
-	if stop != nil {
-		stop()
-		select {
-		case <-done:
-		case <-cctx.Done():
-			s.log.Error("sink: run loop did not stop within the close timeout")
-		}
-	}
-
 	// Reserve a quarter of the budget (at least 250 ms) for the buffer fallback.
 	reserve := max(s.cfg.CloseTimeout/4, 250*time.Millisecond)
 	dbCtx, dbCancel := context.WithDeadline(cctx, deadline.Add(-reserve))
 	defer dbCancel()
+
+	// Stop the run loop gracefully: it finishes the write it already has in
+	// flight (typically the service_stop event that was just enqueued and woke
+	// it) before exiting. Cancelling that write instead would divert its rows
+	// to the buffer although the database is up. A write that outlives the
+	// database share of the budget is cancelled (its rows go to the buffer).
+	s.quitOnce.Do(func() { close(s.quit) })
+	s.runMu.Lock()
+	stop, done := s.cancel, s.runDone
+	s.runMu.Unlock()
+	if stop != nil {
+		select {
+		case <-done:
+		case <-dbCtx.Done():
+			stop()
+			select {
+			case <-done:
+			case <-cctx.Done():
+				s.log.Error("sink: run loop did not stop within the close timeout")
+			}
+		}
+	}
 	s.flush(dbCtx, cctx, true)
 
 	s.mu.Lock()

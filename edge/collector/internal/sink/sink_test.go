@@ -825,3 +825,37 @@ func TestPoisonRowsDoNotBlockBackfill(t *testing.T) {
 	}
 	r.close(t)
 }
+
+// A write already in flight in the Run loop when Close starts must be allowed to
+// finish. Cancelling it sent the row to the buffer instead of the database
+// (seen as TestSmokeWithDatabase finding no service_stop event in the database).
+func TestCloseLetsInFlightWriteFinish(t *testing.T) {
+	f := newFake()
+	gate := make(chan struct{})
+	f.set(func(f *fakeStore) { f.gate = gate })
+	buf, _ := newBuf(t)
+	cfg := fastCfg()
+	cfg.FlushInterval = time.Hour
+	r := start(t, f, buf, cfg)
+
+	r.s.Enqueue(model.Batch{Events: []model.Event{model.NewEvent(model.EventServiceStop, nil, nil)}})
+	r.s.wake <- struct{}{} // the Run loop takes the batch and blocks in Write
+	select {
+	case <-f.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("write never started")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- r.s.Close(context.Background()) }()
+	time.Sleep(50 * time.Millisecond) // let Close begin while the write is in flight
+	close(gate)
+	if err := <-closed; err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := f.uniqueKeys(); got != 1 {
+		t.Fatalf("store rows = %d, want 1", got)
+	}
+	if got := buf.Stats().Rows(); got != 0 {
+		t.Fatalf("buffered = %d, want 0 (the row must reach the database)", got)
+	}
+}
