@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { EventsQuery, Grain } from './dto';
 import {
+  AnalogTagCount,
+  DataHealthRecord,
   DeviceRecord,
   EnergyRecord,
   EventRecord,
@@ -120,5 +122,42 @@ export class PgHistoryRepository extends HistoryRepository {
         LIMIT ${limit}`,
       params,
     );
+  }
+
+  async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
+    const rows = await this.db.query<{ device_id: string; tags: string }>(
+      `SELECT d.id AS device_id, count(*) AS tags
+         FROM device d JOIN tag t ON t.device_id = d.id
+        WHERE d.enabled AND NOT t.is_counter AND ($1::text IS NULL OR d.site_id = $1::text)
+        GROUP BY d.id ORDER BY d.id`,
+      [siteId],
+    );
+    return rows.map((r) => ({ device_id: r.device_id, tags: Number(r.tags) }));
+  }
+
+  async dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]> {
+    if (deviceIds.length === 0) return [];
+    // T-SQL equivalent is documented on HistoryRepository.dataHealth.
+    const rows = await this.db.query<{
+      device_id: string;
+      good_slots: string;
+      last_good: Date | null;
+    }>(
+      `SELECT t.device_id,
+              SUM(CASE WHEN s.n_good > 0 THEN 1 ELSE 0 END) AS good_slots,
+              MAX(CASE WHEN s.n_good > 0 THEN s.bucket END) AS last_good
+         FROM sample_1m s
+         JOIN tag t ON t.id = s.tag_id
+        WHERE NOT t.is_counter
+          AND t.device_id = ANY($1::text[])
+          AND s.bucket >= $2::timestamptz AND s.bucket < $3::timestamptz
+        GROUP BY t.device_id`,
+      [deviceIds, from.toISOString(), to.toISOString()],
+    );
+    return rows.map((r) => ({
+      device_id: r.device_id,
+      good_slots: Number(r.good_slots),
+      last_good: r.last_good,
+    }));
   }
 }

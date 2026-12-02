@@ -1,0 +1,123 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+/** Window 2025-03-10T00:00Z .. 01:00Z = 60 minutes. */
+const Q = 'from=2025-03-10T00:00:00Z&to=2025-03-10T01:00:00Z';
+
+describe('data health e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('dh-a', 's1', 'A', 'generic', 30, 'tcp1', true),
+                ('dh-b', 's2', 'B', 'generic', 31, 'tcp1', true)`,
+      );
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+           ('dh-a', 'p', 'W', false), ('dh-a', 'q', 'VAR', false), ('dh-a', 'e', 'Wh', true),
+           ('dh-b', 'p', 'W', false)`,
+      );
+      // dh-a/p: 60 minutes, minutes 10..19 have n_good = 0 (comm fail) -> 50 good.
+      // dh-a/q: only the first 30 minutes exist (rest missing) -> 30 good.
+      // dh-b/p: 45 good minutes (0..44), last good 00:44.
+      // A row at exactly 01:00 (outside, exclusive) and before the window must not count.
+      const ins = (dev: string, key: string, from: number, to: number, bad: [number, number]) =>
+        c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT TIMESTAMPTZ '2025-03-10T00:00:00Z' + i * INTERVAL '1 minute', t.id,
+                  CASE WHEN i BETWEEN $4 AND $5 THEN NULL ELSE 1 END,
+                  CASE WHEN i BETWEEN $4 AND $5 THEN NULL ELSE 1 END,
+                  CASE WHEN i BETWEEN $4 AND $5 THEN NULL ELSE 1 END,
+                  CASE WHEN i BETWEEN $4 AND $5 THEN 0 ELSE 6 END, 6,
+                  CASE WHEN i BETWEEN $4 AND $5 THEN 2 ELSE 0 END
+             FROM generate_series($2::int, $3::int) AS i
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = $6) t`,
+          [dev, from, to, bad[0], bad[1], key],
+        );
+      await ins('dh-a', 'p', -5, 60, [10, 19]);
+      await ins('dh-a', 'q', 0, 29, [-1, -1]);
+      await ins('dh-b', 'p', 0, 44, [-1, -1]);
+      // counter-tag rows cannot exist in sample_1m by design; the is_counter filter is exercised
+      // by the expected-slot count (tag 'e' is not counted).
+      await c.query(`UPDATE device SET enabled = false WHERE id = 'mtr-10'`);
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const get = async (url: string): Promise<{ status: number; body: any }> => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+    return { status: res.statusCode, body: res.json() };
+  };
+
+  it('gives exact percentages for all enabled devices (disabled and no-tag devices excluded)', async () => {
+    const r = await get(`/data-health?${Q}`);
+    expect(r.status).toBe(200);
+    // expected: dh-a 2 tags x 60 = 120, dh-b 1 x 60 = 60 -> 180; good 50+30+45 = 125
+    expect(r.body).toEqual({
+      pct: 69.44,
+      goodSlots: 125,
+      expectedSlots: 180,
+      devices: [
+        { id: 'dh-a', pct: 66.67, lastGood: '2025-03-10T00:59:00.000Z' },
+        { id: 'dh-b', pct: 75, lastGood: '2025-03-10T00:44:00.000Z' },
+      ],
+    });
+  });
+
+  it('restricts to a site', async () => {
+    const r = await get(`/data-health?siteId=s2&${Q}`);
+    expect(r.body).toMatchObject({ pct: 75, goodSlots: 45, expectedSlots: 60 });
+    expect(r.body.devices.map((d: { id: string }) => d.id)).toEqual(['dh-b']);
+  });
+
+  it('half-open range: from inclusive, to exclusive', async () => {
+    const r = await get('/data-health?siteId=s2&from=2025-03-10T00:40:00Z&to=2025-03-10T00:45:00Z');
+    expect(r.body).toMatchObject({ pct: 100, goodSlots: 5, expectedSlots: 5 });
+  });
+
+  it('unknown site and empty ranges report pct null / 0 good', async () => {
+    expect((await get(`/data-health?siteId=nope&${Q}`)).body).toEqual({
+      pct: null,
+      goodSlots: 0,
+      expectedSlots: 0,
+      devices: [],
+    });
+    const r = await get('/data-health?siteId=s2&from=2024-01-01T00:00:00Z&to=2024-01-01T01:00:00Z');
+    expect(r.body).toMatchObject({ pct: 0, goodSlots: 0, expectedSlots: 60 });
+    expect(r.body.devices[0].lastGood).toBeNull();
+  });
+
+  it('validates the query', async () => {
+    expect((await get('/data-health')).status).toBe(400);
+    expect((await get(`/data-health?nodeId=n1&${Q}`)).status).toBe(400);
+    expect(
+      (await get('/data-health?from=2025-03-10T01:00:00Z&to=2025-03-10T00:00:00Z')).status,
+    ).toBe(400);
+    expect((await get(`/data-health?siteId=a%20b&${Q}`)).status).toBe(400);
+  });
+});
