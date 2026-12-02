@@ -1,0 +1,28 @@
+// Build-size check: echarts must be a separate chunk that the entry HTML does NOT load eagerly.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const assets = join(dist, 'assets');
+const js = readdirSync(assets).filter((f) => f.endsWith('.js'));
+const kb = (f) => (statSync(join(assets, f)).size / 1024).toFixed(1);
+const echartsChunk = js.find((f) => /^echarts-/.test(f));
+const html = readFileSync(join(dist, 'index.html'), 'utf8');
+const entry = js.find((f) => /^index-/.test(f));
+const errors = [];
+
+if (!echartsChunk) errors.push('no echarts-*.js chunk found');
+else {
+  if (html.includes(echartsChunk)) errors.push(`index.html loads ${echartsChunk} eagerly`);
+  const entrySrc = readFileSync(join(assets, entry), 'utf8');
+  // static import in entry looks like `from"./echarts-xxx.js"`; lazy ones sit inside dynamic import()/preload deps.
+  if (new RegExp(`(?:^|[;}\\n])import[^;]*?from\\s*"\\./${echartsChunk}"`).test(entrySrc))
+    errors.push('entry chunk statically imports echarts');
+  if (statSync(join(assets, entry)).size > 600 * 1024) errors.push('entry chunk exceeds 600 kB');
+}
+for (const f of js) console.log(`${f}  ${kb(f)} kB`);
+if (errors.length) {
+  console.error(errors.join('\n'));
+  process.exit(1);
+}
+console.log('chunk check ok: echarts is a lazy, separate chunk');

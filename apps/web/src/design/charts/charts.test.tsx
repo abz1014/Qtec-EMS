@@ -1,0 +1,237 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildBarOption,
+  buildHeatmapOption,
+  buildLineOption,
+  hatchDecal,
+  nullGaps,
+  samplesToPoints,
+  withAlpha,
+  type Point,
+} from './options';
+import { animationOptions } from './motion';
+import { buildEChartsTheme, buildPalette } from './theme';
+import { formatValue, periodSubtitle, tooltipFormatter } from './format';
+
+const p = buildPalette(() => '');
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const opt = (o: unknown) => o as any;
+
+describe('line option', () => {
+  const points: Point[] = [
+    [1000, 5],
+    [2000, null],
+    [3000, null],
+    [4000, 7],
+  ];
+  const o = opt(
+    buildLineOption({
+      series: [{ name: 'kW', points, area: true }],
+      palette: p,
+      reducedMotion: false,
+      unit: 'kW',
+    }),
+  );
+  const s = o.series[0];
+
+  it('keeps nulls as null and never connects them', () => {
+    expect(s.data[1][1]).toBeNull();
+    expect(s.connectNulls).toBe(false);
+  });
+  it('uses monotone smoothing so curves never overshoot', () => {
+    expect(s.smooth).toBe(true);
+    expect(s.smoothMonotone).toBe('x');
+  });
+  it('has a vertical gradient area fill', () => {
+    expect(s.areaStyle.color.type).toBe('linear');
+    expect(s.areaStyle.color.y2).toBe(1);
+  });
+  it('marks null runs with a hatched no-data area', () => {
+    expect(s.markArea.data).toEqual([[{ xAxis: 1000 }, { xAxis: 4000 }]]);
+    expect(s.markArea.itemStyle.decal).toBeDefined();
+    expect(s.markArea.label.formatter).toBe('no data');
+  });
+  it('draws dashed limit lines with a rounded label tag', () => {
+    const l = opt(
+      buildLineOption({
+        series: [{ name: 'kW', points }],
+        palette: p,
+        reducedMotion: false,
+        limits: [{ value: 100, label: 'Limit' }],
+        unit: 'kW',
+      }),
+    ).series[0].markLine.data[0];
+    expect(l.lineStyle.type).toBe('dashed');
+    expect(l.label.borderRadius).toBeGreaterThan(0);
+    expect(l.label.formatter).toBe('Limit 100 kW');
+  });
+});
+
+describe('quality and gaps', () => {
+  it('turns non-good quality and non-finite values into null', () => {
+    const pts = samplesToPoints([
+      { t: 1, v: 1, q: 0 },
+      { t: 2, v: 2, q: 1 },
+      { t: 3, v: 3, q: 2 },
+      { t: 4, v: NaN, q: 0 },
+      { t: 5, v: 5 },
+      { t: 6, v: null, q: 0 },
+    ]);
+    expect(pts.map((x) => x[1])).toEqual([1, null, null, null, null, null]);
+  });
+  it('finds leading and trailing gaps', () => {
+    expect(
+      nullGaps([
+        [1, null],
+        [2, 1],
+        [3, null],
+      ]),
+    ).toEqual([
+      [1, 2],
+      [2, 3],
+    ]);
+  });
+});
+
+describe('bar option', () => {
+  const o = opt(
+    buildBarOption({
+      categories: ['a', 'b', 'c'],
+      series: [
+        { name: 'x', values: [1, 2, 3], stack: 's' },
+        { name: 'y', values: [1, null, 3], stack: 's' },
+      ],
+      palette: p,
+      reducedMotion: false,
+      inProgressIndex: 2,
+    }),
+  );
+  it('rounds only the top of a stack', () => {
+    expect(o.series[0].itemStyle.borderRadius).toBe(0);
+    expect(o.series[1].itemStyle.borderRadius).toEqual([6, 6, 0, 0]);
+  });
+  it('hatches the in-progress bucket and keeps nulls', () => {
+    expect(o.series[1].data[2].itemStyle.decal).toBeDefined();
+    expect(o.series[1].data[1]).toBeNull();
+  });
+});
+
+describe('heatmap option', () => {
+  const o = opt(
+    buildHeatmapOption({
+      xLabels: ['0', '1'],
+      yLabels: ['Mon'],
+      cells: [
+        [0, 0, 4],
+        [1, 0, null],
+      ],
+      palette: p,
+      reducedMotion: false,
+    }),
+  );
+  it('has rounded cells, a visualMap, and omits null cells', () => {
+    expect(o.series[0].type).toBe('heatmap');
+    expect(o.series[0].itemStyle.borderRadius).toBeGreaterThan(0);
+    expect(o.visualMap.min).toBe(4);
+    expect(o.series[0].data).toEqual([[0, 0, 4]]);
+  });
+});
+
+describe('motion', () => {
+  it('disables animation under reduced motion', () => {
+    expect(animationOptions(true).animation).toBe(false);
+    const o = opt(buildLineOption({ series: [], palette: p, reducedMotion: true }));
+    expect(o.animation).toBe(false);
+    expect(o.animationDurationUpdate).toBe(0);
+  });
+  it('uses a 300 ms update animation otherwise', () => {
+    expect(animationOptions(false).animationDurationUpdate).toBe(300);
+  });
+});
+
+describe('theme, colours, formatting', () => {
+  it('builds the theme from CSS variables', () => {
+    const pal = buildPalette((n) => (n === '--brand' ? '#123456' : ''));
+    expect(pal.brand).toBe('#123456');
+    const t = buildEChartsTheme(pal);
+    expect(t.valueAxis.splitLine.lineStyle.type).toBe('dashed');
+    expect(t.valueAxis.axisLine.show).toBe(false);
+  });
+  it('withAlpha handles hex and rgb', () => {
+    expect(withAlpha('#ff0000', 0.5)).toBe('rgba(255,0,0,0.5)');
+    expect(withAlpha('rgb(1 2 3)', 0.2)).toBe('rgba(1,2,3,0.2)');
+    expect(hatchDecal('#000000').rotation).toBeGreaterThan(0);
+  });
+  it('formats values with units and nulls as No data', () => {
+    expect(formatValue(1234.56, 'kW')).toBe('1,234.6 kW');
+    expect(formatValue(null, 'kW')).toBe('No data');
+    const html = tooltipFormatter('kW')([
+      { seriesName: 'A', value: [1, 2], axisValueLabel: '10:00' },
+    ]);
+    expect(html).toContain('tabular-nums');
+    expect(html).toContain('2 kW');
+  });
+  it('builds the period + timezone subtitle', () => {
+    const s = periodSubtitle({
+      label: 'Today',
+      from: new Date('2026-01-01T00:00:00+05:00'),
+      to: new Date('2026-01-01T16:25:00+05:00'),
+      timeZone: 'Asia/Karachi',
+    });
+    expect(s).toBe('Today 00:00\u201316:25 · Asia/Karachi');
+  });
+});
+
+describe('echarts registration', () => {
+  it('registers heatmap, visualMap, markLine and markArea', async () => {
+    const noop = new Proxy(function () {}, {
+      get: (_t, k) => (k === 'measureText' ? () => ({ width: 0 }) : noop),
+      apply: () => noop,
+      set: () => true,
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(noop as never);
+    const echarts = await import('echarts/core');
+    await import('./EChartCore');
+    const el = document.createElement('div');
+    Object.defineProperty(el, 'clientWidth', { value: 400 });
+    Object.defineProperty(el, 'clientHeight', { value: 200 });
+    const chart = echarts.init(el, undefined, { width: 400, height: 200 });
+    chart.setOption(
+      buildHeatmapOption({
+        xLabels: ['0'],
+        yLabels: ['Mon'],
+        cells: [[0, 0, 1]],
+        palette: p,
+        reducedMotion: true,
+      }),
+    );
+    const model = chart.getModel();
+    expect(model.getSeriesByType('heatmap')).toHaveLength(1);
+    expect(model.getComponent('visualMap')).toBeTruthy();
+    chart.dispose();
+    const probe = (o: unknown, type: string) => {
+      const c = echarts.init(el, undefined, { width: 400, height: 200 });
+      c.setOption(o as never);
+      const found = c.getModel().getSeriesByType(type)[0];
+      c.dispose();
+      return found;
+    };
+    const line = buildLineOption({
+      series: [
+        {
+          name: 'a',
+          points: [
+            [1, null],
+            [2, 1],
+          ],
+        },
+      ],
+      palette: p,
+      reducedMotion: true,
+      limits: [{ value: 1, label: 'L' }],
+    });
+    const s = probe(line, 'line') as unknown as { get: (k: string) => unknown };
+    expect(s.get('markLine')).toBeTruthy();
+    expect(s.get('markArea')).toBeTruthy();
+  });
+});
