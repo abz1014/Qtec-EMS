@@ -58,6 +58,9 @@ var (
 	JobFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "ems_job_failures_total", Help: "Failed job runs.",
 	}, []string{"job"})
+	MSSQLSizeAlarm = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "ems_mssql_size_alarm", Help: "1 while the target database size is at or above 80 percent of target.max_db_size_gb.",
+	})
 	BuildInfo = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "ems_emsdb_build_info", Help: "emsdb build information (value is always 1).",
 	}, []string{"version"})
@@ -66,7 +69,7 @@ var (
 func init() {
 	registry.MustRegister(
 		SyncLag, SyncRows, SyncErrors, ReconcileMismatch, SyncLastSuccess,
-		SourceUp, TargetUp, MSSQLDataBytes, JobLastRun, JobFailures, BuildInfo,
+		SourceUp, TargetUp, MSSQLDataBytes, MSSQLSizeAlarm, JobLastRun, JobFailures, BuildInfo,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)

@@ -33,7 +33,7 @@ Commands:
   status     print the service status
   migrate    apply SQL Server migrations (not implemented yet)
   sync       run one replication cycle (not implemented yet)
-  jobs       run maintenance jobs once (not implemented yet)
+  jobs       list the maintenance jobs, or "jobs run <name|all>" to run them once
   backfill   copy history in day-sized chunks (not implemented yet)
   resync     re-copy a table range (not implemented yet)
   verify     compare source and target (not implemented yet)
@@ -47,7 +47,6 @@ Flags:
 var notImplemented = map[string]string{
 	"migrate":  "H1/H2: internal/mssql/migrate wiring",
 	"sync":     "H4",
-	"jobs":     "H6",
 	"backfill": "H4",
 	"resync":   "H5",
 	"verify":   "H5",
@@ -55,14 +54,15 @@ var notImplemented = map[string]string{
 
 var commands = map[string]bool{
 	"validate": true, "run": true, "install": true, "uninstall": true,
-	"start": true, "stop": true, "status": true, "version": true,
+	"start": true, "stop": true, "status": true, "version": true, "jobs": true,
 }
 
 // options is the parsed command line.
 type options struct {
 	command        string
-	configPath     string // absolute
-	serviceAccount string // install only
+	configPath     string   // absolute
+	serviceAccount string   // install only
+	args           []string // positional arguments (jobs only)
 }
 
 // parseArgs parses "<command> [flags]". exeDir is the directory of the
@@ -85,7 +85,16 @@ func parseArgs(args []string, exeDir string) (options, error) {
 	if err := fs.Parse(args[1:]); err != nil {
 		return options{}, err
 	}
-	if fs.NArg() > 0 {
+	var positional []string
+	if cmd == "jobs" {
+		// "jobs [list | run <name|all>]": flags may also follow the words.
+		for fs.NArg() > 0 {
+			positional = append(positional, fs.Arg(0))
+			if err := fs.Parse(fs.Args()[1:]); err != nil {
+				return options{}, err
+			}
+		}
+	} else if fs.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	p := *cfgPath
@@ -96,7 +105,7 @@ func parseArgs(args []string, exeDir string) (options, error) {
 	if err != nil {
 		return options{}, fmt.Errorf("resolve config path: %w", err)
 	}
-	return options{command: cmd, configPath: abs, serviceAccount: *account}, nil
+	return options{command: cmd, configPath: abs, serviceAccount: *account, args: positional}, nil
 }
 
 func exeDir() string {
@@ -139,6 +148,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "validate":
 		return cmdValidate(opts.configPath, stdout, stderr)
+	case "jobs":
+		return cmdJobs(opts, stdout, stderr)
 	default:
 		if err := runServiceCommand(opts, stdout); err != nil {
 			_, _ = fmt.Fprintf(stderr, "emsdb %s: %v\n", opts.command, err)

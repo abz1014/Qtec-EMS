@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/emsdb/config"
@@ -11,6 +12,7 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/emsdb/health"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/emsdb/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/emsdb/redact"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/jobs"
 )
 
 // daemon is the long-running part of "emsdb run". In this skeleton it owns
@@ -25,6 +27,7 @@ type daemon struct {
 	dst     *connect.MSSQL
 	tracker *health.Tracker
 	srv     *health.Server
+	sched   *jobs.Scheduler
 	lastUp  map[string]bool // touched only by the Run goroutine
 }
 
@@ -65,7 +68,14 @@ func newDaemon(cfg *config.Config, log *slog.Logger, secrets *redact.Set) (*daem
 		_ = dst.Close()
 		return nil, err
 	}
-	return &daemon{lastUp: map[string]bool{}, cfg: cfg, log: log, secrets: secrets, src: src, dst: dst, tracker: tracker, srv: srv}, nil
+	sched, err := newScheduler(cfg, dst.DB(), log, secrets.Err)
+	if err != nil {
+		src.Close()
+		_ = dst.Close()
+		_ = srv.Shutdown(context.Background())
+		return nil, err
+	}
+	return &daemon{lastUp: map[string]bool{}, cfg: cfg, log: log, secrets: secrets, src: src, dst: dst, tracker: tracker, srv: srv, sched: sched}, nil
 }
 
 // streamsToTrack is the set of streams that count towards /healthz. Until the
@@ -94,6 +104,16 @@ func (d *daemon) Run(ctx context.Context) error {
 			d.log.Warn("target close", "err", d.secrets.Err(err))
 		}
 	}()
+
+	var jobsDone sync.WaitGroup
+	jobsDone.Add(1)
+	go func() {
+		defer jobsDone.Done()
+		d.log.Info("job scheduler started", "jobs", d.sched.Names(), "zone", jobs.KarachiZone)
+		_ = d.sched.Run(ctx)
+	}()
+	// Registered after the close defer, so it runs first: no job may use the connection while it closes.
+	defer jobsDone.Wait()
 
 	d.check(ctx)
 	t := time.NewTicker(d.cfg.Sync.Interval)
