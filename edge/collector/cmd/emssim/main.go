@@ -13,9 +13,13 @@
 //	on|off <unit>  set the unit online / offline explicitly
 //	pf <unit> lead|lag  force the raw PF register to 1.05 (lead) or 0.92 (lag)
 //	gap <unit> on|off   reject registers 3034-3035 and 3094-3109 (exception 02, block split)
+//	load <unit> <kW>|auto  override the unit's load live / return to its profile
 //	alloff | allon      all units offline / online (simulated cable pull)
 //	s         print status (online, p_total, e_act_del per unit)
 //	q         quit
+//
+// -profiles / -profile-file give units a time-of-day load profile (see
+// docs/emssim-profiles.md); without them every unit keeps its fixed load.
 //
 // -control <loopback addr> (default off) serves the same commands over TCP, one
 // line per command, one reply line "ok ..." or "err ...". -state <file>
@@ -113,6 +117,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	tick := fs.Duration("tick", time.Second, "simulation tick interval")
 	control := fs.String("control", "", "optional loopback TCP control listener, e.g. 127.0.0.1:5021 (default off)")
 	rtuOverTCP := fs.String("rtu-over-tcp", "", "optional loopback listener serving the simulator as Modbus RTU over TCP, e.g. 127.0.0.1:5022 (default off)")
+	profiles := fs.String("profiles", "", "load profiles, unit=shape:base-peak[:noise%[:pfmin-pfmax]] comma-separated, e.g. 11=hvac:20-60,12=production:30-90:3 (default: fixed load)")
+	profileFile := fs.String("profile-file", "", "YAML or JSON file mapping unit -> profile (shape, base_kw, peak_kw, noise_pct, pf_min, pf_max); -profiles entries override it")
+	tzName := fs.String("tz", DefaultTZ, "time zone the load shapes follow")
 	statePath := fs.String("state", "", "optional JSON file that persists the energy counters")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -137,6 +144,25 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			return fmt.Errorf("-rtu-over-tcp: %w", err)
 		}
 	}
+	profs := map[uint8]Profile{}
+	if *profileFile != "" {
+		if profs, err = LoadProfileFile(*profileFile); err != nil {
+			return fmt.Errorf("-profile-file: %w", err)
+		}
+	}
+	if *profiles != "" {
+		fp, err := ParseProfilesFlag(*profiles)
+		if err != nil {
+			return fmt.Errorf("-profiles: %w", err)
+		}
+		for u, p := range fp {
+			profs[u] = p
+		}
+	}
+	loc, err := LoadLocation(*tzName)
+	if err != nil {
+		return fmt.Errorf("-tz: %w", err)
+	}
 	out = &syncWriter{w: out}
 
 	srv, err := simserver.Start(*listen)
@@ -145,7 +171,13 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	defer srv.Stop()
 	sim := NewSim(srv, ids)
-	logf(out, "emssim listening on %s units=%v tick=%s (commands: o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, alloff, allon, s, q)", srv.Addr(), ids, *tick)
+	if len(profs) > 0 {
+		if err := sim.SetProfiles(profs, loc); err != nil {
+			return err
+		}
+		logf(out, "load profiles active for %d unit(s), time zone %s", len(profs), loc)
+	}
+	logf(out, "emssim listening on %s units=%v tick=%s (commands: o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, load <unit> <kW>|auto, alloff, allon, s, q)", srv.Addr(), ids, *tick)
 
 	if *rtuOverTCP != "" {
 		br, err := rtubridge.Start(*rtuOverTCP, srv.Addr())
