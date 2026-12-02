@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [203f4b9, 557daa0]
+        ref: [203f4b93e0ad413a9af0b32f065855441bfa3297, 557daa0bc8d0547f39b1fb1f94139a2ea3e6883e]
     services:
       postgres:
         image: timescale/timescaledb:2.32.1-pg17
