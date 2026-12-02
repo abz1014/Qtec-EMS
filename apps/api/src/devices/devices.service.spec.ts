@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
+import { PgHistoryRepository } from '../history/pg-history.repository';
 import { DevicesService } from './devices.service';
 import { DeviceIdPipe } from './id.pipe';
 
@@ -9,7 +10,7 @@ describe('DevicesService', () => {
 
   beforeEach(() => {
     query = jest.fn();
-    service = new DevicesService({ query } as unknown as DbService);
+    service = new DevicesService(new PgHistoryRepository({ query } as unknown as DbService));
   });
 
   it('list returns rows from a parameterless query', async () => {

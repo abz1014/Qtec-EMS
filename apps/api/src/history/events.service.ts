@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DbService } from '../db/db.service';
 import { EventsQuery, encodeCursor } from './dto';
+import { HistoryRepository } from './history.repository';
 
 export interface EventDto {
   id: string;
@@ -16,47 +16,16 @@ export interface EventsPage {
   nextCursor: string | null;
 }
 
-interface EventRow {
-  id: string;
-  time: string;
-  device_id: string | null;
-  kind: string;
-  detail: unknown;
-}
-
 @Injectable()
 export class EventsService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly repo: HistoryRepository) {}
 
   async list(q: EventsQuery): Promise<EventsPage> {
     if (q.deviceId !== undefined) {
-      const d = await this.db.query('SELECT 1 FROM device WHERE id = $1', [q.deviceId]);
-      if (d.length === 0) throw new NotFoundException(`device "${q.deviceId}" not found`);
+      const d = await this.repo.getDevice(q.deviceId);
+      if (!d) throw new NotFoundException(`device "${q.deviceId}" not found`);
     }
-    const params: unknown[] = [];
-    const where: string[] = [];
-    const bind = (v: unknown): string => {
-      params.push(v);
-      return `$${params.length}`;
-    };
-    if (q.deviceId !== undefined) where.push(`device_id = ${bind(q.deviceId)}`);
-    if (q.kind !== undefined) where.push(`kind = ${bind(q.kind)}`);
-    if (q.from) where.push(`time >= ${bind(q.from.toISOString())}::timestamptz`);
-    if (q.to) where.push(`time < ${bind(q.to.toISOString())}::timestamptz`);
-    if (q.cursor) {
-      where.push(`(time, id) < (${bind(q.cursor.time)}::timestamptz, ${bind(q.cursor.id)}::uuid)`);
-    }
-    const limit = bind(q.limit + 1);
-    const rows = await this.db.query<EventRow>(
-      `SELECT id::text AS id,
-              to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
-              device_id, kind, detail
-         FROM event
-        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-        ORDER BY time DESC, id DESC
-        LIMIT ${limit}`,
-      params,
-    );
+    const rows = await this.repo.events(q);
     const page = rows.slice(0, q.limit);
     const last = page[page.length - 1];
     return {

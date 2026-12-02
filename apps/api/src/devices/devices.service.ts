@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DbService } from '../db/db.service';
+import { HistoryRepository } from '../history/history.repository';
 
 export interface DeviceDto {
   id: string;
@@ -17,30 +17,22 @@ export interface TagDto {
   meta: Record<string, unknown>;
 }
 
-const DEVICE_COLUMNS = 'id, name, template, unit_id, connection, enabled';
-
 @Injectable()
 export class DevicesService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly repo: HistoryRepository) {}
 
   list(): Promise<DeviceDto[]> {
-    return this.db.query<DeviceDto>(`SELECT ${DEVICE_COLUMNS} FROM device ORDER BY id`);
+    return this.repo.listDevices();
   }
 
   async get(id: string): Promise<DeviceDto> {
-    const rows = await this.db.query<DeviceDto>(
-      `SELECT ${DEVICE_COLUMNS} FROM device WHERE id = $1`,
-      [id],
-    );
-    if (rows.length === 0) throw new NotFoundException(`device "${id}" not found`);
-    return rows[0];
+    const device = await this.repo.getDevice(id);
+    if (!device) throw new NotFoundException(`device "${id}" not found`);
+    return device;
   }
 
   async tags(id: string): Promise<TagDto[]> {
     await this.get(id);
-    return this.db.query<TagDto>(
-      'SELECT key, unit, is_counter, meta FROM tag WHERE device_id = $1 ORDER BY key',
-      [id],
-    );
+    return this.repo.listTags(id);
   }
 }

@@ -20,12 +20,13 @@ DATABASE_URL=postgres://ems_ro:***@127.0.0.1:5432/ems pnpm --filter @qtech-ems/a
 
 ## Environment
 
-| Variable           | Default     | Meaning                                                              |
-| ------------------ | ----------- | -------------------------------------------------------------------- |
-| `DATABASE_URL`     | (required)  | PostgreSQL connection string. The password is never logged.          |
-| `API_HOST`         | `127.0.0.1` | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`. |
-| `API_PORT`         | `3000`      | Listen port.                                                         |
-| `API_ALLOW_REMOTE` | unset       | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).  |
+| Variable           | Default     | Meaning                                                                          |
+| ------------------ | ----------- | -------------------------------------------------------------------------------- |
+| `DATABASE_URL`     | (required)  | PostgreSQL connection string. The password is never logged.                      |
+| `API_HOST`         | `127.0.0.1` | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`.             |
+| `API_PORT`         | `3000`      | Listen port.                                                                     |
+| `API_ALLOW_REMOTE` | unset       | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).              |
+| `DB_ENGINE`        | `postgres`  | Database engine. Only `postgres` is supported; any other value fails at startup. |
 
 Use a **read-only database role** (`SELECT` on `site`, `device`, `tag` and the history tables below). Sessions are also
 opened with `default_transaction_read_only=on`; the pool has at most 5 connections and every
