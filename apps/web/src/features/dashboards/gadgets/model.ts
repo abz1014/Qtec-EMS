@@ -1,0 +1,95 @@
+/** Pure data mapping shared by the gadgets. Missing data stays null and is never drawn or summed as 0. */
+import { siteParts, startOfSiteDay, type PeriodGrain } from '@qtech-ems/contracts';
+import { bucketKwh } from '@/features/energy/model';
+import type { Energy } from '@/shared/api/types';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+
+/** kWh for active energy tags, kVARh for reactive. */
+export const energyUnit = (tagKey: string) => (tagKey.includes('react') ? 'kVARh' : 'kWh');
+
+export type DeviceBuckets =
+  /** The API returned no series for this device and tag: the meter does not measure it. */
+  { measured: false } | { measured: true; values: Array<number | null> };
+
+/** Align one device's series onto the bucket axis (exact bucket starts). */
+export function alignEnergy(
+  energy: Energy | undefined,
+  deviceId: string,
+  buckets: number[],
+): DeviceBuckets {
+  const entry = energy?.tags.find((t) => t.deviceId === deviceId);
+  if (!entry) return { measured: false };
+  const byTs = new Map(entry.series.map((b) => [Date.parse(b.ts), bucketKwh(b, entry.unit)]));
+  return { measured: true, values: buckets.map((t) => byTs.get(t) ?? null) };
+}
+
+/**
+ * Sum devices per bucket. A device that does not measure the tag is left out; a measuring device with no
+ * reading in a bucket makes that bucket null (a partial sum would read as a real, lower number).
+ */
+export function sumBuckets(devices: DeviceBuckets[], length: number): Array<number | null> {
+  const measured = devices.flatMap((d) => (d.measured ? [d.values] : []));
+  return Array.from({ length }, (_, i) => {
+    if (measured.length === 0) return null;
+    let sum = 0;
+    for (const v of measured) {
+      const x = v[i];
+      if (x === null || x === undefined) return null;
+      sum += x;
+    }
+    return sum;
+  });
+}
+
+/** Sum of the non-null values; null when there is none. */
+export function totalOf(values: Array<number | null>): number | null {
+  const present = values.filter((v): v is number => v !== null);
+  return present.length ? present.reduce((a, b) => a + b, 0) : null;
+}
+
+/** Axis label for a bucket start in site time. */
+export function bucketAxisLabel(ts: number, grain: PeriodGrain, weekly: boolean): string {
+  const p = siteParts(ts);
+  if (grain === 'hour') return p2(p.h);
+  return weekly ? WEEKDAYS[p.wd]! : `${p.d} ${MONTHS[p.m]}`;
+}
+
+export function dayLabel(ts: number): string {
+  const p = siteParts(ts);
+  return `${WEEKDAYS[p.wd]} ${p.d} ${MONTHS[p.m]}`;
+}
+
+export function hhmm(ts: number): string {
+  const p = siteParts(ts);
+  const m = Math.floor((((ts % HOUR) + HOUR) % HOUR) / 60_000);
+  return `${p2(p.h)}:${p2(m)}`;
+}
+
+/** [hour 0-23, day index, value] cells for an hour x day heat map; the axis starts at site midnight of `from`. */
+export function heatCells(
+  buckets: number[],
+  values: Array<number | null>,
+  from: number,
+): { cells: Array<[number, number, number | null]>; days: number[] } {
+  const first = startOfSiteDay(from);
+  const cells: Array<[number, number, number | null]> = [];
+  const days = new Set<number>();
+  buckets.forEach((ts, i) => {
+    const dayIdx = Math.floor((ts - first) / DAY);
+    days.add(dayIdx);
+    cells.push([siteParts(ts).h, dayIdx, values[i] ?? null]);
+  });
+  const sorted = [...days].sort((a, b) => a - b);
+  return { cells, days: sorted.map((d) => first + d * DAY) };
+}
+
+/** Percentage change; null when the base is missing or zero. */
+export function pctChange(current: number | null, previous: number | null): number | null {
+  if (current === null || previous === null || previous === 0) return null;
+  return ((current - previous) / previous) * 100;
+}
