@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +47,7 @@ func TestNotImplementedCommands(t *testing.T) {
 		require.Equal(t, 1, code, cmd)
 		require.Contains(t, errb.String(), "not implemented yet (task "+task+")", cmd)
 	}
-	for _, cmd := range []string{"sync", "jobs", "backfill", "resync", "verify", "migrate"} {
+	for _, cmd := range []string{"sync", "backfill", "resync", "verify", "migrate"} {
 		_, ok := notImplemented[cmd]
 		require.True(t, ok, cmd)
 	}
@@ -166,4 +168,54 @@ target: {host: localhost, name: ems, auth: windows}
 	defer func() { _ = closer.Close() }()
 	_, err = newDaemon(cfg, log, secrets)
 	require.ErrorContains(t, err, "source.password_file")
+}
+
+func TestParseArgsJobs(t *testing.T) {
+	o, err := parseArgs([]string{"jobs"}, "/exe")
+	require.NoError(t, err)
+	require.Equal(t, "jobs", o.command)
+	require.Empty(t, o.args)
+
+	// Flags may come before or after the words.
+	for _, args := range [][]string{
+		{"jobs", "-config", "x.yaml", "run", "retention"},
+		{"jobs", "run", "retention", "-config", "x.yaml"},
+		{"jobs", "run", "-config", "x.yaml", "retention"},
+	} {
+		o, err = parseArgs(args, "/exe")
+		require.NoError(t, err, args)
+		require.Equal(t, []string{"run", "retention"}, o.args, args)
+		require.Equal(t, "x.yaml", filepath.Base(o.configPath), args)
+	}
+	// Other commands still reject positional arguments.
+	_, err = parseArgs([]string{"validate", "extra"}, "/exe")
+	require.ErrorContains(t, err, "unexpected argument")
+}
+
+func TestJobsUsageErrors(t *testing.T) {
+	for _, args := range [][]string{{"jobs", "run"}, {"jobs", "list", "x"}, {"jobs", "bogus"}} {
+		var out, errb bytes.Buffer
+		require.Equal(t, 2, run(args, &out, &errb), args)
+		require.Contains(t, errb.String(), "usage: emsdb jobs")
+	}
+}
+
+func TestNewSchedulerFromConfig(t *testing.T) {
+	cfg := config.Config{}
+	cfg.Jobs = config.Jobs{RetentionAt: "03:30", ReorganizeWeekday: "sunday", SizeCheckInterval: 3600e9}
+	cfg.Target.MaxDBSizeGB = 10
+	s, err := newScheduler(&cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"index_maintenance", "retention", "size_check"}, s.Names())
+	desc := map[string]string{}
+	for _, j := range s.Jobs() {
+		desc[j.Name] = j.Schedule.String()
+	}
+	require.Equal(t, "daily at 03:30 Asia/Karachi", desc["retention"])
+	require.Equal(t, "weekly on Sunday at 04:30 Asia/Karachi", desc["index_maintenance"])
+	require.Equal(t, "every 1h0m0s", desc["size_check"])
+
+	cfg.Jobs.RetentionAt = "25:00"
+	_, err = newScheduler(&cfg, nil, slog.Default(), nil)
+	require.ErrorContains(t, err, "jobs.retention_at")
 }
