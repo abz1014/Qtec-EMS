@@ -8,7 +8,8 @@ skipped elsewhere. Design background: `docs/phase3-design.md`.
 
 Evidence:
 
-- `edge/collector/test/dbschema/energy/energy_test.go` `TestDailyEnergyEqualsCounterDelta`: one random-step reading per minute for a Karachi day plus 2 h either side, with extra readings in every 7th minute. The sum of `energy_1m` over the day, `energy_1d.energy` and the sum of `energy_1h.energy` over the day all equal `counter(end of day) - counter(start of day)` exactly (numeric, no rounding), with `n_ok = 1440`, `n_gap = 0`, `n_reset = 0`.
+- Strict proof: `edge/collector/test/dbschema/energy/energy_test.go` `TestDailyEnergyEqualsCounterDelta` (migration 0003, T25). It seeds one full Karachi day (2025-03-10 00:00 to 24:00 at UTC+05:00, fixed zone; Asia/Karachi has no DST) plus 2 h either side, one strictly increasing counter reading per minute (random step of at least 2), and a second reading 30 s into every 7th minute that wins the slot. After `ems_compute_energy`, with `r_start` the last reading in the minute slot starting at the day's 00:00 and `r_end` the last reading in the minute slot starting at the next day's 00:00 (an interval is bucketed by its start slot), it asserts exactly (numeric, no rounding): `sum(delta)` of `energy_1m` over the day, `energy_1d.energy` for the day and `sum(energy_1h.energy)` over the day all equal `r_end - r_start`; and `energy_1d` has `n_ok = 1440`, `n_gap = 0`, `n_reset = 0`.
+- Integration (telescoping, not a full day): `edge/collector/test/integration/energy_test.go` `TestEnergy` (scenario 14). Ramping counters served by the simulator pass through the real collector, buffer and database. For every counter tag on the units without a reset, the two interval deltas telescope exactly: `delta[0] + delta[1] = last reading - first reading`, with `first` equal to the initial simulator value. The hourly energy from `ems_energy` equals the sum of the interval deltas.
 - `edge/collector/test/dbschema/query/query_test.go` `TestEnergyDailyMatchesFixture`: a seeded two-day fixture read through the query layer (`ems_energy` per-day energy, counts and `complete` flags against the expected values).
 - `edge/collector/test/dbschema/query/query_test.go` `TestEnergyRecomputeOverCompressedChunks`: recomputation over a window whose `counter_reading` chunks were compressed (all 89 gap intervals regenerated).
 - `edge/collector/test/integration/energy_test.go` `TestEnergy` (scenario 14): ramping counters served by the simulator through the real collector, buffer and database, then interval energy compared with the ramp.
@@ -29,15 +30,15 @@ Evidence:
 
 Evidence: `test/dbschema/query/query_test.go` `TestTrendPerformance` loads 525,600 one-minute rows for one tag (a full year), compresses old chunks, refreshes `sample_1h` and `sample_1d`, then asserts `ems_trend` over the last 365 days returns the `1d` resolution in under 2 s (the test fails otherwise).
 
-Timings from `collector-ci` runs on `main` (GitHub-hosted runner, `go test -race`):
+Timings from the three latest `collector-ci` runs on `main` (GitHub-hosted runner, `go test -race`; runs 46773813893, 46775018689, 46776083586), as logged by the test:
 
 | Query | Rows | Resolution | Time |
 |---|---|---|---|
-| 1 year | 366 | 1d | 7 to 10 ms (about 12 ms on earlier runs) |
-| 60 days | 1441 | 1h | 10 to 13 ms |
-| 24 hours | 1440 | 1m | 8 to 10 ms |
+| 1 year | 366 | 1d | 5.5 to 8.8 ms |
+| 60 days | 1441 | 1h | 6.8 to 11.5 ms |
+| 24 hours | 1440 or 1441 | 1m | 6.0 to 10.4 ms |
 
-Generating the year of data took about 18 s and refreshing both rollups about 4 s in the same run. These are one tag on a CI runner; the production tag count and the dev PC's disk will differ. The margin to 2 s is more than two orders of magnitude, so the criterion holds with room for 100 times more tags per query.
+Generating the year of data took 10.6 to 18.2 s and refreshing both rollups 2.4 to 4.0 s in the same runs. These are one tag on a CI runner; the production tag count and the dev PC's disk will differ. The margin to 2 s is more than two orders of magnitude, so the criterion holds with room for 100 times more tags per query.
 
 `apps/api/test/history.e2e-spec.ts` ("1 y span reads daily (Asia/Karachi) data") shows the API picks the same resolution.
 
