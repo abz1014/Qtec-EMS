@@ -140,7 +140,7 @@ SELECT prev_time, tag_id, value - prev_value, 1, 0, prev_value, value, prev_time
                LAG(value) OVER (ORDER BY [time]) AS prev_value, LAG([time]) OVER (ORDER BY [time]) AS prev_time
           FROM dbo.counter_reading WHERE tag_id = @tag) x
  WHERE prev_value IS NOT NULL
- ORDER BY prev_time`
+ ORDER BY x.prev_time`
 	for c, k := range []string{"e_imp", "e_exp", "q_imp", "q_exp"} {
 		run("counter_reading "+k, counterSQL, sql.Named("tag", tagID[k]), sql.Named("c", c+1), sql.Named("base", []int{400, 40, 150, 20}[c]))
 		run("energy_1m "+k, energySQL, sql.Named("tag", tagID[k]))
