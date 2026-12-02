@@ -156,7 +156,7 @@ Decision: a separate binary and service, inside the existing Go module.
 | `ems_trend()` plpgsql | `dbo.ems_trend(@tag_id,@from,@to,@max_points)` inline TVF (resolution chosen in a CROSS APPLY, three UNION ALL branches) | not built | built (F2) |
 | `ems_energy()` plpgsql | `dbo.ems_energy(@tag_ids nvarchar(max) /*JSON array*/, @from, @to, @grain)` inline TVF; unknown grain raises a conversion error; `now()` maps to `SYSUTCDATETIME()` | not built | built (F2) |
 | view `energy_daily_v` | `dbo.energy_daily_v` (same columns) plus `rpt.energy_daily` (local date, kWh, `complete`) | built (H1) | unchanged |
-| columnstore policy (7 d) | PAGE compression on the clustered PK. Option: monthly partitions plus a CCI archive tier (F9), see 4.3 | PAGE | F9 if sizing demands |
+| columnstore policy (7 d) | PAGE compression on the clustered PK. Option: monthly partitions plus a CCI archive tier (F9), see 4.3 | PAGE | not needed (H8: PAGE kept) |
 | retention policies | `ops.retention_policy(table_name, keep_days)` plus `ops.apply_retention` (batched DELETE TOP (4000), no lock escalation) | run daily by `emsdb jobs` | same |
 | TimescaleDB jobs / user actions | `emsdb jobs` scheduler (Go) plus `ops.job_run` log | retention, maintenance, size check | adds energy (5 min / 2 h, daily / 8 d) and rollup jobs |
 | `pg_advisory_xact_lock(297650028545)` | `sp_getapplock @Resource='ems_compute_energy', @LockMode='Exclusive', @LockOwner='Transaction'` | n/a | F1 |
