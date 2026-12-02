@@ -3,14 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnergyPage } from './EnergyPage';
 
-vi.mock('./colors', async (orig) => ({
-  ...(await orig<typeof import('./colors')>()),
-  hatch: (_c: string, bg: string) => bg,
-}));
-
-vi.mock('@/shared/ui/EChart', () => ({
+vi.mock('@/design/charts/EChart', () => ({
   EChart: () => <div data-testid="chart" />,
-  cssColor: () => '#888',
 }));
 
 const devices = [
@@ -136,9 +130,9 @@ describe('EnergyPage', () => {
   it('disables hourly grain for ranges over 62 days', async () => {
     setup();
     await screen.findAllByTestId('chart');
-    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } });
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-01' } });
-    expect(screen.getByRole('button', { name: 'Hour' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Hour' })).toBeDisabled();
   });
 });
