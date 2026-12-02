@@ -51,6 +51,9 @@ type meter struct {
 	remActDel            float64
 	remReactDel          float64
 	peakDmd              float64
+
+	prof     *profState // nil: original fixed load
+	override *float64   // live load override in kW (nil: auto)
 }
 
 // Sim is the simulation state. It drives a simserver instance and is safe for
@@ -63,7 +66,8 @@ type Sim struct {
 	srv    *simserver.Server
 	meters map[uint8]*meter
 	order  []uint8
-	t      float64 // simulated seconds since start
+	t      float64   // simulated seconds since start
+	clock  time.Time // simulated wall clock (shapes use its time of day)
 }
 
 // offsetIndex maps a unit ID to a small per-meter offset: id-10 folded into
@@ -75,7 +79,7 @@ func offsetIndex(id uint8) int {
 // NewSim creates the meters, loads the PM5500 defaults into srv and seeds
 // per-unit values so meters differ.
 func NewSim(srv *simserver.Server, units []uint8) *Sim {
-	s := &Sim{Variation: variationAmp, srv: srv, meters: map[uint8]*meter{}}
+	s := &Sim{Variation: variationAmp, srv: srv, meters: map[uint8]*meter{}, clock: time.Now()}
 	for _, u := range units {
 		if _, dup := s.meters[u]; dup {
 			continue
@@ -117,10 +121,19 @@ func (s *Sim) Tick(dt time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.t += dt.Seconds()
+	s.clock = s.clock.Add(dt)
 	for _, id := range s.order {
 		m := s.meters[id]
-		m.pTotal = vary(m.pKW, s.Variation, s.t, m.phase, 60)
-		m.qTotal = vary(m.qKVAR, s.Variation, s.t, m.phase+1, 90)
+		if m.prof != nil {
+			s.stepProfile(m, dt)
+		} else {
+			kw, kvar := m.pKW, m.qKVAR
+			if m.override != nil && m.pKW > 0 {
+				kw, kvar = *m.override, m.qKVAR**m.override/m.pKW
+			}
+			m.pTotal = vary(kw, s.Variation, s.t, m.phase, 60)
+			m.qTotal = vary(kvar, s.Variation, s.t, m.phase+1, 90)
+		}
 
 		// Energy: kW x hours x 1000 = Wh; keep the fractional remainder.
 		m.remActDel += m.pTotal * dt.Hours() * 1000
@@ -132,7 +145,7 @@ func (s *Sim) Tick(dt time.Duration) {
 		m.eReactDel += int64(whole)
 		m.remReactDel -= whole
 
-		if m.pTotal > m.peakDmd {
+		if m.prof == nil && m.pTotal > m.peakDmd {
 			m.peakDmd = m.pTotal
 		}
 		s.publish(m)
@@ -146,25 +159,47 @@ func (s *Sim) publish(m *meter) {
 	if m.pTotal == 0 && m.qTotal == 0 { // before the first Tick
 		m.pTotal, m.qTotal = m.pKW, m.qKVAR
 	}
-	iv := vary(m.iA, s.Variation, s.t, m.phase+2, 45)
-	vv := vary(m.vLN, s.Variation, s.t, m.phase+3, 75)
-	pPh := m.pTotal / 3
-	f(regIA, iv)
-	f(regIB, iv*0.99)
-	f(regIC, iv*1.01)
-	f(regIN, 0.5)
-	f(regIAvg, iv)
-	f(regVAN, vv)
-	f(regVBN, vv*0.998)
-	f(regVCN, vv*1.002)
-	f(regVLNAvg, vv)
-	f(regVAB, vv*sqrt3)
-	f(regVBC, vv*0.998*sqrt3)
-	f(regVCA, vv*1.002*sqrt3)
-	f(regVLLAvg, vv*sqrt3)
-	f(regPA, pPh)
-	f(regPB, pPh)
-	f(regPC, pPh)
+	if m.prof != nil {
+		l := &m.prof.live
+		ln := func(a, b float64) float64 { return llFrom(a, b) }
+		f(regIA, l.i[0])
+		f(regIB, l.i[1])
+		f(regIC, l.i[2])
+		f(regIN, 0.3+0.1*math.Abs(l.i[0]-l.i[1])/math.Max(1, l.i[0])*10)
+		f(regIAvg, (l.i[0]+l.i[1]+l.i[2])/3)
+		f(regVAN, l.vLN[0])
+		f(regVBN, l.vLN[1])
+		f(regVCN, l.vLN[2])
+		f(regVLNAvg, (l.vLN[0]+l.vLN[1]+l.vLN[2])/3)
+		vab, vbc, vca := ln(l.vLN[0], l.vLN[1]), ln(l.vLN[1], l.vLN[2]), ln(l.vLN[2], l.vLN[0])
+		f(regVAB, vab)
+		f(regVBC, vbc)
+		f(regVCA, vca)
+		f(regVLLAvg, (vab+vbc+vca)/3)
+		f(regPA, l.p[0])
+		f(regPB, l.p[1])
+		f(regPC, l.p[2])
+	} else {
+		iv := vary(m.iA, s.Variation, s.t, m.phase+2, 45)
+		vv := vary(m.vLN, s.Variation, s.t, m.phase+3, 75)
+		pPh := m.pTotal / 3
+		f(regIA, iv)
+		f(regIB, iv*0.99)
+		f(regIC, iv*1.01)
+		f(regIN, 0.5)
+		f(regIAvg, iv)
+		f(regVAN, vv)
+		f(regVBN, vv*0.998)
+		f(regVCN, vv*1.002)
+		f(regVLNAvg, vv)
+		f(regVAB, vv*sqrt3)
+		f(regVBC, vv*0.998*sqrt3)
+		f(regVCA, vv*1.002*sqrt3)
+		f(regVLLAvg, vv*sqrt3)
+		f(regPA, pPh)
+		f(regPB, pPh)
+		f(regPC, pPh)
+	}
 	f(regPTotal, m.pTotal)
 	f(regQTotal, m.qTotal)
 	sApp := math.Hypot(m.pTotal, m.qTotal)
@@ -177,12 +212,20 @@ func (s *Sim) publish(m *meter) {
 		pf = m.pfRaw
 	}
 	f(regPF, pf)
-	f(regHz, 50+0.02*math.Sin(2*math.Pi*s.t/120+m.phase))
+	if m.prof != nil {
+		f(regHz, m.prof.live.hz)
+	} else {
+		f(regHz, 50+0.02*math.Sin(2*math.Pi*s.t/120+m.phase))
+	}
 	s.srv.SetInt64(m.id, regEActDel, m.eActDel)
 	s.srv.SetInt64(m.id, regEActRec, m.eActRec)
 	s.srv.SetInt64(m.id, regEReactDel, m.eReactDel)
 	s.srv.SetInt64(m.id, regEReactRec, m.eReactRec)
-	f(regPDmdPresent, m.pTotal)
+	if m.prof != nil {
+		f(regPDmdPresent, m.prof.dmd)
+	} else {
+		f(regPDmdPresent, m.pTotal)
+	}
 	f(regPDmdPeak, m.peakDmd)
 }
 
@@ -212,6 +255,8 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 			s.setOnline(s.meters[id], on)
 		}
 		return Result{Msg: fmt.Sprintf("all %d units %s", len(s.order), map[bool]string{true: "online", false: "offline (silent)"}[on])}, nil
+	case "load":
+		return s.applyLoad(fields)
 	case "on", "off", "o", "r", "pf", "gap":
 		want := 2
 		if fields[0] == "pf" || fields[0] == "gap" {
@@ -269,7 +314,7 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 		s.publish(m)
 		return Result{Msg: fmt.Sprintf("unit %d energy counters reset to 0", m.id)}, nil
 	}
-	return Result{}, fmt.Errorf("unknown command %q (o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, alloff, allon, s, q)", fields[0])
+	return Result{}, fmt.Errorf("unknown command %q (o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, load <unit> <kW>|auto, alloff, allon, s, q)", fields[0])
 }
 
 // Raw PF register values: lag 0.92 gives pf_total 0.92; lead 1.05 gives
@@ -315,6 +360,12 @@ func (s *Sim) statusLocked() string {
 			st = "offline"
 		}
 		fmt.Fprintf(&b, "unit %d %s p_total=%.3f kW e_act_del=%d Wh pf_raw=%.2f gap=%t", m.id, st, m.pTotal, m.eActDel, m.pfRaw, m.gap)
+		if m.prof != nil {
+			fmt.Fprintf(&b, " shape=%s", m.prof.p.Shape)
+		}
+		if m.override != nil {
+			fmt.Fprintf(&b, " load=override(%.3f kW)", *m.override)
+		}
 	}
 	return b.String()
 }
@@ -336,4 +387,46 @@ func (s *Sim) Online(unit uint8) bool {
 	defer s.mu.Unlock()
 	m := s.meters[unit]
 	return m != nil && m.online
+}
+
+// applyLoad handles "load <unit> <kW>|auto". Caller holds s.mu.
+func (s *Sim) applyLoad(fields []string) (Result, error) {
+	if len(fields) != 3 {
+		return Result{}, fmt.Errorf("usage: load <unit> <kW>|auto")
+	}
+	n, err := strconv.Atoi(fields[1])
+	if err != nil || n < 0 || n > 255 {
+		return Result{}, fmt.Errorf("bad unit %q", fields[1])
+	}
+	m := s.meters[uint8(n)]
+	if m == nil {
+		return Result{}, fmt.Errorf("unit %d not simulated", n)
+	}
+	if fields[2] == "auto" {
+		m.override = nil
+		s.refresh(m)
+		return Result{Msg: fmt.Sprintf("unit %d load auto", m.id)}, nil
+	}
+	kw, err := strconv.ParseFloat(fields[2], 64)
+	if err != nil || math.IsNaN(kw) || math.IsInf(kw, 0) || kw < 0 || kw > 100000 {
+		return Result{}, fmt.Errorf("bad load %q (want kW 0..100000 or auto)", fields[2])
+	}
+	m.override = &kw
+	s.refresh(m)
+	return Result{Msg: fmt.Sprintf("unit %d load override %.3f kW", m.id, kw)}, nil
+}
+
+// refresh recomputes the live values of m immediately (no time passes, no
+// energy is integrated) and publishes them. Caller holds s.mu.
+func (s *Sim) refresh(m *meter) {
+	if m.prof != nil {
+		s.stepProfile(m, 0)
+	} else {
+		kw, kvar := m.pKW, m.qKVAR
+		if m.override != nil && m.pKW > 0 {
+			kw, kvar = *m.override, m.qKVAR**m.override/m.pKW
+		}
+		m.pTotal, m.qTotal = kw, kvar
+	}
+	s.publish(m)
 }

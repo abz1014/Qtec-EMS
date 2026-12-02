@@ -57,6 +57,52 @@ is identical but targets emssim on port 5020. For interactive runs the password
 comes from the `EMS_DB_PASSWORD` environment variable (`database.password_env`).
 The config never contains the password, and logs redact it.
 
+## emssim load profiles (realistic, distinct meters)
+
+By default every emssim unit has a fixed load (6 + 0.5n kW). `-profiles` (or
+`-profile-file`) gives units a time-of-day load instead; units without a
+profile are unchanged.
+
+`-profiles "<unit>=<shape>:<base>-<peak>[:<noise%>[:<pfmin>-<pfmax>]],..."`
+
+| Shape | Load over the local day (default zone Asia/Karachi, `-tz` to change) |
+|---|---|
+| `flat` | constant `base` kW |
+| `office` | ramps up 07:30-09:00, peak 09:00-18:00 (small lunch dip), ramps down by 19:30 |
+| `hvac` | afternoon peak around 15:30, low at night, plus ~20 min compressor cycling |
+| `production` | three shifts: 06-14 full, 14-22 at 90 %, 22-06 at 45 %, 30 min ramps, short breaks |
+| `lighting` | evening and night (on from 17:00-19:00, reduced after 23:00, off after sunrise) |
+| `office-lighting` | office hours plus evening lighting |
+| `site` | blend of office, HVAC and production, for a main incomer |
+
+Load = base + (peak - base) x shape, with smooth noise (`noise%`, 1 sigma,
+default 0), PF between pfmin and pfmax rising with load (default 0.92-0.97).
+Voltage is about 230 V L-N with small per-phase variation, frequency 50 Hz
++-0.05, currents, kVA and kVAR follow from P, PF and V (3-phase,
+P = sqrt(3) x V_LL x I x PF, S^2 = P^2 + Q^2), present demand is a 15 min
+average and peak demand its maximum. Energy counters integrate the actual
+power (monotonic) and persist via `-state` as before.
+
+`-profile-file` takes YAML or JSON (`-profiles` entries override it):
+
+```yaml
+"10": {shape: site, base_kw: 80, peak_kw: 140, noise_pct: 2, pf_min: 0.93, pf_max: 0.98}
+"11": {shape: hvac, base_kw: 20, peak_kw: 60}
+```
+
+Control command (stdin or the `-control` port): `load <unit> <kW>` overrides a
+unit's load live, `load <unit> auto` returns to its profile. Example, four meters:
+
+```powershell
+.\dist\emssim-windows-amd64.exe -listen 127.0.0.1:5030 -control 127.0.0.1:5031 -units 10,11,12,13 -state emssim-state.json `
+  -profiles "10=site:80-140:2:0.93-0.98,11=hvac:20-60:4:0.88-0.95,12=production:30-90:3:0.85-0.93,13=office-lighting:5-25:4:0.90-0.97"
+# presentation: push HVAC to 75 kW, then back to its profile
+$c = [Net.Sockets.TcpClient]::new("127.0.0.1",5031); $w = [IO.StreamWriter]::new($c.GetStream()); $w.WriteLine("load 11 75"); $w.Flush(); $c.Close()   # "load 11 auto" to undo
+```
+
+Unit 10 (Main Incomer, 80-140 kW), 11 HVAC (20-60 kW), 12 Production
+(30-90 kW, shifts), 13 Lighting and Office (5-25 kW).
+
 ## Installing as a Windows service (admin PowerShell)
 
 1. Build and place the files, for example:
