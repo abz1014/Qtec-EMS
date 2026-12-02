@@ -28,6 +28,24 @@ pnpm --filter @qtech-ems/web build && pnpm --filter @qtech-ems/web budget   # gz
 pnpm --filter @qtech-ems/web bench       # live store tick, 50 devices x 28 tags <= 4 ms (median)
 ```
 
+### QA suite (`@qa`)
+
+A reusable post-development QA loop: every route x theme (light, dark) x viewport (1440x900, 1366x768, 390x844)
+is loaded once and checked for (1) console errors/warnings and React warnings, (2) 4xx/5xx or failed requests,
+(3) axe serious/critical violations, (4) layout integrity (horizontal page scroll, clipped or overlapping text,
+obscured/overlapping/zero-size controls, elements outside the viewport or panel, broken images, Inter not loaded)
+and (5) a full-page screenshot. `e2e/qa/harness.spec.ts` proves each layout detector against known-bad markup.
+
+```bash
+pnpm --filter @qtech-ems/web qa          # preview build; writes e2e/qa-report/{report.json,summary.md,screenshots/}
+pnpm --filter @qtech-ems/web qa:react    # Vite dev server: also surfaces React development warnings (e2e/qa-report-dev/)
+```
+
+The run fails on any error-severity finding; `outside-parent` is warn-only (heuristic) and moderate/minor axe
+issues are informational. Add a reviewed, accepted exception to `e2e/qa/allowlist.json` (needs a `reason`); it
+starts empty. CI runs this as the `qa` job, currently report-only (`continue-on-error`) with the summary in the
+job summary and the report plus screenshots as the `qa-report` artifact.
+
 Specs avoid clock values (the mock engine uses `Date.now()`), so they are time-tolerant. A failed run leaves a
 trace under `e2e/test-results/`; open it with `pnpm exec playwright show-trace <trace.zip>`.
 
