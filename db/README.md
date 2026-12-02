@@ -11,6 +11,11 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 - `scripts/soak_check.sql` - result queries of the Phase 2a soak test.
 - `scripts/dev-bootstrap.sql` - creates role `ems` and database `ems_dev` (already done on the dev PC; for other machines).
 
+## SQL Server (hybrid plan)
+
+- [../docs/db-contract.md](../docs/db-contract.md) - DB-neutral contract: naming, time, collation and code rules, the PG-to-MSSQL mapping of every object in migrations 0001-0006, and the conformance test for each rule.
+- [../docs/sqlserver-hybrid-plan.md](../docs/sqlserver-hybrid-plan.md) - plan for adding SQL Server as a reporting database and the path to SQL Server only.
+
 ## Migrations
 
 | Version | File | Contents |
