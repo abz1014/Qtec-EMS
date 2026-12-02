@@ -36,17 +36,17 @@ This PR (#25, T41): `docs/phase3-design.md`, `docs/phase3-exit.md`, this file, R
 
 ## 2. State of `main`
 
-`main` at the time of writing contains PR #1 to #23 (the CI table below is from the #21 commit, the last one checked). Latest CI conclusions on `main`:
+`main` contains PR #1 to #25 and the cleanup PR #24. Final verification was done on `main` HEAD `a774815` (`chore(collector): make client_model a direct dep; use pgtest migrate helpers in 0005 test (#24)`). Latest CI conclusions on `main`:
 
-| Workflow | Latest run on `main` | Conclusion |
-|---|---|---|
-| collector-ci | #21 `fix(driver): single open handle after abandoned read` | success |
-| db-ci | #19 `wire 1-minute aggregator into the app` (touches `db/**` CI paths) | success |
-| api-ci | #19 (path filtered: #20 to #22 did not trigger a newer run) | success |
+| Workflow | Latest run on `main` | Run ID | Conclusion |
+|---|---|---|---|
+| collector-ci | `a774815` (#24, HEAD) | 46777415835 | success |
+| db-ci | `363bf6e` (#25, docs; last commit touching its paths) | 46776084159 | success |
+| api-ci | `363bf6e` (#25, docs; last commit touching its paths) | 46776083731 | success |
 
-db-ci and api-ci run only when `db/**`, `apps/**` or their workflow change, so their latest run is older than the latest commit.
+db-ci and api-ci run only when `db/**`, `apps/**` (api-ci also `packages/**` and the pnpm files) or their workflow change; #24 touched neither, so their latest run (`363bf6e`) is the relevant one and a newer run was not needed. Each workflow also has `workflow_dispatch`. This documentation PR adds a later docs-only commit on top.
 
-Phase 3 exit criteria all have automated evidence (`docs/phase3-exit.md`); the 1-year trend query takes about 7 to 12 ms in CI. No physical meter has been used for any of it.
+Phase 3 exit criteria all have automated evidence (`docs/phase3-exit.md`); the 1-year trend query takes 5.5 to 8.8 ms in CI (three latest `collector-ci` runs on `main`). No physical meter has been used for any of it.
 
 ## 3. What is frozen
 
