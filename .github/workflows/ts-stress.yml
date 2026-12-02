@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [a, b]   # same image as collector-ci and mssql-ci; two independent containers
+        profile: [a, b]   # a: scheduler only (jobs due every second); b: plus run_job hammering. Same image as collector-ci and mssql-ci
     services:
       postgres:
         image: timescale/timescaledb:2.32.1-pg17
@@ -45,16 +45,20 @@ jobs:
             # every user job and policy becomes due every second, starting now
             q -c "SELECT alter_job(job_id, schedule_interval => INTERVAL '1 second', next_start => now()) FROM timescaledb_information.jobs WHERE job_id >= 1000" >/dev/null || true
             # a second driver runs the jobs by hand in other sessions while the down runs
+            drv=""
+            if [ "$profile" = b ]; then
             ( while :; do for j in $(q -c "SELECT job_id FROM timescaledb_information.jobs WHERE job_id >= 1000" 2>/dev/null); do q -c "CALL run_job($j)" >/dev/null 2>&1 & done; sleep 0.05; done ) &
             drv=$!
-            if [ "$profile" = a ]; then sleep "0.$((RANDOM % 9 + 1))"; else sleep "$((RANDOM % 3 + 1)).$((RANDOM % 9))"; fi
+            fi
+            sleep "$((RANDOM % 3)).$((RANDOM % 9))"; 
             if ! $M "$DSN" down > "/tmp/down.$i.log" 2>&1; then
               fails=$((fails + 1)); echo "iteration $i: down FAILED"; tail -5 "/tmp/down.$i.log"
             fi
-            kill $drv 2>/dev/null || true; wait 2>/dev/null || true
+            [ -z "$drv" ] || kill $drv 2>/dev/null || true; wait 2>/dev/null || true
             # a failed down left the schema up; the next loop's up is then a no-op, which is fine
           done
           $M "$DSN" up >/dev/null
+          echo "retries absorbed by the migrations: $(cat /tmp/down.*.log | grep -c retrying || true)"
           echo "iterations=$N failures=$fails"
           [ "$fails" -eq 0 ]
         env:

@@ -68,6 +68,30 @@ function Get-Scalar([string]$sql) {
     return ($out | Out-String).Trim()
 }
 
+# TimescaleDB job quiescing: a down file marked "-- ems:pause-jobs" drops objects that background jobs
+# work on. Dropping them under a running job can deadlock, fail with "tuple concurrently deleted" or crash
+# the server (TimescaleDB 2.32.1 refresh-policy worker segfault). Pausing inside the migration transaction
+# is invisible to the scheduler, so pause in a committed statement here and wait for running workers.
+$script:pausedJobs = ''
+function Resume-Jobs {
+    if (-not $script:pausedJobs) { return }
+    try {
+        Invoke-Psql @('-d', $Dsn, '-c', "SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE job_id IN ($($script:pausedJobs))") | Out-Null
+    } catch { Write-Warning "could not resume TimescaleDB jobs ($($script:pausedJobs)); resume them with alter_job(job_id, scheduled => true)" }
+    $script:pausedJobs = ''
+}
+function Suspend-Jobs {
+    if ((Get-Scalar "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL") -ne 't') { return }
+    $ids = Get-Scalar "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x"
+    if ($ids) { $script:pausedJobs = (@($script:pausedJobs, $ids) | Where-Object { $_ }) -join ',' }
+    $q = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type LIKE '%ackground%orker%' AND application_name NOT LIKE '%cheduler%'"
+    for ($i = 0; $i -lt 240; $i++) {
+        if ((Get-Scalar $q) -eq '0') { return }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'TimescaleDB job workers still running after 120s; refusing to run the down migration'
+}
+
 Invoke-Psql @('-d', $Dsn, '-c', 'CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)')
 $row = Get-Scalar 'SELECT version, dirty FROM schema_migrations LIMIT 1'
 $cur = [int64]0; $dirty = 'f'
@@ -87,6 +111,7 @@ if ($Direction -eq 'up') {
 }
 
 $n = 0
+try {
 foreach ($f in $files) {
     $v = Get-Ver $f.Name
     if ($Direction -eq 'up') { if ($v -le $cur) { continue } } else { if ($v -gt $cur) { continue } }
@@ -96,6 +121,7 @@ foreach ($f in $files) {
         $after = if ($lower) { ($lower | Measure-Object -Maximum).Maximum } else { 0 }
     }
     Write-Host "[$Direction] $($f.Name) -> $masked"
+    if (Select-String -LiteralPath $f.FullName -Pattern '^-- ems:pause-jobs' -Quiet) { Suspend-Jobs }
     $first = (Get-Content -LiteralPath $f.FullName -TotalCount 1)
     if ($first -and $first.TrimEnd("`r") -eq '-- ems:no-transaction') {
         Invoke-Psql @('-d', $Dsn, '-c', (Set-VerSql $v 'true'))
@@ -106,4 +132,5 @@ foreach ($f in $files) {
     }
     $cur = $after; $n++
 }
+} finally { Resume-Jobs }
 Write-Host "done ($Direction, $n applied, version $cur)"

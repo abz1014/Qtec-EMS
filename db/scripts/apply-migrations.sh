@@ -38,6 +38,35 @@ if [ "$dirty" = t ]; then
   exit 1
 fi
 
+# --- TimescaleDB job quiescing -------------------------------------------------------
+# A down file marked "-- ems:pause-jobs" drops objects TimescaleDB background jobs work on
+# (policies, continuous aggregates, user jobs). Dropping them while a job runs can deadlock,
+# fail with "tuple concurrently deleted" or crash the server (a refresh policy worker
+# segfaulted in TimescaleDB 2.32.1 when its aggregate was dropped under it). Pausing inside the
+# migration transaction does not help (the scheduler sees only committed state), so the applier
+# pauses the jobs in its own committed statement and waits until no job worker is running.
+paused=""
+resume_jobs() {
+  [ -n "$paused" ] || return 0
+  psqlq -c "SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE job_id IN ($paused)" >/dev/null 2>&1 ||     echo "warning: could not resume TimescaleDB jobs ($paused); resume them with alter_job(job_id, scheduled => true)" >&2
+  paused=""
+}
+trap resume_jobs EXIT
+pause_jobs() {
+  [ "$(psqlq -c "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL")" = t ] || return 0
+  local ids
+  ids="$(psqlq -c "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x")"
+  [ -z "$ids" ] || paused="${paused:+$paused,}$ids"
+  local i n
+  for i in $(seq 1 240); do
+    n="$(psqlq -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type LIKE '%ackground%orker%' AND application_name NOT LIKE '%cheduler%'")"
+    [ "$n" = 0 ] && return 0
+    sleep 0.5
+  done
+  echo "TimescaleDB job workers still running after 120s ($n); refusing to run the down migration" >&2
+  return 1
+}
+
 # apply <file> <version-after>: runs file + state update.
 apply() {
   local f="$1" after="$2" first

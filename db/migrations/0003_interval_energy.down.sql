@@ -1,4 +1,5 @@
 -- 0003_interval_energy.down.sql : reverse of 0003_interval_energy.up.sql.
+-- ems:pause-jobs  (apply-migrations pauses TimescaleDB jobs and waits for running workers before this file)
 -- counter_reading is restored to a plain (non-columnstore) hypertable; any
 -- compressed chunks are decompressed first. The raw data is never touched.
 --

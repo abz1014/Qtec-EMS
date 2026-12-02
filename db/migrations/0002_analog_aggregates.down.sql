@@ -1,4 +1,5 @@
 -- 0002_analog_aggregates.down.sql : reverse of 0002_analog_aggregates.up.sql.
+-- ems:pause-jobs  (apply-migrations pauses TimescaleDB jobs and waits for running workers before this file)
 -- The timescaledb extension is intentionally left installed.
 --
 -- Retention, columnstore and continuous-aggregate refresh policies run as TimescaleDB
