@@ -1,0 +1,53 @@
+# TEMPORARY: repeat-run evidence for TestRestartWhileDBDown. Removed before merge.
+name: tmp-restart-repeat
+on:
+  push:
+    branches: [fix/restart-dbdown-flake]
+    paths: [.github/workflows/tmp-restart-repeat.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [203f4b9, 557daa0]
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      EMS_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: edge/collector/go.mod
+          cache-dependency-path: edge/collector/go.sum
+      - name: Apply migrations
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          chmod +x db/scripts/apply-migrations.sh
+          db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
+      - name: Repeat under contention (6 processes x 10 runs, -race)
+        working-directory: edge/collector
+        run: |
+          go test -race -c -o /tmp/integ.test ./test/integration
+          cd test/integration
+          pids=()
+          for i in 1 2 3 4 5 6; do
+            /tmp/integ.test -test.run '^TestRestartWhileDBDown$' -test.count=10 -test.v > /tmp/out$i.log 2>&1 &
+            pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait $p || rc=1; done
+          cat /tmp/out*.log | grep -E '^(--- |\s+outage_test|\s+Error:|\s+expected|\s+actual|FAIL|PASS)' | sort | uniq -c
+          exit $rc
