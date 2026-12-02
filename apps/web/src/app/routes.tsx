@@ -1,13 +1,30 @@
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { energyRoutes } from '@/features/energy/routes';
 import { eventsRoutes } from '@/features/events/routes';
 import { meterRoutes } from '@/features/meters/routes';
-import { OverviewPage } from '@/features/overview/OverviewPage';
 import { overviewRoutes } from '@/features/overview/routes';
+import { reportsRoutes } from '@/features/reports/routes';
 import { Shell } from './Shell';
 
-/** Each feature exports its own route array; compose them here and add a nav entry in Shell.tsx. */
-export const router = createBrowserRouter([
+function LegacyMeter() {
+  const { id = '' } = useParams();
+  return <Navigate to={`/diagrams/devices/${encodeURIComponent(id)}`} replace />;
+}
+
+/** Old bookmarks keep working (strangler migration, DOC-003 section 4). */
+export const legacyRedirects: RouteObject[] = [
+  { path: '/', element: <Navigate to="/dashboards" replace /> },
+  { path: '/meters', element: <Navigate to="/diagrams" replace /> },
+  { path: '/meters/:id', element: <LegacyMeter /> },
+  { path: '/energy', element: <Navigate to="/trends/energy" replace /> },
+  { path: '/events', element: <Navigate to="/alarms/events" replace /> },
+  // Activity landings that have a single page for now.
+  { path: '/trends', element: <Navigate to="/trends/energy" replace /> },
+  { path: '/alarms', element: <Navigate to="/alarms/events" replace /> },
+];
+
+/** Each feature exports its own route array; compose them here and add a nav entry in nav.ts. */
+export const appRoutes: RouteObject[] = [
   {
     element: <Shell />,
     children: [
@@ -15,7 +32,11 @@ export const router = createBrowserRouter([
       ...meterRoutes,
       ...energyRoutes,
       ...eventsRoutes,
-      { path: '*', element: <OverviewPage /> },
+      ...reportsRoutes,
+      ...legacyRedirects,
+      { path: '*', element: <Navigate to="/dashboards" replace /> },
     ],
   },
-]);
+];
+
+export const createAppRouter = () => createBrowserRouter(appRoutes);

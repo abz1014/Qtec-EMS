@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useDevices } from '@/shared/api/queries';
 
-/** /meters -> first configured meter. */
+/** /diagrams -> first configured meter. */
 export function MetersIndex() {
   const { data, isPending } = useDevices();
   if (isPending)
@@ -12,8 +12,8 @@ export function MetersIndex() {
     );
   const first = data?.[0];
   return first ? (
-    <Navigate to={`/meters/${encodeURIComponent(first.id)}`} replace />
+    <Navigate to={`/diagrams/devices/${encodeURIComponent(first.id)}`} replace />
   ) : (
-    <Navigate to="/" replace />
+    <Navigate to="/dashboards" replace />
   );
 }

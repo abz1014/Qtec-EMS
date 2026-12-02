@@ -15,6 +15,14 @@ import type {
 export const API_BASE = '';
 export const API_PREFIX = '/api/v1';
 
+/** GET /api/v1/data-health. pct is null when there is nothing to measure. */
+export interface DataHealth {
+  pct: number | null;
+  goodSlots: number;
+  expectedSlots: number;
+  devices: { id: string; pct: number; lastGood: string | null }[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -79,6 +87,8 @@ const enc = encodeURIComponent;
 export const api = {
   health: (signal?: AbortSignal) => request<Health>('/health', undefined, { signal }),
   overview: (signal?: AbortSignal) => request<Overview>('/overview', undefined, { signal }),
+  dataHealth: (q: { from: string; to: string }, signal?: AbortSignal) =>
+    request<DataHealth>('/data-health', q, { signal }),
   devices: (signal?: AbortSignal) => request<Device[]>('/devices', undefined, { signal }),
   device: (id: string, signal?: AbortSignal) =>
     request<Device>(`/devices/${enc(id)}`, undefined, { signal }),
