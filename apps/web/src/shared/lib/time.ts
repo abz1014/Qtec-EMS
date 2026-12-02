@@ -13,6 +13,11 @@ export function fmtClock(d: Date): { time: string; date: string } {
   };
 }
 
+/** Offline label for a meter card: a meter that never produced a reading was never connected. */
+export function fmtOfflineLabel(lastSeen: string | null | undefined, now = new Date()): string {
+  return lastSeen ? `Comm fail since ${fmtSince(lastSeen, now)}` : 'Never connected';
+}
+
 /** "14:32" in site time, for "since" labels. Today's date is omitted. */
 export function fmtSince(iso: string | null | undefined, now = new Date()): string {
   if (!iso) return 'unknown';

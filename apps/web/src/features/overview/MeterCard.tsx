@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Card, MetricTile, Sparkline, StatusDot } from '@/shared/ui';
 import { fmtAmps, fmtHz, fmtKw, fmtKwh, fmtPf, fmtVolts } from '@/shared/lib/format';
-import { fmtSince } from '@/shared/lib/time';
+import { fmtOfflineLabel } from '@/shared/lib/time';
 import { useLiveHistory } from '@/shared/live/useLive';
 import type { MeterRow } from './model';
 
@@ -32,7 +32,7 @@ export function MeterCard({ row }: { row: MeterRow }) {
               {row.online ? (
                 'Online'
               ) : (
-                <span className="text-bad">Comm fail since {fmtSince(row.lastSeen)}</span>
+                <span className="text-bad">{fmtOfflineLabel(row.lastSeen)}</span>
               )}
             </p>
           </div>

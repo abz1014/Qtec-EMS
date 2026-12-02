@@ -522,3 +522,29 @@ func TestReconnectBackoffDoublesAndResets(t *testing.T) {
 	h.stop()
 	assert.Equal(t, 0, h.w.connFails)
 }
+
+// A device that returns from offline must refresh its slow tags (demand) at
+// once, not leave them comm_fail until the next slow tick.
+func TestSlowTagsRefreshedOnRecovery(t *testing.T) {
+	sim := startSim(t, 10, 11)
+	conn := loadConn(t, "t-recover")
+	cfg := testCfg()
+	cfg.Slow = 5 * time.Second
+	h := startWorker(t, conn, newReader(t, sim, testTimeout), cfg)
+	h.waitGood(t, "mtr-11", "p_dmd_present")
+	h.waitGood(t, "mtr-11", "freq")
+
+	sim.SetUnitMode(11, simserver.Silent)
+	require.Eventually(t, func() bool {
+		e, ok := h.entry("mtr-11", "p_dmd_present")
+		return ok && e.Quality == model.QualityCommFail
+	}, 5*time.Second, 10*time.Millisecond)
+
+	sim.SetUnitMode(11, simserver.Normal)
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventCommRestored, "mtr-11")) > 0 },
+		5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		e, ok := h.entry("mtr-11", "p_dmd_present")
+		return ok && e.Quality == model.QualityGood
+	}, 2*time.Second, 10*time.Millisecond, "demand must recover well before the 5 s slow tick")
+}
