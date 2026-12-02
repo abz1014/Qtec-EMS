@@ -57,10 +57,12 @@ pause_jobs() {
   local ids
   ids="$(psqlq -c "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x")"
   [ -z "$ids" ] || paused="${paused:+$paused,}$ids"
-  local i n
+  local i n quiet=0
+  # Two idle checks in a row, a second apart: the scheduler may still be launching a job it
+  # read before the pause committed.
   for i in $(seq 1 240); do
     n="$(psqlq -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type LIKE '%ackground%orker%' AND application_name NOT LIKE '%cheduler%'")"
-    [ "$n" = 0 ] && return 0
+    if [ "$n" = 0 ]; then quiet=$((quiet + 1)); [ "$quiet" -ge 3 ] && return 0; else quiet=0; fi
     sleep 0.5
   done
   echo "TimescaleDB job workers still running after 120s ($n); refusing to run the down migration" >&2
