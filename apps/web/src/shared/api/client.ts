@@ -1,5 +1,6 @@
 import type {
   Device,
+  DeviceTag,
   DeviceLatest,
   Energy,
   EnergyGrain,
@@ -70,7 +71,7 @@ export const api = {
   deviceLatest: (id: string, signal?: AbortSignal) =>
     request<DeviceLatest>(`/devices/${enc(id)}/latest`, undefined, { signal }),
   deviceTags: (id: string, signal?: AbortSignal) =>
-    request<unknown[]>(`/devices/${enc(id)}/tags`, undefined, { signal }),
+    request<DeviceTag[]>(`/devices/${enc(id)}/tags`, undefined, { signal }),
   trend: (
     id: string,
     key: string,

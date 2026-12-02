@@ -62,6 +62,29 @@ export function installMock(): void {
         ? json(d)
         : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
     }
+    const dev = /^\/devices\/([^/]+)\/tags\/([^/]+)\/trend$/.exec(p);
+    if (dev) {
+      const from = Date.parse(url.searchParams.get('from') ?? '');
+      const to = Date.parse(url.searchParams.get('to') ?? '');
+      const t = engine.trend(decodeURIComponent(dev[1]!), decodeURIComponent(dev[2]!), from, to);
+      return t
+        ? json(t)
+        : json({ statusCode: 404, error: 'Not Found', message: 'unknown tag' }, 404);
+    }
+    const tagsM = /^\/devices\/([^/]+)\/tags$/.exec(p);
+    if (tagsM) {
+      const t = engine.tags(decodeURIComponent(tagsM[1]!));
+      return t
+        ? json(t)
+        : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
+    }
+    const one = /^\/devices\/([^/]+)$/.exec(p);
+    if (one) {
+      const d = engine.getDevice(decodeURIComponent(one[1]!));
+      return d
+        ? json(d)
+        : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
+    }
     return realFetch(input, init); // other endpoints go to the real API via the dev proxy
   };
   (window as unknown as { EventSource: unknown }).EventSource = MockEventSource;

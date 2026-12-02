@@ -1,11 +1,14 @@
 import type {
   Device,
+  DeviceTag,
   DeviceLatest,
   LatestValue,
   LiveSnapshot,
   LiveUpdate,
   Overview,
   OverviewDevice,
+  Trend,
+  TrendPoint,
 } from '../types';
 
 /** Simulated PM5500 meters. Development tool only (VITE_MOCK=1); nothing outside this folder imports it. */
@@ -63,23 +66,67 @@ export function sample(s: Sim, at = now()): Record<string, number> {
       (Math.random() - 0.5) * 0.004);
   const v = 230 + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.4;
   const pf = Math.min(0.995, s.pf + 0.012 * Math.sin(t / 31 + s.phase));
-  return {
+  const iAvg = (kw * 1000) / (3 * v * pf);
+  // slightly unbalanced phases so the balance graphics have something to show
+  const k = [1.04, 0.97, 0.99];
+  const out: Record<string, number> = {
     p_total: kw,
+    q_total: kw * Math.tan(Math.acos(pf)),
+    s_total: kw / pf,
+    p_dmd_present: kw * 0.97,
+    p_dmd_peak: s.baseKw * 1.12,
     v_ln_avg: v,
-    i_avg: (kw * 1000) / (3 * v * pf),
+    v_ll_avg: v * Math.sqrt(3),
+    i_avg: iAvg,
+    i_n: iAvg * 0.06,
     pf_total: pf,
     pf_total_lead: s.lead ? 1 : 0,
     freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
+    e_act_del: s.todayKwh * 1000 + 1_254_000 * (s.device.unit_id - 9),
+    e_act_rec: 3_200 * (s.device.unit_id - 9),
+    e_react_del: s.todayKwh * 300 + 402_000 * (s.device.unit_id - 9),
+    e_react_rec: 1_100 * (s.device.unit_id - 9),
   };
+  (['a', 'b', 'c'] as const).forEach((p, i) => {
+    out[`p_${p}`] = (kw / 3) * k[i]!;
+    out[`i_${p}`] = iAvg * k[i]!;
+    out[`v_${p}n`] = v + (1 - k[i]!) * 6;
+  });
+  out['v_ab'] = (out['v_an']! + out['v_bn']!) * 0.866;
+  out['v_bc'] = (out['v_bn']! + out['v_cn']!) * 0.866;
+  out['v_ca'] = (out['v_cn']! + out['v_an']!) * 0.866;
+  return out;
 }
 
 const UNIT: Record<string, string | null> = {
   p_total: 'kW',
+  p_a: 'kW',
+  p_b: 'kW',
+  p_c: 'kW',
+  q_total: 'kVAR',
+  s_total: 'kVA',
+  p_dmd_present: 'kW',
+  p_dmd_peak: 'kW',
+  v_an: 'V',
+  v_bn: 'V',
+  v_cn: 'V',
   v_ln_avg: 'V',
+  v_ab: 'V',
+  v_bc: 'V',
+  v_ca: 'V',
+  v_ll_avg: 'V',
+  i_a: 'A',
+  i_b: 'A',
+  i_c: 'A',
+  i_n: 'A',
   i_avg: 'A',
   pf_total: null,
   pf_total_lead: null,
   freq: 'Hz',
+  e_act_del: 'Wh',
+  e_act_rec: 'Wh',
+  e_react_del: 'VARh',
+  e_react_rec: 'VARh',
 };
 
 export const listDevices = (): Device[] => sims.map((s) => s.device);
@@ -171,4 +218,62 @@ export function tick(): LiveUpdate[] {
       out.push({ device_id: s.device.id, key, v, q: 0, t });
   }
   return out;
+}
+
+export function getDevice(id: string): Device | null {
+  return sims.find((x) => x.device.id === id)?.device ?? null;
+}
+
+export function tags(id: string): DeviceTag[] | null {
+  if (!getDevice(id)) return null;
+  return Object.keys(UNIT)
+    .sort()
+    .map((key) => ({ key, unit: UNIT[key] ?? null, is_counter: key.startsWith('e_') }));
+}
+
+/** Trend with the API's resolution rules (1m up to 2 d, 1h up to 60 d, else 1d) and an outage gap. */
+export function trend(id: string, key: string, from: number, to: number): Trend | null {
+  const s = sims.find((x) => x.device.id === id);
+  if (!s || !(key in UNIT)) return null;
+  const span = to - from;
+  // like the API: 1m for spans up to 2 d, 1h up to 60 d, else 1d; coarser when it would exceed maxPoints
+  const maxPts = 600;
+  const order = ['1m', '1h', '1d'] as const;
+  const stepOf = { '1m': 60_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
+  let ri = span <= 2 * 86_400_000 ? 0 : span <= 60 * 86_400_000 ? 1 : 2;
+  while (ri < 2 && span / stepOf[order[ri]!] > maxPts) ri++;
+  const resolution = order[ri]!;
+  const step = stepOf[resolution];
+  const points: TrendPoint[] = [];
+  const stride = 1;
+  for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
+    // a simulated 40 minute comm outage about 3 hours ago, and a daily load shape for long ranges
+    const outage = t > to - 3 * 3600_000 - 40 * 60_000 && t < to - 3 * 3600_000;
+    if (!s.online || outage) {
+      points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
+      continue;
+    }
+    const hr = new Date(t + 5 * 3600_000).getUTCHours();
+    const shape = 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
+    const v = sample(s, t)[key]!;
+    const scaled =
+      key === 'p_total' || key.startsWith('p_') || key.startsWith('i_') ? v * shape : v;
+    const jitter = Math.abs(scaled) * 0.03 * stride ** 0.5;
+    points.push({
+      ts: new Date(t).toISOString(),
+      avg: scaled,
+      min: scaled - jitter,
+      max: scaled + jitter,
+      nGood: 12 * stride,
+    });
+  }
+  return {
+    deviceId: id,
+    tagKey: key,
+    unit: UNIT[key] ?? null,
+    from: new Date(from).toISOString(),
+    to: new Date(to).toISOString(),
+    resolution,
+    points,
+  };
 }
