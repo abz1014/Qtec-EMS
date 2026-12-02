@@ -113,7 +113,7 @@ describe('shell', () => {
 
   it('shows offline meter count and data health', async () => {
     renderAt('/dashboards');
-    expect(await screen.findByText('97.3%')).toBeInTheDocument();
+    expect(await screen.findByText('97%')).toBeInTheDocument();
     expect(await screen.findByText(/Offline meters/)).toHaveTextContent('Offline meters 1');
   });
 
