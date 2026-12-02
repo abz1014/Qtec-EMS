@@ -93,3 +93,65 @@ jobs:
             apps/web/e2e/test-results
           retention-days: 14
           if-no-files-found: ignore
+
+  # QA loop suite (@qa): routes x themes x viewports. Findings are real (contrast, layout, console...), so the
+  # checks are NOT weakened; the job is report-only until the findings are fixed.
+  # TODO(A20 follow-up): remove continue-on-error so this job blocks once the QA loop has cleared the findings.
+  qa:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install-deps chromium
+
+      # Production build (mock mode): console, network, axe, layout, screenshots.
+      - name: QA suite (preview build)
+        run: pnpm --filter @qtech-ems/web qa
+
+      # Vite dev server (mock mode): the only way to see React development warnings.
+      - name: QA suite (dev server, React warnings)
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @qtech-ems/web qa:react
+
+      - name: Publish QA summary
+        if: ${{ !cancelled() }}
+        run: |
+          for f in apps/web/e2e/qa-report/summary.md apps/web/e2e/qa-report-dev/summary.md; do
+            [ -f "$f" ] && { echo "## $f"; cat "$f"; } >> "$GITHUB_STEP_SUMMARY" || true
+          done
+
+      - name: Upload QA report and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-report
+          path: |
+            apps/web/e2e/qa-report
+            apps/web/e2e/qa-report-dev
+            apps/web/e2e/test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
