@@ -1,4 +1,4 @@
-export type EnergyGrain = "hour" | "day" | "month";
+export type EnergyGrain = 'hour' | 'day' | 'month';
 
 export interface EnergyBucket {
   ts: string;
@@ -17,10 +17,5 @@ export interface Energy {
   grain: EnergyGrain;
   from: string;
   to: string;
-  tags: {
-    deviceId: string;
-    tagKey: string;
-    unit: string | null;
-    series: EnergyBucket[];
-  }[];
+  tags: { deviceId: string; tagKey: string; unit: string | null; series: EnergyBucket[] }[];
 }

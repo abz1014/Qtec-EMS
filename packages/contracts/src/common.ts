@@ -11,6 +11,6 @@ export interface ApiErrorBody {
 export interface Health {
   status: string;
   db: string;
-  live: "up" | "down";
+  live: 'up' | 'down';
   version: string;
 }

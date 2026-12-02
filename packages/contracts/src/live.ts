@@ -1,4 +1,4 @@
-import type { Quality } from "./common";
+import type { Quality } from './common';
 
 /* Live (SSE) payloads. */
 
