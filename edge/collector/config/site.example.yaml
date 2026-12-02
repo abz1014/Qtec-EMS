@@ -43,6 +43,7 @@ polling:
   slow: 60s
   sample_interval: 60s
   stale_factor: 3
+  watchdog_factor: 10   # restart the collector if polling stalls for 30 s past 10 x fast; 0 disables, else >= 3
 
 templates_dir: ../templates
 

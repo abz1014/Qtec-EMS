@@ -93,6 +93,9 @@ type Polling struct {
 	Slow           time.Duration `yaml:"slow"`
 	SampleInterval time.Duration `yaml:"sample_interval"`
 	StaleFactor    int           `yaml:"stale_factor"`
+	// WatchdogFactor: the stall watchdog fires when the poll scheduler heartbeat
+	// is older than WatchdogFactor x Fast for 30 s. 0 disables it.
+	WatchdogFactor int `yaml:"watchdog_factor"`
 }
 
 // Connection is one Modbus transport endpoint shared by one or more devices.
