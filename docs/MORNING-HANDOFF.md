@@ -30,17 +30,13 @@ Merged to `main` (PR number, one line each):
 | #20 | Migration 0006: harden `ems_compute_energy` (advisory lock, bucket ownership, modulus validation) |
 | #21 | Driver: single open handle after an abandoned read |
 | #22 | Optional `rollover_bits` template field feeds tag meta `rollover_modulus` |
+| #23 | Stall watchdog: collector restarts itself when polling hangs (T39) |
 
-Open at the time of writing:
-
-| PR | State |
-|---|---|
-| #23 | T39 stall watchdog: open, not merged |
-| (this PR) | T41 documentation: `docs/phase3-design.md`, `docs/phase3-exit.md`, this file, README updates |
+This PR (#25, T41): `docs/phase3-design.md`, `docs/phase3-exit.md`, this file, README updates, and a Phase 3 section in `docs/collector-design.md`.
 
 ## 2. State of `main`
 
-`main` at the time of writing contains PR #1 to #22. Latest CI conclusions on `main`:
+`main` at the time of writing contains PR #1 to #23 (the CI table below is from the #21 commit, the last one checked). Latest CI conclusions on `main`:
 
 | Workflow | Latest run on `main` | Conclusion |
 |---|---|---|
@@ -139,7 +135,6 @@ Full text in `docs/phase3-design.md`, section 13.
 
 ## 8. Follow-ups
 
-- Merge #23 (T39 stall watchdog), then add its short section to `docs/collector-design.md`. **TODO for the T41 docs:** `docs/collector-design.md` was deliberately not edited by T41 (T39 is editing it). It still needs: the 1-minute aggregator (`internal/agg`), aggregate path through sink/buffer/store, `rollover_bits`, RTU transports, and `/live/stream` described in the design doc; the content exists in `docs/phase3-design.md` sections 1, 3, 9 and 10 and can be condensed there.
 - Run the 8 h soak (steps above) and file `docs/soak-results-2a-<date>.md`.
 - Phase 2b: hardware test of RTU on a real COM port and meter.
 - Phase 3 hardware check: one full Karachi day of `energy_kwh` against the meter display.

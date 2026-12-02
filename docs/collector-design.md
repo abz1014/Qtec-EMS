@@ -313,11 +313,11 @@ Logging: `slog` JSON to stdout and a rotating file (lumberjack); service start/s
 
 | Item | Status |
 |---|---|
-| RTU and RTU-over-TCP drivers | 2b; one new driver file plus removing a validation guard |
+| RTU and RTU-over-TCP drivers | implemented (read-only); RTU-over-TCP tested end to end, local serial port untested on hardware (see section 19) |
 | `config_drift` event, config-poll group (firmware, CT/PT, meter time, every 24 h) | 2b; needs config-block reads |
 | Direct-Ethernet PM5500 unit ID (likely 255) and serial settings | 2b; config already permits 255 on `modbus_tcp` |
 | SQLite `synchronous=FULL` on slow SD-card ARM gateways | re-evaluate in 2b (plan E11) |
-| Migration tool (golang-migrate vs dbmate) | open; files are golang-migrate-native, must stay free of BEGIN/COMMIT; decide before first cloud deploy (E2) |
+| Migration tool (golang-migrate vs dbmate) | decided (T26): golang-migrate file format and state table, applied by `db/scripts/apply-migrations.*`; see `db/README.md` |
 | Go module path `github.com/abz1014/Qtec-EMS/edge/collector` | placeholder; rename via `go mod edit -module` plus import-prefix replace before first push (E6) |
 | `p_dmd_last` (3764), `p_dmd_predicted` (3768) | template-only addition later (E1) |
 | Sample policy (60 s snapshots, `comm_fail` timestamp semantics) | confirm with Phase 3/UI expectations; change lives in `sampler` (E9) |
@@ -327,3 +327,15 @@ Logging: `slog` JSON to stdout and a rotating file (lumberjack); service start/s
 ## 18. Stall watchdog
 
 If the poll scheduler stops making progress the collector restarts itself instead of hanging silently. `poller.Heartbeat()` is the oldest liveness stamp of any running worker. A watchdog goroutine (`internal/app/watchdog.go`) checks it every `polling.fast`. When the heartbeat is older than `polling.watchdog_factor` x `polling.fast` (default 10; `0` disables; otherwise >= 3) **continuously for 30 s**, it logs an error, enqueues a `watchdog_restart` event (best effort) and cancels the app with `ErrWatchdog` as the cause. `App.Run` then shuts down in the normal order (the event is flushed by the sink's bounded close; workers stuck in I/O are abandoned after 2 s) and returns `ErrWatchdog`. `cmd/collector` treats any non-nil `Run` error that was not requested by a stop as fatal and exits 1, so Windows service recovery restarts the process after 10 s. It never fires before the first worker heartbeat, and a single recovery within the 30 s hold resets the timer.
+
+---
+
+## 19. Phase 3 additions (summary)
+
+Full reasoning is in `docs/phase3-design.md`.
+
+- **1-minute aggregates.** `internal/agg` observes every poll through the live-cache observer and emits per-tag avg/min/max/n_good/n_total per wall-clock minute (counters excluded). A bucket is emitted one fast-poll interval after it ends; the first partial bucket after start is skipped; on stop the partial bucket is flushed. Reason: the database only receives 60 s snapshots, so these statistics cannot be rebuilt there.
+- **Path to the database.** Aggregates travel in `model.Batch` through the sink, the SQLite buffer (schema v1 upgrade adds the aggregate table) and `store.Write` into `sample_1m` with `ON CONFLICT DO NOTHING`, so outage backfill is exact and idempotent. Invalid aggregates are dropped and counted; a poison row is dead-lettered.
+- **Config revisions.** `store.Sync` appends a `config_revision` row when the spec hash changes and writes a `config_changed` event (section 14).
+- **RTU.** `modbus_rtu` (local serial port) and `modbus_rtu_over_tcp` readers share the read-only guarantee of section 4. Hardware test of the serial port is outstanding.
+- **Live values.** `GET /live/stream` on the loopback health server sends SSE diffs of the live cache once per second (at most 8 clients).
