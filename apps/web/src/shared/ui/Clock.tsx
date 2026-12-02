@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SITE_TZ, fmtClock } from '../lib/time';
 
+/** Site clock. Always Asia/Karachi, whatever the browser's time zone. */
 export function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -9,11 +10,10 @@ export function Clock() {
   }, []);
   const { time, date } = fmtClock(now);
   return (
-    <div className="text-right leading-tight" title={SITE_TZ}>
-      <time dateTime={now.toISOString()} className="num block text-xl font-semibold">
-        {time}
+    <div className="text-right leading-tight" title={`${SITE_TZ} (PKT, UTC+5) · ${date}`}>
+      <time dateTime={now.toISOString()} className="num block text-sm font-semibold">
+        {time} <span className="text-[11px] font-medium text-muted">PKT</span>
       </time>
-      <span className="text-xs text-dim">{date} · PKT</span>
     </div>
   );
 }
