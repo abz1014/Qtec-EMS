@@ -102,7 +102,8 @@ export function startOfSiteMonth(ms: number): number {
   return siteMidnight(p.y, p.m, 1);
 }
 
-function bucketsOf(from: number, to: number, grain: PeriodGrain): number[] {
+/** Bucket start instants covering [from, to) at the given grain. */
+export function bucketStarts(from: number, to: number, grain: PeriodGrain): number[] {
   const step = grain === 'hour' ? HOUR : DAY;
   const out: number[] = [];
   for (let t = from; t < to; t += step) out.push(t);
@@ -185,7 +186,7 @@ export function resolvePeriod(
     }
   }
 
-  const buckets = bucketsOf(cur.from, cur.to, grain);
+  const buckets = bucketStarts(cur.from, cur.to, grain);
   const step = grain === 'hour' ? HOUR : DAY;
   const inProgressIndex = t >= cur.from && t < cur.to ? Math.floor((t - cur.from) / step) : -1;
   const withPrev = compare === 'previous' || COMPARE_PRESETS.includes(preset);

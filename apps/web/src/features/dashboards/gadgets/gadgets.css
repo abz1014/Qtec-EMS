@@ -101,3 +101,126 @@
 .gx-max-bar .gx-s {
   padding: 0;
 }
+
+/* gadget bodies */
+.gx-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.gx-note-inline {
+  font-size: 11px;
+  color: var(--muted);
+}
+.gx-kpi-v {
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.gx-kpi[data-size='large'] .gx-kpi-v {
+  font-size: 56px;
+}
+.gx-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.gx-sum dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.gx-sum dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.gx-rank {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gx-rank li {
+  display: grid;
+  grid-template-columns: minmax(70px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.gx-rank-n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gx-rank-bar {
+  display: block;
+  height: 10px;
+  width: var(--w, 100%);
+  border-radius: 5px;
+  background: var(--brand);
+}
+.gx-rank-bar.q-nd-hatch {
+  width: 100%;
+  background-color: transparent;
+  border: 1px dashed var(--line-solid);
+}
+.gx-rank-v {
+  min-width: 70px;
+  text-align: right;
+}
+.gx-rank-v .q-why {
+  display: inline;
+  margin-left: 4px;
+}
+.gx-events {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.gx-events li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gx-ev-t {
+  flex: 1;
+  min-width: 0;
+}
+.gx-ev-d,
+.gx-ev-w {
+  color: var(--muted);
+}
+.gx-scroll {
+  overflow-x: auto;
+}
+.gx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.gx-table th,
+.gx-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline-soft);
+  white-space: nowrap;
+  font-weight: 400;
+}
+.gx-table thead th {
+  color: var(--muted);
+  font-size: 11px;
+}
+.gx-table tbody th {
+  font-weight: 600;
+}
+.gx-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
