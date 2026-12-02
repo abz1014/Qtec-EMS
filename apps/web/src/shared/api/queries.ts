@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from './client';
+import type { EnergyGrain } from './types';
 
 export const queryKeys = {
   overview: ['overview'] as const,
@@ -57,6 +58,51 @@ export function useTrend(
     queryKey: queryKeys.trend(id, key, range),
     queryFn: ({ signal }) =>
       api.trend(id, key, { ...window(), maxPoints: opts.maxPoints ?? 600 }, signal),
+    refetchInterval: opts.refetchMs ?? false,
+  });
+}
+
+export interface EnergyParams {
+  deviceIds: string[];
+  tagKey: string;
+  from: string;
+  to: string;
+  grain: EnergyGrain;
+}
+
+/** Interval energy for the selected meters. Keeps the previous chart on screen while a new range loads. */
+export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
+  const ids = [...p.deviceIds].sort();
+  return useQuery({
+    queryKey: ['energy', ids, p.tagKey, p.from, p.to, p.grain] as const,
+    queryFn: ({ signal }) =>
+      api.energy(
+        { deviceId: ids, tagKey: [p.tagKey], from: p.from, to: p.to, grain: p.grain },
+        signal,
+      ),
+    enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
+    refetchInterval: opts.refetchMs ?? false,
+  });
+}
+
+export interface EventFilters {
+  deviceId?: string;
+  kind?: string;
+}
+
+/** Cursor-paged events, newest first. Pages are appended with fetchNextPage(). */
+export function useEvents(
+  f: EventFilters,
+  opts: { pageSize?: number; refetchMs?: number | false } = {},
+) {
+  const limit = opts.pageSize ?? 50;
+  return useInfiniteQuery({
+    queryKey: ['events', f.deviceId ?? null, f.kind ?? null, limit] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      api.events({ deviceId: f.deviceId, kind: f.kind, limit, cursor: pageParam }, signal),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: opts.refetchMs ?? false,
   });
 }
