@@ -208,6 +208,31 @@ paths:
               schema: { $ref: '#/components/schemas/EventsPage' }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /data-health:
+    get:
+      summary: Data health over a time range
+      description: |
+        Share of (enabled device's analog tag, minute) slots with n_good > 0 among the expected
+        minutes in [from, to). Minutes without a row count as missing. Cached for 60 s.
+        `nodeId` is reserved for the hierarchy (A10) and currently rejected with 400; omit
+        `siteId` for all enabled devices.
+      parameters:
+        - name: siteId
+          in: query
+          schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+        - $ref: '#/components/parameters/From'
+        - name: to
+          in: query
+          required: true
+          description: exclusive; must be later than from; span at most 31 days
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: data health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataHealth' }
+        '400': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     DeviceId:
@@ -240,6 +265,22 @@ components:
               error: { type: string }
               message: { type: string }
   schemas:
+    DataHealth:
+      type: object
+      required: [pct, goodSlots, expectedSlots, devices]
+      properties:
+        pct: { type: number, nullable: true, description: 'null when there are no expected slots' }
+        goodSlots: { type: integer }
+        expectedSlots: { type: integer }
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, pct, lastGood]
+            properties:
+              id: { type: string }
+              pct: { type: number }
+              lastGood: { type: string, format: date-time, nullable: true }
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

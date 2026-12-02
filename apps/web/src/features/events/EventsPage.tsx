@@ -144,7 +144,7 @@ export function EventsPage() {
             type="checkbox"
             checked={auto}
             onChange={(e) => setAuto(e.target.checked)}
-            className="h-4 w-4 accent-[rgb(var(--live))]"
+            className="h-4 w-4 accent-[var(--s2)]"
           />
           Refresh every 15 s
         </label>

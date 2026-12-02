@@ -175,7 +175,7 @@ export function EnergyDonut({
           color: ink,
           fontSize: 22,
           fontWeight: 600,
-          fontFamily: 'Bricolage Grotesque Variable, system-ui',
+          fontFamily: 'Inter Variable, system-ui',
         },
         subtextStyle: { color: cssColor('dim'), fontSize: 12 },
       },

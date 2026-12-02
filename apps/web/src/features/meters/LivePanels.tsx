@@ -100,7 +100,7 @@ export function FrequencyPanel({ r, offline }: { r: Readings; offline: boolean }
           <div className="absolute -top-1 bottom-[-4px] left-1/2 w-px bg-ink/50" />
           {pos !== null && (
             <div
-              className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-live shadow-[0_0_12px_rgb(var(--live))] transition-[left] duration-500"
+              className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-live shadow-[0_0_12px_var(--s2)] transition-[left] duration-500"
               style={{ left: `${pos}%` }}
             />
           )}

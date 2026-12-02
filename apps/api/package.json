@@ -28,6 +28,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@nestjs/testing": "11.2.12",
+    "@qtech-ems/contracts": "workspace:*",
     "@types/jest": "30.0.0",
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",

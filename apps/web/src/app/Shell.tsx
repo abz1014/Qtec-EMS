@@ -29,7 +29,7 @@ export const NAV: NavItem[] = [
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-    isActive ? 'bg-power/12 text-power' : 'text-dim hover:bg-raised/60 hover:text-ink'
+    isActive ? 'bg-brand-bg text-ink' : 'text-dim hover:bg-raised/60 hover:text-ink'
   }`;
 
 export function Shell() {
@@ -45,7 +45,7 @@ export function Shell() {
 
       <aside className="glass hidden shrink-0 flex-col gap-1 rounded-none border-y-0 border-l-0 p-3 md:flex md:w-[72px] xl:w-60">
         <div className="mb-5 flex items-center gap-3 px-2 pt-2">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-power text-bg shadow-[0_0_24px_-4px_rgb(var(--power)/0.7)]">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand text-brand-ink shadow-[0_0_24px_-4px_var(--brand)]">
             <Zap size={20} strokeWidth={2.5} aria-hidden="true" />
           </span>
           <span className="hidden font-display text-lg font-semibold leading-none xl:block">
