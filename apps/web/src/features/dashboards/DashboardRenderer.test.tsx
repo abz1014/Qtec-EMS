@@ -54,9 +54,11 @@ const doc = parseDashboardDoc({
       options: { k: 'custom' },
     },
     { id: 'b', type: 'kpi', title: 'Second', span: 12, measurement: 'q_total' },
-    { id: 'c', type: 'heatmap', title: 'Third', span: 6 },
+    { id: 'c', type: 'kpi', title: 'Third', span: 6 },
   ],
 });
+// a type this build does not know (a newer doc): bypasses the schema on purpose
+doc.gadgets[2]!.type = 'not_a_gadget' as never;
 
 describe('DashboardRenderer', () => {
   it('lays gadgets out in list order with span classes on a 12 column grid', () => {
