@@ -88,6 +88,15 @@ jobs:
           $M "$EMS_TEST_DSN" up
           $M "$EMS_TEST_DSN" down
           $M "$EMS_TEST_DSN" up
+          # Down while the TimescaleDB scheduler is busy: every job and policy due every second.
+          # Guards the job quiescing in apply-migrations.sh and the retried teardown in the down files
+          # (a refresh-policy worker once deadlocked, "tuple concurrently deleted", or crashed).
+          for i in 1 2 3; do
+            psql -X -q -At -d "$EMS_TEST_DSN" -c "SELECT alter_job(job_id, schedule_interval => INTERVAL '1 second', next_start => now()) FROM timescaledb_information.jobs WHERE job_id >= 1000" >/dev/null
+            sleep 1
+            $M "$EMS_TEST_DSN" down
+            $M "$EMS_TEST_DSN" up
+          done
       - name: Wait for SQL Server
         run: |
           for i in $(seq 1 60); do
