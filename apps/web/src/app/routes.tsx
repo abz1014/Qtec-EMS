@@ -1,21 +1,20 @@
 import { createBrowserRouter } from 'react-router-dom';
-import { EnergyPage } from '@/features/energy/EnergyPage';
-import { EventsPage } from '@/features/events/EventsPage';
-import { MeterDetailPage } from '@/features/meters/MeterDetailPage';
-import { MetersIndex } from '@/features/meters/MetersIndex';
+import { energyRoutes } from '@/features/energy/routes';
+import { eventsRoutes } from '@/features/events/routes';
+import { meterRoutes } from '@/features/meters/routes';
 import { OverviewPage } from '@/features/overview/OverviewPage';
+import { overviewRoutes } from '@/features/overview/routes';
 import { Shell } from './Shell';
 
-/** Add a route here and a nav entry in Shell.tsx. */
+/** Each feature exports its own route array; compose them here and add a nav entry in Shell.tsx. */
 export const router = createBrowserRouter([
   {
     element: <Shell />,
     children: [
-      { path: '/', element: <OverviewPage /> },
-      { path: '/meters', element: <MetersIndex /> },
-      { path: '/meters/:id', element: <MeterDetailPage /> },
-      { path: '/energy', element: <EnergyPage /> },
-      { path: '/events', element: <EventsPage /> },
+      ...overviewRoutes,
+      ...meterRoutes,
+      ...energyRoutes,
+      ...eventsRoutes,
       { path: '*', element: <OverviewPage /> },
     ],
   },

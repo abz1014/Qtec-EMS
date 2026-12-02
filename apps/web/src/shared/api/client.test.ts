@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, buildUrl } from './client';
+import { ApiError, api, buildUrl, onUnauthorized, request } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -39,5 +39,28 @@ describe('request', () => {
     const err = (await api.overview().catch((e: unknown) => e)) as ApiError;
     expect(err.status).toBe(502);
     expect(err.body).toBeNull();
+  });
+});
+
+describe('request headers and 401 hook', () => {
+  it('sends same-origin credentials, and the CSRF header on non-GET only', async () => {
+    const f = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response('{}', { status: 200 })));
+    vi.stubGlobal('fetch', f);
+    await request('/x');
+    await request('/x', undefined, { method: 'POST' });
+    const [get, post] = f.mock.calls.map((c) => c[1] as RequestInit);
+    expect(get?.credentials).toBe('same-origin');
+    expect(get?.headers).not.toHaveProperty('X-EMS-CSRF');
+    expect(post?.headers).toHaveProperty('X-EMS-CSRF', '1');
+  });
+  it('calls the onUnauthorized hook on 401 and still throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 401 })));
+    const seen = vi.fn();
+    onUnauthorized(seen);
+    await expect(request('/x')).rejects.toMatchObject({ status: 401 });
+    expect(seen).toHaveBeenCalledOnce();
+    onUnauthorized(() => {});
   });
 });
