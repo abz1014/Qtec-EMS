@@ -99,7 +99,7 @@ jobs:
         run: |
           go install -tags sqlserver "github.com/golang-migrate/migrate/v4/cmd/migrate@${MIGRATE_VERSION}"
           want=$((10#$(ls db/mssql/migrations/*.up.sql | xargs -n1 basename | cut -d_ -f1 | sort -n | tail -1)))
-          got=$("$(go env GOPATH)/bin/migrate" -database "$MIGRATE_DSN" version 2>&1 | tail -1)
+          got=$("$(go env GOPATH)/bin/migrate" -path db/mssql/migrations -database "$MIGRATE_DSN" version 2>&1 | tail -1)
           echo "migrate CLI version: $got (want $want)"
           [ "$got" = "$want" ] || { echo "version mismatch"; exit 1; }
       - name: Go tests (applier, schema constraints)
