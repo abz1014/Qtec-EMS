@@ -18,7 +18,7 @@
 //     Ack, or a Write that committed but whose acknowledgement was lost
 //     therefore only causes the rows to be written again, never duplicated.
 //     For the same reason live and backfill writes need no ordering coupling.
-//   - Config sync (Store.Sync) runs after every successful Ping that follows
+//   - Config sync (Backend.Sync) runs after every successful Ping that follows
 //     an outage (and at the first connection), before any Write; the sink
 //     does not write to the database until it succeeded.
 package sink
@@ -36,14 +36,16 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
 
-// Store is the database side of the sink. It is satisfied by *store.Store.
+// Store is the database side of the sink. It is satisfied by storage.Backend.
 type Store interface {
 	Ping(ctx context.Context) error
-	Sync(ctx context.Context, spec store.SyncSpec) error
-	Write(ctx context.Context, b model.Batch, path store.Path) (store.WriteResult, error)
+	Sync(ctx context.Context, spec storage.SyncSpec) error
+	Write(ctx context.Context, b model.Batch, path storage.Path) (storage.WriteResult, error)
+	// Classify is storage.Backend.Classify.
+	Classify(err error) (transient bool, code string)
 }
 
 // Buffer is the SQLite outage buffer. It is satisfied by *buffer.Buffer.
@@ -143,7 +145,7 @@ type Sink struct {
 	st   Store
 	buf  Buffer
 	cfg  Config
-	spec store.SyncSpec
+	spec storage.SyncSpec
 	log  *slog.Logger
 
 	mu       sync.Mutex // guards queue, closed, dropLogAt, stats counters below
@@ -168,7 +170,7 @@ type Sink struct {
 }
 
 // New creates a sink. The logger may be nil.
-func New(st Store, buf Buffer, cfg Config, spec store.SyncSpec, log *slog.Logger) *Sink {
+func New(st Store, buf Buffer, cfg Config, spec storage.SyncSpec, log *slog.Logger) *Sink {
 	cfg.applyDefaults()
 	if log == nil {
 		log = slog.Default()
@@ -450,7 +452,7 @@ func (s *Sink) flush(dbCtx, parent context.Context, force bool) {
 			s.toBuffer(parent, chunk)
 			continue
 		}
-		if err := s.writeIsolated(dbCtx, chunk, store.PathLive); err != nil {
+		if err := s.writeIsolated(dbCtx, chunk, storage.PathLive); err != nil {
 			if dbCtx.Err() == nil {
 				s.markDown(err)
 			}
@@ -464,7 +466,7 @@ func (s *Sink) flush(dbCtx, parent context.Context, force bool) {
 	}
 }
 
-func (s *Sink) warnSkipped(res store.WriteResult) {
+func (s *Sink) warnSkipped(res storage.WriteResult) {
 	if res.UnknownTags > 0 || res.UnknownEventDevices > 0 {
 		s.log.Warn("sink: database skipped rows without tag/device rows",
 			"unknown_tags", res.UnknownTags, "unknown_event_devices", res.UnknownEventDevices)
@@ -524,7 +526,7 @@ func (s *Sink) ensureUp(ctx context.Context, force bool) bool {
 }
 
 func (s *Sink) markDown(err error) {
-	// ems_db_write_errors_total is incremented by Store.Write itself.
+	// ems_db_write_errors_total is incremented by Backend.Write itself.
 	s.stateMu.Lock()
 	s.lastAttempt = time.Now()
 	s.stateMu.Unlock()
@@ -608,7 +610,7 @@ func (s *Sink) backfill(ctx context.Context) {
 			return
 		}
 		// Non-transient (poison) rows are dead-lettered and the chunk is still acked.
-		if err := s.writeIsolated(ctx, b, store.PathBackfill); err != nil {
+		if err := s.writeIsolated(ctx, b, storage.PathBackfill); err != nil {
 			if ctx.Err() == nil {
 				s.markDown(err)
 			}

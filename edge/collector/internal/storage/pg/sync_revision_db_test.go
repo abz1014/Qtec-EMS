@@ -1,10 +1,10 @@
-package store_test
+package pg_test
 
 import (
 	"context"
 	"testing"
 
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
@@ -32,8 +32,8 @@ func TestSyncRevisions(t *testing.T) {
 	if revs() != 2 || evs() != 1 {
 		t.Fatalf("after change: revs=%d evs=%d", revs(), evs())
 	}
-	_, ha, _ := store.SpecHash(a)
-	_, hb, _ := store.SpecHash(b)
+	_, ha, _ := storage.SpecHash(a)
+	_, hb, _ := storage.SpecHash(b)
 	var from, to, rid string
 	if err := conn.QueryRow(ctx, `SELECT detail->>'from', detail->>'to', detail->>'revision_id'
 FROM event WHERE kind='config_changed'`).Scan(&from, &to, &rid); err != nil {
@@ -62,17 +62,17 @@ func TestSpecHashOrderIndependent(t *testing.T) {
 	b.Devices[0].Tags[0], b.Devices[0].Tags[2] = b.Devices[0].Tags[2], b.Devices[0].Tags[0]
 	// spec() assigns unit ids by position; swap back so only order differs.
 	b.Devices[0].UnitID, b.Devices[1].UnitID = 11, 10
-	_, ha, err := store.SpecHash(a)
+	_, ha, err := storage.SpecHash(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, hb, _ := store.SpecHash(b)
+	_, hb, _ := storage.SpecHash(b)
 	if ha != hb {
 		t.Fatal("hash depends on input order")
 	}
 	c := spec("d1", "d2")
 	c.Devices[1].Enabled = false
-	if _, hc, _ := store.SpecHash(c); hc == ha {
+	if _, hc, _ := storage.SpecHash(c); hc == ha {
 		t.Fatal("hash ignores change")
 	}
 	// Input must not be mutated by canonicalisation.

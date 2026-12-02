@@ -1,9 +1,8 @@
-package store
+package pg
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -11,42 +10,8 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
-
-// ErrInvalidBatch is wrapped by errors for rows the store refuses to persist
-// (for example non-persistable quality). Retrying cannot succeed.
-var ErrInvalidBatch = errors.New("store: invalid batch")
-
-// ErrInvalidEventDetail is wrapped by errors for event details that cannot be
-// serialised to JSON. Retrying cannot succeed.
-var ErrInvalidEventDetail = errors.New("store: invalid event detail")
-
-// Path is the value of the "path" label of ems_rows_written_total.
-type Path string
-
-// Write paths.
-const (
-	// PathLive is a normal flush of freshly produced rows.
-	PathLive Path = metrics.PathLive
-	// PathBackfill is a replay of rows buffered during a database outage.
-	PathBackfill Path = metrics.PathBackfill
-)
-
-// WriteResult reports what one Write did.
-type WriteResult struct {
-	// Samples, Counters, Events and Aggregates are the rows actually inserted
-	// (rows that already existed are not counted).
-	Samples, Counters, Events, Aggregates int64
-	// UnknownTags counts sample, counter and aggregate rows skipped because no tag row
-	// exists for their (device_id, key).
-	UnknownTags int
-	// UnknownEventDevices counts events skipped because their device_id has
-	// no device row (events with a nil device are never skipped).
-	UnknownEventDevices int
-}
-
-// Inserted returns the total number of rows inserted.
-func (r WriteResult) Inserted() int64 { return r.Samples + r.Counters + r.Events + r.Aggregates }
 
 // sampleArrays are the unnest inputs for the sample statement.
 type sampleArrays struct {
@@ -137,7 +102,7 @@ func buildEventArrays(in []model.Event) (eventArrays, error) {
 		}
 		b, err := json.Marshal(d)
 		if err != nil {
-			return a, fmt.Errorf("event %s detail: %w: %w", e.ID, ErrInvalidEventDetail, err)
+			return a, fmt.Errorf("event %s detail: %w: %w", e.ID, storage.ErrInvalidEventDetail, err)
 		}
 		a.ids[i], a.times[i], a.devices[i], a.kinds[i], a.details[i] = e.ID.String(), e.Time.UTC(), e.DeviceID, e.Kind, string(b)
 	}
@@ -219,17 +184,17 @@ SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE tag_id IS NULL)
 // the transaction is rolled back and ems_db_write_errors_total is incremented.
 // A batch holding a sample or counter row with a non-persistable quality
 // (stale or unknown) is rejected before any database work.
-func (s *Store) Write(ctx context.Context, b model.Batch, path Path) (WriteResult, error) {
+func (s *Store) Write(ctx context.Context, b model.Batch, path storage.Path) (storage.WriteResult, error) {
 	if path == "" {
-		path = PathLive
+		path = storage.PathLive
 	}
 	if err := validateBatch(b); err != nil {
-		return WriteResult{}, err
+		return storage.WriteResult{}, err
 	}
 	res, err := s.write(ctx, b)
 	if err != nil {
 		metrics.DBWriteErrors.Inc()
-		return WriteResult{}, s.scrub(err)
+		return storage.WriteResult{}, s.scrub(err)
 	}
 	metrics.RowsWritten.WithLabelValues(metrics.TableSample, string(path)).Add(float64(res.Samples))
 	metrics.RowsWritten.WithLabelValues(metrics.TableCounter, string(path)).Add(float64(res.Counters))
@@ -238,8 +203,8 @@ func (s *Store) Write(ctx context.Context, b model.Batch, path Path) (WriteResul
 	return res, nil
 }
 
-func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
-	var res WriteResult
+func (s *Store) write(ctx context.Context, b model.Batch) (storage.WriteResult, error) {
+	var res storage.WriteResult
 	if b.Len() == 0 {
 		return res, nil
 	}
@@ -257,7 +222,7 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 		a := buildSampleArrays(b.Samples)
 		var ins, unk int64
 		if err := tx.QueryRow(ctx, insertSamplesSQL, a.times, a.devices, a.keys, a.values, a.quality).Scan(&ins, &unk); err != nil {
-			return WriteResult{}, fmt.Errorf("store: write samples: %w", err)
+			return storage.WriteResult{}, fmt.Errorf("store: write samples: %w", err)
 		}
 		res.Samples, res.UnknownTags = ins, res.UnknownTags+int(unk)
 	}
@@ -265,14 +230,14 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 		a := buildCounterArrays(b.Counters)
 		var ins, unk int64
 		if err := tx.QueryRow(ctx, insertCountersSQL, a.times, a.devices, a.keys, a.values, a.quality).Scan(&ins, &unk); err != nil {
-			return WriteResult{}, fmt.Errorf("store: write counters: %w", err)
+			return storage.WriteResult{}, fmt.Errorf("store: write counters: %w", err)
 		}
 		res.Counters, res.UnknownTags = ins, res.UnknownTags+int(unk)
 	}
 	if len(b.Events) > 0 {
 		var ins, unk int64
 		if err := tx.QueryRow(ctx, insertEventsSQL, ev.ids, ev.times, ev.devices, ev.kinds, ev.details).Scan(&ins, &unk); err != nil {
-			return WriteResult{}, fmt.Errorf("store: write events: %w", err)
+			return storage.WriteResult{}, fmt.Errorf("store: write events: %w", err)
 		}
 		res.Events, res.UnknownEventDevices = ins, int(unk)
 	}
@@ -281,12 +246,12 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 		var ins, unk int64
 		if err := tx.QueryRow(ctx, insertAggregatesSQL, a.buckets, a.devices, a.keys, a.avg, a.min, a.max,
 			a.nGood, a.nTotal, a.quality).Scan(&ins, &unk); err != nil {
-			return WriteResult{}, fmt.Errorf("store: write aggregates: %w", err)
+			return storage.WriteResult{}, fmt.Errorf("store: write aggregates: %w", err)
 		}
 		res.Aggregates, res.UnknownTags = ins, res.UnknownTags+int(unk)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return WriteResult{}, fmt.Errorf("store: write commit: %w", err)
+		return storage.WriteResult{}, fmt.Errorf("store: write commit: %w", err)
 	}
 	return res, nil
 }
@@ -296,17 +261,17 @@ func (s *Store) write(ctx context.Context, b model.Batch) (WriteResult, error) {
 func validateBatch(b model.Batch) error {
 	for i, s := range b.Samples {
 		if !s.Quality.Persistable() {
-			return fmt.Errorf("%w: sample %d (%s/%s) has non-persistable quality %s", ErrInvalidBatch, i, s.DeviceID, s.TagKey, s.Quality)
+			return fmt.Errorf("%w: sample %d (%s/%s) has non-persistable quality %s", storage.ErrInvalidBatch, i, s.DeviceID, s.TagKey, s.Quality)
 		}
 	}
 	for i, c := range b.Counters {
 		if !c.Quality.Persistable() {
-			return fmt.Errorf("%w: counter reading %d (%s/%s) has non-persistable quality %s", ErrInvalidBatch, i, c.DeviceID, c.TagKey, c.Quality)
+			return fmt.Errorf("%w: counter reading %d (%s/%s) has non-persistable quality %s", storage.ErrInvalidBatch, i, c.DeviceID, c.TagKey, c.Quality)
 		}
 	}
 	for i, a := range b.Aggregates {
 		if err := a.Valid(); err != nil {
-			return fmt.Errorf("%w: aggregate %d: %w", ErrInvalidBatch, i, err)
+			return fmt.Errorf("%w: aggregate %d: %w", storage.ErrInvalidBatch, i, err)
 		}
 	}
 	return nil

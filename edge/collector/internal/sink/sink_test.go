@@ -14,18 +14,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/buffer"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
 
 var errDown = errors.New("fake: database down")
 
+// poisonErr stands in for a database rejection caused by the rows themselves
+// (SQLSTATE 22003 on PostgreSQL).
+type poisonErr struct{}
+
+func (poisonErr) Error() string { return "numeric value out of range" }
+
+// Classify mimics a backend: poison rows are non-transient with code 22003,
+// everything else (down, cancellation, unknown) is transient.
+func (f *fakeStore) Classify(err error) (bool, string) {
+	if errors.As(err, &poisonErr{}) {
+		return false, "22003"
+	}
+	return true, ""
+}
+
 type call struct {
 	op       string // ping, sync, write
-	path     store.Path
+	path     storage.Path
 	rows     int
 	minCtr   int64 // smallest counter value written (counters carry their sequence number)
 	maxCtr   int64
@@ -40,7 +53,7 @@ type fakeStore struct {
 	syncFails int
 	failWrite bool // Ping works, Write fails
 	gate      chan struct{}
-	gatePath  store.Path // when set, only writes with this path wait on gate
+	gatePath  storage.Path // when set, only writes with this path wait on gate
 	calls     []call
 	keys      map[string]int
 	bad       []string
@@ -70,7 +83,7 @@ func (f *fakeStore) Ping(context.Context) error {
 	return nil
 }
 
-func (f *fakeStore) Sync(context.Context, store.SyncSpec) error {
+func (f *fakeStore) Sync(context.Context, storage.SyncSpec) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.syncFails > 0 {
@@ -82,7 +95,7 @@ func (f *fakeStore) Sync(context.Context, store.SyncSpec) error {
 	return nil
 }
 
-func (f *fakeStore) Write(ctx context.Context, b model.Batch, path store.Path) (store.WriteResult, error) {
+func (f *fakeStore) Write(ctx context.Context, b model.Batch, path storage.Path) (storage.WriteResult, error) {
 	f.mu.Lock()
 	gate := f.gate
 	if f.gatePath != "" && f.gatePath != path {
@@ -97,7 +110,7 @@ func (f *fakeStore) Write(ctx context.Context, b model.Batch, path store.Path) (
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return store.WriteResult{}, ctx.Err()
+			return storage.WriteResult{}, ctx.Err()
 		}
 	}
 	f.mu.Lock()
@@ -106,23 +119,23 @@ func (f *fakeStore) Write(ctx context.Context, b model.Batch, path store.Path) (
 	if f.down || f.failWrite {
 		c.rejected = true
 		f.calls = append(f.calls, c)
-		return store.WriteResult{}, errDown
+		return storage.WriteResult{}, errDown
 	}
 	for _, r := range b.Counters {
 		if f.poison[*r.Value] {
 			c.rejected = true
 			f.calls = append(f.calls, c)
-			return store.WriteResult{}, &pgconn.PgError{Code: "22003", Message: "numeric value out of range"}
+			return storage.WriteResult{}, poisonErr{}
 		}
 	}
 	for _, a := range b.Aggregates {
 		if f.poisonAgg[a.TagKey] {
 			c.rejected = true
 			f.calls = append(f.calls, c)
-			return store.WriteResult{}, &pgconn.PgError{Code: "22003", Message: "numeric value out of range"}
+			return storage.WriteResult{}, poisonErr{}
 		}
 	}
-	var res store.WriteResult
+	var res storage.WriteResult
 	for _, a := range b.Aggregates {
 		k := fmt.Sprintf("a|%s|%s|%d", a.DeviceID, a.TagKey, a.Bucket.UnixMilli())
 		if f.aggs == nil {
@@ -174,7 +187,7 @@ func (f *fakeStore) uniqueKeys() int {
 	return len(f.keys)
 }
 
-func (f *fakeStore) count(op string, path store.Path) int {
+func (f *fakeStore) count(op string, path storage.Path) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
@@ -261,7 +274,7 @@ type running struct {
 
 func start(t *testing.T, st Store, buf Buffer, cfg Config) *running {
 	t.Helper()
-	s := New(st, buf, cfg, store.SyncSpec{}, quiet())
+	s := New(st, buf, cfg, storage.SyncSpec{}, quiet())
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{s: s, done: make(chan struct{})}
 	go func() { s.Run(ctx); close(r.done) }()
@@ -337,7 +350,7 @@ func TestDBDownFromStartThenRecover(t *testing.T) {
 	prevMax := int64(-1)
 	chunks := 0
 	for _, c := range calls {
-		if c.op != "write" || c.path != store.PathBackfill || c.rejected {
+		if c.op != "write" || c.path != storage.PathBackfill || c.rejected {
 			continue
 		}
 		chunks++
@@ -366,14 +379,14 @@ func TestLiveWritesContinueDuringBackfill(t *testing.T) {
 
 	// Backfill writes stall; live writes must still go through.
 	gate := make(chan struct{})
-	f.set(func(f *fakeStore) { f.down = false; f.gate = gate; f.gatePath = store.PathBackfill })
+	f.set(func(f *fakeStore) { f.down = false; f.gate = gate; f.gatePath = storage.PathBackfill })
 	select {
 	case <-f.started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("backfill never started")
 	}
 	r.s.Enqueue(model.Batch{Counters: counters(1000, 5)})
-	waitFor(t, "live write during stalled backfill", func() bool { return f.count("write", store.PathLive) >= 1 })
+	waitFor(t, "live write during stalled backfill", func() bool { return f.count("write", storage.PathLive) >= 1 })
 	if buf.Stats().Rows() != 20 {
 		t.Fatalf("buffer changed while backfill stalled: %d", buf.Stats().Rows())
 	}
@@ -580,7 +593,7 @@ func TestMemQueueOverflowDropsOldestSamplesFirst(t *testing.T) {
 	cfg := fastCfg()
 	cfg.MemQueueMax = 10
 	cfg.BatchSize = 1000
-	s := New(newFake(), nil, cfg, store.SyncSpec{}, quiet())
+	s := New(newFake(), nil, cfg, storage.SyncSpec{}, quiet())
 
 	ev := []model.Event{model.NewEvent("k", nil, nil), model.NewEvent("k", nil, nil)}
 	s.Enqueue(model.Batch{Samples: samples(0, 8), Counters: counters(0, 3), Events: ev}) // 13 rows
@@ -699,7 +712,7 @@ func TestCloseWithinTimeoutWhenStoreStalls(t *testing.T) {
 	cfg := fastCfg()
 	cfg.FlushInterval = time.Hour
 	cfg.CloseTimeout = 400 * time.Millisecond
-	s := New(f, buf, cfg, store.SyncSpec{}, quiet()) // Run never started
+	s := New(f, buf, cfg, storage.SyncSpec{}, quiet()) // Run never started
 
 	s.Enqueue(model.Batch{Counters: counters(0, 10)})
 	t0 := time.Now()
@@ -719,7 +732,7 @@ func TestBufferFailureKeepsRowsInMemory(t *testing.T) {
 	f.set(func(f *fakeStore) { f.down = true })
 	fb := &failingBuffer{}
 	fb.fail.Store(true)
-	s := New(f, fb, fastCfg(), store.SyncSpec{}, quiet())
+	s := New(f, fb, fastCfg(), storage.SyncSpec{}, quiet())
 	s.Enqueue(model.Batch{Counters: counters(0, 5)})
 	s.flush(context.Background(), context.Background(), false)
 	if s.BufferWritable() {
@@ -763,29 +776,6 @@ func readLines(t *testing.T, path string) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
-}
-
-func TestIsTransient(t *testing.T) {
-	pg := func(code string) error { return fmt.Errorf("wrap: %w", &pgconn.PgError{Code: code}) }
-	cases := []struct {
-		err  error
-		want bool
-	}{
-		{errDown, true},
-		{context.DeadlineExceeded, true},
-		{fmt.Errorf("x: %w", context.Canceled), true},
-		{pg("08006"), true}, {pg("53300"), true}, {pg("57P01"), true}, {pg("58030"), true}, {pg("40001"), true},
-		{pg("22003"), false}, {pg("23505"), false}, {pg("42P01"), false}, {pg("22P02"), false},
-		{fmt.Errorf("%w: sample 0 (d/t) has non-persistable quality stale", store.ErrInvalidBatch), false},
-		{fmt.Errorf("store: write events: event x detail: %w: json: unsupported type", store.ErrInvalidEventDetail), false},
-		{errors.New("store: sample 0 (d/t) has non-persistable quality stale"), true},
-		{errors.New("store: write: event x detail: json: unsupported type"), true},
-	}
-	for _, c := range cases {
-		if got := isTransient(c.err); got != c.want {
-			t.Errorf("isTransient(%v) = %v, want %v", c.err, got, c.want)
-		}
-	}
 }
 
 func TestPoisonRowsAreDeadLetteredLive(t *testing.T) {

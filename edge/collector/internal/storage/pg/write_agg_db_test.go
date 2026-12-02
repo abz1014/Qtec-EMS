@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
@@ -28,11 +28,11 @@ func TestWriteAggregatesIdempotent(t *testing.T) {
 	}
 	bucket := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	b := aggBatch(bucket, "mtr-10")
-	r1, err := s.Write(ctx, b, store.PathLive)
+	r1, err := s.Write(ctx, b, storage.PathLive)
 	if err != nil || r1.Aggregates != 2 || r1.Inserted() != 2 {
 		t.Fatalf("first write: %+v, %v", r1, err)
 	}
-	r2, err := s.Write(ctx, b, store.PathLive)
+	r2, err := s.Write(ctx, b, storage.PathLive)
 	if err != nil || r2.Aggregates != 0 || r2.Inserted() != 0 {
 		t.Fatalf("second write: %+v, %v", r2, err)
 	}
@@ -63,7 +63,7 @@ func TestWriteAggregatesUnknownTag(t *testing.T) {
 		Bucket: b.Aggregates[0].Bucket, DeviceID: "ghost", TagKey: "p_total",
 		Avg: f64(1), Min: f64(1), Max: f64(1), NGood: 1, NTotal: 1, Quality: model.QualityGood,
 	})
-	r, err := s.Write(ctx, b, store.PathLive)
+	r, err := s.Write(ctx, b, storage.PathLive)
 	if err != nil || r.Aggregates != 2 || r.UnknownTags != 1 {
 		t.Fatalf("result %+v, %v", r, err)
 	}
@@ -82,8 +82,8 @@ func TestWriteInvalidAggregate(t *testing.T) {
 	b := aggBatch(bucket, "mtr-10")
 	b.Samples = []model.Sample{{Time: bucket, DeviceID: "mtr-10", TagKey: "freq", Value: f64(50)}}
 	b.Aggregates[0].NGood = 20 // > n_total
-	_, err := s.Write(ctx, b, store.PathLive)
-	if !errors.Is(err, store.ErrInvalidBatch) {
+	_, err := s.Write(ctx, b, storage.PathLive)
+	if !errors.Is(err, storage.ErrInvalidBatch) {
 		t.Fatalf("err = %v, want ErrInvalidBatch", err)
 	}
 	if n := count(t, conn, `SELECT (SELECT count(*) FROM sample_1m) + (SELECT count(*) FROM sample)`); n != 0 {
@@ -100,7 +100,7 @@ func TestWriteMixedBatchWithAggregates(t *testing.T) {
 	base := time.Date(2026, 12, 1, 10, 3, 0, 0, time.UTC)
 	b := testBatch(base, "mtr-10")
 	b.Aggregates = aggBatch(base, "mtr-10").Aggregates
-	r, err := s.Write(ctx, b, store.PathBackfill)
+	r, err := s.Write(ctx, b, storage.PathBackfill)
 	if err != nil {
 		t.Fatal(err)
 	}

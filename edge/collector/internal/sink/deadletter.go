@@ -3,66 +3,23 @@ package sink
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net"
 	"os"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
-
-// isTransient classifies a Store.Write error. Transient errors (connection
-// problems, timeouts, cancellation, SQLSTATE classes 08, 40, 53, 57, 58) mean
-// the database is unavailable and trigger the outage path. Everything that
-// the database or the store rejected because of the rows themselves (any
-// other SQLSTATE, store validation, unserialisable event detail) is
-// non-transient: the database stays up and the bad rows are isolated.
-// Unknown errors are treated as transient, the safe default (rows are
-// buffered, never dropped).
-func isTransient(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
-		if len(pe.Code) < 2 {
-			return true
-		}
-		switch pe.Code[:2] {
-		case "08", "40", "53", "57", "58":
-			return true
-		}
-		return false
-	}
-	var ne net.Error
-	if errors.As(err, &ne) {
-		return true
-	}
-	// store.Write errors that are not PgErrors but are caused by the rows.
-	return !errors.Is(err, store.ErrInvalidBatch) && !errors.Is(err, store.ErrInvalidEventDetail)
-}
-
-func sqlState(err error) string {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
-		return pe.Code
-	}
-	return ""
-}
 
 // writeIsolated writes b. A non-transient failure is bisected until single
 // rows fail; those are dead-lettered and the rest is written. It returns a
 // non-nil error only for a transient failure (some rows of b may then already
 // be committed; replaying them is idempotent).
-func (s *Sink) writeIsolated(ctx context.Context, b model.Batch, path store.Path) error {
+func (s *Sink) writeIsolated(ctx context.Context, b model.Batch, path storage.Path) error {
 	res, err := s.st.Write(ctx, b, path)
 	if err == nil {
 		s.warnSkipped(res)
 		return nil
 	}
-	if isTransient(err) {
+	if transient, _ := s.st.Classify(err); transient {
 		return err
 	}
 	if b.Len() <= 1 {
@@ -93,9 +50,10 @@ type deadRow struct {
 
 // deadLetter records rows the database permanently rejects. Row identity (not
 // values) is logged; the dead-letter file keeps the full row for recovery.
-func (s *Sink) deadLetter(b model.Batch, werr error, path store.Path) {
+func (s *Sink) deadLetter(b model.Batch, werr error, path storage.Path) {
+	_, code := s.st.Classify(werr)
 	var rows []deadRow
-	base := deadRow{SQLState: sqlState(werr), Error: werr.Error(), Path: string(path)}
+	base := deadRow{SQLState: code, Error: werr.Error(), Path: string(path)}
 	for _, r := range b.Samples {
 		d := base
 		d.Kind, d.Time, d.Device, d.Tag, d.Quality = "sample", r.Time.Format("2006-01-02T15:04:05.000Z07:00"), r.DeviceID, r.TagKey, int(r.Quality)

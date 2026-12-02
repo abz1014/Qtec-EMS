@@ -62,6 +62,13 @@ func (c *Config) validate() error {
 
 	// database
 	db := c.Database
+	switch db.Engine {
+	case "", EnginePostgres:
+	case EngineSQLServer:
+		ve.add("database.engine", "%q is not supported yet (only %q)", db.Engine, EnginePostgres)
+	default:
+		ve.add("database.engine", "invalid value %q (only %q is supported)", db.Engine, EnginePostgres)
+	}
 	if db.Host == "" {
 		ve.add("database.host", "must not be empty")
 	}

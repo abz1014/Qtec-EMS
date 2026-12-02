@@ -3,7 +3,7 @@
 //
 // The password is only ever placed in the pgx ConnConfig, never in a DSN
 // string, and every error leaving this package is scrubbed of it.
-package store
+package pg
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
 
 // Store wraps a pgx connection pool.
@@ -103,3 +104,15 @@ func scrub(err error, password string) error {
 	}
 	return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), password, "***"))
 }
+
+func init() {
+	storage.Register(config.EnginePostgres, func(ctx context.Context, db config.Database, password string) (storage.Backend, error) {
+		s, err := New(ctx, db, password)
+		if err != nil {
+			return nil, err
+		}
+		return s, nil
+	})
+}
+
+var _ storage.Backend = (*Store)(nil)
