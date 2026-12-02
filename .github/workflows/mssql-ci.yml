@@ -1,6 +1,6 @@
 # SQL Server schema CI: migrations, golang-migrate state compatibility and the Go tests that need SQL Server.
-# Task H2 will add a TimescaleDB service container (timescale/timescaledb:2.32.1-pg17) and the sync tests
-# to this job: add the service under `services:` and set EMS_TEST_DSN next to EMS_TEST_MSSQL_DSN.
+# Two service containers: SQL Server (matrix) and TimescaleDB (same image as collector-ci.yml). The Go tests
+# that compare both engines (TestSchemaParity) need EMS_TEST_DSN next to EMS_TEST_MSSQL_DSN.
 name: mssql-ci
 
 on:
@@ -44,9 +44,21 @@ jobs:
           MSSQL_SA_PASSWORD: CiOnlyPassw0rd1
         ports:
           - 1433:1433
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       # CI-only throwaway credentials, see above.
       MSSQL_SA_PASSWORD: CiOnlyPassw0rd1
+      EMS_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
       EMS_TEST_MSSQL_DSN: sqlserver://sa:CiOnlyPassw0rd1@localhost:1433?database=master&encrypt=disable&TrustServerCertificate=true
       MIGRATE_DSN: sqlserver://sa:CiOnlyPassw0rd1@localhost:1433?database=ems_ci&encrypt=disable&TrustServerCertificate=true
       GO_SQLCMD_VERSION: v1.8.2
@@ -62,6 +74,15 @@ jobs:
           mkdir -p "$HOME/bin"
           curl -fsSL "https://github.com/microsoft/go-sqlcmd/releases/download/${GO_SQLCMD_VERSION}/sqlcmd-linux-amd64.tar.bz2" | tar -xj -C "$HOME/bin" sqlcmd
           echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: PostgreSQL migrations up, down, up (same script as collector-ci)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          chmod +x db/scripts/apply-migrations.sh
+          M=db/scripts/apply-migrations.sh
+          $M "$EMS_TEST_DSN" up
+          $M "$EMS_TEST_DSN" down
+          $M "$EMS_TEST_DSN" up
       - name: Wait for SQL Server
         run: |
           for i in $(seq 1 60); do
@@ -102,6 +123,6 @@ jobs:
           got=$("$(go env GOPATH)/bin/migrate" -path db/mssql/migrations -database "$MIGRATE_DSN" version 2>&1 | tail -1)
           echo "migrate CLI version: $got (want $want)"
           [ "$got" = "$want" ] || { echo "version mismatch"; exit 1; }
-      - name: Go tests (applier, schema constraints)
+      - name: Go tests (applier, schema constraints, sync procs and grants, schema parity with PostgreSQL)
         working-directory: edge/collector
-        run: go test -race -v -count=1 ./internal/mssql/... ./internal/testutil/mstest/... ./test/mssqlschema/...
+        run: go test -race -v -count=1 ./internal/mssql/... ./internal/testutil/mstest/... ./test/mssqlschema/... ./test/mssqlsync/...
