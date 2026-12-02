@@ -2,8 +2,6 @@ package store_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
@@ -86,27 +84,14 @@ func TestSpecHashOrderIndependent(t *testing.T) {
 func TestConfigRevisionMigrationRoundTrip(t *testing.T) {
 	_, conn := newStore(t)
 	ctx := context.Background()
-	dir, err := pgtest.FindMigrationsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(name string) {
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Exec(ctx, string(b)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
 	exists := func() bool {
 		return count(t, conn, `SELECT count(*) FROM pg_tables WHERE tablename='config_revision'`) == 1
 	}
-	run("0005_config_revision.down.sql")
+	pgtest.DownFrom(ctx, t, conn, 5)
 	if exists() {
 		t.Fatal("table survives down")
 	}
-	run("0005_config_revision.up.sql")
+	pgtest.UpFrom(ctx, t, conn, 5)
 	if !exists() {
 		t.Fatal("table missing after up")
 	}
