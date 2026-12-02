@@ -1,0 +1,105 @@
+import { LIVE_URL } from '../api/client';
+import type { LiveDeviceState, LiveSnapshot, LiveUpdate } from '../api/types';
+import type { createLiveStore } from './store';
+
+/** Minimal EventSource surface so tests (and the mock layer) can substitute it. */
+export interface SourceLike {
+  addEventListener(type: string, fn: (ev: MessageEvent) => void): void;
+  close(): void;
+  onopen: ((ev: Event) => void) | null;
+  onerror: ((ev: Event) => void) | null;
+}
+
+export interface ConnectionOptions {
+  store: ReturnType<typeof createLiveStore>;
+  url?: string;
+  createSource?: (url: string) => SourceLike;
+  minDelayMs?: number;
+  maxDelayMs?: number;
+  /** reconnect if nothing (not even a ping) arrives for this long */
+  silenceMs?: number;
+}
+
+/** One shared SSE connection with exponential-backoff reconnect and a silence watchdog. */
+export function connectLive(opts: ConnectionOptions): () => void {
+  const {
+    store,
+    url = LIVE_URL,
+    createSource = (u) => new EventSource(u) as unknown as SourceLike,
+    minDelayMs = 1000,
+    maxDelayMs = 15_000,
+    silenceMs = 45_000,
+  } = opts;
+
+  let src: SourceLike | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  let closed = false;
+
+  const parse = <T>(ev: MessageEvent): T | null => {
+    try {
+      return JSON.parse(ev.data as string) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  const arm = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => fail(), silenceMs);
+  };
+
+  const fail = () => {
+    if (closed) return;
+    src?.close();
+    src = null;
+    clearTimeout(watchdog);
+    store.getState().setStatus('down');
+    const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
+    attempt += 1;
+    retry = setTimeout(open, delay);
+  };
+
+  const open = () => {
+    if (closed) return;
+    store.getState().setStatus(attempt === 0 ? 'connecting' : store.getState().status);
+    const s = createSource(url);
+    src = s;
+    s.onopen = () => {
+      attempt = 0;
+      store.getState().setStatus('live');
+      arm();
+    };
+    s.onerror = () => fail();
+    s.addEventListener('snapshot', (ev) => {
+      const d = parse<LiveSnapshot>(ev);
+      if (d) store.getState().applySnapshot(d);
+      store.getState().setStatus('live');
+      arm();
+    });
+    s.addEventListener('update', (ev) => {
+      const d = parse<LiveUpdate>(ev);
+      if (d) store.getState().applyUpdate(d);
+      arm();
+    });
+    s.addEventListener('device', (ev) => {
+      const d = parse<LiveDeviceState>(ev);
+      if (d) store.getState().applyDevice(d);
+      arm();
+    });
+    s.addEventListener('ping', () => {
+      store.getState().touch();
+      arm();
+    });
+  };
+
+  open();
+
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    clearTimeout(watchdog);
+    src?.close();
+  };
+}

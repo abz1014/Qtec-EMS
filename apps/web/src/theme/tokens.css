@@ -1,0 +1,52 @@
+/*
+ * Design tokens - the single place colours, surfaces and motion are defined.
+ * Values are "R G B" triplets so Tailwind can apply alpha (see tailwind.config.ts).
+ * Palette idea: a switchroom at night. Cool graphite surfaces; amber is reserved for power
+ * (anything that is energy flowing); cyan is reserved for "this is live".
+ */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: 6 9 15;
+  --surface: 15 21 33;
+  --raised: 24 33 49;
+  --line: 52 66 92;
+  --ink: 233 239 248;
+  --dim: 148 162 186;
+  --faint: 98 112 138;
+  --power: 255 178 62;
+  --live: 72 220 240;
+  --good: 52 211 153;
+  --warn: 250 204 21;
+  --bad: 255 99 99;
+  --info: 120 170 255;
+  --glass-alpha: 0.62;
+  --glow-a: 255 178 62 / 0.09;
+  --glow-b: 72 220 240 / 0.08;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 18px 40px -22px rgb(0 0 0 / 0.8);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: 238 242 248;
+  --surface: 255 255 255;
+  --raised: 233 238 246;
+  --line: 190 201 220;
+  --ink: 17 25 40;
+  --dim: 77 91 115;
+  --faint: 118 131 154;
+  --power: 201 112 0;
+  --live: 0 150 178;
+  --good: 5 150 105;
+  --warn: 180 120 0;
+  --bad: 210 40 50;
+  --info: 37 99 235;
+  --glass-alpha: 0.78;
+  --glow-a: 255 178 62 / 0.16;
+  --glow-b: 72 200 240 / 0.14;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.9) inset, 0 14px 30px -20px rgb(30 50 90 / 0.35);
+}
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
