@@ -1,0 +1,58 @@
+import { expect, test } from '@playwright/test';
+import { NAV_LABELS } from './support/routes';
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+test('desktop nav is hidden and the menu button opens a full navigation list', async ({ page }) => {
+  await page.goto('/dashboards');
+  const button = page.getByRole('button', { name: 'Open menu' });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  // The tab-pill nav lives in the desktop bar, which is display:none below md.
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+
+  await button.tap();
+  await expect(page.getByRole('button', { name: 'Close menu' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  const nav = page.locator('#mobile-nav').getByRole('navigation', { name: 'Main' });
+  for (const label of NAV_LABELS)
+    await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
+});
+
+test('choosing an activity navigates and closes the menu', async ({ page }) => {
+  await page.goto('/dashboards');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.locator('#mobile-nav').getByRole('link', { name: 'Alarms' }).tap();
+  await expect(page).toHaveURL(/\/alarms\/events$/);
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
+test('menu button toggles closed again', async ({ page }) => {
+  await page.goto('/reports');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.getByRole('button', { name: 'Close menu' }).tap();
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+});
+
+test('no horizontal page scroll on any activity at 390 px', async ({ page }) => {
+  for (const path of [
+    '/dashboards',
+    '/diagrams/devices/mtr-10',
+    '/trends/energy',
+    '/alarms/events',
+    '/reports',
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+    const over = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(over, `${path} horizontal overflow (px)`).toBeLessThanOrEqual(0);
+  }
+});
