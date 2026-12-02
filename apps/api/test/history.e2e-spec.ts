@@ -15,7 +15,7 @@ describe('history API e2e', () => {
     fixture = await createFixture(adminDsn);
     await seedHistory(fixture.dsn);
     app = await createApp(
-      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false },
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
     );
     await app.init();

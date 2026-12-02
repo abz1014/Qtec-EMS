@@ -1,9 +1,11 @@
 import { Controller, Get, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import { Public } from '../auth/auth.decorators';
 import { DbService } from '../db/db.service';
 import { LiveRelayService } from '../live/live-relay.service';
 import { version } from '../version';
 
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(

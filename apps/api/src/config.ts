@@ -17,6 +17,13 @@ export interface AppConfig {
   onlineThresholdS?: number;
   /** Directory with the built web app (index.html); undefined disables static serving. */
   webDist?: string;
+  /** Authentication mode. Defaults to 'on'; 'off' is accepted only on a loopback host (dev/demo). */
+  auth?: 'on' | 'off';
+  /** PEM files for serving HTTPS directly. Both or neither. */
+  tlsCertFile?: string;
+  tlsKeyFile?: string;
+  /** A reverse proxy terminates TLS in front of the API. */
+  tlsOffload?: boolean;
 }
 
 export const DEFAULT_LIVE_URL = 'http://127.0.0.1:9108/live/stream';
@@ -60,8 +67,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const allowRemote = env.API_ALLOW_REMOTE === '1';
   if (!isLoopbackHost(host) && !allowRemote) {
     throw new Error(
-      `API_HOST "${host}" is not a loopback address. Authentication is not implemented yet; ` +
-        'set API_ALLOW_REMOTE=1 to bind it anyway.',
+      `API_HOST "${host}" is not a loopback address. ` +
+        'Set API_ALLOW_REMOTE=1 to bind it anyway (requires AUTH=on and TLS).',
+    );
+  }
+
+  const authRaw = env.AUTH?.trim().toLowerCase() || 'on';
+  if (authRaw !== 'on' && authRaw !== 'off') {
+    throw new Error(`AUTH must be "on" or "off", got "${authRaw}"`);
+  }
+  const auth: 'on' | 'off' = authRaw;
+  if (auth === 'off' && !isLoopbackHost(host)) {
+    throw new Error(`AUTH=off is only allowed on a loopback API_HOST, got "${host}"`);
+  }
+
+  const tlsCertFile = env.TLS_CERT_FILE?.trim() || undefined;
+  const tlsKeyFile = env.TLS_KEY_FILE?.trim() || undefined;
+  if ((tlsCertFile === undefined) !== (tlsKeyFile === undefined)) {
+    throw new Error('TLS_CERT_FILE and TLS_KEY_FILE must be set together');
+  }
+  const tlsOffload = env.TLS_OFFLOAD === '1';
+  if (tlsOffload && tlsCertFile !== undefined) {
+    throw new Error('TLS_OFFLOAD=1 cannot be combined with TLS_CERT_FILE/TLS_KEY_FILE');
+  }
+  if (allowRemote && tlsCertFile === undefined && !tlsOffload) {
+    throw new Error(
+      'API_ALLOW_REMOTE=1 requires TLS_CERT_FILE and TLS_KEY_FILE, or TLS_OFFLOAD=1 behind a TLS proxy',
     );
   }
 
@@ -98,5 +129,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     liveUrl,
     onlineThresholdS,
     webDist,
+    auth,
+    tlsCertFile,
+    tlsKeyFile,
+    tlsOffload,
   };
 }

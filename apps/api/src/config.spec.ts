@@ -13,9 +13,45 @@ describe('config', () => {
 
   it('refuses non-loopback hosts unless API_ALLOW_REMOTE=1', () => {
     expect(() => loadConfig({ ...base, API_HOST: '0.0.0.0' })).toThrow(/not a loopback/);
-    expect(loadConfig({ ...base, API_HOST: '0.0.0.0', API_ALLOW_REMOTE: '1' }).allowRemote).toBe(
-      true,
-    );
+    expect(
+      loadConfig({ ...base, API_HOST: '0.0.0.0', API_ALLOW_REMOTE: '1', TLS_OFFLOAD: '1' })
+        .allowRemote,
+    ).toBe(true);
+  });
+
+  it('AUTH defaults on; off only on a loopback host', () => {
+    expect(loadConfig(base).auth).toBe('on');
+    expect(loadConfig({ ...base, AUTH: 'off' }).auth).toBe('off');
+    expect(loadConfig({ ...base, AUTH: 'OFF', API_HOST: 'localhost' }).auth).toBe('off');
+    expect(() =>
+      loadConfig({
+        ...base,
+        AUTH: 'off',
+        API_HOST: '0.0.0.0',
+        API_ALLOW_REMOTE: '1',
+        TLS_OFFLOAD: '1',
+      }),
+    ).toThrow(/AUTH=off is only allowed on a loopback/);
+    expect(() => loadConfig({ ...base, AUTH: 'maybe' })).toThrow(/AUTH must be/);
+  });
+
+  it('requires TLS (files or offload) when API_ALLOW_REMOTE=1', () => {
+    const remote = { ...base, API_HOST: '0.0.0.0', API_ALLOW_REMOTE: '1' };
+    expect(() => loadConfig(remote)).toThrow(/requires TLS_CERT_FILE/);
+    expect(loadConfig({ ...remote, TLS_OFFLOAD: '1' })).toMatchObject({ tlsOffload: true });
+    expect(loadConfig({ ...remote, TLS_CERT_FILE: 'c.pem', TLS_KEY_FILE: 'k.pem' })).toMatchObject({
+      tlsCertFile: 'c.pem',
+      tlsKeyFile: 'k.pem',
+      tlsOffload: false,
+    });
+  });
+
+  it('validates TLS file pairing', () => {
+    expect(() => loadConfig({ ...base, TLS_CERT_FILE: 'c.pem' })).toThrow(/set together/);
+    expect(() => loadConfig({ ...base, TLS_KEY_FILE: 'k.pem' })).toThrow(/set together/);
+    expect(() =>
+      loadConfig({ ...base, TLS_CERT_FILE: 'c', TLS_KEY_FILE: 'k', TLS_OFFLOAD: '1' }),
+    ).toThrow(/cannot be combined/);
   });
 
   it('defaults DB_ENGINE to postgres and rejects other engines', () => {

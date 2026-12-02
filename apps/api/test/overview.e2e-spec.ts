@@ -68,6 +68,7 @@ describe('overview / latest / static web e2e', () => {
         host: '127.0.0.1',
         port: 0,
         allowRemote: false,
+        auth: 'off',
         onlineThresholdS: 15,
         webDist: resolve(__dirname, 'web-fixture'),
       },
