@@ -36,7 +36,7 @@ describe('API e2e', () => {
   it('GET /health is ok', async () => {
     const r = await get('/health');
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ status: 'ok', db: 'up', version: expect.any(String) });
+    expect(r.body).toEqual({ status: 'ok', db: 'up', live: 'down', version: expect.any(String) });
   });
 
   it('GET /devices lists devices', async () => {
@@ -138,7 +138,12 @@ describe('API e2e with unreachable database', () => {
   it('GET /health reports db down (503)', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/health' });
     expect(res.statusCode).toBe(503);
-    expect(res.json()).toEqual({ status: 'degraded', db: 'down', version: expect.any(String) });
+    expect(res.json()).toEqual({
+      status: 'degraded',
+      db: 'down',
+      live: 'down',
+      version: expect.any(String),
+    });
   });
 
   it('GET /devices is 503 with a generic message', async () => {

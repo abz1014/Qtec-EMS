@@ -29,6 +29,22 @@ describe('config', () => {
     expect(() => loadConfig({ ...base, API_PORT: '70000' })).toThrow(/API_PORT/);
   });
 
+  it('validates LIVE_URL, ONLINE_THRESHOLD_S and WEB_DIST', () => {
+    const c = loadConfig({ ...base, WEB_DIST: '/definitely/missing' });
+    expect(c).toMatchObject({
+      liveUrl: 'http://127.0.0.1:9108/live/stream',
+      onlineThresholdS: 15,
+      webDist: undefined,
+    });
+    expect(loadConfig({ ...base, LIVE_URL: 'off' }).liveUrl).toBeUndefined();
+    expect(loadConfig({ ...base, LIVE_URL: 'http://x:1/s' }).liveUrl).toBe('http://x:1/s');
+    expect(loadConfig({ ...base, ONLINE_THRESHOLD_S: '30' }).onlineThresholdS).toBe(30);
+    expect(() => loadConfig({ ...base, LIVE_URL: 'ftp://x' })).toThrow(/LIVE_URL/);
+    for (const bad of ['0', '-1', 'abc', '99999']) {
+      expect(() => loadConfig({ ...base, ONLINE_THRESHOLD_S: bad })).toThrow(/ONLINE_THRESHOLD_S/);
+    }
+  });
+
   it('recognises loopback hosts', () => {
     for (const h of ['127.0.0.1', '127.1.2.3', 'localhost', '::1', '[::1]']) {
       expect(isLoopbackHost(h)).toBe(true);

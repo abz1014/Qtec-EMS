@@ -6,6 +6,7 @@ import {
   EnergyRecord,
   EventRecord,
   HistoryRepository,
+  LatestRecord,
   TagInfo,
   TagRecord,
   TagRef,
@@ -70,6 +71,27 @@ export class PgHistoryRepository extends HistoryRepository {
       `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
          FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
       [tagIds, from.toISOString(), to.toISOString(), grain],
+    );
+  }
+
+  latest(deviceId: string | null, lookbackDays: number): Promise<LatestRecord[]> {
+    // One index probe per tag (PK is (tag_id, time)); the time bound keeps chunk exclusion tight.
+    const part = (table: string, counter: boolean): string => `
+      SELECT t.device_id, t.key, t.unit, t.is_counter,
+             r.value::float8 AS value, r.quality::int AS quality, r.time
+        FROM tag t
+        CROSS JOIN LATERAL (
+          SELECT x.time, x.value, x.quality
+            FROM ${table} x
+           WHERE x.tag_id = t.id
+             AND x.time > now() - make_interval(days => $2::int)
+           ORDER BY x.time DESC
+           LIMIT 1
+        ) r
+       WHERE t.is_counter = ${counter} AND ($1::text IS NULL OR t.device_id = $1::text)`;
+    return this.db.query<LatestRecord>(
+      `${part('sample', false)} UNION ALL ${part('counter_reading', true)} ORDER BY 1, 2`,
+      [deviceId, lookbackDays],
     );
   }
 

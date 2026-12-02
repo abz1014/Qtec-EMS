@@ -20,13 +20,16 @@ DATABASE_URL=postgres://ems_ro:***@127.0.0.1:5432/ems pnpm --filter @qtech-ems/a
 
 ## Environment
 
-| Variable           | Default     | Meaning                                                                          |
-| ------------------ | ----------- | -------------------------------------------------------------------------------- |
-| `DATABASE_URL`     | (required)  | PostgreSQL connection string. The password is never logged.                      |
-| `API_HOST`         | `127.0.0.1` | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`.             |
-| `API_PORT`         | `3000`      | Listen port.                                                                     |
-| `API_ALLOW_REMOTE` | unset       | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).              |
-| `DB_ENGINE`        | `postgres`  | Database engine. Only `postgres` is supported; any other value fails at startup. |
+| Variable             | Default                                | Meaning                                                                                                                                    |
+| -------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`       | (required)                             | PostgreSQL connection string. The password is never logged.                                                                                |
+| `API_HOST`           | `127.0.0.1`                            | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`.                                                                       |
+| `API_PORT`           | `3000`                                 | Listen port.                                                                                                                               |
+| `API_ALLOW_REMOTE`   | unset                                  | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).                                                                        |
+| `DB_ENGINE`          | `postgres`                             | Database engine. Only `postgres` is supported; any other value fails at startup.                                                           |
+| `LIVE_URL`           | `http://127.0.0.1:9108/live/stream`    | Collector SSE stream the `/live` relay reads (`off` disables the relay).                                                                   |
+| `ONLINE_THRESHOLD_S` | `15`                                   | Seconds; a device is online when its newest good stored row is at most this old (0..86400). Keep it above the collector `sample_interval`. |
+| `WEB_DIST`           | `../web/dist` (relative to `apps/api`) | Built web app. Served at `/` when it contains `index.html`.                                                                                |
 
 Use a **read-only database role** (`SELECT` on `site`, `device`, `tag` and the history tables below). Sessions are also
 opened with `default_transaction_read_only=on`; the pool has at most 5 connections and every
@@ -34,16 +37,44 @@ query is parameterised.
 
 ## Endpoints (prefix `/api/v1`)
 
-| Method | Path                | Response                                                              |
-| ------ | ------------------- | --------------------------------------------------------------------- |
-| GET    | `/health`           | `{status, db, version}`; `db` is `up` or `down` (HTTP 503 when down). |
-| GET    | `/devices`          | `[{id, name, template, unit_id, connection, enabled}]`                |
-| GET    | `/devices/:id`      | one device; 404 if missing                                            |
-| GET    | `/devices/:id/tags` | `[{key, unit, is_counter, meta}]`; 404 if the device is missing       |
+| Method | Path                | Response                                                                                             |
+| ------ | ------------------- | ---------------------------------------------------------------------------------------------------- |
+| GET    | `/health`           | `{status, db, live, version}`; `db` and `live` are `up` or `down` (HTTP 503 only when `db` is down). |
+| GET    | `/devices`          | `[{id, name, template, unit_id, connection, enabled}]`                                               |
+| GET    | `/devices/:id`      | one device; 404 if missing                                                                           |
+| GET    | `/devices/:id/tags` | `[{key, unit, is_counter, meta}]`; 404 if the device is missing                                      |
 
 `:id` must match `^[A-Za-z0-9_.-]{1,64}$`, otherwise 400. Errors are JSON
 `{statusCode, error, message}` with no stack traces (a database outage on data endpoints is 503).
 Logs are structured JSON, one object per line.
+
+### Latest values, overview and live stream
+
+| Method | Path                  | Notes                                                                                                                         |
+| ------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/devices/:id/latest` | `{device_id, values:[{key, unit, value, quality, time}]}`: newest `sample` / `counter_reading` row per tag (last 3 days).     |
+| GET    | `/overview`           | `{generated_at, devices:[{id, name, online, last_seen, values:{key:{value,quality,time,unit}}, today_kwh, today_complete}]}`. |
+| GET    | `/live`               | Server-sent events relay of the collector live stream (max 50 clients, 503 beyond). Events below.                             |
+
+`/live` keeps ONE upstream connection to `LIVE_URL` (reconnect with backoff 1 s .. 15 s, idle
+timeout 45 s) and fans out to browsers. Events: `snapshot` `{devices:[{id, online, values:{key:{v,q,t}}}]}`
+(first event for each client, from the relay cache, and again after every upstream reconnect),
+`update` `{device_id, key, v, q, t}`, `device` `{device_id, online}`, `ping` `{t}` every 15 s.
+Collector mapping: its `snapshot` becomes `snapshot`; every tag in a `delta` becomes an `update`;
+`value` (analog) or `int_str` (counter) becomes `v`; quality names good/stale/comm_fail/bad_value/config_error
+become `q` 0..4; a `device` event is emitted when a device first appears or its `online` flag changes. When the upstream drops,
+online devices are announced offline. With the collector unreachable the endpoint still works
+(empty snapshot, pings) and `/health` reports `live: down`.
+
+`online` in `/overview` is derived from stored rows, so `ONLINE_THRESHOLD_S` must exceed the
+collector's `polling.sample_interval`. `today_kwh` is `ems_energy` (day grain, Asia/Karachi) of
+the `e_act_del` counter divided by 1000.
+
+### Web app and CORS
+
+If `WEB_DIST` (default `apps/web/dist`) contains `index.html`, it is served at `/` and any other
+non-`/api` GET returns `index.html` (SPA fallback); `/api/*` is unchanged and unknown API paths
+stay JSON 404. CORS is limited to `http://localhost:5173` and `http://127.0.0.1:5173` (Vite dev).
 
 ### History endpoints (read the query layer from migration 0004)
 

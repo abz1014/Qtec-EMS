@@ -4,6 +4,8 @@ info:
   version: 0.1.0
   description: |
     Read-only HTTP API. There is no authentication yet; the server binds loopback only.
+    CORS allows only http://localhost:5173 and http://127.0.0.1:5173 (Vite dev server). When a
+    built web app is present (WEB_DIST) it is served at / with SPA fallback outside /api.
     Timestamps are ISO 8601 in UTC. Query timestamps must carry an offset (Z or +hh:mm); encode
     "+" as %2B. Errors are {statusCode, error, message}.
 servers:
@@ -11,10 +13,22 @@ servers:
 paths:
   /health:
     get:
-      summary: Liveness and database reachability
+      summary: Liveness, database reachability and live-relay state
+      description: |
+        `live` is `up` while the relay holds its upstream connection to the collector live stream
+        and `down` otherwise (also when LIVE_URL is off). A down relay does not make the API
+        degraded; only the database does (HTTP 503).
       responses:
-        '200': { description: ok }
-        '503': { description: database down }
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: database down
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
   /devices:
     get:
       summary: List devices
@@ -36,6 +50,70 @@ paths:
       responses:
         '200': { description: tags }
         '404': { $ref: '#/components/responses/Error' }
+  /devices/{id}/latest:
+    get:
+      summary: Newest stored value per tag
+      description: |
+        Newest row per tag from `sample` (analog) and `counter_reading` (counters), looking back at
+        most 3 days; tags without a row in that window are omitted. `value` is null when `quality`
+        is not 0. Counter values are Wh/VARh numbers. Ordered by key.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: latest values
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceLatest' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /overview:
+    get:
+      summary: All devices with latest values, online state and today's energy
+      description: |
+        `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
+        seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
+        `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
+        counter tag `e_act_del` (Wh divided by 1000) for the current Asia/Karachi day, computed
+        with ems_energy; null when the device has no such tag or no energy interval yet.
+        `today_complete` is that bucket's `complete` flag (false when today_kwh is null).
+      responses:
+        '200':
+          description: overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Overview' }
+        '503': { $ref: '#/components/responses/Error' }
+  /live:
+    get:
+      summary: Server-sent events relay of the collector live stream
+      description: |
+        One upstream connection (LIVE_URL, default http://127.0.0.1:9108/live/stream) is shared by
+        all clients (at most 50; further clients get 503). Each new client first receives
+        `snapshot` from the relay cache, then `update` / `device` events as they happen and a
+        `ping` every 15 s. If the collector is unreachable the stream stays open with an empty
+        snapshot and pings only; when the upstream drops, devices that were online are announced
+        offline, and every upstream (re)connect sends all clients a fresh `snapshot`.
+
+        Collector mapping: `value` (analog) or `int_str`/`int` (counter) becomes `v`; `quality`
+        names good, stale, comm_fail, bad_value, config_error become q 0, 1, 2, 3, 4 (unknown names
+        become 3); `time` becomes `t`. Collector `snapshot` maps to `snapshot`. Each tag in a
+        collector `delta` becomes an `update`; a `device` event is sent when a device appears or
+        its `online` flag changes.
+
+        Events (`event:` name, JSON `data:`):
+
+        - `snapshot`: `{devices: [{id, online, values: {key: {v, q, t}}}]}`
+        - `update`: `{device_id, key, v, q, t}`
+        - `device`: `{device_id, online}`
+        - `ping`: `{t}` (ISO time)
+      responses:
+        '200':
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '503': { $ref: '#/components/responses/Error' }
   /devices/{id}/tags/{key}/trend:
     get:
       summary: Analog trend for one tag
@@ -237,3 +315,58 @@ components:
               kind: { type: string }
               detail: { type: object, additionalProperties: true }
         nextCursor: { type: string, nullable: true }
+    Health:
+      type: object
+      required: [status, db, live, version]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        db: { type: string, enum: [up, down] }
+        live: { type: string, enum: [up, down] }
+        version: { type: string }
+    Quality:
+      type: integer
+      enum: [0, 1, 2, 3, 4]
+      description: 0 good, 1 stale (live only), 2 comm_fail, 3 bad_value, 4 config_error
+    DeviceLatest:
+      type: object
+      required: [device_id, values]
+      properties:
+        device_id: { type: string }
+        values:
+          type: array
+          items:
+            type: object
+            required: [key, unit, value, quality, time]
+            properties:
+              key: { type: string }
+              unit: { type: string, nullable: true }
+              value: { type: number, nullable: true }
+              quality: { $ref: '#/components/schemas/Quality' }
+              time: { type: string, format: date-time }
+    Overview:
+      type: object
+      required: [generated_at, devices]
+      properties:
+        generated_at: { type: string, format: date-time }
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, name, online, last_seen, values, today_kwh, today_complete]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              online: { type: boolean }
+              last_seen: { type: string, format: date-time, nullable: true }
+              values:
+                type: object
+                additionalProperties:
+                  type: object
+                  required: [value, quality, time, unit]
+                  properties:
+                    value: { type: number, nullable: true }
+                    quality: { $ref: '#/components/schemas/Quality' }
+                    time: { type: string, format: date-time }
+                    unit: { type: string, nullable: true }
+              today_kwh: { type: number, nullable: true }
+              today_complete: { type: boolean }

@@ -1,0 +1,157 @@
+import { resolve } from 'node:path';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+describe('overview / latest / static web e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let expectedKwh: number;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `SELECT alter_job(job_id, scheduled => false)
+           FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+      );
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('ov-1', 's1', 'Overview 1', 'generic', 31, 'tcp1', true),
+           ('ov-2', 's1', 'Overview 2', 'generic', 32, 'tcp1', true)`,
+      );
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+           ('ov-1', 'p_total', 'W', false),
+           ('ov-1', 'e_act_del', 'Wh', true),
+           ('ov-2', 'p_total', 'W', false)`,
+      );
+      // ov-1: older good sample, then a newer good one; ov-2: only an old failed sample.
+      await c.query(
+        `INSERT INTO sample (time, tag_id, value, quality)
+         SELECT now() - x.age, t.id, x.v, x.q
+           FROM (VALUES ('ov-1', INTERVAL '60 seconds', 1000.0, 0),
+                        ('ov-1', INTERVAL '2 seconds', 1500.0, 0),
+                        ('ov-2', INTERVAL '2 seconds', NULL, 2)) AS x(dev, age, v, q)
+           JOIN tag t ON t.device_id = x.dev AND t.key = 'p_total'`,
+      );
+      // Counter: one reading per minute from the start of the Karachi day until now, +1000 Wh each.
+      await c.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT s.t, tg.id, 5000 + 1000 * (row_number() OVER (ORDER BY s.t) - 1), 0
+           FROM (SELECT generate_series(
+                   date_trunc('minute', now()) - make_interval(mins => LEAST(120,
+                     floor(extract(epoch FROM (now() - date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi')) / 60)::int)),
+                   date_trunc('minute', now()), INTERVAL '1 minute') AS t) s
+           CROSS JOIN (SELECT id FROM tag WHERE device_id = 'ov-1' AND key = 'e_act_del') tg`,
+      );
+      await c.query(
+        `SELECT ems_compute_energy(now() - INTERVAL '2 days', now() + INTERVAL '1 hour')`,
+      );
+      await c.query(
+        `CALL refresh_continuous_aggregate('energy_1d', now() - INTERVAL '3 days', now() + INTERVAL '2 days')`,
+      );
+      const n = await c.query(`SELECT count(*)::int AS n FROM counter_reading`);
+      expectedKwh = n.rows[0].n - 1; // 1 kWh between consecutive readings
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      {
+        databaseUrl: fixture.dsn,
+        host: '127.0.0.1',
+        port: 0,
+        allowRemote: false,
+        onlineThresholdS: 15,
+        webDist: resolve(__dirname, 'web-fixture'),
+      },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  const get = async (url: string, headers: Record<string, string> = {}) => {
+    const res = await app.inject({ method: 'GET', url, headers });
+    return res;
+  };
+
+  it('GET /devices/:id/latest returns the newest row per tag', async () => {
+    const res = await get('/api/v1/devices/ov-1/latest');
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.device_id).toBe('ov-1');
+    expect(body.values.map((v: { key: string }) => v.key)).toEqual(['e_act_del', 'p_total']);
+    const p = body.values.find((v: { key: string }) => v.key === 'p_total');
+    expect(p).toMatchObject({ unit: 'W', value: 1500, quality: 0 });
+    expect(Date.now() - Date.parse(p.time)).toBeLessThan(30_000);
+    const e = body.values.find((v: { key: string }) => v.key === 'e_act_del');
+    expect(e).toMatchObject({ unit: 'Wh', quality: 0 });
+    expect(typeof e.value).toBe('number');
+  });
+
+  it('latest: empty values for a device without data, 404 unknown, 400 malformed', async () => {
+    expect((await get('/api/v1/devices/empty-1/latest')).json()).toEqual({
+      device_id: 'empty-1',
+      values: [],
+    });
+    expect((await get('/api/v1/devices/nope/latest')).statusCode).toBe(404);
+    expect((await get('/api/v1/devices/a%20b/latest')).statusCode).toBe(400);
+  });
+
+  it('GET /api/v1/overview reports online, values and today_kwh', async () => {
+    const res = await get('/api/v1/overview');
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(Date.now() - Date.parse(body.generated_at)).toBeLessThan(30_000);
+    const byId = Object.fromEntries(body.devices.map((d: { id: string }) => [d.id, d]));
+    expect(byId['ov-1']).toMatchObject({ name: 'Overview 1', online: true });
+    expect(byId['ov-1'].values.p_total).toMatchObject({ value: 1500, quality: 0, unit: 'W' });
+    expect(byId['ov-1'].last_seen).toEqual(expect.any(String));
+    expect(byId['ov-1'].today_kwh).toBe(expectedKwh);
+    expect(typeof byId['ov-1'].today_complete).toBe('boolean');
+    expect(byId['ov-2']).toMatchObject({
+      online: false,
+      last_seen: null,
+      today_kwh: null,
+      today_complete: false,
+    });
+    expect(byId['ov-2'].values.p_total).toMatchObject({ value: null, quality: 2 });
+    expect(byId['empty-1']).toMatchObject({ online: false, values: {} });
+  });
+
+  it('serves the web app at / with SPA fallback, never for /api', async () => {
+    const root = await get('/');
+    expect(root.statusCode).toBe(200);
+    expect(root.body).toContain('spa-index');
+    expect((await get('/app.js')).body).toContain('asset');
+    const deep = await get('/devices/mtr-10/trends?x=1');
+    expect(deep.statusCode).toBe(200);
+    expect(deep.body).toContain('spa-index');
+    const api = await get('/api/v1/nothing');
+    expect(api.statusCode).toBe(404);
+    expect(api.json()).toMatchObject({ statusCode: 404 });
+    expect((await get('/api/nothing')).statusCode).toBe(404);
+    expect((await get('/api/v1/health')).json()).toMatchObject({ db: 'up', live: 'down' });
+  });
+
+  it('allows CORS only for the Vite dev origins', async () => {
+    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
+      const r = await get('/api/v1/health', { origin });
+      expect(r.headers['access-control-allow-origin']).toBe(origin);
+    }
+    const bad = await get('/api/v1/health', { origin: 'http://evil.example' });
+    expect(bad.headers['access-control-allow-origin']).toBeUndefined();
+  });
+});
