@@ -1,4 +1,5 @@
 import * as engine from './engine';
+import * as history from './history';
 
 type Listener = (ev: MessageEvent) => void;
 
@@ -55,6 +56,13 @@ export function installMock(): void {
     if (p === '/overview') return json(engine.overview());
     if (p === '/devices') return json(engine.listDevices());
     if (p === '/health') return json({ status: 'ok', mock: true });
+    if (p === '/energy') {
+      const r = history.energy(url.searchParams);
+      return 'error' in r
+        ? json({ statusCode: 400, error: 'Bad Request', message: r.error }, 400)
+        : json(r);
+    }
+    if (p === '/events') return json(history.events(url.searchParams));
     const latest = /^\/devices\/([^/]+)\/latest$/.exec(p);
     if (latest) {
       const d = engine.latest(decodeURIComponent(latest[1]!));

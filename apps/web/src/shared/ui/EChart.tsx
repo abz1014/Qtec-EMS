@@ -1,5 +1,5 @@
 import * as echarts from 'echarts/core';
-import { LineChart, BarChart } from 'echarts/charts';
+import { LineChart, BarChart, ScatterChart, PieChart } from 'echarts/charts';
 import {
   GridComponent,
   TooltipComponent,
@@ -13,6 +13,8 @@ import type { EChartsCoreOption } from 'echarts/core';
 echarts.use([
   LineChart,
   BarChart,
+  ScatterChart,
+  PieChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
