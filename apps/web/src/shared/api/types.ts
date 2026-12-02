@@ -172,3 +172,11 @@ export interface LiveDeviceState {
   device_id: string;
   online: boolean;
 }
+
+/** GET /api/v1/devices/:id/tags (one entry per configured tag). */
+export interface DeviceTag {
+  key: string;
+  unit: string | null;
+  is_counter: boolean;
+  meta?: Record<string, unknown>;
+}

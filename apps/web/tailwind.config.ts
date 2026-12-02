@@ -21,6 +21,9 @@ export default {
         warn: v('warn'),
         bad: v('bad'),
         info: v('info'),
+        'ph-a': v('ph-a'),
+        'ph-b': v('ph-b'),
+        'ph-c': v('ph-c'),
       },
       fontFamily: {
         display: ['"Bricolage Grotesque Variable"', 'system-ui', 'sans-serif'],

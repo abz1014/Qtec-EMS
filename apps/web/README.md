@@ -12,8 +12,8 @@ pnpm --filter @qtech-ems/web dev:mock     # simulated API + live stream, no back
 pnpm --filter @qtech-ems/web lint | typecheck | test | build
 ```
 
-Override the proxy target with `VITE_API_TARGET=http://host:port`. Mock mode only fakes `/overview`,
-`/devices`, `/devices/:id/latest`, `/health` and `/live`; other endpoints still go to the real API.
+Override the proxy target with `VITE_API_TARGET=http://host:port`. Mock mode fakes `/overview`, `/devices`, `/devices/:id` (+ `/tags`, `/tags/:key/trend`),
+`/devices/:id/latest`, `/health` and `/live`; other endpoints still go to the real API.
 The mock lives in `src/shared/api/mock` and is never bundled unless `VITE_MOCK=1`.
 
 ## Structure
