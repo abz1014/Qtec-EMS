@@ -1,27 +1,17 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, UserRound } from 'lucide-react';
+import { UserRound } from 'lucide-react';
 import { useMemo } from 'react';
 import { buildRows } from '@/features/overview/model';
 import { useDataHealth, useOverview } from '@/shared/api/queries';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-
-export const pillBase =
-  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-head px-3 py-1 text-xs font-medium';
-
-type Tone = 'ok' | 'warn' | 'bad' | 'nd';
-const TONE: Record<Tone, string> = {
-  ok: 'bg-ok-bg text-ok-text',
-  warn: 'bg-warn-bg text-warn-text',
-  bad: 'bg-bad-bg text-bad-text',
-  nd: 'bg-head text-muted',
-};
+import { DataHealthPill, Pill } from '@/design';
 
 /** Single site for now; A10 (hierarchy) supplies the real list. */
 export const SITES = [{ id: 'main', name: 'Main site' }];
 
 export function SitePicker() {
   return (
-    <label className={`${pillBase} gap-2`}>
+    <label className="q-pill gap-2">
       <span className="text-muted">Site</span>
       <select
         aria-label="Site"
@@ -47,54 +37,25 @@ export function OfflineCounter() {
     () => (overview.data ? buildRows(overview.data, live).filter((r) => !r.online).length : null),
     [overview.data, live],
   );
-  const tone: Tone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
-  const Icon = count === null ? CircleHelp : count > 0 ? AlertTriangle : CheckCircle2;
+  const tone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
   return (
-    <span
+    <Pill
+      tone={tone}
+      shape
       role="status"
-      className={`${pillBase} ${TONE[tone]}`}
       title="Meters that are not communicating"
+      className="whitespace-nowrap"
     >
-      <Icon size={14} aria-hidden="true" />
-      Offline meters <b className="num">{count ?? '–'}</b>
-    </span>
+      Offline meters <b className="num">{count ?? '�'}</b>
+    </Pill>
   );
 }
 
-export function dataHealthTone(pct: number | null | undefined): Tone {
-  if (pct === null || pct === undefined) return 'nd';
-  return pct >= 95 ? 'ok' : pct >= 80 ? 'warn' : 'bad';
-}
-
-/** Share of expected readings received in the last 24 hours. */
-export function DataHealthPill({
-  pct,
-  failed,
-}: {
-  pct: number | null | undefined;
-  failed?: boolean;
-}) {
-  const tone = failed ? 'nd' : dataHealthTone(pct);
-  const text = failed
-    ? 'unavailable'
-    : pct === null || pct === undefined
-      ? '–'
-      : `${pct.toFixed(1)}%`;
-  const Icon = tone === 'ok' ? CheckCircle2 : tone === 'nd' ? CircleHelp : AlertTriangle;
-  return (
-    <span
-      className={`${pillBase} ${TONE[tone]}`}
-      title="Share of expected readings received in the last 24 hours"
-    >
-      <Icon size={14} aria-hidden="true" />
-      Data health <b className="num">{text}</b>
-    </span>
-  );
-}
-
+/** Share of expected readings received in the last 24 hours; polled every 60 s (see useDataHealth). */
 export function DataHealthLive() {
   const q = useDataHealth();
-  return <DataHealthPill pct={q.data?.pct} failed={q.isError && !q.data} />;
+  const pct = q.data?.pct;
+  return <DataHealthPill ratio={pct === null || pct === undefined ? null : pct / 100} />;
 }
 
 /** Placeholder until sign-in lands (A11). */
