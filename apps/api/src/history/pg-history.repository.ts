@@ -1,0 +1,102 @@
+import { Injectable } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { EventsQuery, Grain } from './dto';
+import {
+  DeviceRecord,
+  EnergyRecord,
+  EventRecord,
+  HistoryRepository,
+  TagInfo,
+  TagRecord,
+  TagRef,
+  TrendRecord,
+} from './history.repository';
+
+const DEVICE_COLUMNS = 'id, name, template, unit_id, connection, enabled';
+
+/** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
+@Injectable()
+export class PgHistoryRepository extends HistoryRepository {
+  constructor(private readonly db: DbService) {
+    super();
+  }
+
+  listDevices(): Promise<DeviceRecord[]> {
+    return this.db.query<DeviceRecord>(`SELECT ${DEVICE_COLUMNS} FROM device ORDER BY id`);
+  }
+
+  async getDevice(id: string): Promise<DeviceRecord | null> {
+    const rows = await this.db.query<DeviceRecord>(
+      `SELECT ${DEVICE_COLUMNS} FROM device WHERE id = $1`,
+      [id],
+    );
+    return rows[0] ?? null;
+  }
+
+  listTags(deviceId: string): Promise<TagRecord[]> {
+    return this.db.query<TagRecord>(
+      'SELECT key, unit, is_counter, meta FROM tag WHERE device_id = $1 ORDER BY key',
+      [deviceId],
+    );
+  }
+
+  async findTag(deviceId: string, key: string): Promise<TagRef | null> {
+    const rows = await this.db.query<TagRef>(
+      'SELECT id, unit FROM tag WHERE device_id = $1 AND key = $2',
+      [deviceId, key],
+    );
+    return rows[0] ?? null;
+  }
+
+  findTags(pairs: ReadonlyArray<readonly [string, string]>): Promise<TagInfo[]> {
+    return this.db.query<TagInfo>(
+      `SELECT t.id, t.device_id, t.key, t.unit, t.is_counter
+         FROM unnest($1::text[], $2::text[]) AS p(device_id, key)
+         JOIN tag t ON t.device_id = p.device_id AND t.key = p.key`,
+      [pairs.map((p) => p[0]), pairs.map((p) => p[1])],
+    );
+  }
+
+  trend(tagId: number, from: Date, to: Date, maxPoints: number): Promise<TrendRecord[]> {
+    return this.db.query<TrendRecord>(
+      `SELECT ts, avg, min, max, n_good, resolution
+         FROM ems_trend($1::integer, $2::timestamptz, $3::timestamptz, $4::integer)`,
+      [tagId, from.toISOString(), to.toISOString(), maxPoints],
+    );
+  }
+
+  energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
+    return this.db.query<EnergyRecord>(
+      `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
+         FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
+      [tagIds, from.toISOString(), to.toISOString(), grain],
+    );
+  }
+
+  events(q: EventsQuery): Promise<EventRecord[]> {
+    const params: unknown[] = [];
+    const where: string[] = [];
+    const bind = (v: unknown): string => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    if (q.deviceId !== undefined) where.push(`device_id = ${bind(q.deviceId)}`);
+    if (q.kind !== undefined) where.push(`kind = ${bind(q.kind)}`);
+    if (q.from) where.push(`time >= ${bind(q.from.toISOString())}::timestamptz`);
+    if (q.to) where.push(`time < ${bind(q.to.toISOString())}::timestamptz`);
+    if (q.cursor) {
+      where.push(`(time, id) < (${bind(q.cursor.time)}::timestamptz, ${bind(q.cursor.id)}::uuid)`);
+    }
+    const limit = bind(q.limit + 1);
+    return this.db.query<EventRecord>(
+      `SELECT id::text AS id,
+              to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
+              device_id, kind, detail
+         FROM event
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY time DESC, id DESC
+        LIMIT ${limit}`,
+      params,
+    );
+  }
+}

@@ -18,6 +18,12 @@ describe('config', () => {
     );
   });
 
+  it('defaults DB_ENGINE to postgres and rejects other engines', () => {
+    expect(loadConfig(base).dbEngine).toBe('postgres');
+    expect(loadConfig({ ...base, DB_ENGINE: 'postgres' }).dbEngine).toBe('postgres');
+    expect(() => loadConfig({ ...base, DB_ENGINE: 'mssql' })).toThrow(/not supported yet/);
+  });
+
   it('rejects a bad port', () => {
     expect(() => loadConfig({ ...base, API_PORT: 'abc' })).toThrow(/API_PORT/);
     expect(() => loadConfig({ ...base, API_PORT: '70000' })).toThrow(/API_PORT/);

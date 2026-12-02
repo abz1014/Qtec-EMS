@@ -1,6 +1,10 @@
 import { isIP } from 'node:net';
 
+export type DbEngine = 'postgres';
+
 export interface AppConfig {
+  /** Defaults to postgres when omitted. */
+  dbEngine?: DbEngine;
   databaseUrl: string;
   host: string;
   port: number;
@@ -30,6 +34,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
+  const engine = env.DB_ENGINE?.trim().toLowerCase() || 'postgres';
+  if (engine !== 'postgres') {
+    throw new Error(`DB_ENGINE "${engine}" is not supported yet; only "postgres" is available`);
+  }
+
   const host = (env.API_HOST?.trim() || '127.0.0.1').toLowerCase();
   const rawPort = env.API_PORT?.trim() || '3000';
   const port = Number(rawPort);
@@ -44,5 +53,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'set API_ALLOW_REMOTE=1 to bind it anyway.',
     );
   }
-  return { databaseUrl, host, port, allowRemote };
+  return { dbEngine: engine, databaseUrl, host, port, allowRemote };
 }

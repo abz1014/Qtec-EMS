@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { DbService } from '../db/db.service';
 import { EnergyQuery, Grain } from './dto';
+import { HistoryRepository, TagInfo } from './history.repository';
 
 export interface EnergyPoint {
   ts: string;
@@ -30,40 +30,15 @@ export interface EnergyDto {
   tags: EnergySeries[];
 }
 
-interface TagRow {
-  id: number;
-  device_id: string;
-  key: string;
-  unit: string | null;
-  is_counter: boolean;
-}
-
-interface EnergyRow {
-  tag_id: number;
-  ts: Date;
-  energy: string | null;
-  n_ok: string;
-  n_gap: string;
-  n_reset: string;
-  minutes: string;
-  expected_minutes: string;
-  complete: boolean;
-}
-
 @Injectable()
 export class EnergyService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly repo: HistoryRepository) {}
 
   async energy(q: EnergyQuery): Promise<EnergyDto> {
     const pairs = q.deviceIds.flatMap((d) => q.tagKeys.map((k) => [d, k] as const));
-    const found = await this.db.query<TagRow>(
-      `SELECT t.id, t.device_id, t.key, t.unit, t.is_counter
-         FROM unnest($1::text[], $2::text[]) AS p(device_id, key)
-         JOIN tag t ON t.device_id = p.device_id AND t.key = p.key`,
-      [pairs.map((p) => p[0]), pairs.map((p) => p[1])],
-    );
+    const found = await this.repo.findTags(pairs);
     const byPair = new Map(found.map((t) => [`${t.device_id}\u0000${t.key}`, t]));
-    const tags: TagRow[] = [];
+    const tags: TagInfo[] = [];
     for (const [d, k] of pairs) {
       const t = byPair.get(`${d}\u0000${k}`);
       if (!t) throw new NotFoundException(`tag "${k}" not found on device "${d}"`);
@@ -78,10 +53,11 @@ export class EnergyService {
       );
     }
 
-    const rows = await this.db.query<EnergyRow>(
-      `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
-         FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
-      [tags.map((t) => t.id), q.from.toISOString(), q.to.toISOString(), q.grain],
+    const rows = await this.repo.energy(
+      tags.map((t) => t.id),
+      q.from,
+      q.to,
+      q.grain,
     );
     const byTag = new Map<number, EnergyPoint[]>();
     for (const r of rows) {
