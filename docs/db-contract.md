@@ -157,6 +157,8 @@ Type notes: `n_good`/`n_total` in the CAGGs are PG `bigint` (sum of integer); th
 `numeric` (unbounded) and map to `decimal(38,0)` (exact, same values). Columns marked "detail" were not in the
 plan's table and are fixed here; H1 may adjust only lengths, never types or nullability.
 
+H1 notes: `template`, `unit`, `sha256` carry the BIN2 collation like other identifiers. H1 added the index `event_time_id_idx (time, id)` (keyset cursor of the event stream) and named the other secondary indexes like PostgreSQL (`event_device_time_idx`, `config_revision_site_idx`).
+
 ### 3.2 Functions, procedures, views
 
 | Migration | PG object | MSSQL canonical | Opt 2 | Opt 3 |
