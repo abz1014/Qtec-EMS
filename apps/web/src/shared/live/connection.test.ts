@@ -35,7 +35,7 @@ const setup = () => {
 };
 
 describe('connectLive', () => {
-  it('goes live on open and merges snapshot + update events', () => {
+  it('goes live on open and merges snapshot + update events', async () => {
     const { store, src, stop } = setup();
     expect(store.getState().status).toBe('connecting');
     src().onopen?.(new Event('open'));
@@ -46,7 +46,28 @@ describe('connectLive', () => {
       ],
     });
     src().emit('update', { device_id: 'a', key: 'freq', v: 49.9, q: 0, t: '2026-01-01T00:00:01Z' });
+    await Promise.resolve(); // a burst of updates is applied in one microtask
     expect(store.getState().devices['a']!.values['freq']!.v).toBe(49.9);
+    stop();
+  });
+
+  it('applies a burst of updates in a single store update, in order', async () => {
+    const { store, src, stop } = setup();
+    src().onopen?.(new Event('open'));
+    let notifications = 0;
+    store.subscribe(() => notifications++);
+    for (let i = 1; i <= 5; i++)
+      src().emit('update', {
+        device_id: 'a',
+        key: 'freq',
+        v: 49 + i,
+        q: 0,
+        t: `2026-01-01T00:00:0${i}Z`,
+      });
+    expect(notifications).toBe(0);
+    await Promise.resolve();
+    expect(notifications).toBe(1);
+    expect(store.getState().devices['a']!.values['freq']!.v).toBe(54);
     stop();
   });
 

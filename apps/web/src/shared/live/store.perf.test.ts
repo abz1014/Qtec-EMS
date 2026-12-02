@@ -15,9 +15,11 @@ const keys = ['p_total', ...Array.from({ length: TAGS - 1 }, (_, i) => `tag_${i}
 
 function tick(store: ReturnType<typeof createLiveStore>, n: number) {
   const t = new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
-  const { applyUpdate } = store.getState();
+  const batch = [];
   for (const id of ids)
-    for (const key of keys) applyUpdate({ device_id: id, key, v: n + 0.5, q: 0, t });
+    for (const key of keys) batch.push({ device_id: id, key, v: n + 0.5, q: 0 as const, t });
+  // connection.ts coalesces a tick's burst of SSE messages into one applyUpdates call.
+  store.getState().applyUpdates(batch);
 }
 
 describe('live store tick benchmark', () => {
