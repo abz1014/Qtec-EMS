@@ -1,0 +1,44 @@
+# TEMPORARY repeat job for TestSmokeWithDatabase and the sink close tests. Removed before merge.
+name: smoke-stress
+on:
+  pull_request:
+    paths: [".github/workflows/smoke-stress.yml", "edge/collector/internal/sink/**", "edge/collector/internal/app/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repeat:
+    name: repeat shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      EMS_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    defaults:
+      run:
+        working-directory: edge/collector
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: edge/collector/go.mod
+          cache-dependency-path: edge/collector/go.sum
+      - name: 20x -race with CPU hogs running next to the tests
+        run: |
+          for i in $(seq 1 "$(nproc)"); do (while :; do :; done) & done
+          go test -race -count=20 -timeout 25m -run 'TestSmokeWithDatabase|TestClose' ./internal/app/ ./internal/sink/
