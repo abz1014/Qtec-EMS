@@ -1,35 +1,35 @@
-import type { Quality } from './common';
+import type { Quality } from "./common";
 
 /** Template tag keys used by the UI. Open-ended: other templates may add keys. */
 export type TagKey =
-  | 'i_a'
-  | 'i_b'
-  | 'i_c'
-  | 'i_n'
-  | 'i_avg'
-  | 'v_ab'
-  | 'v_bc'
-  | 'v_ca'
-  | 'v_ll_avg'
-  | 'v_an'
-  | 'v_bn'
-  | 'v_cn'
-  | 'v_ln_avg'
-  | 'p_a'
-  | 'p_b'
-  | 'p_c'
-  | 'p_total'
-  | 'q_total'
-  | 's_total'
-  | 'pf_total'
-  | 'pf_total_lead'
-  | 'freq'
-  | 'e_act_del'
-  | 'e_act_rec'
-  | 'e_react_del'
-  | 'e_react_rec'
-  | 'p_dmd_present'
-  | 'p_dmd_peak';
+  | "i_a"
+  | "i_b"
+  | "i_c"
+  | "i_n"
+  | "i_avg"
+  | "v_ab"
+  | "v_bc"
+  | "v_ca"
+  | "v_ll_avg"
+  | "v_an"
+  | "v_bn"
+  | "v_cn"
+  | "v_ln_avg"
+  | "p_a"
+  | "p_b"
+  | "p_c"
+  | "p_total"
+  | "q_total"
+  | "s_total"
+  | "pf_total"
+  | "pf_total_lead"
+  | "freq"
+  | "e_act_del"
+  | "e_act_rec"
+  | "e_react_del"
+  | "e_react_rec"
+  | "p_dmd_present"
+  | "p_dmd_peak";
 
 export interface LatestValue {
   key: string;
@@ -78,6 +78,6 @@ export interface Trend {
   unit: string | null;
   from: string;
   to: string;
-  resolution: '1m' | '1h' | '1d';
+  resolution: "1m" | "1h" | "1d";
   points: TrendPoint[];
 }
