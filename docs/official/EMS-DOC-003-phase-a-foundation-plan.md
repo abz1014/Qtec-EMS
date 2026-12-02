@@ -8,9 +8,9 @@
 |---|---|
 | Document ID | EMS-DOC-003 |
 | Title | Phase A “Foundation” Implementation Plan |
-| Version | 1.0 |
+| Version | 1.1 |
 | Date | 2 December 2026 |
-| Status | Approved for planning. Open decisions in section 6 are pending owner sign-off. |
+| Status | Approved — owner accepted all §6 defaults on 2 December 2026 |
 | Owner | Q-Tech EMS team |
 | Audience | Q-Tech engineers, managers and future team members |
 | Source of truth | This file in the repository: `docs/official/EMS-DOC-003-phase-a-foundation-plan.md`. |
@@ -27,6 +27,11 @@
 | Version | Date | Author | Change |
 |---|---|---|---|
 | 1.0 | 2026-12-02 | Q-Tech EMS team | First issue of the plan. |
+| 1.1 | 2026-12-02 | Q-Tech EMS team | Owner approved all six section 6 decisions (defaults accepted). Added the meter-agnostic product principle. Made load-type wording generic. |
+
+---
+
+> **Product principle.** Q-Tech EMS is meter-agnostic. It connects to any Modbus meter through a per-model register template (the Schneider PM5500 is the first template validated on real hardware, not the target). It assumes nothing about a site's loads: the owner states which meter serves which system, and the hierarchy is configured from that — there are no built-in load categories. Meter names in this plan (Main Incomer, HVAC Plant, Production Line, Lighting & Office, mtr-10…13) are simulator/demo examples only.
 
 ---
 
@@ -494,14 +499,14 @@ Sizes: S ≈ ½ day, M ≈ 1 day, L ≈ 1.5–2 days (split into ≤ ~600-line P
 
 ---
 
-## 6. Open questions for you (each has a recommended default)
+## 6. Decisions (owner-approved)
 
-1. **Authentication scheme for the first client deployment.** Default: local accounts (argon2id, sessions), built so AD/LDAP can be added later behind the same session layer.
-2. **TLS certificates.** Default: support certificate files plus a script that makes a self-signed certificate for the plant LAN. HTTPS is required whenever `API_ALLOW_REMOTE=1`. The client's IT may supply a certificate later.
-3. **Dashboard editing depth in A.** Default: configurable-lite (Save as, gadget edit forms, reorder). Drag and resize come in C.
-4. **Roles.** Default: four roles, viewer (wall screens), operator, engineer, admin. Users can see the whole site; per-area scoping waits until multi-site.
-5. **Reports and Saved Reports tabs in A.** Default: visible, with an empty state that says "Available in a later release" and lists what is coming. The alternative is to hide them until D.
-6. **Session policy.** Default: 12 h idle (one shift), 7 days absolute, 5-try lockout for 15 min. Viewer accounts on wall screens use the same policy.
+1. **Authentication scheme for the first client deployment.** Decided: default accepted (2 Dec 2026). Default: local accounts (argon2id, sessions), built so AD/LDAP can be added later behind the same session layer.
+2. **TLS certificates.** Decided: default accepted (2 Dec 2026). Default: support certificate files plus a script that makes a self-signed certificate for the plant LAN. HTTPS is required whenever `API_ALLOW_REMOTE=1`. The client's IT may supply a certificate later.
+3. **Dashboard editing depth in A.** Decided: default accepted (2 Dec 2026). Default: configurable-lite (Save as, gadget edit forms, reorder). Drag and resize come in C.
+4. **Roles.** Decided: default accepted (2 Dec 2026). Default: four roles, viewer (wall screens), operator, engineer, admin. Users can see the whole site; per-area scoping waits until multi-site.
+5. **Reports and Saved Reports tabs in A.** Decided: default accepted (2 Dec 2026). Default: visible, with an empty state that says "Available in a later release" and lists what is coming. The alternative is to hide them until D.
+6. **Session policy.** Decided: default accepted (2 Dec 2026). Default: 12 h idle (one shift), 7 days absolute, 5-try lockout for 15 min. Viewer accounts on wall screens use the same policy.
 
 ---
 
@@ -522,7 +527,7 @@ Sizes: S ≈ ½ day, M ≈ 1 day, L ≈ 1.5–2 days (split into ≤ ~600-line P
 **Demo script (about 8 minutes, emssim stack with `AUTH=on`):**
 
 1. The admin logs in and creates an operator and an engineer user.
-2. The engineer opens Setup › Hierarchy, imports the seed, marks Meter 10 as Main Incomer (total), moves the HVAC feeder into area "Utilities" and saves. The revision appears.
+2. The engineer opens Setup › Hierarchy, imports the seed, marks Meter 10 as the site total (the demo's Main Incomer), moves a feeder meter into an area (for example "Utilities") and saves. The revision appears.
 3. Dashboards › System › Plant Summary:
    - site load ticks live;
    - energy today vs yesterday;
