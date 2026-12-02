@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { DashboardDoc } from '@qtech-ems/contracts';
+import './gadgets/builtin';
 import { Gadget } from './gadgets/Gadget';
 import './gadgets/gadgets.css';
 
