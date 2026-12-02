@@ -1,5 +1,5 @@
 import * as engine from './engine';
-import * as history from './history';
+import { mockHandlers } from './handlers';
 
 type Listener = (ev: MessageEvent) => void;
 
@@ -39,9 +39,6 @@ class MockEventSource {
   }
 }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-
 /** Replace fetch (for the endpoints below) and EventSource with simulated ones. */
 export function installMock(): void {
   const realFetch = window.fetch.bind(window);
@@ -52,46 +49,10 @@ export function installMock(): void {
     );
     if (!url.pathname.startsWith('/api/v1/')) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 120));
-    const p = url.pathname.slice('/api/v1'.length);
-    if (p === '/overview') return json(engine.overview());
-    if (p === '/devices') return json(engine.listDevices());
-    if (p === '/health') return json({ status: 'ok', mock: true });
-    if (p === '/energy') {
-      const r = history.energy(url.searchParams);
-      return 'error' in r
-        ? json({ statusCode: 400, error: 'Bad Request', message: r.error }, 400)
-        : json(r);
-    }
-    if (p === '/events') return json(history.events(url.searchParams));
-    const latest = /^\/devices\/([^/]+)\/latest$/.exec(p);
-    if (latest) {
-      const d = engine.latest(decodeURIComponent(latest[1]!));
-      return d
-        ? json(d)
-        : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
-    }
-    const dev = /^\/devices\/([^/]+)\/tags\/([^/]+)\/trend$/.exec(p);
-    if (dev) {
-      const from = Date.parse(url.searchParams.get('from') ?? '');
-      const to = Date.parse(url.searchParams.get('to') ?? '');
-      const t = engine.trend(decodeURIComponent(dev[1]!), decodeURIComponent(dev[2]!), from, to);
-      return t
-        ? json(t)
-        : json({ statusCode: 404, error: 'Not Found', message: 'unknown tag' }, 404);
-    }
-    const tagsM = /^\/devices\/([^/]+)\/tags$/.exec(p);
-    if (tagsM) {
-      const t = engine.tags(decodeURIComponent(tagsM[1]!));
-      return t
-        ? json(t)
-        : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
-    }
-    const one = /^\/devices\/([^/]+)$/.exec(p);
-    if (one) {
-      const d = engine.getDevice(decodeURIComponent(one[1]!));
-      return d
-        ? json(d)
-        : json({ statusCode: 404, error: 'Not Found', message: 'unknown device' }, 404);
+    const path = url.pathname.slice('/api/v1'.length);
+    for (const handler of mockHandlers) {
+      const res = handler({ path, url });
+      if (res) return res;
     }
     return realFetch(input, init); // other endpoints go to the real API via the dev proxy
   };
