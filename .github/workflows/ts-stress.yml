@@ -1,0 +1,61 @@
+# TEMPORARY stress job for the TimescaleDB job/scheduler race in down migrations. Removed before merge.
+name: ts-stress
+on:
+  pull_request:
+    paths: [".github/workflows/ts-stress.yml", "db/migrations/**", "db/scripts/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    name: stress ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [a, b]   # same image as collector-ci and mssql-ci; two independent containers
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      N: "20"
+    steps:
+      - uses: actions/checkout@v7
+      - name: install psql
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: up/down/up x N with every job forced due and run_job racing the down
+        run: |
+          chmod +x db/scripts/apply-migrations.sh
+          M=db/scripts/apply-migrations.sh
+          q() { psql -X -q -At -d "$DSN" "$@"; }
+          fails=0
+          for i in $(seq 1 "$N"); do
+            $M "$DSN" up >/dev/null
+            # every user job and policy becomes due every second, starting now
+            q -c "SELECT alter_job(job_id, schedule_interval => INTERVAL '1 second', next_start => now()) FROM timescaledb_information.jobs WHERE job_id >= 1000" >/dev/null || true
+            # a second driver runs the jobs by hand in other sessions while the down runs
+            ( while :; do for j in $(q -c "SELECT job_id FROM timescaledb_information.jobs WHERE job_id >= 1000" 2>/dev/null); do q -c "CALL run_job($j)" >/dev/null 2>&1 & done; sleep 0.05; done ) &
+            drv=$!
+            if [ "$profile" = a ]; then sleep "0.$((RANDOM % 9 + 1))"; else sleep "$((RANDOM % 3 + 1)).$((RANDOM % 9))"; fi
+            if ! $M "$DSN" down > "/tmp/down.$i.log" 2>&1; then
+              fails=$((fails + 1)); echo "iteration $i: down FAILED"; tail -5 "/tmp/down.$i.log"
+            fi
+            kill $drv 2>/dev/null || true; wait 2>/dev/null || true
+            # a failed down left the schema up; the next loop's up is then a no-op, which is fine
+          done
+          $M "$DSN" up >/dev/null
+          echo "iterations=$N failures=$fails"
+          [ "$fails" -eq 0 ]
+        env:
+          profile: ${{ matrix.profile }}
