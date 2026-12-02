@@ -1,0 +1,76 @@
+# emsdb.yaml: PostgreSQL/TimescaleDB -> SQL Server replicator (service "QtecEMS-DB").
+# Passwords are NEVER written here: a "password:" key anywhere is rejected.
+# Put each secret in its own file and point password_file at it. Restrict the
+# ACL: remove inheritance; grant read to the service account (or SYSTEM) and
+# full control to Administrators only.
+# Relative paths are resolved against the directory of this file.
+
+source:
+  engine: postgres              # only postgres is supported
+  host: localhost
+  port: 5432
+  name: ems
+  user: ems_sync_reader         # SELECT-only role (db/scripts/grant-sync-reader.sql)
+  password_file: C:/ProgramData/QtecEMS/secrets/pg-sync-password.txt
+  sslmode: prefer
+  connect_timeout: 5s
+
+target:
+  engine: sqlserver             # only sqlserver is supported
+  host: localhost
+  instance: SQLEXPRESS          # named instance; or use "port: 1433" instead (not both)
+  name: ems                     # one database per site
+  auth: windows                 # windows (virtual account NT SERVICE\QtecEMS-DB) | sql
+  # With auth: sql, set both of these (with auth: windows they must be absent):
+  # user: ems_sync
+  # password_file: C:/ProgramData/QtecEMS/secrets/mssql-sync-password.txt
+  encrypt: true                 # default true; false only for a loopback host
+  trust_server_certificate: false   # true only for a loopback host (localhost, 127.0.0.0/8, ::1)
+  max_db_size_gb: 10            # Express cap; the size alarm fires at 80 %; 0 disables it
+  connect_timeout: 5s
+
+sync:
+  interval: 60s                 # append streams and connectivity check
+  batch_rows: 5000
+  max_rows_per_cycle: 200000    # bounds catch-up after an outage
+  overlap: 15m                  # append re-read window (event_overlap for events)
+  event_overlap: 60m
+  range_interval: 5m            # energy_1m and hourly rollups
+  daily_interval: 15m           # daily rollups
+  energy_window: 2h15m
+  rollup_window: 3h
+  streams:                      # replicate | verify | off (verify is used from option 3)
+    meta: replicate
+    counter_reading: replicate
+    sample_1m: replicate
+    event: replicate
+    energy_1m: replicate
+    sample_1h: replicate
+    sample_1d: replicate
+    energy_1h: replicate
+    energy_1d: replicate
+
+reconcile:
+  enabled: true
+  hourly_days: 2
+  daily_days: 10
+  daily_at: "02:30"             # HH:MM, Asia/Karachi
+  weekly_days: 0                # 0 = off; e.g. 35 for a weekly deep check
+  # Every lookback must stay below the smallest PG retention (90 days).
+
+jobs:
+  retention_at: "03:30"
+  reorganize_weekday: sunday
+  size_check_interval: 1h
+
+health:
+  listen: 127.0.0.1:9109        # must be loopback
+  max_lag: 15m                  # /healthz returns 503 when any stream lags more
+  reconcile_max_age: 26h        # ... or the last successful reconcile is older
+  startup_grace: 5m
+
+logging:
+  file: C:/ProgramData/QtecEMS/logs/emsdb.log   # empty = stdout only
+  level: info
+  max_size_mb: 50
+  max_backups: 5

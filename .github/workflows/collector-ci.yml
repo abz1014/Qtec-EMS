@@ -147,3 +147,21 @@ jobs:
           name: collector-${{ matrix.goos }}-${{ matrix.goarch }}
           path: edge/collector/dist/collector-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
           if-no-files-found: error
+      - name: Build emsdb
+        if: matrix.goarch == 'amd64'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: >-
+          go build -trimpath
+          -ldflags "-s -w -X main.version=${{ github.sha }}"
+          -o "dist/emsdb-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
+          ./cmd/emsdb
+      - name: Upload emsdb artifact
+        if: matrix.goarch == 'amd64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: emsdb-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: edge/collector/dist/emsdb-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          if-no-files-found: error
