@@ -181,7 +181,8 @@ func TestAppSchemaConstraints(t *testing.T) {
 	mustFail(t, db, "library_item_scope_check", lib("33333333-3333-4333-8333-333333333333", "dashboard", "public", "{}"))
 	mustFail(t, db, "ck_library_item_doc_json", lib("33333333-3333-4333-8333-333333333333", "dashboard", "shared", "{bad"))
 
-	exec(t, db, `INSERT INTO app.site_setting (site_id, [key], value) VALUES ('s1', 'contract_mdi_kw', N'1500')`)
+	exec(t, db, `INSERT INTO app.site_setting (site_id, [key], value) VALUES ('s1', 'contract_mdi_kw', N'{"v": 1500}')`)
+	mustFail(t, db, "ck_site_setting_value_json", `INSERT INTO app.site_setting (site_id, [key], value) VALUES ('s1', 'k2', N'1500')`) // ISJSON rejects bare scalars
 	mustFail(t, db, "ck_site_setting_value_json", `INSERT INTO app.site_setting (site_id, [key], value) VALUES ('s1', 'k', N'{bad')`)
 
 	// ids come from sequences, explicit ids are accepted (contract R8)

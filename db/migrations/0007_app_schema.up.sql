@@ -109,9 +109,10 @@ CREATE INDEX library_item_lookup_idx ON app.library_item (kind, site_id, scope, 
 CREATE TABLE app.site_setting (
   site_id    text NOT NULL REFERENCES site(id),
   key        text NOT NULL,                      -- contract_mdi_kw, emission_factor_kg_per_kwh
-  value      jsonb NOT NULL,
+  value      jsonb NOT NULL,                     -- object or array, e.g. {"v": 1500}: ISJSON rejects bare scalars
   updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (site_id, key)
+  PRIMARY KEY (site_id, key),
+  CONSTRAINT site_setting_value_check CHECK (jsonb_typeof(value) IN ('object', 'array'))
 );
 
 -- Role for the API's app pool. NOLOGIN: deployment grants it to the API login, so no secret is

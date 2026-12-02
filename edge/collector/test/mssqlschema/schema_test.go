@@ -267,7 +267,7 @@ func TestRetentionSeedAndRoles(t *testing.T) {
 		t.Fatalf("retention seed = %s", got)
 	}
 	roles := scalar[string](t, db, `SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY name) FROM sys.database_principals WHERE type = 'R' AND name LIKE 'ems[_]%'`)
-	if roles != "ems_report_role,ems_sync_role" {
+	if roles != "ems_app_role,ems_report_role,ems_sync_role" {
 		t.Fatalf("roles = %s", roles)
 	}
 	exec(t, db, `INSERT INTO ops.job_run (job) VALUES ('retention')`)
