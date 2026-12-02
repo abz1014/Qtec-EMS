@@ -7,7 +7,31 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 - `migrations/NNNN_name.up.sql` / `.down.sql` - schema migrations (no BEGIN/COMMIT inside; the applier wraps each file in a transaction unless it starts with `-- ems:no-transaction`).
 - `scripts/apply-migrations.ps1` - Windows applier.
 - `scripts/apply-migrations.sh` - Linux/CI applier.
+- `scripts/backup.ps1` / `backup.sh` and `restore.ps1` / `restore.sh` - dump with checksum and verified restore, see [../docs/backup-restore.md](../docs/backup-restore.md).
+- `scripts/soak_check.sql` - result queries of the Phase 2a soak test.
 - `scripts/dev-bootstrap.sql` - creates role `ems` and database `ems_dev` (already done on the dev PC; for other machines).
+
+## Migrations
+
+| Version | File | Contents |
+|---|---|---|
+| 0001 | `0001_init` | site, device, tag, `sample`, `counter_reading`, `event` (hypertables), quality codes |
+| 0002 | `0002_analog_aggregates` | `sample_1m` (written by the collector), continuous aggregates `sample_1h`, `sample_1d` (Asia/Karachi days, `n_good`-weighted average), columnstore after 7 days, retention 90 d (`sample`) and 730 d (`sample_1m`) |
+| 0003 | `0003_interval_energy` | `energy_1m` and `ems_compute_energy()` (statuses 0 ok, 1 gap, 2 reset, 3 rollover), jobs every 5 min (last 2 h) and daily (last 8 days), `energy_1h`, `energy_1d` |
+| 0004 | `0004_query_layer` | `ems_trend()`, `ems_energy()`, view `energy_daily_v` |
+| 0005 | `0005_config_revision` | `config_revision` table (written by the collector on sync) |
+| 0006 | `0006_energy_compute_hardening` | advisory lock, bucket ownership, modulus validation in `ems_compute_energy()` |
+
+Design reasons and known limitations: [../docs/phase3-design.md](../docs/phase3-design.md). Roles used by other components: the collector needs write access to
+`sample`, `sample_1m`, `counter_reading`, `event` and the config tables; the API (`apps/api`) should use a read-only role with `SELECT` on the history tables and `EXECUTE` on `ems_trend` and `ems_energy`.
+
+Manual energy recompute outside the job windows (late data older than 8 days):
+
+```sql
+SELECT ems_compute_energy('2026-11-01+05', '2026-11-08+05');
+CALL refresh_continuous_aggregate('energy_1h', '2026-11-01+05', '2026-11-08+05');
+CALL refresh_continuous_aggregate('energy_1d', '2026-11-01+05', '2026-11-08+05');
+```
 
 ## Decision (T26): golang-migrate format and state, applied by our scripts
 
