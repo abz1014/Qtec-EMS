@@ -36,6 +36,20 @@ export function connectLive(opts: ConnectionOptions): () => void {
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let closed = false;
+  let pending: LiveUpdate[] = [];
+  let scheduled = false;
+
+  // Keeps ordering with snapshot/device events: they flush first.
+  const flush = () => {
+    scheduled = false;
+    if (!pending.length || closed) {
+      pending = [];
+      return;
+    }
+    const batch = pending;
+    pending = [];
+    store.getState().applyUpdates(batch);
+  };
 
   const parse = <T>(ev: MessageEvent): T | null => {
     try {
@@ -73,6 +87,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     };
     s.onerror = () => fail();
     s.addEventListener('snapshot', (ev) => {
+      flush();
       const d = parse<LiveSnapshot>(ev);
       if (d) store.getState().applySnapshot(d);
       store.getState().setStatus('live');
@@ -80,15 +95,24 @@ export function connectLive(opts: ConnectionOptions): () => void {
     });
     s.addEventListener('update', (ev) => {
       const d = parse<LiveUpdate>(ev);
-      if (d) store.getState().applyUpdate(d);
+      if (d) {
+        pending.push(d);
+        // A tick arrives as a burst of messages: apply the whole burst in one store update.
+        if (!scheduled) {
+          scheduled = true;
+          queueMicrotask(flush);
+        }
+      }
       arm();
     });
     s.addEventListener('device', (ev) => {
+      flush();
       const d = parse<LiveDeviceState>(ev);
       if (d) store.getState().applyDevice(d);
       arm();
     });
     s.addEventListener('ping', () => {
+      flush();
       store.getState().touch();
       arm();
     });

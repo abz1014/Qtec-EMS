@@ -36,6 +36,8 @@ export interface LiveState {
   touch: (now?: number) => void;
   applySnapshot: (s: LiveSnapshot) => void;
   applyUpdate: (u: LiveUpdate) => void;
+  /** Apply a whole tick in one immutable update: the devices map is copied once, not once per value. */
+  applyUpdates: (us: readonly LiveUpdate[]) => void;
   applyDevice: (d: LiveDeviceState) => void;
   /** Polling fallback: seed the store from /overview. */
   applyOverview: (o: Overview) => void;
@@ -48,6 +50,8 @@ function pushHistory(
   history: Record<string, HistoryPoint[]>,
   id: string,
   v: LiveValue,
+  /** history is already a private copy (batch apply): update it in place instead of copying again */
+  owned = false,
 ): Record<string, HistoryPoint[]> {
   if (v.v === null || (v.q !== 0 && v.q !== 1)) return history;
   const t = Date.parse(v.t);
@@ -59,7 +63,57 @@ function pushHistory(
   let next = prev.length ? prev.filter((p) => p.t >= cutoff) : prev;
   next = [...next, { t, v: v.v }];
   if (next.length > HISTORY_MAX_POINTS) next = next.slice(next.length - HISTORY_MAX_POINTS);
+  if (owned) {
+    history[id] = next;
+    return history;
+  }
   return { ...history, [id]: next };
+}
+
+type SetState = (fn: (s: LiveState) => Partial<LiveState> | LiveState) => void;
+
+/**
+ * Sequential semantics (stale samples never overwrite newer ones, bad quality stays out of history),
+ * applied to private copies and committed with a single set(). Only the devices that received a value get
+ * a new object, so selectors on untouched devices keep their reference and do not re-render.
+ */
+function applyBatch(set: SetState, updates: readonly LiveUpdate[]) {
+  if (!updates.length) return;
+  set((s) => {
+    let devices: Record<string, LiveDevice> | null = null;
+    let history = s.history;
+    let historyCopied = false;
+    const ownValues = new Set<string>();
+    let changed = false;
+    for (const u of updates) {
+      const value: LiveValue = { v: u.v, q: u.q, t: u.t };
+      const base = devices ?? s.devices;
+      const cur = base[u.device_id] ?? { online: true, values: {} };
+      const prev = cur.values[u.key];
+      if (u.key === HISTORY_KEY) {
+        const before = history[u.device_id];
+        const next = pushHistory(history, u.device_id, value, historyCopied);
+        if (next !== history || next[u.device_id] !== before) {
+          history = next;
+          historyCopied = true;
+          changed = true;
+        }
+      }
+      // never let an older sample overwrite a newer one (it may still have extended history above)
+      if (prev && Date.parse(prev.t) > Date.parse(u.t)) continue;
+      if (!devices) devices = { ...s.devices };
+      let dev = devices[u.device_id];
+      if (!dev || !ownValues.has(u.device_id)) {
+        dev = { ...cur, values: { ...cur.values } };
+        devices[u.device_id] = dev;
+        ownValues.add(u.device_id);
+      }
+      dev.values[u.key] = value;
+      changed = true;
+    }
+    if (!changed) return s;
+    return devices ? { devices, history, lastEventAt: Date.now() } : { history };
+  });
 }
 
 export const createLiveStore = () =>
@@ -83,22 +137,8 @@ export const createLiveStore = () =>
         return { devices, history, lastEventAt: Date.now() };
       }),
 
-    applyUpdate: (u) =>
-      set((s) => {
-        const value: LiveValue = { v: u.v, q: u.q, t: u.t };
-        const cur = s.devices[u.device_id] ?? { online: true, values: {} };
-        const prev = cur.values[u.key];
-        const history =
-          u.key === HISTORY_KEY ? pushHistory(s.history, u.device_id, value) : s.history;
-        // never let an older sample overwrite a newer one (it may still extend history)
-        if (prev && Date.parse(prev.t) > Date.parse(u.t))
-          return history === s.history ? s : { history };
-        const devices = {
-          ...s.devices,
-          [u.device_id]: { ...cur, values: { ...cur.values, [u.key]: value } },
-        };
-        return { devices, history, lastEventAt: Date.now() };
-      }),
+    applyUpdate: (u) => applyBatch(set, [u]),
+    applyUpdates: (us) => applyBatch(set, us),
 
     applyDevice: (d) =>
       set((s) => {
