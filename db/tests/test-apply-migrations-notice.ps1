@@ -38,7 +38,7 @@ try {
     # second run: reset the tracking row so every file re-runs against existing objects -> "already exists, skipping" NOTICEs
     Psql-Out 'DELETE FROM schema_migrations' | Out-Null
     & $apply -Dsn $Dsn -Direction up
-    Check ((Psql-Out 'SELECT version || chr(32) || dirty FROM schema_migrations') -eq '2 f') 'second up (with NOTICEs) reaches version 2, clean'
+    Check ((Psql-Out 'SELECT version::text || chr(32) || CASE WHEN dirty THEN ''dirty'' ELSE ''clean'' END FROM schema_migrations') -eq '2 clean') 'second up (with NOTICEs) reaches version 2, clean'
 
     & $apply -Dsn $Dsn -Direction up   # nothing pending
     & $apply -Dsn $Dsn -Direction down
