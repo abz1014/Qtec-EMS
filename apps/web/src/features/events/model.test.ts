@@ -3,6 +3,7 @@ import type { EventItem } from '@/shared/api/types';
 import {
   dayHeading,
   detailSummary,
+  fmtDurationMs,
   flattenPages,
   fmtEventTime,
   groupByDay,
@@ -80,5 +81,14 @@ describe('detail', () => {
   });
   it('pretty-prints JSON', () => {
     expect(prettyDetail({ a: 1 })).toBe('{\n  "a": 1\n}');
+  });
+});
+
+describe('offline duration', () => {
+  it('formats offline_ms as a readable duration', () => {
+    expect(fmtDurationMs(1959)).toBe('2 s');
+    expect(fmtDurationMs(63000)).toBe('1 min 3 s');
+    expect(fmtDurationMs(7500000)).toBe('2 h 5 min');
+    expect(detailSummary({ offline_ms: 27000 })).toBe('offline for 27 s');
   });
 });

@@ -74,6 +74,22 @@ func (s *scheduler) peek() *task {
 // pop removes and returns the earliest task.
 func (s *scheduler) pop() *task { return heap.Pop(&s.h).(*task) }
 
+// expedite makes every slow task of dev due no later than now. It is used
+// when a device comes back from offline so its slow tags (demand, counters)
+// are refreshed at once instead of staying comm_fail until the next slow tick.
+func (s *scheduler) expedite(dev *registry.Device, now time.Time) {
+	changed := false
+	for _, t := range s.h {
+		if t.dev == dev && t.slow() && t.due.After(now) {
+			t.due = now
+			changed = true
+		}
+	}
+	if changed {
+		heap.Init(&s.h)
+	}
+}
+
 // alignNext returns the first multiple of iv strictly after t.
 func alignNext(t time.Time, iv time.Duration) time.Time {
 	return t.Truncate(iv).Add(iv)

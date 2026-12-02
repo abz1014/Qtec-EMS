@@ -180,15 +180,25 @@ export function fmtEventExact(iso: string): string {
   return `${date}, ${fmtEventTime(iso)}.${ms} PKT`;
 }
 
+/** "1959" ms -> "2 s", 63000 -> "1 min 3 s", 7500000 -> "2 h 5 min". */
+export function fmtDurationMs(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total} s`;
+  const m = Math.floor(total / 60);
+  if (m < 60) return total % 60 ? `${m} min ${total % 60} s` : `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
 /** One-line summary of an event's detail, e.g. "reason: connection · devices: 5". */
 export function detailSummary(detail: Record<string, unknown>, max = 3): string {
   const parts: string[] = [];
   for (const [k, v] of Object.entries(detail)) {
     if (v === null || typeof v === 'object') continue;
-    const s = String(v);
+    const s = k === 'offline_ms' && typeof v === 'number' ? fmtDurationMs(v) : String(v);
     // paths and long strings are noise in a one-line summary; they live in the expanded view
     if (s.length > 40) continue;
-    parts.push(`${k.replace(/_/g, ' ')}: ${s}`);
+    parts.push(k === 'offline_ms' ? `offline for ${s}` : `${k.replace(/_/g, ' ')}: ${s}`);
     if (parts.length >= max) break;
   }
   return parts.join(', ');

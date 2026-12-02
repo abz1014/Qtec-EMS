@@ -44,7 +44,7 @@ export function MeterHeader({ id, device, devices, online, lastSeen }: MeterHead
                 ? online
                   ? `updated ${fmtAgo(lastSeen)}`
                   : `last seen ${fmtSince(lastSeen)}`
-                : 'no readings yet'}
+                : 'never connected'}
             </span>
           </div>
           <LiveIndicator />

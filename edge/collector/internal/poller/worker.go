@@ -195,6 +195,12 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 		w.sink.Enqueue(batch)
 	}
 
+	// A device that just came back: re-read its slow blocks now so demand and
+	// counters do not show comm_fail for up to a whole slow interval.
+	if probe && !out.CommFail {
+		w.sched.expedite(dev, time.Now())
+	}
+
 	// Next due time: an offline device is probed once per fast cycle.
 	aligned := t.slow()
 	if st.State() == quality.StateOffline && first {
