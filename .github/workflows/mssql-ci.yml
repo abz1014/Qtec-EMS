@@ -16,6 +16,11 @@ on:
       - "edge/collector/**"
       - ".github/workflows/mssql-ci.yml"
   workflow_dispatch:
+    inputs:
+      sizing:
+        description: "Also run the H8 sizing measurement (one synthetic meter-year, about 6 min per version)"
+        type: boolean
+        default: false
 
 concurrency:
   group: mssql-ci-${{ github.ref }}
@@ -126,3 +131,8 @@ jobs:
       - name: Go tests (applier, schema constraints, sync procs and grants, schema parity with PostgreSQL)
         working-directory: edge/collector
         run: go test -race -v -count=1 ./internal/mssql/... ./internal/testutil/mstest/... ./internal/jobs/... ./test/mssqlschema/... ./test/mssqlsync/...
+      - name: Sizing measurement (H8, manual runs only)
+        if: github.event_name == 'workflow_dispatch' && inputs.sizing
+        working-directory: edge/collector
+        timeout-minutes: 100
+        run: go test -tags sizing -run TestSizing -v -count=1 -timeout 95m ./test/mssqlsizing/
