@@ -25,7 +25,11 @@ export default defineConfig({
   build: {
     sourcemap: true,
     rollupOptions: {
-      output: { manualChunks: { echarts: ['echarts/core', 'echarts-for-react/lib/core'] } },
+      output: {
+        // echarts + zrender only (not echarts-for-react/react), so the chunk stays lazy.
+        manualChunks: (id) =>
+          /\/node_modules\/(echarts|zrender)\//.test(id) ? 'echarts' : undefined,
+      },
     },
   },
   test: {

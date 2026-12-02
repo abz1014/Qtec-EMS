@@ -28,8 +28,25 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/design/charts/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['echarts', 'echarts/*', 'echarts-for-react', 'echarts-for-react/*'],
+              message:
+                'Import charts from design/charts (EChart v2); only design/charts may import echarts.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['*.config.js', '*.config.ts', 'e2e/**/*.ts', 'scripts/**/*.mjs'],
     languageOptions: { globals: { ...globals.node } },
   },
-  { files: ['*.config.js', '*.config.ts'], languageOptions: { globals: { ...globals.node } } },
 );
