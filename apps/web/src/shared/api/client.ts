@@ -1,0 +1,97 @@
+import type {
+  Device,
+  DeviceLatest,
+  Energy,
+  EnergyGrain,
+  EventsPage,
+  Health,
+  Overview,
+  Trend,
+  ApiErrorBody,
+} from './types';
+
+/** '' in production (API serves the web app on the same origin); Vite proxies /api in development. */
+export const API_BASE = '';
+export const API_PREFIX = '/api/v1';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: ApiErrorBody | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+type Query = Record<
+  string,
+  string | number | boolean | readonly (string | number)[] | undefined | null
+>;
+
+export function buildUrl(path: string, query?: Query, base = API_BASE): string {
+  const params = new URLSearchParams();
+  for (const [k, val] of Object.entries(query ?? {})) {
+    if (val === undefined || val === null) continue;
+    if (Array.isArray(val)) for (const item of val) params.append(k, String(item));
+    else params.append(k, String(val));
+  }
+  const qs = params.toString();
+  return `${base}${API_PREFIX}${path}${qs ? `?${qs}` : ''}`;
+}
+
+export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
+  const res = await fetch(buildUrl(path, query), {
+    ...init,
+    headers: { Accept: 'application/json', ...init?.headers },
+  });
+  if (!res.ok) {
+    let body: ApiErrorBody | null = null;
+    try {
+      body = (await res.json()) as ApiErrorBody;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+const enc = encodeURIComponent;
+
+/** All endpoints in one place. Pages never call fetch directly. */
+export const api = {
+  health: (signal?: AbortSignal) => request<Health>('/health', undefined, { signal }),
+  overview: (signal?: AbortSignal) => request<Overview>('/overview', undefined, { signal }),
+  devices: (signal?: AbortSignal) => request<Device[]>('/devices', undefined, { signal }),
+  device: (id: string, signal?: AbortSignal) =>
+    request<Device>(`/devices/${enc(id)}`, undefined, { signal }),
+  deviceLatest: (id: string, signal?: AbortSignal) =>
+    request<DeviceLatest>(`/devices/${enc(id)}/latest`, undefined, { signal }),
+  deviceTags: (id: string, signal?: AbortSignal) =>
+    request<unknown[]>(`/devices/${enc(id)}/tags`, undefined, { signal }),
+  trend: (
+    id: string,
+    key: string,
+    q: { from: string; to: string; maxPoints?: number },
+    signal?: AbortSignal,
+  ) => request<Trend>(`/devices/${enc(id)}/tags/${enc(key)}/trend`, q, { signal }),
+  energy: (
+    q: { deviceId: string[]; tagKey: string[]; from: string; to: string; grain: EnergyGrain },
+    signal?: AbortSignal,
+  ) => request<Energy>('/energy', q, { signal }),
+  events: (
+    q: {
+      deviceId?: string;
+      kind?: string;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    },
+    signal?: AbortSignal,
+  ) => request<EventsPage>('/events', q, { signal }),
+};
+
+export const LIVE_URL = `${API_BASE}${API_PREFIX}/live`;

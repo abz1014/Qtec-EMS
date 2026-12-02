@@ -1,0 +1,51 @@
+# @qtech-ems/web
+
+Q-Tech EMS web frontend: React 18, Vite, TypeScript (strict), Tailwind CSS, TanStack Query, Apache ECharts, Zustand.
+In production the API serves the built `dist/` from the same origin, so the API base URL is empty.
+
+## Run
+
+```bash
+pnpm install                 # from the repo root
+pnpm --filter @qtech-ems/web dev          # http://localhost:5173, /api proxied to http://127.0.0.1:3118
+pnpm --filter @qtech-ems/web dev:mock     # simulated API + live stream, no backend needed (VITE_MOCK=1)
+pnpm --filter @qtech-ems/web lint | typecheck | test | build
+```
+
+Override the proxy target with `VITE_API_TARGET=http://host:port`. Mock mode only fakes `/overview`,
+`/devices`, `/devices/:id/latest`, `/health` and `/live`; other endpoints still go to the real API.
+The mock lives in `src/shared/api/mock` and is never bundled unless `VITE_MOCK=1`.
+
+## Structure
+
+```
+src/
+  app/            router (routes.tsx), shell/navigation (Shell.tsx), providers, theme switch
+  theme/          tokens.css - the one place for colours/surfaces (CSS variables, dark + light)
+  features/       one folder per screen: overview, meters, energy, events
+  shared/
+    api/          client.ts (typed fetch, ApiError, `api.*`), types.ts, queries.ts (react-query hooks), mock/
+    live/         store.ts (zustand), connection.ts (SSE + reconnect), useLive.ts (hooks)
+    lib/          format.ts, quality.ts, time.ts, useAnimatedNumber.ts
+    ui/           Card, MetricTile, QualityBadge, StatusDot, Sparkline, EChart, LiveIndicator, Clock
+```
+
+## Conventions
+
+- All HTTP goes through `shared/api/client.ts`; response shapes live only in `shared/api/types.ts`.
+- Live data: one `EventSource` (`connectLive`) feeds `liveStore`. Read it with `useLiveDevice`,
+  `useLiveValue`, `useLiveHistory`, `useLiveStatus`. When SSE is down the overview is polled every 5 s
+  and seeds the same store.
+- A value with quality other than 0/1 or `null` is never rendered as a number. Use `MetricTile`
+  or check `isDisplayable(q, v)`; show `—` plus the reason from `qualityInfo(q)`.
+- Colours come from tokens (`text-power`, `bg-surface`, ...). Amber (`power`) means energy, cyan (`live`) means live.
+  Add new colours in `tokens.css` and `tailwind.config.ts` only.
+- Quality and status are never colour-only: pair with text/glyph, keep semantic landmarks and focus styles.
+- Charts: use `shared/ui/EChart` (register extra ECharts parts there) and `cssColor('power')` for token colours.
+- Format numbers with `shared/lib/format` (`fmtKw`, `fmtKwh`, `fmtVolts`, `fmtAmps`, `fmtHz`, `fmtPf`). Site timezone is Asia/Karachi.
+
+## Add a page
+
+1. Create `src/features/<name>/<Name>Page.tsx` (add data hooks in the feature or in `shared/api/queries.ts`).
+2. Add the route in `src/app/routes.tsx` and a nav entry in `NAV` in `src/app/Shell.tsx`.
+3. Add tests next to the code (`*.test.ts(x)`, Vitest + Testing Library). `pnpm lint`, `typecheck`, `test` and `build` must pass; CI runs all four.
