@@ -4,8 +4,9 @@ import { EmptyState } from '@/design';
 function ComingLater({ title, items }: { title: string; items: string[] }) {
   return (
     <div className="mx-auto mt-8 max-w-xl">
+      <h1 className="mb-4 text-2xl font-semibold tracking-tight">{title}</h1>
       <EmptyState
-        title={title}
+        title="Not available yet"
         description="Available in a later release."
         action={
           <>
