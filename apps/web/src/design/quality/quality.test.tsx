@@ -1,0 +1,92 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import {
+  DataHealthPill,
+  NoDataHatch,
+  QualityPill,
+  QualityValue,
+  isDisplayable,
+  qualityMeta,
+} from './index';
+
+describe('quality rules', () => {
+  it('displayable only for good/stale with a finite number', () => {
+    expect(isDisplayable(0, 1)).toBe(true);
+    expect(isDisplayable(1, 0)).toBe(true);
+    for (const q of [2, 3, 4, null, undefined, 9]) expect(isDisplayable(q, 5)).toBe(false);
+    expect(isDisplayable(0, null)).toBe(false);
+    expect(isDisplayable(0, NaN)).toBe(false);
+    expect(isDisplayable(0, Infinity)).toBe(false);
+  });
+  it('unknown quality maps to comm fail', () => {
+    expect(qualityMeta(null).code).toBe(2);
+    expect(qualityMeta(99).code).toBe(2);
+  });
+});
+
+describe('QualityValue', () => {
+  it('good value renders number and unit', () => {
+    render(<QualityValue value={12.5} quality={0} unit="kW" />);
+    expect(screen.getByText('12.5')).toBeInTheDocument();
+    expect(screen.getByText(/kW/)).toBeInTheDocument();
+  });
+  it('stale shows the value with a stale marker', () => {
+    render(<QualityValue value={7} quality={1} staleMinutes={5} />);
+    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.getByText(/stale/)).toHaveTextContent('Last reading 5 min ago');
+  });
+  it.each([
+    [2, 'No communication'],
+    [3, 'Reading out of range — check meter'],
+    [4, 'Not measured by this meter'],
+  ])('quality %i never renders a number, shows dash + reason', (q, reason) => {
+    const { container } = render(<QualityValue value={42} quality={q} />);
+    expect(container).not.toHaveTextContent('42');
+    expect(screen.getByLabelText('no value')).toHaveTextContent('—');
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+  it('never renders 0 for bad quality with value 0', () => {
+    const { container } = render(<QualityValue value={0} quality={3} />);
+    expect(container.textContent).not.toMatch(/0/);
+  });
+  it('null value with good quality shows a dash', () => {
+    render(<QualityValue value={null} quality={0} />);
+    expect(screen.getByLabelText('no value')).toBeInTheDocument();
+    expect(screen.getByText('No reading')).toBeInTheDocument();
+  });
+});
+
+describe('QualityPill', () => {
+  it.each([
+    [0, 'ok', 'Good'],
+    [1, 'warn', 'Stale'],
+    [2, 'bad', 'No communication'],
+    [3, 'bad', 'Out of range'],
+    [4, 'nd', 'Not measured'],
+  ])('quality %i has shape %s and text %s', (q, shape, text) => {
+    const { container } = render(<QualityPill quality={q} />);
+    expect(container.querySelector(`svg[data-shape="${shape}"]`)).not.toBeNull();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+  it('hideGood hides a good pill', () => {
+    const { container } = render(<QualityPill quality={0} hideGood />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('DataHealthPill / NoDataHatch', () => {
+  it('shows percentage with a shape', () => {
+    const { container } = render(<DataHealthPill ratio={0.92} />);
+    expect(screen.getByText('92%')).toBeInTheDocument();
+    expect(container.querySelector('svg[data-shape="warn"]')).not.toBeNull();
+  });
+  it('unknown ratio is no-data, not 0%', () => {
+    const { container } = render(<DataHealthPill ratio={null} />);
+    expect(screen.getByText('unknown')).toBeInTheDocument();
+    expect(container.querySelector('svg[data-shape="nd"]')).not.toBeNull();
+  });
+  it('hatch has an accessible label', () => {
+    render(<NoDataHatch />);
+    expect(screen.getByRole('img', { name: 'No data' })).toBeInTheDocument();
+  });
+});
