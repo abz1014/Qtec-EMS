@@ -163,6 +163,7 @@ func TestRestartWhileDBDown(t *testing.T) {
 	e.waitLive(30*time.Second, devs, 2)
 	r2.stop()
 	s2 := r2.stats()
+	t.Logf("diag: s1=%+v inBuffer=%+v s2=%+v leftNow=%+v", s1, inBuffer, s2, probe.Stats())
 
 	assert.GreaterOrEqual(t, s2.WrittenBackfill, int64(inBuffer.Rows()), "instance 2 replayed the rows of instance 1")
 	assert.EqualValues(t, s1.Enqueued+s2.Enqueued, e.totalRows(),

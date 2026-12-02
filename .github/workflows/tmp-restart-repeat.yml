@@ -10,10 +10,6 @@ permissions:
 jobs:
   repeat:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [203f4b93e0ad413a9af0b32f065855441bfa3297, 557daa0bc8d0547f39b1fb1f94139a2ea3e6883e]
     services:
       postgres:
         image: timescale/timescaledb:2.32.1-pg17
@@ -26,8 +22,6 @@ jobs:
       EMS_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: edge/collector/go.mod
@@ -44,10 +38,13 @@ jobs:
           cd test/integration
           pids=()
           for i in 1 2 3 4 5 6; do
-            /tmp/integ.test -test.run '^TestRestartWhileDBDown$' -test.count=10 -test.v > /tmp/out$i.log 2>&1 &
+            EMS_IT_LOG=1 /tmp/integ.test -test.run '^TestRestartWhileDBDown$' -test.count=10 -test.v > /tmp/out$i.log 2>&1 &
             pids+=($!)
           done
           rc=0
           for p in "${pids[@]}"; do wait $p || rc=1; done
-          cat /tmp/out*.log | grep -E '^(--- |\s+outage_test|\s+Error:|\s+expected|\s+actual|FAIL|PASS)' | sort | uniq -c
+          grep -h -E '^(--- (PASS|FAIL))' /tmp/out*.log | sed 's/ (.*//' | sort | uniq -c
+          for f in /tmp/out*.log; do
+            awk '/^=== RUN   TestRestartWhileDBDown/{buf=""} {buf=buf $0 "\n"} /^--- FAIL: TestRestartWhileDBDown/{printf "%s", buf}' $f | cut -c1-500
+          done
           exit $rc
