@@ -7,6 +7,7 @@ Numbered, versioned, reviewed documents of the Q-Tech EMS. They describe the sys
 | ID | Title | Version | Date | Status |
 |---|---|---|---|---|
 | [EMS-DOC-001](EMS-DOC-001-architecture-and-development-record.md) | Architecture and Development Record | 1.0 | 2026-12-02 | Released |
+| [EMS-DOC-003](EMS-DOC-003-phase-a-foundation-plan.md) | Phase A “Foundation” Implementation Plan | 1.0 | 2026-12-02 | Approved for planning (open decisions pending) |
 
 ## Conventions
 
