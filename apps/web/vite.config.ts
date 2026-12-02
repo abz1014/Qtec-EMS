@@ -28,7 +28,7 @@ export default defineConfig({
       output: {
         // echarts + zrender only (not echarts-for-react/react), so the chunk stays lazy.
         manualChunks: (id) =>
-          /[\/]node_modules[\/](echarts|zrender)[\/]/.test(id) ? 'echarts' : undefined,
+          /\/node_modules\/(echarts|zrender)\//.test(id) ? 'echarts' : undefined,
       },
     },
   },

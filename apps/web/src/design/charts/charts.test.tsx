@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   buildBarOption,
   buildHeatmapOption,
@@ -184,19 +184,28 @@ describe('theme, colours, formatting', () => {
 
 describe('echarts registration', () => {
   it('registers heatmap, visualMap, markLine and markArea', async () => {
-    const noop = new Proxy(function () {}, {
-      get: (_t, k) => (k === 'measureText' ? () => ({ width: 0 }) : noop),
-      apply: () => noop,
-      set: () => true,
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(noop as never);
     const echarts = await import('echarts/core');
-    await import('./EChartCore');
-    const el = document.createElement('div');
-    Object.defineProperty(el, 'clientWidth', { value: 400 });
-    Object.defineProperty(el, 'clientHeight', { value: 200 });
-    const chart = echarts.init(el, undefined, { width: 400, height: 200 });
-    chart.setOption(
+    const { SVGRenderer } = await import('echarts/renderers');
+    await import('./EChartCore'); // registers the production module set
+    echarts.use(SVGRenderer); // test-only: headless SVG instead of canvas
+    const render = (o: unknown) => {
+      const c = echarts.init(null, undefined, {
+        renderer: 'svg',
+        ssr: true,
+        width: 400,
+        height: 200,
+      });
+      c.setOption(o as never);
+      const m = c as unknown as {
+        getModel: () => {
+          getSeriesByType: (t: string) => Array<{ get: (k: string) => unknown }>;
+          getComponent: (t: string) => unknown;
+        };
+      };
+      const model = m.getModel();
+      return { model, dispose: () => c.dispose() };
+    };
+    const heat = render(
       buildHeatmapOption({
         xLabels: ['0'],
         yLabels: ['Mon'],
@@ -205,33 +214,28 @@ describe('echarts registration', () => {
         reducedMotion: true,
       }),
     );
-    const model = chart.getModel();
-    expect(model.getSeriesByType('heatmap')).toHaveLength(1);
-    expect(model.getComponent('visualMap')).toBeTruthy();
-    chart.dispose();
-    const probe = (o: unknown, type: string) => {
-      const c = echarts.init(el, undefined, { width: 400, height: 200 });
-      c.setOption(o as never);
-      const found = c.getModel().getSeriesByType(type)[0];
-      c.dispose();
-      return found;
-    };
-    const line = buildLineOption({
-      series: [
-        {
-          name: 'a',
-          points: [
-            [1, null],
-            [2, 1],
-          ],
-        },
-      ],
-      palette: p,
-      reducedMotion: true,
-      limits: [{ value: 1, label: 'L' }],
-    });
-    const s = probe(line, 'line') as unknown as { get: (k: string) => unknown };
+    expect(heat.model.getSeriesByType('heatmap')).toHaveLength(1);
+    expect(heat.model.getComponent('visualMap')).toBeTruthy();
+    heat.dispose();
+    const line = render(
+      buildLineOption({
+        series: [
+          {
+            name: 'a',
+            points: [
+              [1, null],
+              [2, 1],
+            ],
+          },
+        ],
+        palette: p,
+        reducedMotion: true,
+        limits: [{ value: 1, label: 'L' }],
+      }),
+    );
+    const s = line.model.getSeriesByType('line')[0]!;
     expect(s.get('markLine')).toBeTruthy();
     expect(s.get('markArea')).toBeTruthy();
+    line.dispose();
   });
 });
