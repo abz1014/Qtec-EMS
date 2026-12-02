@@ -31,20 +31,20 @@ jobs:
           sudo apt-get update && sudo apt-get install -y postgresql-client
           chmod +x db/scripts/apply-migrations.sh
           db/scripts/apply-migrations.sh "$EMS_TEST_DSN" up
-      - name: Repeat under contention (6 processes x 10 runs, -race)
+      - name: Repeat under contention (6 processes x 20 runs, -race)
         working-directory: edge/collector
         run: |
           go test -race -c -o /tmp/integ.test ./test/integration
           cd test/integration
           pids=()
           for i in 1 2 3 4 5 6; do
-            EMS_IT_LOG=1 /tmp/integ.test -test.run '^TestRestartWhileDBDown$' -test.count=10 -test.v > /tmp/out$i.log 2>&1 &
+            EMS_IT_LOG=1 /tmp/integ.test -test.run '^TestRestartWhileDBDown$' -test.count=20 -test.v > /tmp/out$i.log 2>&1 &
             pids+=($!)
           done
           rc=0
           for p in "${pids[@]}"; do wait $p || rc=1; done
           grep -h -E '^(--- (PASS|FAIL))' /tmp/out*.log | sed 's/ (.*//' | sort | uniq -c
           for f in /tmp/out*.log; do
-            awk '/^=== RUN   TestRestartWhileDBDown/{buf=""} {buf=buf $0 "\n"} /^--- FAIL: TestRestartWhileDBDown/{printf "%s", buf}' $f | cut -c1-500
+            awk '/^=== RUN   TestRestartWhileDBDown/{buf=""} {buf=buf $0 "\n"} /^--- FAIL: TestRestartWhileDBDown/{printf "%s", buf}' $f | cut -c1-3000
           done
           exit $rc
