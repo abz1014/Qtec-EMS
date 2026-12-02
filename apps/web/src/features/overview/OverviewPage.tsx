@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import { api } from '@/shared/api/client';
 import { useOverview } from '@/shared/api/queries';
 import { Card } from '@/shared/ui';
-import { useLiveStore } from '@/shared/live/store';
+import { liveStore, useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { useTheme } from '@/app/theme';
 import { MeterCard } from './MeterCard';
@@ -21,6 +22,34 @@ export function OverviewPage() {
     () => sumHistories(rows.filter((r) => r.online).map((r) => history[r.id] ?? [])),
     [rows, history],
   );
+
+  // Backfill the last 5 minutes (1-minute averages) once per device so sparklines have a shape at load.
+  const deviceIds = overview.data?.devices.map((d) => d.id).join(',') ?? '';
+  useEffect(() => {
+    if (!deviceIds) return;
+    const ctl = new AbortController();
+    const to = new Date();
+    const from = new Date(to.getTime() - 5 * 60_000);
+    for (const id of deviceIds.split(',')) {
+      api
+        .trend(
+          id,
+          'p_total',
+          { from: from.toISOString(), to: to.toISOString(), maxPoints: 10 },
+          ctl.signal,
+        )
+        .then((tr) =>
+          liveStore.getState().seedHistory(
+            id,
+            tr.points.flatMap((p) =>
+              p.avg === null ? [] : [{ t: Date.parse(p.ts) + 30_000, v: p.avg }],
+            ),
+          ),
+        )
+        .catch(() => undefined);
+    }
+    return () => ctl.abort();
+  }, [deviceIds]);
 
   if (overview.isPending) {
     return (

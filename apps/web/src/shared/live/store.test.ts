@@ -22,6 +22,20 @@ describe('live store', () => {
     expect(store.getState().history['a']!.map((p) => p.v)).toEqual([10, 12]);
   });
 
+  it('seedHistory prepends only points older than the live history', () => {
+    const store = createLiveStore();
+    const base = Date.UTC(2026, 0, 1, 0, 0, 100);
+    store
+      .getState()
+      .applyUpdate({ device_id: 'a', key: 'p_total', v: 5, q: 0, t: new Date(base).toISOString() });
+    store.getState().seedHistory('a', [
+      { t: base + 1000, v: 99 },
+      { t: base - 60_000, v: 3 },
+      { t: base - 120_000, v: 2 },
+    ]);
+    expect(store.getState().history['a']!.map((p) => p.v)).toEqual([2, 3, 5]);
+  });
+
   it('ignores stale (older) updates', () => {
     const store = createLiveStore();
     store.getState().applyUpdate({ device_id: 'a', key: 'p_total', v: 5, q: 0, t: t(10) });

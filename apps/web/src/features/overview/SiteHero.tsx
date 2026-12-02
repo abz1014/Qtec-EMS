@@ -48,7 +48,9 @@ export function SiteHero({
         type: 'value',
         show: false,
         scale: true,
-        min: (v: { min: number; max: number }) => Math.max(0, v.min - (v.max - v.min) * 0.8),
+        min: (v: { min: number; max: number }) =>
+          // floor the padding at 10 % of the peak so near-flat real data is not blown up into a cliff
+          Math.max(0, v.min - Math.max((v.max - v.min) * 0.8, v.max * 0.1)),
       },
       series: [
         {
