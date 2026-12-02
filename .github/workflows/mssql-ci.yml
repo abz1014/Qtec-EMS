@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       sizing:
-        description: "Also run the H8 sizing measurement (one synthetic meter-year, about 30-60 min per version)"
+        description: "Also run the H8 sizing measurement (one synthetic meter-year, about 6 min per version)"
         type: boolean
         default: false
 
