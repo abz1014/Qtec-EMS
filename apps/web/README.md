@@ -16,6 +16,21 @@ Override the proxy target with `VITE_API_TARGET=http://host:port`. Mock mode fak
 `/devices/:id/latest`, `/health` and `/live`; other endpoints still go to the real API.
 The mock lives in `src/shared/api/mock` and is never bundled unless `VITE_MOCK=1`.
 
+## End-to-end tests, budgets and benchmark
+
+Playwright (chromium only) runs in `e2e/` against `vite preview` of a `--mode mock` build, so data is
+deterministic (`.env.mock` sets `VITE_MOCK=1` and is committed on purpose). The first run installs nothing for
+you: run `pnpm --filter @qtech-ems/web exec playwright install chromium` once.
+
+```bash
+pnpm --filter @qtech-ems/web e2e         # every route renders, legacy redirects, keyboard nav, theme, reduced motion, 390 px menu
+pnpm --filter @qtech-ems/web build && pnpm --filter @qtech-ems/web budget   # gzip budgets: shell+dashboard <= 300 KB, ECharts <= 350 KB
+pnpm --filter @qtech-ems/web bench       # live store tick, 50 devices x 28 tags <= 4 ms (median)
+```
+
+Specs avoid clock values (the mock engine uses `Date.now()`), so they are time-tolerant. A failed run leaves a
+trace under `e2e/test-results/`; open it with `pnpm exec playwright show-trace <trace.zip>`.
+
 ## Structure
 
 ```
