@@ -10,6 +10,7 @@ import {
   MarkLineComponent,
   MarkAreaComponent,
   AriaComponent,
+  TitleComponent,
 } from 'echarts/components';
 import { LegacyGridContainLabel } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
@@ -30,6 +31,7 @@ echarts.use([
   MarkLineComponent,
   MarkAreaComponent,
   AriaComponent,
+  TitleComponent,
   LegacyGridContainLabel,
   CanvasRenderer,
 ]);
