@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -159,8 +160,11 @@ func TestSmokeWithDatabase(t *testing.T) {
 	}
 	assert.Positive(t, n(`SELECT count(*) FROM counter_reading`))
 	assert.Positive(t, n(`SELECT count(*) FROM sample`))
-	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_start'`))
-	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_stop'`))
+	// Sink.Close persists service_stop before Run returns, so no polling is needed; the
+	// message says where the event went if it ever is not in the database.
+	stats := fmt.Sprintf("sink stats at exit: %+v", a.Sink().Stats())
+	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_start'`), stats)
+	assert.Equal(t, 1, n(`SELECT count(*) FROM event WHERE kind='service_stop'`), stats)
 }
 
 func TestDriverOptionsCarrySerialSettings(t *testing.T) {
