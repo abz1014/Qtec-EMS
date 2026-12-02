@@ -39,6 +39,8 @@ export interface LiveState {
   applyDevice: (d: LiveDeviceState) => void;
   /** Polling fallback: seed the store from /overview. */
   applyOverview: (o: Overview) => void;
+  /** Prepend backfilled points (older than anything already held) so sparklines are not empty at load. */
+  seedHistory: (id: string, points: HistoryPoint[]) => void;
   reset: () => void;
 }
 
@@ -118,6 +120,18 @@ export const createLiveStore = () =>
           devices[d.id] = { online: d.online, values };
         }
         return { devices };
+      }),
+
+    seedHistory: (id, points) =>
+      set((s) => {
+        const cur = s.history[id] ?? [];
+        const firstT = cur.length ? cur[0]!.t : Infinity;
+        const cutoff = (cur.length ? cur[cur.length - 1]!.t : Date.now()) - HISTORY_WINDOW_MS;
+        const older = points
+          .filter((p) => Number.isFinite(p.t) && p.t < firstT && p.t >= cutoff)
+          .sort((a, b) => a.t - b.t);
+        if (!older.length) return s;
+        return { history: { ...s.history, [id]: [...older, ...cur] } };
       }),
 
     reset: () => set({ status: 'connecting', devices: {}, history: {}, lastEventAt: null }),
