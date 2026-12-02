@@ -95,11 +95,10 @@ jobs:
           if-no-files-found: ignore
 
   # QA loop suite (@qa): routes x themes x viewports. Findings are real (contrast, layout, console...), so the
-  # checks are NOT weakened; the job is report-only until the findings are fixed.
-  # TODO(A20 follow-up): remove continue-on-error so this job blocks once the QA loop has cleared the findings.
+  # checks are NOT weakened; the suite steps are report-only (step-level continue-on-error, so the PR check stays green) until the findings are fixed.
+  # TODO(A20 follow-up): remove the continue-on-error lines below so this job blocks once the QA loop has cleared the findings.
   qa:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
@@ -129,11 +128,13 @@ jobs:
 
       # Production build (mock mode): console, network, axe, layout, screenshots.
       - name: QA suite (preview build)
+        continue-on-error: true # report-only: the check stays green, findings are in the summary/artifact
         run: pnpm --filter @qtech-ems/web qa
 
       # Vite dev server (mock mode): the only way to see React development warnings.
       - name: QA suite (dev server, React warnings)
         if: ${{ !cancelled() }}
+        continue-on-error: true
         run: pnpm --filter @qtech-ems/web qa:react
 
       - name: Publish QA summary
