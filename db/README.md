@@ -66,3 +66,13 @@ PowerShell: add `-Steps N` to limit (0 or omitted = all). Down leaves the timesc
 ## Quality codes
 
 0 good, 2 comm_fail, 3 bad_value, 4 config_error. 1 (stale) is cache-only and never stored.
+
+## SQL Server (`db/mssql`)
+
+Canonical SQL Server schema for the hybrid / option 3 plan; contract: [../docs/db-contract.md](../docs/db-contract.md).
+
+- `mssql/migrations/NNNN_name.up.sql` / `.down.sql` - T-SQL scripts split on `GO` lines (0001 meta, 0002 time series, 0003 aggregates and energy, 0004 views and `rpt`, 0005 `ops` and roles). One transaction per file unless the first line is `-- ems:no-transaction`.
+- `mssql/scripts/bootstrap.sql` - run once by an admin: creates the database, enables RCSI and snapshot isolation, recovery SIMPLE, logins `ems_sync` / `ems_report` (passwords are sqlcmd variables).
+- `mssql/scripts/apply-migrations.ps1` - sqlcmd applier (`-Dsn sqlserver://...?database=NAME -Direction up|down [-Steps N]`).
+- Go applier: `edge/collector/internal/mssql/migrate`. Both keep golang-migrate's `dbo.schema_migrations(version bigint PK, dirty bit)`, so `migrate -database sqlserver://... version` works (golang-migrate cannot run `GO` batches itself).
+- Tests need a server: set `EMS_TEST_MSSQL_DSN` (see `internal/testutil/mstest`); CI: `.github/workflows/mssql-ci.yml`.
