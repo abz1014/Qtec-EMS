@@ -34,8 +34,19 @@ if ($PasswordFile) {
 }
 
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-$db = (& $psql -X -q -At -v ON_ERROR_STOP=1 -d $Dsn -c 'SELECT current_database()' | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $db) { throw 'could not determine database name' }
+# psql stderr (NOTICE/WARNING) must not abort under Windows PowerShell 5.1: relax EAP, quiet notices, judge by exit code only
+$prev = $ErrorActionPreference; $prevOpts = $env:PGOPTIONS
+$ErrorActionPreference = 'Continue'
+$env:PGOPTIONS = ((@($prevOpts, '-c client_min_messages=warning') | Where-Object { $_ }) -join ' ')
+try {
+    $dbOut = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $Dsn -c 'SELECT current_database()' 2>&1)
+    $dbRc = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prev
+    if ($null -eq $prevOpts) { Remove-Item Env:\PGOPTIONS -ErrorAction SilentlyContinue } else { $env:PGOPTIONS = $prevOpts }
+}
+$db = (($dbOut | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
+if ($dbRc -ne 0 -or -not $db) { throw 'could not determine database name' }
 
 $out = Join-Path $Dir ("{0}-{1}.dump" -f $db, (Get-Date -Format 'yyyyMMdd-HHmmss'))
 Write-Host "[backup] $masked -> $out"

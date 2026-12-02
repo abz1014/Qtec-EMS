@@ -146,3 +146,43 @@ jobs:
           cp "$(ls "$RUNNER_TEMP"/backups/ems_src-*.dump.sha256 | head -n 1)" "$bad.sha256"
           echo junk >> "$bad"
           if db/scripts/restore.sh -b "$bad" -a "$ADMIN_DSN" -t ems_should_not_exist; then echo "corrupted dump was accepted"; exit 1; fi
+
+  # apply-migrations.ps1 must not abort on psql NOTICE output (stderr) under Windows PowerShell 5.1 or pwsh 7.
+  # Windows runners cannot host the TimescaleDB service container, so this uses the runner's own PostgreSQL
+  # with throwaway migrations that emit "already exists, skipping" NOTICEs (db/tests/test-apply-migrations-notice.ps1).
+  powershell-notice:
+    runs-on: windows-latest
+    env:
+      PGPASSWORD: postgres
+      NOTICE_DSN: postgres://postgres@127.0.0.1:55432/ems_notice?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start a scratch PostgreSQL
+        shell: pwsh
+        run: |
+          $bin = if ($env:PGROOT) { Join-Path $env:PGROOT 'bin' } else { 'C:\Program Files\PostgreSQL\17\bin' }
+          if (-not (Test-Path (Join-Path $bin 'initdb.exe'))) { throw "initdb not found in $bin" }
+          $data = Join-Path $env:RUNNER_TEMP 'pgdata'
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'pw.txt') -Value 'postgres' -Encoding ascii
+          & "$bin\initdb.exe" -D $data -U postgres -A scram-sha-256 --pwfile (Join-Path $env:RUNNER_TEMP 'pw.txt') | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
+          & "$bin\pg_ctl.exe" -D $data -o '-p 55432' -l (Join-Path $env:RUNNER_TEMP 'pg.log') -w start
+          if ($LASTEXITCODE -ne 0) { throw 'pg_ctl start failed' }
+          & "$bin\psql.exe" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U postgres -c 'CREATE DATABASE ems_notice'
+          if ($LASTEXITCODE -ne 0) { throw 'create database failed' }
+          "$bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: apply-migrations.ps1 up twice with NOTICEs (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\db\tests\test-apply-migrations-notice.ps1 -Dsn $env:NOTICE_DSN
+
+      - name: apply-migrations.ps1 up twice with NOTICEs (PowerShell 7)
+        shell: pwsh
+        run: .\db\tests\test-apply-migrations-notice.ps1 -Dsn $env:NOTICE_DSN
+
+      - name: backup.ps1 under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir (Join-Path $env:RUNNER_TEMP 'bk') -Keep 2
+          if (-not (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'bk') -Filter *.dump)) { throw 'no dump written' }

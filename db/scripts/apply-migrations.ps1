@@ -36,14 +36,35 @@ function Set-VerSql([int64]$v, [string]$dirty) {
     return "DELETE FROM schema_migrations; INSERT INTO schema_migrations (version, dirty) VALUES ($v, $dirty);"
 }
 
+# Runs psql so that stderr (NOTICE/WARNING) cannot abort the script: Windows PowerShell 5.1 turns native
+# stderr into a terminating error under $ErrorActionPreference='Stop'. Success is decided ONLY by the exit
+# code (psql runs with ON_ERROR_STOP=1). Returns stdout lines; stderr lines are echoed to the host.
+function Invoke-PsqlNative([string[]]$PsqlArgs) {
+    $prevEap = $ErrorActionPreference; $prevOpts = $env:PGOPTIONS
+    $ErrorActionPreference = 'Continue'
+    $env:PGOPTIONS = ((@($prevOpts, '-c client_min_messages=warning') | Where-Object { $_ }) -join ' ')
+    try {
+        $all = @(& $psql @PsqlArgs 2>&1)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+        if ($null -eq $prevOpts) { Remove-Item Env:\PGOPTIONS -ErrorAction SilentlyContinue } else { $env:PGOPTIONS = $prevOpts }
+    }
+    $stdout = @()
+    foreach ($o in $all) {
+        if ($o -is [System.Management.Automation.ErrorRecord]) { Write-Host "$o" } else { $stdout += $o }
+    }
+    if ($rc -ne 0) { throw "psql failed ($rc)" }
+    return $stdout
+}
+
 function Invoke-Psql([string[]]$PsqlArgs) {
-    & $psql -X -q -v ON_ERROR_STOP=1 @PsqlArgs
-    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE)" }
+    $out = Invoke-PsqlNative (@('-X', '-q', '-v', 'ON_ERROR_STOP=1') + $PsqlArgs)
+    foreach ($l in $out) { Write-Host "$l" }
 }
 
 function Get-Scalar([string]$sql) {
-    $out = & $psql -X -q -At -F ' ' -v ON_ERROR_STOP=1 -d $Dsn -c $sql
-    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE)" }
+    $out = Invoke-PsqlNative @('-X', '-q', '-At', '-F', ' ', '-v', 'ON_ERROR_STOP=1', '-d', $Dsn, '-c', $sql)
     return ($out | Out-String).Trim()
 }
 
