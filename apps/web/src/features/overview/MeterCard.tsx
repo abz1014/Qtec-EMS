@@ -11,7 +11,7 @@ export function MeterCard({ row }: { row: MeterRow }) {
   const kwh = fmtKwh(row.todayKwh);
   return (
     <Link
-      to={`/meters/${encodeURIComponent(row.id)}`}
+      to={`/diagrams/devices/${encodeURIComponent(row.id)}`}
       aria-label={`${row.name}, ${row.online ? 'online' : 'offline'}. Open meter details`}
       className="group block rounded-2xl transition-transform duration-300 hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
     >

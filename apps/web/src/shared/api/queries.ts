@@ -106,3 +106,21 @@ export function useEvents(
     refetchInterval: opts.refetchMs ?? false,
   });
 }
+
+const DAY_MS = 86_400_000;
+
+/** Data health over the last 24 h, refreshed every 60 s (the API caches for 60 s too). */
+export function useDataHealth() {
+  return useQuery({
+    queryKey: ['data-health', '24h'] as const,
+    queryFn: ({ signal }) => {
+      const to = new Date();
+      return api.dataHealth(
+        { from: new Date(to.getTime() - DAY_MS).toISOString(), to: to.toISOString() },
+        signal,
+      );
+    },
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+}

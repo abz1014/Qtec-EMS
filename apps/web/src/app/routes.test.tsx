@@ -1,0 +1,149 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appRoutes } from './routes';
+import { ThemeProvider } from './theme';
+
+// Page bodies are covered by their own tests; here they are stubs so only routing is under test.
+vi.mock('@/features/overview/OverviewPage', () => ({ OverviewPage: () => <h1>Overview page</h1> }));
+vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
+vi.mock('@/features/events/EventsPage', () => ({ EventsPage: () => <h1>Events page</h1> }));
+vi.mock('@/features/meters/MeterDetailPage', async () => {
+  const { useParams } = await import('react-router-dom');
+  return { MeterDetailPage: () => <h1>Meter {useParams().id}</h1> };
+});
+
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+function renderAt(path: string) {
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <ThemeProvider>
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), 'http://localhost').pathname;
+      if (p.endsWith('/devices')) return json([{ id: 'm1', name: 'Main' }]);
+      if (p.endsWith('/overview'))
+        return json({
+          generated_at: '',
+          devices: [{ id: 'm1', name: 'Main', online: false, last_seen: null, values: {} }],
+        });
+      if (p.endsWith('/data-health'))
+        return json({ pct: 97.25, goodSlots: 1, expectedSlots: 1, devices: [] });
+      return json({});
+    }),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('legacy redirects', () => {
+  const cases: [string, string, string][] = [
+    ['/', '/dashboards', 'Overview page'],
+    ['/meters', '/diagrams/devices/m1', 'Meter m1'],
+    ['/meters/m7', '/diagrams/devices/m7', 'Meter m7'],
+    ['/meters/a%20b', '/diagrams/devices/a%20b', 'Meter a b'],
+    ['/energy', '/trends/energy', 'Energy page'],
+    ['/events', '/alarms/events', 'Events page'],
+    ['/trends', '/trends/energy', 'Energy page'],
+    ['/alarms', '/alarms/events', 'Events page'],
+    ['/nope', '/dashboards', 'Overview page'],
+  ];
+  it.each(cases)('%s -> %s', async (from, to, heading) => {
+    const router = renderAt(from);
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(to);
+  });
+});
+
+describe('new routes', () => {
+  it.each([
+    ['/dashboards', 'Overview page'],
+    ['/diagrams/devices/m2', 'Meter m2'],
+    ['/trends/energy', 'Energy page'],
+    ['/alarms/events', 'Events page'],
+    ['/reports', 'Reports'],
+    ['/saved-reports', 'Saved Reports'],
+  ])('%s renders', async (path, heading) => {
+    renderAt(path);
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+  });
+
+  it('Reports and Saved Reports say they are coming later', async () => {
+    renderAt('/reports');
+    expect(await screen.findByText('Available in a later release.')).toBeInTheDocument();
+  });
+});
+
+describe('shell', () => {
+  it('has a skip link to main content', async () => {
+    renderAt('/dashboards');
+    const skip = screen.getByRole('link', { name: 'Skip to content' });
+    expect(skip).toHaveAttribute('href', '#main');
+    expect(document.getElementById('main')).toBeInTheDocument();
+  });
+
+  it('lists the six activities and marks the current one', async () => {
+    renderAt('/trends/energy');
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((a) => a.textContent),
+    ).toEqual(['Dashboards', 'Diagrams', 'Trends', 'Alarms', 'Reports', 'Saved Reports']);
+    expect(within(nav).getByRole('link', { name: 'Trends' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(nav).getByRole('link', { name: 'Reports' })).not.toHaveAttribute('aria-current');
+    expect(screen.getAllByText('All times Asia/Karachi (PKT, UTC+5)').length).toBeGreaterThan(0);
+  });
+
+  it('shows offline meter count and data health', async () => {
+    renderAt('/dashboards');
+    expect(await screen.findByText('97.3%')).toBeInTheDocument();
+    expect(await screen.findByText(/Offline meters/)).toHaveTextContent('Offline meters 1');
+  });
+
+  it('mobile menu opens, navigates and closes', async () => {
+    renderAt('/dashboards');
+    const btn = screen.getByRole('button', { name: 'Open menu' });
+    expect(btn).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById('mobile-nav')).toBeNull();
+    fireEvent.click(btn);
+    expect(screen.getByRole('button', { name: 'Close menu' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    const menu = document.getElementById('mobile-nav')!;
+    fireEvent.click(within(menu).getByRole('link', { name: 'Reports' }));
+    expect(await screen.findByRole('heading', { name: 'Reports' })).toBeInTheDocument();
+    expect(document.getElementById('mobile-nav')).toBeNull();
+  });
+});
+
+describe('PKT clock', () => {
+  afterEach(() => vi.useRealTimers());
+  it('shows Asia/Karachi time whatever the browser zone, and ticks', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-03-01T19:30:05Z')); // 00:30:05 on 2 March in PKT (UTC+5)
+    renderAt('/dashboards');
+    expect(screen.getByText(/00:30:05/)).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByText(/00:30:07/)).toBeInTheDocument();
+  });
+});
