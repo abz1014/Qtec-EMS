@@ -48,9 +48,19 @@ if ($PasswordFile) {
 }
 
 function Invoke-Psql([string]$dsn, [string]$sql) {
-    $r = & $psql -X -q -At -v ON_ERROR_STOP=1 -d $dsn -c $sql
-    if ($LASTEXITCODE -ne 0) { throw "psql failed ($LASTEXITCODE): $sql" }
-    ($r | Out-String).Trim()
+    # stderr NOTICE/WARNING must not abort under Windows PowerShell 5.1: relax EAP, quiet notices, judge by exit code only
+    $prevEap = $ErrorActionPreference; $prevOpts = $env:PGOPTIONS
+    $ErrorActionPreference = 'Continue'
+    $env:PGOPTIONS = ((@($prevOpts, '-c client_min_messages=warning') | Where-Object { $_ }) -join ' ')
+    try {
+        $all = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $dsn -c $sql 2>&1)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+        if ($null -eq $prevOpts) { Remove-Item Env:\PGOPTIONS -ErrorAction SilentlyContinue } else { $env:PGOPTIONS = $prevOpts }
+    }
+    if ($rc -ne 0) { throw "psql failed ($rc): $sql" }
+    (($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
 }
 
 if (-not $SkipChecksum) {
