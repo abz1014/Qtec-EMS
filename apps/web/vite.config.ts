@@ -37,5 +37,14 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
     css: false,
+    // Playwright specs live in e2e/ and are run by `pnpm e2e` / `pnpm qa`, not by Vitest.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/dist-mock/**',
+      'e2e/**',
+      // Timing benchmarks run alone via `pnpm bench` so parallel test workers cannot skew them.
+      ...(process.env.QTECH_BENCH ? [] : ['**/*.perf.test.ts']),
+    ],
   },
 });
