@@ -10,7 +10,7 @@
 | Title | Architecture and Development Record (first official development documentation) |
 | Version | 1.0 |
 | Date | 2 December 2026 |
-| Status | Released (first issue). Describes the system as of `origin/main` at commit `4eca70b` (PR #43) plus PR #45; the repository moves on, this document does not. |
+| Status | Released (first issue). Describes the system as of `origin/main` at commit `1ce39a9` (PR #44, merged 17:31 PKT on 2 December 2026); the repository moves on, this document does not. |
 | Owner | Q-Tech EMS team |
 | Audience | Q-Tech engineers, managers and future team members |
 | Source of truth | This file in the repository: `docs/official/EMS-DOC-001-architecture-and-development-record.md`. A Word copy (`EMS-DOC-001.docx`) is generated from it for sharing. If the two differ, the repository wins. |
@@ -45,7 +45,7 @@ In two days (1 and 2 December 2026) the team went from an approved plan to a wor
 - **Safety and reliability (Phase 7 item):** a stall watchdog that restarts the collector if polling hangs.
 - **SQL Server hybrid path:** waves 1 and 2 of the plan are built (canonical schema, sync schema, jobs, sizing); waves 3 and 4 and the final switch to SQL Server are pending client answers.
 
-The work was done by one product owner directing an orchestrating AI engineer that plans, reviews and merges, a planner agent, and up to five parallel worker agents, each in its own git worktree. 44 pull requests were merged between 02:56 on 2 December and the time of writing (26 in the overnight run, 18 later on 2 December, counting #45). Every change went through a pull request and CI.
+The work was done by one product owner directing an orchestrating AI engineer that plans, reviews and merges, a planner agent, and up to five parallel worker agents, each in its own git worktree. 45 pull requests were merged between 02:56 on 2 December and the time of writing (26 in the overnight run, 19 later on 2 December, counting #44 and #45). Every change went through a pull request and CI.
 
 Nothing in the system has yet been verified against a physical meter. Phase 2b hardware tests, authentication, TLS, the alarm engine and cloud connectivity are planned and listed in sections 7 and 10.
 
@@ -536,7 +536,7 @@ Figure 10 shows where things run. The dev PC hosts three separate environments t
 | Overnight run | 2 Dec 02:56 to 05:28 | Pull requests #1 to #26 | Phase 3 (aggregates, energy, query layer, backup), Phase 2b RTU, Phase 4 API, Phase 7 watchdog, documentation |
 | SQL Server hybrid, waves 1 and 2 | 2 Dec 13:39 to 15:06 (plus fixes) | #27 to #36 | Plan and contract, seams, canonical schema, sync schema, jobs, sizing; fixes #32 and #33 |
 | Showcase foundation | 2 Dec 15:13 to 16:23 | #37 to #43 | Simulator load profiles, API additions, web app with four screens, real-data fixes, a real collector bug |
-| Test stability | 2 Dec 17:25 onward | #45 merged, #44 open | Root-cause fixes for flaky tests |
+| Test stability | 2 Dec 17:25 and 17:31 | #45 and #44 | Root-cause fixes for flaky tests and a migration race |
 
 Repository size at `origin/main` `0731450` (after #45): 78 commits, 371 tracked files, about 28,900 lines of Go (including tests), about 6,900 lines of web source and about 3,300 lines of documentation under `docs/`. The Go tree has about 408 test functions and the API and web packages about 184 test cases (counted from source; subtests are not counted separately).
 
@@ -555,7 +555,7 @@ Repository size at `origin/main` `0731450` (after #45): 78 commits, 371 tracked 
 
 ### 5.3 Pull requests
 
-The table lists every merged pull request, in number order, with the time it was merged on 2 December (PKT, from the GitHub merge timestamp) and the area. PR numbers are not strictly time ordered because workers finished in parallel; Figure 11 shows the actual order. #44 (open) is a fix for a CI flake described in section 6.4. #46 was a throw-away experiment PR (baseline repeat of a flaky test, never to be merged) and was closed.
+The table lists every merged pull request, in number order, with the time it was merged on 2 December (PKT, from the GitHub merge timestamp) and the area. PR numbers are not strictly time ordered because workers finished in parallel; Figure 11 shows the actual order. #44 and #45 are the root-cause fixes for CI flakes described in section 6.4. #46 was a throw-away experiment PR (baseline repeat of a flaky test, never to be merged) and was closed.
 
 | PR | Merged (PKT) | Area | What it delivered |
 |---|---|---|---|
@@ -602,6 +602,7 @@ The table lists every merged pull request, in number order, with the time it was
 | #41 | 2026-12-02 15:59 | web | Energy and Events pages |
 | #42 | 2026-12-02 15:47 | web | Meter Detail page |
 | #43 | 2026-12-02 16:23 | fix | Collector: re-read slow blocks right after a meter recovers; Never connected label; readable offline duration |
+| #44 | 2026-12-02 17:31 | fix | Down-migrations pause TimescaleDB jobs and wait for idle workers before dropping (root cause: deadlock and server segfault from dropping objects under running job workers) |
 | #45 | 2026-12-02 17:25 | fix | Sink Close finishes the in-flight write (root cause of flaky TestSmokeWithDatabase: service_stop diverted to the buffer) |
 
 ![Figure 11: Merge time of every pull request by area.](images/001/diagrams/09-pr-timeline.png)
@@ -624,7 +625,7 @@ Five GitHub Actions workflows gate every change:
 | `web-ci` | Linux, Node 22 | lint, typecheck, tests, build |
 | `mssql-ci` | Linux, SQL Server 2019 and 2022 containers beside TimescaleDB | PostgreSQL migrations, MSSQL migrations up and down, schema, sync, jobs and sizing tests |
 
-Latest runs on `main` at the time of writing: `collector-ci`, `api-ci` and `web-ci` were green on `4eca70b` (#43). `mssql-ci` was red on the 2022 container in the step "PostgreSQL migrations up, down, up", which matches the subject of PR #44 (down-migration against the TimescaleDB job scheduler); the SQL Server 2019 leg was green. The fix is PR #44 (open at the time of writing; see 6.4). This is stated openly because it is the kind of defect the process exists to catch.
+Latest runs on `main` at the time of writing: `collector-ci`, `api-ci` and `web-ci` were green on `4eca70b` (#43). `mssql-ci` was red on the 2022 container in the step "PostgreSQL migrations up, down, up"; the SQL Server 2019 leg was green. The cause was a race between down-migrations and the TimescaleDB job workers, fixed by PR #44 (merged 17:31; see 6.4); `mssql-ci` was green on the next run (`1ce39a9`). This is stated openly because it is the kind of defect the process exists to catch.
 
 ![Figure 13: Latest CI runs on main.](images/001/evidence/e04-ci-runs.jpg)
 
@@ -739,7 +740,7 @@ Each deviation is recorded as Decision / Reason / Alternatives / Status.
   - #11 (overnight): shutdown accounting and pacer timing.
   - #33: `TestRestartWhileDBDown`. The second instance was stopped about 0.4 s after start; a live flush in flight was diverted to the SQLite buffer. No data lost, but the test's accounting was wrong. Test fixed.
   - #45: `TestSmokeWithDatabase`. `Sink.Close` cancelled the run loop before flushing, so the final `service_stop` event could go to the buffer instead of the database. This is a product defect, not only a test defect: Close now completes the in-flight write. Merged at 17:25. Regression test `TestCloseLetsInFlightWriteFinish` fails before the fix.
-  - #44 (open): the PR title says it serialises down-migration job removal with the TimescaleDB scheduler; it matches the `mssql-ci` 2022 failure above (the PR body was still a work-in-progress note when this document was written). #46 was a throw-away baseline-repeat PR used to measure the flake before fixing it.
+  - #44: the original CI failure was `tuple concurrently deleted` in a down-migration. Stress runs showed the same class of fault more severely: TimescaleDB runs the jobs these migrations remove in background workers, and dropping objects under a running worker produced deadlocks (5 of 40 down runs on unfixed code) and once a server crash. The migration applier now pauses the jobs, waits for idle workers and resumes them afterwards; merged 17:31, and `mssql-ci` was green on the next run. #46 was a throw-away baseline-repeat PR (closed, never merged) used to measure the #45 flake before fixing it.
 - Status: ongoing.
 
 **5. Modbus Slave trial limit leads to emssim**
@@ -931,7 +932,8 @@ gantt
 | 16:23 | #43 presentation polish including the real collector bug (slow blocks not re-read after recovery) | GitHub |
 | about 16:27 | Final run-through of the showcase (screenshots in this document were taken from this stack) | orchestrator record; screenshot timestamps |
 | 17:16 | Documentation worktree created, EMS-DOC-001 started | git worktree |
-| 17:25 | #45 sink Close fix merged; #44 open | GitHub |
+| 17:25 | #45 sink Close fix merged | GitHub |
+| 17:31 | #44 down-migration job race fix merged | GitHub |
 | 18:40 | Start of quiet period: no heavy work on the dev PC | schedule |
 | 19:00 to 19:45 | Live presentation on the dev PC | schedule |
 | about 21:05 | Soak ends (T+8:00); then reboot, restart of emssim and `soak-post-reboot-check.ps1` | `docs/soak-test-2a.md`, `docs/MORNING-HANDOFF.md` |
@@ -1049,7 +1051,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 | ID | Risk | Mitigation | Status |
 |---|---|---|---|
 | R-01 | No test yet on a physical meter or a real RS-485 line (counter behaviour, PF sign, timing) | Phase 2b bench test: one PM5500 on a USB-RS485 adapter, hours of clean polling, one Karachi day of kWh against the meter display | Open |
-| R-02 | CI flakes hide or mimic real races | Root-cause every flake (6.4 item 4); #45 merged, #44 open | Active |
+| R-02 | CI flakes hide or mimic real races | Root-cause every flake (6.4 item 4); #44 and #45 merged | Active |
 | R-03 | The repository is public and `main` is not protected | Enable branch protection; confirm no secrets in history (none known); decide on visibility | Open |
 | R-04 | No authentication: anyone who can reach the API port can read data | Loopback-only defaults; authentication before exposure | Mitigated by default, not solved |
 | R-05 | Backups are on the same machine | Off-machine copy and restore drill (Phase 7) | Open |
@@ -1062,7 +1064,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 ### 10.3 Next steps
 
 1. Finish the soak, run the reboot check, write `soak-results-2a-<date>.md`, and decide whether to move `D:\Qtec-EMS` to `main` (take a backup first; migrations 0002 to 0006 are pending on `ems_dev`).
-2. Merge #44 and confirm `mssql-ci` is green on `main`.
+2. Confirm that all five workflows stay green on `main` after #44 and #45 (collector-ci was still running on `1ce39a9` when this was written).
 3. Obtain the client answers (D-02) and build hybrid waves 3 and 4 (streams, reconcile, conformance, runbook).
 4. Phase 2b hardware test of RTU and counters (R-01, R-09).
 5. Decide authentication and TLS (D-04), then build RBAC, audit log and HTTPS.
