@@ -1,4 +1,5 @@
 export * from './common';
+export * from './dashboard';
 export * from './devices';
 export * from './energy';
 export * from './events';

@@ -1,0 +1,124 @@
+import { useState, type ReactNode } from 'react';
+import { Button, Dialog, EmptyState, Pill, Skeleton } from '@/design';
+import { GadgetMenu } from './GadgetMenu';
+import type { GadgetSize } from './types';
+import './gadgets.css';
+
+export type FrameState =
+  | { state: 'loading' }
+  | { state: 'error'; message: string; retry?: () => void }
+  | { state: 'empty'; reason: string }
+  | { state: 'ready' };
+
+export interface GadgetFrameProps {
+  title: string;
+  /** Unit shown beside the title, e.g. "kWh". */
+  unit?: string | null;
+  /** Period pill text, e.g. "Today over yesterday". */
+  periodLabel: string;
+  /** "Today 00:00-16:25 · Asia/Karachi" */
+  subtitle: string;
+  status: FrameState;
+  /** The gadget body; rendered again, larger, inside the maximize dialog. */
+  children: (size: GadgetSize) => ReactNode;
+  /** Called by "Export CSV"; the item is disabled while there is nothing to export. */
+  onExportCsv?: () => void;
+}
+
+/** Edit arrives with the dashboard editor (A19). */
+export const EDIT_DISABLED_REASON = 'Editing is available once dashboards can be saved (A19)';
+
+function Body({ status, children }: { status: FrameState; children: ReactNode }) {
+  if (status.state === 'loading')
+    return (
+      <div className="gx-state" aria-busy="true" aria-label="Loading">
+        <Skeleton height={14} width="40%" />
+        <Skeleton height={90} />
+      </div>
+    );
+  if (status.state === 'error')
+    return (
+      <div className="gx-state" role="alert">
+        <EmptyState
+          title="Could not load this gadget"
+          description={status.message}
+          action={
+            status.retry && (
+              <Button size="sm" onClick={status.retry}>
+                Try again
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
+  if (status.state === 'empty')
+    return (
+      <div className="gx-state">
+        <EmptyState title="No data" description={status.reason} />
+      </div>
+    );
+  return <>{children}</>;
+}
+
+/** Gadget chrome: title with unit, period pill and subtitle, maximize, and the menu. */
+export function GadgetFrame({
+  title,
+  unit,
+  periodLabel,
+  subtitle,
+  status,
+  children,
+  onExportCsv,
+}: GadgetFrameProps) {
+  const [maximized, setMaximized] = useState(false);
+  const ready = status.state === 'ready';
+
+  return (
+    <article className="gx" aria-label={title}>
+      <header className="gx-h">
+        <h3 className="gx-t">
+          {title}
+          {unit && <span className="gx-u">{unit}</span>}
+        </h3>
+        <Pill>{periodLabel}</Pill>
+        <button
+          type="button"
+          className="q-btn ghost sm"
+          aria-label={`Maximize ${title}`}
+          onClick={() => setMaximized(true)}
+        >
+          <span aria-hidden="true">⤢</span>
+        </button>
+        <GadgetMenu
+          label={`${title} actions`}
+          items={[
+            { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
+            {
+              id: 'csv',
+              label: 'Export CSV',
+              onSelect: () => onExportCsv?.(),
+              disabledReason: ready && onExportCsv ? undefined : 'No data to export',
+            },
+            { id: 'edit', label: 'Edit', onSelect: () => {}, disabledReason: EDIT_DISABLED_REASON },
+          ]}
+        />
+      </header>
+      <p className="gx-s">{subtitle}</p>
+      <div className="gx-b">
+        <Body status={status}>{children('normal')}</Body>
+      </div>
+      <Dialog open={maximized} title={title} onClose={() => setMaximized(false)}>
+        <div className="gx-max">
+          <div className="gx-max-bar">
+            <span className="gx-s">{subtitle}</span>
+            <Button size="sm" onClick={() => setMaximized(false)}>
+              Close
+            </Button>
+          </div>
+          <Body status={status}>{children('large')}</Body>
+        </div>
+      </Dialog>
+    </article>
+  );
+}
