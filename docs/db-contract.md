@@ -1,0 +1,241 @@
+# Database contract (DB-neutral)
+
+Reference for the canonical Q-Tech EMS schema. It binds PostgreSQL/TimescaleDB (PG, system of record,
+migrations `db/migrations/0001..0006`) and Microsoft SQL Server (MSSQL, canonical for option 3,
+migrations `db/mssql/migrations`, task H1). Plan: [sqlserver-hybrid-plan.md](sqlserver-hybrid-plan.md)
+(section numbers below refer to it). MSSQL baseline: SQL Server 2019 feature set (2019, 2022, 2025 tested).
+
+Conformance tests live in `edge/collector/test/conformance` (plan section 8). Backends: `pg`,
+`mssql-replica` (option 2), `mssql-native` (option 3). A rule is conformant when its tests pass on all
+backends that exist in the phase. Tests marked `(H1)` are constraint/schema tests of task H1; their names
+are proposed here and are the names H1 must use. Names without a mark are listed in plan section 8.
+
+## 1. Rules
+
+| # | Rule | PG | MSSQL | Conformance test |
+|---|---|---|---|---|
+| R1 | Object and column names identical in both engines. MSSQL always brackets `[key]` (`KEY` is reserved). | native | native | `TestSchemaParity` (H1): compares `information_schema` table/column names of both engines |
+| R2 | Every timestamp is UTC, microsecond precision. No `datetimeoffset` in tables. Local time only in `rpt` views. | `timestamptz` | `datetime2(6)` (UTC) | `TestTimestampMicrosecondRoundTrip` (H1) |
+| R3 | Reporting day = calendar day in `Asia/Karachi` (fixed +05:00, no DST since 2009; contract valid from 2010). Hour buckets are plain UTC hours. | `time_bucket('1 day', t, 'Asia/Karachi')` | `DATEADD(hour,-5, CAST(CAST(DATEADD(hour,5,t) AS date) AS datetime2(6)))` | `TestKarachiOffsetEqualsAtTimeZone` (every day 2010-2040), `TestDailyBucketBoundaryKarachi` |
+| R3a | `AT TIME ZONE 'Pakistan Standard Time'` only where row counts are small (month boundaries, `rpt` local columns). | n/a | `AT TIME ZONE` | `TestKarachiOffsetEqualsAtTimeZone` |
+| R4 | Identifiers (`site.id`, `device.id`, `tag.key`, `event.kind`) are case-sensitive, code-point ordered. `ORDER BY` on identifiers is binary; PG queries needing the same order use `COLLATE "C"`. Free text (`name`) is not binary. | `text` | `varchar(n) COLLATE Latin1_General_100_BIN2`; free text `nvarchar(n)` | `TestIdentifierCaseSensitive` (H1: BIN2 case-sensitive uniqueness of `device.id`), `TestEventCursorOrder` |
+| R5 | `event.id` is lowercase hex UUID text; MSSQL `uniqueidentifier` is not used (different byte-group sort). Cursor `(time, id)` order identical. | `uuid` | `char(36) COLLATE Latin1_General_100_BIN2` + CHECK on format | `TestEventCursorOrder`, `TestEventIdFormatCheck` (H1) |
+| R6 | JSON is stored as PG's normalised `jsonb::text`; keys read as text (`->>` / `JSON_VALUE`). | `jsonb` | `nvarchar(max)` + `CHECK (ISJSON(col) = 1)` | `TestJsonCheckRejectsInvalid` (H1), `TestNonNumericModulusIsReset`, `TestRollover` |
+| R7 | Exact numerics for energy and counts; averages compared with relative tolerance 1e-9; counts, min/max, energy compared exactly. | `numeric(20,0)`, `double precision`, `integer` | `decimal(20,0)`, `float(53)`, `int` | `TestDailyEnergyEqualsCounterDelta`, `TestWeightedAverage`, `TestRollover` (64-bit modulus edge) |
+| R8 | Generated ids: `serial`/`bigserial` map to `int`/`bigint` with a sequence default (`NEXT VALUE FOR dbo.<t>_id_seq`). Explicit id values are accepted without `IDENTITY_INSERT`. Option 3 cutover: `ALTER SEQUENCE ... RESTART WITH max+1`. | `serial`, `bigserial` | `int`/`bigint` + `SEQUENCE` default | `TestExplicitIdInsertAccepted` (H1), `TestSequenceRestartAfterBackfill` (F8 rehearsal) |
+| R9 | Codes: quality 0/1/2/3/4 and energy status 0/1/2/3 mean the same in both engines (section 2). CHECKs carried over; PG boolean-equality checks rewritten as explicit OR forms in MSSQL. | CHECK | CHECK | `TestQualityCheckRejectsStale` (H1: quality 1 rejected), `TestSampleAvgNGoodCoupling` (H1), `TestEnergyStatusDeltaChecks` (H1: status 2 with delta rejected), `TestResetIsFlaggedNotSpike`, `TestBadQualityIgnored` |
+| R10 | Writes are idempotent by primary key. No `MERGE`. | `ON CONFLICT DO NOTHING` / `DO UPDATE` | `INSERT ... WHERE NOT EXISTS` (`UPDLOCK, HOLDLOCK`) inside a proc; `UPDATE` then `INSERT` for upserts | `TestIdempotent`, `TestReplayIdempotent` |
+| R11 | Energy interval semantics (seed, pairing, status, bucket ownership, rollover, modulus validation) are identical. | `ems_compute_energy` plpgsql | `ems_compute_energy` T-SQL (option 3) | `TestDailyEnergyEqualsCounterDelta`, `TestResetIsFlaggedNotSpike`, `TestGapSingleRowAndBackfill`, `TestRollover`, `TestNonNumericModulusIsReset`, `TestBadQualityIgnored`, `TestIdempotent`, `TestRecomputeChangesPropagate` (replica), `TestStaleRowsRemovedWhenWindowEmpty` (F1) |
+| R12 | Rollups: weighted average `SUM(avg*n_good)/NULLIF(SUM(n_good),0)`; `n_minutes` = number of 1-minute rows. | CAGG | table, filled by sync (option 2) or `ems_refresh_sample_rollups` (option 3) | `TestWeightedAverage`, `TestRecomputeChangesPropagate` |
+| R13 | Query layer semantics: resolution choice, grain, `complete` flag, unknown grain raises an error. | plpgsql | inline TVF (option 3) | `TestTrendResolution`, `TestEnergyDailyMatchesFixture`, `TestTrendPerformance` (525,600 rows, < 2 s), `TestUnknownGrainErrors` |
+| R14 | Replica fidelity (option 2): after sync, MSSQL equals PG, including deletions and late data. | n/a | `emsdb` | `TestRecomputeChangesPropagate`, `TestLateDataReconciled`, `TestTargetOutageResume`, `TestSourceOutageResume`, `TestReplayIdempotent` |
+| R15 | Retention defaults identical (section 6). | policies | `ops.retention_policy` | `TestRetentionBatchesBelowEscalation` (H6: batches <= 4000, rows older than policy only) |
+
+## 2. Codes
+
+Quality (`sample.quality`, `counter_reading.quality`, `sample_1m.quality`):
+
+| Code | Name | Meaning | Stored |
+|---|---|---|---|
+| 0 | good | value read and passed all checks | yes |
+| 1 | stale | exists only in the collector's live cache, computed on read | **never** (CHECK excludes it) |
+| 2 | comm_fail | device/connection unreachable; value NULL | yes |
+| 3 | bad_value | sentinel / NaN / Inf / out of range; value NULL | yes |
+| 4 | config_error | tag could not be read (e.g. rejected register); value NULL | yes |
+
+For `sample_1m.quality`: worst/representative quality of the minute. Stored CHECK: `quality IN (0,2,3,4)`.
+
+Energy status (`energy_1m.status`; hourly/daily `energy` sums status 0, 1, 3 only):
+
+| Code | Name | Meaning | `delta` |
+|---|---|---|---|
+| 0 | ok | consecutive minute slots, `delta = cur - prev` | not NULL |
+| 1 | gap | slots missing in between; whole delta on the first bucket, `span_minutes` = minutes covered | not NULL |
+| 2 | reset | counter went backwards, no valid rollover; flagged, no energy (no spike) | NULL |
+| 3 | rollover | counter wrapped at `tag.meta.rollover_modulus` (drop > modulus/2): `cur + modulus - prev` | not NULL |
+
+Rollover condition (all): `c < p`, `modulus > 0`, `p < modulus`, `c < modulus`, `2*(p - c) > modulus`
+(integer form of `> modulus/2`). Modulus is valid only when the meta text matches `^[0-9]{1,20}$`
+(MSSQL: length 1-20 and `NOT LIKE '%[^0-9]%'`); otherwise it counts as "no modulus".
+Tests: `TestRollover`, `TestNonNumericModulusIsReset`, `TestResetIsFlaggedNotSpike`.
+
+## 3. Mapping: every PG object of migrations 0001-0006
+
+Type mapping used below (rules R2, R4-R8): `text` id/key -> `varchar(n) BIN2`; free `text` -> `nvarchar(n)`;
+`timestamptz` -> `datetime2(6)`; `jsonb` -> `nvarchar(max)` + ISJSON; `boolean` -> `bit`; `smallint` ->
+`smallint`; `integer` -> `int`; `double precision` -> `float(53)`; `numeric(20,0)` -> `decimal(20,0)`.
+`n` values are the canonical lengths; `varchar(64)` for ids/keys unless stated. "Opt 2" / "Opt 3" =
+how the MSSQL object is populated (plan 4.2). Items marked **(added)** are PG objects absent from the
+plan's 4.2 table.
+
+### 3.1 Tables
+
+| Migration | PG object | Column / constraint (PG type) | MSSQL canonical | Opt 2 | Opt 3 |
+|---|---|---|---|---|---|
+| 0001 | `site` | table | `dbo.site` | meta upsert | collector `Sync` |
+| | | `id text PK` | `id varchar(64) BIN2 PK` | | |
+| | | `name text NOT NULL` | `name nvarchar(200) NOT NULL` | | |
+| | | `timezone text NOT NULL DEFAULT 'Asia/Karachi'` | `timezone varchar(64) NOT NULL DEFAULT 'Asia/Karachi'` | | |
+| | | `created_at timestamptz NOT NULL DEFAULT now()` | `created_at datetime2(6) NOT NULL DEFAULT SYSUTCDATETIME()` | | |
+| 0001 | `device` | table | `dbo.device` | meta upsert, never delete | collector `Sync` |
+| | | `id text PK` | `id varchar(64) BIN2 PK` | | |
+| | | `site_id text NOT NULL FK site(id)` | `site_id varchar(64) BIN2 NOT NULL FK dbo.site(id)` | | |
+| | | `name text NOT NULL` | `name nvarchar(200) NOT NULL` | | |
+| | | `template text NOT NULL` | `template varchar(64) NOT NULL` (**added** detail) | | |
+| | | `unit_id smallint NOT NULL` | `unit_id smallint NOT NULL` | | |
+| | | `connection text NOT NULL` | `connection nvarchar(200) NOT NULL` (**added** detail) | | |
+| | | `enabled boolean NOT NULL DEFAULT true` | `enabled bit NOT NULL DEFAULT 1` | | |
+| | | `meta jsonb NOT NULL DEFAULT '{}'` | `meta nvarchar(max) NOT NULL DEFAULT '{}'` + `CHECK ISJSON(meta)=1` | | |
+| 0001 | `tag` | table | `dbo.tag` | meta upsert, explicit id | collector `Sync` (sequence) |
+| | | `id serial PK` | `id int PK DEFAULT NEXT VALUE FOR dbo.tag_id_seq` | | |
+| | | `device_id text NOT NULL FK device(id)` | `device_id varchar(64) BIN2 NOT NULL FK dbo.device(id)` | | |
+| | | `key text NOT NULL` | `[key] varchar(64) BIN2 NOT NULL` | | |
+| | | `unit text` | `unit varchar(32) NULL` | | |
+| | | `is_counter boolean NOT NULL DEFAULT false` | `is_counter bit NOT NULL DEFAULT 0` | | |
+| | | `meta jsonb NOT NULL DEFAULT '{}'` | `meta nvarchar(max)` + ISJSON | | |
+| | | `UNIQUE (device_id, key)` | `UNIQUE (device_id, [key])` | | |
+| 0001 | `sample` (hypertable, by_range time) | table | `dbo.sample` | **empty** | collector writer |
+| | | `time timestamptz NOT NULL` | `time datetime2(6) NOT NULL` | | |
+| | | `tag_id integer NOT NULL FK tag(id)` | `tag_id int NOT NULL FK dbo.tag(id)` | | |
+| | | `value double precision` | `value float(53) NULL` | | |
+| | | `quality smallint NOT NULL` | `quality smallint NOT NULL` | | |
+| | | `PK (tag_id, time)` | `PK CLUSTERED (tag_id, time)`, `DATA_COMPRESSION = PAGE` | | |
+| | | `sample_quality_check CHECK quality IN (0,2,3,4)` | same name and CHECK | | |
+| 0001 | `counter_reading` (hypertable) | table | `dbo.counter_reading` | append stream | collector writer |
+| | | `time timestamptz NOT NULL` | `time datetime2(6) NOT NULL` | | |
+| | | `tag_id integer NOT NULL FK tag(id)` | `tag_id int NOT NULL FK dbo.tag(id)` | | |
+| | | `value numeric(20,0)` | `value decimal(20,0) NULL` | | |
+| | | `quality smallint NOT NULL` | `quality smallint NOT NULL` | | |
+| | | `PK (tag_id, time)` | `PK CLUSTERED (tag_id, time)`, PAGE | | |
+| | | `counter_reading_quality_check CHECK quality IN (0,2,3,4)` | same | | |
+| 0001 | `event` (hypertable) | table | `dbo.event` | append stream | collector writer |
+| | | `id uuid NOT NULL` | `id char(36) BIN2 NOT NULL` + CHECK lowercase hex 8-4-4-4-12 | | |
+| | | `time timestamptz NOT NULL` | `time datetime2(6) NOT NULL` | | |
+| | | `device_id text NULL FK device(id)` | `device_id varchar(64) BIN2 NULL FK dbo.device(id)` | | |
+| | | `kind text NOT NULL` | `kind varchar(64) BIN2 NOT NULL` | | |
+| | | `detail jsonb NOT NULL DEFAULT '{}'` | `detail nvarchar(max) NOT NULL DEFAULT '{}'` + ISJSON | | |
+| | | `PK (id, time)` | `PK (id, time)` | | |
+| 0001 **(added)** | index `event_device_time_idx (device_id, time DESC)` | | `IX event_device_time_idx (device_id, time DESC)` | | |
+| 0002 | `sample_1m` (hypertable, 7 d chunks) | table | `dbo.sample_1m` | append stream | collector writer; retention proc |
+| | | `bucket timestamptz NOT NULL` | `bucket datetime2(6) NOT NULL` | | |
+| | | `tag_id integer NOT NULL FK tag(id)` | `tag_id int NOT NULL FK dbo.tag(id)` | | |
+| | | `avg`, `min`, `max double precision` | `[avg]`, `[min]`, `[max] float(53) NULL` (bracketed) | | |
+| | | `n_good integer NOT NULL`, `n_total integer NOT NULL` | `int NOT NULL` | | |
+| | | `quality smallint NOT NULL` | `smallint NOT NULL` | | |
+| | | `PK (tag_id, bucket)` | `PK CLUSTERED (tag_id, bucket)`, PAGE | | |
+| | | `sample_1m_quality_check` quality IN (0,2,3,4) | same | | |
+| | | `sample_1m_counts_check` n_good >= 0 AND n_good <= n_total | same | | |
+| | | `sample_1m_avg_null_check` (n_good = 0) = (avg IS NULL) | `((n_good = 0 AND avg IS NULL) OR (n_good <> 0 AND avg IS NOT NULL))` | | |
+| | | `sample_1m_minmax_null_check` avg/min/max null together | `((avg IS NULL AND min IS NULL AND max IS NULL) OR (avg IS NOT NULL AND min IS NOT NULL AND max IS NOT NULL))` | | |
+| 0002 | CAGG `sample_1h` (`time_bucket('1 hour')`, real-time) | `bucket`, `tag_id`, `avg` (weighted), `min`, `max`, `n_good` (sum), `n_total` (sum), `n_minutes` (count) | table `dbo.sample_1h`, PK `(tag_id, bucket)`, same columns; `n_good`,`n_total` `bigint`, `n_minutes` `bigint` | range-replace copy | `ems_refresh_sample_rollups` |
+| 0002 | CAGG `sample_1d` (`time_bucket('1 day', bucket, 'Asia/Karachi')`) | same columns | table `dbo.sample_1d`, bucket by R3 expression | range-replace copy | same |
+| 0003 | `energy_1m` (hypertable, 7 d chunks) | table | `dbo.energy_1m` | range-replace copy | `ems_compute_energy` |
+| | | `bucket timestamptz NOT NULL` | `bucket datetime2(6) NOT NULL` | | |
+| | | `tag_id integer NOT NULL FK tag(id)` | `tag_id int NOT NULL FK dbo.tag(id)` | | |
+| | | `delta numeric(20,0)` | `delta decimal(20,0) NULL` | | |
+| | | `span_minutes integer NOT NULL` | `int NOT NULL` | | |
+| | | `status smallint NOT NULL` | `smallint NOT NULL` | | |
+| | | `prev_value`, `cur_value numeric(20,0)` | `decimal(20,0) NULL` | | |
+| | | `prev_time`, `cur_time timestamptz` | `datetime2(6) NULL` | | |
+| | | `PK (tag_id, bucket)` | `PK CLUSTERED (tag_id, bucket)`, PAGE | | |
+| | | `energy_1m_status_check` status IN (0,1,2,3) | same | | |
+| | | `energy_1m_reset_null_delta` status <> 2 OR delta IS NULL | `(status <> 2 OR delta IS NULL)` | | |
+| | | `energy_1m_delta_present` status = 2 OR delta IS NOT NULL | `(status = 2 OR delta IS NOT NULL)` | | |
+| 0003 | CAGG `energy_1h` (`time_bucket('1 hour')`) | `bucket`, `tag_id`, `energy` (sum delta, status 0,1,3), `n_ok`, `n_gap`, `n_reset` (counts of status 0/1/2), `minutes` (sum span_minutes) | table `dbo.energy_1h`, PK `(tag_id, bucket)`; `energy decimal(38,0)`, counts/minutes `bigint` | range-replace copy | refreshed inside `ems_compute_energy` |
+| 0003 | CAGG `energy_1d` (Karachi days) | same columns | table `dbo.energy_1d` | range-replace copy | same |
+| 0005 | `config_revision` | table | `dbo.config_revision` | sync, insert by id if missing | collector `Sync` |
+| | | `id bigserial PK` | `id bigint PK DEFAULT NEXT VALUE FOR dbo.config_revision_id_seq` | | |
+| | | `site_id text NOT NULL FK site(id)` | `site_id varchar(64) BIN2 NOT NULL FK dbo.site(id)` | | |
+| | | `sha256 text NOT NULL` (not unique) | `sha256 char(64) NOT NULL` (not unique) | | |
+| | | `spec jsonb NOT NULL` | `spec nvarchar(max) NOT NULL` + ISJSON | | |
+| | | `first_applied_at timestamptz NOT NULL DEFAULT now()` | `first_applied_at datetime2(6) NOT NULL DEFAULT SYSUTCDATETIME()` | | |
+| 0005 | index `config_revision_site_idx (site_id, id DESC)` | | `IX config_revision_site_idx (site_id, id DESC)` | | |
+| 0001 **(added)** | PG extension `timescaledb` | `CREATE EXTENSION` | not applicable | | |
+| T26 (db/README) **(added)** | `schema_migrations` (not in 0001-0006, created by applier) | `version bigint PK, dirty boolean` | `dbo.schema_migrations(version bigint PK, dirty bit NOT NULL)` | H1 | same |
+
+Type notes: `n_good`/`n_total` in the CAGGs are PG `bigint` (sum of integer); the energy sums are PG
+`numeric` (unbounded) and map to `decimal(38,0)` (exact, same values). Columns marked "detail" were not in the
+plan's table and are fixed here; H1 may adjust only lengths, never types or nullability.
+
+### 3.2 Functions, procedures, views
+
+| Migration | PG object | MSSQL canonical | Opt 2 | Opt 3 |
+|---|---|---|---|---|
+| 0003/0006 | `ems_compute_energy(p_from timestamptz, p_to timestamptz) returns integer` (0006 body: advisory lock, bucket ownership, modulus validation) | `dbo.ems_compute_energy(@from datetime2(6), @to datetime2(6))` proc returning row count, applock `ems_compute_energy` | not built (PG computes) | built (F1) |
+| 0003 **(added)** | `ems_energy_recent_job(job_id integer, config jsonb)` procedure: `ems_compute_energy(now() - 2 h, now())` | `emsdb jobs` entry `ems_energy_recent` (every 5 min, last 2 h), logged in `ops.job_run` | n/a | F3 |
+| 0003 **(added)** | `ems_energy_backfill_job(job_id integer, config jsonb)` procedure: `ems_compute_energy(now() - 8 d, now())` | `emsdb jobs` entry `ems_energy_backfill` (daily, last 8 d) | n/a | F3 |
+| 0004 | `ems_trend(p_tag_id integer, p_from timestamptz, p_to timestamptz, p_max_points integer DEFAULT 2000)` | `dbo.ems_trend(@tag_id int, @from datetime2(6), @to datetime2(6), @max_points int = 2000)` inline TVF | not built | F2 |
+| 0004 | `ems_energy(p_tag_ids integer[], p_from timestamptz, p_to timestamptz, p_grain text)` | `dbo.ems_energy(@tag_ids nvarchar(max) /* JSON array */, @from datetime2(6), @to datetime2(6), @grain varchar(16))` inline TVF | not built | F2 |
+| 0004 | view `energy_daily_v` | `dbo.energy_daily_v` (same columns) plus `rpt.energy_daily` | built (H1) | unchanged |
+| 0004 **(added)** | `COMMENT ON FUNCTION ems_trend`, `ems_energy`; `COMMENT ON VIEW energy_daily_v` | `MS_Description` extended properties (optional) | optional | optional |
+
+Signatures (return columns, in order; same names and meaning in both engines):
+
+| Function | Returns |
+|---|---|
+| `ems_trend` | `ts` (datetime2(6)), `avg` float(53), `min` float(53), `max` float(53), `n_good` bigint, `resolution` text (`'1m'`, `'1h'` or `'1d'`) |
+| `ems_energy` | `tag_id` int, `ts`, `energy` decimal, `n_ok` bigint, `n_gap` bigint, `n_reset` bigint, `minutes` bigint, `expected_minutes` bigint, `complete` bit/boolean |
+| `energy_daily_v` | `tag_id`, `tag_key`, `unit`, `device_id`, `device_name`, `day`, `energy`, `energy_kwh` (unit `Wh`: energy/1000), `energy_kvarh` (unit `VARh`: energy/1000), `n_ok`, `n_gap`, `n_reset`, `minutes` |
+
+Semantics (tests: `TestTrendResolution`, `TestEnergyDailyMatchesFixture`, `TestUnknownGrainErrors`):
+- `ems_trend`: span <= 2 d -> `1m`; <= 60 d -> `1h`; else `1d`. Steps up to the next coarser resolution while
+  `span / unit > max_points` (`max_points` NULL -> 2000, minimum 1). Span <= 0 returns no rows. Lower bound floored
+  to the resolution (Karachi day for `1d`), upper bound exclusive. Ordered by `ts`.
+- `ems_energy`: grain `hour` (`energy_1h`), `day` (`energy_1d`), `month` (`energy_1d` summed per Karachi month); any
+  other grain raises an error (PG `invalid_parameter_value`; MSSQL conversion error). `complete` = no reset, no gap
+  and `minutes = expected_minutes`, where expected = whole minutes of the bucket clipped to `[from, to]` and to now
+  (`now()` -> `SYSUTCDATETIME()`), minimum 0. Buckets without energy rows are not returned.
+- Rollover threshold, ownership and seed rules: section 2 and plan section 6.
+
+### 3.3 Policies, jobs, locks
+
+| Migration | PG object | Setting | MSSQL canonical | Opt 2 | Opt 3 |
+|---|---|---|---|---|---|
+| 0002 | CAGG policy `sample_1h` | start 35 d, end 1 h, every 15 min | `emsdb` stream (range-replace, last 3 h, 5 min) / job `sample_rollup_recent` | replicate | job (hourly 35 d `sample_rollup_policy`) |
+| 0002 | CAGG policy `sample_1d` | start 35 d, end 1 h, every 1 h | stream (current + previous Karachi day, 15 min) | replicate | same job |
+| 0002 | columnstore policy `sample` | after 7 d; segmentby `tag_id`, orderby `time DESC` | PAGE compression on clustered PK (plan 4.3); CCI archive tier = F9 | PAGE | F9 if needed |
+| 0002 | columnstore policy `sample_1m` | after 7 d; segmentby `tag_id`, orderby `bucket DESC` | PAGE | PAGE | F9 |
+| 0002 | retention `sample` | 90 d | `ops.retention_policy('sample', 90)` | table empty | `ops.apply_retention` |
+| 0002 | retention `sample_1m` | 730 d | `ops.retention_policy('sample_1m', 730)` (Express profile 180) | daily by `emsdb jobs` | same |
+| 0003 | job `ems_energy_recent_job` | every 5 min | see 3.2 | n/a | F3 |
+| 0003 | job `ems_energy_backfill_job` | every 1 day | see 3.2 | n/a | F3 |
+| 0003 | CAGG policy `energy_1h` | start 35 d, end 1 h, every 15 min | stream (last 3 h, 5 min) | replicate | inside `ems_compute_energy` |
+| 0003 | CAGG policy `energy_1d` | start 35 d, end 1 h, every 1 h | stream (2 Karachi days, 15 min) | replicate | inside `ems_compute_energy` |
+| 0003 | columnstore policy `counter_reading` | after 7 d; segmentby `tag_id`, orderby `time DESC` | PAGE | PAGE | F9 |
+| 0003 | columnstore policy `energy_1m` | after 7 d; segmentby `tag_id`, orderby `bucket DESC` | PAGE | PAGE | F9 |
+| 0003 | no retention for `counter_reading`, `energy_1m`, `energy_1h`, `energy_1d` | forever | `ops.retention_policy` rows absent or `keep_days = NULL` | - | - |
+| 0006 | `pg_advisory_xact_lock(297650028545)` (0x454D530001) in `ems_compute_energy` | serialises runs | `sp_getapplock @Resource='ems_compute_energy', @LockMode='Exclusive', @LockOwner='Transaction'` | n/a | F1 |
+| 0006 **(added)** | bucket ownership rule: run over `[p_from, p_to)` owns `energy_1m` rows with `floor(p_from) <= bucket < p_to AND cur_time < p_to` (all tags): deleted and regenerated; seed row before `floor(p_from)` and a last row ending beyond `p_to` are not owned | | same rule | n/a | F1 (`TestStaleRowsRemovedWhenWindowEmpty`) |
+
+PG-only objects with no MSSQL counterpart: hypertable chunking (`create_hypertable`), `timescaledb` extension,
+`add_job`. They are covered by `test/dbschema` and are not part of the contract.
+
+### 3.4 Objects added by MSSQL only (not PG)
+
+`sync.*` (state, stage, TVP types, procs), `rpt.*` (report views), `ops.*` (`job_run`, `retention_policy`,
+`apply_retention`): see plan sections 4.2, 5 and 6. They carry no PG equivalent.
+
+## 4. Retention defaults
+
+| Table | Default | Express profile | Notes |
+|---|---|---|---|
+| `sample` | 90 d | 90 d | filled from option 3 only |
+| `sample_1m` | 730 d | 180 d | |
+| `sample_1h`, `sample_1d` | forever | forever | `ems_refresh_sample_rollups` clamps `@from` to the `sample_1m` retention cutoff (fixes PG limitation 6) |
+| `counter_reading`, `energy_1m`, `energy_1h`, `energy_1d`, `event`, `config_revision` | forever | forever | |
+
+MSSQL retention deletes in `DELETE TOP (4000)` batches (below lock escalation). Reconcile lookback must be shorter
+than the smallest retention. Test: `TestRetentionBatchesBelowEscalation` (H6).
+
+## 5. Coverage checklist (migrations 0001-0006)
+
+| Migration | Objects | All mapped |
+|---|---|---|
+| 0001 | extension, `site`, `device`, `tag`, `sample`, `counter_reading`, `event`, `event_device_time_idx`, 3 hypertables | yes (3.1) |
+| 0002 | `sample_1m` + 4 CHECKs, CAGG `sample_1h`, `sample_1d`, 2 CAGG policies, 2 columnstore, 2 retention | yes (3.1, 3.3) |
+| 0003 | `energy_1m` + 3 CHECKs, `ems_compute_energy`, 2 job procedures, 2 jobs, CAGG `energy_1h`, `energy_1d` + 2 policies, 2 columnstore | yes (3.1-3.3) |
+| 0004 | `ems_trend`, `ems_energy`, `energy_daily_v`, comments | yes (3.2) |
+| 0005 | `config_revision`, `config_revision_site_idx` | yes (3.1) |
+| 0006 | `ems_compute_energy` replacement (advisory lock, ownership, modulus) | yes (3.2, 3.3) |
+
+Down-migrations drop the same objects and add none.
