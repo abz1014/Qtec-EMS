@@ -13,7 +13,8 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
+	_ "github.com/abz1014/Qtec-EMS/edge/collector/internal/storage/backends"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/tcpproxy"
 )
@@ -47,7 +48,7 @@ func TestOutageThroughProxyRealStoreAndBuffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := store.SpecFromRegistry(cfg, reg)
+	spec := storage.SpecFromRegistry(cfg, reg)
 	var dev, key string
 	for _, d := range reg.AllDevices() {
 		for _, ti := range reg.AllTags(d.ID) {
@@ -61,7 +62,7 @@ func TestOutageThroughProxyRealStoreAndBuffer(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	st, err := store.New(ctx, config.Database{
+	st, err := storage.Open(ctx, config.Database{
 		Host: paddr, Port: port, Name: cc.Database, User: cc.User,
 		SSLMode: "disable", ConnectTimeout: 2 * time.Second,
 	}, cc.Password)
@@ -170,7 +171,7 @@ func TestAggregateOutageThroughProxyRealStoreAndBuffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := store.SpecFromRegistry(cfg, reg)
+	spec := storage.SpecFromRegistry(cfg, reg)
 	var adev, akey, cdev, ckey string
 	for _, d := range reg.AllDevices() {
 		for _, ti := range reg.AllTags(d.ID) {
@@ -187,7 +188,7 @@ func TestAggregateOutageThroughProxyRealStoreAndBuffer(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	st, err := store.New(ctx, config.Database{
+	st, err := storage.Open(ctx, config.Database{
 		Host: paddr, Port: port, Name: cc.Database, User: cc.User,
 		SSLMode: "disable", ConnectTimeout: 2 * time.Second,
 	}, cc.Password)

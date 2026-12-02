@@ -25,7 +25,8 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/sampler"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/sink"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
+	_ "github.com/abz1014/Qtec-EMS/edge/collector/internal/storage/backends" // register the database backends
 )
 
 // Timing of the startup and shutdown steps.
@@ -62,7 +63,7 @@ type App struct {
 	cache    *live.Cache
 	counters *quality.CounterTracker
 	buf      *buffer.Buffer
-	st       *store.Store // nil when the database password is unavailable
+	st       storage.Backend // nil when the database password is unavailable
 	sink     *sink.Sink
 	workers  []*poller.Worker
 	sampler  *sampler.Sampler
@@ -80,11 +81,14 @@ type App struct {
 // (missing password): every call fails, so everything goes to the buffer.
 type noDB struct{ err error }
 
-func (n noDB) Ping(context.Context) error                 { return n.err }
-func (n noDB) Sync(context.Context, store.SyncSpec) error { return n.err }
-func (n noDB) Write(context.Context, model.Batch, store.Path) (store.WriteResult, error) {
-	return store.WriteResult{}, n.err
+func (n noDB) Ping(context.Context) error                   { return n.err }
+func (n noDB) Sync(context.Context, storage.SyncSpec) error { return n.err }
+func (n noDB) Write(context.Context, model.Batch, storage.Path) (storage.WriteResult, error) {
+	return storage.WriteResult{}, n.err
 }
+
+// Classify treats every noDB error as transient, as an unknown error is.
+func (n noDB) Classify(error) (bool, string) { return true, "" }
 
 // New builds every component. It does not touch the network: the database is
 // dialled lazily and the readers connect on first use.
@@ -127,7 +131,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		log.Warn("database password unavailable; running buffer-only", "err", perr)
 		sinkStore = noDB{err: perr}
 	} else {
-		st, err := store.New(context.Background(), cfg.Database, password)
+		st, err := storage.Open(context.Background(), cfg.Database, password)
 		if err != nil {
 			return nil, fmt.Errorf("app: %w", err)
 		}
@@ -141,7 +145,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		RetryInterval:  cfg.Database.RetryInterval,
 		CloseTimeout:   sinkCloseBudget,
 		DeadLetterPath: filepath.Join(filepath.Dir(cfg.Buffer.Path), "deadletter.jsonl"),
-	}, store.SpecFromRegistry(cfg, reg), log)
+	}, storage.SpecFromRegistry(cfg, reg), log)
 
 	for _, conn := range reg.Connections {
 		cc := conn.Config

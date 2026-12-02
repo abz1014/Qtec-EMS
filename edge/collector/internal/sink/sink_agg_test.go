@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
 
 var aggBase = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -130,7 +130,7 @@ func TestMemQueueOverflowDropOrderWithAggregates(t *testing.T) {
 	cfg := fastCfg()
 	cfg.MemQueueMax = 10
 	cfg.BatchSize = 1000
-	s := New(newFake(), nil, cfg, store.SyncSpec{}, quiet())
+	s := New(newFake(), nil, cfg, storage.SyncSpec{}, quiet())
 
 	ev := []model.Event{model.NewEvent("k", nil, nil), model.NewEvent("k", nil, nil)}
 	// 4 samples + 4 aggregates + 2 events + 4 counters = 14 rows, 4 over.
@@ -171,7 +171,7 @@ func TestAggregatesRequeuedWhenBufferFails(t *testing.T) {
 	fb.fail.Store(true)
 	cfg := fastCfg()
 	cfg.BatchSize = 1000
-	s := New(f, fb, cfg, store.SyncSpec{}, quiet())
+	s := New(f, fb, cfg, storage.SyncSpec{}, quiet())
 	s.Enqueue(model.Batch{Aggregates: aggs(0, 5), Samples: samples(0, 2)})
 	s.flush(context.Background(), context.Background(), true)
 	st := s.Stats()
@@ -253,7 +253,7 @@ func TestCloseFlushesAggregatesToBufferWhenDown(t *testing.T) {
 	f := newFake()
 	f.set(func(f *fakeStore) { f.down = true })
 	buf, _ := newBuf(t)
-	s := New(f, buf, fastCfg(), store.SyncSpec{}, quiet())
+	s := New(f, buf, fastCfg(), storage.SyncSpec{}, quiet())
 	s.Enqueue(model.Batch{Aggregates: aggs(0, 6)})
 	if err := s.Close(context.Background()); err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestCloseFlushesAggregatesToBufferWhenDown(t *testing.T) {
 func TestCloseFlushesAggregatesToStoreWhenUp(t *testing.T) {
 	f := newFake()
 	buf, _ := newBuf(t)
-	s := New(f, buf, fastCfg(), store.SyncSpec{}, quiet())
+	s := New(f, buf, fastCfg(), storage.SyncSpec{}, quiet())
 	s.Enqueue(model.Batch{Aggregates: aggs(0, 6)})
 	if err := s.Close(context.Background()); err != nil {
 		t.Fatal(err)

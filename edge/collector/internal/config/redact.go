@@ -84,3 +84,17 @@ func (c *Config) String() string {
 
 // GoString implements fmt.GoStringer (%#v).
 func (c *Config) GoString() string { return c.String() }
+
+// Database engine names for Database.Engine.
+const (
+	EnginePostgres  = "postgres"
+	EngineSQLServer = "sqlserver"
+)
+
+// EngineName returns the storage engine, defaulting to postgres.
+func (d Database) EngineName() string {
+	if d.Engine == "" {
+		return EnginePostgres
+	}
+	return d.Engine
+}

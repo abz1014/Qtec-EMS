@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -11,13 +11,14 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
-	"github.com/abz1014/Qtec-EMS/edge/collector/internal/store"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage/pg"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 // newStore creates a throwaway database, a Store on it and a raw connection.
 // It skips when EMS_TEST_DSN is unset.
-func newStore(t *testing.T) (*store.Store, *pgx.Conn) {
+func newStore(t *testing.T) (*pg.Store, *pgx.Conn) {
 	t.Helper()
 	dsn := pgtest.New(t)
 	cc, err := pgx.ParseConfig(dsn)
@@ -25,7 +26,7 @@ func newStore(t *testing.T) (*store.Store, *pgx.Conn) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s, err := store.New(ctx, config.Database{
+	s, err := pg.New(ctx, config.Database{
 		Host: cc.Host, Port: int(cc.Port), Name: cc.Database, User: cc.User,
 		SSLMode: "disable", ConnectTimeout: 5 * time.Second,
 	}, cc.Password)
@@ -41,13 +42,13 @@ func newStore(t *testing.T) (*store.Store, *pgx.Conn) {
 	return s, conn
 }
 
-func spec(devs ...string) store.SyncSpec {
-	sp := store.SyncSpec{Site: store.SiteSpec{ID: "site1", Name: "Site 1", Timezone: "Asia/Karachi"}}
+func spec(devs ...string) storage.SyncSpec {
+	sp := storage.SyncSpec{Site: storage.SiteSpec{ID: "site1", Name: "Site 1", Timezone: "Asia/Karachi"}}
 	for i, id := range devs {
-		sp.Devices = append(sp.Devices, store.DeviceSpec{
+		sp.Devices = append(sp.Devices, storage.DeviceSpec{
 			ID: id, Name: id, Template: "pm5500", UnitID: 10 + i, Connection: "gw", Enabled: true,
 			Meta: map[string]any{"loc": "x"},
-			Tags: []store.TagSpec{
+			Tags: []storage.TagSpec{
 				{Key: "p_total", Unit: "kW", Meta: map[string]any{"register": 3060}},
 				{Key: "freq", Unit: "Hz"},
 				{Key: "e_act_del", Unit: "Wh", IsCounter: true},
@@ -132,7 +133,7 @@ func TestSyncAndDisable(t *testing.T) {
 
 func TestSyncFromRealConfig(t *testing.T) {
 	s, conn := newStore(t)
-	cfg, err := config.Load("../../config/site.dev.yaml")
+	cfg, err := config.Load("../../../config/site.dev.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestSyncFromRealConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Sync(context.Background(), store.SpecFromRegistry(cfg, reg)); err != nil {
+	if err := s.Sync(context.Background(), storage.SpecFromRegistry(cfg, reg)); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, conn, `SELECT count(*) FROM tag`); n != 4*28 {
@@ -157,14 +158,14 @@ func TestWriteIdempotentAndNulls(t *testing.T) {
 	base := model.Now()
 	b := testBatch(base, "mtr-10")
 
-	r1, err := s.Write(ctx, b, store.PathLive)
+	r1, err := s.Write(ctx, b, storage.PathLive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r1.Samples != 2 || r1.Counters != 2 || r1.Events != 2 || r1.UnknownTags != 0 {
 		t.Fatalf("first write %+v", r1)
 	}
-	r2, err := s.Write(ctx, b, store.PathBackfill)
+	r2, err := s.Write(ctx, b, storage.PathBackfill)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestWriteBigCounterExact(t *testing.T) {
 	const big = int64(9223372036854775807)
 	_, err := s.Write(ctx, model.Batch{Counters: []model.CounterReading{
 		{Time: model.Now(), DeviceID: "mtr-10", TagKey: "e_act_del", Value: i64(big)},
-	}}, store.PathLive)
+	}}, storage.PathLive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestWriteUnknownTags(t *testing.T) {
 			model.NewEvent("y", &ghost, nil),
 		},
 	}
-	r, err := s.Write(ctx, b, store.PathLive)
+	r, err := s.Write(ctx, b, storage.PathLive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestLatestCounters(t *testing.T) {
 		mk("mtr-10", 3*time.Minute, i64(999), 3),
 		// mtr-11 has only bad rows: absent from result.
 		mk("mtr-11", 0, nil, 2),
-	}}, store.PathLive)
+	}}, storage.PathLive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestWrite10kRowsFast(t *testing.T) {
 		b.Counters = append(b.Counters, model.CounterReading{Time: ts, DeviceID: "mtr-10", TagKey: "e_act_del", Value: i64(int64(i))})
 	}
 	start := time.Now()
-	r, err := s.Write(ctx, b, store.PathBackfill)
+	r, err := s.Write(ctx, b, storage.PathBackfill)
 	d := time.Since(start)
 	if err != nil {
 		t.Fatal(err)

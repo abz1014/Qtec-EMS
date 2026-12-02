@@ -55,6 +55,8 @@ type Site struct {
 // Database holds Postgres connection settings. It deliberately has no
 // password field; the password comes from PasswordEnv or PasswordFile.
 type Database struct {
+	// Engine selects the storage backend: "postgres" (default, also when empty).
+	Engine         string        `yaml:"engine"`
 	Host           string        `yaml:"host"`
 	Port           int           `yaml:"port"`
 	Name           string        `yaml:"name"`

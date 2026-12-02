@@ -439,3 +439,21 @@ func TestTemplateRolloverBitsAccepted(t *testing.T) {
 		assert.Equal(t, bits, *tpl.Tags[1].RolloverBits)
 	}
 }
+
+func TestDatabaseEngineValidation(t *testing.T) {
+	for engine, want := range map[string]string{"": "", "postgres": "", "sqlserver": "not supported yet", "oracle": "invalid value"} {
+		cfg, err := Load("../../config/site.dev.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Database.Engine = engine
+		err = cfg.validate()
+		if want == "" {
+			if err != nil {
+				t.Errorf("engine %q: %v", engine, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("engine %q: err = %v, want %q", engine, err, want)
+		}
+	}
+}
