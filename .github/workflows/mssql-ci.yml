@@ -83,7 +83,7 @@ jobs:
         shell: pwsh
         run: |
           $m = 'db/mssql/scripts/apply-migrations.ps1'
-          function Get-Ver { (sqlcmd -S localhost -U sa -P $env:MSSQL_SA_PASSWORD -C -d ems_ci -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(version AS varchar(20)) + '/' + CAST(dirty AS varchar(1)) FROM dbo.schema_migrations").Trim() }
+          function Get-Ver { $o = (sqlcmd -S localhost -U sa -P $env:MSSQL_SA_PASSWORD -C -d ems_ci -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(version AS varchar(20)) + '/' + CAST(dirty AS varchar(1)) FROM dbo.schema_migrations" | Out-String); if ($o -match '([0-9]+/[0-9])') { $Matches[1] } else { throw "cannot read version: $o" } }
           & $m -Dsn $env:MIGRATE_DSN -Direction up
           & $m -Dsn $env:MIGRATE_DSN -Direction down
           & $m -Dsn $env:MIGRATE_DSN -Direction up
