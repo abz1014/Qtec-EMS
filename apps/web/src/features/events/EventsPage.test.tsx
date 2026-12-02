@@ -63,17 +63,22 @@ describe('EventsPage', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Load older events' }));
     expect(await screen.findByText('Counter reset')).toBeInTheDocument();
-    expect(within(screen.getByRole('list')).getAllByText('Communication lost')).toHaveLength(2);
+    expect(
+      await screen.findByRole('button', { name: /Communication lost ×2/ }),
+    ).toBeInTheDocument();
     expect(eventCalls().at(-1)!.searchParams.get('cursor')).toBe('c1');
     expect(screen.queryByRole('button', { name: 'Load older events' })).not.toBeInTheDocument();
   });
 
-  it('sends meter and kind filters to the API and restarts paging', async () => {
+  it('sends meter and type filters to the API and restarts paging', async () => {
     setup(() => ({ items: [mk(0, 'comm_fail')], nextCursor: null }));
     await screen.findByRole('list');
-    await screen.findByRole('option', { name: 'HVAC Plant' });
-    fireEvent.change(screen.getByLabelText('Meter'), { target: { value: 'b' } });
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'comm_fail' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'HVAC Plant' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Type' })).getByRole('button', {
+        name: 'Communication lost',
+      }),
+    );
     await waitFor(() => {
       const last = eventCalls().at(-1)!;
       expect(last.searchParams.get('deviceId')).toBe('b');
@@ -82,26 +87,64 @@ describe('EventsPage', () => {
     });
   });
 
-  it('expands an event to pretty-printed JSON detail', async () => {
-    setup(() => ({ items: [mk(0, 'comm_fail')], nextCursor: null }));
-    const row = await screen.findByRole('button', { name: /Communication lost/ });
-    expect(row).toHaveAttribute('aria-expanded', 'false');
+  it('shows plain-language cause and action, never raw detail or file paths', async () => {
+    setup(() => ({
+      items: [
+        { ...mk(0, 'comm_fail'), detail: { reason: 'timeout', path: 'C:\\ProgramData\\x.json' } },
+      ],
+      nextCursor: null,
+    }));
+    const row = within(await screen.findByRole('list')).getByRole('button', {
+      name: /Communication lost/,
+    });
+    expect(row).toHaveTextContent('Link timeouts — check the gateway cable.');
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
-    const pre = screen.getByLabelText('Event detail');
-    expect(pre.textContent).toBe(JSON.stringify({ reason: 'timeout', n: 0 }, null, 2));
+    expect(screen.getByText(/What to do: Check the gateway cable/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/ProgramData|\.json|"reason"/);
+  });
+
+  it('groups repeats of the same event on one meter into one expandable row', async () => {
+    setup(() => ({
+      items: [mk(0, 'comm_fail'), mk(5, 'comm_fail'), mk(10, 'comm_fail'), mk(20, 'comm_restored')],
+      nextCursor: null,
+    }));
+    const row = within(await screen.findByRole('list')).getByRole('button', {
+      name: /Communication lost ×3/,
+    });
+    expect(row).toHaveTextContent('14:50–15:00');
+    expect(screen.queryByRole('list', { name: 'Occurrences' })).not.toBeInTheDocument();
+    fireEvent.click(row);
+    expect(
+      within(screen.getByRole('list', { name: 'Occurrences' })).getAllByRole('listitem'),
+    ).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /Back online/ })).toHaveLength(2); // chip + row
+  });
+
+  it('filters by period on the loaded events', async () => {
+    setup(() => ({ items: [mk(0, 'comm_fail')], nextCursor: null }));
+    await screen.findByRole('list');
+    fireEvent.click(screen.getByRole('button', { name: 'Last hour' })); // events are from 2026-12-02: older than an hour
+    expect(await screen.findByText('No events match these filters')).toBeInTheDocument();
+  });
+
+  it('shows when the list was last refreshed', async () => {
+    setup(() => ({ items: [mk(0, 'comm_fail')], nextCursor: null }));
+    expect(await screen.findByText(/Updated /)).toBeInTheDocument();
   });
 
   it('renders unknown kinds without crashing', async () => {
     setup(() => ({ items: [mk(0, 'fan_stalled')], nextCursor: null }));
-    const row = await screen.findByRole('button', { name: /Fan stalled/ });
+    const row = within(await screen.findByRole('list')).getByRole('button', {
+      name: /Fan stalled/,
+    });
     expect(within(row).getByText('Other')).toBeInTheDocument();
   });
 
   it('shows an empty state with a way out when filters match nothing', async () => {
     setup(() => ({ items: [], nextCursor: null }));
     expect(await screen.findByText('No events recorded yet')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'comm_fail' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Last hour' }));
     expect(await screen.findByText('No events match these filters')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
   });

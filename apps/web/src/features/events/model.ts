@@ -10,6 +10,7 @@ import {
   CircleHelp,
   type LucideIcon,
 } from 'lucide-react';
+import type { ShapeKind } from '@/design';
 import type { EventItem } from '@/shared/api/types';
 import { SITE_TZ } from '@/shared/lib/time';
 
@@ -94,15 +95,13 @@ export function kindMeta(kind: string): KindMeta {
   );
 }
 
-export const SEVERITY_STYLE: Record<
-  Severity,
-  { text: string; ring: string; bg: string; word: string }
-> = {
-  bad: { text: 'text-bad', ring: 'border-bad/50', bg: 'bg-bad/10', word: 'Fault' },
-  warn: { text: 'text-warn', ring: 'border-warn/50', bg: 'bg-warn/10', word: 'Warning' },
-  good: { text: 'text-good', ring: 'border-good/50', bg: 'bg-good/10', word: 'Recovered' },
-  info: { text: 'text-info', ring: 'border-info/50', bg: 'bg-info/10', word: 'Info' },
-  idle: { text: 'text-dim', ring: 'border-line/60', bg: 'bg-raised/60', word: 'Other' },
+/** Shape tone (design primitives) and plain word for each severity. */
+export const SEVERITY_STYLE: Record<Severity, { tone: ShapeKind; word: string }> = {
+  bad: { tone: 'bad', word: 'Fault' },
+  warn: { tone: 'warn', word: 'Warning' },
+  good: { tone: 'ok', word: 'Recovered' },
+  info: { tone: 'info', word: 'Info' },
+  idle: { tone: 'nd', word: 'Other' },
 };
 
 /** Filter options: known kinds first, then any other kind seen in the data. */
@@ -190,20 +189,128 @@ export function fmtDurationMs(ms: number): string {
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 
-/** One-line summary of an event's detail, e.g. "reason: connection · devices: 5". */
-export function detailSummary(detail: Record<string, unknown>, max = 3): string {
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(detail)) {
-    if (v === null || typeof v === 'object') continue;
-    const s = k === 'offline_ms' && typeof v === 'number' ? fmtDurationMs(v) : String(v);
-    // paths and long strings are noise in a one-line summary; they live in the expanded view
-    if (s.length > 40) continue;
-    parts.push(k === 'offline_ms' ? `offline for ${s}` : `${k.replace(/_/g, ' ')}: ${s}`);
-    if (parts.length >= max) break;
-  }
-  return parts.join(', ');
+const COMM_REASONS: Record<string, { cause: string; action: string }> = {
+  timeout: { cause: 'Link timeouts', action: 'Check the gateway cable.' },
+  connection: {
+    cause: 'Could not connect',
+    action: 'Check the gateway is powered on and on the network.',
+  },
+  gateway: {
+    cause: 'The gateway reported an error',
+    action: 'Check the gateway and the meter wiring behind it.',
+  },
+};
+
+export interface EventText {
+  /** What happened, in plain words ("Link timeouts"). null when there is nothing more to say. */
+  cause: string | null;
+  /** What to do about it ("Check the gateway cable."). null when no action is needed. */
+  action: string | null;
 }
 
-export function prettyDetail(detail: Record<string, unknown>): string {
-  return JSON.stringify(detail ?? {}, null, 2);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * Plain-language cause and action for an event. Only whitelisted facts are shown: raw detail
+ * (file paths, setting names, internal ids) is never passed through to the screen.
+ */
+export function describeEvent(kind: string, detail: Record<string, unknown> | null): EventText {
+  const d = detail ?? {};
+  switch (kind) {
+    case 'comm_fail': {
+      const r = typeof d.reason === 'string' ? COMM_REASONS[d.reason] : undefined;
+      return r ?? { cause: null, action: "Check the meter's power and cable." };
+    }
+    case 'comm_restored': {
+      const s =
+        num(d.downtime_s) ?? (num(d.offline_ms) !== null ? num(d.offline_ms)! / 1000 : null);
+      return {
+        cause: s === null ? null : `Was offline for ${fmtDurationMs(s * 1000)}`,
+        action: null,
+      };
+    }
+    case 'counter_reset':
+      return {
+        cause: 'The meter counter went backwards',
+        action: 'Energy around this time is flagged and not counted as a spike.',
+      };
+    case 'watchdog_restart': {
+      const s = num(d.stalled_s);
+      return {
+        cause: s === null ? null : `The collector was stuck for ${fmtDurationMs(s * 1000)}`,
+        action: 'No action needed unless this keeps repeating.',
+      };
+    }
+    case 'service_start': {
+      const n = num(d.devices);
+      return {
+        cause: n === null ? null : `Watching ${n} ${n === 1 ? 'meter' : 'meters'}`,
+        action: null,
+      };
+    }
+    case 'service_stop':
+      return {
+        cause: d.reason === 'shutdown' ? 'Stopped on purpose' : null,
+        action: d.reason === 'shutdown' ? null : 'Check the collector computer is running.',
+      };
+    default:
+      return { cause: null, action: null };
+  }
+}
+
+/** "21:05" in site time. */
+export function fmtClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    timeZone: SITE_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export const GROUP_WINDOW_MS = 30 * 60_000;
+
+export interface EventRun {
+  key: string;
+  kind: string;
+  deviceId: string | null;
+  /** Newest first, like the input. */
+  items: EventItem[];
+}
+
+/**
+ * Collapse consecutive events of the same kind and device into one run while each neighbour is
+ * within `windowMs` of the next. Order is kept; a run of one is an ordinary event.
+ */
+export function groupRuns(items: EventItem[], windowMs = GROUP_WINDOW_MS): EventRun[] {
+  const runs: EventRun[] = [];
+  for (const e of items) {
+    const last = runs[runs.length - 1];
+    const prev = last?.items[last.items.length - 1];
+    if (
+      last &&
+      prev &&
+      last.kind === e.kind &&
+      last.deviceId === e.deviceId &&
+      new Date(prev.time).getTime() - new Date(e.time).getTime() <= windowMs
+    ) {
+      last.items.push(e);
+    } else {
+      runs.push({ key: e.id, kind: e.kind, deviceId: e.deviceId, items: [e] });
+    }
+  }
+  return runs;
+}
+
+export type PeriodKey = 'all' | '1h' | '24h' | '7d';
+export const PERIODS: { key: PeriodKey; label: string; ms: number | null }[] = [
+  { key: 'all', label: 'All time', ms: null },
+  { key: '1h', label: 'Last hour', ms: 3_600_000 },
+  { key: '24h', label: 'Last 24 hours', ms: 86_400_000 },
+  { key: '7d', label: 'Last 7 days', ms: 7 * 86_400_000 },
+];
+
+export function periodCutoff(key: PeriodKey, now: number): number | null {
+  const ms = PERIODS.find((p) => p.key === key)?.ms ?? null;
+  return ms === null ? null : now - ms;
 }

@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { EventItem } from '@/shared/api/types';
 import {
   dayHeading,
-  detailSummary,
+  describeEvent,
   fmtDurationMs,
   flattenPages,
   fmtEventTime,
   groupByDay,
   kindMeta,
   kindOptions,
-  prettyDetail,
+  groupRuns,
+  periodCutoff,
   siteDay,
 } from './model';
 
@@ -72,23 +73,57 @@ describe('site time', () => {
   });
 });
 
-describe('detail', () => {
-  it('summarises scalar fields and skips nested and long values', () => {
-    expect(
-      detailSummary({ reason: 'timeout', retries: 3, nested: { a: 1 }, path: 'x'.repeat(60) }),
-    ).toBe('reason: timeout, retries: 3');
-    expect(detailSummary({})).toBe('');
+describe('plain-language text', () => {
+  it('turns a timeout into a cause and an action, without raw detail', () => {
+    const t = describeEvent('comm_fail', { reason: 'timeout', retries: 3, path: 'C:\\x.json' });
+    expect(t).toEqual({ cause: 'Link timeouts', action: 'Check the gateway cable.' });
+    expect(JSON.stringify(t)).not.toMatch(/json|retries/);
   });
-  it('pretty-prints JSON', () => {
-    expect(prettyDetail({ a: 1 })).toBe('{\n  "a": 1\n}');
+  it('falls back to a generic action for unknown reasons and kinds', () => {
+    expect(describeEvent('comm_fail', { reason: 'weird' }).action).toMatch(/power and cable/);
+    expect(describeEvent('fan_stalled', { x: 1 })).toEqual({ cause: null, action: null });
+  });
+  it('formats downtime', () => {
+    expect(describeEvent('comm_restored', { downtime_s: 75 }).cause).toBe(
+      'Was offline for 1 min 15 s',
+    );
+    expect(describeEvent('comm_restored', { offline_ms: 27000 }).cause).toBe(
+      'Was offline for 27 s',
+    );
   });
 });
 
 describe('offline duration', () => {
-  it('formats offline_ms as a readable duration', () => {
+  it('formats a duration', () => {
     expect(fmtDurationMs(1959)).toBe('2 s');
     expect(fmtDurationMs(63000)).toBe('1 min 3 s');
     expect(fmtDurationMs(7500000)).toBe('2 h 5 min');
-    expect(detailSummary({ offline_ms: 27000 })).toBe('offline for 27 s');
+  });
+});
+
+describe('groupRuns', () => {
+  const at = (min: number, kind = 'comm_fail', deviceId = 'a'): EventItem => ({
+    id: `${kind}-${deviceId}-${min}`,
+    time: new Date(Date.UTC(2026, 11, 2, 12, 0) - min * 60_000).toISOString(),
+    deviceId,
+    kind,
+    detail: {},
+  });
+  it('groups consecutive same kind+device events within the window', () => {
+    const runs = groupRuns([at(0), at(10), at(20), at(30)]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.items).toHaveLength(4);
+  });
+  it('splits on a different kind, device, or a gap beyond the window', () => {
+    expect(groupRuns([at(0), at(5, 'comm_restored'), at(10)])).toHaveLength(3);
+    expect(groupRuns([at(0), at(5, 'comm_fail', 'b')])).toHaveLength(2);
+    expect(groupRuns([at(0), at(45)])).toHaveLength(2);
+  });
+});
+
+describe('periodCutoff', () => {
+  it('returns null for all time and a past instant otherwise', () => {
+    expect(periodCutoff('all', 1000)).toBeNull();
+    expect(periodCutoff('1h', 4_000_000)).toBe(400_000);
   });
 });
