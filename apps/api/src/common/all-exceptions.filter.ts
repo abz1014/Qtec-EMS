@@ -1,6 +1,13 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { STATUS_CODES } from 'node:http';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND']);
 
@@ -18,8 +25,20 @@ function isDbUnavailable(err: unknown): boolean {
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('HttpError');
 
+  /** spaIndex: contents of the web app's index.html; unknown non-API GETs are answered with it. */
+  constructor(private readonly spaIndex?: string) {}
+
   catch(exception: unknown, host: ArgumentsHost): void {
-    const reply = host.switchToHttp().getResponse<FastifyReply>();
+    const http = host.switchToHttp();
+    const reply = http.getResponse<FastifyReply>();
+    if (this.spaIndex !== undefined && exception instanceof NotFoundException) {
+      const req = http.getRequest<FastifyRequest>();
+      const path = req.url.split('?')[0];
+      if (req.method === 'GET' && path !== '/api' && !path.startsWith('/api/')) {
+        void reply.code(200).type('text/html; charset=utf-8').send(this.spaIndex);
+        return;
+      }
+    }
     let statusCode = 500;
     let message = 'Internal server error';
 

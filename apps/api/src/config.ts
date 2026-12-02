@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { join, resolve } from 'node:path';
 
 export type DbEngine = 'postgres';
 
@@ -9,7 +11,16 @@ export interface AppConfig {
   host: string;
   port: number;
   allowRemote: boolean;
+  /** Collector SSE stream the /live relay connects to; undefined disables the relay. */
+  liveUrl?: string;
+  /** A device is online when its latest good sample is at most this many seconds old. */
+  onlineThresholdS?: number;
+  /** Directory with the built web app (index.html); undefined disables static serving. */
+  webDist?: string;
 }
+
+export const DEFAULT_LIVE_URL = 'http://127.0.0.1:9108/live/stream';
+export const DEFAULT_ONLINE_THRESHOLD_S = 15;
 
 /** Replace the password in a connection string so it can be logged. */
 export function redactDsn(dsn: string): string {
@@ -53,5 +64,39 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'set API_ALLOW_REMOTE=1 to bind it anyway.',
     );
   }
-  return { dbEngine: engine, databaseUrl, host, port, allowRemote };
+
+  const rawLive = env.LIVE_URL?.trim();
+  let liveUrl: string | undefined =
+    rawLive === undefined || rawLive === '' ? DEFAULT_LIVE_URL : rawLive;
+  if (/^(off|none|disabled)$/i.test(liveUrl)) liveUrl = undefined;
+  if (liveUrl !== undefined && !/^https?:\/\//i.test(liveUrl)) {
+    throw new Error(`LIVE_URL must be an http(s) URL (or "off"), got "${liveUrl}"`);
+  }
+
+  const rawThreshold = env.ONLINE_THRESHOLD_S?.trim();
+  const onlineThresholdS =
+    rawThreshold === undefined || rawThreshold === ''
+      ? DEFAULT_ONLINE_THRESHOLD_S
+      : Number(rawThreshold);
+  if (!Number.isFinite(onlineThresholdS) || onlineThresholdS <= 0 || onlineThresholdS > 86400) {
+    throw new Error(`ONLINE_THRESHOLD_S must be a number in (0, 86400], got "${rawThreshold}"`);
+  }
+
+  // Default: apps/web/dist next to this package (works from src/ and dist/).
+  const webDistRaw = env.WEB_DIST?.trim();
+  const webDistDir = webDistRaw
+    ? resolve(webDistRaw)
+    : resolve(__dirname, '..', '..', 'web', 'dist');
+  const webDist = existsSync(join(webDistDir, 'index.html')) ? webDistDir : undefined;
+
+  return {
+    dbEngine: engine,
+    databaseUrl,
+    host,
+    port,
+    allowRemote,
+    liveUrl,
+    onlineThresholdS,
+    webDist,
+  };
 }

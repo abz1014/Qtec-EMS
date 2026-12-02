@@ -15,6 +15,9 @@ describe('openapi.yaml', () => {
         '/energy',
         '/events',
         '/health',
+        '/devices/{id}/latest',
+        '/live',
+        '/overview',
       ].sort(),
     );
     for (const item of Object.values(doc.paths) as Record<string, unknown>[]) {
