@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { LiveUpdate } from '../api/types';
 import { createLiveStore } from './store';
 
 const t = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
@@ -87,5 +88,73 @@ describe('live store', () => {
       ],
     });
     expect(store.getState().devices['a']!.values['p_total']).toEqual({ v: 7, q: 0, t: t(0) });
+  });
+
+  describe('applyUpdates (batch)', () => {
+    const mix: LiveUpdate[] = [
+      { device_id: 'a', key: 'p_total', v: 1, q: 0, t: t(1) },
+      { device_id: 'b', key: 'p_total', v: 2, q: 0, t: t(1) },
+      { device_id: 'a', key: 'freq', v: 50, q: 0, t: t(2) },
+      { device_id: 'a', key: 'p_total', v: 9, q: 0, t: t(0) }, // stale for a/p_total
+      { device_id: 'a', key: 'p_total', v: 3, q: 0, t: t(3) },
+      { device_id: 'b', key: 'p_total', v: null, q: 2, t: t(4) }, // bad quality: not in history
+      { device_id: 'c', key: 'x', v: 7, q: 0, t: t(5) },
+    ];
+
+    it('gives the same final state as applying the updates one by one', () => {
+      const seq = createLiveStore();
+      const bat = createLiveStore();
+      for (const u of mix) seq.getState().applyUpdate(u);
+      bat.getState().applyUpdates(mix);
+      expect(bat.getState().devices).toEqual(seq.getState().devices);
+      expect(bat.getState().history).toEqual(seq.getState().history);
+    });
+
+    it('does not touch devices that received nothing (selectors on them never fire)', () => {
+      const store = createLiveStore();
+      store.getState().applyUpdates([
+        { device_id: 'a', key: 'p_total', v: 1, q: 0, t: t(1) },
+        { device_id: 'b', key: 'p_total', v: 2, q: 0, t: t(1) },
+      ]);
+      const before = store.getState();
+      let bFires = 0;
+      let aFires = 0;
+      const unsubB = store.subscribe((s, p) => {
+        if (s.devices['b'] !== p.devices['b']) bFires++;
+        if (s.history['b'] !== p.history['b']) bFires++;
+      });
+      const unsubA = store.subscribe((s, p) => {
+        if (s.devices['a'] !== p.devices['a']) aFires++;
+      });
+      store.getState().applyUpdates([
+        { device_id: 'a', key: 'p_total', v: 5, q: 0, t: t(2) },
+        { device_id: 'a', key: 'freq', v: 50, q: 0, t: t(2) },
+      ]);
+      unsubA();
+      unsubB();
+      expect(bFires).toBe(0);
+      expect(aFires).toBe(1); // one notification for the whole tick, not one per value
+      expect(store.getState().devices['b']).toBe(before.devices['b']);
+      expect(store.getState().history['b']).toBe(before.history['b']);
+    });
+
+    it('never mutates the previous state', () => {
+      const store = createLiveStore();
+      store.getState().applyUpdates([{ device_id: 'a', key: 'p_total', v: 1, q: 0, t: t(1) }]);
+      const prev = store.getState();
+      const prevValues = prev.devices['a']!.values;
+      store.getState().applyUpdates([{ device_id: 'a', key: 'p_total', v: 2, q: 0, t: t(2) }]);
+      expect(prevValues['p_total']!.v).toBe(1);
+      expect(prev.history['a']).toHaveLength(1);
+    });
+
+    it('is a no-op for an empty or fully stale batch', () => {
+      const store = createLiveStore();
+      store.getState().applyUpdates([{ device_id: 'a', key: 'freq', v: 50, q: 0, t: t(5) }]);
+      const s = store.getState();
+      store.getState().applyUpdates([]);
+      store.getState().applyUpdates([{ device_id: 'a', key: 'freq', v: 1, q: 0, t: t(1) }]);
+      expect(store.getState()).toBe(s);
+    });
   });
 });
