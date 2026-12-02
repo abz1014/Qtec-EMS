@@ -76,6 +76,21 @@ export interface LatestRecord {
   time: Date;
 }
 
+/** Per-device data-health aggregate over `sample_1m` for a time range. */
+export interface DataHealthRecord {
+  device_id: string;
+  /** Count of (analog tag, minute) slots with n_good > 0. Minutes without a row are not counted. */
+  good_slots: number;
+  /** Newest minute bucket with n_good > 0 inside the range, or null when there was none. */
+  last_good: Date | null;
+}
+
+/** Number of analog (non-counter) tags of one enabled device. */
+export interface AnalogTagCount {
+  device_id: string;
+  tags: number;
+}
+
 /**
  * Data access for the read-only API. Services depend on this abstract class (it doubles as the
  * Nest injection token) and never on a database driver. One implementation exists per DB_ENGINE.
@@ -103,4 +118,27 @@ export abstract class HistoryRepository {
   abstract latest(deviceId: string | null, lookbackDays: number): Promise<LatestRecord[]>;
   /** Returns up to query.limit + 1 rows, newest first, so the caller can detect a next page. */
   abstract events(query: EventsQuery): Promise<EventRecord[]>;
+  /**
+   * Analog tag count per enabled device, optionally restricted to one site. Devices without
+   * analog tags are absent.
+   */
+  abstract analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]>;
+  /**
+   * Data health aggregate per device over minute buckets with from <= bucket < to, counting
+   * analog tags only. Devices without any row in range may be absent (treated as 0 good slots).
+   *
+   * Portable SQL shape; T-SQL equivalent for the future MssqlHistoryRepository (device ids passed
+   * as a table-valued parameter or `STRING_SPLIT(@ids, ',')`):
+   *
+   *   SELECT t.device_id,
+   *          SUM(CASE WHEN s.n_good > 0 THEN 1 ELSE 0 END) AS good_slots,
+   *          MAX(CASE WHEN s.n_good > 0 THEN s.bucket END) AS last_good
+   *     FROM sample_1m AS s
+   *     JOIN tag AS t ON t.id = s.tag_id
+   *    WHERE t.is_counter = 0
+   *      AND t.device_id IN (SELECT value FROM STRING_SPLIT(@device_ids, ','))
+   *      AND s.bucket >= @from AND s.bucket < @to
+   *    GROUP BY t.device_id;
+   */
+  abstract dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]>;
 }
