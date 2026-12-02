@@ -34,7 +34,7 @@ export function Sparkline({
           x2={width}
           y1={height - 2}
           y2={height - 2}
-          stroke="rgb(var(--line) / 0.6)"
+          stroke="var(--hairline)"
           strokeDasharray="3 4"
         />
       </svg>
@@ -70,21 +70,21 @@ export function Sparkline({
     >
       <defs>
         <linearGradient id={gid} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="rgb(var(--power))" stopOpacity="0.35" />
-          <stop offset="1" stopColor="rgb(var(--power))" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--s1)" stopOpacity="0.35" />
+          <stop offset="1" stopColor="var(--s1)" stopOpacity="0" />
         </linearGradient>
       </defs>
       <path d={area} fill={`url(#${gid})`} />
       <path
         d={line}
         fill="none"
-        stroke="rgb(var(--power))"
+        stroke="var(--s1)"
         strokeWidth="1.6"
         strokeLinejoin="round"
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
-      <circle cx={x(last.t)} cy={y(last.v)} r="2.4" fill="rgb(var(--power))" />
+      <circle cx={x(last.t)} cy={y(last.v)} r="2.4" fill="var(--s1)" />
     </svg>
   );
 }
