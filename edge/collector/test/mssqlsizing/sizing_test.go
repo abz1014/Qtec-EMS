@@ -105,13 +105,15 @@ INSERT INTO dbo.device (id, site_id, name, template, unit_id, connection) VALUES
 	run("minute table", fmt.Sprintf(`CREATE TABLE dbo.sz_n (i int NOT NULL PRIMARY KEY);
 INSERT dbo.sz_n SELECT TOP (%d) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 FROM sys.all_columns a CROSS JOIN sys.all_columns b`, minutesYear))
 
+	// Values are rounded to float32 and widened to float(53): a PM5500 serves float32 registers, so real
+	// data has at most 24 significant mantissa bits (full-entropy doubles would be a pessimistic worst case).
 	// Analog: diurnal sine + slow seasonal drift + noise; min/max around avg (n_total = 2 per bucket, so
 	// the spread is realistic); 0.1 % of the buckets are comm_fail (NULL values, quality 2).
 	const analogSQL = `INSERT INTO dbo.sample_1m (bucket, tag_id, [avg], [min], [max], n_good, n_total, quality)
 SELECT DATEADD(minute, n.i, CAST('` + startUTC + `' AS datetime2(6))), @tag,
-       CASE WHEN p.bad = 1 THEN NULL ELSE q.av END,
-       CASE WHEN p.bad = 1 THEN NULL ELSE q.av - p.sc * 0.02 * p.r2 END,
-       CASE WHEN p.bad = 1 THEN NULL ELSE q.av + p.sc * 0.02 * p.r3 END,
+       CASE WHEN p.bad = 1 THEN NULL ELSE CAST(CAST(q.av AS real) AS float) END,
+       CASE WHEN p.bad = 1 THEN NULL ELSE CAST(CAST(q.av - p.sc * 0.02 * p.r2 AS real) AS float) END,
+       CASE WHEN p.bad = 1 THEN NULL ELSE CAST(CAST(q.av + p.sc * 0.02 * p.r3 AS real) AS float) END,
        CASE WHEN p.bad = 1 THEN 0 ELSE 2 END, 2, CASE WHEN p.bad = 1 THEN 2 ELSE 0 END
   FROM dbo.sz_n n
  CROSS APPLY (SELECT CAST(50 + 20 * @k AS float) AS sc,
