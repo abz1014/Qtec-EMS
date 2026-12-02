@@ -1,41 +1,32 @@
-import {
-  Gauge,
-  LayoutDashboard,
-  BarChart3,
-  BellRing,
-  Moon,
-  Sun,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Clock, LiveIndicator } from '@/shared/ui';
+import { DataHealthLive, OfflineCounter, RoleSlot, SitePicker } from './HeaderParts';
+import { NAV } from './nav';
 import { useTheme } from './theme';
 
-export interface NavItem {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  end?: boolean;
-}
+const tab = ({ isActive }: { isActive: boolean }) =>
+  `flex items-center rounded-full px-5 py-1.5 text-[12.5px] transition-colors ${
+    isActive
+      ? 'bg-surface font-semibold text-ink shadow-soft before:mr-2 before:h-1.5 before:w-1.5 before:rounded-full before:bg-brand'
+      : 'font-medium text-muted hover:text-ink'
+  }`;
 
-/** Add a screen here and in routes.tsx. */
-export const NAV: NavItem[] = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/meters', label: 'Meters', icon: Gauge },
-  { to: '/energy', label: 'Energy', icon: BarChart3 },
-  { to: '/events', label: 'Events', icon: BellRing },
-];
-
-const link = ({ isActive }: { isActive: boolean }) =>
-  `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-    isActive ? 'bg-brand-bg text-ink' : 'text-dim hover:bg-raised/60 hover:text-ink'
+const mobileTab = ({ isActive }: { isActive: boolean }) =>
+  `flex items-center rounded-xl px-3 py-2.5 text-sm ${
+    isActive ? 'bg-brand-bg font-semibold text-ink' : 'text-muted hover:text-ink'
   }`;
 
 export function Shell() {
   const { theme, toggle } = useTheme();
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  // Close the mobile menu after navigating.
+  useEffect(() => setOpen(false), [pathname]);
+
   return (
-    <div className="flex h-full flex-col md:flex-row">
+    <div className="flex h-full flex-col">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2"
@@ -43,81 +34,87 @@ export function Shell() {
         Skip to content
       </a>
 
-      <aside className="glass hidden shrink-0 flex-col gap-1 rounded-none border-y-0 border-l-0 p-3 md:flex md:w-[72px] xl:w-60">
-        <div className="mb-5 flex items-center gap-3 px-2 pt-2">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand text-brand-ink shadow-[0_0_24px_-4px_var(--brand)]">
-            <Zap size={20} strokeWidth={2.5} aria-hidden="true" />
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
+        <div className="mr-1 flex items-center gap-2.5 font-semibold tracking-tight">
+          <span className="grid h-[26px] w-[26px] place-items-center rounded-[9px] bg-brand text-brand-ink shadow-soft">
+            <Zap size={15} strokeWidth={2.5} aria-hidden="true" />
           </span>
-          <span className="hidden font-display text-lg font-semibold leading-none xl:block">
-            Q-Tech EMS
-          </span>
+          Q-Tech EMS
         </div>
-        <nav aria-label="Main" className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end} className={link} title={label}>
-              <Icon size={20} aria-hidden="true" className="shrink-0" />
-              <span className="hidden xl:inline">{label}</span>
-              <span className="sr-only xl:hidden">{label}</span>
+        <SitePicker />
+        <OfflineCounter />
+        <span className="hidden md:inline-flex">
+          <DataHealthLive />
+        </span>
+        <div className="ml-auto flex items-center gap-2 md:gap-3">
+          <LiveIndicator />
+          <Clock />
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            className="grid h-8 w-8 place-items-center rounded-full bg-head text-muted transition-colors hover:text-ink"
+          >
+            {theme === 'dark' ? (
+              <Sun size={15} aria-hidden="true" />
+            ) : (
+              <Moon size={15} aria-hidden="true" />
+            )}
+          </button>
+          <span className="hidden md:inline-flex">
+            <RoleSlot />
+          </span>
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            aria-controls="mobile-nav"
+            aria-label={open ? 'Close menu' : 'Open menu'}
+            className="grid h-8 w-8 place-items-center rounded-full bg-head text-ink md:hidden"
+          >
+            {open ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
+          </button>
+        </div>
+      </header>
+
+      <div className="hidden shrink-0 items-center px-5 pb-3 pt-1 md:flex">
+        <nav aria-label="Main" className="inline-flex gap-0.5 rounded-full bg-head p-1">
+          {NAV.map(({ to, label }) => (
+            <NavLink key={to} to={to} className={tab}>
+              {label}
             </NavLink>
           ))}
         </nav>
-      </aside>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-4 px-4 py-3 md:px-8">
-          <div className="flex items-center gap-2 md:hidden">
-            <Zap size={18} className="text-power" aria-hidden="true" />
-            <span className="font-display font-semibold">Q-Tech EMS</span>
-          </div>
-          <p className="hidden font-display text-sm text-dim md:block">
-            Q-Tech EMS · Site monitoring
-          </p>
-          <div className="flex items-center gap-3 md:gap-5">
-            <LiveIndicator />
-            <button
-              type="button"
-              onClick={toggle}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              className="grid h-9 w-9 place-items-center rounded-full border border-line/40 bg-surface/50 text-dim transition-colors hover:text-ink"
-            >
-              {theme === 'dark' ? (
-                <Sun size={16} aria-hidden="true" />
-              ) : (
-                <Moon size={16} aria-hidden="true" />
-              )}
-            </button>
-            <Clock />
-          </div>
-        </header>
-        <main
-          id="main"
-          tabIndex={-1}
-          className="min-h-0 flex-1 overflow-y-auto px-4 pb-24 pt-2 md:px-8 md:pb-10"
-        >
-          <div className="mx-auto max-w-[1840px]">
-            <Outlet />
-          </div>
-        </main>
+        <p className="ml-auto text-[11px] text-muted">All times Asia/Karachi (PKT, UTC+5)</p>
       </div>
 
-      <nav
-        aria-label="Main"
-        className="glass fixed inset-x-0 bottom-0 z-40 flex justify-around rounded-none border-x-0 border-b-0 p-1.5 md:hidden"
+      {open && (
+        <div id="mobile-nav" className="shrink-0 space-y-3 bg-surface px-4 pb-3 md:hidden">
+          <nav aria-label="Main" className="flex flex-col gap-0.5">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} className={mobileTab}>
+                <Icon size={18} aria-hidden="true" className="mr-3 shrink-0" />
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="flex flex-wrap items-center gap-2">
+            <DataHealthLive />
+            <RoleSlot />
+          </div>
+        </div>
+      )}
+
+      <main
+        id="main"
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-10 pt-2 md:px-8"
       >
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              `flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] ${isActive ? 'text-power' : 'text-dim'}`
-            }
-          >
-            <Icon size={20} aria-hidden="true" />
-            {label}
-          </NavLink>
-        ))}
-      </nav>
+        <p className="mb-2 text-[11px] text-muted md:hidden">All times Asia/Karachi (PKT, UTC+5)</p>
+        <div className="mx-auto max-w-[1840px]">
+          <Outlet />
+        </div>
+      </main>
     </div>
   );
 }
