@@ -176,32 +176,91 @@ of about 46 B, that index removes most of the columnstore saving.
   - the canonical name becomes a view over hot plus archive.
   This is the true equivalent of "columnstore after 7 days". It is a pure physical migration; the
   contract does not change.
-- Task H8 measures PAGE vs CCI+NC-PK vs CCI-only on one synthetic meter-year and records the numbers.
+- Task H8 measured PAGE vs CCI+NC-PK vs CCI-only on one synthetic meter-year (section 4.4).
+- **Decision (from the H8 numbers): keep PAGE.** On float32-precision analog data a CCI-only `sample_1m` is
+  not smaller than PAGE (395 MB vs 376 MB per meter-year), and the unique index that the "skip if exists"
+  writes need makes CCI+NC-PK much larger (597 MB). Only `energy_1m` gains from columnstore (63 MB vs 88 MB),
+  which is too little to justify a second physical design. The F9 CCI archive tier is **not recommended**
+  for size reasons; reopen it only if measurements on real meter data (more repeated values than the
+  synthetic noise) show columnstore clearly below PAGE.
 
-### 4.4 Sizing (estimates to be replaced by H8 measurements)
+### 4.4 Sizing (H8 measured; the original estimates are kept for comparison)
 
 Per PM5500 meter: 28 tags = 24 analog + 4 counters, at 60 s. Per year: `sample_1m` 12.6 M rows;
 `counter_reading` 2.1 M; `energy_1m` 2.1 M; `sample_1h` 0.21 M.
 
-| Table | ROW est. | PAGE est. | Retention |
-|---|---|---|---|
-| sample_1m | ~750 MB/yr | ~400-500 MB/yr | 730 d (Express profile 180 d) |
-| energy_1m | ~175 MB/yr | ~100 MB/yr | forever |
-| counter_reading | ~80 MB/yr | ~50 MB/yr | forever |
-| rollups + events + meta | ~20 MB/yr | ~15 MB/yr | forever |
-| sample (option 3 only) | ~110 MB steady | ~70 MB | 90 d |
+**Method** (`edge/collector/test/mssqlsizing`, build tag `sizing`, run only by `workflow_dispatch` with
+`sizing=true` in `mssql-ci.yml`): the full meter-year is generated server-side in the CI SQL Server Express
+(2019 CU32 and 2022 CU28) and measured with `sp_spaceused` (data + index). Nothing is extrapolated. Analog
+values are a diurnal sine plus a seasonal drift plus noise, rounded to float32 (the meter serves float32
+registers), with n_total = 2 per minute and 0.1 % comm_fail buckets; counters are monotonic with a diurnal
+rate. The sizes were identical on 2019 and 2022 (to 0.1 MB).
 
-Rule of thumb with PAGE:
-`GB ≈ meters × (0.45 × min(years, retention_1m_years) + 0.17 × years)`.
+Measured, MB per meter-year:
+
+| Layout | sample_1m | B/row | energy_1m | B/row |
+|---|---:|---:|---:|---:|
+| (a) clustered PK + PAGE (as migrated) | **376.3** | 31.3 | **87.8** | 43.8 |
+| (a0) clustered PK + ROW (reference) | 411.3 | 34.2 | 97.0 | 48.4 |
+| (b) CCI + NC unique PK (PAGE), as loaded | 597.3 (CCI 395.5 + NC 201.8) | 49.5 | 98.2 | 48.9 |
+| (b) after CCI REBUILD | 595.5 | 49.5 | 97.8 | 48.8 |
+| (c) CCI only, as loaded | 395.5 | 32.8 | 62.8 | 31.2 |
+| (c) after CCI REBUILD | 393.7 | 32.7 | 62.3 | 31.1 |
+
+Other tables (PAGE): `counter_reading` 36.8; `sample_1h` 6.9; `energy_1h` 0.6; `sample_1d` 0.3;
+`energy_1d` below 0.1.
+
+Worst case (first H8 run, analog values as full-entropy doubles instead of float32): `sample_1m` PAGE 490.7,
+ROW 525.6, CCI-only 395.5 (393.7 rebuilt), CCI+NC-PK 597.3 (595.5 rebuilt). Real meter data is between the
+two runs; the PAGE figure above is the planning number, the worst case is the safety margin.
+
+Comparison with the original estimates (per meter-year):
+
+| Table | ROW est. | PAGE est. | ROW measured | PAGE measured | Retention |
+|---|---|---|---|---|---|
+| sample_1m | ~750 MB | ~400-500 MB | 411 MB | **376 MB** (491 worst case) | 730 d (Express profile 180 d) |
+| energy_1m | ~175 MB | ~100 MB | 97 MB | **88 MB** | forever |
+| counter_reading | ~80 MB | ~50 MB | not measured | **37 MB** | forever |
+| rollups + events + meta | ~20 MB | ~15 MB | not measured | **8 MB** rollups (events and meta small) | forever |
+| sample (option 3 only) | ~110 MB steady | ~70 MB | not measured | not measured | 90 d |
+
+Rule of thumb with PAGE (measured):
+`GB ≈ meters × (0.37 × min(years, retention_1m_years) + 0.14 × years)`, where 0.14 GB per meter-year is
+`energy_1m` + `counter_reading` + rollups (132 MB) plus about 10 MB for events and meta.
 
 Express 10 GB, keeping 20 % headroom (8 GB usable):
-- 730 d `sample_1m`: about 5-6 meters for 2 years.
-- 180 d profile: about 15 meters for 3 years.
-- CCI archive tier (F9): about 25+ meters.
+- 730 d `sample_1m`: about 7 meters for 2 years (6 on the worst-case data).
+- 180 d profile: about 13 meters for 3 years.
+- CCI archive tier (F9): no gain on these numbers (CCI-only `sample_1m` is about the same size as PAGE),
+  so the earlier "25+ meters" is withdrawn. Longer horizons need a larger edition, or a shorter
+  `sample_1m` retention, not columnstore.
+
+Report-query timings (warm = median of 5 runs, cold = after `DBCC DROPCLEANBUFFERS`). The `rpt` views read
+the rollup tables, so they do not depend on the `sample_1m` layout:
+
+| Query on the `rpt` views | rows | 2022 cold / warm | 2019 cold / warm |
+|---|---:|---:|---:|
+| daily energy, 1 meter (4 tags), 1 year (`rpt.energy_daily`) | 1460 | 21 / 4 ms | 38 / 5 ms |
+| hourly trend, 1 tag, 1 month (`rpt.sample_hourly`) | 744 | 134 / 1 ms | 307 / 1 ms |
+| daily averages, all 24 tags, 1 month (`rpt.sample_daily`) | 744 | 20 / 5 ms | 32 / 6 ms |
+
+The same questions answered straight from `energy_1m` / `sample_1m` (no rollups), warm ms on 2022 / 2019:
+
+| Query | (a) PAGE | (b) CCI + NC-PK | (c) CCI only |
+|---|---:|---:|---:|
+| daily energy, 1 meter, 1 year (energy_1m) | 941 / 1135 | 205 / 278 | 205 / 276 |
+| hourly trend, 1 tag, 1 month (sample_1m) | 22 / 21 | 8 / 11 | 8 / 12 |
+| daily averages, 24 tags, 1 month (sample_1m) | 2050 / 1534 | 677 / 994 | 720 / 824 |
+
+Reading: reports on the rollups are far below any interactive threshold; the rollups, not the
+`sample_1m` layout, carry report performance. Columnstore is 2-4x faster only for scans of raw minutes,
+which the product does not do on the report path.
 
 Notes:
 - The log file does not count toward the 10 GB cap.
 - `emsdb` exports `ems_mssql_data_bytes` and warns at 80 % of `max_db_size_gb`.
+- Re-run the measurement: `gh workflow run mssql-ci.yml --ref <branch> -f sizing=true`; the tables land in
+  the job summary of each SQL Server version.
 
 ## 5. Sync design (`emsdb sync`)
 
