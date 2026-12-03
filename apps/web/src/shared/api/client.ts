@@ -1,3 +1,4 @@
+import type { HierarchyDoc, HierarchyResponse } from '@qtech-ems/contracts';
 import type {
   Device,
   DeviceTag,
@@ -106,6 +107,15 @@ export const api = {
     q: { deviceId: string[]; tagKey: string[]; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<Energy>('/energy', q, { signal }),
+  hierarchy: (siteId?: string, signal?: AbortSignal) =>
+    request<HierarchyResponse>('/hierarchy', { siteId }, { signal }),
+  /** `revision` goes in If-Match: 0 for a site that was never saved. */
+  putHierarchy: (doc: HierarchyDoc, revision: number) =>
+    request<HierarchyResponse>('/hierarchy', undefined, {
+      method: 'PUT',
+      body: JSON.stringify(doc),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
   events: (
     q: {
       deviceId?: string;

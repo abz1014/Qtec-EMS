@@ -3,6 +3,11 @@ export interface MockContext {
   /** Path below /api/v1, e.g. '/devices/x/latest'. */
   path: string;
   url: URL;
+  /** Upper-case HTTP method. */
+  method: string;
+  /** Parsed JSON request body (undefined when absent or not JSON). */
+  body?: unknown;
+  headers: Headers;
 }
 export type MockHandler = (ctx: MockContext) => Response | undefined;
 
