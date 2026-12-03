@@ -9,7 +9,16 @@ import {
 import { Button } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
 import { ReportChart } from './ReportChart';
-import { bucketLabelOf, periodText, reportCsv, reportFileName, stamp } from './model';
+import {
+  CARBON_UNIT,
+  bucketLabelOf,
+  carbonFactor,
+  carbonOf,
+  periodText,
+  reportCsv,
+  reportFileName,
+  stamp,
+} from './model';
 import '../reports.css';
 
 export function downloadText(name: string, text: string, type = 'text/csv;charset=utf-8') {
@@ -60,6 +69,7 @@ function qualityOf(s: EnergyUsageReportDoc['sources'][number]): string {
 export function ReportView({ doc, actions }: { doc: EnergyUsageReportDoc; actions?: ReactNode }) {
   const maxTotal = Math.max(0, ...doc.sources.map((s) => s.total ?? 0));
   const num = (v: number | null) => fmtNumber(v, 1);
+  const factor = carbonFactor(doc);
   return (
     <article className="q-rpt" aria-label="Energy usage report">
       <div className="q-noprint q-rpt-actions">
@@ -113,6 +123,11 @@ export function ReportView({ doc, actions }: { doc: EnergyUsageReportDoc; action
                 <th scope="col" className="r">
                   Energy ({doc.unit})
                 </th>
+                {factor && (
+                  <th scope="col" className="r">
+                    Carbon ({CARBON_UNIT})
+                  </th>
+                )}
                 <th scope="col" className="bar">
                   <span className="sr-only">Relative size</span>
                 </th>
@@ -128,6 +143,7 @@ export function ReportView({ doc, actions }: { doc: EnergyUsageReportDoc; action
                     {s.mode === 'sum' ? ` (${s.meterCount})` : ''}
                   </td>
                   <td className="r q-val">{num(s.total)}</td>
+                  {factor && <td className="r q-val">{num(carbonOf(s.total, factor))}</td>}
                   <td className="bar" aria-hidden="true">
                     <span
                       style={{ width: `${maxTotal > 0 ? ((s.total ?? 0) / maxTotal) * 100 : 0}%` }}
@@ -142,6 +158,8 @@ export function ReportView({ doc, actions }: { doc: EnergyUsageReportDoc; action
         <p className="q-rpt-muted">
           Each total comes from the energy service for the period. An incomer measures its feeders,
           so totals of overlapping sources are not added together.
+          {factor &&
+            ` Carbon is the energy total times the site emission factor of ${factor} ${CARBON_UNIT} per kWh.`}
         </p>
       </section>
 

@@ -53,6 +53,16 @@ test('generate Last month by day, totals match the Energy page, CSV, save, reope
       .innerText(),
   );
   expect(reportTotal).toBeGreaterThan(0);
+  // the demo emission factor (0.45) is set, so the summary has a carbon column equal to energy x factor
+  const carbon = kwhOf(
+    await report
+      .getByRole('table', { name: 'Summary by source' })
+      .getByRole('row', { name: /^Main Incomer/ })
+      .getByRole('cell')
+      .nth(2)
+      .innerText(),
+  );
+  expect(Math.abs(carbon - reportTotal * 0.45) / (reportTotal * 0.45)).toBeLessThan(0.01);
 
   // CSV: same totals as the table.
   const dl = page.waitForEvent('download');

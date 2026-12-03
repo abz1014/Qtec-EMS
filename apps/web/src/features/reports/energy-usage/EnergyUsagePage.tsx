@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Button, EmptyState, Field, Panel, Segmented, Skeleton, TextInput } from '@/design';
 import { useAuth } from '@/app/auth';
 import { toDateInput, toSiteIso } from '@/features/energy/model';
-import { useNodeEnergy } from '@/shared/api/queries';
+import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { SourcesPicker, resolveSources, useHierarchy } from '@/shared/hierarchy';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
@@ -74,7 +74,14 @@ export function EnergyUsagePage() {
         }
       : null,
   );
-  const ready = !!snap && !!q.data && !q.isPlaceholderData && !q.isFetching && !!hier.data;
+  const settings = useSiteSettings(siteId);
+  const ready =
+    !!snap &&
+    !!q.data &&
+    !q.isPlaceholderData &&
+    !q.isFetching &&
+    !!hier.data &&
+    !settings.isPending;
 
   const doc = useMemo(() => {
     if (!ready || !snap || !q.data || !hier.index) return null;
@@ -89,8 +96,9 @@ export function EnergyUsagePage() {
       range: { from: snap.from, to: snap.to },
       rollup: snap.rollup,
       includeQuality: snap.includeQuality,
+      emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
-  }, [ready, snap, q.data, hier.index, hier.data, siteId, site, me]);
+  }, [ready, snap, q.data, hier.index, hier.data, siteId, site, me, settings.data]);
 
   // Save each generated run once.
   const create = useCreateLibraryItem();
