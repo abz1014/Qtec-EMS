@@ -3,16 +3,18 @@ import { createPortal } from 'react-dom';
 
 export interface DialogProps {
   open: boolean;
-  title: string;
+  title: ReactNode;
   onClose: () => void;
   children: ReactNode;
+  /** Extra class on the dialog box (e.g. a larger layout). */
+  className?: string;
 }
 
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 /** Modal: focuses first control, traps Tab, closes on Esc, restores focus to the opener. */
-export function Dialog({ open, title, onClose, children }: DialogProps) {
+export function Dialog({ open, title, onClose, children, className }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -58,7 +60,7 @@ export function Dialog({ open, title, onClose, children }: DialogProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="q-dialog"
+        className={className ? `q-dialog ${className}` : 'q-dialog'}
         onKeyDown={onKey}
       >
         <h2 id={titleId}>{title}</h2>

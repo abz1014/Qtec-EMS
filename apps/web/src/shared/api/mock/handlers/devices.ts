@@ -12,7 +12,14 @@ export const devicesHandler: MockHandler = ({ path, url }) => {
   if (dev) {
     const from = Date.parse(url.searchParams.get('from') ?? '');
     const to = Date.parse(url.searchParams.get('to') ?? '');
-    const t = engine.trend(decodeURIComponent(dev[1]!), decodeURIComponent(dev[2]!), from, to);
+    const maxPoints = Number(url.searchParams.get('maxPoints')) || 600;
+    const t = engine.trend(
+      decodeURIComponent(dev[1]!),
+      decodeURIComponent(dev[2]!),
+      from,
+      to,
+      maxPoints,
+    );
     return t ? json(t) : notFound('unknown tag');
   }
   const tagsM = /^\/devices\/([^/]+)\/tags$/.exec(path);
