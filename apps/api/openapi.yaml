@@ -297,6 +297,130 @@ paths:
         '403': { description: missing X-EMS-CSRF header }
         '404': { description: not one of your sessions }
 
+  /auth/password:
+    post:
+      summary: Change your own password (revokes your other sessions)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204': { description: changed }
+        '400': { description: wrong current password or new password shorter than 10 characters }
+        '401': { description: no valid session }
+        '403': { description: missing X-EMS-CSRF header }
+  /users:
+    get:
+      summary: List users (admin)
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+        '401': { description: no valid session }
+        '403': { description: not an admin }
+    post:
+      summary: Create a user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+      responses:
+        '201':
+          description: created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { description: invalid body }
+        '401': { description: no valid session }
+        '403': { description: not an admin, or missing X-EMS-CSRF header }
+        '409': { description: username already exists }
+  /users/{id}:
+    patch:
+      summary: Change display name, role, disabled flag or clear a lockout (admin)
+      description: Changing the role or disabling revokes the user's sessions. You cannot change your own role or disabled flag, and the last active admin cannot be removed (409).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUserRequest' }
+      responses:
+        '200':
+          description: updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { description: invalid body }
+        '401': { description: no valid session }
+        '403': { description: not an admin, or missing X-EMS-CSRF header }
+        '404': { description: unknown user }
+        '409': { description: self change or last admin }
+  /users/{id}/password:
+    post:
+      summary: Reset a user's password (admin; revokes all their sessions, clears lockout)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPasswordRequest' }
+      responses:
+        '204': { description: reset }
+        '400': { description: invalid body }
+        '401': { description: no valid session }
+        '403': { description: not an admin, or missing X-EMS-CSRF header }
+        '404': { description: unknown user }
+  /users/{id}/sessions:
+    delete:
+      summary: Revoke all sessions of a user (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer }
+        '401': { description: no valid session }
+        '403': { description: not an admin, or missing X-EMS-CSRF header }
+        '404': { description: unknown user }
+  /audit:
+    get:
+      summary: Audit log, newest first (admin)
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 500, default: 100 },
+          }
+        - {
+            name: before,
+            in: query,
+            description: 'pass nextBefore of the previous page',
+            schema: { type: string },
+          }
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { description: no valid session }
+        '403': { description: not an admin }
+
   /hierarchy:
     get:
       summary: The site hierarchy (user-configured tree), plus Unassigned and Retired devices
@@ -609,3 +733,62 @@ components:
         ip: { type: string, nullable: true }
         userAgent: { type: string, nullable: true }
         current: { type: boolean }
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, minLength: 10 }
+    User:
+      type: object
+      required:
+        [id, username, displayName, role, disabled, failedCount, lockedUntil, passwordChangedAt]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: string }
+        role: { type: string, enum: [viewer, operator, engineer, admin] }
+        disabled: { type: boolean }
+        failedCount: { type: integer }
+        lockedUntil: { type: string, format: date-time, nullable: true }
+        passwordChangedAt: { type: string, format: date-time }
+    CreateUserRequest:
+      type: object
+      required: [username, displayName, role, password]
+      properties:
+        username: { type: string, pattern: '^[A-Za-z0-9._-]{3,64}$' }
+        displayName: { type: string }
+        role: { type: string, enum: [viewer, operator, engineer, admin] }
+        password: { type: string, minLength: 10 }
+    UpdateUserRequest:
+      type: object
+      properties:
+        displayName: { type: string }
+        role: { type: string, enum: [viewer, operator, engineer, admin] }
+        disabled: { type: boolean }
+        unlock: { type: boolean, enum: [true] }
+    SetPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, minLength: 10 }
+    AuditPage:
+      type: object
+      required: [events, nextBefore]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, time, action, actorId, actorName, targetType, targetId, detail, ip]
+            properties:
+              id: { type: string }
+              time: { type: string, format: date-time }
+              action: { type: string }
+              actorId: { type: string, nullable: true }
+              actorName: { type: string, nullable: true }
+              targetType: { type: string, nullable: true }
+              targetId: { type: string, nullable: true }
+              detail: { type: object }
+              ip: { type: string, nullable: true }
+        nextBefore: { type: string, nullable: true }
