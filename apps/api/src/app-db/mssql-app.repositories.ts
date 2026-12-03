@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AlarmRule,
   HierarchyKind,
   HierarchyNode,
   LibraryKind,
@@ -7,8 +8,16 @@ import {
   SiteSummary,
   layoutHierarchy,
 } from '@qtech-ems/contracts';
-import { MssqlAppDb, big, json, nv } from './mssql-app-db';
+import sql from 'mssql';
+import { MssqlAppDb, MssqlParam, TypedParam, big, json, nv } from './mssql-app-db';
 import {
+  AlarmAckResult,
+  AlarmFilter,
+  AlarmRecord,
+  AlarmRepository,
+  AlarmRulePatch,
+  NewAlarm,
+  NewAlarmRule,
   AuditEvent,
   AuditRecord,
   AuditRepository,
@@ -670,6 +679,271 @@ export class MssqlLibraryRepository implements LibraryRepository {
   }
 }
 
+interface AlarmRuleRow {
+  id: string;
+  site_id: string;
+  kind: AlarmRule['kind'];
+  scope_node_id: string;
+  enabled: boolean;
+  priority: AlarmRule['priority'];
+  params: string;
+  raise_delay_s: number;
+  clear_delay_s: number;
+  updated_at: Date;
+}
+
+const RULE_COLS =
+  'id, site_id, kind, scope_node_id, enabled, priority, params, raise_delay_s, clear_delay_s, updated_at';
+
+const toRule = (r: AlarmRuleRow): AlarmRule => ({
+  id: r.id,
+  siteId: r.site_id,
+  kind: r.kind,
+  scopeNodeId: r.scope_node_id === '' ? null : r.scope_node_id,
+  enabled: Boolean(r.enabled),
+  priority: r.priority,
+  params: JSON.parse(r.params) as Record<string, number | null>,
+  raiseDelayS: Number(r.raise_delay_s),
+  clearDelayS: Number(r.clear_delay_s),
+  updatedAt: r.updated_at.toISOString(),
+});
+
+interface AlarmRow {
+  id: string;
+  site_id: string;
+  rule_id: string | null;
+  kind: AlarmRecord['kind'];
+  device_id: string;
+  priority: AlarmRecord['priority'];
+  state: AlarmRecord['state'];
+  started_at: Date;
+  cleared_at: Date | null;
+  peak_value: number | null;
+  last_value: number | null;
+  threshold: number | null;
+  unit: string;
+  tag_key: string | null;
+  direction: AlarmRecord['direction'];
+  detail: string;
+  acknowledged_at: Date | null;
+  acknowledged_by: string | null;
+  ack_note: string | null;
+}
+
+const ALARM_COLS = `id, site_id, rule_id, kind, device_id, priority, state, started_at, cleared_at,
+  peak_value, last_value, threshold, unit, tag_key, direction, detail, acknowledged_at,
+  acknowledged_by, ack_note`;
+
+const toAlarm = (r: AlarmRow): AlarmRecord => ({
+  id: r.id,
+  siteId: r.site_id,
+  ruleId: r.rule_id,
+  kind: r.kind,
+  deviceId: r.device_id,
+  priority: r.priority,
+  state: r.state,
+  startedAt: r.started_at,
+  clearedAt: r.cleared_at,
+  peakValue: r.peak_value,
+  lastValue: r.last_value,
+  threshold: r.threshold,
+  unit: r.unit,
+  tagKey: r.tag_key,
+  direction: r.direction,
+  detail: JSON.parse(r.detail) as Record<string, unknown>,
+  acknowledgedAt: r.acknowledged_at,
+  acknowledgedBy: r.acknowledged_by,
+  ackNote: r.ack_note,
+});
+
+/** A float parameter (JS numbers must not be sent as int when they are fractional). */
+const flt = (value: number | null): TypedParam => ({ type: () => sql.Float(), value });
+
+export class MssqlAlarmRepository implements AlarmRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async listRules(siteId: string): Promise<AlarmRule[]> {
+    const rows = await this.db.query<AlarmRuleRow>(
+      `SELECT ${RULE_COLS} FROM app.alarm_rule WHERE site_id = @p1 ORDER BY kind, scope_node_id`,
+      [siteId],
+    );
+    return rows.map(toRule);
+  }
+
+  async getRule(id: string): Promise<AlarmRule | null> {
+    const rows = await this.db.query<AlarmRuleRow>(
+      `SELECT ${RULE_COLS} FROM app.alarm_rule WHERE id = @p1`,
+      [id],
+    );
+    return rows[0] ? toRule(rows[0]) : null;
+  }
+
+  async createRule(rule: NewAlarmRule): Promise<AlarmRule> {
+    const id = randomUUID();
+    try {
+      await this.db.execute(
+        `INSERT INTO app.alarm_rule (id, site_id, kind, scope_node_id, enabled, priority, params, raise_delay_s, clear_delay_s)
+         VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9)`,
+        [
+          id,
+          rule.siteId,
+          rule.kind,
+          rule.scopeNodeId ?? '',
+          rule.enabled,
+          rule.priority,
+          json(rule.params),
+          rule.raiseDelayS,
+          rule.clearDelayS,
+        ],
+      );
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new DuplicateError('alarm rule exists');
+      throw err;
+    }
+    return (await this.getRule(id)) as AlarmRule;
+  }
+
+  async updateRule(id: string, patch: AlarmRulePatch): Promise<AlarmRule | null> {
+    const n = await this.db.execute(
+      `UPDATE app.alarm_rule SET enabled = COALESCE(@p2, enabled), priority = COALESCE(@p3, priority),
+              params = COALESCE(@p4, params), raise_delay_s = COALESCE(@p5, raise_delay_s),
+              clear_delay_s = COALESCE(@p6, clear_delay_s), updated_at = SYSUTCDATETIME()
+        WHERE id = @p1`,
+      [
+        id,
+        patch.enabled ?? null,
+        patch.priority ?? null,
+        patch.params === undefined ? nv(null) : json(patch.params),
+        patch.raiseDelayS ?? null,
+        patch.clearDelayS ?? null,
+      ],
+    );
+    return n === 0 ? null : this.getRule(id);
+  }
+
+  async deleteRule(id: string): Promise<boolean> {
+    return (await this.db.execute(`DELETE FROM app.alarm_rule WHERE id = @p1`, [id])) > 0;
+  }
+
+  async open(a: NewAlarm): Promise<AlarmRecord> {
+    const id = randomUUID();
+    try {
+      await this.db.execute(
+        `INSERT INTO app.alarm (id, site_id, rule_id, kind, device_id, priority, state, started_at,
+                                peak_value, last_value, threshold, unit, tag_key, direction, detail)
+         VALUES (@p1, @p2, @p3, @p4, @p5, @p6, 'active', @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14)`,
+        [
+          id,
+          a.siteId,
+          a.ruleId,
+          a.kind,
+          a.deviceId,
+          a.priority,
+          a.startedAt,
+          flt(a.peakValue),
+          flt(a.lastValue),
+          flt(a.threshold),
+          a.unit,
+          a.tagKey,
+          a.direction,
+          json(a.detail),
+        ],
+      );
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new DuplicateError('alarm already active');
+      throw err;
+    }
+    return (await this.get(id)) as AlarmRecord;
+  }
+
+  async get(id: string): Promise<AlarmRecord | null> {
+    const rows = await this.db.query<AlarmRow>(
+      `SELECT ${ALARM_COLS} FROM app.alarm WHERE id = @p1`,
+      [id],
+    );
+    return rows[0] ? toAlarm(rows[0]) : null;
+  }
+
+  async listActive(siteId: string): Promise<AlarmRecord[]> {
+    const rows = await this.db.query<AlarmRow>(
+      `SELECT ${ALARM_COLS} FROM app.alarm WHERE site_id = @p1 AND state = 'active'
+        ORDER BY started_at DESC, id DESC`,
+      [siteId],
+    );
+    return rows.map(toAlarm);
+  }
+
+  async page(
+    f: AlarmFilter,
+    limit: number,
+    before?: { startedAt: Date; id: string },
+  ): Promise<AlarmRecord[]> {
+    const where = ['site_id = @p1'];
+    const params: MssqlParam[] = [f.siteId];
+    const add = (sqlText: string, v: MssqlParam) => {
+      params.push(v);
+      where.push(sqlText.replace('?', `@p${params.length}`));
+    };
+    if (f.state) add('state = ?', f.state);
+    if (f.priority) add('priority = ?', f.priority);
+    if (f.kind) add('kind = ?', f.kind);
+    if (f.deviceId !== undefined) add('device_id = ?', f.deviceId);
+    if (f.from) add('started_at >= ?', f.from);
+    if (f.to) add('started_at < ?', f.to);
+    if (f.acknowledged === true) where.push('acknowledged_at IS NOT NULL');
+    if (f.acknowledged === false) where.push('acknowledged_at IS NULL');
+    if (before) {
+      params.push(before.startedAt, before.id);
+      where.push(
+        `(started_at < @p${params.length - 1} OR (started_at = @p${params.length - 1} AND id < @p${params.length}))`,
+      );
+    }
+    params.push(limit);
+    const rows = await this.db.query<AlarmRow>(
+      `SELECT TOP (@p${params.length}) ${ALARM_COLS} FROM app.alarm WHERE ${where.join(' AND ')}
+        ORDER BY started_at DESC, id DESC`,
+      params,
+    );
+    return rows.map(toAlarm);
+  }
+
+  async touch(
+    id: string,
+    c: { lastValue: number | null; peakValue: number | null; priority?: AlarmRecord['priority'] },
+  ): Promise<void> {
+    await this.db.execute(
+      `UPDATE app.alarm SET last_value = @p2, peak_value = @p3, priority = COALESCE(@p4, priority)
+        WHERE id = @p1 AND state = 'active'`,
+      [id, flt(c.lastValue), flt(c.peakValue), c.priority ?? null],
+    );
+  }
+
+  async clear(id: string, at: Date, lastValue: number | null): Promise<boolean> {
+    const n = await this.db.execute(
+      `UPDATE app.alarm SET state = 'cleared', cleared_at = @p2, last_value = COALESCE(@p3, last_value)
+        WHERE id = @p1 AND state = 'active'`,
+      [id, at, flt(lastValue)],
+    );
+    return n > 0;
+  }
+
+  async acknowledge(
+    id: string,
+    by: string,
+    note: string | null,
+    at: Date,
+  ): Promise<AlarmAckResult> {
+    const n = await this.db.execute(
+      `UPDATE app.alarm SET acknowledged_at = @p2, acknowledged_by = @p3, ack_note = @p4
+        WHERE id = @p1 AND acknowledged_at IS NULL`,
+      [id, at, nv(by), nv(note)],
+    );
+    const record = await this.get(id);
+    if (!record) return { kind: 'not_found' };
+    return { kind: n > 0 ? 'ok' : 'already', record };
+  }
+}
+
 /** All app-schema repositories on one SQL Server pool. */
 export class MssqlAppRepositories {
   readonly users: UserRepository;
@@ -678,6 +952,7 @@ export class MssqlAppRepositories {
   readonly audit: AuditRepository;
   readonly hierarchy: HierarchyRepository;
   readonly library: LibraryRepository;
+  readonly alarms: AlarmRepository;
 
   constructor(db: MssqlAppDb) {
     this.users = new MssqlUserRepository(db);
@@ -686,5 +961,6 @@ export class MssqlAppRepositories {
     this.audit = new MssqlAuditRepository(db);
     this.hierarchy = new MssqlHierarchyRepository(db);
     this.library = new MssqlLibraryRepository(db);
+    this.alarms = new MssqlAlarmRepository(db);
   }
 }

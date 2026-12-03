@@ -91,6 +91,10 @@ export const AUDIT_ACTIONS = [
   "library_update",
   "library_rename",
   "library_delete",
+  "alarm_ack",
+  "alarm_rule_create",
+  "alarm_rule_update",
+  "alarm_rule_delete",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

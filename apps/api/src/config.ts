@@ -30,6 +30,8 @@ export interface AppConfig {
    * (default): the socket address is used and the header is ignored.
    */
   trustProxy?: string[];
+  /** Alarm evaluation period in ms (default 2000); 0 disables the timer (tests call evaluateOnce). */
+  alarmEvalMs?: number;
   /** Session idle timeout in ms (default 12 h). Tests shorten it. */
   sessionIdleMs?: number;
   /** Session absolute lifetime in ms (default 7 days). Tests shorten it. */

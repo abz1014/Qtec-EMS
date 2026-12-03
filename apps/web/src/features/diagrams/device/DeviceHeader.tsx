@@ -1,5 +1,12 @@
 import { Link, NavLink, useSearchParams } from 'react-router-dom';
+<<<<<<< HEAD
 import { Pill } from '@/design';
+=======
+import { Pill, QualityPill } from '@/design';
+import { useActiveAlarms } from '@/shared/api/queries';
+import { useActiveSite } from '@/shared/site';
+import { LiveIndicator } from '@/shared/ui';
+>>>>>>> origin/main
 import type { Device } from '@/shared/api/types';
 import { fmtAgo } from '@/shared/lib/time';
 import type { MeterState } from '@/shared/live/meterState';
@@ -58,6 +65,29 @@ function Meta({ term, value }: { term: string; value: string }) {
   );
 }
 
+/** Active alarms of this meter: a pill that opens the Active alarms list. */
+function DeviceAlarmPill({ id }: { id: string }) {
+  const { siteId } = useActiveSite();
+  const items = useActiveAlarms(siteId).data?.items;
+  if (!items) return null;
+  const mine = items.filter((a) => a.deviceId === id);
+  const high = mine.some((a) => a.priority === 'high');
+  const tone = mine.length === 0 ? 'ok' : high ? 'bad' : 'warn';
+  return (
+    <Link to="/alarms/active" className="no-underline">
+      <Pill tone={tone} shape>
+        {mine.length === 0 ? (
+          'No active alarms'
+        ) : (
+          <>
+            <b className="num">{mine.length}</b> active alarm{mine.length === 1 ? '' : 's'}
+          </>
+        )}
+      </Pill>
+    </Link>
+  );
+}
+
 export function DeviceHeader({
   id,
   device,
@@ -107,7 +137,13 @@ export function DeviceHeader({
             <span className="text-xs text-[var(--muted)]" title={lastSeen ?? undefined}>
               {updated}
             </span>
+<<<<<<< HEAD
           )}
+=======
+          </div>
+          <DeviceAlarmPill id={id} />
+          <LiveIndicator />
+>>>>>>> origin/main
         </div>
       </div>
       {devices && devices.length > 1 && (

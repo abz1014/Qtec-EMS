@@ -26,6 +26,9 @@ const ROLE_KEY = 'ems.mock.role';
 const OUT_KEY = 'ems.mock.out';
 
 let role: Role = 'engineer';
+
+/** The mock user's role name, recorded as the person who acknowledged an alarm. */
+export const currentMockRole = (): Role => role;
 let signedIn = true;
 let failures = 0;
 

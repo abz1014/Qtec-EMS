@@ -9,7 +9,7 @@ const CASES: [from: string, to: string][] = [
   ['/energy', '/trends/energy'],
   ['/events', '/alarms/events'],
   ['/trends', '/trends/energy'],
-  ['/alarms', '/alarms/events'],
+  ['/alarms', '/alarms/active'],
   ['/no/such/page', '/dashboards'],
 ];
 

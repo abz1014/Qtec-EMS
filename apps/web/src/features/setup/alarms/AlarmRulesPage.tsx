@@ -1,0 +1,407 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  ALARM_FALLBACKS,
+  ALARM_KINDS,
+  ALARM_KIND_INFO,
+  ALARM_PARAMS,
+  ALARM_PRIORITIES,
+  RULE_DELAY_MAX_S,
+  normalizeRuleParams,
+  type AlarmKind,
+  type AlarmPriority,
+  type AlarmRule,
+} from '@qtech-ems/contracts';
+import { useDisabledReason } from '@/app/auth';
+import { Button, Field, Panel, Select, Skeleton, TextInput } from '@/design';
+import { errorText } from '@/features/account/errors';
+import { PRIORITY_META } from '@/features/alarms/model';
+import { api } from '@/shared/api/client';
+import { useAlarmRules, useSiteSettings } from '@/shared/api/queries';
+import { useHierarchy } from '@/shared/hierarchy';
+import { useActiveSite } from '@/shared/site';
+import '../setup.css';
+
+/** Plain-language label, unit and hint of every rule parameter. */
+const PARAM_UI: Record<string, { label: string; unit: string; hint: string }> = {
+  nominalV: {
+    label: 'Nominal voltage (line to neutral)',
+    unit: 'V',
+    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.nominalV} V.`,
+  },
+  tolPct: {
+    label: 'Allowed deviation',
+    unit: '%',
+    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.tolPct} %.`,
+  },
+  nominalHz: {
+    label: 'Nominal frequency',
+    unit: 'Hz',
+    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.nominalHz} Hz.`,
+  },
+  tolHz: {
+    label: 'Allowed deviation',
+    unit: 'Hz',
+    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.tolHz} Hz.`,
+  },
+  min: {
+    label: 'Lowest allowed power factor',
+    unit: '',
+    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.pfMin}.`,
+  },
+  pct: {
+    label: 'Alert when demand reaches',
+    unit: '% of contract MDI',
+    hint: `Empty: ${ALARM_FALLBACKS.mdiPct} %. Needs the contract maximum demand in Site settings.`,
+  },
+};
+
+const KIND_HELP: Record<AlarmKind, string> = {
+  voltage_ln: 'Raised when any phase voltage leaves the allowed band around nominal.',
+  frequency: 'Raised when the frequency leaves the allowed band around nominal.',
+  power_factor: 'Raised when the power factor stays below the minimum.',
+  demand_mdi: 'Raised when the site demand (incomer, or the sum of meters) nears the contract MDI.',
+  comm_loss: 'Raised when a meter stops answering.',
+};
+
+const toText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v));
+
+function parseDelay(text: string): number | null {
+  const n = Number(text);
+  return text.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= RULE_DELAY_MAX_S ? n : null;
+}
+
+function RuleCard({
+  rule,
+  scopeName,
+  readOnly,
+}: {
+  rule: AlarmRule;
+  scopeName: string;
+  readOnly: string | null;
+}) {
+  const qc = useQueryClient();
+  const names = ALARM_PARAMS[rule.kind];
+  const [enabled, setEnabled] = useState(rule.enabled);
+  const [priority, setPriority] = useState<AlarmPriority>(rule.priority);
+  const [params, setParams] = useState<Record<string, string>>(() =>
+    Object.fromEntries(names.map((n) => [n, toText(rule.params[n])])),
+  );
+  const [raise, setRaise] = useState(String(rule.raiseDelayS));
+  const [clear, setClear] = useState(String(rule.clearDelayS));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const parsedParams: Record<string, number | null> = {};
+  for (const n of names) {
+    const t = (params[n] ?? '').trim();
+    parsedParams[n] = t === '' ? null : Number(t);
+  }
+  const bad = names.some((n) => parsedParams[n] !== null && !Number.isFinite(parsedParams[n]));
+  const check = bad
+    ? { ok: false as const, error: 'Enter numbers only' }
+    : normalizeRuleParams(rule.kind, parsedParams);
+  const raiseN = parseDelay(raise);
+  const clearN = parseDelay(clear);
+  const error = !check.ok
+    ? check.error
+    : raiseN === null || clearN === null
+      ? `Delays are whole seconds from 0 to ${RULE_DELAY_MAX_S}`
+      : null;
+  const dirty =
+    enabled !== rule.enabled ||
+    priority !== rule.priority ||
+    raiseN !== rule.raiseDelayS ||
+    clearN !== rule.clearDelayS ||
+    names.some((n) => (parsedParams[n] ?? null) !== (rule.params[n] ?? null));
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateAlarmRule(rule.id, {
+        enabled,
+        priority,
+        params: check.ok ? check.params : undefined,
+        raiseDelayS: raiseN ?? undefined,
+        clearDelayS: clearN ?? undefined,
+      }),
+    onSuccess: () => {
+      setMsg({ ok: true, text: 'Saved.' });
+      void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
+    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+  });
+  const del = useMutation({
+    mutationFn: () => api.deleteAlarmRule(rule.id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['alarms'] }),
+    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    if (readOnly || error || !dirty) return;
+    save.mutate();
+  };
+  const saveReason = readOnly ?? error ?? (!dirty ? 'No changes to save' : null);
+  const info = ALARM_KIND_INFO[rule.kind];
+  const idp = `rule-${rule.id}`;
+
+  return (
+    <Panel
+      aria-label={`${info.label} rule, ${scopeName}`}
+      title={
+        <span className="flex flex-wrap items-baseline gap-x-3">
+          <span>{info.label}</span>
+          <span className="text-xs font-normal text-muted">{scopeName}</span>
+        </span>
+      }
+    >
+      <form onSubmit={submit} noValidate className="grid gap-4">
+        <p className="m-0 text-sm text-muted">{KIND_HELP[rule.kind]}</p>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="flex items-center gap-2 self-end pb-2 text-sm">
+            <input
+              type="checkbox"
+              checked={enabled}
+              disabled={!!readOnly}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="h-4 w-4 accent-[var(--brand)]"
+              id={`${idp}-on`}
+            />
+            Rule is on
+          </label>
+          <Field label="Priority">
+            <Select
+              value={priority}
+              disabled={!!readOnly}
+              onChange={(e) => setPriority(e.target.value as AlarmPriority)}
+            >
+              {ALARM_PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {PRIORITY_META[p].label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {names.map((n) => {
+            const ui = PARAM_UI[n]!;
+            return (
+              <Field key={n} label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`} hint={ui.hint}>
+                <TextInput
+                  inputMode="decimal"
+                  value={params[n] ?? ''}
+                  readOnly={!!readOnly}
+                  placeholder="Automatic"
+                  onChange={(e) => setParams((p) => ({ ...p, [n]: e.target.value }))}
+                />
+              </Field>
+            );
+          })}
+          <Field label="Raise after (s)" hint="The condition must last this long.">
+            <TextInput
+              inputMode="numeric"
+              value={raise}
+              readOnly={!!readOnly}
+              onChange={(e) => setRaise(e.target.value)}
+            />
+          </Field>
+          <Field label="Clear after (s)" hint="Back inside the limits for this long.">
+            <TextInput
+              inputMode="numeric"
+              value={clear}
+              readOnly={!!readOnly}
+              onChange={(e) => setClear(e.target.value)}
+            />
+          </Field>
+        </div>
+        {error && !readOnly && (
+          <p role="alert" className="m-0 text-sm text-bad-text">
+            {error}
+          </p>
+        )}
+        {msg && (
+          <p
+            role={msg.ok ? 'status' : 'alert'}
+            className={`m-0 text-sm ${msg.ok ? 'text-muted' : 'text-bad-text'}`}
+          >
+            {msg.text}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={save.isPending}
+            disabledReason={saveReason ?? undefined}
+            aria-label={`Save rule: ${info.label}, ${scopeName}`}
+          >
+            {save.isPending ? 'Saving...' : 'Save rule'}
+          </Button>
+          {rule.scopeNodeId !== null && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => del.mutate()}
+              disabled={del.isPending}
+              disabledReason={readOnly ?? undefined}
+              aria-label={`Delete ${info.label} rule, ${scopeName}`}
+            >
+              Delete rule
+            </Button>
+          )}
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function AddRule({
+  siteId,
+  nodes,
+  existing,
+  readOnly,
+}: {
+  siteId: string;
+  nodes: { id: string; name: string; kind: string }[];
+  existing: AlarmRule[];
+  readOnly: string | null;
+}) {
+  const qc = useQueryClient();
+  const [kind, setKind] = useState<AlarmKind>('voltage_ln');
+  const [scope, setScope] = useState('');
+  const [priority, setPriority] = useState<AlarmPriority>('high');
+  const [msg, setMsg] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: () =>
+      api.createAlarmRule({
+        siteId,
+        kind,
+        scopeNodeId: scope || null,
+        priority,
+        params: Object.fromEntries(ALARM_PARAMS[kind].map((n) => [n, null])),
+      }),
+    onSuccess: () => {
+      setMsg(null);
+      void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
+    onError: (e) => setMsg(errorText(e)),
+  });
+  const dupe = existing.some((r) => r.kind === kind && (r.scopeNodeId ?? '') === scope);
+  const reason =
+    readOnly ??
+    (kind === 'demand_mdi' && scope ? 'The demand rule applies to the whole site only' : null) ??
+    (dupe ? 'A rule of this kind already exists for this scope' : null);
+  return (
+    <Panel title="Add a rule for part of the plant">
+      <p className="mt-0 text-sm text-muted">
+        A rule on an area, feeder or meter replaces the site-wide rule of the same kind for the
+        meters below it. Use it for a different limit or priority there.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Rule">
+          <Select value={kind} onChange={(e) => setKind(e.target.value as AlarmKind)}>
+            {ALARM_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {ALARM_KIND_INFO[k].label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Applies to">
+          <Select value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="">Whole site</option>
+            {nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Priority">
+          <Select value={priority} onChange={(e) => setPriority(e.target.value as AlarmPriority)}>
+            {ALARM_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {PRIORITY_META[p].label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Button
+          variant="primary"
+          onClick={() => create.mutate()}
+          disabled={create.isPending}
+          disabledReason={reason ?? undefined}
+        >
+          Add rule
+        </Button>
+      </div>
+      {msg && (
+        <p role="alert" className="mb-0 mt-2 text-sm text-bad-text">
+          {msg}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+export function AlarmRulesPage() {
+  const { site, siteId, isLoading } = useActiveSite();
+  const q = useAlarmRules(siteId);
+  const settings = useSiteSettings(siteId);
+  const h = useHierarchy(siteId);
+  const readOnly = useDisabledReason('alarms.rules.write');
+  const nodes = useMemo(
+    () =>
+      (h.data?.nodes ?? [])
+        .filter((n) => n.kind !== 'site')
+        .map((n) => ({ id: n.id, name: n.name, kind: n.kind })),
+    [h.data],
+  );
+  const nameOf = (id: string | null) =>
+    id === null ? 'Whole site' : (nodes.find((n) => n.id === id)?.name ?? id);
+  const rules = useMemo(
+    () =>
+      [...(q.data?.rules ?? [])].sort(
+        (a, b) =>
+          ALARM_KINDS.indexOf(a.kind) - ALARM_KINDS.indexOf(b.kind) ||
+          (a.scopeNodeId ?? '').localeCompare(b.scopeNodeId ?? ''),
+      ),
+    [q.data],
+  );
+  const mdi = settings.data?.contractMdiKw;
+  return (
+    <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Alarm rules</h1>
+        {site && <span className="text-sm text-muted">{site.name}</span>}
+      </div>
+      <p className="m-0 text-sm text-muted">
+        These limits are checked on every meter's live readings. Leave a value empty to use the
+        meter's template (or a standard default). Contract maximum demand is{' '}
+        <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it under Site settings.
+      </p>
+      {readOnly && (
+        <p role="status" className="q-hed-readonly m-0">
+          <b>{readOnly}.</b> You can read the rules but not edit them.
+        </p>
+      )}
+      {(isLoading || q.isPending) && <Skeleton height={200} />}
+      {q.isError && (
+        <p role="alert" className="m-0 text-sm text-bad-text">
+          Could not load the alarm rules.
+        </p>
+      )}
+      {rules.map((r) => (
+        <RuleCard
+          key={`${r.id}-${r.updatedAt}`}
+          rule={r}
+          scopeName={nameOf(r.scopeNodeId)}
+          readOnly={readOnly}
+        />
+      ))}
+      {siteId && q.data && (
+        <AddRule siteId={siteId} nodes={nodes} existing={rules} readOnly={readOnly} />
+      )}
+    </div>
+  );
+}

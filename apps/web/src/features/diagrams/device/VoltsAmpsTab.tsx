@@ -4,6 +4,7 @@ import { RotateCw } from 'lucide-react';
 import { Button, EmptyState, Panel, Segmented, isDisplayable } from '@/design';
 import { EChart, useChartPalette, useReducedMotion, type Limit } from '@/design/charts';
 import { api } from '@/shared/api/client';
+import { useSearchParams } from 'react-router-dom';
 import { queryKeys, useTrend } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveValue } from '@/shared/live/useLive';
@@ -320,8 +321,24 @@ function TrendPanel({
 }) {
   const palette = useChartPalette();
   const reduced = useReducedMotion();
-  const [tagKey, setTagKey] = useState<string>('p_total');
-  const [range, setRange] = useState<TrendRangeKey>('24h');
+  // Alarm links open the trend of the measured quantity, wide enough to include the alarm time.
+  const [params] = useSearchParams();
+  const [tagKey, setTagKey] = useState<string>(() => {
+    const t = params.get('trend');
+    return TREND_TAGS.some((x) => x.key === t) ? (t as string) : 'p_total';
+  });
+  const [range, setRange] = useState<TrendRangeKey>(() => {
+    const at = Date.parse(params.get('at') ?? '');
+    if (!Number.isFinite(at)) return '24h';
+    const age = Date.now() - at;
+    return age < 50 * 60_000
+      ? '1h'
+      : age < 22 * 3_600_000
+        ? '24h'
+        : age < 6.5 * 86_400_000
+          ? '7d'
+          : '30d';
+  });
   const tag = TREND_TAGS.find((t) => t.key === tagKey) ?? TREND_TAGS[0];
   const q = useTrend(id, tagKey, range, () => rangeWindow(range), {
     refetchMs: range === '1h' ? 30_000 : 60_000,
