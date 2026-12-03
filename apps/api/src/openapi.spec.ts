@@ -18,6 +18,7 @@ describe('openapi.yaml', () => {
         '/health',
         '/hierarchy',
         '/hierarchy/revisions',
+        '/nodes/{id}/energy-balance',
         '/hierarchy/revisions/{revision}',
         '/devices/{id}/latest',
         '/live',

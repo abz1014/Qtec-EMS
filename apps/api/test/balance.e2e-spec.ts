@@ -1,0 +1,189 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const node = (
+  id: string,
+  parentId: string | null,
+  kind: string,
+  extra: Record<string, unknown> = {},
+) => ({ id, parentId, kind, name: `Name ${id}`, ...extra });
+
+describe('energy balance e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `SELECT alter_job(job_id, scheduled => false)
+           FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+      );
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('b-inc', 's1', 'Incomer', 'generic', 50, 'tcp1', true),
+           ('b-f1', 's1', 'Feeder one', 'generic', 51, 'tcp1', true),
+           ('b-f2', 's1', 'Feeder two', 'generic', 52, 'tcp1', false)`, // f2 is retired: still counts
+      );
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+           ('b-inc', 'e_import', 'Wh', true), ('b-f1', 'e_import', 'Wh', true),
+           ('b-f2', 'e_import', 'Wh', true)`,
+      );
+      // Karachi day 2025-03-11 (19:00Z .. 19:00Z): +10 / +6 / +3 Wh per minute.
+      // Karachi day 2025-03-12: only incomer and f1 report (f2 has a gap).
+      // One continuous counter per device from 2025-03-10T19:00Z, one reading per minute.
+      const feed = (dev: string, rate: number, minutes: number) =>
+        c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-10T19:00:00Z' + i * INTERVAL '1 minute', t.id,
+                  1000 + $2::int * i, 0
+             FROM generate_series(0, $3::int) AS i
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = 'e_import') t`,
+          [dev, rate, minutes],
+        );
+      await feed('b-inc', 10, 2880);
+      await feed('b-f1', 6, 2880);
+      await feed('b-f2', 3, 1440);
+      await c.query(
+        `SELECT ems_compute_energy('2025-03-10T00:00:00Z'::timestamptz, '2025-03-14T00:00:00Z'::timestamptz)`,
+      );
+      for (const cagg of ['energy_1h', 'energy_1d']) {
+        await c.query(
+          `CALL refresh_continuous_aggregate('${cagg}', '2025-03-01T00:00:00Z'::timestamptz, '2025-03-20T00:00:00Z'::timestamptz)`,
+        );
+      }
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: { 'if-match': '0', 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        siteId: 's1',
+        nodes: [
+          node('plant', null, 'site'),
+          node('incomer', 'plant', 'meter', { deviceId: 'b-inc', isTotal: true }),
+          node('feed-1', 'plant', 'feeder'),
+          node('f1-meter', 'feed-1', 'meter', { deviceId: 'b-f1' }),
+          node('f2-meter', 'plant', 'meter', { deviceId: 'b-f2' }),
+          node('lonely', 'plant', 'area'),
+          node('lonely-m', 'lonely', 'meter', { deviceId: 'mtr-10' }),
+        ],
+      }),
+    });
+    expect(put.statusCode).toBe(200);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const get = async (url: string): Promise<{ status: number; body: any }> => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+    return { status: res.statusCode, body: res.json() };
+  };
+  const DAY1 = 'from=2025-03-10T19:00:00Z&to=2025-03-11T19:00:00Z&grain=day';
+
+  it('incomer = sum of feeders, residual 10 % (retired meter included)', async () => {
+    const r = await get(`/nodes/plant/energy-balance?${DAY1}`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      siteId: 's1',
+      nodeId: 'plant',
+      tagKey: 'e_import',
+      grain: 'day',
+      incomer: { nodeId: 'incomer', deviceIds: ['b-inc'] },
+    });
+    expect(
+      r.body.children.map((c: { nodeId: string; kind: string }) => [c.nodeId, c.kind]),
+    ).toEqual([
+      ['feed-1', 'children_sum'],
+      ['f2-meter', 'meter'],
+      ['lonely', 'children_sum'],
+    ]);
+    // lonely's meter (mtr-10) has a tag but no readings: no warning, the bucket is just partial.
+    expect(r.body.warnings).toEqual([]);
+    expect(r.body.series).toEqual([
+      {
+        ts: '2025-03-10T19:00:00.000Z',
+        incomerKwh: 14.4,
+        childrenKwh: 12.96, // 8.64 + 4.32
+        residualKwh: 1.44,
+        residualPct: 10,
+        byChild: [8.64, 4.32, null],
+        quality: 'partial', // 'lonely' is metered but has no data
+      },
+    ]);
+    expect(r.body.summary).toMatchObject({
+      incomerKwh: 14.4,
+      childrenKwh: 12.96,
+      residualKwh: 1.44,
+      residualPct: 10,
+      coveredBuckets: 1,
+      totalBuckets: 1,
+    });
+  });
+
+  it('hour grain, balance of a sub-node, and a custom tag', async () => {
+    const h = await get(
+      '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-10T21:00:00Z&grain=hour',
+    );
+    expect(h.body.series).toHaveLength(2);
+    expect(h.body.series[0]).toMatchObject({ incomerKwh: 0.6, childrenKwh: 0.54, residualPct: 10 });
+
+    const sub = await get(`/nodes/feed-1/energy-balance?${DAY1}`);
+    expect(sub.status).toBe(200);
+    expect(sub.body.incomer).toBeNull();
+    expect(sub.body.series[0]).toMatchObject({
+      childrenKwh: 8.64,
+      residualKwh: null,
+      quality: 'missing',
+    });
+    expect(sub.body.warnings[0]).toContain('no total meter');
+
+    const none = await get(`/nodes/plant/energy-balance?${DAY1}&tagKey=e_export`);
+    expect(none.status).toBe(200);
+    expect(none.body.series).toEqual([]);
+    expect(none.body.summary.quality).toBe('missing');
+  });
+
+  it('a day where a feeder has a gap is flagged partial and the residual absorbs it', async () => {
+    const r = await get(
+      '/nodes/plant/energy-balance?from=2025-03-11T19:00:00Z&to=2025-03-12T19:00:00Z&grain=day',
+    );
+    expect(r.body.series[0]).toMatchObject({
+      incomerKwh: 14.4,
+      childrenKwh: 8.64,
+      residualKwh: 5.76,
+      residualPct: 40,
+      byChild: [8.64, null, null],
+      quality: 'partial',
+    });
+  });
+
+  it('validates input', async () => {
+    expect((await get(`/nodes/nope/energy-balance?${DAY1}`)).status).toBe(404);
+    expect((await get(`/nodes/f1-meter/energy-balance?${DAY1}`)).status).toBe(400);
+    expect((await get(`/nodes/plant/energy-balance?grain=day`)).status).toBe(400);
+    expect((await get(`/nodes/bad%20id/energy-balance?${DAY1}`)).status).toBe(400);
+    expect((await get(`/nodes/lonely-m/energy-balance?${DAY1}`)).status).toBe(400);
+  });
+});

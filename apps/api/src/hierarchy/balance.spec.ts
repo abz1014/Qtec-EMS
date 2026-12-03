@@ -1,0 +1,165 @@
+import { layoutHierarchy, type HierarchyNodeInput } from '@qtech-ems/contracts';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { EnergyRecord, HistoryRepository } from '../history/history.repository';
+import { planBalance } from './balance.plan';
+import { BalanceService, parseBalanceQuery } from './balance.service';
+import { HierarchyService } from './hierarchy.service';
+
+const n = (
+  id: string,
+  parentId: string | null,
+  kind: HierarchyNodeInput['kind'],
+  extra: Partial<HierarchyNodeInput> = {},
+): HierarchyNodeInput => ({ id, parentId, kind, name: id.toUpperCase(), ...extra });
+
+// plant: incomer(d-inc) + area-1 (total d-a1, feeder f1 -> d-f1) + area-2 (no total: d-x, d-y) + meter d-m + empty area
+const tree = layoutHierarchy([
+  n('plant', null, 'site'),
+  n('inc', 'plant', 'meter', { deviceId: 'd-inc', isTotal: true }),
+  n('area-1', 'plant', 'area'),
+  n('a1-total', 'area-1', 'meter', { deviceId: 'd-a1', isTotal: true }),
+  n('f1', 'area-1', 'feeder'),
+  n('f1-m', 'f1', 'meter', { deviceId: 'd-f1' }),
+  n('area-2', 'plant', 'area'),
+  n('x', 'area-2', 'meter', { deviceId: 'd-x' }),
+  n('y', 'area-2', 'meter', { deviceId: 'd-y' }),
+  n('m', 'plant', 'meter', { deviceId: 'd-m' }),
+  n('empty', 'plant', 'area'),
+]);
+
+describe('planBalance', () => {
+  it('uses the total meter as incomer and resolves each child', () => {
+    const p = planBalance(tree, 'plant')!;
+    expect(p.incomer).toMatchObject({ nodeId: 'inc', deviceIds: ['d-inc'] });
+    expect(p.children.map((c) => [c.nodeId, c.kind, c.deviceIds])).toEqual([
+      ['area-1', 'total_meter', ['d-a1']], // total wins; f1 below is not added again
+      ['area-2', 'children_sum', ['d-x', 'd-y']],
+      ['m', 'meter', ['d-m']],
+      ['empty', 'unmeasured', []],
+    ]);
+  });
+
+  it('works for a non-root node, with no incomer when none is marked', () => {
+    const p = planBalance(tree, 'area-2')!;
+    expect(p.incomer).toBeNull();
+    expect(p.children.map((c) => c.nodeId)).toEqual(['x', 'y']);
+    expect(planBalance(tree, 'area-1')!.incomer?.deviceIds).toEqual(['d-a1']);
+    expect(planBalance(tree, 'nope')).toBeNull();
+  });
+});
+
+describe('parseBalanceQuery', () => {
+  it('requires from/to/grain and defaults the tag', () => {
+    expect(() => parseBalanceQuery({})).toThrow(/from is required/);
+    const q = parseBalanceQuery({
+      from: '2025-03-10T19:00:00Z',
+      to: '2025-03-11T19:00:00Z',
+      grain: 'day',
+    });
+    expect(q).toMatchObject({ tagKey: 'e_import', grain: 'day' });
+  });
+});
+
+describe('BalanceService numbers', () => {
+  const T0 = new Date('2025-03-10T19:00:00Z');
+  const T1 = new Date('2025-03-10T20:00:00Z');
+  const rec = (tag: number, ts: Date, wh: number | null, complete = true): EnergyRecord => ({
+    tag_id: tag,
+    ts,
+    energy: wh === null ? null : String(wh),
+    n_ok: '60',
+    n_gap: '0',
+    n_reset: '0',
+    minutes: '60',
+    expected_minutes: '60',
+    complete,
+  });
+  const tagIds: Record<string, number> = { 'd-inc': 1, 'd-a1': 2, 'd-x': 3, 'd-y': 4, 'd-m': 5 };
+
+  const make = (rows: EnergyRecord[], unitOf: (d: string) => string = () => 'Wh') => {
+    const hist = {
+      findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
+        pairs
+          .filter(([d]) => tagIds[d] !== undefined)
+          .map(([d, key]) => ({
+            id: tagIds[d],
+            device_id: d,
+            key,
+            unit: unitOf(d),
+            is_counter: true,
+          })),
+      energy: async () => rows,
+    } as unknown as HistoryRepository;
+    const repo = {
+      siteExists: async () => true,
+      listSiteIds: async () => ['s1'],
+      getCurrent: async () => ({ revision: 1, nodes: tree }),
+    } as unknown as HierarchyRepository;
+    return new BalanceService(new HierarchyService(repo, {} as never), repo, hist);
+  };
+  const q = { tagKey: 'e_import', from: T0, to: T1, grain: 'hour' as const };
+
+  it('incomer = sum of children + residual, with percent', async () => {
+    // incomer 100 kWh; area-1 40; area-2 = 25 + 25; m 5 -> children 95, residual 5 = 5 %
+    const svc = make([
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ]);
+    const r = await svc.balance('plant', q);
+    expect(r.series).toEqual([
+      {
+        ts: T0.toISOString(),
+        incomerKwh: 100,
+        childrenKwh: 95,
+        residualKwh: 5,
+        residualPct: 5,
+        byChild: [40, 50, 5, null],
+        quality: 'good',
+      },
+    ]);
+    expect(r.summary).toMatchObject({ residualPct: 5, coveredBuckets: 1, quality: 'good' });
+    expect(r.warnings).toEqual(['child "empty" has no meter below it']);
+  });
+
+  it('marks a bucket partial when a child is missing or incomplete, missing without an incomer', async () => {
+    const partial = await make([
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      rec(5, T0, 5_000, false),
+    ]).balance('plant', q);
+    expect(partial.series[0]).toMatchObject({
+      childrenKwh: 70,
+      residualKwh: 30,
+      quality: 'partial',
+    });
+
+    const noInc = await make([rec(2, T0, 40_000)]).balance('plant', q);
+    expect(noInc.series[0]).toMatchObject({
+      incomerKwh: null,
+      residualKwh: null,
+      residualPct: null,
+      quality: 'missing',
+    });
+    expect(noInc.summary).toMatchObject({ quality: 'missing', coveredBuckets: 0, totalBuckets: 1 });
+  });
+
+  it('warns about unsupported units; accepts kWh counters', async () => {
+    const r = await make([rec(1, T0, 10), rec(2, T0, 4)], (d) =>
+      d === 'd-inc' || d === 'd-a1' ? 'kWh' : 'MWh',
+    ).balance('plant', q);
+    expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: 60 });
+    expect(r.warnings.join('|')).toContain('unsupported unit "MWh"');
+    expect(r.warnings.join('|')).toContain('of device "d-y" has unsupported unit');
+  });
+
+  it('rejects meters, childless nodes and unknown nodes', async () => {
+    const svc = make([]);
+    await expect(svc.balance('inc', q)).rejects.toThrow(/meter has no child/);
+    await expect(svc.balance('empty', q)).rejects.toThrow(/no child nodes/);
+    await expect(svc.balance('zzz', q)).rejects.toThrow(/not found/);
+  });
+});
