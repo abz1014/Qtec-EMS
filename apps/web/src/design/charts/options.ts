@@ -231,7 +231,7 @@ export interface BarOptionInput {
   palette: ChartPalette;
   reducedMotion: boolean;
   unit?: string;
-  /** Index of the bucket still accumulating; drawn hatched. */
+  /** Index of the bucket still accumulating; drawn hatched, and reference lines stop before it. */
   inProgressIndex?: number;
   limits?: Limit[];
 }
@@ -269,7 +269,9 @@ export function buildBarOption(i: BarOptionInput): EChartsCoreOption {
       return {
         type: 'line' as const,
         name: s.name,
-        data: s.values,
+        // The still-accumulating bucket is hatched on the bars; a reference line over it would dive to
+        // near zero and read as a crash, so the line ends at the last complete bucket.
+        data: s.values.map((v, k) => (k === i.inProgressIndex ? null : v)),
         symbol: 'circle',
         symbolSize: 6,
         connectNulls: false,

@@ -5,7 +5,8 @@ import { startOfSiteDay, toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import { useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
@@ -66,6 +67,9 @@ function readingOf(d: OverviewDevice, key: string): Reading {
   if (!v) return { value: null, quality: 4, time: null, unit: null, complete: true };
   return { value: v.value, quality: v.quality, time: v.time, unit: v.unit, complete: true };
 }
+
+/** Up to this many meters get the whole day at 1-minute resolution; more fall back to a coarser series. */
+const DAY_FINE_MAX_DEVICES = 8;
 
 const REASON_PRIORITY = [2, 3, 4];
 
@@ -164,7 +168,7 @@ export function lastHour(trends: Trend[], mode: CombineMode, from: number, to: n
 }
 
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
-  const q = useOverview({ refetchMs: 30_000 });
+  const q = useLiveOverview(30_000);
   const today = useTodayEnergy();
   const devices = withTodayEnergy(q.data?.devices ?? [], today).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
@@ -172,14 +176,21 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   // the trend is an addition: it never fails the card, and it only exists for real tags (not today_kwh)
   const wantTrend = ctx.measurement !== 'today_kwh' && devices.length > 0 && devices.length <= 60;
   const nowMin = Math.floor(ctx.period.now / 60_000) * 60_000;
+  // a few meters are read at 1-minute resolution (a whole day fits), so the extremes carry their exact minute
+  const dayPoints = devices.length <= DAY_FINE_MAX_DEVICES ? 1500 : 300;
   const dayFrom = toSiteIso(startOfSiteDay(ctx.period.now));
   const hourFrom = nowMin - 3_600_000;
   const toIso = toSiteIso(nowMin + 60_000);
   const dayQ = useQueries({
     queries: devices.map((d) => ({
-      queryKey: ['kpi-today', d.id, ctx.measurement, dayFrom, toIso] as const,
+      queryKey: ['kpi-today', d.id, ctx.measurement, dayFrom, toIso, dayPoints] as const,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.trend(d.id, ctx.measurement, { from: dayFrom, to: toIso, maxPoints: 300 }, signal),
+        api.trend(
+          d.id,
+          ctx.measurement,
+          { from: dayFrom, to: toIso, maxPoints: dayPoints },
+          signal,
+        ),
       enabled: wantTrend,
       retry: false,
       refetchInterval: 60_000,

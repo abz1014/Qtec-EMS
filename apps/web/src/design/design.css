@@ -269,6 +269,8 @@
 .q-field {
   display: grid;
   gap: 4px;
+  /* a taller neighbour in the same grid row must not stretch this field's control */
+  align-content: start;
 }
 .q-field label {
   font-size: 12px;

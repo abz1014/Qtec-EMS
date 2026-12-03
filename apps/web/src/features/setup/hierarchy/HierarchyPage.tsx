@@ -695,7 +695,7 @@ export function HierarchyEditor({
                   <p className="m-0 text-sm text-muted">
                     {KIND_LABEL[sel.kind]}
                     {sel.deviceId && (
-                      <> · meter {devices.get(sel.deviceId)?.name ?? sel.deviceId}</>
+                      <> · device {devices.get(sel.deviceId)?.name ?? sel.deviceId}</>
                     )}
                     {parentName && <> · inside {parentName}</>}
                   </p>

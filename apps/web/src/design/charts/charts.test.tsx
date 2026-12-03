@@ -98,6 +98,24 @@ describe('quality and gaps', () => {
   });
 });
 
+describe('bar option reference line', () => {
+  it('stops before the in-progress bucket so it never dives to a partial value', () => {
+    const o = opt(
+      buildBarOption({
+        categories: ['a', 'b', 'c'],
+        series: [
+          { name: 'x', values: [1, 2, 0.1], stack: 's' },
+          { name: 'total', values: [3, 4, 0.2], line: true },
+        ],
+        palette: p,
+        reducedMotion: false,
+        inProgressIndex: 2,
+      }),
+    );
+    expect(o.series[1].data).toEqual([3, 4, null]);
+  });
+});
+
 describe('bar option', () => {
   const o = opt(
     buildBarOption({

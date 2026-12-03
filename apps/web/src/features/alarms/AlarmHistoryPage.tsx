@@ -115,6 +115,7 @@ export function AlarmHistoryPage() {
           <label className="flex items-center gap-2 text-xs font-semibold text-muted">
             Meter
             <Select
+              className="q-input-sm"
               value={deviceId}
               onChange={(e) => setDeviceId(e.target.value)}
               aria-label="Meter"

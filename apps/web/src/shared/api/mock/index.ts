@@ -47,15 +47,36 @@ class MockEventSource {
  * page's demo panel uses the same hook, so the feature never imports the mock engine.
  */
 function installFaultHooks(): void {
+  const KEY = 'ems.mock.faults';
+  const persist = () => {
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(engine.getFaults()));
+    } catch {
+      /* storage unavailable: the fault just lasts for this page load */
+    }
+  };
   const hook = {
-    setFault: engine.setFault,
+    setFault: (id: string, fault: engine.MockFault | null) => {
+      engine.setFault(id, fault);
+      persist();
+    },
     getFaults: engine.getFaults,
   };
   (window as unknown as { __qtecMock: typeof hook }).__qtecMock = hook;
+  // Faults survive a reload and the redirect from `/` (which drops the query string) for this tab.
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Record<
+      string,
+      engine.MockFault
+    >;
+    for (const [id, f] of Object.entries(kept)) engine.setFault(id, f);
+  } catch {
+    /* ignore a corrupt value */
+  }
   const raw = new URLSearchParams(location.search).get('mockFault') ?? '';
   for (const part of raw.split(',')) {
     const [fault, id] = part.split(':');
-    if ((fault === 'undervoltage' || fault === 'overvoltage') && id) engine.setFault(id, fault);
+    if ((fault === 'undervoltage' || fault === 'overvoltage') && id) hook.setFault(id, fault);
   }
 }
 

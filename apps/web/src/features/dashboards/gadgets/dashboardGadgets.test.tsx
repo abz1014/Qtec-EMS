@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnergyBalance, Trend } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
-import { buildDemand } from './DemandMdi';
+import { buildDemand, coarsePeakBucket, refinePeakAt } from './DemandMdi';
 import { buildLineProfile } from './LineProfile';
 import { toBalanceData } from './EnergyBalance';
 import { buildFleetHealth } from './FleetHealth';
@@ -40,6 +40,43 @@ describe('buildDemand', () => {
     expect(below).toMatchObject({ peakKw: 620, peakIsLive: false });
     expect(below.basisLabel).toBe('Peak reading kW'); // hourly buckets: highest reading, not a 1-min value
     expect(buildDemand([t], 800).peakIsLive).toBe(false); // a past period gets no live merge
+  });
+  it('a peak read from an hourly bucket takes its exact minute from the same hour at 1-minute resolution', () => {
+    const fine: Trend = {
+      ...trend('kW', [
+        ['2026-12-01T11:00:00Z', 500, 540, 6],
+        ['2026-12-01T11:17:00Z', 520, 620, 6],
+        ['2026-12-01T11:40:00Z', 510, 600, 6],
+      ]),
+      resolution: '1m',
+    };
+    const d = buildDemand([t], 800, null, null, fine);
+    expect(d.peakKw).toBe(620); // the hourly maximum is the hour's highest 1-minute reading
+    expect(d.peakAt).toBe(Date.parse('2026-12-01T11:17:00Z'));
+    expect(d.basisLabel).toBe('Peak 1-min kW');
+    // a different value in the refined hour (data moved): keep the hourly bucket rather than invent a minute
+    const other = { ...fine, points: fine.points.map((p) => ({ ...p, max: 600 })) };
+    const kept = buildDemand([t], 800, null, null, other);
+    expect(kept.peakAt).toBe(Date.parse('2026-12-01T11:00:00Z'));
+    expect(kept.basisLabel).toBe('Peak reading kW');
+  });
+  it('the Maximize view and the gadget find the same minute: refinePeakAt and coarsePeakBucket', () => {
+    const fine: Trend = {
+      ...trend('kW', [
+        ['2026-12-01T11:16:00Z', 510, 600, 6],
+        ['2026-12-01T11:17:00Z', 520, 620, 6],
+      ]),
+      resolution: '1m',
+    };
+    expect(refinePeakAt(620, fine)).toBe(Date.parse('2026-12-01T11:17:00Z'));
+    expect(refinePeakAt(621, fine)).toBeNull();
+    expect(refinePeakAt(620, null)).toBeNull();
+    expect(coarsePeakBucket([t])).toEqual({
+      at: Date.parse('2026-12-01T11:00:00Z'),
+      span: 3_600_000,
+    });
+    expect(coarsePeakBucket([{ ...t, resolution: '1m' }])).toBeNull(); // already minute-exact
+    expect(coarsePeakBucket([t, t])).toBeNull(); // several meters are not refined
   });
   it('states the basis of the peak', () => {
     const one = trend('kW', [['2026-12-01T10:00:00Z', 400, 450, 60]]);
