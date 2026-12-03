@@ -25,6 +25,8 @@ export interface DeviceHeaderProps {
   online: boolean;
   lastSeen: string | null;
   quality: number;
+  /** The device was retired (disabled) but still has a node in the hierarchy. */
+  retired?: boolean;
 }
 
 function Meta({ term, value }: { term: string; value: string }) {
@@ -43,6 +45,7 @@ export function DeviceHeader({
   online,
   lastSeen,
   quality,
+  retired = false,
 }: DeviceHeaderProps) {
   const [params] = useSearchParams();
   const tab = params.get('tab');
@@ -58,7 +61,14 @@ export function DeviceHeader({
       </nav>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold">{device?.name ?? id}</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="truncate text-2xl font-semibold">{device?.name ?? id}</h1>
+            {retired && (
+              <Pill tone="warn" shape>
+                Retired
+              </Pill>
+            )}
+          </div>
           <dl className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <Meta term="Meter ID" value={id} />
             {device && <Meta term="Modbus unit" value={String(device.unit_id)} />}

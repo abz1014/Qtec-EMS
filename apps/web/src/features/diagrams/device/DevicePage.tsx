@@ -1,14 +1,18 @@
 import { useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { RotateCw } from 'lucide-react';
-import { Button, EmptyState, Panel, Tabs } from '@/design';
+import { Button, Panel, Tabs } from '@/design';
 import { ApiError } from '@/shared/api/client';
 import { useDevice, useDeviceLatest, useDeviceTags, useDevices } from '@/shared/api/queries';
+import { useHierarchy } from '@/shared/hierarchy';
 import { useLiveDevice, useLiveStatus } from '@/shared/live/useLive';
 import { DeviceHeader, overallQuality } from './DeviceHeader';
 import { EnergyTab } from './EnergyTab';
 import { deviceLimits } from './limits';
+import { LogsTab } from './LogsTab';
+import { PqTab } from './PqTab';
 import { mergeReadings } from './readings';
+import { SetupTab } from './SetupTab';
 import { VoltsAmpsTab } from './VoltsAmpsTab';
 
 export const TAB_IDS = ['volts', 'pq', 'energy', 'logs', 'setup'] as const;
@@ -16,14 +20,6 @@ export type TabId = (typeof TAB_IDS)[number];
 
 const parseTab = (v: string | null): TabId =>
   (TAB_IDS as readonly string[]).includes(v ?? '') ? (v as TabId) : 'volts';
-
-function Placeholder({ title }: { title: string }) {
-  return (
-    <div className="mt-3">
-      <EmptyState title={title} description="This tab is coming in the next release." />
-    </div>
-  );
-}
 
 export function DevicePage() {
   const { id = '' } = useParams();
@@ -34,6 +30,8 @@ export function DevicePage() {
   const tags = useDeviceTags(id);
   const live = useLiveDevice(id);
   const status = useLiveStatus();
+  const hierarchy = useHierarchy();
+  const retired = hierarchy.data?.retired.some((r) => r.id === id) ?? false;
 
   const readings = useMemo(
     () => mergeReadings(latest.data, live, tags.data),
@@ -85,6 +83,7 @@ export function DevicePage() {
         online={online}
         lastSeen={lastSeen}
         quality={overallQuality(readings, online)}
+        retired={retired}
       />
 
       {loading ? (
@@ -115,14 +114,24 @@ export function DevicePage() {
             onChange={setTab}
             tabs={[
               { id: 'volts', label: 'Volts/Amps', content: <VoltsAmpsTab {...common} /> },
-              { id: 'pq', label: 'Power Quality', content: <Placeholder title="Power Quality" /> },
+              {
+                id: 'pq',
+                label: 'Power Quality',
+                content: <PqTab readings={readings} offline={!online} />,
+              },
               {
                 id: 'energy',
                 label: 'Energy & Demand',
                 content: <EnergyTab {...common} name={name} />,
               },
-              { id: 'logs', label: 'Logs', content: <Placeholder title="Logs" /> },
-              { id: 'setup', label: 'Setup (read-only)', content: <Placeholder title="Setup" /> },
+              { id: 'logs', label: 'Logs', content: <LogsTab id={id} /> },
+              {
+                id: 'setup',
+                label: 'Setup (read-only)',
+                content: (
+                  <SetupTab id={id} device={device.data} readings={readings} retired={retired} />
+                ),
+              },
             ]}
           />
         </>

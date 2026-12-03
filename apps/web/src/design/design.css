@@ -122,8 +122,12 @@
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--hairline);
+  /* Many tabs on a phone scroll inside the bar instead of being clipped by the page. */
+  overflow-x: auto;
 }
 .q-tab {
+  flex: none;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--muted);

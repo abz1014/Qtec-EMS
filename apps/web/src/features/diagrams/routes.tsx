@@ -1,9 +1,9 @@
 import type { RouteObject } from 'react-router-dom';
-import { MetersIndex } from '@/features/meters/MetersIndex';
+import { DiagramsLanding } from './landing/DiagramsLanding';
 import { DevicePage } from './device/DevicePage';
 
-/** Diagrams activity: landing (A17 replaces it) and the device page. */
+/** Diagrams activity: landing and the device page. */
 export const diagramsRoutes: RouteObject[] = [
-  { path: '/diagrams', element: <MetersIndex /> },
+  { path: '/diagrams', element: <DiagramsLanding /> },
   { path: '/diagrams/devices/:id', element: <DevicePage /> },
 ];

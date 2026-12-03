@@ -1,5 +1,4 @@
-/** /diagrams has no page of its own: it redirects to the first device (covered by redirects.spec.ts).
- * Routes exercised by the e2e and QA suites. Device ids come from the mock engine (src/shared/api/mock/engine.ts). */
+/** Routes exercised by the e2e and QA suites. Device ids come from the mock engine (src/shared/api/mock/engine.ts). */
 export interface AppRoute {
   name: string;
   path: string;
@@ -9,7 +8,12 @@ export interface AppRoute {
 
 export const ROUTES: AppRoute[] = [
   { name: 'dashboards', path: '/dashboards', heading: 'Overview' },
+  { name: 'diagrams-landing', path: '/diagrams', heading: 'Diagrams' },
   { name: 'device-online', path: '/diagrams/devices/mtr-10', heading: 'Main Incomer' },
+  { name: 'device-pq', path: '/diagrams/devices/mtr-10?tab=pq', heading: 'Main Incomer' },
+  { name: 'device-energy', path: '/diagrams/devices/mtr-10?tab=energy', heading: 'Main Incomer' },
+  { name: 'device-logs', path: '/diagrams/devices/mtr-10?tab=logs', heading: 'Main Incomer' },
+  { name: 'device-setup', path: '/diagrams/devices/mtr-10?tab=setup', heading: 'Main Incomer' },
   { name: 'device-offline', path: '/diagrams/devices/mtr-13', heading: 'Workshop' },
   { name: 'trends-energy', path: '/trends/energy', heading: 'Energy' },
   { name: 'alarms-events', path: '/alarms/events', heading: 'Events' },

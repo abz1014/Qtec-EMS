@@ -52,7 +52,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('legacy redirects', () => {
   const cases: [string, string, string][] = [
     ['/', '/dashboards', 'Overview page'],
-    ['/meters', '/diagrams/devices/m1', 'Meter m1'],
+    ['/meters', '/diagrams', 'Diagrams'],
     ['/meters/m7', '/diagrams/devices/m7', 'Meter m7'],
     ['/meters/a%20b', '/diagrams/devices/a%20b', 'Meter a b'],
     ['/energy', '/trends/energy', 'Energy page'],
