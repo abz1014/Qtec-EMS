@@ -4,7 +4,13 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
 import { prefetchRoute } from '@/shared/lazy';
 import { Clock, LiveIndicator } from '@/shared/ui';
-import { DataHealthLive, MobileStatusChip, OfflineCounter, SitePicker } from './HeaderParts';
+import {
+  AlarmCounters,
+  DataHealthLive,
+  MobileStatusChip,
+  OfflineCounter,
+  SitePicker,
+} from './HeaderParts';
 import { UserMenu } from './auth';
 import { NAV } from './nav';
 import { useTheme } from './theme';
@@ -55,6 +61,7 @@ export function Shell() {
         <span className="hidden items-center gap-x-3 md:contents">
           <SitePicker />
           <OfflineCounter />
+          <AlarmCounters />
           <DataHealthLive />
         </span>
         <div className="flex items-center gap-2 md:ml-auto md:gap-3">
@@ -129,6 +136,7 @@ export function Shell() {
             <div className="flex flex-wrap items-center gap-2">
               <SitePicker />
               <OfflineCounter />
+              <AlarmCounters />
               <DataHealthLive />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">

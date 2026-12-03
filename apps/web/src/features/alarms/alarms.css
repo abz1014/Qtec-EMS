@@ -1,0 +1,50 @@
+/* Alarm lists. Tokens only, so light and dark both work. */
+.q-alarm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  padding: 12px 14px 12px 16px;
+  border-radius: var(--r-md, 12px);
+  background: var(--surface);
+  border: 1px solid var(--hairline-soft);
+  border-left: 5px solid var(--bar, var(--nd));
+}
+.q-alarm[data-state='cleared'] {
+  border-left-color: color-mix(in srgb, var(--bar, var(--nd)) 45%, transparent);
+}
+.q-alarm-main {
+  min-width: 0;
+  flex: 1 1 22rem;
+}
+.q-alarm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+}
+.q-alarm-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.q-alarm-facts div {
+  display: flex;
+  gap: 6px;
+}
+.q-alarm-facts dt {
+  color: var(--muted);
+}
+.q-alarm-facts dd {
+  margin: 0;
+  color: var(--ink);
+}
+.q-alarm-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
