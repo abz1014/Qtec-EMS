@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, sourceUnits, useGadgetEnergy, useSourceDevices } from './data';
 import { alignEnergy, energyUnit, totalOf } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -18,6 +18,8 @@ export interface RankingRow {
   status: 'ok' | 'no_data' | 'not_measured';
   /** Bar length 0..1 relative to the largest value. */
   share: number;
+  /** "total meter", "sum of 3 meters"; null for a single device. */
+  note?: string | null;
 }
 
 export interface RankingData {
@@ -27,25 +29,34 @@ export interface RankingData {
   hiddenRows: number;
 }
 
-/** Pure: rank devices by energy, highest first; no-data then not-measured rows sink to the bottom. */
+/**
+ * Pure: rank sources by energy, highest first; no-data then not-measured rows sink to the bottom. A source
+ * with several devices adds them up; it is not-measured when none of them measures the tag, and no-data
+ * when one that does has nothing (a partial sum would read as a real, lower number).
+ */
 export function buildRanking(
-  devices: Array<{ id: string; name: string }>,
+  devices: Array<{ id: string; name: string; deviceIds?: string[]; note?: string | null }>,
   energy: Parameters<typeof alignEnergy>[0],
   buckets: number[],
   measurement: string,
   maxRows: number,
 ): RankingData {
   const rows: RankingRow[] = devices.map((d) => {
-    const a = alignEnergy(energy, d.id, buckets);
-    if (!a.measured)
-      return { id: d.id, name: d.name, value: null, status: 'not_measured', share: 0 };
-    const value = totalOf(a.values);
+    const note = d.note ?? null;
+    const parts = (d.deviceIds ?? [d.id]).map((id) => alignEnergy(energy, id, buckets));
+    const measured = parts.flatMap((a) => (a.measured ? [totalOf(a.values)] : []));
+    if (measured.length === 0)
+      return { id: d.id, name: d.name, value: null, status: 'not_measured', share: 0, note };
+    const value = measured.some((v) => v === null)
+      ? null
+      : measured.reduce<number>((a, b) => a + (b as number), 0);
     return {
       id: d.id,
       name: d.name,
       value,
       status: value === null ? 'no_data' : 'ok',
       share: 0,
+      note,
     };
   });
   const order = { ok: 0, no_data: 1, not_measured: 2 } as const;
@@ -68,6 +79,7 @@ export function buildRanking(
 
 function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
   const { query, devices } = useSourceDevices(ctx);
+  const units = sourceUnits(ctx, devices);
   const ids = devices.map((d) => d.id);
   const { period } = ctx;
   const energy = useGadgetEnergy(
@@ -80,7 +92,7 @@ function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
   const state = lifecycle([query, energy]);
   if (state) return state;
   const data = buildRanking(
-    devices,
+    units,
     energy.data,
     period.buckets,
     ctx.measurement,
@@ -102,7 +114,10 @@ function View({ data }: { data: RankingData; ctx: GadgetContext<Options> }) {
       <ol className="gx-rank">
         {data.rows.map((r) => (
           <li key={r.id} data-status={r.status}>
-            <span className="gx-rank-n">{r.name}</span>
+            <span className="gx-rank-n">
+              {r.name}
+              {r.note && <span className="gx-note-inline"> � {r.note}</span>}
+            </span>
             {r.status === 'ok' ? (
               <span
                 className="gx-rank-bar"

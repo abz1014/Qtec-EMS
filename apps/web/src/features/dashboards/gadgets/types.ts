@@ -7,6 +7,7 @@ import type {
   PeriodPreset,
   ResolvedPeriod,
 } from '@qtech-ems/contracts';
+import type { ResolvedSource } from '@/shared/hierarchy/resolveSources';
 import type { CsvTable } from './csv';
 
 export type GadgetSize = 'normal' | 'large';
@@ -19,8 +20,15 @@ export interface GadgetContext<O = Record<string, unknown>> {
   options: O;
   /** Tag key: the doc value or the type's default. */
   measurement: string;
-  /** Selected device ids; null means all enabled devices. Node sources resolve in A12 (skipped for now). */
+  /** Selected device ids (node sources resolved through the hierarchy); null means all enabled devices. */
   deviceIds: string[] | null;
+  /**
+   * One entry per source in the doc (a node, or a device), with the devices behind it. null when the doc
+   * has no sources (all enabled devices). Lets a gadget rank or plot per source instead of per device.
+   */
+  groups: ResolvedSource[] | null;
+  /** Site the hierarchy belongs to, when the doc has node sources. */
+  siteId: string | null;
   size: GadgetSize;
 }
 

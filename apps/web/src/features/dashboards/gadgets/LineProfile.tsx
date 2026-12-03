@@ -12,8 +12,8 @@ import {
 import { api } from '@/shared/api/client';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, useSourceDevices } from './data';
-import { dayLabel, hhmm } from './model';
+import { NO_SOURCES, lifecycle, sourceUnits, useSourceDevices } from './data';
+import { dayLabel, hhmm, sumPoints } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -51,12 +51,20 @@ export function trendToPoints(t: Trend): Point[] {
   ]);
 }
 
+/** One drawn line: a source, with the trend of every device behind it (summed when there are several). */
 export function buildLineProfile(
-  trends: Array<{ id: string; name: string; trend: Trend }>,
+  trends: Array<{ id: string; name: string; trend: Trend; parts?: Trend[] }>,
   o: Pick<Options, 'limit'>,
   hiddenSeries = 0,
 ): LineProfileData {
-  const series = trends.map((t) => ({ id: t.id, name: t.name, points: trendToPoints(t.trend) }));
+  const series = trends.map((t) => ({
+    id: t.id,
+    name: t.name,
+    points:
+      t.parts && t.parts.length > 1
+        ? sumPoints(t.parts.map(trendToPoints))
+        : trendToPoints(t.trend),
+  }));
   let peak: LineProfileData['peak'] = null;
   for (const s of series)
     for (const [ts, v] of s.points)
@@ -72,27 +80,34 @@ export function buildLineProfile(
 
 function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileData> {
   const { query, devices } = useSourceDevices(ctx);
-  const shown = devices.slice(0, ctx.options.maxSeries);
+  const units = sourceUnits(ctx, devices).filter((u) => u.deviceIds.length > 0);
+  const shown = units.slice(0, ctx.options.maxSeries);
+  const shownDevices = [...new Set(shown.flatMap((u) => u.deviceIds))];
   const { period } = ctx;
   const from = toSiteIso(period.current.from);
   const to = toSiteIso(Math.min(period.now, period.current.to));
   const results = useQueries({
-    queries: shown.map((d) => ({
-      queryKey: ['gadget-trend', d.id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
+    queries: shownDevices.map((id) => ({
+      queryKey: ['gadget-trend', id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.trend(d.id, ctx.measurement, { from, to, maxPoints: ctx.options.maxPoints }, signal),
+        api.trend(id, ctx.measurement, { from, to, maxPoints: ctx.options.maxPoints }, signal),
       refetchInterval: 60_000,
     })),
   });
-  if (query.isSuccess && shown.length === 0) return { state: 'empty', reason: NO_SOURCES };
+  if (query.isSuccess && shownDevices.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, ...results]);
   if (state) return state;
+  const byDevice = new Map(shownDevices.map((id, i) => [id, results[i]?.data]));
   const data = buildLineProfile(
-    shown.flatMap((d, i) =>
-      results[i]?.data ? [{ id: d.id, name: d.name, trend: results[i]!.data! }] : [],
-    ),
+    shown.flatMap((u) => {
+      const parts = u.deviceIds.flatMap((id) => (byDevice.get(id) ? [byDevice.get(id)!] : []));
+      // a source with a device that returned nothing is dropped: a partial sum would read as a real, lower load
+      return parts.length === u.deviceIds.length && parts.length > 0
+        ? [{ id: u.id, name: u.name, trend: parts[0]!, parts }]
+        : [];
+    }),
     ctx.options,
-    devices.length - shown.length,
+    units.length - shown.length,
   );
   if (data.peak === null)
     return { state: 'empty', reason: 'No good readings for this measurement in this period.' };
