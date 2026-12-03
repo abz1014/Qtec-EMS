@@ -54,3 +54,22 @@ describe('mock engine: one series for live values and history', () => {
     expect(listDevices().length).toBeGreaterThan(0);
   });
 });
+
+describe('mock engine: THD and apparent energy points', () => {
+  it('serves THD inside plausible bands and e_app_del above e_act_del', () => {
+    for (const d of overview().devices.filter((dev) => dev.online)) {
+      for (const k of ['thd_v_an', 'thd_v_bn', 'thd_v_cn']) {
+        const v = d.values[k]!;
+        expect(v.unit).toBe('%');
+        expect(v.value!).toBeGreaterThanOrEqual(1.5);
+        expect(v.value!).toBeLessThanOrEqual(4);
+      }
+      for (const k of ['thd_i_a', 'thd_i_b', 'thd_i_c']) {
+        expect(d.values[k]!.value!).toBeGreaterThanOrEqual(5);
+        expect(d.values[k]!.value!).toBeLessThanOrEqual(15);
+      }
+      expect(d.values['e_app_del']!.unit).toBe('VAh');
+      expect(d.values['e_app_del']!.value!).toBeGreaterThan(d.values['e_act_del']!.value!);
+    }
+  });
+});

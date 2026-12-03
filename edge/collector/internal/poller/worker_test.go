@@ -225,7 +225,12 @@ func TestCacheMatchesSimulator(t *testing.T) {
 		h.waitGood(t, d, "freq")
 		h.waitGood(t, d, "e_act_del")
 		h.waitGood(t, d, "p_dmd_peak")
+		h.waitGood(t, d, "thd_i_a")
+		h.waitGood(t, d, "thd_v_cn")
 	}
+	thd, _ := h.entry("mtr-10", "thd_i_a")
+	require.NotNil(t, thd.Value)
+	assert.InDelta(t, 8.0, *thd.Value, 1e-6) // simserver default (UNVERIFIED register)
 	e, _ := h.entry("mtr-10", "freq")
 	require.NotNil(t, e.Value)
 	assert.InDelta(t, 50.0, *e.Value, 1e-9)
@@ -353,7 +358,7 @@ func TestCounterRowsPerSlowTick(t *testing.T) {
 	time.Sleep(2300 * time.Millisecond)
 	h.stop()
 
-	want := map[string]int64{"e_act_del": 1234567, "e_act_rec": 1000, "e_react_del": 345678, "e_react_rec": 2000}
+	want := map[string]int64{"e_act_del": 1234567, "e_act_rec": 1000, "e_react_del": 345678, "e_react_rec": 2000, "e_app_del": 1500000}
 	for _, d := range []string{"mtr-10", "mtr-11", "mtr-12", "mtr-13"} {
 		rows := h.sink.counters(d)
 		perTag := map[string][]model.CounterReading{}
@@ -368,7 +373,7 @@ func TestCounterRowsPerSlowTick(t *testing.T) {
 			assert.Equal(t, want[r.TagKey], *r.Value, r.TagKey)
 			assert.Equal(t, r.Time, model.Trunc(r.Time))
 		}
-		require.Len(t, perTag, 4, d)
+		require.Len(t, perTag, 5, d)
 		n := len(perTag["e_act_del"])
 		assert.InDelta(t, 3, n, 1.0, "slow ticks seen by %s", d)
 		for k, rs := range perTag {

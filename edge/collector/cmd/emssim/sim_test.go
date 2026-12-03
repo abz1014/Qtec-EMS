@@ -211,3 +211,39 @@ func TestRunQuitCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestThdAndApparentEnergyServed(t *testing.T) {
+	sim, srv := newTestSim(t, 10, 11, 12)
+	for i := 0; i < 900; i++ { // 15 simulated minutes
+		sim.Tick(time.Second)
+		for _, u := range []uint8{10, 11, 12} {
+			if i%37 != 0 {
+				continue
+			}
+			for _, reg := range []uint16{regThdIA, regThdIB, regThdIC} {
+				if v := regF(t, srv, u, reg); v < 5 || v > 15 {
+					t.Fatalf("unit %d reg %d: I-THD %.2f outside 5..15 %%", u, reg, v)
+				}
+			}
+			for _, reg := range []uint16{regThdVAN, regThdVBN, regThdVCN} {
+				if v := regF(t, srv, u, reg); v < 1.5 || v > 4 {
+					t.Fatalf("unit %d reg %d: V-THD %.2f outside 1.5..4 %%", u, reg, v)
+				}
+			}
+		}
+	}
+	// the phases differ, so the three values are not identical
+	if a, b := regF(t, srv, 10, regThdIA), regF(t, srv, 10, regThdIB); a == b {
+		t.Fatalf("I-THD phases identical: %v", a)
+	}
+	// apparent energy counts up at hypot(P,Q) and is served as INT64 VAh
+	rd := newReader(t, srv, 2*time.Second)
+	w, err := rd.ReadRegisters(context.Background(), 10, driver.FCReadHoldingRegisters, regEAppDel-1, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := int64(uint64(w[0])<<48 | uint64(w[1])<<32 | uint64(w[2])<<16 | uint64(w[3]))
+	if got != sim.meters[10].eAppDel || got <= 1500000 {
+		t.Fatalf("e_app_del served %d, state %d", got, sim.meters[10].eAppDel)
+	}
+}

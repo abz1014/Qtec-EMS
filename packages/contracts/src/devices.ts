@@ -28,8 +28,15 @@ export type TagKey =
   | "e_act_rec"
   | "e_react_del"
   | "e_react_rec"
+  | "e_app_del"
   | "p_dmd_present"
-  | "p_dmd_peak";
+  | "p_dmd_peak"
+  | "thd_v_an"
+  | "thd_v_bn"
+  | "thd_v_cn"
+  | "thd_i_a"
+  | "thd_i_b"
+  | "thd_i_c";
 
 export interface LatestValue {
   key: string;

@@ -26,6 +26,15 @@ const (
 	regPDmdPresent, regPDmdPeak         = 3766, 3770
 )
 
+// UNVERIFIED register numbers (not checked against the Schneider register
+// list; see templates/schneider_pm5500.yaml): apparent energy import and the
+// THD points. Keep in step with the template.
+const (
+	regEAppDel                      = 3236
+	regThdIA, regThdIB, regThdIC    = 21300, 21302, 21304
+	regThdVAN, regThdVBN, regThdVCN = 21320, 21322, 21324
+)
+
 // variationAmp is the +-0.5 % sine variation applied to V, I and P.
 const variationAmp = 0.005
 
@@ -49,8 +58,10 @@ type meter struct {
 	// energy counters in Wh / VARh with fractional remainders
 	eActDel, eActRec     int64
 	eReactDel, eReactRec int64
+	eAppDel              int64 // VAh
 	remActDel            float64
 	remReactDel          float64
+	remAppDel            float64
 	peakDmd              float64
 
 	prof     *profState // nil: original fixed load
@@ -107,6 +118,7 @@ func NewSim(srv *simserver.Server, units []uint8) *Sim {
 			eActRec:   1000 + int64(offsetIndex(u))*10,
 			eReactDel: 345678 + int64(offsetIndex(u))*10000,
 			eReactRec: 2000 + int64(offsetIndex(u))*10,
+			eAppDel:   1500000 + int64(offsetIndex(u))*100000,
 		}
 		s.meters[u] = m
 		s.order = append(s.order, u)
@@ -173,6 +185,10 @@ func (s *Sim) integrate(m *meter, dt time.Duration) {
 	whole = math.Floor(m.remReactDel)
 	m.eReactDel += int64(whole)
 	m.remReactDel -= whole
+	m.remAppDel += math.Hypot(m.pTotal, m.qTotal) * dt.Hours() * 1000
+	whole = math.Floor(m.remAppDel)
+	m.eAppDel += int64(whole)
+	m.remAppDel -= whole
 	if m.prof == nil && m.pTotal > m.peakDmd {
 		m.peakDmd = m.pTotal
 	}
@@ -316,12 +332,40 @@ func (s *Sim) publish(m *meter) {
 	s.srv.SetInt64(m.id, regEActRec, m.eActRec)
 	s.srv.SetInt64(m.id, regEReactDel, m.eReactDel)
 	s.srv.SetInt64(m.id, regEReactRec, m.eReactRec)
+	s.srv.SetInt64(m.id, regEAppDel, m.eAppDel)
+	s.publishThd(m)
 	if m.prof != nil {
 		f(regPDmdPresent, m.prof.dmd)
 	} else {
 		f(regPDmdPresent, m.pTotal)
 	}
 	f(regPDmdPeak, m.peakDmd)
+}
+
+// Plausible THD bands: voltage 1.5..4 %, current 5..15 %. Each phase drifts
+// slowly and smoothly around the middle of its band with a per-meter and
+// per-phase offset, so meters and phases differ.
+const (
+	thdVMid, thdVAmp = 2.75, 1.25
+	thdIMid, thdIAmp = 10.0, 5.0
+)
+
+// thdValue returns the THD of phase ph (0..2) of m at the current simulated
+// time. mid +- amp, never outside the band.
+func (s *Sim) thdValue(m *meter, ph int, mid, amp, period float64) float64 {
+	return mid + amp*math.Sin(2*math.Pi*s.t/period+m.phase+float64(ph)*2.1)
+}
+
+// publishThd writes the voltage and current THD registers (percent). Caller
+// holds s.mu.
+func (s *Sim) publishThd(m *meter) {
+	f := func(reg uint16, v float64) { s.srv.SetFloat32(m.id, reg, float32(v)) }
+	for ph, r := range []uint16{regThdIA, regThdIB, regThdIC} {
+		f(r, s.thdValue(m, ph, thdIMid, thdIAmp, 300))
+	}
+	for ph, r := range []uint16{regThdVAN, regThdVBN, regThdVCN} {
+		f(r, s.thdValue(m, ph, thdVMid, thdVAmp, 420))
+	}
 }
 
 // Result is the outcome of Apply.
@@ -404,8 +448,8 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 			}
 			return Result{Msg: fmt.Sprintf("unit %d gap %s", m.id, fields[2])}, nil
 		}
-		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec = 0, 0, 0, 0
-		m.remActDel, m.remReactDel = 0, 0
+		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec, m.eAppDel = 0, 0, 0, 0, 0
+		m.remActDel, m.remReactDel, m.remAppDel = 0, 0, 0
 		s.publish(m)
 		return Result{Msg: fmt.Sprintf("unit %d energy counters reset to 0", m.id)}, nil
 	}

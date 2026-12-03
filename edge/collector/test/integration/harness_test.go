@@ -43,13 +43,13 @@ const (
 	gwConnID     = "sim-gw1" // connection id used by config/site.dev.yaml
 )
 
-// counterTags are the four energy counter tags of the PM5500 template.
-var counterTags = []string{"e_act_del", "e_act_rec", "e_react_del", "e_react_rec"}
+// counterTags are the five energy counter tags of the PM5500 template.
+var counterTags = []string{"e_act_del", "e_act_rec", "e_react_del", "e_react_rec", "e_app_del"}
 
-// Tags per device in the database: 27 register tags + pf_total_lead.
+// Tags per device in the database: 34 register tags + pf_total_lead.
 const (
-	tagsPerDevice       = 28
-	sampleTagsPerDevice = 24 // tagsPerDevice minus the 4 counters
+	tagsPerDevice       = 35
+	sampleTagsPerDevice = 30 // tagsPerDevice minus the 5 counters
 )
 
 var setenvOnce sync.Once
@@ -410,8 +410,8 @@ func (e *env) waitLive(timeout time.Duration, devs []string, polls int) {
 }
 
 // checkCounterSeries asserts, for every counter tag of devs, that the stored
-// rows have no duplicate times, no gap above maxGap, and that the four tags of
-// one device have the same number of rows (a slow poll writes all four). It
+// rows have no duplicate times, no gap above maxGap, and that the five tags of
+// one device have the same number of rows (a slow poll writes all five). It
 // returns the total number of counter_reading rows of devs.
 func (e *env) checkCounterSeries(devs []string, maxGap time.Duration) int {
 	e.t.Helper()

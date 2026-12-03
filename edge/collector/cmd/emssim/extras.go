@@ -88,6 +88,8 @@ type meterState struct {
 	EActRec     int64   `json:"e_act_rec"`
 	EReactDel   int64   `json:"e_react_del"`
 	EReactRec   int64   `json:"e_react_rec"`
+	EAppDel     int64   `json:"e_app_del"`
+	RemAppDel   float64 `json:"rem_app_del"`
 	RemActDel   float64 `json:"rem_act_del"`
 	RemReactDel float64 `json:"rem_react_del"`
 	PeakDmd     float64 `json:"peak_dmd"`
@@ -104,7 +106,7 @@ func (s *Sim) SaveState(path string) error {
 	s.mu.Lock()
 	sf := stateFile{Saved: time.Now().UTC(), Meters: map[string]meterState{}}
 	for id, m := range s.meters {
-		sf.Meters[fmt.Sprint(id)] = meterState{m.eActDel, m.eActRec, m.eReactDel, m.eReactRec, m.remActDel, m.remReactDel, m.peakDmd}
+		sf.Meters[fmt.Sprint(id)] = meterState{m.eActDel, m.eActRec, m.eReactDel, m.eReactRec, m.eAppDel, m.remAppDel, m.remActDel, m.remReactDel, m.peakDmd}
 	}
 	s.mu.Unlock()
 	b, err := json.MarshalIndent(sf, "", "  ")
@@ -144,6 +146,10 @@ func (s *Sim) LoadState(path string) (bool, error) {
 		}
 		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec = ms.EActDel, ms.EActRec, ms.EReactDel, ms.EReactRec
 		m.remActDel, m.remReactDel, m.peakDmd = ms.RemActDel, ms.RemReactDel, ms.PeakDmd
+		// State files written before e_app_del existed lack it: keep the seeded value.
+		if ms.EAppDel != 0 {
+			m.eAppDel, m.remAppDel = ms.EAppDel, ms.RemAppDel
+		}
 		s.publish(m)
 	}
 	return true, nil

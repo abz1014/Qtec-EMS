@@ -176,6 +176,7 @@ func TestStateRoundTrip(t *testing.T) {
 	for _, u := range []uint8{10, 11} {
 		a, b := sim.meters[u], sim2.meters[u]
 		if a.eActDel != b.eActDel || a.eActRec != b.eActRec || a.eReactDel != b.eReactDel || a.eReactRec != b.eReactRec ||
+			a.eAppDel != b.eAppDel || a.remAppDel != b.remAppDel ||
 			a.remActDel != b.remActDel || a.remReactDel != b.remReactDel || a.peakDmd != b.peakDmd {
 			t.Fatalf("unit %d differs: %+v vs %+v", u, a, b)
 		}
