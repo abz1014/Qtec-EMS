@@ -5,7 +5,7 @@ import { useOverview } from '@/shared/api/queries';
 import { SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { buildRows } from '@/features/overview/model';
+import { buildRows } from '@/shared/live/meterRows';
 import { DeviceCard } from './DeviceCard';
 import { landingGroups } from './model';
 

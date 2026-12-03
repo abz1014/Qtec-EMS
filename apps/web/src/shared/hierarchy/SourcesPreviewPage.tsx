@@ -23,7 +23,7 @@ export function SourcesPreviewPage() {
         </Panel>
         <Panel title="Resolved">
           {resolved.length === 0 ? (
-            <p className="text-sm text-dim">Nothing selected.</p>
+            <p className="text-sm text-muted">Nothing selected.</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {resolved.map((s) => (

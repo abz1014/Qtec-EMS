@@ -585,33 +585,40 @@ Core hybrid (H0-H8) is about 6 developer-days, about 3 calendar days with the wa
 ## 11. Cutover path to option 3 (no data loss, rollback at every step)
 
 1. **Hybrid running.** Option 2 in production; the history accumulates in MSSQL.
-2. **Backfill and verify (F7).**
+2. **Copy the application data once (small).** The `app` schema (users, sessions, audit, hierarchy and
+   its revisions, library items, site settings; db-contract.md 3.5) is not carried by the sync
+   streams, so in option 2 the MSSQL `app` tables stay empty. At cutover copy `app.*` from PG to MSSQL
+   once (a few thousand rows at most), with `emsdb`-independent tooling, and compare row counts per
+   table. Reset the identity sequences as in the flip step. Sessions need not be copied (users sign in
+   again). Until this step the API's application half may already run on MSSQL (`MssqlAppRepositories`,
+   Phase A task A15) against its own database.
+3. **Backfill and verify (F7).**
    - `emsdb backfill --all` copies everything older than the hybrid start, including raw `sample`
      (90 d).
    - `emsdb verify --full`: per (table, tag, day) counts and fingerprints, energy totals per day from
      `energy_1d` in both engines, and a native T-SQL energy recompute compared row by row with PG's
      `energy_1m`.
    - The report is archived.
-3. **Shadow (F5).**
+4. **Shadow (F5).**
    - The collector dual-writes, with PG as primary and MSSQL as secondary.
    - `emsdb jobs` computes energy and rollups natively in MSSQL.
    - `emsdb` streams switch from `replicate` to `verify`, so the daily fingerprints compare PG-native
      with MSSQL-native.
    - Run for at least 2 weeks with zero unexplained mismatches.
-4. **Flip.**
+5. **Flip.**
    - Sequences: `ALTER SEQUENCE ... RESTART WITH max(id)+1`.
    - API `DB_ENGINE=mssql`.
    - The collector primary becomes MSSQL and the secondary PG (rollback path).
    - The SQLite buffers cover the restart, so no stop window is lost.
-5. **Probation, then decommission.**
+6. **Probation, then decommission.**
    - After N weeks: take a final `pg_dump` (archived with checksum), stop writing to PG, and turn off
      the TimescaleDB jobs.
    - `emsdb` keeps only the `jobs` role.
 
-**Rollback.** Before step 5, flip the configuration back (collector primary and API engine). PG has
+**Rollback.** Before step 6, flip the configuration back (collector primary and API engine). PG has
 every row because it was written all along. Derived data in PG is recomputed by its own jobs; for long
 probations run the documented `ems_compute_energy` plus CAGG refresh over the probation window. After
-step 5, rollback means restoring the final dump plus a reverse `emsdb backfill` (target PG). The
+step 6, rollback means restoring the final dump plus a reverse `emsdb backfill` (target PG). The
 `Source`/`Target` interfaces from H3 make that the same code.
 
 ## 12. Risks

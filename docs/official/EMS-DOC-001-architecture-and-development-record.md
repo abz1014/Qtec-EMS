@@ -22,6 +22,7 @@
 | Version | Date | Author | Change |
 |---|---|---|---|
 | 1.0 | 2026-12-02 | Q-Tech EMS team | First issue. |
+| 1.1 | 2026-12-03 | Q-Tech EMS team | Phase A cutover (task A22): sections 3.3 and 3.4 describe the new API modules and web structure, P-31 and P-33 are Implemented, D-04 narrowed. Section 1.1 is unchanged and will be revised separately. |
 
 ### How to read this document
 
@@ -368,7 +369,7 @@ db/
 
 ### 3.3 API tier (NestJS)
 
-Four layers: controllers parse and validate; services run one database call per use case; the repository seam hides the engine; the database service owns the pool (at most 5 connections, sessions `default_transaction_read_only=on`, parameterised queries only).
+Four layers: controllers parse and validate; services run one database call per use case; the repository seam hides the engine; the database service owns the pool (at most 5 connections, sessions `default_transaction_read_only=on`, parameterised queries only). Phase A (EMS-DOC-003) adds a second pool, `AppDbService`, that writes only to the `app` schema (users, sessions, audit, site hierarchy, site settings), behind abstract repositories with a PostgreSQL implementation (SQL Server implementation in task A15). The API requires a session on every route except `/health` and `/auth/login` (`AUTH=on` by default); the role matrix is defined once in `packages/contracts/src/permissions.ts`.
 
 ```
 apps/api/
@@ -383,23 +384,30 @@ apps/api/
     overview/   controller, service                    /overview (all meters, latest values, today kWh)
     live/       controller, live-relay.service, sse.ts, normalize.ts   /live (SSE relay)
     health/     controller                             /health
+    app-db/     app-db.service, app.repositories (abstract), pg-app.repositories   `app` schema access
+    auth/       login, sessions, password hashing, guards, @Requires(permission), startup checks
+    users/      controller, service                    /users, /audit (admin)
+    hierarchy/  controller, service, balance           /sites, /hierarchy, /hierarchy/revisions, /nodes/:id/energy-balance
+    settings/   controller, service                    /settings/site/:id
+    cli/        run.ts                                 users add|list|set-password|unlock, hierarchy import
   test/         e2e specs against a throwaway TimescaleDB
 ```
 
 ### 3.4 Web tier (React)
 
-Five layers plus theme tokens. The structure is a convention, written down in `apps/web/README.md`:
+Five layers plus design tokens (v2.1; light theme by default, dark by toggle). The structure is a convention, written down in `apps/web/README.md`:
 
 ```
 apps/web/src/
-  app/       routes.tsx  Shell.tsx (nav, top bar)  providers.tsx  theme.tsx (dark/light)
-  theme/     tokens.css      the one place for colours and surfaces (CSS variables)
-  features/  overview/ meters/ energy/ events/    one folder per screen
+  app/       routes.tsx  Shell.tsx (nav, header)  auth/ (login, session, role gating)  theme.tsx (light/dark)
+  design/    tokens.css (the one place for colours and surfaces)  primitives/  charts/  quality/
+  features/  dashboards/ diagrams/ energy/ events/ reports/ setup/ account/    one folder per screen
   shared/
-    api/     client.ts (typed fetch)  types.ts  queries.ts (react-query hooks)  mock/ (VITE_MOCK=1 only)
-    live/    store.ts (zustand)  connection.ts (SSE + reconnect)  useLive.ts
-    lib/     format.ts  quality.ts  time.ts  useAnimatedNumber.ts
-    ui/      Card MetricTile QualityBadge StatusDot Sparkline EChart LiveIndicator Clock ...
+    api/       client.ts (typed fetch)  types.ts  queries.ts (react-query hooks)  mock/ (VITE_MOCK=1 only)
+    live/      store.ts (zustand)  connection.ts (SSE + reconnect)  meterRows.ts  useLive.ts
+    hierarchy/ hierarchy hooks, sources picker and resolver     site/  active site
+    lib/       format.ts  quality.ts  time.ts
+    ui/        StatusDot LiveIndicator Clock
 ```
 
 Conventions that carry design decisions:
@@ -409,7 +417,7 @@ Conventions that carry design decisions:
 - Colour is never the only signal (text or glyph pairs with it). Amber means energy, cyan means live.
 - Site time zone is Asia/Karachi everywhere on screen.
 
-Figure 6 shows the Meter Detail screen that sits on these layers, and Figure 7 the Data quality table that exposes the quality model to the operator.
+The pre-Phase-A `features/overview` and `features/meters` screens were replaced by Plant Summary and the Device page; `/`, `/meters`, `/meters/:id`, `/energy` and `/events` remain as redirects. Figure 6 shows the earlier Meter Detail screen that sat on these layers, and Figure 7 the Data quality table that exposes the quality model to the operator.
 
 ![Figure 6: Meter Detail screen for the HVAC Plant meter.](images/001/screens/s02-meter-detail.jpg)
 
@@ -827,9 +835,9 @@ flowchart TB
 | P-28 | Supply chain and process | CI gates: gofmt, vet, golangci-lint, `go test -race`, migrations up/down/up, Windows and Linux builds, lint, typecheck and tests for API and web | Implemented | five workflows |
 | P-29 | Supply chain and process | Pull request per task; merge only when green and up to date with `main`; squash merge; never force-push `main` | Implemented (by rule) | section 9.3 |
 | P-30 | Supply chain and process | GitHub branch protection on `main` | **Planned**; not enabled (verified 2 Dec: API reports "Branch not protected"). The repository is public, so this is also a visibility risk | section 10 |
-| P-31 | Access | Authentication and roles (RBAC) for API and web | **Planned (Phase 4 follow-up)**; scheme not chosen (token, OIDC, AD). Required before any network exposure | open decision D-04 |
+| P-31 | Access | Authentication and roles (RBAC) for API and web | **Implemented (Phase A)**: local users with opaque server-side sessions (HttpOnly, SameSite=Strict cookie, CSRF header, lockout after 5 failures), four roles (viewer, operator, engineer, admin) enforced in API and UI; `AUTH=off` only on loopback. OIDC / Active Directory remains open | decision D-04 (local scheme chosen), EMS-DOC-003 AD-A3 |
 | P-32 | Access | TLS / HTTPS for API and web | Planned (with authentication, before exposure) | |
-| P-33 | Access | Audit log of user actions | Planned (with authentication) | |
+| P-33 | Access | Audit log of user actions | **Implemented (Phase A)**: `app.audit_event` records logins, logouts, session, user and hierarchy changes (never secrets); admins read it through `GET /audit` | EMS-DOC-003 |
 | P-34 | Operations | Alarm engine and notifications | Planned (Phase 5); edge or server is open | open decision D-06 |
 | P-35 | Operations | MQTT and cloud copy with mutual TLS (mTLS) | Planned (Phase 6); broker and scope open | open decision D-07 |
 | P-36 | Supply chain and process | Dependency scanning: Dependabot and CodeQL | Planned | |
@@ -1039,7 +1047,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 | D-01 | Soak sign-off for Phase 2a, and whether a second soak on newer `main` is required before field use (the aggregator, SSE and RTU paths have CI evidence only) | Soak ends about 21:05 | Product owner |
 | D-02 | SQL Server answers from the client: version and edition, location, readers (Power BI Import or DirectQuery), latency, sites per database, retention in SQL Server, authentication, backup and patch ownership, option 3 timing, report shapes, collation. Full list: `docs/sqlserver-hybrid-plan.md` section 13 | Pending; blocks hybrid waves 3 and 4 and option 3 | Client |
 | D-03 | Retention sign-off: defaults are raw `sample` 90 days, `sample_1m` 730 days, everything else forever (Express profile: 180 days of 1-minute data) | Defaults in place; owner to confirm | Product owner |
-| D-04 | API and web authentication and roles (token, OIDC, Active Directory) and TLS | Not decided; blocks any network exposure | Product owner, client |
+| D-04 | API and web authentication and roles (token, OIDC, Active Directory) and TLS | Local users, sessions and roles are implemented (Phase A). TLS is supported (`TLS_CERT_FILE`/`TLS_KEY_FILE` or `TLS_OFFLOAD=1`; a remote bind requires it). Still open: whether to add OIDC or Active Directory, and the production certificate | Product owner, client |
 | D-05 | Node 22 versus 24 | CI, `.nvmrc` and `engines` use 22 (LTS); switch if preferred | Engineering |
 | D-06 | Alarm engine location: edge (works offline) or server (sees all sites) | Not decided | Product owner |
 | D-07 | MQTT broker choice and whether a cloud copy is in scope | Not decided | Product owner, client |
@@ -1067,7 +1075,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 2. Confirm that all five workflows stay green on `main` after #44 and #45 (collector-ci was still running on `1ce39a9` when this was written).
 3. Obtain the client answers (D-02) and build hybrid waves 3 and 4 (streams, reconcile, conformance, runbook).
 4. Phase 2b hardware test of RTU and counters (R-01, R-09).
-5. Decide authentication and TLS (D-04), then build RBAC, audit log and HTTPS.
+5. Decide whether OIDC or Active Directory is needed on top of the Phase A local authentication (D-04), and provision the TLS certificate before network exposure.
 6. Decide the alarm engine location (D-06) and build alarms.
 7. Enable branch protection, Dependabot and CodeQL (P-30, P-36).
 8. Off-machine backups, restore drill and runbooks (Phase 7).

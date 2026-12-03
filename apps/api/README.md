@@ -1,6 +1,6 @@
 # @qtech-ems/api
 
-Read-only HTTP API for Q-Tech EMS: NestJS 11 on Fastify, TypeScript, `pg`.
+HTTP API for Q-Tech EMS: NestJS 11 on Fastify, TypeScript, `pg`. Measurement endpoints are read-only; the only state it changes is the `app` schema (users, sessions, audit, site hierarchy, site settings).
 
 ## Authentication
 
@@ -30,6 +30,14 @@ Create the first admin (the password comes from a hidden prompt or from the firs
 
     pnpm --filter @qtech-ems/api build
     pnpm --filter @qtech-ems/api cli users add alice --role admin
+
+Import a hierarchy document (validated exactly like `PUT /hierarchy`, saved as a new revision and
+audited as actor `cli`; the file's `siteId` is overridden by `--site`, and without `--revision` the
+current revision is replaced):
+
+    pnpm --filter @qtech-ems/api cli hierarchy import <file.json> --site <siteId> [--revision <n>]
+
+An example seed for the emssim demo meters lives in `tools/demo/hierarchy.emssim.json`.
 
 Other commands: `cli users list`, `cli users set-password <name>`, `cli users unlock <name>`.
 With `API_ALLOW_REMOTE=1` the API refuses to start unless AUTH is on and an active admin exists.
@@ -62,8 +70,7 @@ DATABASE_URL=postgres://ems_ro:***@127.0.0.1:5432/ems pnpm --filter @qtech-ems/a
 | `ONLINE_THRESHOLD_S`             | `15`                                   | Seconds; a device is online when its newest good stored row is at most this old (0..86400). Keep it above the collector `sample_interval`. |
 | `WEB_DIST`                       | `../web/dist` (relative to `apps/api`) | Built web app. Served at `/` when it contains `index.html`.                                                                                |
 
-Use a **read-only database role** (`SELECT` on `site`, `device`, `tag` and the history tables below). Sessions are also
-opened with `default_transaction_read_only=on`; the pool has at most 5 connections and every
+Use a dedicated API login that is a member of `ems_app_rw` (PostgreSQL) or `ems_app_role` (SQL Server): DML on the `app` schema, `SELECT` on `site`, `device`, `tag` and the history tables below. Create it and grant the role at deployment (migration 0007 creates only the NOLOGIN role). Measurement queries run in read-only transactions; the pool has at most 5 connections and every
 query is parameterised.
 
 ## Endpoints (prefix `/api/v1`)
@@ -100,6 +107,18 @@ online devices are announced offline. With the collector unreachable the endpoin
 `online` in `/overview` is derived from stored rows, so `ONLINE_THRESHOLD_S` must exceed the
 collector's `polling.sample_interval`. `today_kwh` is `ems_energy` (day grain, Asia/Karachi) of
 the `e_act_del` counter divided by 1000.
+
+### Sites, hierarchy and settings
+
+| Method  | Path                               | Notes                                                                                                                                                                            |
+| ------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET     | `/sites`                           | `[{id, name, timezone?}]` (any signed-in user).                                                                                                                                  |
+| GET     | `/hierarchy?siteId=`               | `{siteId, revision, nodes, unassigned, retired}` plus an `ETag` (the revision). Revision 0 with no nodes: nothing saved yet.                                                     |
+| PUT     | `/hierarchy`                       | Needs `hierarchy.write` (engineer) and `If-Match: <revision>` (428 without, 409 when stale, 422 with `details.issues` for rule violations). Unchanged documents add no revision. |
+| GET     | `/hierarchy/revisions[/:revision]` | Revision history and one stored document.                                                                                                                                        |
+| GET     | `/nodes/:id/energy-balance`        | `siteId`, `from`, `to`, `grain`, `tagKey` (default `e_import`): the node's energy against its children, with the unmetered residual.                                             |
+| GET/PUT | `/settings/site/:id`               | Site settings (contract MDI, emission factor). PUT needs `settings.write` (engineer).                                                                                            |
+| GET     | `/data-health?nodeId=`             | With `nodeId`, only the devices at or below that hierarchy node are measured.                                                                                                    |
 
 ### Web app and CORS
 

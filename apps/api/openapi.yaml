@@ -3,8 +3,9 @@ info:
   title: Q-Tech EMS API
   version: 0.1.0
   description: |
-    HTTP API (read-only except PUT /hierarchy and the auth routes). Authentication: opaque session cookie `ems_session` (HttpOnly, SameSite=Strict) from
-    POST /auth/login. Every route except /health and /auth/login needs it (401), and role-gated routes
+    HTTP API. Measurement routes are read-only; state changes are limited to the auth, users, hierarchy and
+    site-settings routes (each audited). Authentication: opaque session cookie `ems_session` (HttpOnly,
+    SameSite=Strict) from POST /auth/login. Every route except /health and /auth/login needs it (401), and role-gated routes
     return 403 for a lower role. State-changing requests (non-GET) must send `X-EMS-CSRF: 1` (403
     otherwise). With AUTH=off (loopback dev only) none of this applies.
     CORS allows only http://localhost:5173 and http://127.0.0.1:5173 (Vite dev server). When a

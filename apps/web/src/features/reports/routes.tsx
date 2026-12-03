@@ -10,7 +10,7 @@ function ComingLater({ title, items }: { title: string; items: string[] }) {
         description="Available in a later release."
         action={
           <>
-            <p className="mt-3 text-sm text-dim">What is coming:</p>
+            <p className="mt-3 text-sm text-muted">What is coming:</p>
             <ul className="mx-auto mt-1 inline-block list-disc text-left text-sm">
               {items.map((i) => (
                 <li key={i}>{i}</li>
