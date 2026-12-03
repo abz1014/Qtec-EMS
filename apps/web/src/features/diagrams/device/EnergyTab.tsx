@@ -116,7 +116,7 @@ export function EnergyTab({
                 offline={false}
                 reference={
                   model.partialBuckets > 0
-                    ? `${model.partialBuckets} interval(s) incomplete`
+                    ? `${model.partialBuckets} ${model.partialBuckets === 1 ? 'interval' : 'intervals'} incomplete`
                     : 'All intervals complete'
                 }
               />

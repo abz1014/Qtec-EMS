@@ -242,10 +242,10 @@ export function UsersPage() {
   const close = () => setModal(null);
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-4 pt-4">
+    <div className="grid gap-4 pt-4">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
-        <Button variant="primary" onClick={() => setModal({ kind: 'create' })}>
+        <Button size="sm" variant="primary" onClick={() => setModal({ kind: 'create' })}>
           Add user
         </Button>
       </div>

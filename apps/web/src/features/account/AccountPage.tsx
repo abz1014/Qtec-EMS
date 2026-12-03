@@ -154,7 +154,7 @@ function Sessions() {
 export function AccountPage() {
   const { me, authEnabled } = useAuth();
   return (
-    <div className="mx-auto grid max-w-4xl gap-5 pt-4">
+    <div className="grid max-w-4xl gap-5 pt-4">
       <h1 className="text-2xl font-semibold tracking-tight">My account</h1>
       {me && (
         <p className="text-sm text-muted">

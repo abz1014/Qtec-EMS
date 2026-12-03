@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Dialog, EmptyState, Pill, Skeleton } from '@/design';
-import { GadgetMenu } from './GadgetMenu';
+import { Button, Dialog, EmptyState, Menu, Pill, Skeleton } from '@/design';
 import type { GadgetSize } from './types';
 import './gadgets.css';
 
@@ -82,9 +81,6 @@ export function GadgetFrame({
           {unit && <span className="gx-u">{unit}</span>}
         </h3>
         <div className="gx-hc">
-          <Pill className="gx-pill" title={periodLabel}>
-            {periodLabel}
-          </Pill>
           <button
             type="button"
             className="q-btn ghost sm"
@@ -93,7 +89,9 @@ export function GadgetFrame({
           >
             <span aria-hidden="true">⤢</span>
           </button>
-          <GadgetMenu
+          <Menu
+            icon="⋯"
+            alignEnd
             label={`${title} actions`}
             items={[
               { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
@@ -112,6 +110,9 @@ export function GadgetFrame({
             ]}
           />
         </div>
+        <Pill className="gx-pill" title={periodLabel}>
+          {periodLabel}
+        </Pill>
       </header>
       <p className="gx-s">{subtitle}</p>
       <div className="gx-b">

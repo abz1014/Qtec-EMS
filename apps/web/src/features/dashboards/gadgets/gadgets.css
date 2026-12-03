@@ -40,41 +40,36 @@
   color: var(--ink);
 }
 .gx-h {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 8px;
   padding: 14px 14px 0 18px;
 }
-/* Pill, maximize and menu stay on one line together; the pill gives way (ellipsis) before anything wraps. */
-.gx-hc {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  gap: 4px;
-  min-width: 0;
-  margin-left: auto;
-  max-width: 100%;
-}
-.gx-hc > * {
-  flex: none;
-}
-.gx-hc > .gx-pill {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 16em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-right: 4px;
-}
+/* Same layout in every card whatever its width: title on the left, maximize and menu fixed at the top
+   right, period pill on its own row beneath the title. */
 .gx-t {
-  flex: 1 1 9em;
   min-width: 0;
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+.gx-hc {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: end;
+}
+.gx-pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gx-u {
   margin-left: 6px;
@@ -95,19 +90,6 @@
 .gx-state {
   display: grid;
   gap: 10px;
-}
-.gx-menu {
-  right: 0;
-}
-.gx-menu [role='menuitem'][aria-disabled='true'] {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-.gx-why {
-  display: block;
-  font-size: 11px;
-  white-space: normal;
-  max-width: 220px;
 }
 .q-dialog:has(.gx-max) {
   max-width: 92vw;

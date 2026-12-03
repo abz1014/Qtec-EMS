@@ -508,14 +508,21 @@ export function HierarchyEditor({
           </Pill>
         )}
         <div className="q-hed-actions ml-auto">
-          <Button onClick={() => setDialog('history')}>History</Button>
-          <Button onClick={exportJson} disabled={nodes.length === 0}>
+          <Button size="sm" onClick={() => setDialog('history')}>
+            History
+          </Button>
+          <Button size="sm" onClick={exportJson} disabled={nodes.length === 0}>
             Export JSON
           </Button>
-          <Button onClick={() => setDialog('import')} disabledReason={writeReason ?? undefined}>
+          <Button
+            size="sm"
+            onClick={() => setDialog('import')}
+            disabledReason={writeReason ?? undefined}
+          >
             Import JSON
           </Button>
           <Button
+            size="sm"
             disabled={busy}
             onClick={() => {
               adopt(server);
@@ -526,6 +533,7 @@ export function HierarchyEditor({
             Discard changes
           </Button>
           <Button
+            size="sm"
             variant="primary"
             onClick={doSave}
             disabled={save.isPending}

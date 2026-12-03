@@ -183,6 +183,32 @@ describe('Menu keyboard', () => {
   });
 });
 
+describe('Menu disabled items', () => {
+  it('keeps a disabled item focusable, shows and announces the reason, and does not run it', () => {
+    const sel = vi.fn();
+    render(
+      <Menu
+        label="More"
+        icon="⋯"
+        alignEnd
+        items={[
+          { id: 'a', label: 'Edit', onSelect: sel, disabledReason: 'Needs the engineer role' },
+          { id: 'b', label: 'Open', onSelect: sel },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const edit = screen.getByRole('menuitem', { name: /Edit/ });
+    expect(edit).toHaveFocus();
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    expect(edit).toHaveAccessibleDescription('Needs the engineer role');
+    expect(screen.getByText('Needs the engineer role')).toBeVisible();
+    fireEvent.click(edit);
+    expect(sel).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+});
+
 describe('Dialog', () => {
   function H({ onClose }: { onClose: () => void }) {
     const [open, setOpen] = useState(false);
