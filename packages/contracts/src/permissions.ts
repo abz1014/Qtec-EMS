@@ -67,6 +67,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   'PUT /hierarchy': 'hierarchy.write',
   'GET /hierarchy/revisions': 'data.read',
   'GET /hierarchy/revisions/:revision': 'data.read',
+  'GET /nodes/:id/energy-balance': 'data.read',
   'GET /overview': 'data.read',
   'GET /live': 'data.read',
 };

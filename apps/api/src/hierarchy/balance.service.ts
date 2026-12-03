@@ -1,0 +1,205 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type {
+  BalanceBucket,
+  BalanceQuality,
+  BalanceSource,
+  BalanceSummary,
+  EnergyBalance,
+} from '@qtech-ems/contracts';
+import { HIERARCHY_NODE_ID_RE } from '@qtech-ems/contracts';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
+import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
+import { HistoryRepository } from '../history/history.repository';
+import { planBalance } from './balance.plan';
+import { HierarchyService } from './hierarchy.service';
+
+export const DEFAULT_BALANCE_TAG = 'e_import';
+
+export interface BalanceQuery {
+  siteId?: string;
+  tagKey: string;
+  from: Date;
+  to: Date;
+  grain: Grain;
+}
+
+export function parseBalanceQuery(q: Record<string, unknown>): BalanceQuery {
+  const r = new QueryReader(q);
+  const siteId = r.id('siteId', false);
+  const tagKey = r.id('tagKey', false) ?? DEFAULT_BALANCE_TAG;
+  const from = r.instant('from', true);
+  const to = r.instant('to', true);
+  const grain = r.oneOf('grain', GRAINS, true);
+  r.range(from, to, FIVE_YEARS_MS, '5 years');
+  if (r.ok && grain === 'hour' && to!.getTime() - from!.getTime() > MAX_HOUR_SPAN_MS) {
+    r.fail('time span must not exceed 62 days for grain=hour');
+  }
+  r.done();
+  return { siteId, tagKey, from: from!, to: to!, grain: grain! };
+}
+
+type Cell = { kwh: number; complete: boolean } | null;
+
+const round = (n: number, dp: number): number => {
+  const f = 10 ** dp;
+  return Math.round(n * f) / f;
+};
+
+@Injectable()
+export class BalanceService {
+  constructor(
+    private readonly hierarchy: HierarchyService,
+    private readonly repo: HierarchyRepository,
+    private readonly history: HistoryRepository,
+  ) {}
+
+  async balance(nodeId: string, q: BalanceQuery): Promise<EnergyBalance> {
+    if (!HIERARCHY_NODE_ID_RE.test(nodeId)) throw new BadRequestException('invalid node id');
+    const siteId = await this.hierarchy.resolveSite(q.siteId);
+    const { nodes } = await this.repo.getCurrent(siteId);
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node) throw new NotFoundException(`node "${nodeId}" not found`);
+    if (node.kind === 'meter') {
+      throw new BadRequestException('a meter has no child nodes to balance');
+    }
+    const plan = planBalance(nodes, nodeId)!;
+    if (plan.children.length === 0) {
+      throw new BadRequestException(`node "${nodeId}" has no child nodes to balance`);
+    }
+
+    const warnings: string[] = [];
+    if (!plan.incomer)
+      warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
+    for (const c of plan.children) {
+      if (c.kind === 'unmeasured') warnings.push(`child "${c.nodeId}" has no meter below it`);
+    }
+
+    // Resolve the counter tag of every involved device.
+    const deviceIds = [
+      ...new Set([
+        ...(plan.incomer?.deviceIds ?? []),
+        ...plan.children.flatMap((c) => c.deviceIds),
+      ]),
+    ];
+    const tags = await this.history.findTags(deviceIds.map((d) => [d, q.tagKey] as const));
+    const usable = new Map<string, { id: number; factor: number }>();
+    for (const d of deviceIds) {
+      const t = tags.find((x) => x.device_id === d);
+      if (!t) warnings.push(`device "${d}" has no tag "${q.tagKey}"`);
+      else if (!t.is_counter) warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
+      else if (t.unit === 'Wh') usable.set(d, { id: t.id, factor: 1 / 1000 });
+      else if (t.unit === 'kWh') usable.set(d, { id: t.id, factor: 1 });
+      else warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+    }
+
+    // device -> bucket -> value
+    const perDevice = new Map<string, Map<string, Cell>>();
+    const bucketSet = new Set<string>();
+    if (usable.size > 0) {
+      const rows = await this.history.energy(
+        [...usable.values()].map((u) => u.id),
+        q.from,
+        q.to,
+        q.grain,
+      );
+      const deviceOf = new Map([...usable].map(([d, u]) => [u.id, { d, factor: u.factor }]));
+      for (const r of rows) {
+        const dev = deviceOf.get(r.tag_id);
+        if (!dev) continue;
+        const ts = r.ts.toISOString();
+        bucketSet.add(ts);
+        const m = perDevice.get(dev.d) ?? new Map<string, Cell>();
+        m.set(
+          ts,
+          r.energy === null ? null : { kwh: Number(r.energy) * dev.factor, complete: r.complete },
+        );
+        perDevice.set(dev.d, m);
+      }
+    }
+
+    /** Value of a source in a bucket; null when none of its devices has data. */
+    const read = (s: BalanceSource | null, ts: string): Cell => {
+      if (!s) return null;
+      let kwh = 0;
+      let seen = 0;
+      let complete = true;
+      for (const d of s.deviceIds) {
+        const cell = perDevice.get(d)?.get(ts) ?? null;
+        if (cell) {
+          kwh += cell.kwh;
+          seen++;
+          complete &&= cell.complete;
+        } else complete = false;
+      }
+      return seen === 0 ? null : { kwh, complete };
+    };
+
+    const series: BalanceBucket[] = [...bucketSet].sort().map((ts) => {
+      const inc = read(plan.incomer, ts);
+      const kids = plan.children.map((c) => read(c, ts));
+      const present = kids.filter((k): k is NonNullable<Cell> => k !== null);
+      const childrenKwh = present.length > 0 ? present.reduce((a, k) => a + k.kwh, 0) : null;
+      const residual = inc && childrenKwh !== null ? inc.kwh - childrenKwh : null;
+      // A child that is metered must be present and complete for a "good" bucket.
+      const allGood =
+        inc?.complete === true &&
+        plan.children.every((c, i) => c.kind === 'unmeasured' || kids[i]?.complete === true);
+      const quality: BalanceQuality = residual === null ? 'missing' : allGood ? 'good' : 'partial';
+      return {
+        ts,
+        incomerKwh: inc ? round(inc.kwh, 3) : null,
+        childrenKwh: childrenKwh === null ? null : round(childrenKwh, 3),
+        residualKwh: residual === null ? null : round(residual, 3),
+        residualPct:
+          residual !== null && inc && inc.kwh > 0 ? round((residual / inc.kwh) * 100, 2) : null,
+        byChild: kids.map((k) => (k ? round(k.kwh, 3) : null)),
+        quality,
+      };
+    });
+
+    return {
+      siteId,
+      nodeId,
+      tagKey: q.tagKey,
+      grain: q.grain,
+      from: q.from.toISOString(),
+      to: q.to.toISOString(),
+      incomer: plan.incomer,
+      children: plan.children,
+      series,
+      summary: summarize(series),
+      warnings,
+    };
+  }
+}
+
+function summarize(series: BalanceBucket[]): BalanceSummary {
+  const covered = series.filter((b) => b.residualKwh !== null);
+  if (covered.length === 0) {
+    return {
+      incomerKwh: null,
+      childrenKwh: null,
+      residualKwh: null,
+      residualPct: null,
+      coveredBuckets: 0,
+      totalBuckets: series.length,
+      quality: 'missing',
+    };
+  }
+  const incomer = covered.reduce((a, b) => a + (b.incomerKwh ?? 0), 0);
+  const children = covered.reduce((a, b) => a + (b.childrenKwh ?? 0), 0);
+  const residual = incomer - children;
+  return {
+    incomerKwh: round(incomer, 3),
+    childrenKwh: round(children, 3),
+    residualKwh: round(residual, 3),
+    residualPct: incomer > 0 ? round((residual / incomer) * 100, 2) : null,
+    coveredBuckets: covered.length,
+    totalBuckets: series.length,
+    quality:
+      covered.length === series.length && covered.every((b) => b.quality === 'good')
+        ? 'good'
+        : 'partial',
+  };
+}
