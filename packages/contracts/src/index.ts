@@ -9,5 +9,6 @@ export * from './live';
 export * from './overview';
 export * from './periods';
 export * from './permissions';
+export * from './settings';
 export * from './auth';
 export * from './users';

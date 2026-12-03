@@ -3,7 +3,14 @@ import { periodSubtitle } from '@/design/charts';
 import { SITE_TIMEZONE, resolvePeriod, type GadgetDoc } from '@qtech-ems/contracts';
 import { csvFileName, downloadCsv, toCsv } from './csv';
 import { GadgetFrame } from './GadgetFrame';
-import { getGadgetDefinition, resolveDeviceIds, resolveOptions } from './registry';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import {
+  getGadgetDefinition,
+  hasNodeSources,
+  resolveGadgetSources,
+  resolveOptions,
+  type ResolvedGadgetSources,
+} from './registry';
 import type { AnyGadgetDefinition, GadgetContext, GadgetSize } from './types';
 
 export interface GadgetProps {
@@ -25,19 +32,30 @@ function Unavailable({ gadget }: { gadget: GadgetDoc }) {
   );
 }
 
-function GadgetBody({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
+function GadgetBody({
+  def,
+  gadget,
+  now,
+  resolved,
+  siteId,
+}: GadgetProps & {
+  def: AnyGadgetDefinition;
+  resolved: ResolvedGadgetSources;
+  siteId: string | null;
+}) {
   const period = useMemo(
     () => resolvePeriod(gadget.period, now, gadget.compare),
     [gadget.period, gadget.compare, now],
   );
   const options = useMemo(() => resolveOptions(def, gadget.options), [def, gadget.options]);
-  const deviceIds = useMemo(() => resolveDeviceIds(gadget.sources), [gadget.sources]);
   const base: Omit<GadgetContext, 'size'> = {
     gadget,
     period,
     options,
     measurement: gadget.measurement ?? def.defaultMeasurement,
-    deviceIds,
+    deviceIds: resolved.deviceIds,
+    groups: resolved.groups,
+    siteId,
   };
   const ctx: GadgetContext = { ...base, size: 'normal' };
   // The type is fixed per gadget instance (the host is keyed by type), so hook order is stable.
@@ -74,9 +92,65 @@ function GadgetBody({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefiniti
   );
 }
 
+/** A gadget with hierarchy node sources: waits for the hierarchy, then resolves them to devices. */
+function NodeGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
+  const h = useHierarchy();
+  const resolved = useMemo(
+    () => resolveGadgetSources(gadget.sources, h.data),
+    [gadget.sources, h.data],
+  );
+  if (h.isPending || h.isError)
+    return (
+      <GadgetFrame
+        title={gadget.title}
+        periodLabel="�"
+        subtitle={SITE_TIMEZONE}
+        status={
+          h.isError
+            ? {
+                state: 'error',
+                message: 'Could not load the site hierarchy.',
+                retry: () => void h.refetch(),
+              }
+            : { state: 'loading' }
+        }
+      >
+        {() => null}
+      </GadgetFrame>
+    );
+  return (
+    <GadgetBody
+      key={gadget.type}
+      def={def}
+      gadget={gadget}
+      now={now}
+      resolved={resolved}
+      siteId={h.data?.siteId ?? null}
+    />
+  );
+}
+
+function PlainGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
+  const resolved = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
+  return (
+    <GadgetBody
+      key={gadget.type}
+      def={def}
+      gadget={gadget}
+      now={now}
+      resolved={resolved}
+      siteId={null}
+    />
+  );
+}
+
 /** Resolves a DashboardDoc gadget entry against the registry and renders it in its frame. */
 export function Gadget({ gadget, now }: GadgetProps) {
   const def = getGadgetDefinition(gadget.type);
   if (!def) return <Unavailable gadget={gadget} />;
-  return <GadgetBody key={gadget.type} def={def} gadget={gadget} now={now} />;
+  return hasNodeSources(gadget.sources) ? (
+    <NodeGadget def={def} gadget={gadget} now={now} />
+  ) : (
+    <PlainGadget def={def} gadget={gadget} now={now} />
+  );
 }

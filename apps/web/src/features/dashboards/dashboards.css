@@ -1,0 +1,72 @@
+/* Dashboards activity layout: library column plus the grid. Tokens only. */
+.dash {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.dash-main {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.dash-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.dash-sub {
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dash-lib {
+  display: none;
+  min-width: 0;
+}
+.dash-lib[data-open='true'] {
+  display: block;
+}
+.dash-loading {
+  display: grid;
+  gap: 16px;
+}
+.dash-banner {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh);
+  padding: 8px;
+}
+@media (min-width: 1024px) {
+  .dash {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+  .dash-lib {
+    display: block;
+    position: sticky;
+    top: 16px;
+  }
+  .dash-lib-toggle {
+    display: none;
+  }
+}
+
+/* The library panel must not push past its column. */
+.dash-lib .q-lib {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dash-lib .q-input {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.dash-lib .q-lib-item {
+  box-sizing: border-box;
+}

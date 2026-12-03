@@ -84,7 +84,7 @@ export function buildPeriodCompare(
   };
 }
 
-function usePeriodCompare(ctx: GadgetContext<Options>): GadgetResult<PeriodCompareData> {
+export function usePeriodCompare(ctx: GadgetContext<Options>): GadgetResult<PeriodCompareData> {
   const { query, devices } = useSourceDevices(ctx);
   const ids = devices.map((d) => d.id);
   const { period } = ctx;

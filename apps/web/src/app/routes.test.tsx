@@ -6,7 +6,9 @@ import { appRoutes } from './routes';
 import { ThemeProvider } from './theme';
 
 // Page bodies are covered by their own tests; here they are stubs so only routing is under test.
-vi.mock('@/features/overview/OverviewPage', () => ({ OverviewPage: () => <h1>Overview page</h1> }));
+vi.mock('@/features/dashboards/DashboardsPage', () => ({
+  DashboardsPage: () => <h1>Dashboards page</h1>,
+}));
 vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
 vi.mock('@/features/events/EventsPage', () => ({ EventsPage: () => <h1>Events page</h1> }));
 vi.mock('@/features/diagrams/device/DevicePage', async () => {
@@ -51,7 +53,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('legacy redirects', () => {
   const cases: [string, string, string][] = [
-    ['/', '/dashboards', 'Overview page'],
+    ['/', '/dashboards', 'Dashboards page'],
     ['/meters', '/diagrams/devices/m1', 'Meter m1'],
     ['/meters/m7', '/diagrams/devices/m7', 'Meter m7'],
     ['/meters/a%20b', '/diagrams/devices/a%20b', 'Meter a b'],
@@ -59,7 +61,7 @@ describe('legacy redirects', () => {
     ['/events', '/alarms/events', 'Events page'],
     ['/trends', '/trends/energy', 'Energy page'],
     ['/alarms', '/alarms/events', 'Events page'],
-    ['/nope', '/dashboards', 'Overview page'],
+    ['/nope', '/dashboards', 'Dashboards page'],
   ];
   it.each(cases)('%s -> %s', async (from, to, heading) => {
     const router = renderAt(from);
@@ -70,7 +72,7 @@ describe('legacy redirects', () => {
 
 describe('new routes', () => {
   it.each([
-    ['/dashboards', 'Overview page'],
+    ['/dashboards', 'Dashboards page'],
     ['/diagrams/devices/m2', 'Meter m2'],
     ['/trends/energy', 'Energy page'],
     ['/alarms/events', 'Events page'],

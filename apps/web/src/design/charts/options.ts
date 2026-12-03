@@ -1,4 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
+import { siteParts } from '@qtech-ems/contracts';
 import { animationOptions } from './motion';
 import { formatValue, tooltipFormatter } from './format';
 import type { ChartPalette } from './theme';
@@ -131,6 +132,16 @@ export interface LineOptionInput {
   legend?: boolean;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Time-axis label in site time (Asia/Karachi), whatever the browser's zone: HH:00, or "3 Dec" at site midnight. */
+export function siteAxisLabel(ms: number): string {
+  const p = siteParts(ms);
+  const minutes = Math.floor(ms / 60_000) % 60;
+  if (p.h === 0 && minutes === 0) return `${p.d} ${MONTHS[p.m]}`;
+  return `${String(p.h).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
 /** Smooth line/area chart. smoothMonotone:'x' keeps curves inside real min/max; nulls stay gaps. */
 export function buildLineOption(i: LineOptionInput): EChartsCoreOption {
   const { palette: p, unit = '' } = i;
@@ -165,7 +176,7 @@ export function buildLineOption(i: LineOptionInput): EChartsCoreOption {
     ...baseOption(p, i.reducedMotion),
     legend: { show: i.legend ?? i.series.length > 1, top: 0, right: 0 },
     tooltip: { trigger: 'axis', formatter: tooltipFormatter(unit) },
-    xAxis: { type: 'time' },
+    xAxis: { type: 'time', axisLabel: { formatter: (v: number) => siteAxisLabel(v) } },
     yAxis: { type: 'value', scale: false },
     series,
   };
@@ -252,6 +263,8 @@ export function buildHeatmapOption(i: HeatmapOptionInput): EChartsCoreOption {
   const vals = i.cells.map((c) => c[2]).filter((v): v is number => v !== null);
   return {
     ...baseOption(p, i.reducedMotion),
+    // room under the axis labels for the horizontal colour scale
+    grid: { left: 8, right: 16, top: 28, bottom: 48, containLabel: true },
     tooltip: { formatter: (a: { value: unknown[] }) => formatValue(a.value[2] as number, unit) },
     xAxis: { type: 'category', data: i.xLabels, splitArea: { show: false } },
     yAxis: { type: 'category', data: i.yLabels, splitLine: { show: false } },

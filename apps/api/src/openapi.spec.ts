@@ -19,6 +19,7 @@ describe('openapi.yaml', () => {
         '/hierarchy',
         '/hierarchy/revisions',
         '/nodes/{id}/energy-balance',
+        '/settings/site/{id}',
         '/hierarchy/revisions/{revision}',
         '/devices/{id}/latest',
         '/live',

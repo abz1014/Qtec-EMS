@@ -1,4 +1,9 @@
+import { demandMdiGadget } from './DemandMdi';
 import { deviceStatusGadget } from './DeviceStatus';
+import { energyBalanceGadget } from './EnergyBalance';
+import { energyKpiGadget } from './EnergyKpi';
+import { fleetHealthGadget } from './FleetHealth';
+import { powerFactorGadget } from './PowerFactor';
 import { heatmapGadget } from './Heatmap';
 import { kpiGadget } from './Kpi';
 import { lineProfileGadget } from './LineProfile';
@@ -16,5 +21,10 @@ export const BUILTIN_GADGETS = [
   lineProfileGadget,
   recentEventsGadget,
   deviceStatusGadget,
+  energyKpiGadget,
+  demandMdiGadget,
+  powerFactorGadget,
+  fleetHealthGadget,
+  energyBalanceGadget,
 ];
 BUILTIN_GADGETS.forEach(registerGadget);

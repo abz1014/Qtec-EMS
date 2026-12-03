@@ -519,6 +519,21 @@ paths:
         '200': { description: EnergyBalance }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /settings/site/{id}:
+    get:
+      summary: Site settings (contract MDI, emission factor)
+      description: |
+        `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0). Any
+        authenticated user may read; writes arrive with the Setup UI. Type: `SiteSettings` in
+        `@qtech-ems/contracts`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
+      responses:
+        '200': { description: SiteSettings }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     SiteId:
