@@ -7,7 +7,7 @@
 .ed-fields {
   display: grid;
   gap: 12px;
-  max-height: 62vh;
+  max-height: min(72vh, 680px);
   overflow: auto;
   padding: 2px;
 }
@@ -15,6 +15,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+  align-items: start;
 }
 .ed-sources {
   border: 1px solid var(--hairline);
@@ -35,7 +36,7 @@
   gap: 8px;
 }
 .ed-dialog-text {
-  margin: 8px 0 12px;
+  margin: 0 0 12px;
   color: var(--muted);
 }
 .ed-scope {
@@ -144,4 +145,10 @@
   flex: 1 1 100%;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* The Sources tree gets real height inside the dialog; it scrolls on its own beyond that. */
+.ed-sources .q-picker-tree {
+  min-height: 240px;
+  max-height: min(40vh, 340px);
 }

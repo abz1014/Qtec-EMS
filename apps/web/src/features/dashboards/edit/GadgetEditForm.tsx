@@ -15,6 +15,8 @@ import {
 import { Button, Dialog, Field, Select, TextInput } from '@/design';
 import { SourcesPicker, useHierarchy } from '@/shared/hierarchy';
 import { getGadgetDefinition, listGadgetDefinitions } from '../gadgets/registry';
+import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
+import { normalizePeriodCompare } from './periodRules';
 import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
 import './edit.css';
 
@@ -29,7 +31,7 @@ export interface GadgetEditFormProps {
 
 const COMPARE_LABELS: Record<CompareMode, string> = {
   none: 'No comparison',
-  previous: 'Compare with the previous period',
+  previous: 'Previous period',
 };
 
 /** Edit one gadget: title, type, size, sources, measurement, period, compare and the type's own options. */
@@ -51,6 +53,10 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
   }, [gadget.type]);
   const def = getGadgetDefinition(draft.type);
   const value = selection ?? sourcesToSelection(draft.sources, hierarchy);
+  const pc = normalizePeriodCompare(draft.period, draft.compare);
+  const choices = measurementChoices(draft.type);
+  const defaultMeasurement = def?.defaultMeasurement ?? '';
+  const measurement = draft.measurement?.trim() || defaultMeasurement;
   const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
 
   const changeType = (type: GadgetType) => {
@@ -71,7 +77,9 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
     const candidate = {
       ...draft,
       sources: selection ? selectionToSources(selection) : draft.sources,
-      measurement: draft.measurement?.trim() ? draft.measurement.trim() : undefined,
+      compare: pc.compare,
+      // The default is stored as "unset" so the gadget keeps following its type's default.
+      measurement: choices && measurement !== defaultMeasurement ? measurement : undefined,
     };
     const r = GadgetDocSchema.safeParse(candidate);
     if (!r.success) {
@@ -137,9 +145,10 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
                 ))}
               </Select>
             </Field>
-            <Field label="Compare">
+            <Field label="Compare" hint={pc.compareLockedReason}>
               <Select
-                value={draft.compare}
+                value={pc.compare}
+                disabled={Boolean(pc.compareLockedReason)}
                 onChange={(e) => patch({ compare: e.target.value as CompareMode })}
               >
                 {COMPARE_MODES.map((c) => (
@@ -150,19 +159,20 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
               </Select>
             </Field>
           </div>
-          <Field
-            label="Measurement"
-            hint={
-              def ? `Tag key. Leave empty for the default (${def.defaultMeasurement}).` : undefined
-            }
-          >
-            <TextInput
-              value={draft.measurement ?? ''}
-              maxLength={64}
-              placeholder={def?.defaultMeasurement}
-              onChange={(e) => patch({ measurement: e.target.value })}
-            />
-          </Field>
+          {choices && (
+            <Field label="Measurement">
+              <Select value={measurement} onChange={(e) => patch({ measurement: e.target.value })}>
+                {choices.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {measurementOptionText(c)}
+                  </option>
+                ))}
+                {!choices.some((c) => c.key === measurement) && (
+                  <option value={measurement}>{measurementLabel(measurement)}</option>
+                )}
+              </Select>
+            </Field>
+          )}
           {def?.editFields.map((f) => {
             const raw = getPath(draft.options, f.key);
             const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
