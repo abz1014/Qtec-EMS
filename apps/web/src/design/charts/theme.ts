@@ -39,6 +39,9 @@ export const readCssVar: VarReader = (name) => {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 };
 
+/** Every CSS variable buildPalette reads; the guard test checks each exists in design/tokens.css. */
+export const PALETTE_VARS = Object.keys(FALLBACK);
+
 export function buildPalette(read: VarReader = readCssVar): ChartPalette {
   const v = (n: string) => read(n) || FALLBACK[n] || '#888888';
   return {
