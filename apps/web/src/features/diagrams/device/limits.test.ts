@@ -76,4 +76,12 @@ describe('phase helpers', () => {
     expect(dayExtremes([{ min: null, max: null, nGood: 0 }])).toBeNull();
     expect(dayExtremes(undefined)).toBeNull();
   });
+  it('merges the live value so max >= current >= min', () => {
+    const pts = [{ min: 225, max: 240, nGood: 3 }];
+    expect(dayExtremes(pts, 251)).toEqual({ min: 225, max: 251 });
+    expect(dayExtremes(pts, 210)).toEqual({ min: 210, max: 240 });
+    expect(dayExtremes(pts, 230)).toEqual({ min: 225, max: 240 });
+    expect(dayExtremes(undefined, 230)).toEqual({ min: 230, max: 230 });
+    expect(dayExtremes([{ min: null, max: null, nGood: 0 }], null)).toBeNull();
+  });
 });

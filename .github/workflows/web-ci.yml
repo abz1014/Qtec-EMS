@@ -44,6 +44,7 @@ jobs:
       - run: pnpm --filter @qtech-ems/web lint
       - run: pnpm --filter @qtech-ems/web typecheck
       - run: pnpm --filter @qtech-ems/web test
+      - run: pnpm --filter @qtech-ems/web test:tz
       - run: pnpm --filter @qtech-ems/web build
       - run: pnpm --filter @qtech-ems/web check:chunks
       # Budgets (DOC-003 section 5): shell+dashboard JS <= 300 KB gzip, ECharts chunk <= 350 KB gzip.

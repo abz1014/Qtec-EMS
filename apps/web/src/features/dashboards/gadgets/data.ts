@@ -32,6 +32,11 @@ export function lifecycle(
   return null;
 }
 
+/** The live overview only refines a gadget (merges the current value): while it loads the gadget waits, if it fails the gadget still renders. */
+export function liveOptional<T extends { isPending: boolean; refetch: () => unknown }>(q: T) {
+  return { isPending: q.isPending, isError: false, error: null, refetch: q.refetch };
+}
+
 export const NO_SOURCES = 'No devices match this gadget’s sources.';
 
 /** Energy for the gadget's devices over [from, to) at a grain. `enabled` follows the device list. */

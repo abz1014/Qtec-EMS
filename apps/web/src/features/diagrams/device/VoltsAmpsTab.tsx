@@ -8,6 +8,7 @@ import { queryKeys, useTrend } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveValue } from '@/shared/live/useLive';
 import { startOfSiteDay } from '@/features/energy/model';
+import { fmtSiteDateTime } from '@/shared/lib/time';
 import { buildBulletOption, buildDeviceTrendOption } from './charts';
 import { Kpi, Val } from './Kpi';
 import {
@@ -25,7 +26,6 @@ import {
   TREND_RANGES,
   TREND_TAGS,
   buildTrendSeries,
-  fmtShifted,
   rangeWindow,
   usable,
   type Readings,
@@ -42,7 +42,7 @@ export interface TabProps {
 const DAY_KEYS = ['v_an', 'v_bn', 'v_cn', 'i_a', 'i_b', 'i_c'] as const;
 
 /** Today's min and max per phase from the trend endpoint (buckets carry min/max). */
-function useDayExtremes(id: string) {
+function useDayExtremes(id: string, readings: Readings) {
   const qs = useQueries({
     queries: DAY_KEYS.map((key) => ({
       queryKey: queryKeys.trend(id, key, 'today-extremes'),
@@ -60,7 +60,10 @@ function useDayExtremes(id: string) {
       refetchInterval: 60_000,
     })),
   });
-  return Object.fromEntries(DAY_KEYS.map((k, i) => [k, dayExtremes(qs[i]?.data?.points)]));
+  // the live reading is merged in: max today is never below the value on screen
+  return Object.fromEntries(
+    DAY_KEYS.map((k, i) => [k, dayExtremes(qs[i]?.data?.points, usable(readings[k]))]),
+  );
 }
 
 const ref = (text: string, source: 'device' | 'default') =>
@@ -69,7 +72,7 @@ const ref = (text: string, source: 'device' | 'default') =>
 export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps) {
   const palette = useChartPalette();
   const reduced = useReducedMotion();
-  const extremes = useDayExtremes(id);
+  const extremes = useDayExtremes(id, r);
   const rows = phaseRows(r);
   const [lnLo, lnHi] = band(lim.vln.value, lim.vTolPct.value);
   const [llLo, llHi] = band(lim.vll.value, lim.vTolPct.value);
@@ -298,6 +301,12 @@ function useLiveTail(id: string, key: string, enabled: boolean) {
   return state.scope === scope ? state.pts : [];
 }
 
+/** x of the newest point that has a value. */
+function lastGoodX(avg: [number, number | null][]): number {
+  for (let k = avg.length - 1; k >= 0; k--) if (avg[k]![1] !== null) return avg[k]![0];
+  return avg[avg.length - 1]![0];
+}
+
 function TrendPanel({
   id,
   limits: lim,
@@ -323,6 +332,13 @@ function TrendPanel({
     [q.data, tail],
   );
   const unit = q.data?.unit ?? (tag.key === 'pf_total' ? '' : tag.short);
+  // The axis spans the requested window and ends at "now" (the request time, or the newest live sample).
+  const xRange = useMemo(() => {
+    if (!q.data) return undefined;
+    const to = Math.max(Date.parse(q.data.to), tail.length ? tail[tail.length - 1]!.t : 0);
+    const span = TREND_RANGES.find((x) => x.key === range)?.ms ?? 86_400_000;
+    return Number.isFinite(to) ? { from: to - span, to } : undefined;
+  }, [q.data, tail, range]);
 
   const limitLines: Limit[] = useMemo(() => {
     switch (tagKey) {
@@ -355,11 +371,12 @@ function TrendPanel({
             limits: limitLines,
             palette,
             reducedMotion: reduced,
-            maxCap: tagKey === 'pf_total' ? 1.02 : undefined,
+            maxCap: tagKey === 'pf_total' ? 1 : undefined,
+            xRange,
             minFloor: tagKey === 'p_total' ? 0 : undefined,
           })
         : {},
-    [series, tag.label, unit, limitLines, palette, reduced, tagKey],
+    [series, tag.label, unit, limitLines, palette, reduced, tagKey, xRange],
   );
 
   return (
@@ -387,9 +404,7 @@ function TrendPanel({
         Site time (Asia/Karachi). Gaps are periods with no good readings; they are never drawn as
         zero.
         {range === '1h' ? ' Live readings are added as they arrive.' : ''}
-        {series && series.avg.length
-          ? ` Latest point ${fmtShifted(series.avg[series.avg.length - 1]![0], false)}.`
-          : ''}
+        {series && series.hasData ? ` Latest point ${fmtSiteDateTime(lastGoodX(series.avg))}.` : ''}
       </p>
       {q.isPending ? (
         <div role="status" className="flex h-[300px] items-center justify-center text-sm">

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceLatest, TrendPoint } from '@/shared/api/types';
 import {
-  PKT_OFFSET_MS,
   balanceTone,
   buildReadingRows,
   buildTrendSeries,
   counterToK,
-  fmtShifted,
   mergeReadings,
   phaseBalance,
   rangeWindow,
@@ -119,9 +117,9 @@ const pt = (min: number, avg: number | null, extra: Partial<TrendPoint> = {}): T
 });
 
 describe('buildTrendSeries', () => {
-  it('shifts to site time and builds a stacked band', () => {
+  it('keeps real epochs and builds a stacked band', () => {
     const s = buildTrendSeries([pt(0, 10), pt(1, 12)], '1m');
-    expect(s.avg[0]![0]).toBe(Date.UTC(2026, 11, 2, 10, 0) + PKT_OFFSET_MS);
+    expect(s.avg[0]![0]).toBe(Date.UTC(2026, 11, 2, 10, 0)); // never shifted: formatting is display-only
     expect(s.bandLow.map((p) => p[1])).toEqual([9, 11]);
     expect(s.bandSpan.map((p) => p[1])).toEqual([2, 2]);
     expect(s.hasBand).toBe(true);
@@ -159,12 +157,6 @@ describe('buildTrendSeries', () => {
 });
 
 describe('time helpers', () => {
-  it('formats shifted values as Karachi wall-clock', () => {
-    const x = Date.UTC(2026, 11, 2, 9, 5, 7) + PKT_OFFSET_MS; // 09:05:07Z = 14:05:07 PKT
-    expect(fmtShifted(x, true)).toBe('02 Dec, 14:05:07');
-    expect(fmtShifted(x, false, false)).toBe('14:05');
-  });
-
   it('builds a range window ending now', () => {
     const now = Date.UTC(2026, 11, 2, 12);
     const w = rangeWindow('24h', now);

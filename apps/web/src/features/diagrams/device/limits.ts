@@ -138,12 +138,16 @@ export function average(vals: (number | null)[]): number | null {
   return g.length ? g.reduce((a, b) => a + b, 0) / g.length : null;
 }
 
-/** Min and max of the bucket min/max values of a trend; null when no good bucket. */
+/**
+ * Min and max of the bucket min/max values of a trend; null when nothing good. The live value is merged in:
+ * the stored buckets lag the live reading by up to a bucket, and "max today" must never sit below "now".
+ */
 export function dayExtremes(
   points: { min: number | null; max: number | null; nGood: number }[] | undefined,
+  live: number | null = null,
 ): { min: number; max: number } | null {
-  let min = Infinity;
-  let max = -Infinity;
+  let min = live !== null && Number.isFinite(live) ? live : Infinity;
+  let max = live !== null && Number.isFinite(live) ? live : -Infinity;
   for (const p of points ?? []) {
     if (p.nGood === 0 || p.min === null || p.max === null) continue;
     min = Math.min(min, p.min);
