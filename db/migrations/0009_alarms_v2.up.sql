@@ -76,9 +76,11 @@ ALTER TABLE app.alarm ADD CONSTRAINT alarm_category_check CHECK (category IN (
 ALTER TABLE app.alarm ADD CONSTRAINT alarm_extreme_phase_check CHECK (extreme_phase IS NULL OR extreme_phase IN ('L1', 'L2', 'L3'));
 ALTER TABLE app.alarm ADD CONSTRAINT alarm_revision_check CHECK (revision >= 1);
 
--- One active alarm per rule, meter and level (a site can have several rules of one kind).
+-- One active alarm per rule, meter and level (a site can have several rules of one kind). NULLS NOT DISTINCT
+-- matches SQL Server, where a NULL rule_id (deleted rule) counts as equal.
 DROP INDEX app.alarm_active_key;
-CREATE UNIQUE INDEX alarm_active_key ON app.alarm (rule_id, device_id, level) WHERE state = 'active';
+CREATE UNIQUE INDEX alarm_active_key ON app.alarm (rule_id, device_id, level) NULLS NOT DISTINCT
+  WHERE state = 'active';
 CREATE INDEX alarm_site_state_ack_idx ON app.alarm (site_id, state, acknowledged_at, priority);
 CREATE INDEX alarm_pickup_idx ON app.alarm (last_pickup_at DESC);
 

@@ -36,7 +36,7 @@ ALTER TABLE app.alarm DROP CONSTRAINT alarm_category_check;
 ALTER TABLE app.alarm DROP CONSTRAINT alarm_level_check;
 ALTER TABLE app.alarm DROP CONSTRAINT alarm_priority_check;
 ALTER TABLE app.alarm DROP CONSTRAINT alarm_kind_check;
-ALTER TABLE app.alarm DROP CONSTRAINT df_alarm_level, df_alarm_category, df_alarm_rule_revision,
+ALTER TABLE app.alarm DROP CONSTRAINT df_alarm_level, df_alarm_category, df_alarm_rule_rev,
   df_alarm_suppressed, df_alarm_chattering, df_alarm_revision;
 ALTER TABLE app.alarm DROP COLUMN revision, chattering, incident_id, suppressed, shelve_note, shelved_by,
   shelved_until, last_pickup_at, extreme_phase, extreme_at, extreme_value, rule_revision, category, level;

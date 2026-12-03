@@ -47,7 +47,7 @@ GO
 ALTER TABLE app.alarm ADD
   level          varchar(8)    COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT df_alarm_level DEFAULT (''),
   category       varchar(32)   COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT df_alarm_category DEFAULT ('general'),
-  rule_revision  int           NOT NULL CONSTRAINT df_alarm_rule_revision DEFAULT (0),
+  rule_revision  int           NOT NULL CONSTRAINT df_alarm_rule_rev DEFAULT (0),
   extreme_value  float         NULL,                       -- worst value while active (ITIC magnitude)
   extreme_at     datetime2(6)  NULL,
   extreme_phase  varchar(2)    COLLATE Latin1_General_100_BIN2 NULL,   -- L1, L2 or L3; NULL when not phase specific

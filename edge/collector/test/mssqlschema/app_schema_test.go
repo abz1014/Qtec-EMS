@@ -283,6 +283,13 @@ func TestAppSchemaConstraints(t *testing.T) {
 	exec(t, db, alm(uid1, "'L2'", "lo"))
 	mustFail(t, db, "alarm_active_key", alm(uid2, "NULL", "lo")) // one active alarm per rule, meter and level
 	exec(t, db, alm(uid2, "NULL", "lolo"))
+	// NULL rule_id (deleted rule) counts as equal: one active alarm per device and level (same as PG NULLS NOT DISTINCT)
+	nullRule := func(id string) string {
+		return `INSERT INTO app.alarm (id, site_id, rule_id, kind, device_id, priority, state, started_at, direction)
+			VALUES ('` + id + `', 's1', NULL, 'voltage_ln', 'mtr-11', 'high', 'active', SYSUTCDATETIME(), 'low')`
+	}
+	exec(t, db, nullRule("55555555-5555-4555-8555-555555555555"))
+	mustFail(t, db, "alarm_active_key", nullRule("66666666-6666-4666-8666-666666666666"))
 	mustFail(t, db, "alarm_extreme_phase_check", alm("33333333-3333-4333-8333-333333333333", "'L4'", "hi"))
 	mustFail(t, db, "alarm_level_check", alm("33333333-3333-4333-8333-333333333333", "NULL", "mid"))
 	exec(t, db, `INSERT INTO app.alarm_transition (alarm_id, site_id, kind, value) VALUES ('`+uid1+`', 's1', 'pickup', 180)`)
