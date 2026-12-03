@@ -27,15 +27,32 @@ export function buildBulletOption(i: BulletInput): EChartsCoreOption {
   const vals = i.rows.map((r) => r.value).filter((v): v is number => v !== null);
   const min = Math.min(lo, ...vals) - span * 0.15;
   const max = Math.max(hi, ...vals) + span * 0.15;
-  const line = (x: number, label: string, color: string, dashed: boolean) => ({
+  // Labels sit above the plot (line start) so they never collide with the axis tick labels below it;
+  // min/max are pushed outward and nominal centred so the three never overlap each other.
+  const line = (
+    x: number,
+    label: string,
+    color: string,
+    dashed: boolean,
+    align: 'left' | 'center' | 'right' = 'center',
+  ) => ({
     xAxis: x,
-    label: { show: true, formatter: label, color: p.muted, fontSize: 11, position: 'end' as const },
+    label: {
+      show: true,
+      formatter: label,
+      color: p.muted,
+      fontSize: 11,
+      position: 'start' as const,
+      align,
+      verticalAlign: 'bottom' as const,
+      distance: 4,
+    },
     lineStyle: { color, type: dashed ? ('dashed' as const) : ('solid' as const), width: 1.5 },
   });
   return {
     animation: !i.reducedMotion,
     textStyle: { color: p.ink },
-    grid: { left: 8, right: 24, top: 24, bottom: 8, containLabel: true },
+    grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
     tooltip: {
       trigger: 'item',
       formatter: (a: { name: string; value: number | null }) =>
@@ -68,9 +85,9 @@ export function buildBulletOption(i: BulletInput): EChartsCoreOption {
           silent: true,
           symbol: 'none',
           data: [
-            line(lo, `min ${lo.toFixed(0)}`, p.bad, true),
+            line(lo, `min ${lo.toFixed(0)}`, p.bad, true, 'right'),
             line(nominal, `nominal ${nominal.toFixed(0)}`, p.muted, false),
-            line(hi, `max ${hi.toFixed(0)}`, p.bad, true),
+            line(hi, `max ${hi.toFixed(0)}`, p.bad, true, 'left'),
           ],
         },
       },

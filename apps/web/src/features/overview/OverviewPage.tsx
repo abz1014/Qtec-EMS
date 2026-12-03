@@ -4,7 +4,6 @@ import { useOverview } from '@/shared/api/queries';
 import { Card } from '@/shared/ui';
 import { liveStore, useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { useTheme } from '@/app/theme';
 import { MeterCard } from './MeterCard';
 import { SiteHero } from './SiteHero';
 import { buildRows, computeTotals, sumHistories } from './model';
@@ -14,7 +13,6 @@ export function OverviewPage() {
   const overview = useOverview({ refetchMs });
   const live = useLiveStore((s) => s.devices);
   const history = useLiveStore((s) => s.history);
-  const { theme } = useTheme();
 
   const rows = useMemo(() => buildRows(overview.data, live), [overview.data, live]);
   const totals = useMemo(() => computeTotals(rows), [rows]);
@@ -72,7 +70,7 @@ export function OverviewPage() {
   return (
     <div className="space-y-5">
       <h1 className="sr-only">Overview</h1>
-      <SiteHero totals={totals} history={siteHistory} theme={theme} />
+      <SiteHero totals={totals} history={siteHistory} />
       {rows.length === 0 ? (
         <Card className="p-8 text-center text-dim">No meters are configured yet.</Card>
       ) : (
