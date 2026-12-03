@@ -29,12 +29,11 @@ export interface DemandData {
   sourceNote: string | null;
 }
 
-/** Pure: the peak load over the period and how it compares with the contract MDI. */
-export function buildDemand(
-  trends: Trend[],
-  mdiKw: number | null,
-  sourceNote: string | null = null,
-): DemandData {
+/**
+ * Pure: the series the peak is read from, in kW. One meter plots its highest sample per interval; several
+ * meters plot the sum of their interval averages (their individual peaks need not coincide).
+ */
+export function demandPoints(trends: Trend[]): Array<[number, number | null]> {
   const single = trends.length === 1;
   const points: Array<[number, number | null]>[] = trends.map((t) =>
     t.points.map((p): [number, number | null] => {
@@ -43,9 +42,19 @@ export function buildDemand(
       return [Date.parse(p.ts), kw];
     }),
   );
+  return sumPoints(points);
+}
+
+/** Pure: the peak load over the period and how it compares with the contract MDI. */
+export function buildDemand(
+  trends: Trend[],
+  mdiKw: number | null,
+  sourceNote: string | null = null,
+): DemandData {
+  const single = trends.length === 1;
   let peakKw: number | null = null;
   let peakAt: number | null = null;
-  for (const [ts, v] of sumPoints(points))
+  for (const [ts, v] of demandPoints(trends))
     if (v !== null && (peakKw === null || v > peakKw)) {
       peakKw = v;
       peakAt = ts;

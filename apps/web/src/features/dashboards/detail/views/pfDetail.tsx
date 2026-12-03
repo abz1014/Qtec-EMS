@@ -1,0 +1,160 @@
+import { bucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
+import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
+import { alignEnergy, sumBuckets } from '../../gadgets/model';
+import { buildPowerFactor } from '../../gadgets/PowerFactor';
+import { buildDetailLine } from '../charts';
+import { fmtDigits, fmtQuality, fmtSiteDateTime, seriesStats } from '../model';
+import type { DetailCtx, DetailResult } from '../types';
+import { DetailChart } from '../ui';
+
+/** The power factor an interval's active and reactive energy give; null when either is missing. */
+export function pfOf(kwh: number | null, kvarh: number | null): number | null {
+  if (kwh === null || kvarh === null) return null;
+  const d = Math.sqrt(kwh * kwh + kvarh * kvarh);
+  return d === 0 ? null : kwh / d;
+}
+
+export const PF_TARGET = 0.9;
+
+/** Power factor per interval from the active and reactive energy counters, with the 0.90 target. */
+export function usePowerFactorDetail(d: DetailCtx): DetailResult {
+  const { ctx, period } = d;
+  const palette = useChartPalette();
+  const reduced = useReducedMotion();
+  const reactiveTag = String(
+    (ctx.options as { reactiveTag?: string }).reactiveTag ?? 'e_react_del',
+  );
+  const { query, devices } = useSourceDevices(ctx);
+  const ids = devices.map((x) => x.id);
+  const range = { from: toSiteIso(period.current.from), to: toSiteIso(period.current.to) };
+  const prevRange = period.previous
+    ? { from: toSiteIso(period.previous.from), to: toSiteIso(period.previous.to) }
+    : null;
+  const act = useGadgetEnergy(ids, ctx.measurement, range, period.grain);
+  const rea = useGadgetEnergy(ids, reactiveTag, range, period.grain);
+  const pAct = useGadgetEnergy(ids, ctx.measurement, prevRange, period.grain);
+  const pRea = useGadgetEnergy(ids, reactiveTag, prevRange, period.grain);
+  if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
+  const state = lifecycle([query, act, rea, ...(prevRange ? [pAct, pRea] : [])]);
+  if (state) return state;
+
+  const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
+  const buckets = period.buckets.slice(0, upTo);
+  const align = (e: typeof act.data, bs: number[]) =>
+    sumBuckets(
+      ids.map((id) => alignEnergy(e, id, bs)),
+      bs.length,
+    );
+  const a = align(act.data, buckets);
+  const r = align(rea.data, buckets);
+  const head = buildPowerFactor(ids, act.data, rea.data, buckets);
+  if (head.pf === null)
+    return {
+      state: 'empty',
+      reason:
+        head.quality === 4
+          ? 'These meters do not measure both active and reactive energy.'
+          : 'No interval has both active and reactive energy in this period.',
+    };
+  const points: Point[] = buckets.map((t, i) => [t, pfOf(a[i] ?? null, r[i] ?? null)]);
+  let compare: Point[] | null = null;
+  if (prevRange && period.previous) {
+    const pb = bucketStarts(period.previous.from, period.previous.to, period.grain).slice(0, upTo);
+    const pa = align(pAct.data, pb);
+    const pr = align(pRea.data, pb);
+    compare = pb.map((t, i): Point => [t + period.shiftMs, pfOf(pa[i] ?? null, pr[i] ?? null)]);
+  }
+  const stats = seriesStats(points);
+  const below = points.filter((p) => p[1] !== null && (p[1] as number) < PF_TARGET).length;
+  const option = buildDetailLine({
+    series: [
+      { name: 'Power factor', points, area: !compare },
+      ...(compare && period.previous
+        ? [{ name: period.previous.label, points: compare, color: palette.nd, compare: true }]
+        : []),
+    ],
+    palette,
+    reducedMotion: reduced,
+    unit: '',
+    digits: 3,
+    limit: {
+      value: PF_TARGET,
+      label: 'Target',
+      text: `Target ${PF_TARGET.toFixed(2)}`,
+      color: palette.warn,
+    },
+    peak: null,
+    yMin: (v) => Math.min(0.85, Math.floor((v.min - 0.01) * 20) / 20),
+    yMax: 1,
+    yInterval: 0.05,
+    yDigits: 2,
+  });
+
+  const lowest = stats.min;
+  return {
+    state: 'ready',
+    data: {
+      unit: null,
+      chartLabel: 'Power factor',
+      chart: (
+        <DetailChart
+          option={option}
+          label={`Power factor over ${period.current.label}: ${fmtDigits(head.pf, 3)} for the period, lowest ${fmtDigits(lowest?.value, 3)}`}
+        />
+      ),
+      summary: [
+        {
+          label: 'Period power factor',
+          value: fmtDigits(head.pf, 3),
+          note:
+            head.pf < PF_TARGET
+              ? `Below ${PF_TARGET.toFixed(2)}`
+              : `At or above ${PF_TARGET.toFixed(2)}`,
+        },
+        {
+          label: 'Lowest interval',
+          value: fmtDigits(lowest?.value, 3),
+          note: lowest ? fmtSiteDateTime(lowest.ts) : undefined,
+        },
+        { label: 'Highest interval', value: fmtDigits(stats.max?.value, 3) },
+        { label: 'Average interval', value: fmtDigits(stats.avg, 3) },
+        {
+          label: `Below ${PF_TARGET.toFixed(2)}`,
+          value: stats.present ? `${fmtDigits((below / stats.present) * 100, 0)}%` : '—',
+          note: `${below} of ${stats.present} intervals`,
+        },
+        { label: 'Active energy', value: fmtDigits(head.activeKwh, 0, 'kWh') },
+        { label: 'Reactive energy', value: fmtDigits(head.reactiveKvarh, 0, 'kVARh') },
+        {
+          label: 'Data quality',
+          value: fmtQuality(stats.qualityPct),
+          note: `${stats.present} of ${stats.total} intervals with both energies`,
+        },
+      ],
+      notes: [
+        'Per interval: kWh ÷ √(kWh² + kVARh²). The period figure weights each interval by its energy.',
+        'An interval missing either energy is left empty, never drawn as 1 or 0.',
+      ],
+      table: {
+        caption: `Power factor, ${period.current.label}`,
+        columns: [
+          { label: period.grain === 'hour' ? 'Hour (Asia/Karachi)' : 'Day' },
+          { label: 'Active (kWh)', numeric: true, digits: 1 },
+          { label: 'Reactive (kVARh)', numeric: true, digits: 1 },
+          { label: 'Power factor', numeric: true, digits: 3 },
+          ...(compare && period.previous
+            ? [{ label: `${period.previous.label} power factor`, numeric: true, digits: 3 }]
+            : []),
+        ],
+        rows: buckets.map((t, i) => [
+          period.grain === 'hour' ? fmtSiteDateTime(t) : fmtSiteDateTime(t).slice(0, 10),
+          a[i] ?? null,
+          r[i] ?? null,
+          points[i]![1],
+          ...(compare ? [compare[i]?.[1] ?? null] : []),
+        ]),
+      },
+    },
+  };
+}

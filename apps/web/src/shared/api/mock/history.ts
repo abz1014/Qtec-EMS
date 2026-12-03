@@ -32,10 +32,18 @@ function nextOf(ms: number, grain: EnergyGrain): number {
 /** Plant load shape: a working-day curve with a night base. */
 function shape(hour: number): number {
   const day = Math.exp(-(((hour - 13) / 5.5) ** 2));
-  return 0.45 + 0.7 * day;
+  return 0.4 + 0.5 * day;
 }
 
 const METRIC_SCALE: Record<string, number> = { e_act_del: 1, e_act_rec: 0.015, e_react_del: 0.38 };
+
+/**
+ * Reactive-to-active energy ratio by hour: a lightly loaded plant draws relatively more reactive power, so
+ * the power factor dips below 0.90 overnight and recovers (about 0.96) at the daytime peak.
+ */
+function reactiveRatio(hour: number): number {
+  return 0.29 + 0.3 * (1 - (shape(hour) - 0.4) / 0.5);
+}
 
 export function energy(q: URLSearchParams): Energy | { error: string } {
   const grain = (q.get('grain') ?? 'hour') as EnergyGrain;
@@ -68,7 +76,10 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
         const step = grain === 'hour' ? HOUR : HOUR;
         for (let s = t; s < t + covered; s += step) {
           const h = new Date(s + OFFSET).getUTCHours();
-          hours += shape(h) * (0.9 + 0.2 * rnd(s / HOUR + dev.unit_id));
+          hours +=
+            shape(h) *
+            (0.9 + 0.2 * rnd(s / HOUR + dev.unit_id)) *
+            (key === 'e_react_del' ? reactiveRatio(h) / scale : 1);
         }
         const wh = Math.round(
           (BASE_KW[dev.unit_id] ?? 50) * 1000 * scale * Math.min(hours, covered / HOUR || 0) * 1,

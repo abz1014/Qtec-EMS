@@ -232,12 +232,18 @@ export function tags(id: string): DeviceTag[] | null {
 }
 
 /** Trend with the API's resolution rules (1m up to 2 d, 1h up to 60 d, else 1d) and an outage gap. */
-export function trend(id: string, key: string, from: number, to: number): Trend | null {
+export function trend(
+  id: string,
+  key: string,
+  from: number,
+  to: number,
+  maxPoints = 600,
+): Trend | null {
   const s = sims.find((x) => x.device.id === id);
   if (!s || !(key in UNIT)) return null;
   const span = to - from;
   // like the API: 1m for spans up to 2 d, 1h up to 60 d, else 1d; coarser when it would exceed maxPoints
-  const maxPts = 600;
+  const maxPts = maxPoints;
   const order = ['1m', '1h', '1d'] as const;
   const stepOf = { '1m': 60_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
   let ri = span <= 2 * 86_400_000 ? 0 : span <= 60 * 86_400_000 ? 1 : 2;
@@ -253,7 +259,8 @@ export function trend(id: string, key: string, from: number, to: number): Trend 
       points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
       continue;
     }
-    const hr = new Date(t + 5 * 3600_000).getUTCHours();
+    const local = new Date(t + 5 * 3600_000);
+    const hr = local.getUTCHours() + local.getUTCMinutes() / 60;
     const shape = 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
     const v = sample(s, t)[key]!;
     const scaled =
