@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { dashboardsRoutes } from '@/features/dashboards/routes';
 import { trendsRoutes } from '@/features/trends/routes';
@@ -6,9 +7,17 @@ import { diagramsRoutes } from '@/features/diagrams/routes';
 import { reportsRoutes } from '@/features/reports/routes';
 import { accountRoutes } from '@/features/account/routes';
 import { setupRoutes } from '@/features/setup/routes';
-import { AuthRoot, LoginPage, RequireAuth } from './auth';
-import { SourcesPreviewPage } from '@/shared/hierarchy/SourcesPreviewPage';
+import { AuthRoot, RequireAuth } from './auth';
+import { lazyPage } from '@/shared/lazy';
+import { RouteSkeleton } from '@/design';
 import { Shell } from './Shell';
+
+const LoginPage = lazyPage(() => import('./auth/LoginPage'), 'LoginPage', ['/login']);
+
+const SourcesPreviewPage = lazyPage(
+  () => import('@/shared/hierarchy/SourcesPreviewPage'),
+  'SourcesPreviewPage',
+);
 
 function LegacyMeter() {
   const { id = '' } = useParams();
@@ -31,7 +40,14 @@ export const appRoutes: RouteObject[] = [
   {
     element: <AuthRoot />,
     children: [
-      { path: '/login', element: <LoginPage /> },
+      {
+        path: '/login',
+        element: (
+          <Suspense fallback={<RouteSkeleton />}>
+            <LoginPage />
+          </Suspense>
+        ),
+      },
       {
         element: <RequireAuth />,
         children: [
