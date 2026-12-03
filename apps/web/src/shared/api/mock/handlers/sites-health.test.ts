@@ -4,7 +4,7 @@ import { mockHandlers } from './index';
 const ask = async (path: string, search = '') => {
   const url = new URL(`http://x/api/v1${path}${search}`);
   for (const h of mockHandlers) {
-    const r = h({ path, url });
+    const r = h({ path, url, method: 'GET', headers: new Headers() });
     if (r) return r.json();
   }
   return undefined;
