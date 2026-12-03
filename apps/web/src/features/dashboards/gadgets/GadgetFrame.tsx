@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Dialog, EmptyState, Pill, Skeleton } from '@/design';
-import { GadgetMenu } from './GadgetMenu';
+import { Button, Dialog, EmptyState, Menu, Pill, Skeleton } from '@/design';
 import type { GadgetSize } from './types';
 import './gadgets.css';
 
@@ -25,8 +24,8 @@ export interface GadgetFrameProps {
   onExportCsv?: () => void;
 }
 
-/** Edit arrives with the dashboard editor (A19). */
-export const EDIT_DISABLED_REASON = 'Editing is available once dashboards can be saved (A19)';
+/** Gadgets are edited from the dashboard's own Edit button, not from the gadget menu. */
+export const EDIT_DISABLED_REASON = 'Use Edit at the top of the dashboard to change gadgets';
 
 function Body({ status, children }: { status: FrameState; children: ReactNode }) {
   if (status.state === 'loading')
@@ -82,9 +81,6 @@ export function GadgetFrame({
           {unit && <span className="gx-u">{unit}</span>}
         </h2>
         <div className="gx-hc">
-          <Pill className="gx-pill" title={periodLabel}>
-            {periodLabel}
-          </Pill>
           <button
             type="button"
             className="q-btn ghost sm"
@@ -93,7 +89,9 @@ export function GadgetFrame({
           >
             <span aria-hidden="true">⤢</span>
           </button>
-          <GadgetMenu
+          <Menu
+            icon="⋯"
+            alignEnd
             label={`${title} actions`}
             items={[
               { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
@@ -112,6 +110,9 @@ export function GadgetFrame({
             ]}
           />
         </div>
+        <Pill className="gx-pill" title={periodLabel}>
+          {periodLabel}
+        </Pill>
       </header>
       <p className="gx-s">{subtitle}</p>
       <div className="gx-b">

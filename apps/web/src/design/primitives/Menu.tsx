@@ -1,18 +1,27 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface MenuItem {
   id: string;
   label: string;
   onSelect: () => void;
+  /** Why the item is unavailable. The item stays focusable, shows the reason and announces it. */
+  disabledReason?: string;
 }
 
 export interface MenuProps {
   label: string;
   items: MenuItem[];
+  /** Compact icon-only trigger (ghost, small). `label` becomes its accessible name. */
+  icon?: ReactNode;
+  /** Open the menu aligned to the trigger's right edge (for triggers at the end of a row). */
+  alignEnd?: boolean;
 }
 
-/** Button + menu. Esc closes and returns focus to the trigger; arrows move; Tab closes. */
-export function Menu({ label, items }: MenuProps) {
+/**
+ * Button + menu. Esc closes and returns focus to the trigger; arrows move; Tab closes.
+ * Items with a `disabledReason` stay focusable, do nothing, and show why.
+ */
+export function Menu({ label, items, icon, alignEnd }: MenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -42,7 +51,8 @@ export function Menu({ label, items }: MenuProps) {
       <button
         ref={trigger}
         type="button"
-        className="q-btn"
+        className={icon ? 'q-btn ghost sm' : 'q-btn'}
+        aria-label={icon ? label : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -54,23 +64,31 @@ export function Menu({ label, items }: MenuProps) {
           }
         }}
       >
-        {label}
+        {icon ? <span aria-hidden="true">{icon}</span> : label}
       </button>
       {open && (
-        <div id={id} role="menu" aria-label={label} className="q-menu">
+        <div id={id} role="menu" aria-label={label} className={alignEnd ? 'q-menu end' : 'q-menu'}>
           {items.map((it, i) => (
             <button
               key={it.id}
               ref={(el) => (itemRefs.current[i] = el)}
               role="menuitem"
               type="button"
+              aria-disabled={it.disabledReason ? true : undefined}
+              aria-describedby={it.disabledReason ? `${id}-${it.id}` : undefined}
               onKeyDown={(e) => onKey(e, i)}
               onClick={() => {
+                if (it.disabledReason) return;
                 it.onSelect();
                 close();
               }}
             >
               {it.label}
+              {it.disabledReason && (
+                <span id={`${id}-${it.id}`} className="q-menu-why">
+                  {it.disabledReason}
+                </span>
+              )}
             </button>
           ))}
         </div>

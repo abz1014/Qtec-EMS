@@ -32,7 +32,8 @@ export function DeviceCard({ card, row }: { card: LandingCard; row: MeterRow | u
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <h3 className="truncate text-base font-semibold">{card.name}</h3>
-            {card.where && <p className="truncate text-xs text-[var(--muted)]">{card.where}</p>}
+            {/* the line is always reserved so the figures line up across cards with and without a location */}
+            <p className="min-h-4 truncate text-xs text-[var(--muted)]">{card.where || ' '}</p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {card.retired && (

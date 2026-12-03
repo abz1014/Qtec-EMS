@@ -95,7 +95,7 @@ export function Shell() {
         <div id="mobile-nav" className="shrink-0 space-y-3 bg-surface px-4 pb-3 md:hidden">
           <nav aria-label="Main" className="flex flex-col gap-0.5">
             {NAV.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} className={mobileTab}>
+              <NavLink key={to} to={to} className={mobileTab} onClick={() => setOpen(false)}>
                 <Icon size={18} aria-hidden="true" className="mr-3 shrink-0" />
                 {label}
               </NavLink>

@@ -124,7 +124,7 @@ function allEvents(): EventItem[] {
   const out: EventItem[] = [];
   let t = now - 40_000;
   for (let i = 0; i < 160; i++) {
-    // Strictly newest first (the real API orders by time DESC); gaps get wider the further back.
+    // strictly newest first: each event is older than the previous one, gaps get wider the further back
     if (i > 0) t -= 4 * 60_000 + Math.floor(rnd(i) * 9 * 60_000) + i * 20_000;
     const k = KINDS[Math.floor(rnd(i + 7) * KINDS.length)]!;
     const dev = devs[Math.floor(rnd(i + 3) * devs.length)]!;

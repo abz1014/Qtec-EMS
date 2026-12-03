@@ -48,6 +48,14 @@ describe('paging', () => {
     expect(out.map((e) => e.id)).toEqual(['1', '2', '3']);
     expect(flattenPages(undefined)).toEqual([]);
   });
+
+  it('always returns newest first, even if the API pages are out of order', () => {
+    const out = flattenPages([
+      { items: [ev('a', '2026-12-03T09:39:20Z'), ev('b', '2026-12-03T09:41:36Z')] },
+      { items: [ev('c', '2026-12-03T09:41:36Z'), ev('d', '2026-12-03T08:00:00Z')] },
+    ]);
+    expect(out.map((e) => e.id)).toEqual(['b', 'c', 'a', 'd']);
+  });
 });
 
 describe('site time', () => {

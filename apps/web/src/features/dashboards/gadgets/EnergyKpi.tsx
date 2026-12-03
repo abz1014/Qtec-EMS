@@ -1,15 +1,12 @@
 import { z } from 'zod';
 import { QualityValue } from '@/design';
-import { fmtNumber } from '@/shared/lib/format';
+import { fmtNumber, fmtSignedPct } from '@/shared/lib/format';
 import { energyUnit, hhmm } from './model';
 import { usePeriodCompare, type PeriodCompareData } from './PeriodCompare';
 import { defineGadget, type GadgetContext } from './types';
 
 const optionsSchema = z.object({});
 type Options = z.infer<typeof optionsSchema>;
-
-/** Signed percentage, with a real minus sign. */
-export const fmtSignedPct = (v: number) => `${v >= 0 ? '+' : '−'}${fmtNumber(Math.abs(v), 1)}%`;
 
 /** "yesterday to 16:00" while today is running, "yesterday" once the period is closed. */
 export function compareBasis(
@@ -20,6 +17,12 @@ export function compareBasis(
   const idx = ctx.period.inProgressIndex;
   if (idx < 0 || ctx.period.grain !== 'hour') return name;
   return `${name} to ${hhmm(ctx.period.buckets[idx]!)}`;
+}
+
+/** "completed hours to 10:00" while the period is running. */
+function basisTo(ctx: Pick<GadgetContext<Options>, 'period'>) {
+  const idx = ctx.period.inProgressIndex;
+  return idx < 0 ? '' : `to ${hhmm(ctx.period.buckets[idx]!)}`;
 }
 
 function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Options> }) {
@@ -37,6 +40,21 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
       <p className="gx-note">{data.currentLabel}</p>
       {hasPrevious && (
         <dl className="gx-sum">
+          {data.inProgressIndex >= 0 && (
+            <div>
+              <dt>
+                {data.currentLabel} {basisTo(ctx)}
+              </dt>
+              <dd>
+                <QualityValue
+                  value={data.currentClosedTotal}
+                  quality={data.currentClosedTotal === null ? 2 : 0}
+                  format={(v) => fmtNumber(v, 0)}
+                  unit={data.unit}
+                />
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Same time {compareBasis(ctx, data.previousLabel)}</dt>
             <dd>
@@ -62,7 +80,9 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
         </p>
       )}
       {data.inProgressIndex >= 0 && (
-        <p className="gx-note">The change compares completed hours only.</p>
+        <p className="gx-note">
+          Change compares the completed hours above; the hour in progress is left out.
+        </p>
       )}
     </div>
   );
@@ -85,6 +105,9 @@ export const energyKpiGadget = defineGadget<PeriodCompareData, Options>({
     header: ['Period', `Energy (${d.unit})`],
     rows: [
       [d.currentLabel, d.currentTotal],
+      ...(d.inProgressIndex >= 0
+        ? [[`${d.currentLabel} (completed hours)`, d.currentClosedTotal]]
+        : []),
       ...(d.previousLabel ? [[`${d.previousLabel} (same time)`, d.previousLikeForLike]] : []),
     ],
   }),

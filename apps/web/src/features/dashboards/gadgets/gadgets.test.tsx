@@ -192,6 +192,27 @@ describe('Period compare gadget', () => {
     expect(await screen.findByText('−66.7%')).toBeInTheDocument();
   });
 
+  it('energy total shows the completed-hours figure the change is computed from', async () => {
+    stubApi(routes);
+    renderGadget(
+      gadgetDoc({
+        type: 'energy_kpi',
+        title: 'Energy today',
+        sources: [
+          { kind: 'device', id: 'a' },
+          { kind: 'device', id: 'b' },
+        ],
+      }),
+    );
+    // headline includes the running hour (17 x 2 = 34 kWh); the change uses the 16 closed hours (32 vs 96)
+    expect(await screen.findByText('−66.7%')).toBeInTheDocument();
+    const article = screen.getByRole('article', { name: 'Energy today' });
+    expect(within(article).getByText(/Today to 16:00/)).toBeInTheDocument();
+    expect(within(article).getByText(/Same time yesterday to 16:00/)).toBeInTheDocument();
+    expect(within(article).getByText('32')).toBeInTheDocument();
+    expect(within(article).getByText('96')).toBeInTheDocument();
+  });
+
   it('a device with no reading in an hour makes that hour a gap, not a lower total', async () => {
     stubApi({
       ...base,

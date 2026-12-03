@@ -1,4 +1,5 @@
 import type { DeviceTag } from '@/shared/api/types';
+import { fmtSignedPct } from '@/shared/lib/format';
 import { usable, type Readings } from './readings';
 
 /** Where a reference value came from. Defaults are always shown as such in the UI. */
@@ -69,7 +70,7 @@ export function deviationText(value: number | null, nominal: number): string | n
   if (value === null || nominal === 0) return null;
   const pct = ((value - nominal) / nominal) * 100;
   if (Math.abs(pct) <= 2) return null;
-  return `${pct > 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)} % vs nominal`;
+  return `${fmtSignedPct(pct).replace('%', ' %')} vs nominal`;
 }
 
 export type Status = 'ok' | 'warn' | 'bad';

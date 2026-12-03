@@ -33,6 +33,18 @@ test('choosing an activity navigates and closes the menu', async ({ page }) => {
   );
 });
 
+test('tapping the link of the page you are already on closes the menu', async ({ page }) => {
+  await page.goto('/dashboards');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.locator('#mobile-nav').getByRole('link', { name: 'Dashboards' }).tap();
+  await expect(page).toHaveURL(/\/dashboards$/);
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
 test('menu button toggles closed again', async ({ page }) => {
   await page.goto('/reports');
   await page.getByRole('button', { name: 'Open menu' }).tap();

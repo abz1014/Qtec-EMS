@@ -115,7 +115,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
           actions={<span className="text-xs text-[var(--muted)]">Live</span>}
         >
           <div
-            className="-mx-4 overflow-x-auto"
+            className="relative -mx-4 overflow-x-auto"
             role="region"
             aria-label="Phase values table"
             tabIndex={0}
@@ -141,8 +141,10 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                     </th>
                     {cell(x.vln, x.vlnQ)}
                     <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                      <Val value={x.vll} quality={x.vllQ} offline={offline} />
-                      <span className="ml-1 text-xs text-[var(--muted)]">({x.vllPair})</span>
+                      <div className="flex items-baseline justify-end gap-1">
+                        <Val value={x.vll} quality={x.vllQ} offline={offline} />
+                        <span className="text-xs text-[var(--muted)]">({x.vllPair})</span>
+                      </div>
                     </td>
                     {cell(x.amps, x.ampsQ)}
                     {ext(x.vlnKey as (typeof DAY_KEYS)[number], 'min')}

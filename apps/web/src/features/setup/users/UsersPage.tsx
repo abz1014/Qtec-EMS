@@ -242,10 +242,10 @@ export function UsersPage() {
   const close = () => setModal(null);
 
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
-        <Button variant="primary" onClick={() => setModal({ kind: 'create' })}>
+        <Button size="sm" variant="primary" onClick={() => setModal({ kind: 'create' })}>
           Add user
         </Button>
       </div>
@@ -258,7 +258,12 @@ export function UsersPage() {
         {q.isError && <p role="alert">Could not load users.</p>}
         {q.data && q.data.length === 0 && <EmptyState title="No users yet" />}
         {q.data && q.data.length > 0 && (
-          <div className="overflow-x-auto" role="region" aria-label="Users table" tabIndex={0}>
+          <div
+            className="relative overflow-x-auto"
+            role="region"
+            aria-label="Users table"
+            tabIndex={0}
+          >
             <table className="q-table">
               <caption className="sr-only">User accounts</caption>
               <thead>
