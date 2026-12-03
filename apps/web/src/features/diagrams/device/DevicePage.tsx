@@ -6,6 +6,7 @@ import { ApiError } from '@/shared/api/client';
 import { useDevice, useDeviceLatest, useDeviceTags, useDevices } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useLiveDevice, useLiveStatus } from '@/shared/live/useLive';
+import { useMeterState } from '@/shared/live/useMeterState';
 import { DeviceHeader, overallQuality } from './DeviceHeader';
 import { EnergyTab } from './EnergyTab';
 import { deviceLimits } from './limits';
@@ -31,6 +32,7 @@ export function DevicePage() {
   const live = useLiveDevice(id);
   const status = useLiveStatus();
   const hierarchy = useHierarchy();
+  const meterState = useMeterState(id);
   const retired = hierarchy.data?.retired.some((r) => r.id === id) ?? false;
 
   const readings = useMemo(
@@ -56,7 +58,12 @@ export function DevicePage() {
     .sort();
   const lastSeen = goodTimes[goodTimes.length - 1] ?? null;
   const hasData = Object.values(readings).some((r) => r.time !== null);
-  const online = live?.online ?? (lastSeen !== null && Date.now() - Date.parse(lastSeen) < 60_000);
+  // one meter state for every page (overview + live); the readings-derived guess is only the fallback
+  const shared = meterState;
+  const online =
+    shared?.online ??
+    live?.online ??
+    (lastSeen !== null && Date.now() - Date.parse(lastSeen) < 60_000);
   const loading = latest.isPending && !live;
   const failed = latest.isError && !hasData;
   const name = device.data?.name ?? id;
@@ -82,6 +89,7 @@ export function DevicePage() {
         devices={devices.data}
         online={online}
         lastSeen={lastSeen}
+        state={meterState ?? undefined}
         quality={overallQuality(readings, online)}
         retired={retired}
       />
