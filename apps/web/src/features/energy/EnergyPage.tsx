@@ -380,7 +380,12 @@ export function EnergyPage() {
           </Panel>
 
           <Panel aria-label="Per-meter breakdown" title="Ranking by meter">
-            <div className="overflow-x-auto">
+            <div
+              className="overflow-x-auto"
+              role="region"
+              aria-label="Ranking by meter table"
+              tabIndex={0}
+            >
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
                   <tr className="text-left text-xs text-muted">
