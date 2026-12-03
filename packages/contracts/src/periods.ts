@@ -23,12 +23,12 @@ export const PERIOD_PRESETS = [
   "this_week",
 ] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
-export const PeriodPresetSchema = z.enum(PERIOD_PRESETS);
+export const PeriodPresetSchema = /* @__PURE__ */ z.enum(PERIOD_PRESETS);
 
 /** none: current period only. previous: also fetch the immediately preceding period of the same shape. */
 export const COMPARE_MODES = ["none", "previous"] as const;
 export type CompareMode = (typeof COMPARE_MODES)[number];
-export const CompareModeSchema = z.enum(COMPARE_MODES);
+export const CompareModeSchema = /* @__PURE__ */ z.enum(COMPARE_MODES);
 
 export const PERIOD_LABELS: Record<PeriodPreset, string> = {
   today_over_yesterday: "Today over yesterday",
