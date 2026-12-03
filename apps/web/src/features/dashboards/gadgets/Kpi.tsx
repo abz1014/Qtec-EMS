@@ -5,7 +5,7 @@ import { startOfSiteDay, toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useOverview } from '@/shared/api/queries';
+import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
 import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
@@ -165,7 +165,8 @@ export function lastHour(trends: Trend[], mode: CombineMode, from: number, to: n
 
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const q = useOverview({ refetchMs: 30_000 });
-  const devices = (q.data?.devices ?? []).filter(
+  const today = useTodayEnergy();
+  const devices = withTodayEnergy(q.data?.devices ?? [], today).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
   );
   // the trend is an addition: it never fails the card, and it only exists for real tags (not today_kwh)
@@ -174,7 +175,7 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const dayFrom = toSiteIso(startOfSiteDay(ctx.period.now));
   const hourFrom = nowMin - 3_600_000;
   const toIso = toSiteIso(nowMin + 60_000);
-  const today = useQueries({
+  const dayQ = useQueries({
     queries: devices.map((d) => ({
       queryKey: ['kpi-today', d.id, ctx.measurement, dayFrom, toIso] as const,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
@@ -203,10 +204,10 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   if (state) return state;
   if (devices.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const data = buildKpi(devices, ctx.measurement, ctx.options, ctx.period.now);
-  const all = (rs: typeof today) =>
+  const all = (rs: typeof dayQ) =>
     rs.length > 0 && rs.every((r) => r.data) ? rs.map((r) => r.data!) : [];
   const mode = ctx.options.aggregate;
-  const dayTrends = all(today);
+  const dayTrends = all(dayQ);
   const ex = todayExtremes(dayTrends, mode, data.value, ctx.period.now);
   return {
     state: 'ready',

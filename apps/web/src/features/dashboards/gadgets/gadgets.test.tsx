@@ -144,7 +144,7 @@ describe('Period compare gadget', () => {
   // current period: 2 meters * 1000 Wh/h; yesterday: 2 meters * 3000 Wh/h
   const energy = (u: URL) =>
     energyResponse(u, (ts) => (ts >= Date.parse('2026-12-01T19:00:00Z') ? 1000 : 3000));
-  const routes: Routes = { ...base, '/energy': energy };
+  const routes: Routes = { ...base, '/energy/nodes': energy };
 
   it('maps hours onto 24 buckets with yesterday as the comparison and the current hour hatched', async () => {
     stubApi(routes);
@@ -216,7 +216,7 @@ describe('Period compare gadget', () => {
   it('a device with no reading in an hour makes that hour a gap, not a lower total', async () => {
     stubApi({
       ...base,
-      '/energy': (u) =>
+      '/energy/nodes': (u) =>
         energyResponse(u, (ts, id) =>
           id === 'b' && ts === Date.parse('2026-12-01T20:00:00Z') ? null : 1000,
         ),
@@ -238,14 +238,14 @@ describe('Period compare gadget', () => {
   it('no-data path: empty series shows the empty state', async () => {
     stubApi({
       ...base,
-      '/energy': (u) => energyResponse(u, () => null),
+      '/energy/nodes': (u) => energyResponse(u, () => null),
     });
     renderGadget(gadgetDoc({ type: 'period_compare' }));
     expect(await screen.findByText('No energy readings in this period.')).toBeInTheDocument();
   });
 
   it('week over week uses weekday buckets and exports CSV with both periods', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => 1000) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000) });
     renderGadget(
       gadgetDoc({
         type: 'period_compare',
@@ -267,7 +267,7 @@ describe('Period compare gadget', () => {
 describe('Ranking gadget', () => {
   const routes = (skip: string[], fn: (id: string) => number | null): Routes => ({
     ...base,
-    '/energy': (u) => energyResponse(u, (_t, id) => fn(id), skip),
+    '/energy/nodes': (u) => energyResponse(u, (_t, id) => fn(id), skip),
   });
 
   it('ranks by energy and marks meters that do not measure it, hatched', async () => {
@@ -317,7 +317,7 @@ describe('Heat map gadget', () => {
   it('lays hourly energy out as hour of day by calendar day and leaves missing cells empty', async () => {
     stubApi({
       ...base,
-      '/energy': (u) =>
+      '/energy/nodes': (u) =>
         energyResponse(u, (ts) => (ts === Date.parse('2026-12-01T07:00:00Z') ? null : 1000)),
     });
     renderGadget(
@@ -339,7 +339,7 @@ describe('Heat map gadget', () => {
   });
 
   it('no-data path: no hourly readings shows the empty state', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => null) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderGadget(gadgetDoc({ type: 'heatmap' }));
     expect(
       await screen.findByText('No hourly energy readings in this period.'),
@@ -349,7 +349,7 @@ describe('Heat map gadget', () => {
   it('exports one CSV row per cell with a blank for a missing hour', async () => {
     stubApi({
       ...base,
-      '/energy': (u) =>
+      '/energy/nodes': (u) =>
         energyResponse(u, (ts) => (ts === Date.parse('2026-12-01T07:00:00Z') ? null : 1000)),
     });
     renderGadget(

@@ -1,10 +1,96 @@
+import { planNodeEnergy, type NodeEnergy, type NodeEnergyUnit } from '@qtech-ems/contracts';
+import * as engine from '../engine';
 import * as history from '../history';
+import { mockHierarchy } from './hierarchy';
 import { json, type MockHandler } from './types';
 
+const bad = (message: string) => json({ statusCode: 400, error: 'Bad Request', message }, 400);
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** GET /energy: raw bucket series (kept for API parity; the web reads /energy/nodes). */
 export const energyHandler: MockHandler = ({ path, url }) => {
+  if (path === '/energy/nodes') return nodeEnergy(url.searchParams);
   if (path !== '/energy') return undefined;
   const r = history.energy(url.searchParams);
-  return 'error' in r
-    ? json({ statusCode: 400, error: 'Bad Request', message: r.error }, 400)
-    : json(r);
+  return 'error' in r ? bad(r.error) : json(r);
 };
+
+/** GET /energy/nodes from the same mock series and the same planner as the API. */
+function nodeEnergy(q: URLSearchParams) {
+  const tagKey = q.get('tagKey') ?? 'e_act_del';
+  const filter = q.getAll('deviceId').flatMap((s) => s.split(','));
+  const h = mockHierarchy();
+  const all = engine.listDevices();
+  const known = new Set(all.map((d) => d.id));
+  const missing = filter.find((d) => !known.has(d));
+  if (missing)
+    return json(
+      { statusCode: 404, error: 'Not Found', message: `device "${missing}" not found` },
+      404,
+    );
+  const nodes = filter.length > 0 ? [] : h.nodes;
+  const ids = filter.length > 0 ? filter : all.filter((d) => d.enabled).map((d) => d.id);
+  const eq = new URLSearchParams({
+    tagKey,
+    grain: q.get('grain') ?? '',
+    from: q.get('from') ?? '',
+    to: q.get('to') ?? '',
+  });
+  ids.forEach((id) => eq.append('deviceId', id));
+  const e = history.energy(eq);
+  if ('error' in e) return bad(e.error);
+
+  const unit: NodeEnergyUnit = tagKey.startsWith('e_react') ? 'kvarh' : 'kWh';
+  const devices: NodeEnergy['devices'] = e.tags.map((t) => {
+    const vals = t.series.filter((b) => b.energy !== null);
+    const total = vals.length
+      ? round3(vals.reduce((a, b) => a + Number(b.energy) / 1000, 0))
+      : null;
+    return {
+      deviceId: t.deviceId,
+      tagKey,
+      unit: t.unit,
+      series: t.series,
+      total,
+      complete: t.series.length > 0 && t.series.every((b) => b.complete),
+    };
+  });
+  const amounts = new Map(
+    devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
+  );
+  const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
+  const placed = new Set(h.nodes.map((n) => n.deviceId).filter(Boolean));
+  const out: NodeEnergy = {
+    siteId: filter.length > 0 ? null : h.siteId,
+    tagKey,
+    grain: (q.get('grain') ?? 'day') as NodeEnergy['grain'],
+    from: q.get('from') ?? '',
+    to: q.get('to') ?? '',
+    unit,
+    nodes: nodes.map((n) => {
+      const a = plan.get(n.id)!;
+      return {
+        nodeId: n.id,
+        parentId: n.parentId,
+        kind: n.kind,
+        name: n.name,
+        deviceId: n.deviceId,
+        isTotal: n.isTotal,
+        basis: a.basis,
+        total: a.total === null ? null : round3(a.total),
+        complete: a.complete,
+        childrenTotal: a.childrenTotal === null ? null : round3(a.childrenTotal),
+        unmeteredTotal: a.unmeteredTotal === null ? null : round3(a.unmeteredTotal),
+        unmeteredPct:
+          a.unmeteredTotal !== null && a.total !== null && a.total > 0
+            ? Math.round((a.unmeteredTotal / a.total) * 10000) / 100
+            : null,
+      };
+    }),
+    devices,
+    unassigned:
+      filter.length > 0 ? [] : all.filter((d) => d.enabled && !placed.has(d.id)).map((d) => d.id),
+    warnings: [],
+  };
+  return json(out);
+}
