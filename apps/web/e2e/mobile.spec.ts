@@ -69,3 +69,16 @@ test('no horizontal page scroll on any activity at 390 px', async ({ page }) => 
     expect(over, `${path} horizontal overflow (px)`).toBeLessThanOrEqual(0);
   }
 });
+
+test('phone header is one compact bar; full status lives in the menu sheet', async ({ page }) => {
+  await page.goto('/dashboards');
+  const chip = page.getByRole('button', { name: /show status details/ });
+  await expect(chip).toBeVisible();
+  const box = await page.locator('header').first().boundingBox();
+  expect(box!.height).toBeLessThan(60);
+  await chip.tap();
+  const sheet = page.locator('#mobile-nav');
+  await expect(sheet.getByText('Offline meters')).toBeVisible();
+  await expect(sheet.getByText('Data health')).toBeVisible();
+  await expect(sheet.getByText('PKT')).toBeVisible();
+});
