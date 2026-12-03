@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"math/rand"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +55,8 @@ type meter struct {
 
 	prof     *profState // nil: original fixed load
 	override *float64   // live load override in kW (nil: auto)
+
+	derivedKW float64 // incomer only: load derived from the children (kW)
 }
 
 // Sim is the simulation state. It drives a simserver instance and is safe for
@@ -66,8 +69,15 @@ type Sim struct {
 	srv    *simserver.Server
 	meters map[uint8]*meter
 	order  []uint8
-	t      float64   // simulated seconds since start
-	clock  time.Time // simulated wall clock (shapes use its time of day)
+
+	// incomer is the unit whose load is derived from all the other units
+	// (0 = none, every unit keeps its own load). See SetIncomer.
+	incomer   uint8
+	lossRng   *rand.Rand
+	lossNoise ou
+
+	t     float64   // simulated seconds since start
+	clock time.Time // simulated wall clock (shapes use its time of day)
 }
 
 // offsetIndex maps a unit ID to a small per-meter offset: id-10 folded into
@@ -123,33 +133,118 @@ func (s *Sim) Tick(dt time.Duration) {
 	s.t += dt.Seconds()
 	s.clock = s.clock.Add(dt)
 	for _, id := range s.order {
+		if id == s.incomer {
+			continue
+		}
 		m := s.meters[id]
-		if m.prof != nil {
-			s.stepProfile(m, dt)
-		} else {
-			kw, kvar := m.pKW, m.qKVAR
-			if m.override != nil && m.pKW > 0 {
-				kw, kvar = *m.override, m.qKVAR**m.override/m.pKW
-			}
-			m.pTotal = vary(kw, s.Variation, s.t, m.phase, 60)
-			m.qTotal = vary(kvar, s.Variation, s.t, m.phase+1, 90)
-		}
-
-		// Energy: kW x hours x 1000 = Wh; keep the fractional remainder.
-		m.remActDel += m.pTotal * dt.Hours() * 1000
-		whole := math.Floor(m.remActDel)
-		m.eActDel += int64(whole)
-		m.remActDel -= whole
-		m.remReactDel += m.qTotal * dt.Hours() * 1000
-		whole = math.Floor(m.remReactDel)
-		m.eReactDel += int64(whole)
-		m.remReactDel -= whole
-
-		if m.prof == nil && m.pTotal > m.peakDmd {
-			m.peakDmd = m.pTotal
-		}
+		s.stepLive(m, dt)
+		s.integrate(m, dt)
 		s.publish(m)
 	}
+	if inc := s.meters[s.incomer]; inc != nil {
+		s.updateIncomer(inc, dt)
+		s.integrate(inc, dt)
+		s.publish(inc)
+	}
+}
+
+// stepLive recomputes the live P and Q of a non-incomer meter. Caller holds s.mu.
+func (s *Sim) stepLive(m *meter, dt time.Duration) {
+	if m.prof != nil {
+		s.stepProfile(m, dt)
+		return
+	}
+	kw, kvar := m.pKW, m.qKVAR
+	if m.override != nil && m.pKW > 0 {
+		kw, kvar = *m.override, m.qKVAR**m.override/m.pKW
+	}
+	m.pTotal = vary(kw, s.Variation, s.t, m.phase, 60)
+	m.qTotal = vary(kvar, s.Variation, s.t, m.phase+1, 90)
+}
+
+// integrate adds dt of energy at the meter's live P and Q. Caller holds s.mu.
+func (s *Sim) integrate(m *meter, dt time.Duration) {
+	// Energy: kW x hours x 1000 = Wh; keep the fractional remainder.
+	m.remActDel += m.pTotal * dt.Hours() * 1000
+	whole := math.Floor(m.remActDel)
+	m.eActDel += int64(whole)
+	m.remActDel -= whole
+	m.remReactDel += m.qTotal * dt.Hours() * 1000
+	whole = math.Floor(m.remReactDel)
+	m.eReactDel += int64(whole)
+	m.remReactDel -= whole
+	if m.prof == nil && m.pTotal > m.peakDmd {
+		m.peakDmd = m.pTotal
+	}
+}
+
+// Loss factor band: the children carry 95..97 % of the incomer, so the
+// unmetered share (losses) is always 3..5 %. The factor stays inside
+// lossLo..lossHi with a margin so float rounding cannot leave the band.
+const (
+	lossMid  = 0.96
+	lossSpan = 0.0095
+	lossTau  = 600.0 // seconds, how slowly the factor drifts
+	lossSeed = 20261203
+)
+
+// SetIncomer makes unit the site incomer: its P and Q are derived every tick
+// as sum(all other units) / f with f drifting smoothly in [0.95, 0.97], so the
+// other units (its children) are always 95..97 % of it, in kW and, because the
+// counters integrate the same values, in energy. A child that is offline (silent
+// to the collector) still draws its real load, so the incomer still includes it;
+// a collector then sees only the online children, whose sum is below 95 %.
+// The incomer ignores its profile and load overrides. unit 0 or a single-unit
+// simulation disables the model. Returns an error for an unsimulated unit.
+func (s *Sim) SetIncomer(unit uint8) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if unit == 0 {
+		s.incomer = 0
+		return nil
+	}
+	m := s.meters[unit]
+	if m == nil {
+		return fmt.Errorf("incomer unit %d is not in -units", unit)
+	}
+	if len(s.meters) < 2 {
+		return fmt.Errorf("-incomer needs at least one other unit")
+	}
+	s.incomer = unit
+	s.lossRng = rand.New(rand.NewSource(lossSeed))
+	s.lossNoise = ou{}
+	s.updateIncomer(m, 0)
+	s.publish(m)
+	return nil
+}
+
+// lossFactor advances the smooth seeded loss factor f by dt and returns it.
+func (s *Sim) lossFactor(dt time.Duration) float64 {
+	x := s.lossNoise.x
+	if d := dt.Seconds(); d > 0 {
+		x = s.lossNoise.step(s.lossRng, d, lossTau)
+	}
+	return lossMid + lossSpan*x/3
+}
+
+// updateIncomer derives the incomer's live values from its children. Caller
+// holds s.mu.
+func (s *Sim) updateIncomer(inc *meter, dt time.Duration) {
+	var sumP, sumQ float64
+	for _, id := range s.order {
+		if id == inc.id {
+			continue
+		}
+		sumP += s.meters[id].pTotal
+		sumQ += s.meters[id].qTotal
+	}
+	f := s.lossFactor(dt)
+	inc.derivedKW = sumP / f
+	if inc.prof != nil {
+		s.stepProfile(inc, dt)
+		return
+	}
+	inc.pTotal, inc.qTotal = sumP/f, sumQ/f
 }
 
 // publish writes the meter's current values to the register store. Caller
@@ -402,6 +497,9 @@ func (s *Sim) applyLoad(fields []string) (Result, error) {
 	if m == nil {
 		return Result{}, fmt.Errorf("unit %d not simulated", n)
 	}
+	if m.id == s.incomer {
+		return Result{}, fmt.Errorf("unit %d is the incomer: its load is derived from the other units", m.id)
+	}
 	if fields[2] == "auto" {
 		m.override = nil
 		s.refresh(m)
@@ -429,4 +527,8 @@ func (s *Sim) refresh(m *meter) {
 		m.pTotal, m.qTotal = kw, kvar
 	}
 	s.publish(m)
+	if inc := s.meters[s.incomer]; inc != nil && inc != m {
+		s.updateIncomer(inc, 0)
+		s.publish(inc)
+	}
 }

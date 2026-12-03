@@ -289,6 +289,9 @@ func (s *Sim) stepProfile(m *meter, dt time.Duration) {
 	if m.override != nil {
 		p = *m.override * (1 + 0.3*noise)
 	}
+	if s.incomer != 0 && m.id == s.incomer {
+		p = m.derivedKW // the incomer's kW follows its children, not its own shape
+	}
 	if p < 0 {
 		p = 0
 	}
