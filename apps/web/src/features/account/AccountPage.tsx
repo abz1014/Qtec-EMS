@@ -2,7 +2,7 @@ import { PASSWORD_MIN_LENGTH } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
-import { Button, EmptyState, Field, HScroll, Panel, Pill, TextInput } from '@/design';
+import { Button, EmptyState, Field, HScroll, Panel, Pill, Skeleton, TextInput } from '@/design';
 import { api } from '@/shared/api/client';
 import { SITE_TZ } from '@/shared/lib/time';
 import { errorText } from './errors';
@@ -99,6 +99,7 @@ function Sessions() {
   });
   return (
     <Panel title="My sessions">
+      {q.isLoading && <Skeleton height={96} />}
       {q.isError && <p role="alert">Could not load your sessions.</p>}
       {q.data && (
         <HScroll role="region" aria-label="Sessions table" tabIndex={0}>

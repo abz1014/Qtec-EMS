@@ -4,7 +4,7 @@
  * both sides.
  */
 import { z } from "zod";
-import { CompareModeSchema, PeriodPresetSchema } from "./periods";
+import { CompareModeSchema, PeriodPresetSchema } from "./periodSchemas";
 
 export const DASHBOARD_SCHEMA_VERSION = 1 as const;
 
@@ -38,39 +38,39 @@ export type GadgetSpan = (typeof GADGET_SPANS)[number];
  * What a gadget reads. Meter-agnostic: a device, or a hierarchy node that resolves to devices later
  * (node ids are a placeholder until A12 `resolveSources`). An empty list means "all enabled devices".
  */
-export const GadgetSourceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("device"), id: z.string().min(1).max(64) }),
-  z.object({ kind: z.literal("node"), id: z.string().min(1).max(64) }),
+export const GadgetSourceSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
+  /* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.literal("device"), id: /* @__PURE__ */ z.string().min(1).max(64) }),
+  /* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.literal("node"), id: /* @__PURE__ */ z.string().min(1).max(64) }),
 ]);
 export type GadgetSource = z.infer<typeof GadgetSourceSchema>;
 
-export const GadgetDocSchema = z.object({
-  id: z.string().min(1).max(64),
-  type: z.enum(GADGET_TYPES),
-  title: z.string().trim().min(1).max(120),
-  span: z.union([
-    z.literal(3),
-    z.literal(4),
-    z.literal(5),
-    z.literal(6),
-    z.literal(12),
+export const GadgetDocSchema = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ z.string().min(1).max(64),
+  type: /* @__PURE__ */ z.enum(GADGET_TYPES),
+  title: /* @__PURE__ */ z.string().trim().min(1).max(120),
+  span: /* @__PURE__ */ z.union([
+    /* @__PURE__ */ z.literal(3),
+    /* @__PURE__ */ z.literal(4),
+    /* @__PURE__ */ z.literal(5),
+    /* @__PURE__ */ z.literal(6),
+    /* @__PURE__ */ z.literal(12),
   ]),
-  sources: z.array(GadgetSourceSchema).max(200).default([]),
+  sources: /* @__PURE__ */ z.array(GadgetSourceSchema).max(200).default([]),
   /** Tag key (e.g. a power or energy tag). Optional: each gadget type has a default. */
-  measurement: z.string().min(1).max(64).optional(),
+  measurement: /* @__PURE__ */ z.string().min(1).max(64).optional(),
   period: PeriodPresetSchema.default("today_over_yesterday"),
   compare: CompareModeSchema.default("none"),
   /** Per-type options; validated by the gadget registry, opaque to storage. */
-  options: z.record(z.string(), z.unknown()).default({}),
+  options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
 });
 export type GadgetDoc = z.infer<typeof GadgetDocSchema>;
 
-export const DashboardDocSchema = z
+export const DashboardDocSchema = /* @__PURE__ */ z
   .object({
-    id: z.string().min(1).max(64),
-    name: z.string().trim().min(1).max(200),
-    schemaVersion: z.literal(DASHBOARD_SCHEMA_VERSION),
-    gadgets: z.array(GadgetDocSchema).max(48),
+    id: /* @__PURE__ */ z.string().min(1).max(64),
+    name: /* @__PURE__ */ z.string().trim().min(1).max(200),
+    schemaVersion: /* @__PURE__ */ z.literal(DASHBOARD_SCHEMA_VERSION),
+    gadgets: /* @__PURE__ */ z.array(GadgetDocSchema).max(48),
   })
   .superRefine((doc, ctx) => {
     const seen = new Set<string>();

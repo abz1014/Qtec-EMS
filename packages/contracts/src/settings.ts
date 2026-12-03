@@ -30,7 +30,7 @@ const nullablePositive = (max: number) =>
   z.number().finite().positive().max(max).nullable();
 
 /** PUT /settings/site/:id body. Omitted keys are left unchanged; null clears a value. */
-export const SiteSettingsUpdateSchema = z
+export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
   .object({
     contractMdiKw: nullablePositive(MDI_MAX_KW).optional(),
     emissionFactorKgPerKwh: nullablePositive(EMISSION_FACTOR_MAX).optional(),

@@ -17,29 +17,29 @@ export type LibraryScope = (typeof LIBRARY_SCOPES)[number];
 export const LIBRARY_NAME_MAX = 200;
 export const LIBRARY_FOLDER_MAX = 200;
 
-const NameSchema = z.string().trim().min(1).max(LIBRARY_NAME_MAX);
-const FolderSchema = z.string().trim().max(LIBRARY_FOLDER_MAX);
+const NameSchema = /* @__PURE__ */ z.string().trim().min(1).max(LIBRARY_NAME_MAX);
+const FolderSchema = /* @__PURE__ */ z.string().trim().max(LIBRARY_FOLDER_MAX);
 
 /** POST /library/items ("Save as"). `doc` is validated per kind (DashboardDoc v1 for dashboards). */
-export const CreateLibraryItemRequestSchema = z.object({
-  kind: z.enum(LIBRARY_WRITABLE_KINDS),
-  scope: z.enum(LIBRARY_SCOPES),
-  siteId: z.string().min(1).max(64).optional(),
+export const CreateLibraryItemRequestSchema = /* @__PURE__ */ z.object({
+  kind: /* @__PURE__ */ z.enum(LIBRARY_WRITABLE_KINDS),
+  scope: /* @__PURE__ */ z.enum(LIBRARY_SCOPES),
+  siteId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
   name: NameSchema,
-  folder: FolderSchema.default(''),
-  doc: z.unknown(),
+  folder: /* @__PURE__ */ FolderSchema.default(''),
+  doc: /* @__PURE__ */ z.unknown(),
 });
 export type CreateLibraryItemRequest = z.input<typeof CreateLibraryItemRequestSchema>;
 
 /** PUT /library/items/:id (needs If-Match: <revision>). Replaces the document. */
-export const UpdateLibraryItemRequestSchema = z.object({
-  doc: z.unknown(),
+export const UpdateLibraryItemRequestSchema = /* @__PURE__ */ z.object({
+  doc: /* @__PURE__ */ z.unknown(),
 });
 export type UpdateLibraryItemRequest = z.input<typeof UpdateLibraryItemRequestSchema>;
 
 /** PATCH /library/items/:id (needs If-Match: <revision>). Rename and/or move to a folder. */
-export const RenameLibraryItemRequestSchema = z
-  .object({ name: NameSchema.optional(), folder: FolderSchema.optional() })
+export const RenameLibraryItemRequestSchema = /* @__PURE__ */ z
+  .object({ name: /* @__PURE__ */ NameSchema.optional(), folder: /* @__PURE__ */ FolderSchema.optional() })
   .refine((v) => v.name !== undefined || v.folder !== undefined, 'name or folder is required');
 export type RenameLibraryItemRequest = z.input<typeof RenameLibraryItemRequestSchema>;
 
