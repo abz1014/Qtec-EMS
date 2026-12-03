@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Overview } from '@/shared/api/types';
 import { buildRows } from './meterRows';
+import { meterStateOf } from './meterState';
 
 const ov: Overview = {
   generated_at: '2026-01-01T00:00:00Z',
@@ -59,5 +60,35 @@ describe('meter rows', () => {
   it('reads lead/lag from pf_total_lead', () => {
     expect(buildRows(ov, {})[0]!.pfLead).toBe(true);
     expect(buildRows(ov, {})[1]!.pfLead).toBeNull();
+  });
+});
+
+describe('shared meter state', () => {
+  it('derives one state: online, comm fail with a stored since-time, or never connected', () => {
+    expect(meterStateOf(true, null)).toMatchObject({ kind: 'online', online: true, since: null });
+    const down = meterStateOf(false, '2026-01-01T01:55:00Z');
+    expect(down).toMatchObject({ kind: 'comm_fail', online: false, since: '2026-01-01T01:55:00Z' });
+    expect(down.label).toMatch(/^Comm fail since /);
+    expect(meterStateOf(false, null)).toMatchObject({ kind: 'never', label: 'Never connected' });
+  });
+
+  it('shows no energy for a meter that never connected, even if the snapshot carries a number', () => {
+    const never: Overview = {
+      generated_at: ov.generated_at,
+      devices: [
+        {
+          id: 'n',
+          name: 'N',
+          online: false,
+          last_seen: null,
+          today_kwh: 131,
+          today_complete: true,
+          values: {},
+        },
+      ],
+    };
+    const [row] = buildRows(never, {});
+    expect(row!.state.kind).toBe('never');
+    expect(row!.todayKwh).toBeNull();
   });
 });

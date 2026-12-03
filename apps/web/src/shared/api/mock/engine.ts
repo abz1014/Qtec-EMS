@@ -10,7 +10,7 @@ import type {
   Trend,
   TrendPoint,
 } from '../types';
-import { BASE_KW, todayKwh } from './series';
+import { BASE_KW, WORKSHOP_LOST_HOUR, lastOccurrence, todayKwh } from './series';
 
 /** Simulated PM5500 meters. Development tool only (VITE_MOCK=1); nothing outside this folder imports it. */
 interface Sim {
@@ -24,6 +24,30 @@ interface Sim {
 }
 
 const now = () => Date.now();
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const PKT = 5 * HOUR_MS; // Asia/Karachi, no DST
+
+/** Start of the Karachi day containing `at`, as a UTC instant. */
+const pktMidnight = (at: number) => Math.floor((at + PKT) / DAY_MS) * DAY_MS - PKT;
+
+export { lastOccurrence };
+
+/** Workshop (unit 13) stopped answering at this fixed time of day (06:55 PKT). */
+/** A short site-wide gateway outage that the online meters share: 08:00 to 08:40 PKT, most recent finished one. */
+export function gatewayOutage(at = now()): { start: number; end: number } {
+  const dur = 40 * 60_000;
+  let start = pktMidnight(at) + 8 * HOUR_MS;
+  if (start + dur > at) start -= DAY_MS; // not finished yet: the previous day's, so it never moves under a reload
+  return { start, end: start + dur };
+}
+
+/** Time the meter last produced a good sample while it is offline; null when it is online. */
+export function offlineSinceOf(deviceId: string, at = now()): number | null {
+  const s = sims.find((x) => x.device.id === deviceId);
+  return s && !s.online ? lastOccurrence(WORKSHOP_LOST_HOUR, at) : null;
+}
 
 function mk(n: number, name: string, baseKw: number, pf: number, online = true): Sim {
   return {
@@ -40,7 +64,7 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
     pf,
     lead: false,
     online,
-    offlineSince: online ? null : now() - 4 * 3600_000 - 17 * 60_000,
+    offlineSince: online ? null : lastOccurrence(WORKSHOP_LOST_HOUR),
   };
 }
 
@@ -88,9 +112,10 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     pf_total: pf,
     pf_total_lead: s.lead ? 1 : 0,
     freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
-    e_act_del: todayKwh(s.device.unit_id) * 1000 + 1_254_000 * (s.device.unit_id - 9),
+    // lifetime counter: 45 days of this meter's energy before today, so it always exceeds any trend window
+    e_act_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 1000,
     e_act_rec: 3_200 * (s.device.unit_id - 9),
-    e_react_del: todayKwh(s.device.unit_id) * 300 + 402_000 * (s.device.unit_id - 9),
+    e_react_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 300,
     e_react_rec: 1_100 * (s.device.unit_id - 9),
   };
   (['a', 'b', 'c'] as const).forEach((p, i) => {
@@ -153,9 +178,15 @@ function ovDevice(s: Sim): OverviewDevice {
     id: s.device.id,
     name: s.device.name,
     online: s.online,
-    last_seen: s.online ? iso : new Date(s.offlineSince ?? now()).toISOString(),
+    // offline: the fixed instant it stopped answering (same on every request and every page)
+    last_seen: s.online
+      ? iso
+      : s.offlineSince === null
+        ? null
+        : new Date(s.offlineSince).toISOString(),
     values,
-    today_kwh: todayKwh(s.device.unit_id),
+    today_kwh:
+      s.online || (s.offlineSince ?? 0) > pktMidnight(now()) ? todayKwh(s.device.unit_id) : null,
     today_complete: s.device.id !== 'mtr-12',
   };
 }
@@ -241,11 +272,8 @@ export function tags(id: string): DeviceTag[] | null {
  * page draws the "no data" band at the same place and it does not drift between reloads.
  */
 export function inMockOutage(t: number, at = now()): boolean {
-  const DAY = 86_400_000;
-  const midnight = Math.floor((at + 5 * 3600_000) / DAY) * DAY - 5 * 3600_000;
-  let start = midnight + 8 * 3600_000;
-  if (start + 40 * 60_000 > at) start -= DAY;
-  return t >= start && t < start + 40 * 60_000;
+  const g = gatewayOutage(at);
+  return t >= g.start && t < g.end;
 }
 
 /** Trend with the API's resolution rules (1m up to 2 d, 1h up to 60 d, else 1d) and an outage gap. */

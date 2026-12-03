@@ -101,7 +101,12 @@ function Sessions() {
     <Panel title="My sessions">
       {q.isError && <p role="alert">Could not load your sessions.</p>}
       {q.data && (
-        <div className="relative overflow-x-auto">
+        <div
+          className="relative overflow-x-auto"
+          role="region"
+          aria-label="Sessions table"
+          tabIndex={0}
+        >
           <table className="q-table">
             <caption className="sr-only">Places you are signed in</caption>
             <thead>
@@ -168,6 +173,7 @@ export function AccountPage() {
         </>
       ) : (
         <EmptyState
+          as="h2"
           title="Local access"
           description="Sign-in is turned off on this installation, so there are no accounts or sessions to manage."
         />

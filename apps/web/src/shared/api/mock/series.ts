@@ -15,9 +15,15 @@ export const SITE_OFFSET = 5 * HOUR; // Asia/Karachi, no DST
 export const BASE_KW: Record<number, number> = { 10: 392, 11: 205, 12: 140, 13: 32 };
 const FEEDER_UNITS = [11, 12, 13];
 export const INCOMER_UNIT = 10;
-/** The Workshop meter went offline this long ago: nothing recorded since (its load continues). */
+/** Workshop (unit 13) stopped answering at this fixed time of day (06:55 PKT); its load continues unmetered. */
 export const WORKSHOP_UNIT = 13;
-export const WORKSHOP_OFFLINE_MS = 4 * HOUR;
+export const WORKSHOP_LOST_HOUR = 6 + 55 / 60;
+
+/** The most recent occurrence of a fixed time of day (PKT): same instant on every reload and page. */
+export function lastOccurrence(hourPkt: number, at = Date.now()): number {
+  const t = siteDayStart(at) + hourPkt * HOUR;
+  return t <= at ? t : t - DAY;
+}
 
 /** Pseudo-random in [0,1) from a number. */
 export function rnd(n: number): number {
@@ -46,7 +52,7 @@ export function hourKwh(unit: number, hourStart: number): number {
 
 /** When the unit's meter last reported (offline meters stop early). */
 export function lastSeenMs(unit: number, now: number): number {
-  return unit === WORKSHOP_UNIT ? now - WORKSHOP_OFFLINE_MS : now;
+  return unit === WORKSHOP_UNIT ? lastOccurrence(WORKSHOP_LOST_HOUR, now) : now;
 }
 
 /** `now` rounded down to the minute, so two pages loaded seconds apart read the same numbers. */

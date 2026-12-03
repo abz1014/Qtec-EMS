@@ -104,7 +104,9 @@ export class OverviewService {
           };
           if (r.quality === 0) lastGood = Math.max(lastGood, r.time.getTime());
         }
-        const t = today.get(d.id);
+        // A meter with no good reading has never connected: it measures nothing, so it reports no energy
+        // (whatever a stray ems_energy row says) and the web shows it as "not measured".
+        const t = lastGood > 0 ? today.get(d.id) : undefined;
         return {
           id: d.id,
           name: d.name,

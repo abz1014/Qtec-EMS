@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
-import { buildRows } from '@/shared/live/meterRows';
-import { useDataHealth, useOverview } from '@/shared/api/queries';
-import { useLiveStore } from '@/shared/live/store';
+import { useMeterRows } from '@/shared/live/useMeterState';
+import { useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { DataHealthPill, Pill, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
@@ -48,13 +47,8 @@ export function SitePicker() {
 }
 
 function useOfflineCount() {
-  const refetchMs = useOverviewRefetchMs();
-  const overview = useOverview({ refetchMs });
-  const live = useLiveStore((s) => s.devices);
-  return useMemo(
-    () => (overview.data ? buildRows(overview.data, live).filter((r) => !r.online).length : null),
-    [overview.data, live],
-  );
+  const rows = useMeterRows(useOverviewRefetchMs());
+  return useMemo(() => (rows ? rows.filter((r) => !r.state.online).length : null), [rows]);
 }
 
 /** Shows how many meters are offline. Priority counters (High/Medium/Low) replace this in Phase B. */

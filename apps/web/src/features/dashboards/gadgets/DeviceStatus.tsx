@@ -9,6 +9,7 @@ import {
 } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
+import { meterStateOf } from '@/shared/live/meterState';
 import { NO_SOURCES, lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -54,16 +55,17 @@ export function buildDeviceStatus(
     .filter((d) => d.enabled && (deviceIds === null || deviceIds.includes(d.id)))
     .map<StatusRow>((d) => {
       const o = ov.get(d.id);
-      const online = o?.online ?? false;
-      const never = !o || o.last_seen === null;
+      const st = meterStateOf(o?.online ?? false, o?.last_seen);
+      const never = st.kind === 'never';
       return {
         id: d.id,
         name: d.name,
-        tone: online ? 'ok' : never ? 'nd' : 'bad',
-        status: online ? 'Online' : never ? 'Never connected' : fmtOfflineLabel(o.last_seen, now),
+        tone: st.online ? 'ok' : never ? 'nd' : 'bad',
+        status: st.kind === 'comm_fail' ? fmtOfflineLabel(st.since, now) : st.label,
         lastSeen: o?.last_seen ?? null,
-        todayKwh: o?.today_kwh ?? null,
-        todayComplete: o?.today_complete ?? false,
+        // a meter that never reported measures nothing
+        todayKwh: never ? null : (o?.today_kwh ?? null),
+        todayComplete: never ? false : (o?.today_complete ?? false),
         healthPct: hp.get(d.id) ?? null,
       };
     });

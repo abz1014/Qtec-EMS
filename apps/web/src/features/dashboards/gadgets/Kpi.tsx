@@ -4,6 +4,7 @@ import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queri
 import type { OverviewDevice } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
+import { meterStateOf } from '@/shared/live/meterState';
 import { NO_SOURCES, lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -36,7 +37,10 @@ interface Reading {
 
 /** One device's reading of a measurement. `today_kwh` is the overview's per-device daily energy. */
 function readingOf(d: OverviewDevice, key: string): Reading {
-  if (key === 'today_kwh')
+  if (key === 'today_kwh') {
+    // a meter that never reported measures nothing: not measured, not zero
+    const never = meterStateOf(d.online, d.last_seen).kind === 'never';
+    if (never) return { value: null, quality: 4, time: null, unit: 'kWh', complete: true };
     return {
       value: d.today_kwh,
       quality: d.today_kwh === null ? 2 : 0,
@@ -44,6 +48,7 @@ function readingOf(d: OverviewDevice, key: string): Reading {
       unit: 'kWh',
       complete: d.today_complete,
     };
+  }
   const v = d.values[key];
   if (!v) return { value: null, quality: 4, time: null, unit: null, complete: true };
   return { value: v.value, quality: v.quality, time: v.time, unit: v.unit, complete: true };
