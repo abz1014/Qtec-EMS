@@ -216,6 +216,15 @@ export class PgSessionRepository implements SessionRepository {
     return rows[0] ? toSession(rows[0]) : null;
   }
 
+  async listForUser(userId: string, now: Date): Promise<SessionRecord[]> {
+    const rows = await this.db.query<SessionRow>(
+      `SELECT ${SESSION_COLS} FROM user_session
+        WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`,
+      [userId, now],
+    );
+    return rows.map(toSession);
+  }
+
   async touch(id: string, lastSeenAt: Date, expiresAt: Date): Promise<boolean> {
     return (
       (await this.db.execute(

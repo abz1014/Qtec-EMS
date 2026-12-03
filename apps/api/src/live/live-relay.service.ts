@@ -1,4 +1,12 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
+import { AuthService } from '../auth/auth.service';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { LiveValue, UpstreamBody, mapTag } from './normalize';
@@ -11,7 +19,14 @@ export interface LiveSnapshot {
 /** A connected browser client. `send` returns false when the client is gone or too slow. */
 export interface LiveClient {
   send(chunk: string): boolean;
+  /** sha256 of the session token that opened the stream; absent when AUTH=off. */
+  sessionHash?: string;
+  /** Ends the stream (called when the session is revoked or expired). */
+  close?(): void;
 }
+
+/** Open streams are re-checked against the session store this often (revoked/expired -> closed). */
+export const SESSION_REVALIDATE_MS = 60_000;
 
 interface DeviceState {
   online: boolean;
@@ -30,6 +45,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   private abort: AbortController | undefined;
   private pingTimer: NodeJS.Timeout | undefined;
   private retryTimer: NodeJS.Timeout | undefined;
+  private revalidateTimer: NodeJS.Timeout | undefined;
   private stopped = false;
   private connected = false;
 
@@ -39,8 +55,12 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   idleTimeoutMs = 45_000;
   backoffMinMs = 1_000;
   backoffMaxMs = 15_000;
+  revalidateIntervalMs = SESSION_REVALIDATE_MS;
 
-  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Optional() private readonly auth?: AuthService,
+  ) {}
 
   onModuleInit(): void {
     this.pingTimer = setInterval(
@@ -48,6 +68,11 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
       this.pingIntervalMs,
     );
     this.pingTimer.unref();
+    this.revalidateTimer = setInterval(
+      () => void this.revalidateSessions(),
+      this.revalidateIntervalMs,
+    );
+    this.revalidateTimer.unref();
     if (!this.config.liveUrl) {
       this.log.log('live relay disabled (LIVE_URL off)');
       return;
@@ -58,6 +83,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy(): void {
     this.stopped = true;
     clearInterval(this.pingTimer);
+    clearInterval(this.revalidateTimer);
     clearTimeout(this.retryTimer);
     this.abort?.abort();
     this.clients.clear();
@@ -92,6 +118,29 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
 
   unsubscribe(client: LiveClient): void {
     this.clients.delete(client);
+  }
+
+  /** Close every stream whose session was revoked, expired or whose user was disabled. */
+  async revalidateSessions(): Promise<void> {
+    if (!this.auth) return;
+    const byHash = new Map<string, LiveClient[]>();
+    for (const c of this.clients) {
+      if (c.sessionHash) byHash.set(c.sessionHash, [...(byHash.get(c.sessionHash) ?? []), c]);
+    }
+    for (const [hash, list] of byHash) {
+      let valid: boolean;
+      try {
+        valid = await this.auth.isValid(hash);
+      } catch (err) {
+        this.log.warn(`session revalidation failed: ${(err as Error).message}`);
+        continue; // keep the stream; retry next round
+      }
+      if (valid) continue;
+      for (const c of list) {
+        this.clients.delete(c);
+        c.close?.();
+      }
+    }
   }
 
   private broadcast(chunk: string): void {
