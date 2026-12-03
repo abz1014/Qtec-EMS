@@ -71,7 +71,8 @@
 }
 .q-tree-row.sel {
   background: var(--brand-bg);
-  color: var(--brand-ink);
+  /* --brand-ink is for text on solid brand; on the tinted background it is unreadable in dark */
+  color: var(--ink);
 }
 .q-tree-row.k-group {
   color: var(--muted);

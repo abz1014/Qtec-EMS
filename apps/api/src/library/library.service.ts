@@ -9,6 +9,8 @@ import {
   CreateLibraryItemRequestSchema,
   DASHBOARD_SCHEMA_VERSION,
   DashboardDocSchema,
+  EnergyUsageReportDocSchema,
+  REPORT_SCHEMA_VERSION,
   RenameLibraryItemRequestSchema,
   UpdateLibraryItemRequestSchema,
   hasPermission,
@@ -48,6 +50,9 @@ export const toSummary = (r: LibraryRecord): LibraryItemSummary => ({
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
 });
+
+const schemaVersionOf = (kind: LibraryKind): number =>
+  kind === 'report' ? REPORT_SCHEMA_VERSION : DASHBOARD_SCHEMA_VERSION;
 
 const toItem = (r: LibraryRecord): LibraryItem => ({ ...toSummary(r), doc: r.doc });
 
@@ -117,7 +122,7 @@ export class LibraryService {
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const b = parsed.data;
     this.requireWrite(b.scope, actor);
-    const doc = this.validateDoc(b.doc);
+    const doc = this.validateDoc(b.kind, b.doc);
     const siteId = await this.hierarchy.resolveSite(b.siteId);
     const rec = await this.repo.create({
       kind: b.kind,
@@ -127,7 +132,7 @@ export class LibraryService {
       name: b.name,
       folder: b.folder,
       doc,
-      schemaVersion: DASHBOARD_SCHEMA_VERSION,
+      schemaVersion: schemaVersionOf(b.kind),
     });
     await this.record(req, 'library_create', rec);
     return toItem(rec);
@@ -142,9 +147,9 @@ export class LibraryService {
   ): Promise<LibraryItem> {
     const parsed = UpdateLibraryItemRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const doc = this.validateDoc(parsed.data.doc);
     const cur = await this.writable(id, actor);
-    const res = await this.repo.updateDoc(cur.id, expected, doc, DASHBOARD_SCHEMA_VERSION);
+    const doc = this.validateDoc(cur.kind, parsed.data.doc);
+    const res = await this.repo.updateDoc(cur.id, expected, doc, schemaVersionOf(cur.kind));
     const rec = this.settle(res);
     await this.record(req, 'library_update', rec, { revision: rec.revision });
     return toItem(rec);
@@ -205,8 +210,12 @@ export class LibraryService {
     }
   }
 
-  private validateDoc(doc: unknown) {
-    const r = DashboardDocSchema.safeParse(doc);
+  /** The document must match its kind: DashboardDoc for dashboards, EnergyUsageReportDoc for report runs. */
+  private validateDoc(kind: LibraryKind, doc: unknown): unknown {
+    const r =
+      kind === 'report'
+        ? EnergyUsageReportDocSchema.safeParse(doc)
+        : DashboardDocSchema.safeParse(doc);
     if (!r.success) throw new BadRequestException(`doc: ${formatIssues(r.error)}`);
     return r.data;
   }
