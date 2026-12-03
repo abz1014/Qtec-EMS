@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { useTrend } from '@/shared/api/queries';
-import { Card, EChart, cssColor } from '@/shared/ui';
+import { Card, EChart } from '@/shared/ui';
+import { useChartPalette, withAlpha } from '@/design/charts';
 import { fmtNumber } from '@/shared/lib/format';
 import { isDisplayable } from '@/shared/lib/quality';
 import { useLiveValue } from '@/shared/live/useLive';
-import { useTheme } from '@/app/theme';
 import {
   TREND_RANGES,
   TREND_TAGS,
@@ -45,7 +45,7 @@ function useLiveTail(id: string, key: string, enabled: boolean) {
 export function TrendPanel({ deviceId }: { deviceId: string }) {
   const [tagKey, setTagKey] = useState<string>('p_total');
   const [range, setRange] = useState<TrendRangeKey>('24h');
-  const { theme } = useTheme();
+  const palette = useChartPalette();
   const tag = TREND_TAGS.find((t) => t.key === tagKey) ?? TREND_TAGS[0];
 
   const q = useTrend(deviceId, tagKey, range, () => rangeWindow(range), {
@@ -62,11 +62,11 @@ export function TrendPanel({ deviceId }: { deviceId: string }) {
 
   const option = useMemo(() => {
     if (!series) return {};
-    const ink = cssColor('ink');
-    const dim = cssColor('dim');
-    const line = cssColor('line', 0.35);
-    const color = cssColor(tagKey === 'p_total' ? 'power' : 'live');
-    const bandColor = cssColor(tagKey === 'p_total' ? 'power' : 'live', 0.16);
+    const ink = palette.ink;
+    const dim = palette.muted;
+    const line = palette.hairline;
+    const color = palette.series[tagKey === 'p_total' ? 0 : 1] ?? palette.brand;
+    const bandColor = withAlpha(color, 0.16);
     const lowAt = (i: number) => series.bandLow[i]?.[1] ?? null;
     const spanAt = (i: number) => series.bandSpan[i]?.[1] ?? null;
     const base = { type: 'line', showSymbol: false, silent: false, connectNulls: false } as const;
@@ -77,8 +77,8 @@ export function TrendPanel({ deviceId }: { deviceId: string }) {
       tooltip: {
         trigger: 'axis',
         confine: true,
-        backgroundColor: cssColor('raised', 0.96),
-        borderColor: cssColor('line', 0.6),
+        backgroundColor: palette.surface,
+        borderColor: palette.hairline,
         textStyle: { color: ink, fontSize: 12 },
         axisPointer: { type: 'line', lineStyle: { color: dim, type: 'dashed' } },
         formatter: (params: unknown) => {
@@ -125,8 +125,8 @@ export function TrendPanel({ deviceId }: { deviceId: string }) {
           filterMode: 'none',
           borderColor: line,
           textStyle: { color: dim },
-          fillerColor: cssColor('live', 0.12),
-          handleStyle: { color: cssColor('live'), borderColor: cssColor('live') },
+          fillerColor: withAlpha(color, 0.12),
+          handleStyle: { color, borderColor: color },
           dataBackground: { lineStyle: { color: line }, areaStyle: { color: line } },
         },
       ],
@@ -160,9 +160,8 @@ export function TrendPanel({ deviceId }: { deviceId: string }) {
         },
       ],
     };
-    // theme is a dependency so colours re-resolve when the theme switches
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, tagKey, unit, digits, theme]);
+    // palette refreshes on theme toggle, so colours re-resolve
+  }, [series, tagKey, unit, digits, palette]);
 
   return (
     <Card className="p-5" aria-labelledby="trend-h">
