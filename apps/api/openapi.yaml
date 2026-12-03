@@ -533,8 +533,8 @@ paths:
     post:
       summary: Save as (create a library item)
       description: |
-        Body `CreateLibraryItemRequest` (`kind` dashboard, `scope` private or shared, `name`, `folder`,
-        `doc` = DashboardDoc v1, optional `siteId`). Private needs library.write.private (operator);
+        Body `CreateLibraryItemRequest` (`kind` dashboard or report, `scope` private or shared, `name`, `folder`,
+        `doc` = DashboardDoc v1, or EnergyUsageReportDoc v1 for a generated report run; optional `siteId`). Private needs library.write.private (operator);
         shared needs library.write.shared (engineer), otherwise 403. Returns 201 with the `LibraryItem`
         and an `ETag` of its revision.
       requestBody:

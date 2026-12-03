@@ -108,9 +108,12 @@ describe('new routes', () => {
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
   });
 
-  it('Reports and Saved Reports say they are coming later', async () => {
+  it('Reports lists the Energy usage template; Saved Reports starts empty', async () => {
     renderAt('/reports');
-    expect(await screen.findByText('Available in a later release.')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Energy usage/ })).toHaveAttribute(
+      'href',
+      '/reports/energy-usage',
+    );
   });
 });
 

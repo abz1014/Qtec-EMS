@@ -118,6 +118,75 @@ describe('library e2e', () => {
     expect((await save('u-admin', 'shared', 'Admin board')).status).toBe(201);
   });
 
+  it('stores a report run (kind report) and rejects a dashboard doc or a malformed run', async () => {
+    const run = {
+      schemaVersion: 1,
+      template: 'energy_usage',
+      siteId: 's1',
+      siteName: 'Site',
+      tz: 'Asia/Karachi',
+      generatedAt: '2026-12-03T10:00:00+05:00',
+      generatedBy: 'u-operator',
+      period: {
+        preset: 'month_prev',
+        label: 'Last month',
+        from: '2026-11-01T00:00:00+05:00',
+        to: '2026-12-01T00:00:00+05:00',
+      },
+      rollup: 'day',
+      tagKey: 'e_act_del',
+      unit: 'kWh',
+      includeQuality: true,
+      sources: [
+        {
+          id: 'n1',
+          label: 'Main Incomer',
+          mode: 'total',
+          meterCount: 1,
+          total: 12.5,
+          complete: true,
+          partialBuckets: 0,
+          gapBuckets: 0,
+          resetBuckets: 0,
+          missingBuckets: 0,
+        },
+      ],
+      buckets: [{ ts: '2026-11-01T00:00:00+05:00', values: [12.5], flags: 0 }],
+      notes: [],
+    };
+    const post = (d: unknown, who = 'u-operator') =>
+      call(who, 'POST', '/library/items', {
+        body: {
+          kind: 'report',
+          scope: 'private',
+          name: 'Energy usage, Nov',
+          folder: 'Energy usage',
+          doc: d,
+        },
+      });
+    const ok = await post(run);
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({
+      kind: 'report',
+      scope: 'private',
+      revision: 1,
+      schemaVersion: 1,
+    });
+    expect(ok.body.doc.sources[0].total).toBe(12.5);
+    expect((await post(doc('wrong kind'))).status).toBe(400);
+    expect((await post({ ...run, buckets: 'x' })).status).toBe(400);
+    expect((await post(run, 'u-viewer')).status).toBe(403);
+
+    const list = await call('u-operator', 'GET', '/library?kind=report');
+    expect(list.body.mine.map((i: { name: string }) => i.name)).toEqual(['Energy usage, Nov']);
+    const dash = await call('u-operator', 'GET', '/library?kind=dashboard');
+    expect(dash.body.mine.map((i: { name: string }) => i.name)).not.toContain('Energy usage, Nov');
+    expect((await call('op2', 'GET', `/library/items/${ok.body.id}`)).status).toBe(404);
+    expect(
+      (await call('u-operator', 'DELETE', `/library/items/${ok.body.id}`, { ifMatch: 1 })).status,
+    ).toBe(204);
+  });
+
   it('list groups System / Shared / My per user; private items are invisible to others', async () => {
     const op = await call('u-operator', 'GET', '/library?kind=dashboard');
     expect(op.status).toBe(200);
