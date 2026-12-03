@@ -31,6 +31,7 @@ export function MockFaultPanel() {
         <label className="grid gap-1 text-xs text-muted">
           Meter
           <Select
+            className="q-input-sm"
             value={target}
             onChange={(e) => setId(e.target.value)}
             aria-label="Meter to disturb"
