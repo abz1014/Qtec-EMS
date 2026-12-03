@@ -69,7 +69,7 @@ export function energyResponse(
   const to = Date.parse(u.searchParams.get('to')!);
   const grain = u.searchParams.get('grain');
   const step = grain === 'hour' ? 3_600_000 : 86_400_000;
-  return {
+  const base = {
     grain,
     from: u.searchParams.get('from'),
     to: u.searchParams.get('to'),
@@ -96,5 +96,21 @@ export function energyResponse(
             };
           }),
       })),
+  };
+  // GET /energy/nodes (device-only): the same buckets, each device with its total
+  return {
+    ...base,
+    unit: 'kWh',
+    nodes: [],
+    unassigned: [],
+    warnings: [],
+    devices: base.tags.map((t) => {
+      const vals = t.series.filter((b) => b.energy !== null);
+      return {
+        ...t,
+        total: vals.length ? vals.reduce((a, b) => a + Number(b.energy) / 1000, 0) : null,
+        complete: t.series.every((b) => b.complete),
+      };
+    }),
   };
 }

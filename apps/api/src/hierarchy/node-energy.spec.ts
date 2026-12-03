@@ -1,0 +1,168 @@
+import { layoutHierarchy, planNodeEnergy, type HierarchyNodeInput } from '@qtech-ems/contracts';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { EnergyRecord, HistoryRepository } from '../history/history.repository';
+import { NodeEnergyService, parseNodeEnergyQuery } from './node-energy.service';
+
+const n = (
+  id: string,
+  parentId: string | null,
+  kind: HierarchyNodeInput['kind'],
+  extra: Partial<HierarchyNodeInput> = {},
+): HierarchyNodeInput => ({ id, parentId, kind, name: id.toUpperCase(), ...extra });
+
+// plant: Total d-inc + area-1 (Total d-a1 + feeder f1 -> d-f1) + area-2 (d-x, d-y) + empty area
+const tree = layoutHierarchy([
+  n('plant', null, 'site'),
+  n('inc', 'plant', 'meter', { deviceId: 'd-inc', isTotal: true }),
+  n('area-1', 'plant', 'area'),
+  n('a1-total', 'area-1', 'meter', { deviceId: 'd-a1', isTotal: true }),
+  n('f1', 'area-1', 'feeder'),
+  n('f1-m', 'f1', 'meter', { deviceId: 'd-f1' }),
+  n('area-2', 'plant', 'area'),
+  n('x', 'area-2', 'meter', { deviceId: 'd-x' }),
+  n('y', 'area-2', 'meter', { deviceId: 'd-y' }),
+  n('empty', 'plant', 'area'),
+]);
+
+const amounts: Record<string, number | null> = {
+  'd-inc': 100,
+  'd-a1': 40,
+  'd-f1': 30,
+  'd-x': 20,
+  'd-y': 25,
+};
+
+describe('planNodeEnergy', () => {
+  const plan = planNodeEnergy(tree, (d) =>
+    d in amounts ? { total: amounts[d]!, complete: true } : undefined,
+  );
+
+  it('uses a Total meter as the node amount and never adds it to the children', () => {
+    expect(plan.get('plant')).toMatchObject({
+      basis: 'total_meter',
+      total: 100,
+      // children = area-1 (its own Total 40, not 40 + 30) + area-2 (45)
+      childrenTotal: 85,
+      unmeteredTotal: 15,
+    });
+    expect(plan.get('area-1')).toMatchObject({
+      basis: 'total_meter',
+      total: 40,
+      childrenTotal: 30,
+      unmeteredTotal: 10,
+    });
+  });
+
+  it('sums the measured children without a Total, and leaves empty areas unmeasured', () => {
+    expect(plan.get('area-2')).toMatchObject({
+      basis: 'children_sum',
+      total: 45,
+      unmeteredTotal: null,
+    });
+    expect(plan.get('empty')).toMatchObject({ basis: 'unmeasured', total: null });
+  });
+
+  it('a site without a Total is the sum of its top-level nodes', () => {
+    const noTotal = layoutHierarchy([
+      n('s', null, 'site'),
+      n('a', 's', 'meter', { deviceId: 'd-x' }),
+      n('b', 's', 'meter', { deviceId: 'd-y' }),
+    ]);
+    const p = planNodeEnergy(noTotal, (d) => ({ total: amounts[d]!, complete: true }));
+    expect(p.get('s')).toMatchObject({ basis: 'children_sum', total: 45 });
+  });
+
+  it('children never add up to more than the Total for consistent data', () => {
+    const p = plan.get('plant')!;
+    expect(p.childrenTotal!).toBeLessThanOrEqual(p.total!);
+  });
+});
+
+describe('parseNodeEnergyQuery', () => {
+  it('requires from/to/grain, defaults the tag, takes a device filter', () => {
+    expect(() => parseNodeEnergyQuery({})).toThrow(/from is required/);
+    const q = parseNodeEnergyQuery({
+      from: '2025-03-10T19:00:00Z',
+      to: '2025-03-11T19:00:00Z',
+      grain: 'day',
+      deviceId: 'a,b',
+    });
+    expect(q).toMatchObject({ tagKey: 'e_act_del', grain: 'day', deviceIds: ['a', 'b'] });
+  });
+});
+
+describe('NodeEnergyService', () => {
+  const T0 = new Date('2025-03-10T19:00:00Z');
+  const ids: Record<string, number> = {
+    'd-inc': 1,
+    'd-a1': 2,
+    'd-f1': 3,
+    'd-x': 4,
+    'd-y': 5,
+    'd-u': 6,
+  };
+  const rec = (tag: number, wh: number, extra: Partial<EnergyRecord> = {}): EnergyRecord => ({
+    tag_id: tag,
+    ts: T0,
+    energy: String(wh),
+    n_ok: '60',
+    n_gap: '0',
+    n_reset: '0',
+    minutes: '60',
+    expected_minutes: '60',
+    complete: true,
+    ...extra,
+  });
+  const make = (rows: EnergyRecord[]) => {
+    const hist = {
+      listDevices: async () =>
+        Object.keys(ids).map((id) => ({ id, name: id, enabled: true, unit_id: ids[id] })),
+      findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
+        pairs
+          .filter(([d]) => ids[d] !== undefined)
+          .map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
+      energy: async () => rows,
+    } as unknown as HistoryRepository;
+    const repo = {
+      siteExists: async () => true,
+      listSiteIds: async () => ['s1'],
+      getCurrent: async () => ({ revision: 1, nodes: tree }),
+    } as unknown as HierarchyRepository;
+    return new NodeEnergyService(repo, hist);
+  };
+  const q = {
+    tagKey: 'e_act_del',
+    from: T0,
+    to: new Date(T0.getTime() + 3_600_000),
+    grain: 'hour' as const,
+    deviceIds: [],
+  };
+
+  it('returns devices and nodes from the same buckets; lists unassigned devices', async () => {
+    const r = await make([
+      rec(1, 100_000),
+      rec(2, 40_000),
+      rec(3, 30_000),
+      rec(4, 20_000),
+      rec(5, 25_000, { complete: false, n_gap: '3' }),
+      rec(6, 7_000),
+    ]).nodeEnergy(q);
+    expect(r.unit).toBe('kWh');
+    expect(r.devices.find((d) => d.deviceId === 'd-inc')).toMatchObject({ total: 100 });
+    expect(r.devices.find((d) => d.deviceId === 'd-y')).toMatchObject({
+      total: 25,
+      complete: false,
+    });
+    const plant = r.nodes.find((x) => x.nodeId === 'plant')!;
+    expect(plant).toMatchObject({ total: 100, unmeteredTotal: 15, unmeteredPct: 15 });
+    expect(r.unassigned).toEqual(['d-u']);
+  });
+
+  it('device-only mode returns no nodes and 404s an unknown device', async () => {
+    const svc = make([rec(1, 100_000)]);
+    const r = await svc.nodeEnergy({ ...q, deviceIds: ['d-inc'] });
+    expect(r.nodes).toEqual([]);
+    expect(r.devices.map((d) => d.deviceId)).toEqual(['d-inc']);
+    await expect(svc.nodeEnergy({ ...q, deviceIds: ['nope'] })).rejects.toThrow(/not found/);
+  });
+});

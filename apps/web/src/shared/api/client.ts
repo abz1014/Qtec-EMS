@@ -14,6 +14,7 @@ import type {
   LibraryListResponse,
   RenameLibraryItemRequest,
   EnergyBalance,
+  NodeEnergy,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
   SiteSettings,
@@ -153,6 +154,18 @@ export const api = {
     q: { deviceId: string[]; tagKey: string[]; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<Energy>('/energy', q, { signal }),
+  /** The single energy source: per hierarchy node and per device. With deviceId it is device-only. */
+  nodeEnergy: (
+    q: {
+      siteId?: string;
+      deviceId?: string[];
+      tagKey: string;
+      from: string;
+      to: string;
+      grain: EnergyGrain;
+    },
+    signal?: AbortSignal,
+  ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
