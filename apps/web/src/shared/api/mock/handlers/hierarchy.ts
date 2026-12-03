@@ -102,7 +102,33 @@ const emptyRequested = () =>
   typeof location !== 'undefined' &&
   new URLSearchParams(location.search).get('hierarchy') === 'empty';
 
+/** `?hierarchy=full` places every demo meter (the offline one included) so the single-line shows it. */
+const fullRequested = () =>
+  typeof location !== 'undefined' &&
+  new URLSearchParams(location.search).get('hierarchy') === 'full';
+
 export function mockHierarchy(): HierarchyResponse {
+  if (fullRequested()) {
+    const placed = new Set(doc.nodes.map((n) => n.deviceId));
+    const extra: HierarchyDoc['nodes'] = engine
+      .listDevices()
+      .filter((d) => !placed.has(d.id))
+      .map((d) => ({
+        id: `full-${d.id}`,
+        parentId: 'util',
+        kind: 'meter' as const,
+        name: d.name,
+        deviceId: d.id,
+        isTotal: false,
+      }));
+    const saved = doc;
+    doc = { ...doc, nodes: [...doc.nodes, ...extra] };
+    try {
+      return respond();
+    } finally {
+      doc = saved;
+    }
+  }
   if (emptyRequested()) {
     const devices = engine.listDevices().map((d) => ({ id: d.id, name: d.name, enabled: true }));
     return { siteId: DEMO_SITE, revision: 0, nodes: [], unassigned: devices, retired: [] };
