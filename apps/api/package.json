@@ -23,6 +23,7 @@
     "@nestjs/platform-fastify": "11.2.12",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.8",
+    "mssql": "11.0.1",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
@@ -32,6 +33,7 @@
     "@nestjs/testing": "11.2.12",
     "@qtech-ems/contracts": "workspace:*",
     "@types/jest": "30.0.0",
+    "@types/mssql": "12.3.2",
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
     "eslint": "10.16.0",
