@@ -117,6 +117,52 @@ var appColumns = []appColumn{
 	{"alarm", "acknowledged_at", "datetime2", 0, false, true},
 	{"alarm", "acknowledged_by", "nvarchar", 200, false, true},
 	{"alarm", "ack_note", "nvarchar", 500, false, true},
+	// 0010_alarms_v2 (plan rev 3 AD-B13, B1.2; extremes X0.3)
+	{"alarm_rule", "name", "nvarchar", 200, false, false},
+	{"alarm_rule", "category", "varchar", 32, true, false},
+	{"alarm_rule", "doc", "nvarchar", -1, false, true},
+	{"alarm_rule", "is_system_override", "bit", 0, false, false},
+	{"alarm_rule", "revision", "int", 0, false, false},
+	{"alarm_rule", "created_by", "nvarchar", 200, false, true},
+	{"alarm_rule", "created_at", "datetime2", 0, false, false},
+	{"alarm_rule", "deleted_at", "datetime2", 0, false, true},
+	{"alarm", "level", "varchar", 8, true, false},
+	{"alarm", "category", "varchar", 32, true, false},
+	{"alarm", "rule_revision", "int", 0, false, false},
+	{"alarm", "extreme_value", "float", 0, false, true},
+	{"alarm", "extreme_at", "datetime2", 0, false, true},
+	{"alarm", "extreme_phase", "varchar", 2, true, true},
+	{"alarm", "last_pickup_at", "datetime2", 0, false, true},
+	{"alarm", "shelved_until", "datetime2", 0, false, true},
+	{"alarm", "shelved_by", "nvarchar", 200, false, true},
+	{"alarm", "shelve_note", "nvarchar", 500, false, true},
+	{"alarm", "suppressed", "bit", 0, false, false},
+	{"alarm", "incident_id", "char", 36, true, true},
+	{"alarm", "chattering", "bit", 0, false, false},
+	{"alarm", "revision", "int", 0, false, false},
+	{"alarm_transition", "id", "bigint", 0, false, false},
+	{"alarm_transition", "alarm_id", "char", 36, true, false},
+	{"alarm_transition", "site_id", "varchar", 64, true, false},
+	{"alarm_transition", "time", "datetime2", 0, false, false},
+	{"alarm_transition", "kind", "varchar", 16, true, false},
+	{"alarm_transition", "value", "float", 0, false, true},
+	{"alarm_transition", "actor_id", "char", 36, true, true},
+	{"alarm_transition", "actor_name", "nvarchar", 200, false, true},
+	{"alarm_transition", "note", "nvarchar", 500, false, true},
+	{"incident", "id", "char", 36, true, false},
+	{"incident", "site_id", "varchar", 64, true, false},
+	{"incident", "signature", "varchar", 256, true, false},
+	{"incident", "category", "varchar", 32, true, false},
+	{"incident", "title", "nvarchar", 200, false, false},
+	{"incident", "started_at", "datetime2", 0, false, false},
+	{"incident", "ended_at", "datetime2", 0, false, true},
+	{"incident", "max_priority", "varchar", 16, true, false},
+	{"incident", "alarm_count", "int", 0, false, false},
+	{"incident", "device_count", "int", 0, false, false},
+	{"system_setting", "key", "varchar", 64, true, false},
+	{"system_setting", "value", "nvarchar", -1, false, false},
+	{"system_setting", "updated_by", "nvarchar", 200, false, true},
+	{"system_setting", "updated_at", "datetime2", 0, false, false},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -222,6 +268,34 @@ func TestAppSchemaConstraints(t *testing.T) {
 	if n := scalar[int](t, db, `SELECT COUNT(*) FROM app.hierarchy_revision WHERE id >= 1`); n != 1 {
 		t.Errorf("hierarchy_revision rows = %d, want 1", n)
 	}
+
+	// 0010_alarms_v2: alarm rule/occurrence extensions (extreme phase), transitions, incidents, system settings
+	const rid = "44444444-4444-4444-8444-444444444444"
+	exec(t, db, `INSERT INTO app.alarm_rule (id, site_id, kind, priority) VALUES ('`+rid+`', 's1', 'voltage_ln', 'high')`)
+	mustFail(t, db, "alarm_rule_legacy_scope_key", `INSERT INTO app.alarm_rule (id, site_id, kind, priority) VALUES ('`+uid1+`', 's1', 'voltage_ln', 'high')`)
+	exec(t, db, `INSERT INTO app.alarm_rule (id, site_id, kind, priority, doc, name) VALUES ('`+uid1+`', 's1', 'threshold', 'info', N'{}', N'r')`)
+	mustFail(t, db, "alarm_rule_kind_check", `INSERT INTO app.alarm_rule (id, site_id, kind, priority) VALUES ('`+uid2+`', 's1', 'bogus', 'high')`)
+	mustFail(t, db, "ck_alarm_rule_doc_json", `INSERT INTO app.alarm_rule (id, site_id, kind, priority, doc) VALUES ('`+uid2+`', 's1', 'stale', 'low', N'{bad')`)
+	alm := func(id, phase, level string) string {
+		return fmt.Sprintf(`INSERT INTO app.alarm (id, site_id, rule_id, kind, device_id, priority, state, started_at, direction, level, extreme_value, extreme_phase)
+			VALUES ('%s', 's1', '%s', 'voltage_ln', 'mtr-10', 'high', 'active', SYSUTCDATETIME(), 'low', '%s', 180, %s)`, id, rid, level, phase)
+	}
+	exec(t, db, alm(uid1, "'L2'", "lo"))
+	mustFail(t, db, "alarm_active_key", alm(uid2, "NULL", "lo")) // one active alarm per rule, meter and level
+	exec(t, db, alm(uid2, "NULL", "lolo"))
+	mustFail(t, db, "alarm_extreme_phase_check", alm("33333333-3333-4333-8333-333333333333", "'L4'", "hi"))
+	mustFail(t, db, "alarm_level_check", alm("33333333-3333-4333-8333-333333333333", "NULL", "mid"))
+	exec(t, db, `INSERT INTO app.alarm_transition (alarm_id, site_id, kind, value) VALUES ('`+uid1+`', 's1', 'pickup', 180)`)
+	mustFail(t, db, "alarm_transition_kind_check", `INSERT INTO app.alarm_transition (alarm_id, site_id, kind) VALUES ('`+uid1+`', 's1', 'explode')`)
+	mustFail(t, db, "fk_alarm_transition_alarm", `INSERT INTO app.alarm_transition (alarm_id, site_id, kind) VALUES ('33333333-3333-4333-8333-333333333333', 's1', 'ack')`)
+	exec(t, db, `DELETE FROM app.alarm WHERE id = '`+uid1+`'`)
+	if n := scalar[int](t, db, `SELECT COUNT(*) FROM app.alarm_transition`); n != 0 {
+		t.Errorf("transitions after alarm delete = %d, want 0 (cascade)", n)
+	}
+	exec(t, db, `INSERT INTO app.incident (id, site_id, signature, title, started_at, max_priority) VALUES ('`+uid1+`', 's1', 'sig', N'T', SYSUTCDATETIME(), 'high')`)
+	mustFail(t, db, "incident_priority_check", `INSERT INTO app.incident (id, site_id, signature, title, started_at, max_priority) VALUES ('`+uid2+`', 's1', 'sig', N'T', SYSUTCDATETIME(), 'urgent')`)
+	exec(t, db, `INSERT INTO app.system_setting ([key], value) VALUES ('alarm_retention_days', N'{"v": 730}')`)
+	mustFail(t, db, "ck_system_setting_value_json", `INSERT INTO app.system_setting ([key], value) VALUES ('k', N'730')`)
 }
 
 func TestAppRolePermissions(t *testing.T) {
@@ -242,6 +316,7 @@ func TestAppRolePermissions(t *testing.T) {
 	for _, c := range []struct{ perm, obj string }{
 		{"INSERT", "app.app_user"}, {"UPDATE", "app.library_item"}, {"DELETE", "app.user_session"},
 		{"SELECT", "app.audit_event"}, {"UPDATE", "app.audit_event_id_seq"},
+		{"INSERT", "app.alarm_transition"}, {"UPDATE", "app.alarm_transition_id_seq"},
 		{"SELECT", "dbo.sample_1m"}, {"SELECT", "dbo.energy_daily_v"}, {"SELECT", "dbo.device"},
 	} {
 		if !has(c.perm, c.obj) {
@@ -295,8 +370,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 9 || len(msCols) != 9 {
-		t.Errorf("app tables: pg %d, mssql %d, want 9 each", len(pgCols), len(msCols))
+	if len(pgCols) != 12 || len(msCols) != 12 {
+		t.Errorf("app tables: pg %d, mssql %d, want 12 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]
