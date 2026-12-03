@@ -2,8 +2,15 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { EmptyState, Panel, Segmented, Skeleton } from '@/design';
-import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import { meterAlarmBadges } from '@/features/alarms/model';
+import {
+  useActiveAlarms,
+  useOverview,
+  useTodayEnergy,
+  withTodayEnergy,
+} from '@/shared/api/queries';
 import { SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
+import { useActiveSite } from '@/shared/site';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { buildRows } from '@/shared/live/meterRows';
@@ -37,6 +44,12 @@ export function DiagramsLanding() {
     [overview.data, today, live],
   );
   const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const { siteId } = useActiveSite();
+  const activeAlarms = useActiveAlarms(siteId);
+  const alarmBadges = useMemo(
+    () => meterAlarmBadges(activeAlarms.data?.items ?? []),
+    [activeAlarms.data],
+  );
   const groups = useMemo(
     () => (hierarchy.data ? landingGroups(hierarchy.data, selected) : []),
     [hierarchy.data, selected],
@@ -107,6 +120,7 @@ export function DiagramsLanding() {
                     showRetired={showRetired}
                     selected={selected}
                     onSelect={(id) => select(id ? [id] : [])}
+                    alarms={alarmBadges}
                   />
                 </Suspense>
               </Panel>

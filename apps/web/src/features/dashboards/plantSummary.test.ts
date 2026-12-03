@@ -44,6 +44,7 @@ describe('buildPlantSummary', () => {
       'demand_mdi',
       'power_factor',
       'fleet_health',
+      'carbon',
       'energy_balance',
       'line_profile',
       'period_compare',

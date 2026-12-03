@@ -13,13 +13,13 @@ export interface MetricInfo {
   key: MetricKey;
   label: string;
   /** Unit family shown to the user. */
-  unit: 'kWh' | 'kVARh';
+  unit: 'kWh' | 'kvarh';
 }
 
 export const METRICS: MetricInfo[] = [
   { key: 'e_act_del', label: 'Active, delivered', unit: 'kWh' },
   { key: 'e_act_rec', label: 'Active, received', unit: 'kWh' },
-  { key: 'e_react_del', label: 'Reactive', unit: 'kVARh' },
+  { key: 'e_react_del', label: 'Reactive', unit: 'kvarh' },
 ];
 
 export const metricInfo = (k: MetricKey): MetricInfo => METRICS.find((m) => m.key === k)!;
@@ -30,7 +30,7 @@ export function fmtEnergy(
   unit: MetricInfo['unit'] = 'kWh',
 ): Formatted {
   const f = fmtKwh(v);
-  return unit === 'kWh' ? f : { ...f, unit: f.unit.replace('Wh', 'VARh').replace('kWh', 'kVARh') };
+  return unit === 'kWh' ? f : { ...f, unit: f.unit.replace('Wh', 'varh') };
 }
 
 /* ---------- site-time helpers ---------- */
@@ -187,7 +187,7 @@ export interface MeterInfo {
 }
 
 export interface Cell {
-  /** In kWh/kVARh; null = no data (never 0). */
+  /** In kWh/kvarh; null = no data (never 0). */
   value: number | null;
   /** Bucket is incomplete (missing minutes, gap or reset). */
   partial: boolean;

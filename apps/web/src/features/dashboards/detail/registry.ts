@@ -1,6 +1,7 @@
 import type { GadgetDoc, GadgetType } from '@qtech-ems/contracts';
 import type { DetailCtx, DetailHook } from './types';
 import { useBalanceDetail } from './views/balanceDetail';
+import { useCarbonDetail } from './views/carbonDetail';
 import { useEnergyDetail } from './views/energyDetail';
 import { useEventsDetail } from './views/eventsDetail';
 import { useHealthDetail } from './views/healthDetail';
@@ -26,6 +27,7 @@ const SPECS: Record<GadgetType, DetailSpec> = {
   power_factor: { hook: usePowerFactorDetail, compare: true, trends: true },
   ranking: { hook: useRankingDetail, compare: true, trends: true },
   heatmap: { hook: useHeatmapDetail, compare: false, trends: true },
+  carbon: { hook: useCarbonDetail, compare: true, trends: true },
   energy_balance: { hook: useBalanceDetail, compare: false, trends: true },
   fleet_health: { hook: useHealthDetail, compare: false, trends: false },
   device_status: { hook: useHealthDetail, compare: false, trends: false },

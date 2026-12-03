@@ -117,7 +117,7 @@ const energy = (dev: string, unit: string, wh: Array<number | null>, tagKey = 'e
 const buckets = [0, 1, 2].map((i) => Date.parse('2026-12-02T00:00:00Z') + i * 3_600_000);
 
 describe('buildPowerFactor', () => {
-  it('is energy-weighted: kWh / sqrt(kWh^2 + kVARh^2)', () => {
+  it('is energy-weighted: kWh / sqrt(kWh^2 + kvarh^2)', () => {
     const a = energy('m', 'Wh', [3000, 3000, 3000]);
     const r = energy('m', 'VARh', [4000, 4000, 4000], 'r');
     const d = buildPowerFactor(['m'], a, r, buckets);

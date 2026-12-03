@@ -9,7 +9,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const p2 = (n: number) => String(n).padStart(2, '0');
 
-/** kWh for active energy tags, kVARh for reactive. */
+/** kWh for active energy tags, kvarh for reactive. */
 export const energyUnit = (tagKey: string) => (tagKey.includes('react') ? 'kvarh' : 'kWh');
 
 export type DeviceBuckets =

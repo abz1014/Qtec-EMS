@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, Pill, Skeleton } from '@/design';
 import { useActiveAlarms, useDevices } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
@@ -18,14 +18,18 @@ export function ActiveAlarmsPage() {
     () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
     [devices.data],
   );
+  const [params] = useSearchParams();
+  const deviceFilter = params.get('deviceId');
   const items = useMemo(
     () =>
-      [...(q.data?.items ?? [])].sort(
-        (a, b) =>
-          PRIORITY_ORDER.indexOf(a.priority) - PRIORITY_ORDER.indexOf(b.priority) ||
-          b.startedAt.localeCompare(a.startedAt),
-      ),
-    [q.data],
+      (q.data?.items ?? [])
+        .filter((a) => !deviceFilter || a.deviceId === deviceFilter)
+        .sort(
+          (a, b) =>
+            PRIORITY_ORDER.indexOf(a.priority) - PRIORITY_ORDER.indexOf(b.priority) ||
+            b.startedAt.localeCompare(a.startedAt),
+        ),
+    [q.data, deviceFilter],
   );
   const counts = q.data?.counts;
 
@@ -61,6 +65,20 @@ export function ActiveAlarmsPage() {
         )}
       </header>
 
+      {deviceFilter && (
+        <p
+          className="m-0 flex flex-wrap items-center gap-2 text-sm"
+          data-testid="alarm-device-filter"
+        >
+          <span>
+            Showing alarms for <b>{names.get(deviceFilter) ?? deviceFilter}</b>.
+          </span>
+          <Link to="/alarms/active" className="underline">
+            Show all
+          </Link>
+        </p>
+      )}
+
       {siteLoading || q.isPending ? (
         <div role="status" aria-label="Loading alarms">
           <Skeleton height={200} />
@@ -76,7 +94,11 @@ export function ActiveAlarmsPage() {
       ) : items.length === 0 ? (
         <EmptyState
           title="No active alarms"
-          description="Every meter is inside its limits. New alarms appear here within seconds."
+          description={
+            deviceFilter
+              ? 'This meter is inside its limits.'
+              : 'Every meter is inside its limits. New alarms appear here within seconds.'
+          }
         />
       ) : (
         <ul className="q-alarm-list" aria-label="Active alarms">

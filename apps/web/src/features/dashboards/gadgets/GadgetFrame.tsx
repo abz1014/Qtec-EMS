@@ -2,13 +2,14 @@ import { useState, type ReactNode } from 'react';
 import { Button, Dialog, EmptyState, Menu, Pill, Skeleton } from '@/design';
 import type { PeriodPreset } from '@qtech-ems/contracts';
 import { fmtSiteTime } from '@/shared/lib/time';
-import type { GadgetSize } from './types';
+import { Link } from 'react-router-dom';
+import type { EmptyAction, GadgetSize } from './types';
 import './gadgets.css';
 
 export type FrameState =
   | { state: 'loading' }
   | { state: 'error'; message: string; retry?: () => void }
-  | { state: 'empty'; reason: string }
+  | { state: 'empty'; reason: string; title?: string; action?: EmptyAction }
   | { state: 'ready' };
 
 /** Periods a card can switch between, in the order the dropdown lists them. */
@@ -75,7 +76,11 @@ function Body({ status, children }: { status: FrameState; children: ReactNode })
   if (status.state === 'empty')
     return (
       <div className="gx-state">
-        <EmptyState title="No data" description={status.reason} />
+        <EmptyState
+          title={status.title ?? 'No data'}
+          description={status.reason}
+          action={status.action && <Link to={status.action.to}>{status.action.label}</Link>}
+        />
       </div>
     );
   return <>{children}</>;

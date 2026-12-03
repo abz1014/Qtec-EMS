@@ -20,9 +20,31 @@ const ov = (id: string, name: string, online = true) => ({
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
-function stub() {
+const alarm = (id: string, deviceId: string, priority: string, acked = false) => ({
+  id,
+  siteId: 's',
+  ruleId: null,
+  kind: 'voltage_ln',
+  deviceId,
+  priority,
+  state: 'active',
+  startedAt: now,
+  clearedAt: null,
+  acknowledgedAt: acked ? now : null,
+});
+
+function stub(alarms: unknown[] = []) {
   return (input: RequestInfo | URL) => {
     const path = new URL(String(input), 'http://x').pathname;
+    if (path === '/api/v1/sites') return Promise.resolve(json([{ id: 's', name: 'Plant' }]));
+    if (path === '/api/v1/alarms/active')
+      return Promise.resolve(
+        json({
+          siteId: 's',
+          items: alarms,
+          counts: { high: 0, medium: 0, low: 0, unacknowledged: 0 },
+        }),
+      );
     if (path === '/api/v1/hierarchy') return Promise.resolve(json(testHierarchy()));
     if (path === '/api/v1/overview')
       return Promise.resolve(
@@ -115,6 +137,25 @@ describe('DiagramsLanding', () => {
     renderLanding('/diagrams?view=tree&node=a');
     const old = await screen.findByRole('link', { name: /^Old Meter/ });
     expect(within(old).getByText('Retired')).toBeVisible();
+  });
+
+  it('Single-line badges a meter with unacknowledged alarms by its highest priority and links to its alarms', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        stub([alarm('1', 'd1', 'low'), alarm('2', 'd1', 'high'), alarm('3', 'd5', 'medium', true)]),
+      ),
+    );
+    renderLanding();
+    const svg = await screen.findByRole('group', { name: 'Single-line diagram' });
+    const badge = await within(svg).findByTestId('sl-alarm-d1', {}, { timeout: 5000 });
+    expect(badge).toHaveAttribute('data-priority', 'high');
+    expect(badge).toHaveAttribute('href', '/alarms/active?deviceId=d1');
+    expect(badge).toHaveAccessibleName('2 active alarms, highest priority High');
+    expect(badge).toHaveTextContent('2');
+    // acknowledged alarms and meters without alarms show no badge
+    expect(within(svg).queryByTestId('sl-alarm-d5')).toBeNull();
+    expect(within(svg).queryByTestId('sl-alarm-d2')).toBeNull();
   });
 
   it('Single-line is the default view: live meter nodes are links with a full name', async () => {

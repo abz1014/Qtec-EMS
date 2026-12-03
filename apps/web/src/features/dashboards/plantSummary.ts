@@ -104,10 +104,19 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
     }),
     gadget({ id: 'fleet', type: 'fleet_health', title: 'Meters online', span: 3 }),
     gadget({
+      id: 'carbon',
+      type: 'carbon',
+      title: 'Carbon',
+      span: 3,
+      sources: site,
+      measurement: 'e_act_del',
+      period: 'this_month',
+    }),
+    gadget({
       id: 'balance',
       type: 'energy_balance',
       title: 'Energy balance',
-      span: 3,
+      span: 6,
       sources: site,
       measurement: 'e_act_del',
       period: 'today',
@@ -156,7 +165,12 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
           }),
         ]
       : []),
-    gadget({ id: 'events', type: 'recent_events', title: 'Recent events', span: 6 }),
+    gadget({
+      id: 'events',
+      type: 'recent_events',
+      title: 'Recent events',
+      span: below.length ? 12 : 6,
+    }),
   ];
   return parseDashboardDoc({
     id: PLANT_SUMMARY_ID,

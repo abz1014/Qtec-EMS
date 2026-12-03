@@ -7,6 +7,8 @@ import { toSiteIso } from '@/features/energy/model';
 import {
   REPORT_PRESETS,
   buildEnergyUsageReport,
+  carbonFactor,
+  carbonOf,
   defaultRollup,
   reportCsv,
   reportRange,
@@ -111,6 +113,33 @@ describe('Energy usage report', () => {
     const totalLine = csv.split('\r\n').find((l) => l.startsWith('Total over the period'))!;
     expect(totalLine).toContain((doc.sources[0]!.total as number).toFixed(3));
     expect(csv).toContain('Data quality notes');
+  });
+
+  it('carbon column and CSV row appear only when a factor is set, and equal total x factor', async () => {
+    const { data, sources } = await run();
+    const base = {
+      data,
+      sources,
+      siteId: 'site1',
+      siteName: 'S',
+      generatedBy: 'T',
+      now: Date.now(),
+      preset: '7d' as const,
+      range,
+      rollup: 'day' as const,
+      includeQuality: false,
+    };
+    const none = buildEnergyUsageReport(base);
+    expect(carbonFactor(none)).toBeNull();
+    expect(reportCsv(none)).not.toContain('Carbon');
+    const doc = buildEnergyUsageReport({ ...base, emissionFactorKgPerKwh: 0.45 });
+    expect(EnergyUsageReportDocSchema.safeParse(doc).success).toBe(true);
+    expect(carbonFactor(doc)).toBe(0.45);
+    const csv = reportCsv(doc);
+    expect(csv).toContain('Emission factor (kgCO2e per kWh),0.45');
+    const line = csv.split('\r\n').find((l) => l.startsWith('Carbon over the period'))!;
+    expect(line).toContain(((doc.sources[0]!.total as number) * 0.45).toFixed(3));
+    expect(carbonOf(null, 0.45)).toBeNull();
   });
 
   it('notes are empty when not requested', async () => {

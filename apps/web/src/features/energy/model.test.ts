@@ -169,7 +169,7 @@ describe('buildEnergyModel', () => {
 describe('formatting and CSV', () => {
   it('switches to MWh and swaps the reactive unit', () => {
     expect(fmtEnergy(12_500)).toEqual({ text: '12.50', unit: 'MWh' });
-    expect(fmtEnergy(12.3, 'kVARh').unit).toBe('kVARh');
+    expect(fmtEnergy(12.3, 'kvarh').unit).toBe('kvarh');
     expect(fmtEnergy(null).text).toBe('—');
   });
   it('exports shown data, quoting names and leaving gaps empty', () => {

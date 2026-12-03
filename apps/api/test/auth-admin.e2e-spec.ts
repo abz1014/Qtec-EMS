@@ -495,6 +495,20 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect(await runCli(['hierarchy', 'import', file], env(), io())).toBe(2);
     });
 
+    it('settings set stores the emission factor as {"v": n} and rejects bad input', async () => {
+      expect(
+        await runCli(['settings', 'set', '--site', 's1', '--emission-factor', '0.45'], env(), io()),
+      ).toBe(0);
+      expect(out.join(' ')).toContain('emission factor 0.45 kgCO2e/kWh');
+      expect(
+        await runCli(['settings', 'set', '--site', 's1', '--emission-factor', '-1'], env(), io()),
+      ).toBe(2);
+      expect(await runCli(['settings', 'set', '--site', 's1'], env(), io())).toBe(2);
+      expect(
+        await runCli(['settings', 'set', '--site', 'zz', '--emission-factor', '0.4'], env(), io()),
+      ).toBe(1);
+    });
+
     it('prints usage for unknown commands', async () => {
       expect(await runCli(['nope'], env(), io())).toBe(2);
       expect(errs.join('\n')).toContain('users add');
