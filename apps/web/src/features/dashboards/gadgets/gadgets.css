@@ -46,8 +46,30 @@
   gap: 4px 8px;
   padding: 14px 14px 0 18px;
 }
+/* Pill, maximize and menu stay on one line together; the pill gives way (ellipsis) before anything wraps. */
+.gx-hc {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+  margin-left: auto;
+  max-width: 100%;
+}
+.gx-hc > * {
+  flex: none;
+}
+.gx-hc > .gx-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 4px;
+}
 .gx-t {
-  flex: 1 1 auto;
+  flex: 1 1 9em;
   min-width: 0;
   margin: 0;
   font-size: 13px;
@@ -147,12 +169,22 @@
 }
 .gx-rank li {
   display: grid;
-  grid-template-columns: minmax(70px, 30%) 1fr auto;
+  grid-template-columns: minmax(96px, 36%) 1fr auto;
   align-items: center;
   gap: 10px;
   font-size: 12px;
 }
 .gx-rank-n {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.gx-rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gx-rank-n .gx-note-inline {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -162,7 +194,7 @@
   height: 10px;
   width: var(--w, 100%);
   border-radius: 5px;
-  background: var(--brand);
+  background: var(--s1);
 }
 .gx-rank-bar.q-nd-hatch {
   width: 100%;

@@ -45,7 +45,7 @@ export function OfflineCounter() {
       title="Meters that are not communicating"
       className="whitespace-nowrap"
     >
-      Offline meters <b className="num">{count ?? '�'}</b>
+      Offline meters <b className="num">{count ?? '—'}</b>
     </Pill>
   );
 }

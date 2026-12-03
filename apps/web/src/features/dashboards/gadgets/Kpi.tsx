@@ -120,7 +120,7 @@ function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
       </div>
       {ctx.groups?.length === 1 && ctx.groups[0]!.mode !== 'device' && (
         <p className="gx-note">
-          {ctx.groups[0]!.label} � {describeSource(ctx.groups[0]!)}
+          {ctx.groups[0]!.label} · {describeSource(ctx.groups[0]!)}
         </p>
       )}
       {data.value !== null && data.reporting < data.total && (
