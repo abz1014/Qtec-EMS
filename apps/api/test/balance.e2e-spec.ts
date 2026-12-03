@@ -179,6 +179,32 @@ describe('energy balance e2e', () => {
     });
   });
 
+  it('GET /energy/nodes agrees with the balance: Total is a reference, residual equal', async () => {
+    const r = await get(`/energy/nodes?${DAY1}&tagKey=e_import`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ siteId: 's1', unit: 'kWh', tagKey: 'e_import' });
+    const node = (id: string) => r.body.nodes.find((x: { nodeId: string }) => x.nodeId === id);
+    expect(node('plant')).toMatchObject({
+      basis: 'total_meter',
+      total: 14.4, // the Total meter, not 14.4 + its feeders
+      childrenTotal: 12.96,
+      unmeteredTotal: 1.44,
+      unmeteredPct: 10,
+    });
+    expect(node('feed-1')).toMatchObject({ basis: 'children_sum', total: 8.64 });
+    const dev = (id: string) => r.body.devices.find((x: { deviceId: string }) => x.deviceId === id);
+    expect(dev('b-inc')).toMatchObject({ total: 14.4, unit: 'Wh' });
+    expect(dev('b-inc').series[0]).toMatchObject({ energyKwh: 14.4, complete: true });
+    const bal = await get(`/nodes/plant/energy-balance?${DAY1}`);
+    expect(node('plant').unmeteredTotal).toBe(bal.body.summary.residualKwh);
+
+    const only = await get(`/energy/nodes?${DAY1}&tagKey=e_import&deviceId=b-f1`);
+    expect(only.body.nodes).toEqual([]);
+    expect(only.body.devices.map((d: { deviceId: string }) => d.deviceId)).toEqual(['b-f1']);
+    expect((await get(`/energy/nodes?${DAY1}&deviceId=zzz`)).status).toBe(404);
+    expect((await get('/energy/nodes?grain=day')).status).toBe(400);
+  });
+
   it('validates input', async () => {
     expect((await get(`/nodes/nope/energy-balance?${DAY1}`)).status).toBe(404);
     expect((await get(`/nodes/f1-meter/energy-balance?${DAY1}`)).status).toBe(400);

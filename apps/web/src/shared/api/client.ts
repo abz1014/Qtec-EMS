@@ -1,4 +1,11 @@
 import type {
+  AlarmDto,
+  AlarmHistoryPage,
+  AlarmRule,
+  AlarmRuleCreate,
+  AlarmRuleUpdate,
+  AlarmRulesResponse,
+  AlarmsActiveResponse,
   CreateLibraryItemRequest,
   HierarchyDoc,
   HierarchyResponse,
@@ -7,6 +14,7 @@ import type {
   LibraryListResponse,
   RenameLibraryItemRequest,
   EnergyBalance,
+  NodeEnergy,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
   SiteSettings,
@@ -146,6 +154,18 @@ export const api = {
     q: { deviceId: string[]; tagKey: string[]; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<Energy>('/energy', q, { signal }),
+  /** The single energy source: per hierarchy node and per device. With deviceId it is device-only. */
+  nodeEnergy: (
+    q: {
+      siteId?: string;
+      deviceId?: string[];
+      tagKey: string;
+      from: string;
+      to: string;
+      grain: EnergyGrain;
+    },
+    signal?: AbortSignal,
+  ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
@@ -219,6 +239,37 @@ export const api = {
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
+  alarmsActive: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmsActiveResponse>('/alarms/active', { siteId }, { signal }),
+  alarmHistory: (
+    q: {
+      siteId?: string;
+      state?: string;
+      priority?: string;
+      kind?: string;
+      deviceId?: string;
+      acknowledged?: boolean;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    },
+    signal?: AbortSignal,
+  ) => request<AlarmHistoryPage>('/alarms/history', q, { signal }),
+  ackAlarm: (id: string, note?: string) =>
+    request<AlarmDto>(`/alarms/${enc(id)}/ack`, undefined, send('POST', note ? { note } : {})),
+  alarmRules: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmRulesResponse>('/alarms/rules', { siteId }, { signal }),
+  createAlarmRule: (body: AlarmRuleCreate) =>
+    request<AlarmRule>('/alarms/rules', undefined, send('POST', body)),
+  updateAlarmRule: (id: string, body: AlarmRuleUpdate) =>
+    request<AlarmRule>(`/alarms/rules/${enc(id)}`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  deleteAlarmRule: (id: string) =>
+    request<{ ok: boolean }>(`/alarms/rules/${enc(id)}`, undefined, send('DELETE')),
   events: (
     q: {
       deviceId?: string;

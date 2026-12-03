@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
-import { QualityValue } from '@/design';
+import { QualityValue, Tooltip } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
 import { alignEnergy, sumBuckets } from './model';
@@ -11,6 +11,9 @@ const optionsSchema = z.object({
   reactiveTag: z.string().min(1).max(64).default('e_react_del'),
 });
 type Options = z.infer<typeof optionsSchema>;
+
+const FORMULA =
+  'Energy-weighted: kWh ÷ √(kWh² + kvarh²), over the intervals where both energies were read.';
 
 export interface PowerFactorData {
   /** Energy-weighted power factor 0..1; null when it cannot be computed. */
@@ -25,7 +28,7 @@ export interface PowerFactorData {
 }
 
 /**
- * Pure: PF = kWh / sqrt(kWh^2 + kVARh^2) over the intervals where every measuring meter reported both
+ * Pure: PF = kWh / sqrt(kWh^2 + kvarh^2) over the intervals where every measuring meter reported both
  * energies. A meter that does not measure the reactive tag makes the PF "not measured" rather than 1.
  */
 export function buildPowerFactor(
@@ -91,8 +94,13 @@ function usePowerFactor(ctx: GadgetContext<Options>): GadgetResult<PowerFactorDa
 function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options> }) {
   return (
     <div className="gx-kpi" data-size={ctx.size}>
-      <div className="gx-kpi-v">
+      <div className="gx-kpi-v gx-kpi-vi">
         <QualityValue value={data.pf} quality={data.quality} format={(v) => fmtNumber(v, 3)} />
+        <Tooltip text={FORMULA}>
+          <button type="button" className="gx-info" aria-label="How power factor is calculated">
+            <span aria-hidden="true">i</span>
+          </button>
+        </Tooltip>
       </div>
       {data.pf !== null && data.activeKwh !== null && data.reactiveKvarh !== null && (
         <dl className="gx-sum">
@@ -102,7 +110,7 @@ function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options
           </div>
           <div>
             <dt>Reactive</dt>
-            <dd>{fmtNumber(data.reactiveKvarh, 0)} kVARh</dd>
+            <dd>{fmtNumber(data.reactiveKvarh, 0)} kvarh</dd>
           </div>
         </dl>
       )}
@@ -111,7 +119,6 @@ function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options
           Based on {data.usedBuckets} of {data.totalBuckets} intervals with both energies
         </p>
       )}
-      <p className="gx-note">Energy-weighted: kWh ÷ √(kWh² + kVARh²)</p>
     </div>
   );
 }
@@ -130,7 +137,7 @@ export const powerFactorGadget = defineGadget<PowerFactorData, Options>({
   View,
   unit: () => null,
   toCsv: (d) => ({
-    header: ['Power factor', 'Active (kWh)', 'Reactive (kVARh)', 'Intervals used', 'Intervals'],
+    header: ['Power factor', 'Active (kWh)', 'Reactive (kvarh)', 'Intervals used', 'Intervals'],
     rows: [[d.pf, d.activeKwh, d.reactiveKvarh, d.usedBuckets, d.totalBuckets]],
   }),
 });

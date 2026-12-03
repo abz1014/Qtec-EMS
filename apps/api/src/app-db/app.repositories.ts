@@ -5,7 +5,17 @@
  * LibraryRepository (A19) stores library items with a per-item revision.
  */
 
-import type { HierarchyNode, LibraryKind, LibraryScope, SiteSummary } from '@qtech-ems/contracts';
+import type {
+  AlarmDirection,
+  AlarmKind,
+  AlarmPriority,
+  AlarmRule,
+  AlarmState,
+  HierarchyNode,
+  LibraryKind,
+  LibraryScope,
+  SiteSummary,
+} from '@qtech-ems/contracts';
 
 export type Role = 'viewer' | 'operator' | 'engineer' | 'admin';
 export const ROLES: readonly Role[] = ['viewer', 'operator', 'engineer', 'admin'];
@@ -254,6 +264,101 @@ export abstract class LibraryRepository {
   abstract softDelete(id: string, expectedRevision: number | null): Promise<LibraryWriteResult>;
 }
 
+/** A stored alarm occurrence. Dates are Date objects; the service maps them to ISO strings. */
+export interface AlarmRecord {
+  id: string;
+  siteId: string;
+  ruleId: string | null;
+  kind: AlarmKind;
+  /** '' = site-wide. */
+  deviceId: string;
+  priority: AlarmPriority;
+  state: AlarmState;
+  startedAt: Date;
+  clearedAt: Date | null;
+  peakValue: number | null;
+  lastValue: number | null;
+  threshold: number | null;
+  unit: string;
+  tagKey: string | null;
+  direction: AlarmDirection;
+  detail: Record<string, unknown>;
+  acknowledgedAt: Date | null;
+  acknowledgedBy: string | null;
+  ackNote: string | null;
+}
+
+export type NewAlarm = Omit<
+  AlarmRecord,
+  'id' | 'state' | 'clearedAt' | 'acknowledgedAt' | 'acknowledgedBy' | 'ackNote'
+>;
+
+export interface AlarmFilter {
+  siteId: string;
+  state?: AlarmState;
+  priority?: AlarmPriority;
+  kind?: AlarmKind;
+  /** '' filters the site-wide alarms. */
+  deviceId?: string;
+  /** started_at >= from */
+  from?: Date;
+  /** started_at < to */
+  to?: Date;
+  /** true = acknowledged only, false = not acknowledged only. */
+  acknowledged?: boolean;
+}
+
+export type NewAlarmRule = Omit<AlarmRule, 'id' | 'updatedAt'>;
+export type AlarmRulePatch = Partial<
+  Pick<AlarmRule, 'enabled' | 'priority' | 'params' | 'raiseDelayS' | 'clearDelayS'>
+>;
+
+export type AlarmAckResult =
+  | { kind: 'ok'; record: AlarmRecord }
+  /** Someone acknowledged it first: the stored acknowledgement is kept. */
+  | { kind: 'already'; record: AlarmRecord }
+  | { kind: 'not_found' };
+
+/**
+ * Alarm rules and alarm occurrences (W5). At most one ACTIVE alarm exists per (site, kind, device);
+ * `open` throws DuplicateError when it would be a second one. Engine-neutral like the other repositories.
+ */
+export abstract class AlarmRepository {
+  /** Rules of a site, ordered by kind, scope. */
+  abstract listRules(siteId: string): Promise<AlarmRule[]>;
+  abstract getRule(id: string): Promise<AlarmRule | null>;
+  /** Generates the id. Throws DuplicateError when (site, kind, scope) already has a rule. */
+  abstract createRule(rule: NewAlarmRule): Promise<AlarmRule>;
+  abstract updateRule(id: string, patch: AlarmRulePatch): Promise<AlarmRule | null>;
+  abstract deleteRule(id: string): Promise<boolean>;
+
+  /** Raises an alarm (state active). Generates the id. */
+  abstract open(alarm: NewAlarm): Promise<AlarmRecord>;
+  abstract get(id: string): Promise<AlarmRecord | null>;
+  /** Active alarms of a site, newest first. */
+  abstract listActive(siteId: string): Promise<AlarmRecord[]>;
+  /** Newest start first; `before` is the (startedAt, id) of the last row of the previous page. */
+  abstract page(
+    filter: AlarmFilter,
+    limit: number,
+    before?: { startedAt: Date; id: string },
+  ): Promise<AlarmRecord[]>;
+  /** Updates the readings of an active alarm (and its priority when a rule changed). */
+  abstract touch(
+    id: string,
+    change: { lastValue: number | null; peakValue: number | null; priority?: AlarmPriority },
+  ): Promise<void>;
+  /** Active -> cleared. False when it was not active. */
+  abstract clear(id: string, at: Date, lastValue: number | null): Promise<boolean>;
+  /** First acknowledgement wins; later ones return `already`. */
+  abstract acknowledge(
+    id: string,
+    by: string,
+    note: string | null,
+    at: Date,
+  ): Promise<AlarmAckResult>;
+}
+
 /** One engine's complete set of app repositories (PgAppRepositories, MssqlAppRepositories). */
 export interface AppRepositorySet {
   readonly users: UserRepository;
@@ -262,4 +367,5 @@ export interface AppRepositorySet {
   readonly audit: AuditRepository;
   readonly hierarchy: HierarchyRepository;
   readonly library: LibraryRepository;
+  readonly alarms: AlarmRepository;
 }

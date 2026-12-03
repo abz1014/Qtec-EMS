@@ -1,6 +1,7 @@
 import { HierarchyNode, layoutHierarchy } from '@qtech-ems/contracts';
 import { AppDbService } from '../src/app-db/app-db.service';
 import {
+  AlarmRepository,
   AppRepositorySet,
   AuditRepository,
   DuplicateError,
@@ -85,11 +86,12 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
   let audit: AuditRepository;
   let hierarchy: HierarchyRepository;
   let library: LibraryRepository;
+  let alarms: AlarmRepository;
 
   beforeAll(async () => {
     const s = await setup();
     teardown = s.teardown;
-    ({ users, sessions, settings, audit, hierarchy, library } = s.repos);
+    ({ users, sessions, settings, audit, hierarchy, library, alarms } = s.repos);
   });
 
   afterAll(async () => {
@@ -471,5 +473,139 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     );
     expect(results.filter((r) => r.kind === 'ok')).toHaveLength(1);
     expect(results.filter((r) => r.kind === 'conflict')).toHaveLength(1);
+  });
+  it('alarms: rules (unique per site, kind, scope), open/touch/clear, one active per meter, ack once, paging', async () => {
+    const rule = await alarms.createRule({
+      siteId: 's1',
+      kind: 'voltage_ln',
+      scopeNodeId: null,
+      enabled: true,
+      priority: 'high',
+      params: { nominalV: null, tolPct: 10 },
+      raiseDelayS: 5,
+      clearDelayS: 10,
+    });
+    expect(rule.id).toMatch(UUID);
+    expect(rule).toMatchObject({
+      scopeNodeId: null,
+      enabled: true,
+      params: { nominalV: null, tolPct: 10 },
+    });
+    const ruleBody = { ...rule, id: undefined, updatedAt: undefined };
+    await expect(alarms.createRule({ ...ruleBody, priority: 'low' })).rejects.toBeInstanceOf(
+      DuplicateError,
+    );
+    const scoped = await alarms.createRule({
+      ...ruleBody,
+      scopeNodeId: 'area-1',
+      priority: 'medium',
+    });
+    expect(scoped.scopeNodeId).toBe('area-1');
+    expect((await alarms.listRules('s1')).map((r) => r.scopeNodeId)).toEqual([null, 'area-1']);
+    expect(await alarms.listRules('nope')).toEqual([]);
+    const upd = await alarms.updateRule(rule.id, { enabled: false, params: { tolPct: 5.5 } });
+    expect(upd).toMatchObject({ enabled: false, params: { tolPct: 5.5 }, priority: 'high' });
+    expect((await alarms.updateRule(rule.id, { priority: 'low' }))?.params).toEqual({
+      tolPct: 5.5,
+    });
+    expect(await alarms.updateRule(NO_USER, { enabled: true })).toBeNull();
+    expect(await alarms.deleteRule(scoped.id)).toBe(true);
+    expect(await alarms.deleteRule(scoped.id)).toBe(false);
+    expect(await alarms.getRule(scoped.id)).toBeNull();
+
+    const t0 = new Date('2026-12-03T10:00:00.000Z');
+    const at = (ms: number) => new Date(t0.getTime() + ms);
+    const base = {
+      siteId: 's1',
+      ruleId: rule.id,
+      kind: 'voltage_ln' as const,
+      priority: 'high' as const,
+      peakValue: 205.5,
+      lastValue: 205.5,
+      threshold: 207,
+      unit: 'V',
+      tagKey: 'v_an',
+      direction: 'low' as const,
+      detail: { phase: 'L1', nominal: 230 },
+    };
+    const a1 = await alarms.open({ ...base, deviceId: 'mtr-10', startedAt: t0 });
+    expect(a1.id).toMatch(UUID);
+    expect(a1).toMatchObject({
+      state: 'active',
+      clearedAt: null,
+      peakValue: 205.5,
+      threshold: 207,
+      detail: { phase: 'L1', nominal: 230 },
+      acknowledgedAt: null,
+    });
+    expect(a1.startedAt.toISOString()).toBe(t0.toISOString());
+    await expect(
+      alarms.open({ ...base, deviceId: 'mtr-10', startedAt: t0 }),
+    ).rejects.toBeInstanceOf(DuplicateError);
+    // another meter, another kind, and a site-wide ('') alarm are separate keys
+    const a2 = await alarms.open({ ...base, deviceId: 'empty-1', startedAt: at(1000) });
+    const a3 = await alarms.open({
+      ...base,
+      kind: 'comm_loss',
+      priority: 'medium',
+      direction: 'lost',
+      deviceId: '',
+      peakValue: null,
+      lastValue: null,
+      threshold: null,
+      tagKey: null,
+      startedAt: at(2000),
+    });
+    expect((await alarms.listActive('s1')).map((a) => a.id)).toEqual([a3.id, a2.id, a1.id]);
+    expect(await alarms.listActive('nope')).toEqual([]);
+
+    await alarms.touch(a1.id, { lastValue: 203.25, peakValue: 203.25 });
+    expect(await alarms.get(a1.id)).toMatchObject({
+      lastValue: 203.25,
+      peakValue: 203.25,
+      priority: 'high',
+    });
+    await alarms.touch(a1.id, { lastValue: 210, peakValue: 203.25, priority: 'medium' });
+    expect(await alarms.get(a1.id)).toMatchObject({ lastValue: 210, priority: 'medium' });
+
+    // acknowledge: the first one wins, a second keeps the first
+    const ack = await alarms.acknowledge(a1.id, 'Ålice', 'looking into it', at(5000));
+    expect(ack.kind).toBe('ok');
+    expect(ack.kind === 'ok' && ack.record).toMatchObject({
+      acknowledgedBy: 'Ålice',
+      ackNote: 'looking into it',
+    });
+    const again = await alarms.acknowledge(a1.id, 'Bob', null, at(6000));
+    expect(again.kind).toBe('already');
+    expect(again.kind === 'already' && again.record.acknowledgedBy).toBe('Ålice');
+    expect(await alarms.acknowledge(NO_USER, 'x', null, t0)).toEqual({ kind: 'not_found' });
+
+    // clear, after which the same key can be raised again
+    expect(await alarms.clear(a1.id, at(60_000), 229.5)).toBe(true);
+    expect(await alarms.clear(a1.id, at(61_000), 229.5)).toBe(false);
+    const cleared = await alarms.get(a1.id);
+    expect(cleared).toMatchObject({ state: 'cleared', lastValue: 229.5, peakValue: 203.25 });
+    expect(cleared?.clearedAt?.toISOString()).toBe(at(60_000).toISOString());
+    const a4 = await alarms.open({ ...base, deviceId: 'mtr-10', startedAt: at(120_000) });
+    expect(a4.state).toBe('active');
+
+    // history paging and filters (newest start first)
+    const ids = async (f: Parameters<AlarmRepository['page']>[0]) =>
+      (await alarms.page(f, 10)).map((a) => a.id);
+    expect(await ids({ siteId: 's1' })).toEqual([a4.id, a3.id, a2.id, a1.id]);
+    const p1 = await alarms.page({ siteId: 's1' }, 2);
+    expect(p1.map((a) => a.id)).toEqual([a4.id, a3.id]);
+    const last = p1[p1.length - 1];
+    const p2 = await alarms.page({ siteId: 's1' }, 2, { startedAt: last.startedAt, id: last.id });
+    expect(p2.map((a) => a.id)).toEqual([a2.id, a1.id]);
+    expect(await ids({ siteId: 's1', state: 'cleared' })).toEqual([a1.id]);
+    expect(await ids({ siteId: 's1', kind: 'comm_loss' })).toEqual([a3.id]);
+    expect(await ids({ siteId: 's1', priority: 'medium' })).toEqual([a3.id, a1.id]);
+    expect(await ids({ siteId: 's1', deviceId: 'empty-1' })).toEqual([a2.id]);
+    expect(await ids({ siteId: 's1', deviceId: '' })).toEqual([a3.id]);
+    expect(await ids({ siteId: 's1', acknowledged: true })).toEqual([a1.id]);
+    expect(await ids({ siteId: 's1', acknowledged: false })).toEqual([a4.id, a3.id, a2.id]);
+    expect(await ids({ siteId: 's1', from: at(1000), to: at(120_000) })).toEqual([a3.id, a2.id]);
+    expect(await ids({ siteId: 'nope' })).toEqual([]);
   });
 });

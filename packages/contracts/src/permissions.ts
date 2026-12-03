@@ -24,6 +24,10 @@ export const PERMISSIONS = {
   "hierarchy.write": "engineer",
   /** Change site settings (contract MDI, emission factor). */
   "settings.write": "engineer",
+  /** Acknowledge alarms. */
+  "alarms.ack": "operator",
+  /** Create/edit/delete alarm rules. */
+  "alarms.rules.write": "engineer",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
   /** Read the audit log. */
@@ -68,6 +72,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   "GET /devices/:id/latest": "data.read",
   "GET /devices/:id/tags/:key/trend": "data.read",
   "GET /energy": "data.read",
+  "GET /energy/nodes": "data.read",
   "GET /events": "data.read",
   "GET /data-health": "data.read",
   "GET /sites": "data.read",
@@ -86,6 +91,13 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   "PATCH /library/items/:id": "library.write.private",
   "DELETE /library/items/:id": "library.write.private",
   "GET /overview": "data.read",
+  "GET /alarms/active": "data.read",
+  "GET /alarms/history": "data.read",
+  "POST /alarms/:id/ack": "alarms.ack",
+  "GET /alarms/rules": "data.read",
+  "POST /alarms/rules": "alarms.rules.write",
+  "PUT /alarms/rules/:id": "alarms.rules.write",
+  "DELETE /alarms/rules/:id": "alarms.rules.write",
   "GET /live": "data.read",
 };
 

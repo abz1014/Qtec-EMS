@@ -25,7 +25,7 @@ test('choosing an activity navigates and closes the menu', async ({ page }) => {
   await page.goto('/dashboards');
   await page.getByRole('button', { name: 'Open menu' }).tap();
   await page.locator('#mobile-nav').getByRole('link', { name: 'Alarms' }).tap();
-  await expect(page).toHaveURL(/\/alarms\/events$/);
+  await expect(page).toHaveURL(/\/alarms\/active$/);
   await expect(page.locator('#mobile-nav')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
     'aria-expanded',
@@ -58,7 +58,7 @@ test('no horizontal page scroll on any activity at 390 px', async ({ page }) => 
     '/diagrams',
     '/diagrams/devices/mtr-10',
     '/trends/energy',
-    '/alarms/events',
+    '/alarms/active',
     '/reports',
   ]) {
     await page.goto(path);

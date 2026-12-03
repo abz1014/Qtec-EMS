@@ -264,7 +264,7 @@ describe('Site load (KPI) detail', () => {
   });
 
   it('a tile that shows today’s energy opens the energy view', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => 1000) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000) });
     renderDetail(
       kpi({ measurement: 'today_kwh', period: 'today_over_yesterday', compare: 'previous' }),
     );
@@ -331,7 +331,7 @@ describe('Peak demand detail', () => {
 });
 
 describe('Energy total / Period compare detail', () => {
-  const energy: Routes = { ...base, '/energy': (u) => energyResponse(u, () => 1000) };
+  const energy: Routes = { ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000) };
 
   it('bars per hour with the comparison, a summary and the table', async () => {
     stubApi(energy);
@@ -377,7 +377,7 @@ describe('Energy total / Period compare detail', () => {
   });
 
   it('no-data path: no reading in the period', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => null) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderDetail(gadgetDoc({ type: 'energy_kpi', sources: srcA }));
     expect(await screen.findByText('No energy readings in this period.')).toBeInTheDocument();
   });
@@ -386,7 +386,7 @@ describe('Energy total / Period compare detail', () => {
 describe('Power factor detail', () => {
   const pfRoutes = (act: number, react: number, skipReact: string[] = []): Routes => ({
     ...base,
-    '/energy': (u) =>
+    '/energy/nodes': (u) =>
       u.searchParams.get('tagKey') === 'e_react_del'
         ? energyResponse(u, () => react, skipReact)
         : energyResponse(u, () => act),
@@ -410,7 +410,7 @@ describe('Power factor detail', () => {
     expect(screen.getByText('Below 0.90', { selector: 'small' })).toBeInTheDocument();
     expect(item('Below 0.90').getByText('100%')).toBeInTheDocument();
     expect(csv()[1].split('\r\n')[0]).toBe(
-      'Hour (Asia/Karachi),Active (kWh),Reactive (kVARh),Power factor,Yesterday power factor',
+      'Hour (Asia/Karachi),Active (kWh),Reactive (kvarh),Power factor,Yesterday power factor',
     );
   });
 
@@ -632,7 +632,7 @@ describe('Energy balance detail', () => {
 describe('Hour by day (heat map) detail', () => {
   const heat = (): Routes => ({
     ...base,
-    '/energy': (u) =>
+    '/energy/nodes': (u) =>
       energyResponse(u, (ts) => (new Date(ts + 5 * 3_600_000).getUTCHours() === 3 ? null : 2000)),
   });
   const gadget = () =>
@@ -673,7 +673,7 @@ describe('Hour by day (heat map) detail', () => {
   });
 
   it('no-data path', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => null) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderDetail(gadget());
     expect(
       await screen.findByText('No hourly energy readings in this period.'),
@@ -684,7 +684,7 @@ describe('Hour by day (heat map) detail', () => {
 describe('Ranking detail', () => {
   const routes: Routes = {
     ...base,
-    '/energy': (u) => energyResponse(u, (_ts, id) => (id === 'a' ? 3000 : 1000)),
+    '/energy/nodes': (u) => energyResponse(u, (_ts, id) => (id === 'a' ? 3000 : 1000)),
   };
   const gadget = (over: Partial<GadgetDoc> = {}) =>
     gadgetDoc({
@@ -723,7 +723,7 @@ describe('Ranking detail', () => {
   });
 
   it('a source that does not measure the tag is ranked last and is never 0', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => 1000, ['b']) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000, ['b']) });
     renderDetail(gadget({ period: 'last_7d' }));
     await summaryList();
     const rows = tableRows(/Ranking by kWh/);
@@ -734,7 +734,7 @@ describe('Ranking detail', () => {
   });
 
   it('no-data path', async () => {
-    stubApi({ ...base, '/energy': (u) => energyResponse(u, () => null) });
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderDetail(gadget({ period: 'last_7d' }));
     expect(
       await screen.findByText('No device has readings for this measurement in this period.'),

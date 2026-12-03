@@ -103,7 +103,7 @@ describe('DashboardRenderer', () => {
     render(<DashboardRenderer doc={doc} now={NOW} />);
     const first = screen.getByRole('article', { name: 'First' });
     expect(first).toHaveTextContent('kW');
-    expect(first).toHaveTextContent('Asia/Karachi');
+    expect(first).toHaveTextContent('PKT');
     expect(first).toHaveTextContent('Last 7 d');
   });
 

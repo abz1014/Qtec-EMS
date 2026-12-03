@@ -11,6 +11,9 @@ vi.mock('@/features/dashboards/DashboardsPage', () => ({
   DashboardsPage: () => <h1>Dashboards page</h1>,
 }));
 vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
+vi.mock('@/features/alarms/ActiveAlarmsPage', () => ({
+  ActiveAlarmsPage: () => <h1>Active alarms page</h1>,
+}));
 vi.mock('@/features/events/EventsPage', () => ({ EventsPage: () => <h1>Events page</h1> }));
 vi.mock('@/features/diagrams/landing/DiagramsLanding', () => ({
   DiagramsLanding: () => <h1>Diagrams</h1>,
@@ -85,7 +88,7 @@ describe('legacy redirects', () => {
     ['/energy', '/trends/energy', 'Energy page'],
     ['/events', '/alarms/events', 'Events page'],
     ['/trends', '/trends/energy', 'Energy page'],
-    ['/alarms', '/alarms/events', 'Events page'],
+    ['/alarms', '/alarms/active', 'Active alarms page'],
     ['/nope', '/dashboards', 'Dashboards page'],
   ];
   it.each(cases)('%s -> %s', async (from, to, heading) => {
@@ -101,6 +104,7 @@ describe('new routes', () => {
     ['/diagrams/devices/m2', 'Meter m2'],
     ['/trends/energy', 'Energy page'],
     ['/alarms/events', 'Events page'],
+    ['/alarms/active', 'Active alarms page'],
     ['/reports', 'Reports'],
     ['/saved-reports', 'Saved Reports'],
   ])('%s renders', async (path, heading) => {

@@ -1,0 +1,216 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  DeviceAmount,
+  planNodeEnergy,
+  type EnergyBucket,
+  type NodeEnergy,
+  type NodeEnergyDevice,
+  type NodeEnergyNode,
+  type NodeEnergyUnit,
+} from '@qtech-ems/contracts';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
+import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
+import { HistoryRepository } from '../history/history.repository';
+
+export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
+const MAX_DEVICE_FILTER = 500;
+
+export interface NodeEnergyQuery {
+  siteId?: string;
+  tagKey: string;
+  from: Date;
+  to: Date;
+  grain: Grain;
+  /** When set the call is device-only: just these devices, no nodes. */
+  deviceIds: string[];
+}
+
+export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
+  const r = new QueryReader(q);
+  const siteId = r.id('siteId', false);
+  const tagKey = r.id('tagKey', false) ?? DEFAULT_NODE_ENERGY_TAG;
+  const deviceIds = r.idList('deviceId', MAX_DEVICE_FILTER, false);
+  const from = r.instant('from', true);
+  const to = r.instant('to', true);
+  const grain = r.oneOf('grain', GRAINS, true);
+  r.range(from, to, FIVE_YEARS_MS, '5 years');
+  if (r.ok && grain === 'hour' && to!.getTime() - from!.getTime() > MAX_HOUR_SPAN_MS) {
+    r.fail('time span must not exceed 62 days for grain=hour');
+  }
+  r.done();
+  return { siteId, tagKey, deviceIds, from: from!, to: to!, grain: grain! };
+}
+
+/** counter unit -> [factor to the k-unit, k-unit] */
+const UNITS: Record<string, [number, NodeEnergyUnit]> = {
+  Wh: [1 / 1000, 'kWh'],
+  kWh: [1, 'kWh'],
+  VARh: [1 / 1000, 'kvarh'],
+  kVARh: [1, 'kvarh'],
+  varh: [1 / 1000, 'kvarh'],
+  kvarh: [1, 'kvarh'],
+  VAh: [1 / 1000, 'kVAh'],
+  kVAh: [1, 'kVAh'],
+};
+
+const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
+
+@Injectable()
+export class NodeEnergyService {
+  constructor(
+    private readonly hierarchy: HierarchyRepository,
+    private readonly history: HistoryRepository,
+  ) {}
+
+  async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
+    const warnings: string[] = [];
+    const deviceOnly = q.deviceIds.length > 0;
+
+    let siteId: string | null = null;
+    let nodes: Awaited<ReturnType<HierarchyRepository['getCurrent']>>['nodes'] = [];
+    if (!deviceOnly) {
+      const ids = q.siteId !== undefined ? [q.siteId] : await this.hierarchy.listSiteIds();
+      if (q.siteId !== undefined && !(await this.hierarchy.siteExists(q.siteId))) {
+        throw new NotFoundException(`site "${q.siteId}" not found`);
+      }
+      if (ids.length === 1) {
+        siteId = ids[0]!;
+        nodes = (await this.hierarchy.getCurrent(siteId)).nodes;
+      } else {
+        warnings.push(
+          ids.length === 0 ? 'no site exists yet' : 'siteId is required (more than one site)',
+        );
+      }
+    }
+
+    const all = await this.history.listDevices();
+    const known = new Set(all.map((d) => d.id));
+    let wanted: string[];
+    if (deviceOnly) {
+      const missing = q.deviceIds.filter((d) => !known.has(d));
+      if (missing.length > 0) throw new NotFoundException(`device "${missing[0]}" not found`);
+      wanted = q.deviceIds;
+    } else {
+      const placed = nodes.filter((n) => n.deviceId).map((n) => n.deviceId as string);
+      wanted = [...new Set([...all.filter((d) => d.enabled).map((d) => d.id), ...placed])];
+    }
+
+    const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
+    const byDevice = new Map(tags.map((t) => [t.device_id, t]));
+    let unit: NodeEnergyUnit = 'kWh';
+    let unitSet = false;
+    const usable = new Map<number, { deviceId: string; factor: number }>();
+    for (const d of wanted) {
+      const t = byDevice.get(d);
+      if (!t) {
+        if (deviceOnly) throw new NotFoundException(`tag "${q.tagKey}" not found on device "${d}"`);
+        continue; // devices without this counter are simply not measured
+      }
+      if (!t.is_counter) {
+        if (deviceOnly) {
+          throw new BadRequestException(
+            `energy is only available for counter tags; not a counter: ${d}/${q.tagKey}`,
+          );
+        }
+        warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
+        continue;
+      }
+      const u = t.unit ? UNITS[t.unit] : undefined;
+      if (!u) {
+        warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+        continue;
+      }
+      if (!unitSet) {
+        unit = u[1];
+        unitSet = true;
+      } else if (u[1] !== unit) {
+        warnings.push(`tag "${q.tagKey}" of device "${d}" is in ${u[1]}, not ${unit}; left out`);
+        continue;
+      }
+      usable.set(t.id, { deviceId: d, factor: u[0] });
+    }
+
+    const rows =
+      usable.size > 0 ? await this.history.energy([...usable.keys()], q.from, q.to, q.grain) : [];
+    const series = new Map<string, EnergyBucket[]>();
+    for (const r of rows) {
+      const u = usable.get(r.tag_id);
+      if (!u) continue;
+      const tag = tags.find((t) => t.id === r.tag_id)!;
+      const b: EnergyBucket = {
+        ts: r.ts.toISOString(),
+        energy: r.energy,
+        nOk: Number(r.n_ok),
+        nGap: Number(r.n_gap),
+        nReset: Number(r.n_reset),
+        minutes: Number(r.minutes),
+        expectedMinutes: Number(r.expected_minutes),
+        complete: r.complete,
+      };
+      if (tag.unit === 'Wh' && r.energy !== null) b.energyKwh = Number(r.energy) / 1000;
+      const list = series.get(u.deviceId) ?? [];
+      list.push(b);
+      series.set(u.deviceId, list);
+    }
+
+    const amounts = new Map<string, DeviceAmount>();
+    const devices: NodeEnergyDevice[] = [];
+    for (const [tagId, u] of usable) {
+      const tag = tags.find((t) => t.id === tagId)!;
+      const list = series.get(u.deviceId) ?? [];
+      const vals = list.filter((b) => b.energy !== null);
+      const total = vals.length
+        ? round(vals.reduce((a, b) => a + Number(b.energy) * u.factor, 0))
+        : null;
+      const complete = list.length > 0 && list.every((b) => b.complete);
+      amounts.set(u.deviceId, { total, complete });
+      devices.push({
+        deviceId: u.deviceId,
+        tagKey: q.tagKey,
+        unit: tag.unit,
+        series: list,
+        total,
+        complete,
+      });
+    }
+    devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
+
+    const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
+    const outNodes: NodeEnergyNode[] = nodes.map((n) => {
+      const a = plan.get(n.id)!;
+      return {
+        nodeId: n.id,
+        parentId: n.parentId,
+        kind: n.kind,
+        name: n.name,
+        deviceId: n.deviceId,
+        isTotal: n.isTotal,
+        basis: a.basis,
+        total: a.total === null ? null : round(a.total),
+        complete: a.complete,
+        childrenTotal: a.childrenTotal === null ? null : round(a.childrenTotal),
+        unmeteredTotal: a.unmeteredTotal === null ? null : round(a.unmeteredTotal),
+        unmeteredPct:
+          a.unmeteredTotal !== null && a.total !== null && a.total > 0
+            ? round((a.unmeteredTotal / a.total) * 100, 2)
+            : null,
+      };
+    });
+    const placed = new Set(nodes.map((n) => n.deviceId).filter(Boolean));
+    return {
+      siteId,
+      tagKey: q.tagKey,
+      grain: q.grain,
+      from: q.from.toISOString(),
+      to: q.to.toISOString(),
+      unit,
+      nodes: outNodes,
+      devices,
+      unassigned: deviceOnly
+        ? []
+        : all.filter((d) => d.enabled && !placed.has(d.id)).map((d) => d.id),
+      warnings,
+    };
+  }
+}
