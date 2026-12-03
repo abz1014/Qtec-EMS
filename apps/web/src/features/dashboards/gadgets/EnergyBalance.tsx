@@ -92,10 +92,7 @@ function BalanceBars({ data }: { data: BalanceData }) {
       <div className="gx-bal-row">
         <span>Incomer</span>
         <div className="gx-stack">
-          <span
-            className="gx-bal-in"
-            style={{ width: pct(incomer), opacity: 0.75, background: 'var(--ink)' }}
-          />
+          <span className="gx-bal-in" style={{ width: pct(incomer), background: 'var(--s4)' }} />
         </div>
       </div>
       <div className="gx-bal-row">

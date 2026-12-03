@@ -37,7 +37,9 @@ async function observe(page: Page) {
     .filter({ hasText: 'Offline meters' })
     .first()
     .textContent();
-  const row = page.locator('.gx-events li', { hasText: 'Workshop' }).first();
+  const row = page
+    .getByRole('article', { name: 'Meters online' })
+    .locator('li', { hasText: 'Workshop' });
   await row.waitFor();
   out.dashboards = await row.textContent();
   await page.screenshot({ path: `${SHOTS}/status-dashboards.png`, fullPage: true });

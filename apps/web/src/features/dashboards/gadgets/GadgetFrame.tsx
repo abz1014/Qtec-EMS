@@ -157,15 +157,15 @@ export function GadgetFrame({
               {periodLabel}
             </Pill>
           )}
-          {updatedAt != null && ready && (
-            <span className="gx-upd">Updated {fmtSiteTime(updatedAt, true)}</span>
-          )}
         </div>
       </header>
       <p className="gx-s">{subtitle}</p>
       <div className="gx-b">
         <Body status={status}>{children('normal')}</Body>
       </div>
+      {updatedAt != null && ready && (
+        <p className="gx-upd">Updated {fmtSiteTime(updatedAt, true)}</p>
+      )}
       <Dialog open={maximized} title={title} onClose={() => setMaximized(false)}>
         <div className="gx-max">
           <div className="gx-max-bar">

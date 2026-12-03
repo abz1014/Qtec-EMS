@@ -190,7 +190,7 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
         api.trend(
           d.id,
           ctx.measurement,
-          { from: toSiteIso(hourFrom), to: toIso, maxPoints: 60 },
+          { from: toSiteIso(hourFrom), to: toIso, maxPoints: 120 },
           signal,
         ),
       enabled: wantTrend,
