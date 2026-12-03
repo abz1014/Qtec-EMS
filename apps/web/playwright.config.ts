@@ -11,7 +11,12 @@ import { defineConfig, devices } from '@playwright/test';
  *   pnpm --filter @qtech-ems/web qa    @qa suite: routes x themes x viewports, writes e2e/qa-report/
  */
 const dev = process.env.QA_SERVER === 'dev';
-const port = Number(process.env.E2E_PORT ?? (dev ? 4174 : 4173));
+const live = process.env.QA_LIVE === '1';
+// Each checkout gets its own default port (hash of its path). A fixed shared port let one worktree's run
+// silently reuse another worktree's server (a different, older build), which showed up as intermittent
+// failures in unrelated specs. E2E_PORT still overrides; a port that is already taken now fails loudly.
+const pathHash = [...process.cwd()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+const port = Number(process.env.E2E_PORT ?? 4300 + (pathHash % 500) * 2 + (dev ? 1 : 0));
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -49,11 +54,16 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: dev
-      ? `pnpm exec vite --mode mock --host 127.0.0.1 --port ${port} --strictPort`
-      : `pnpm exec vite build --mode mock --outDir dist-mock && pnpm exec vite preview --mode mock --outDir dist-mock --host 127.0.0.1 --port ${port} --strictPort`,
+    command: live
+      ? // Real-API run (scripts/run-qa-live.mjs): a normal (non-mock) build; `vite preview` proxies /api to
+        // VITE_API_TARGET, the throwaway API that script started.
+        `pnpm exec vite build --outDir dist-live && pnpm exec vite preview --outDir dist-live --host 127.0.0.1 --port ${port} --strictPort`
+      : dev
+        ? `pnpm exec vite --mode mock --host 127.0.0.1 --port ${port} --strictPort`
+        : `pnpm exec vite build --mode mock --outDir dist-mock && pnpm exec vite preview --mode mock --outDir dist-mock --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    // Opt-in only (E2E_REUSE=1, for a server you started yourself): never adopt a stranger's server.
+    reuseExistingServer: process.env.E2E_REUSE === '1',
     timeout: 240_000,
     stdout: 'ignore',
     stderr: 'pipe',

@@ -52,6 +52,10 @@
 .q-tree-item {
   outline: none;
 }
+.q-tree-item.q-tree-row:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
 .q-tree-row {
   display: flex;
   align-items: center;
@@ -69,11 +73,7 @@
   background: var(--brand-bg);
   color: var(--brand-ink);
 }
-.q-tree-item:focus-visible > .q-tree-row {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
-}
-.q-tree-item.k-group > .q-tree-row {
+.q-tree-row.k-group {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -108,6 +108,9 @@
   background: var(--surface);
   color: var(--brand-ink);
 }
+.q-tree-box.on::after {
+  content: '✓';
+}
 .q-tree-box.on {
   background: var(--brand);
   border-color: var(--brand);
@@ -118,6 +121,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.q-tree-count::after {
+  content: attr(data-count);
 }
 .q-tree-count {
   font-size: 12px;

@@ -10,6 +10,7 @@ export interface Finding {
   kind: string;
   severity: Severity;
   route: string;
+  role: string;
   theme: string;
   viewport: string;
   selector: string;
@@ -22,6 +23,7 @@ export interface RunRecord {
   slug: string;
   route: string;
   path: string;
+  role: string;
   theme: string;
   viewport: string;
   screenshot: string;
@@ -43,7 +45,12 @@ const e2eDir = path.resolve(here, '..');
 /** Output dir. QA_OUT overrides; the dev-server (React warnings) run writes beside the default one. */
 export const outDir = path.resolve(
   e2eDir,
-  process.env.QA_OUT ?? (process.env.QA_SERVER === 'dev' ? 'qa-report-dev' : 'qa-report'),
+  process.env.QA_OUT ??
+    (process.env.QA_LIVE === '1'
+      ? 'qa-report-live'
+      : process.env.QA_SERVER === 'dev'
+        ? 'qa-report-dev'
+        : 'qa-report'),
 );
 export const findingsDir = path.join(outDir, 'findings');
 export const screenshotsDir = path.join(outDir, 'screenshots');
@@ -125,9 +132,11 @@ export function mergeReports() {
   const report = {
     generatedAt: new Date().toISOString(),
     server:
-      process.env.QA_SERVER === 'dev'
-        ? 'vite dev (React dev warnings visible)'
-        : 'vite preview (production build, mock mode)',
+      process.env.QA_LIVE === '1'
+        ? 'vite preview (production build) proxying the real API on a seeded throwaway database'
+        : process.env.QA_SERVER === 'dev'
+          ? 'vite dev (React dev warnings visible)'
+          : 'vite preview (production build, mock mode)',
     totals,
     runs,
     findings,
@@ -157,7 +166,7 @@ function renderSummary(r: {
   L.push('# QA report', '');
   L.push(`Generated ${r.generatedAt} against ${r.server}.`, '');
   L.push(
-    `**${t.runs} page runs** (route x theme x viewport): **${t.errors} errors**, ${t.warnings} warnings, ${t.info} informational, ${t.allowlisted} allowlisted.`,
+    `**${t.runs} page runs** (route x role x theme x viewport): **${t.errors} errors**, ${t.warnings} warnings, ${t.info} informational, ${t.allowlisted} allowlisted.`,
     '',
   );
 
@@ -170,12 +179,12 @@ function renderSummary(r: {
   L.push(
     '## Matrix (errors / warnings per run)',
     '',
-    '| Route | Theme | Viewport | Errors | Warnings | Screenshot |',
-    '| --- | --- | --- | ---: | ---: | --- |',
+    '| Route | Role | Theme | Viewport | Errors | Warnings | Screenshot |',
+    '| --- | --- | --- | --- | ---: | ---: | --- |',
   );
   for (const run of r.runs)
     L.push(
-      `| ${run.route} | ${run.theme} | ${run.viewport} | ${run.counts.error} | ${run.counts.warn} | [png](${run.screenshot}) |`,
+      `| ${run.route} | ${run.role} | ${run.theme} | ${run.viewport} | ${run.counts.error} | ${run.counts.warn} | [png](${run.screenshot}) |`,
     );
   L.push('');
 
@@ -195,7 +204,7 @@ function renderSummary(r: {
     );
     for (const g of list) {
       const f = g[0]!;
-      const where = g.map((x) => `${x.theme}/${x.viewport}`).join(', ');
+      const where = g.map((x) => `${x.role}/${x.theme}/${x.viewport}`).join(', ');
       const shot = `[screenshot](${f.screenshot})`;
       L.push(
         `- **${f.category}:${f.kind}** \`${f.route}\` - ${f.message.replace(/\n/g, ' ').slice(0, 300)}`,
@@ -209,7 +218,7 @@ function renderSummary(r: {
     L.push('## Allowlisted', '');
     for (const f of r.allowlisted)
       L.push(
-        `- ${f.category}:${f.kind} \`${f.route}\` ${f.theme}/${f.viewport}: ${f.message.slice(0, 160)}`,
+        `- ${f.category}:${f.kind} \`${f.route}\` ${f.role}/${f.theme}/${f.viewport}: ${f.message.slice(0, 160)}`,
       );
     L.push('');
   }

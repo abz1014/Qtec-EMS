@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { auditLayout, type LayoutKind } from './layout-audit';
+import { auditLayout, findScrollRegions, scrollRegionTo, type LayoutKind } from './layout-audit';
 
 /** Proves each layout detector fires on a known-bad fixture and stays quiet on a clean one (@qa self-test). */
 const BAD = `
@@ -58,4 +58,26 @@ test('@qa layout audit is quiet on a clean page', async ({ page }) => {
   );
   const issues = (await page.evaluate(auditLayout, 50)).filter((i) => !i.kind.startsWith('font-'));
   expect(issues).toEqual([]);
+});
+
+test('@qa layout audit ignores content scrolled out of an inner scroll container, and finds it when scrolled in', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await page.setContent(`<body style="margin:0;font:16px Inter,sans-serif">
+    <header style="position:relative;z-index:5;height:60px;background:#eee"><button id="hdr">Header action</button></header>
+    <main id="m" style="height:300px;overflow-y:auto">
+      <div style="height:700px"></div>
+      <button id="low" style="display:block">Low button</button>
+    </main>
+  </body>`);
+  const hits = async () =>
+    (await page.evaluate(auditLayout, 50)).filter((i) => i.kind.startsWith('interactive'));
+  expect(await hits()).toEqual([]);
+  const regions = await page.evaluate(findScrollRegions);
+  expect(regions.map((r) => r.selector)).toContain('main#m');
+  const id = regions.find((r) => r.selector === 'main#m')!.id;
+  await page.evaluate(scrollRegionTo, [id, 'y', 10_000] as [number, 'x' | 'y', number]);
+  expect(await hits()).toEqual([]);
+  expect(await page.evaluate(() => document.getElementById('m')!.scrollTop)).toBeGreaterThan(300);
 });
