@@ -43,6 +43,7 @@ test('menu button toggles closed again', async ({ page }) => {
 test('no horizontal page scroll on any activity at 390 px', async ({ page }) => {
   for (const path of [
     '/dashboards',
+    '/diagrams',
     '/diagrams/devices/mtr-10',
     '/trends/energy',
     '/alarms/events',

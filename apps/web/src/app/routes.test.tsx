@@ -12,6 +12,9 @@ vi.mock('@/features/dashboards/DashboardsPage', () => ({
 }));
 vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
 vi.mock('@/features/events/EventsPage', () => ({ EventsPage: () => <h1>Events page</h1> }));
+vi.mock('@/features/diagrams/landing/DiagramsLanding', () => ({
+  DiagramsLanding: () => <h1>Diagrams</h1>,
+}));
 vi.mock('@/features/diagrams/device/DevicePage', async () => {
   const { useParams } = await import('react-router-dom');
   return { DevicePage: () => <h1>Meter {useParams().id}</h1> };
@@ -76,7 +79,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('legacy redirects', () => {
   const cases: [string, string, string][] = [
     ['/', '/dashboards', 'Dashboards page'],
-    ['/meters', '/diagrams/devices/m1', 'Meter m1'],
+    ['/meters', '/diagrams', 'Diagrams'],
     ['/meters/m7', '/diagrams/devices/m7', 'Meter m7'],
     ['/meters/a%20b', '/diagrams/devices/a%20b', 'Meter a b'],
     ['/energy', '/trends/energy', 'Energy page'],

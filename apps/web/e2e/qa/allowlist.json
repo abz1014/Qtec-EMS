@@ -1,4 +1,11 @@
 {
   "_comment": "Known-accepted QA findings. Each entry needs a reason; match is a regex tested against the finding message. Optional fields: category (console|network|axe|layout), kind, route, selector (substring). Keep this empty unless a finding is a reviewed, accepted exception.",
-  "entries": []
+  "entries": [
+    {
+      "category": "axe",
+      "kind": "serious:label-content-name-mismatch",
+      "route": "/diagrams",
+      "reason": "WAI-ARIA tree pattern: a treeitem is named by its own label; nested group text (children) is intentionally not part of the name. The same A12 tree is the picker used elsewhere."
+    }
+  ]
 }
