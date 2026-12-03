@@ -112,7 +112,12 @@ export class HierarchyService {
     };
   }
 
-  async save(body: unknown, expectedRevision: number, actor: Actor): Promise<HierarchyResponse> {
+  async save(
+    body: unknown,
+    expectedRevision: number,
+    actor: Actor,
+    ip: string | null = null,
+  ): Promise<HierarchyResponse> {
     const parsed = HierarchyDocSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
@@ -159,7 +164,7 @@ export class HierarchyService {
         targetType: 'site',
         targetId: doc.siteId,
         detail: { revision: result.revision, nodes: nodes.length, sha256 },
-        ip: null,
+        ip,
       });
     }
     return this.get(doc.siteId);

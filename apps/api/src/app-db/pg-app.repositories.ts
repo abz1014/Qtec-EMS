@@ -203,12 +203,16 @@ export class PgUserRepository implements UserRepository {
     );
   }
 
-  async recordFailure(id: string, lockUntil: Date | null): Promise<number> {
+  async recordFailure(id: string, lockUntil: Date | null, lockAt?: number): Promise<number> {
     const rows = await this.db.query<{ failed_count: number }>(
-      `UPDATE app_user SET failed_count = failed_count + 1, locked_until = COALESCE($2, locked_until)
+      `UPDATE app_user SET failed_count = failed_count + 1,
+              locked_until = CASE
+                WHEN $3::int IS NULL THEN COALESCE($2::timestamptz, locked_until)
+                WHEN failed_count + 1 >= $3::int THEN $2::timestamptz
+                ELSE locked_until END
         WHERE id = $1
         RETURNING failed_count`,
-      [id, lockUntil],
+      [id, lockUntil, lockAt ?? null],
     );
     return rows[0]?.failed_count ?? 0;
   }

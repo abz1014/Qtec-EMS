@@ -25,6 +25,22 @@ describe('PasswordService', () => {
     expect(await svc.verify(h, 'wrong')).toBe(false);
     expect(await svc.verify('not-a-hash', 'x')).toBe(false);
   });
+
+  it('uses the strengthened parameters and still accepts library-default hashes', async () => {
+    expect(await svc.hash('x'.repeat(12))).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=1\$/);
+    const { hash } = await import('@node-rs/argon2');
+    const legacy = await hash('legacy password');
+    expect(legacy).toMatch(/m=19456,t=2,p=1/);
+    expect(await svc.verify(legacy, 'legacy password')).toBe(true);
+  });
+
+  it('verifies in well under the 300 ms login budget', async () => {
+    const h = await svc.hash('timing check');
+    await svc.verify(h, 'timing check'); // warm up
+    const t0 = Date.now();
+    await svc.verify(h, 'timing check');
+    expect(Date.now() - t0).toBeLessThan(300);
+  });
 });
 
 describe('hashToken', () => {

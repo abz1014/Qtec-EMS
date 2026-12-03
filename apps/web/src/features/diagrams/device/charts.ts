@@ -1,5 +1,6 @@
 import {
   buildLineOption,
+  esc,
   formatValue,
   withAlpha,
   type ChartPalette,
@@ -56,7 +57,7 @@ export function buildBulletOption(i: BulletInput): EChartsCoreOption {
     tooltip: {
       trigger: 'item',
       formatter: (a: { name: string; value: number | null }) =>
-        `${a.name}: ${formatValue(a.value, unit)}`,
+        `${esc(a.name)}: ${esc(formatValue(a.value, unit))}`,
     },
     xAxis: {
       type: 'value',

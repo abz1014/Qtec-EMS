@@ -86,6 +86,7 @@ export const AUDIT_ACTIONS = [
   "user_password_reset",
   "user_sessions_revoke",
   "settings_update",
+  "hierarchy.save",
   "library_create",
   "library_update",
   "library_rename",

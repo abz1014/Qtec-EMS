@@ -94,4 +94,48 @@ describe('config', () => {
     expect(redactDsn('postgres://u:secret@db:5432/ems')).toBe('postgres://u:****@db:5432/ems');
     expect(redactDsn('postgres://db/ems')).toBe('postgres://db/ems');
   });
+
+  it('AUTH=off never combines with a non-loopback host (also with API_ALLOW_REMOTE=1)', () => {
+    expect(() =>
+      loadConfig({
+        ...base,
+        AUTH: 'off',
+        API_HOST: '0.0.0.0',
+        API_ALLOW_REMOTE: '1',
+        TLS_OFFLOAD: '1',
+      }),
+    ).toThrow(/AUTH=off is only allowed on a loopback/);
+    expect(loadConfig({ ...base, AUTH: 'off' }).auth).toBe('off');
+  });
+
+  it('session timeouts default to 12 h / 7 days and are bounded', () => {
+    expect(loadConfig(base)).toMatchObject({
+      sessionIdleMs: 12 * 3_600_000,
+      sessionAbsoluteMs: 7 * 24 * 3_600_000,
+    });
+    expect(
+      loadConfig({ ...base, SESSION_IDLE_MINUTES: '30', SESSION_ABSOLUTE_HOURS: '24' }),
+    ).toMatchObject({
+      sessionIdleMs: 30 * 60_000,
+      sessionAbsoluteMs: 24 * 3_600_000,
+    });
+    expect(() => loadConfig({ ...base, SESSION_IDLE_MINUTES: '0' })).toThrow(
+      /SESSION_IDLE_MINUTES/,
+    );
+    expect(() => loadConfig({ ...base, SESSION_ABSOLUTE_HOURS: '9999' })).toThrow(
+      /SESSION_ABSOLUTE_HOURS/,
+    );
+  });
+
+  it('TRUST_PROXY needs TLS_OFFLOAD and valid addresses; default is not to trust the header', () => {
+    expect(loadConfig(base).trustProxy).toBeUndefined();
+    expect(() => loadConfig({ ...base, TRUST_PROXY: '127.0.0.1' })).toThrow(/TLS_OFFLOAD/);
+    expect(
+      loadConfig({ ...base, TLS_OFFLOAD: '1', TRUST_PROXY: 'loopback, 10.0.0.0/8' }).trustProxy,
+    ).toEqual(['loopback', '10.0.0.0/8']);
+    for (const bad of ['evil', '10.0.0.1/99', '1.2.3.4/8/9', 'true'])
+      expect(() => loadConfig({ ...base, TLS_OFFLOAD: '1', TRUST_PROXY: bad })).toThrow(
+        /TRUST_PROXY entry/,
+      );
+  });
 });
