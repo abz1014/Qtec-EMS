@@ -25,16 +25,15 @@ import {
 import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
 import { GadgetDetailHost, GadgetPeriodHost } from './gadgets/Gadget';
-import { GadgetEditForm } from './edit/GadgetEditForm';
 import { GadgetList } from './edit/GadgetList';
+import type { ConflictAction, SaveAsValues } from './edit/dialogs';
 import {
   ConfirmDeleteDialog,
   ConflictDialog,
+  GadgetEditForm,
   RenameDialog,
   SaveAsDialog,
-  type ConflictAction,
-  type SaveAsValues,
-} from './edit/dialogs';
+} from './edit/lazy';
 import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
 import './dashboards.css';
 import './edit/edit.css';
