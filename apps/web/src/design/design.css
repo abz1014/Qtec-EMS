@@ -210,7 +210,7 @@
   text-align: center;
   color: var(--muted);
 }
-.q-empty h3 {
+.q-empty :is(h1, h2, h3) {
   color: var(--ink);
   font-weight: 600;
 }

@@ -117,6 +117,41 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
     return !!c.webkitLineClamp && c.webkitLineClamp !== 'none';
   };
 
+  /**
+   * The part of `box` (default: the element's own box) that is actually painted: intersected with every
+   * clipping ancestor (overflow hidden/clip/auto/scroll). Content scrolled out of an inner scroll container
+   * still has page coordinates beneath the header, but nobody can see or click it there. null = fully
+   * clipped away. position:fixed escapes ancestor clipping; position:absolute escapes non-positioned ones.
+   */
+  const visibleBox = (el: Element, box?: DOMRect): DOMRect | null => {
+    let l = (box ?? el.getBoundingClientRect()).left;
+    let t = (box ?? el.getBoundingClientRect()).top;
+    let r = (box ?? el.getBoundingClientRect()).right;
+    let b = (box ?? el.getBoundingClientRect()).bottom;
+    let escaping = css(el).position === 'absolute';
+    if (css(el).position === 'fixed') return new DOMRect(l, t, r - l, b - t);
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const c = css(a);
+      if (escaping && c.position === 'static') continue;
+      escaping = c.position === 'absolute';
+      if (c.position === 'fixed') escaping = false;
+      const cx = c.overflowX !== 'visible';
+      const cy = c.overflowY !== 'visible';
+      if (!cx && !cy) continue;
+      const ar = a.getBoundingClientRect();
+      if (cx) {
+        l = Math.max(l, ar.left + a.clientLeft);
+        r = Math.min(r, ar.left + a.clientLeft + a.clientWidth);
+      }
+      if (cy) {
+        t = Math.max(t, ar.top + a.clientTop);
+        b = Math.min(b, ar.top + a.clientTop + a.clientHeight);
+      }
+      if (r - l <= 0.5 || b - t <= 0.5) return null;
+    }
+    return new DOMRect(l, t, r - l, b - t);
+  };
+
   const all = Array.from(document.body.querySelectorAll('*')).filter(
     (el) => !/^(SCRIPT|STYLE|LINK|META|TITLE|NOSCRIPT|BR|HEAD)$/.test(el.tagName),
   );
@@ -175,6 +210,8 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
   interface TextItem {
     el: Element;
     rects: DOMRect[];
+    /** rects limited to what is painted (see visibleBox); empty when scrolled/clipped out of sight. */
+    vis: DOMRect[];
   }
   const texts: TextItem[] = [];
   for (const el of all) {
@@ -195,7 +232,12 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
         rects.push(new DOMRect(q.left, q.top + trim, q.width, q.height - 2 * trim));
       }
     }
-    if (rects.length) texts.push({ el, rects });
+    if (rects.length)
+      texts.push({
+        el,
+        rects,
+        vis: rects.map((q) => visibleBox(el, q)).filter((q): q is DOMRect => q !== null),
+      });
   }
 
   // 3. Text clipped by a clipping ancestor (intentional ellipsis / line clamp excluded).
@@ -231,7 +273,7 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
   }
 
   // 4. Overlapping visible text boxes (excluding ancestry, tooltips/menus and other layered UI).
-  const overlay = texts.filter((t) => !layered(t.el));
+  const overlay = texts.filter((t) => t.vis.length && !layered(t.el));
   const hit = (a: DOMRect, b: DOMRect) => {
     const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
     const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
@@ -242,7 +284,7 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
       const a = overlay[i]!;
       const b = overlay[j]!;
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-      if (a.rects.some((ra) => b.rects.some((rb) => hit(ra, rb))))
+      if (a.vis.some((ra) => b.vis.some((rb) => hit(ra, rb))))
         add(
           'text-overlap',
           'error',
@@ -260,6 +302,7 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
     (el) => !(el as HTMLButtonElement).disabled && el.getAttribute('aria-hidden') !== 'true',
   );
   const shown: Element[] = [];
+  const shownVis = new Map<Element, DOMRect>();
   for (const el of interactive) {
     const r = el.getBoundingClientRect();
     const c = css(el);
@@ -283,6 +326,8 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
       continue;
     }
     shown.push(el);
+    const vb = visibleBox(el);
+    if (vb) shownVis.set(el, vb);
   }
   for (let i = 0; i < shown.length; i++) {
     for (let j = i + 1; j < shown.length; j++) {
@@ -290,12 +335,15 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
       const b = shown[j]!;
       if (a.contains(b) || b.contains(a)) continue;
       if (layered(a) || layered(b)) continue;
-      if (hit(a.getBoundingClientRect(), b.getBoundingClientRect()))
+      const va = shownVis.get(a);
+      const vb = shownVis.get(b);
+      if (va && vb && hit(va, vb))
         add('interactive-overlap', 'error', a, `control overlaps ${selectorOf(b)}`, selectorOf(b));
     }
   }
   for (const el of shown) {
-    const r = el.getBoundingClientRect();
+    const r = shownVis.get(el);
+    if (!r) continue; // scrolled or clipped out of sight
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
     if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) continue;
@@ -406,4 +454,70 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
     );
 
   return issues;
+}
+
+export interface ScrollRegion {
+  /** data-qa-scroll value, or -1 for the document itself. */
+  id: number;
+  axis: 'x' | 'y';
+  selector: string;
+  client: number;
+  scroll: number;
+}
+
+/**
+ * Finds every inner scroll container (the app scrolls inside <main>, so a full-page screenshot and a
+ * single audit at scrollTop 0 never see most of the page) and tags it with data-qa-scroll. Serialised into
+ * the page like auditLayout: self-contained.
+ */
+export function findScrollRegions(): ScrollRegion[] {
+  const out: ScrollRegion[] = [];
+  const name = (el: Element) =>
+    el.id
+      ? `${el.tagName.toLowerCase()}#${el.id}`
+      : `${el.tagName.toLowerCase()}${(el.getAttribute('class') ?? '')
+          .trim()
+          .split(/\s+/)
+          .filter((c) => /^[A-Za-z_][\w-]*$/.test(c))
+          .slice(0, 2)
+          .map((c) => '.' + c)
+          .join('')}`;
+  const de = document.documentElement;
+  if (de.scrollHeight > window.innerHeight + 1)
+    out.push({
+      id: -1,
+      axis: 'y',
+      selector: 'document',
+      client: window.innerHeight,
+      scroll: de.scrollHeight,
+    });
+  let n = 0;
+  for (const el of Array.from(document.body.querySelectorAll('*'))) {
+    const c = getComputedStyle(el);
+    const h = el as HTMLElement;
+    if (!h.checkVisibility?.({ checkVisibilityCSS: true })) continue;
+    for (const axis of ['y', 'x'] as const) {
+      const ov = axis === 'y' ? c.overflowY : c.overflowX;
+      if (ov !== 'auto' && ov !== 'scroll') continue;
+      const client = axis === 'y' ? h.clientHeight : h.clientWidth;
+      const scroll = axis === 'y' ? h.scrollHeight : h.scrollWidth;
+      if (client > 0 && scroll > client + 1) {
+        h.setAttribute('data-qa-scroll', String(n));
+        out.push({ id: n++, axis, selector: name(el), client, scroll });
+      }
+    }
+  }
+  return out;
+}
+
+/** Scroll a region (or the document) to `pos` along `axis`. */
+export function scrollRegionTo([id, axis, pos]: [number, 'x' | 'y', number]): void {
+  if (id === -1) {
+    window.scrollTo(0, pos);
+    return;
+  }
+  const el = document.querySelector(`[data-qa-scroll="${id}"]`);
+  if (!el) return;
+  if (axis === 'y') el.scrollTop = pos;
+  else el.scrollLeft = pos;
 }

@@ -86,7 +86,9 @@ export function Shell() {
             </NavLink>
           ))}
         </nav>
-        <p className="ml-auto text-[11px] text-muted">All times Asia/Karachi (PKT, UTC+5)</p>
+        <aside aria-label="Time zone" className="ml-auto">
+          <p className="text-[11px] text-muted">All times Asia/Karachi (PKT, UTC+5)</p>
+        </aside>
       </div>
 
       {open && (

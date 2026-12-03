@@ -9,10 +9,7 @@ test('mock mode renders the sources picker and resolves a selection', async ({ p
   await expect(tree).toBeVisible();
   await expect(tree.getByRole('treeitem', { name: 'Demo Plant' })).toBeVisible();
   await expect(tree.getByRole('treeitem', { name: /^Unassigned/ })).toBeVisible();
-  await tree
-    .getByRole('treeitem', { name: /^Production/ })
-    .locator('> .q-tree-row')
-    .click();
+  await tree.getByRole('treeitem', { name: /^Production/ }).click();
   await expect(page.getByText('sum of 1 meter')).toBeVisible();
   expect(seen.consoleEntries).toEqual([]);
 });

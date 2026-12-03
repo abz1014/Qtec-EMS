@@ -21,7 +21,8 @@
     "bench": "node scripts/run-bench.mjs",
     "budget": "node scripts/check-bundle.mjs",
     "qa": "node scripts/run-qa.mjs",
-    "qa:react": "node scripts/run-qa.mjs --dev"
+    "qa:react": "node scripts/run-qa.mjs --dev",
+    "qa:live": "node scripts/run-qa-live.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",

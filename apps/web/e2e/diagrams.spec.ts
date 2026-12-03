@@ -54,7 +54,6 @@ for (const theme of ['light', 'dark'] as const) {
         await page
           .getByRole('tree', { name: 'Hierarchy' })
           .getByRole('treeitem', { name: /^Production$/ })
-          .locator('> .q-tree-row')
           .click();
         await expect(page).toHaveURL(/node=prod/);
         await expect(page.getByRole('link', { name: /^Compressor Room/ })).toBeVisible();

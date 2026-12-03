@@ -68,7 +68,7 @@ function Tile({
         <span className="q-val text-3xl font-semibold">{value}</span>
         {unit && <span className="text-xs font-medium text-muted">{unit}</span>}
       </div>
-      {note && <div className="mt-1 truncate text-[11px] text-muted">{note}</div>}
+      {note && <div className="mt-1 text-[11px] text-muted">{note}</div>}
     </div>
   );
 }
@@ -376,7 +376,12 @@ export function EnergyPage() {
           </Panel>
 
           <Panel aria-label="Per-meter breakdown" title="Ranking by meter">
-            <div className="overflow-x-auto">
+            <div
+              className="overflow-x-auto"
+              role="region"
+              aria-label="Per-meter ranking table"
+              tabIndex={0}
+            >
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
                   <tr className="text-left text-xs text-muted">

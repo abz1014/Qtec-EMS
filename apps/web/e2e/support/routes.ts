@@ -4,7 +4,16 @@ export interface AppRoute {
   path: string;
   /** Text of the page's level-1 heading. */
   heading: string | RegExp;
+  /** Lowest role that can use the page; lower roles see the access-denied notice instead. */
+  minRole?: Role;
+  /** Loaded signed out (mock `?mockAuth=out`), once, whatever the role. */
+  signedOut?: boolean;
 }
+
+export type Role = 'viewer' | 'operator' | 'engineer' | 'admin';
+export const ROLES: readonly Role[] = ['viewer', 'operator', 'engineer', 'admin'];
+export const ACCESS_DENIED_HEADING = 'You do not have access to this page';
+export const roleAtLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min);
 
 export const ROUTES: AppRoute[] = [
   { name: 'dashboards', path: '/dashboards', heading: 'Plant Summary' },
@@ -21,6 +30,9 @@ export const ROUTES: AppRoute[] = [
   { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
   { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
+  { name: 'setup-users', path: '/setup/users', heading: 'Users', minRole: 'admin' },
+  { name: 'account', path: '/account', heading: 'My account' },
+  { name: 'login', path: '/login', heading: 'Sign in', signedOut: true },
 ];
 
 export const NAV_LABELS = [
