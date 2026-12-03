@@ -123,16 +123,21 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
    * still has page coordinates beneath the header, but nobody can see or click it there. null = fully
    * clipped away. position:fixed escapes ancestor clipping; position:absolute escapes non-positioned ones.
    */
-  const visibleBox = (el: Element, box?: DOMRect): DOMRect | null => {
+  const visibleBox = (el: Element, box?: DOMRect, includeSelf = false): DOMRect | null => {
     let l = (box ?? el.getBoundingClientRect()).left;
     let t = (box ?? el.getBoundingClientRect()).top;
     let r = (box ?? el.getBoundingClientRect()).right;
     let b = (box ?? el.getBoundingClientRect()).bottom;
     let escaping = css(el).position === 'absolute';
     if (css(el).position === 'fixed') return new DOMRect(l, t, r - l, b - t);
-    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+    // `includeSelf`: text drawn by an overflow:hidden element is itself cut at that element's box.
+    for (
+      let a: Element | null = includeSelf ? el : el.parentElement;
+      a && a !== document.documentElement;
+      a = a.parentElement
+    ) {
       const c = css(a);
-      if (escaping && c.position === 'static') continue;
+      if (a !== el && escaping && c.position === 'static') continue;
       escaping = c.position === 'absolute';
       if (c.position === 'fixed') escaping = false;
       const cx = c.overflowX !== 'visible';
@@ -236,7 +241,7 @@ export function auditLayout(maxPerKind: number): LayoutIssue[] {
       texts.push({
         el,
         rects,
-        vis: rects.map((q) => visibleBox(el, q)).filter((q): q is DOMRect => q !== null),
+        vis: rects.map((q) => visibleBox(el, q, true)).filter((q): q is DOMRect => q !== null),
       });
   }
 

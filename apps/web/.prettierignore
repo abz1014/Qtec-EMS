@@ -7,3 +7,5 @@ e2e/test-results
 e2e/playwright-report
 e2e/qa-report
 e2e/qa-report-dev
+dist-live
+e2e/qa-report-live

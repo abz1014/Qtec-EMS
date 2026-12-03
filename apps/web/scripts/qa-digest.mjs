@@ -18,4 +18,5 @@ for (const f of fs.readdirSync(dir)) {
 const byType = {};
 for (const [k, v] of rows) byType[k.split(' | ')[0]] = (byType[k.split(' | ')[0]] ?? 0) + v.c;
 console.log('total findings', n, JSON.stringify(byType, null, 1));
-for (const [k, v] of [...rows].sort()) console.log(v.c, k, '  <', [...v.who].slice(0, 3).join(', '));
+for (const [k, v] of [...rows].sort())
+  console.log(v.c, k, '  <', [...v.who].slice(0, 3).join(', '));

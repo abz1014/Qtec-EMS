@@ -168,6 +168,7 @@ export function AccountPage() {
         </>
       ) : (
         <EmptyState
+          as="h2"
           title="Local access"
           description="Sign-in is turned off on this installation, so there are no accounts or sessions to manage."
         />

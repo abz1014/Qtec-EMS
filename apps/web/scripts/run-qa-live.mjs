@@ -221,7 +221,10 @@ async function main() {
     ],
     { encoding: 'utf8' },
   );
-  if (mig.status !== 0) throw new Error(`migrations failed:\n${mig.stdout}\n${mig.stderr}`.replaceAll(password, '****'));
+  if (mig.status !== 0)
+    throw new Error(
+      `migrations failed:\n${mig.stdout}\n${mig.stderr}`.replaceAll(password, '****'),
+    );
 
   const c = new Client({ connectionString: dsn });
   await c.connect();
@@ -245,7 +248,10 @@ async function main() {
     ],
     { cwd: apiDir, env, encoding: 'utf8' },
   );
-  if (imp.status !== 0) throw new Error(`hierarchy import failed:\n${imp.stdout}\n${imp.stderr}`.replaceAll(password, '****'));
+  if (imp.status !== 0)
+    throw new Error(
+      `hierarchy import failed:\n${imp.stdout}\n${imp.stderr}`.replaceAll(password, '****'),
+    );
 
   const apiPort = await freePort(3400 + Math.floor(Math.random() * 400));
   api = spawn('node', ['dist/main.js'], {
@@ -256,6 +262,9 @@ async function main() {
       API_PORT: String(apiPort),
       AUTH: 'off',
       LIVE_URL: 'off',
+      // Seeded data ends when seeding ran, with no collector behind it: widen the "online" window so the
+      // three running meters stay online for the whole run (the offline meter is 2 h stale).
+      ONLINE_THRESHOLD_S: '3600',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
