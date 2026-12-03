@@ -29,7 +29,7 @@ test('every activity is reachable and activatable by keyboard alone', async ({ p
   await page.goto('/dashboards');
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
   const expected: Record<string, string> = {
-    Diagrams: '/diagrams/devices/mtr-10',
+    Diagrams: '/diagrams',
     Trends: '/trends/energy',
     Alarms: '/alarms/events',
     Reports: '/reports',

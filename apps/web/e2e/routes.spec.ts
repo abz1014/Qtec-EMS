@@ -2,13 +2,15 @@ import { expect, test } from '@playwright/test';
 import { NAV_LABELS, ROUTES } from './support/routes';
 import { settle, watchPage } from './support/watch';
 
+const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 for (const route of ROUTES) {
   test(`renders ${route.path}`, async ({ page }) => {
     const seen = watchPage(page);
     await page.goto(route.path);
     await settle(page);
 
-    await expect(page).toHaveURL(new RegExp(`${route.path}$`));
+    await expect(page).toHaveURL(new RegExp(`${escapeRe(route.path)}$`));
     const h1 = page.getByRole('heading', { level: 1 }).first();
     await expect(h1).toHaveText(route.heading);
     await expect(page.locator('main#main')).toBeVisible();
@@ -38,6 +40,7 @@ test('active activity is marked with aria-current', async ({ page }) => {
     ['/alarms/events', 'Alarms'],
     ['/reports', 'Reports'],
     ['/saved-reports', 'Saved Reports'],
+    ['/diagrams', 'Diagrams'],
     ['/diagrams/devices/mtr-10', 'Diagrams'],
   ] as const) {
     await page.goto(path);
