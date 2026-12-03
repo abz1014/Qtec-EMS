@@ -1,0 +1,526 @@
+import { randomUUID } from 'node:crypto';
+import { HierarchyKind, HierarchyNode, layoutHierarchy } from '@qtech-ems/contracts';
+import { MssqlAppDb, big, json, nv } from './mssql-app-db';
+import {
+  AuditEvent,
+  AuditRecord,
+  AuditRepository,
+  DuplicateError,
+  HierarchyReplaceResult,
+  HierarchyRepository,
+  HierarchyRevisionRecord,
+  HierarchyState,
+  NewSession,
+  NewUser,
+  Role,
+  SessionRecord,
+  SessionRepository,
+  SettingRecord,
+  SettingsRepository,
+  SiteDevice,
+  UserRecord,
+  UserRepository,
+} from './app.repositories';
+
+/*
+ * SQL Server implementations of the app-schema repositories (migration 0008, role ems_app_role).
+ * Same contract as pg-app.repositories.ts: API-generated lowercase uuid ids, optimistic revision
+ * checks, JSON stored in nvarchar(max) and parsed on read, UTC datetime2(6) read back as Date.
+ * Tables are schema-qualified; site/device are read from dbo.
+ */
+
+interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  password_hash: string;
+  disabled: boolean;
+  failed_count: number;
+  locked_until: Date | null;
+  password_changed_at: Date;
+}
+
+interface SessionRow {
+  id: string;
+  token_hash: string;
+  user_id: string;
+  created_at: Date;
+  last_seen_at: Date;
+  expires_at: Date;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+interface SettingRow {
+  site_id: string;
+  key: string;
+  value: string;
+  updated_at: Date;
+}
+
+interface AuditRow {
+  id: string;
+  time: Date;
+  actor_id: string | null;
+  actor_name: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  detail: string;
+  ip: string | null;
+}
+
+const USER_COLS =
+  'id, username, display_name, role, password_hash, disabled, failed_count, locked_until, password_changed_at';
+const SETTING_COLS = 'site_id, [key] AS [key], value, updated_at';
+const SESSION_COLS =
+  'id, token_hash, user_id, created_at, last_seen_at, expires_at, ip, user_agent';
+
+const toUser = (r: UserRow): UserRecord => ({
+  id: r.id,
+  username: r.username,
+  displayName: r.display_name,
+  role: r.role,
+  passwordHash: r.password_hash,
+  disabled: Boolean(r.disabled),
+  failedCount: r.failed_count,
+  lockedUntil: r.locked_until,
+  passwordChangedAt: r.password_changed_at,
+});
+
+const toSession = (r: SessionRow): SessionRecord => ({
+  id: r.id,
+  tokenHash: r.token_hash,
+  userId: r.user_id,
+  createdAt: r.created_at,
+  lastSeenAt: r.last_seen_at,
+  expiresAt: r.expires_at,
+  ip: r.ip,
+  userAgent: r.user_agent,
+});
+
+const toSetting = (r: SettingRow): SettingRecord => ({
+  siteId: r.site_id,
+  key: r.key,
+  value: JSON.parse(r.value) as unknown,
+  updatedAt: r.updated_at,
+});
+
+/** 2627 unique constraint, 2601 unique index. */
+const isUniqueViolation = (err: unknown): boolean => {
+  const n = (err as { number?: number }).number;
+  return n === 2627 || n === 2601;
+};
+
+export class MssqlUserRepository implements UserRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async create(user: NewUser): Promise<UserRecord> {
+    try {
+      const rows = await this.db.query<UserRow>(
+        `INSERT INTO app.app_user (id, username, display_name, role, password_hash)
+         OUTPUT ${USER_COLS.split(', ')
+           .map((c) => `inserted.${c}`)
+           .join(', ')}
+         VALUES (@p1, @p2, @p3, @p4, @p5)`,
+        [randomUUID(), user.username, nv(user.displayName), user.role, user.passwordHash],
+      );
+      return toUser(rows[0]);
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new DuplicateError(`username "${user.username}" exists`);
+      throw err;
+    }
+  }
+
+  async findById(id: string): Promise<UserRecord | null> {
+    const rows = await this.db.query<UserRow>(
+      `SELECT ${USER_COLS} FROM app.app_user WHERE id = @p1`,
+      [id],
+    );
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+
+  async findByUsername(username: string): Promise<UserRecord | null> {
+    const rows = await this.db.query<UserRow>(
+      `SELECT ${USER_COLS} FROM app.app_user WHERE username = @p1`,
+      [username],
+    );
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+
+  async list(): Promise<UserRecord[]> {
+    const rows = await this.db.query<UserRow>(
+      `SELECT ${USER_COLS} FROM app.app_user ORDER BY username`,
+    );
+    return rows.map(toUser);
+  }
+
+  async count(): Promise<number> {
+    const rows = await this.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM app.app_user');
+    return Number(rows[0].n);
+  }
+
+  async countActiveAdmins(): Promise<number> {
+    const rows = await this.db.query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM app.app_user WHERE role = 'admin' AND disabled = 0`,
+    );
+    return Number(rows[0].n);
+  }
+
+  async setRole(id: string, role: Role): Promise<boolean> {
+    return (
+      (await this.db.execute('UPDATE app.app_user SET role = @p2 WHERE id = @p1', [id, role])) > 0
+    );
+  }
+
+  async setDisabled(id: string, disabled: boolean): Promise<boolean> {
+    return (
+      (await this.db.execute('UPDATE app.app_user SET disabled = @p2 WHERE id = @p1', [
+        id,
+        disabled,
+      ])) > 0
+    );
+  }
+
+  async setPassword(id: string, passwordHash: string): Promise<boolean> {
+    return (
+      (await this.db.execute(
+        `UPDATE app.app_user SET password_hash = @p2, password_changed_at = SYSUTCDATETIME(),
+                failed_count = 0, locked_until = NULL
+          WHERE id = @p1`,
+        [id, passwordHash],
+      )) > 0
+    );
+  }
+
+  async recordFailure(id: string, lockUntil: Date | null): Promise<number> {
+    const rows = await this.db.query<{ failed_count: number }>(
+      `UPDATE app.app_user SET failed_count = failed_count + 1,
+              locked_until = COALESCE(CAST(@p2 AS datetime2(6)), locked_until)
+       OUTPUT inserted.failed_count
+        WHERE id = @p1`,
+      [id, lockUntil],
+    );
+    return rows[0]?.failed_count ?? 0;
+  }
+
+  async recordSuccess(id: string): Promise<void> {
+    await this.db.execute(
+      'UPDATE app.app_user SET failed_count = 0, locked_until = NULL WHERE id = @p1',
+      [id],
+    );
+  }
+}
+
+export class MssqlSessionRepository implements SessionRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async create(s: NewSession): Promise<SessionRecord> {
+    const rows = await this.db.query<SessionRow>(
+      `INSERT INTO app.user_session (id, token_hash, user_id, expires_at, ip, user_agent)
+       OUTPUT inserted.id, inserted.token_hash, inserted.user_id, inserted.created_at,
+              inserted.last_seen_at, inserted.expires_at, inserted.ip, inserted.user_agent
+       VALUES (@p1, @p2, @p3, @p4, @p5, @p6)`,
+      [randomUUID(), s.tokenHash, s.userId, s.expiresAt, s.ip, nv(s.userAgent)],
+    );
+    return toSession(rows[0]);
+  }
+
+  async findByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
+    const rows = await this.db.query<SessionRow>(
+      `SELECT ${SESSION_COLS} FROM app.user_session WHERE token_hash = @p1`,
+      [tokenHash],
+    );
+    return rows[0] ? toSession(rows[0]) : null;
+  }
+
+  async listForUser(userId: string, now: Date): Promise<SessionRecord[]> {
+    const rows = await this.db.query<SessionRow>(
+      `SELECT ${SESSION_COLS} FROM app.user_session
+        WHERE user_id = @p1 AND expires_at > @p2 ORDER BY created_at DESC, id`,
+      [userId, now],
+    );
+    return rows.map(toSession);
+  }
+
+  async touch(id: string, lastSeenAt: Date, expiresAt: Date): Promise<boolean> {
+    return (
+      (await this.db.execute(
+        'UPDATE app.user_session SET last_seen_at = @p2, expires_at = @p3 WHERE id = @p1',
+        [id, lastSeenAt, expiresAt],
+      )) > 0
+    );
+  }
+
+  async delete(id: string): Promise<boolean> {
+    return (await this.db.execute('DELETE FROM app.user_session WHERE id = @p1', [id])) > 0;
+  }
+
+  deleteForUser(userId: string): Promise<number> {
+    return this.db.execute('DELETE FROM app.user_session WHERE user_id = @p1', [userId]);
+  }
+
+  deleteExpired(now: Date): Promise<number> {
+    return this.db.execute('DELETE FROM app.user_session WHERE expires_at < @p1', [now]);
+  }
+}
+
+export class MssqlSettingsRepository implements SettingsRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async get(siteId: string, key: string): Promise<SettingRecord | null> {
+    const rows = await this.db.query<SettingRow>(
+      `SELECT ${SETTING_COLS} FROM app.site_setting WHERE site_id = @p1 AND [key] = @p2`,
+      [siteId, key],
+    );
+    return rows[0] ? toSetting(rows[0]) : null;
+  }
+
+  async list(siteId: string): Promise<SettingRecord[]> {
+    const rows = await this.db.query<SettingRow>(
+      `SELECT ${SETTING_COLS} FROM app.site_setting WHERE site_id = @p1 ORDER BY [key]`,
+      [siteId],
+    );
+    return rows.map(toSetting);
+  }
+
+  /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
+  async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+    if (value === null || typeof value !== 'object') {
+      throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
+    }
+    const text = json(value);
+    const update = () =>
+      this.db.execute(
+        `UPDATE app.site_setting SET value = @p3, updated_at = SYSUTCDATETIME()
+          WHERE site_id = @p1 AND [key] = @p2`,
+        [siteId, key, text],
+      );
+    if ((await update()) === 0) {
+      try {
+        await this.db.execute(
+          'INSERT INTO app.site_setting (site_id, [key], value) VALUES (@p1, @p2, @p3)',
+          [siteId, key, text],
+        );
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+        await update();
+      }
+    }
+    return (await this.get(siteId, key)) as SettingRecord;
+  }
+}
+
+export class MssqlAuditRepository implements AuditRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async record(e: AuditEvent): Promise<void> {
+    await this.db.execute(
+      `INSERT INTO app.audit_event (actor_id, actor_name, action, target_type, target_id, detail, ip)
+       VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7)`,
+      [e.actorId, nv(e.actorName), e.action, e.targetType, e.targetId, json(e.detail ?? {}), e.ip],
+    );
+  }
+
+  async list(limit: number, beforeId?: string): Promise<AuditRecord[]> {
+    const rows = await this.db.query<AuditRow>(
+      `SELECT TOP (@p1) CAST(id AS varchar(20)) AS id, [time], actor_id, actor_name, action,
+              target_type, target_id, detail, ip
+         FROM app.audit_event
+        WHERE (@p2 IS NULL OR id < @p2)
+        ORDER BY id DESC`,
+      [limit, big(beforeId ?? null)],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      time: r.time,
+      actorId: r.actor_id,
+      actorName: r.actor_name,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      detail: JSON.parse(r.detail) as unknown,
+      ip: r.ip,
+    }));
+  }
+}
+
+interface NodeRow {
+  id: string;
+  parent_id: string | null;
+  kind: HierarchyKind;
+  name: string;
+  device_id: string | null;
+  is_total: boolean;
+  sort_order: number;
+  path: string;
+  depth: number;
+}
+
+interface RevisionRow {
+  id: string;
+  sha256: string;
+  doc?: string;
+  created_by: string;
+  created_at: Date;
+}
+
+export class MssqlHierarchyRepository implements HierarchyRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async siteExists(siteId: string): Promise<boolean> {
+    const rows = await this.db.query('SELECT 1 AS x FROM dbo.site WHERE id = @p1', [siteId]);
+    return rows.length > 0;
+  }
+
+  async listSiteIds(): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>('SELECT id FROM dbo.site ORDER BY id');
+    return rows.map((r) => r.id);
+  }
+
+  async listSiteDevices(siteId: string): Promise<SiteDevice[]> {
+    const rows = await this.db.query<SiteDevice>(
+      'SELECT id, name, enabled FROM dbo.device WHERE site_id = @p1 ORDER BY id',
+      [siteId],
+    );
+    return rows.map((r) => ({ id: r.id, name: r.name, enabled: Boolean(r.enabled) }));
+  }
+
+  async getCurrent(siteId: string): Promise<HierarchyState> {
+    const rev = await this.db.query<{ id: string }>(
+      `SELECT TOP (1) CAST(id AS varchar(20)) AS id FROM app.hierarchy_revision
+        WHERE site_id = @p1 ORDER BY id DESC`,
+      [siteId],
+    );
+    const rows = await this.db.query<NodeRow>(
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, path, depth
+         FROM app.hierarchy_node WHERE site_id = @p1 ORDER BY depth, sort_order, id`,
+      [siteId],
+    );
+    const nodes = layoutHierarchy(
+      rows.map((r) => ({
+        id: r.id,
+        parentId: r.parent_id,
+        kind: r.kind,
+        name: r.name,
+        deviceId: r.device_id,
+        isTotal: Boolean(r.is_total),
+        sortOrder: r.sort_order,
+      })),
+    );
+    return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
+  }
+
+  async replace(
+    siteId: string,
+    expectedRevision: number,
+    nodes: readonly HierarchyNode[],
+    doc: unknown,
+    sha256: string,
+    createdBy: string,
+  ): Promise<HierarchyReplaceResult> {
+    return this.db.transaction<HierarchyReplaceResult>(async (tx) => {
+      // Serialise concurrent saves of the same site; released when the transaction ends.
+      const lock = await tx.query<{ rc: number }>(
+        `DECLARE @rc int;
+         EXEC @rc = sp_getapplock @Resource = @p1, @LockMode = 'Exclusive',
+              @LockOwner = 'Transaction', @LockTimeout = 10000;
+         SELECT @rc AS rc;`,
+        [`hierarchy:${siteId}`],
+      );
+      if (lock[0].rc < 0)
+        throw new Error(`hierarchy lock for site "${siteId}" not acquired (${lock[0].rc})`);
+      const cur = await tx.query<{ id: string; sha256: string }>(
+        `SELECT TOP (1) CAST(id AS varchar(20)) AS id, sha256 FROM app.hierarchy_revision
+          WHERE site_id = @p1 ORDER BY id DESC`,
+        [siteId],
+      );
+      const current = cur[0] ? Number(cur[0].id) : 0;
+      if (current !== expectedRevision) return { kind: 'conflict', currentRevision: current };
+      if (cur[0] && cur[0].sha256 === sha256) {
+        return { kind: 'ok', revision: current, changed: false };
+      }
+      // One statement: the self-FK is checked at statement end, so parents and children go together.
+      await tx.execute('DELETE FROM app.hierarchy_node WHERE site_id = @p1', [siteId]);
+      for (const n of nodes) {
+        // `nodes` is parents-first, so the self-FK is satisfied row by row.
+        await tx.execute(
+          `INSERT INTO app.hierarchy_node
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, path, depth)
+           VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+          [
+            siteId,
+            n.id,
+            n.parentId,
+            n.kind,
+            nv(n.name),
+            n.deviceId,
+            n.isTotal,
+            n.sortOrder,
+            n.path,
+            n.depth,
+          ],
+        );
+      }
+      const ins = await tx.query<{ id: string }>(
+        `INSERT INTO app.hierarchy_revision (site_id, sha256, doc, created_by)
+         OUTPUT CAST(inserted.id AS varchar(20)) AS id
+         VALUES (@p1, @p2, @p3, @p4)`,
+        [siteId, sha256, json(doc), nv(createdBy)],
+      );
+      return { kind: 'ok', revision: Number(ins[0].id), changed: true };
+    });
+  }
+
+  async listRevisions(siteId: string, limit: number, before?: number) {
+    const rows = await this.db.query<RevisionRow>(
+      `SELECT TOP (@p2) CAST(id AS varchar(20)) AS id, sha256, created_by, created_at
+         FROM app.hierarchy_revision
+        WHERE site_id = @p1 AND (@p3 IS NULL OR id < @p3)
+        ORDER BY id DESC`,
+      [siteId, limit, big(before ?? null)],
+    );
+    return rows.map((r) => ({
+      revision: Number(r.id),
+      sha256: r.sha256,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async getRevision(siteId: string, revision: number): Promise<HierarchyRevisionRecord | null> {
+    const rows = await this.db.query<RevisionRow>(
+      `SELECT CAST(id AS varchar(20)) AS id, sha256, doc, created_by, created_at
+         FROM app.hierarchy_revision WHERE site_id = @p1 AND id = @p2`,
+      [siteId, big(revision)],
+    );
+    const r = rows[0];
+    return r
+      ? {
+          revision: Number(r.id),
+          sha256: r.sha256,
+          createdBy: r.created_by,
+          createdAt: r.created_at,
+          doc: JSON.parse(r.doc as string) as unknown,
+        }
+      : null;
+  }
+}
+
+/** All app-schema repositories on one SQL Server pool. */
+export class MssqlAppRepositories {
+  readonly users: UserRepository;
+  readonly sessions: SessionRepository;
+  readonly settings: SettingsRepository;
+  readonly audit: AuditRepository;
+  readonly hierarchy: HierarchyRepository;
+
+  constructor(db: MssqlAppDb) {
+    this.users = new MssqlUserRepository(db);
+    this.sessions = new MssqlSessionRepository(db);
+    this.settings = new MssqlSettingsRepository(db);
+    this.audit = new MssqlAuditRepository(db);
+    this.hierarchy = new MssqlHierarchyRepository(db);
+  }
+}
