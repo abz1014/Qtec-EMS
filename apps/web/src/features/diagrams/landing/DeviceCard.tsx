@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Pill, QualityValue } from '@/design';
 import { fmtAmps, fmtHz, fmtKw, fmtKwh, fmtPf, fmtVolts } from '@/shared/lib/format';
 import { fmtOfflineLabel } from '@/shared/lib/time';
-import type { MeterRow } from '@/features/overview/model';
+import type { MeterRow } from '@/shared/live/meterRows';
 import type { LandingCard } from './model';
 
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {

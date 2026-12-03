@@ -1,11 +1,11 @@
 export type DotTone = 'good' | 'warn' | 'bad' | 'live' | 'idle';
 
 const COLOR: Record<DotTone, string> = {
-  good: 'text-good',
+  good: 'text-ok',
   warn: 'text-warn',
   bad: 'text-bad',
-  live: 'text-live',
-  idle: 'text-faint',
+  live: 'text-s2',
+  idle: 'text-nd',
 };
 
 export interface StatusDotProps {

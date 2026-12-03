@@ -16,11 +16,11 @@ export function LiveIndicator() {
       role="status"
       aria-live="polite"
       title={v.hint}
-      className="flex items-center gap-2 rounded-full border border-line/40 bg-surface/50 px-3 py-1.5 text-sm"
+      className="flex items-center gap-2 rounded-full border border-head bg-surface/50 px-3 py-1.5 text-sm"
     >
       <StatusDot tone={v.tone} pulse={status === 'live'} label={v.hint} />
       <span className="font-medium">{v.text}</span>
-      {status === 'down' && <span className="hidden text-xs text-dim lg:inline">every 5 s</span>}
+      {status === 'down' && <span className="hidden text-xs text-muted lg:inline">every 5 s</span>}
     </div>
   );
 }

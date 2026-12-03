@@ -16,6 +16,13 @@ Override the proxy target with `VITE_API_TARGET=http://host:port`. Mock mode fak
 `/devices/:id/latest`, `/health` and `/live`; other endpoints still go to the real API.
 The mock lives in `src/shared/api/mock` and is never bundled unless `VITE_MOCK=1`.
 
+## Routes
+
+`/dashboards`, `/diagrams` (landing and `/diagrams/devices/:id`), `/trends/energy`, `/alarms/events`, `/reports`,
+`/setup` (Hierarchy, Site settings, Users), `/account`, `/login`. Old bookmarks `/`, `/meters`, `/meters/:id`, `/energy`
+and `/events` redirect to the new routes. Light theme is the default; dark is a toggle. Design tokens live in
+`src/design/tokens.css` (v2.1); there are no legacy colour aliases.
+
 ## End-to-end tests, budgets and benchmark
 
 Playwright (chromium only) runs in `e2e/` against `vite preview` of a `--mode mock` build, so data is

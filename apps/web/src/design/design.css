@@ -1,4 +1,4 @@
-/* Design primitives v2.1 - built on tokens.css. Class prefix q- avoids clashing with legacy pages. */
+/* Design primitives v2.1 - built on tokens.css. */
 .q-panel {
   background: var(--surface);
   border: 1px solid var(--hairline);
