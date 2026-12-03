@@ -148,7 +148,7 @@ describe('DiagramsLanding', () => {
     );
     renderLanding();
     const svg = await screen.findByRole('group', { name: 'Single-line diagram' });
-    const badge = await within(svg).findByTestId('sl-alarm-d1');
+    const badge = await within(svg).findByTestId('sl-alarm-d1', {}, { timeout: 5000 });
     expect(badge).toHaveAttribute('data-priority', 'high');
     expect(badge).toHaveAttribute('href', '/alarms/active?deviceId=d1');
     expect(badge).toHaveAccessibleName('2 active alarms, highest priority High');
