@@ -1,0 +1,177 @@
+import { PASSWORD_MIN_LENGTH } from '@qtech-ems/contracts';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type FormEvent } from 'react';
+import { ROLE_LABEL, useAuth } from '@/app/auth';
+import { Button, EmptyState, Field, Panel, Pill, TextInput } from '@/design';
+import { api } from '@/shared/api/client';
+import { SITE_TZ } from '@/shared/lib/time';
+import { errorText } from './errors';
+
+const fmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: SITE_TZ,
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+export const fmtWhen = (iso: string) => fmt.format(new Date(iso));
+
+const SESSIONS_KEY = ['auth', 'sessions'] as const;
+
+function ChangePassword() {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => api.changePassword({ currentPassword: current, newPassword: next }),
+    onSuccess: () => {
+      setCurrent('');
+      setNext('');
+      setAgain('');
+      setNote({ ok: true, text: 'Password changed. Your other sessions were signed out.' });
+      void qc.invalidateQueries({ queryKey: SESSIONS_KEY });
+    },
+    onError: (e) => setNote({ ok: false, text: errorText(e) }),
+  });
+  const mismatch = again.length > 0 && again !== next;
+  const tooShort = next.length > 0 && next.length < PASSWORD_MIN_LENGTH;
+  const valid = current && next.length >= PASSWORD_MIN_LENGTH && next === again;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setNote(null);
+    if (valid) m.mutate();
+  };
+  return (
+    <Panel title="Change password">
+      <form onSubmit={submit} className="grid max-w-sm gap-3">
+        <Field label="Current password">
+          <TextInput
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </Field>
+        <Field
+          label="New password"
+          hint={`At least ${PASSWORD_MIN_LENGTH} characters`}
+          error={tooShort ? `Use at least ${PASSWORD_MIN_LENGTH} characters` : undefined}
+        >
+          <TextInput
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+        </Field>
+        <Field label="Repeat new password" error={mismatch ? 'Passwords do not match' : undefined}>
+          <TextInput
+            type="password"
+            autoComplete="new-password"
+            value={again}
+            onChange={(e) => setAgain(e.target.value)}
+          />
+        </Field>
+        {note && (
+          <p
+            role={note.ok ? 'status' : 'alert'}
+            className={`text-sm ${note.ok ? 'text-ok-text' : 'text-bad-text'}`}
+          >
+            {note.text}
+          </p>
+        )}
+        <div>
+          <Button type="submit" variant="primary" disabled={!valid || m.isPending}>
+            {m.isPending ? 'Saving…' : 'Change password'}
+          </Button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function Sessions() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: SESSIONS_KEY, queryFn: () => api.sessions() });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.revokeSession(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: SESSIONS_KEY }),
+  });
+  return (
+    <Panel title="My sessions">
+      {q.isError && <p role="alert">Could not load your sessions.</p>}
+      {q.data && (
+        <div className="overflow-x-auto">
+          <table className="q-table">
+            <caption className="sr-only">Places you are signed in</caption>
+            <thead>
+              <tr>
+                <th scope="col">Device</th>
+                <th scope="col">Address</th>
+                <th scope="col">Signed in</th>
+                <th scope="col">Last active</th>
+                <th scope="col">Expires</th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.map((s) => (
+                <tr key={s.id}>
+                  <td className="max-w-[18rem] truncate" title={s.userAgent ?? undefined}>
+                    {s.userAgent ?? 'Unknown'} {s.current && <Pill tone="ok">This session</Pill>}
+                  </td>
+                  <td>{s.ip ?? '-'}</td>
+                  <td>{fmtWhen(s.createdAt)}</td>
+                  <td>{fmtWhen(s.lastSeenAt)}</td>
+                  <td>{fmtWhen(s.expiresAt)}</td>
+                  <td>
+                    <Button
+                      size="sm"
+                      disabled={revoke.isPending}
+                      disabledReason={
+                        s.current
+                          ? 'This is the session you are using. Sign out instead.'
+                          : undefined
+                      }
+                      onClick={() => revoke.mutate(s.id)}
+                      aria-label={`Sign out session from ${s.ip ?? 'unknown address'}`}
+                    >
+                      Sign out
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+export function AccountPage() {
+  const { me, authEnabled } = useAuth();
+  return (
+    <div className="mx-auto grid max-w-4xl gap-5 pt-4">
+      <h1 className="text-2xl font-semibold tracking-tight">My account</h1>
+      {me && (
+        <p className="text-sm text-muted">
+          {me.user.displayName} ({me.user.username}) · {ROLE_LABEL[me.user.role]}
+        </p>
+      )}
+      {authEnabled ? (
+        <>
+          <Sessions />
+          <ChangePassword />
+        </>
+      ) : (
+        <EmptyState
+          title="Local access"
+          description="Sign-in is turned off on this installation, so there are no accounts or sessions to manage."
+        />
+      )}
+    </div>
+  );
+}

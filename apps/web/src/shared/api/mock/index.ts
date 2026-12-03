@@ -1,5 +1,6 @@
 import * as engine from './engine';
 import { mockHandlers } from './handlers';
+import { initMockAuth } from './handlers/auth';
 
 type Listener = (ev: MessageEvent) => void;
 
@@ -41,6 +42,7 @@ class MockEventSource {
 
 /** Replace fetch (for the endpoints below) and EventSource with simulated ones. */
 export function installMock(): void {
+  initMockAuth();
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = new URL(
