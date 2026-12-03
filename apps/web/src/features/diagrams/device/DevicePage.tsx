@@ -10,13 +10,14 @@ import { useMeterState } from '@/shared/live/useMeterState';
 import { DeviceHeader, overallQuality } from './DeviceHeader';
 import { deviceLimits } from './limits';
 import { LogsTab } from './LogsTab';
-import { PqTab } from './PqTab';
 import { mergeReadings } from './readings';
 import { SetupTab } from './SetupTab';
 import { VoltsAmpsTab } from './VoltsAmpsTab';
 
 // the Energy & Demand tab pulls in the dashboard demand logic; load it only when the tab is opened
 const EnergyTab = lazy(() => import('./EnergyTab').then((m) => ({ default: m.EnergyTab })));
+
+const PqTab = lazy(() => import('./PqTab').then((m) => ({ default: m.PqTab })));
 
 export const TAB_IDS = ['volts', 'pq', 'energy', 'logs', 'setup'] as const;
 export type TabId = (typeof TAB_IDS)[number];
@@ -127,7 +128,17 @@ export function DevicePage() {
               {
                 id: 'pq',
                 label: 'Power Quality',
-                content: <PqTab {...common} />,
+                content: (
+                  <Suspense
+                    fallback={
+                      <p role="status" className="p-6 text-center text-sm">
+                        Loading…
+                      </p>
+                    }
+                  >
+                    <PqTab {...common} />
+                  </Suspense>
+                ),
               },
               {
                 id: 'energy',
