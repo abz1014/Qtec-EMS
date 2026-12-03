@@ -15,8 +15,11 @@ export interface MeterHeaderProps {
 export function MeterHeader({ id, device, devices, online, lastSeen }: MeterHeaderProps) {
   return (
     <Card as="header" className="p-5">
-      <Link to="/" className="inline-flex items-center gap-1.5 text-xs text-dim hover:text-ink">
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Overview
+      <Link
+        to="/dashboards"
+        className="inline-flex items-center gap-1.5 text-xs text-dim hover:text-ink"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Dashboards
       </Link>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
@@ -57,7 +60,7 @@ export function MeterHeader({ id, device, devices, online, lastSeen }: MeterHead
             {devices.map((d) => (
               <li key={d.id}>
                 <NavLink
-                  to={`/meters/${encodeURIComponent(d.id)}`}
+                  to={`/diagrams/devices/${encodeURIComponent(d.id)}`}
                   className={({ isActive }) =>
                     `block whitespace-nowrap rounded-full border px-3 py-1 text-sm transition-colors ${
                       isActive

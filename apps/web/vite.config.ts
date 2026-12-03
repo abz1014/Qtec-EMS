@@ -5,7 +5,14 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@qtech-ems/contracts': fileURLToPath(
+        new URL('../../packages/contracts/src/index.ts', import.meta.url),
+      ),
+    },
+  },
   server: {
     port: 5173,
     proxy: {
@@ -18,7 +25,11 @@ export default defineConfig({
   build: {
     sourcemap: true,
     rollupOptions: {
-      output: { manualChunks: { echarts: ['echarts/core', 'echarts-for-react/lib/core'] } },
+      output: {
+        // echarts + zrender only (not echarts-for-react/react), so the chunk stays lazy.
+        manualChunks: (id) =>
+          /\/node_modules\/(echarts|zrender)\//.test(id) ? 'echarts' : undefined,
+      },
     },
   },
   test: {
@@ -26,5 +37,14 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
     css: false,
+    // Playwright specs live in e2e/ and are run by `pnpm e2e` / `pnpm qa`, not by Vitest.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/dist-mock/**',
+      'e2e/**',
+      // Timing benchmarks run alone via `pnpm bench` so parallel test workers cannot skew them.
+      ...(process.env.QTECH_BENCH ? [] : ['**/*.perf.test.ts']),
+    ],
   },
 });

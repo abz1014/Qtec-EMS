@@ -15,7 +15,9 @@
     "emitDecoratorMetadata": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "types": ["node", "jest"]
+    "types": ["node", "jest"],
+    "baseUrl": ".",
+    "paths": { "@qtech-ems/contracts": ["../../packages/contracts/src/index.ts"] }
   },
   "include": ["src/**/*", "test/**/*"]
 }

@@ -1,27 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Loader } from 'lucide-react';
+import { Button, EmptyState, Panel, Pill, Skeleton } from '@/design';
 import { useDevices, useEvents } from '@/shared/api/queries';
 import type { EventItem } from '@/shared/api/types';
 import { fmtAgo } from '@/shared/lib/time';
-import { Card } from '@/shared/ui';
 import {
-  KIND_META,
+  PERIODS,
   SEVERITY_STYLE,
   dayHeading,
-  detailSummary,
+  describeEvent,
+  fmtClock,
   fmtEventExact,
   fmtEventTime,
   flattenPages,
   groupByDay,
+  groupRuns,
   kindMeta,
   kindOptions,
-  prettyDetail,
+  periodCutoff,
+  type EventRun,
+  type PeriodKey,
 } from './model';
 
 const REFRESH_MS = 15_000;
-
-const selectCls =
-  'rounded-lg border border-line/50 bg-surface px-2.5 py-1.5 text-sm text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-live';
 
 function useNow(ms: number) {
   const [now, setNow] = useState(() => Date.now());
@@ -32,74 +33,130 @@ function useNow(ms: number) {
   return now;
 }
 
-function EventRow({ e, meterName, now }: { e: EventItem; meterName: string; now: number }) {
-  const [open, setOpen] = useState(false);
-  const meta = kindMeta(e.kind);
-  const sev = SEVERITY_STYLE[meta.severity];
-  const Icon = meta.icon;
-  const summary = detailSummary(e.detail);
-  const panelId = `ev-${e.id}`;
+function Chip({
+  on,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <li className="relative pl-12">
-      <span
-        aria-hidden="true"
-        className={`absolute left-0 top-3 grid h-8 w-8 place-items-center rounded-full border ${sev.ring} ${sev.bg} ${sev.text}`}
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+        on
+          ? 'border-[var(--line-solid)] bg-head text-ink'
+          : 'border-[var(--hairline)] bg-transparent text-muted hover:text-ink'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ChipGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-xs font-semibold text-muted">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function SeverityPill({ kind }: { kind: string }) {
+  const sev = SEVERITY_STYLE[kindMeta(kind).severity];
+  return (
+    <Pill tone={sev.tone} shape>
+      {sev.word}
+    </Pill>
+  );
+}
+
+function Why({ e }: { e: EventItem }) {
+  const meta = kindMeta(e.kind);
+  const { cause, action } = describeEvent(e.kind, e.detail);
+  return (
+    <>
+      <p className="text-xs text-muted">{meta.hint}</p>
+      {cause && <p className="mt-1 text-xs text-ink">Cause: {cause}</p>}
+      {action && <p className="mt-0.5 text-xs text-ink">What to do: {action}</p>}
+    </>
+  );
+}
+
+/** One line under the title: cause and action in plain words, e.g. "Link timeouts — check the gateway cable". */
+function oneLine(e: EventItem): string {
+  const { cause, action } = describeEvent(e.kind, e.detail);
+  if (cause && action) return `${cause} — ${action.charAt(0).toLowerCase()}${action.slice(1)}`;
+  return cause ?? action ?? '';
+}
+
+function Row({ run, meterName, now }: { run: EventRun; meterName: string; now: number }) {
+  const [open, setOpen] = useState(false);
+  const first = run.items[run.items.length - 1]!; // oldest
+  const last = run.items[0]!; // newest
+  const n = run.items.length;
+  const meta = kindMeta(run.kind);
+  const summary = oneLine(last);
+  const panelId = `ev-${run.key}`;
+  return (
+    <li className="border-t border-[var(--hairline-soft)] first:border-t-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-start gap-3 rounded-lg px-2 py-3 text-left hover:bg-head"
       >
-        <Icon size={16} />
-      </span>
-      <div className="rounded-xl transition-colors hover:bg-raised/40">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-live"
-        >
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="font-medium text-ink">{meta.label}</span>
-              <span
-                className={`rounded-full border px-1.5 text-[11px] leading-4 ${sev.ring} ${sev.bg} ${sev.text}`}
-              >
-                {sev.word}
-              </span>
-              <span className="text-sm text-dim">{meterName}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-medium text-ink">
+              {meta.label}
+              {n > 1 && <span className="q-val"> ×{n}</span>}
             </span>
-            {summary && <span className="mt-0.5 block truncate text-xs text-faint">{summary}</span>}
+            <SeverityPill kind={run.kind} />
+            <span className="text-sm text-muted">{meterName}</span>
           </span>
-          <span className="shrink-0 text-right">
-            <time dateTime={e.time} className="num block text-sm text-ink">
-              {fmtEventTime(e.time)}
+          {summary && <span className="mt-0.5 block text-xs text-muted">{summary}</span>}
+        </span>
+        <span className="shrink-0 text-right">
+          {n > 1 ? (
+            <span className="q-val block text-sm text-ink">
+              {fmtClock(first.time)}–{fmtClock(last.time)}
+            </span>
+          ) : (
+            <time dateTime={last.time} className="q-val block text-sm text-ink">
+              {fmtEventTime(last.time)}
             </time>
-            <span className="block text-xs text-faint">{fmtAgo(e.time, now)}</span>
-          </span>
-          <ChevronDown
-            size={16}
-            aria-hidden="true"
-            className={`mt-1 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`}
-          />
-        </button>
-        {open && (
-          <div id={panelId} className="px-3 pb-3">
-            <p className="text-xs text-dim">{meta.hint}</p>
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-              <dt className="text-faint">Time</dt>
-              <dd className="text-dim">{fmtEventExact(e.time)}</dd>
-              <dt className="text-faint">Kind</dt>
-              <dd className="text-dim">{e.kind}</dd>
-              <dt className="text-faint">Event ID</dt>
-              <dd className="break-all text-dim">{e.id}</dd>
-            </dl>
-            <pre
-              tabIndex={0}
-              aria-label="Event detail"
-              className="mt-2 max-h-72 overflow-auto rounded-lg border border-line/40 bg-bg/60 p-3 text-xs leading-relaxed text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-live"
-            >
-              {prettyDetail(e.detail)}
-            </pre>
-          </div>
-        )}
-      </div>
+          )}
+          <span className="block text-xs text-muted">{fmtAgo(last.time, now)}</span>
+        </span>
+        <ChevronDown
+          size={16}
+          aria-hidden="true"
+          className={`mt-1 shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {open && (
+        <div id={panelId} className="px-2 pb-3">
+          <Why e={last} />
+          {n > 1 ? (
+            <ul aria-label="Occurrences" className="mt-2 space-y-0.5 text-xs text-muted">
+              {run.items.map((e) => (
+                <li key={e.id} className="q-val">
+                  {fmtEventExact(e.time)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="q-val mt-2 text-xs text-muted">{fmtEventExact(last.time)}</p>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -108,158 +165,168 @@ export function EventsPage() {
   const devices = useDevices();
   const [deviceId, setDeviceId] = useState('');
   const [kind, setKind] = useState('');
+  const [period, setPeriod] = useState<PeriodKey>('all');
   const [auto, setAuto] = useState(true);
-  const now = useNow(30_000);
+  const now = useNow(10_000);
 
   const q = useEvents(
     { deviceId: deviceId || undefined, kind: kind || undefined },
     { refetchMs: auto ? REFRESH_MS : false },
   );
-  const items = useMemo(() => flattenPages(q.data?.pages), [q.data]);
-  const groups = useMemo(() => groupByDay(items), [items]);
+  const loaded = useMemo(() => flattenPages(q.data?.pages), [q.data]);
+  const cutoff = periodCutoff(period, now);
+  const items = useMemo(
+    () => (cutoff === null ? loaded : loaded.filter((e) => new Date(e.time).getTime() >= cutoff)),
+    [loaded, cutoff],
+  );
+  // Once the oldest loaded event is outside the period there is nothing older to fetch for it.
+  const oldest = loaded[loaded.length - 1];
+  const reachedCutoff = cutoff !== null && !!oldest && new Date(oldest.time).getTime() < cutoff;
+  const days = useMemo(
+    () => groupByDay(items).map((g) => ({ day: g.day, runs: groupRuns(g.items) })),
+    [items],
+  );
   const kinds = useMemo(() => {
     // keep the currently selected kind visible even if it is unknown or filtered to nothing
-    const seen = items.map((i) => i.kind);
+    const seen = loaded.map((i) => i.kind);
     if (kind) seen.push(kind);
     return kindOptions(seen);
-  }, [items, kind]);
+  }, [loaded, kind]);
   const names = useMemo(
     () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
     [devices.data],
   );
   const nameOf = (id: string | null) => (id === null ? 'Whole site' : (names.get(id) ?? id));
-  const filtered = !!deviceId || !!kind;
+  const filtered = !!deviceId || !!kind || period !== 'all';
 
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight">Events</h1>
-          <p className="mt-1 text-sm text-dim">
-            Communication, service and configuration events, newest first. Times are Asia/Karachi.
+          <h1 className="text-2xl font-semibold tracking-tight">Events</h1>
+          <p className="mt-1 text-sm text-muted">
+            What happened on the meters and the collector, newest first. Times are Asia/Karachi.
           </p>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-dim">
-          <input
-            type="checkbox"
-            checked={auto}
-            onChange={(e) => setAuto(e.target.checked)}
-            className="h-4 w-4 accent-[rgb(var(--live))]"
-          />
-          Refresh every 15 s
-        </label>
+        <div className="flex items-center gap-4">
+          <span role="status" aria-live="polite" className="text-xs text-muted">
+            {q.isFetching && !q.isPending
+              ? 'Refreshing…'
+              : q.dataUpdatedAt
+                ? `Updated ${fmtAgo(new Date(q.dataUpdatedAt).toISOString(), now)}`
+                : ''}
+          </span>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-muted">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(e) => setAuto(e.target.checked)}
+              className="h-4 w-4 accent-[var(--brand)]"
+            />
+            Refresh every 15 s
+          </label>
+        </div>
       </header>
 
-      <Card className="flex flex-wrap items-center gap-x-5 gap-y-3 p-4" aria-label="Filters">
-        <label className="flex items-center gap-2 text-sm text-dim">
-          Meter
-          <select
-            value={deviceId}
-            onChange={(e) => setDeviceId(e.target.value)}
-            className={selectCls}
-          >
-            <option value="">All meters</option>
+      <Panel aria-label="Filters">
+        <div className="space-y-3">
+          <ChipGroup label="Meter">
+            <Chip on={deviceId === ''} onClick={() => setDeviceId('')}>
+              All meters
+            </Chip>
             {(devices.data ?? []).map((d) => (
-              <option key={d.id} value={d.id}>
+              <Chip key={d.id} on={deviceId === d.id} onClick={() => setDeviceId(d.id)}>
                 {d.name}
-              </option>
+              </Chip>
             ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm text-dim">
-          Kind
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className={selectCls}>
-            <option value="">All kinds</option>
+          </ChipGroup>
+          <ChipGroup label="Type">
+            <Chip on={kind === ''} onClick={() => setKind('')}>
+              All types
+            </Chip>
             {kinds.map((k) => (
-              <option key={k} value={k}>
-                {KIND_META[k]?.label ?? kindMeta(k).label}
-              </option>
+              <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
+                {kindMeta(k).label}
+              </Chip>
             ))}
-          </select>
-        </label>
-        {filtered && (
-          <button
-            type="button"
-            onClick={() => {
-              setDeviceId('');
-              setKind('');
-            }}
-            className="text-sm text-live underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-live"
-          >
-            Clear filters
-          </button>
-        )}
-        <span className="ml-auto text-xs text-faint" aria-live="polite">
-          {q.isFetching && !q.isPending
-            ? 'Updating…'
-            : items.length
-              ? `${items.length} loaded`
-              : ''}
-        </span>
-      </Card>
+          </ChipGroup>
+          <ChipGroup label="Period">
+            {PERIODS.map((p) => (
+              <Chip key={p.key} on={period === p.key} onClick={() => setPeriod(p.key)}>
+                {p.label}
+              </Chip>
+            ))}
+          </ChipGroup>
+          {filtered && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setDeviceId('');
+                setKind('');
+                setPeriod('all');
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </div>
+      </Panel>
 
       {q.isPending ? (
-        <p role="status" className="p-8 text-dim">
-          Loading events…
-        </p>
-      ) : q.isError && items.length === 0 ? (
-        <Card className="p-6" role="alert">
-          <h2 className="font-display text-lg font-semibold">Can't load events</h2>
-          <p className="mt-1 text-sm text-dim">
-            {q.error.message}.{' '}
-            <button type="button" className="text-live underline" onClick={() => void q.refetch()}>
-              Try again
-            </button>
-          </p>
-        </Card>
+        <div role="status" aria-label="Loading events">
+          <Skeleton height={260} />
+        </div>
+      ) : q.isError && loaded.length === 0 ? (
+        <div role="alert">
+          <EmptyState
+            title="Can't load events"
+            description={`${q.error.message}.`}
+            action={<Button onClick={() => void q.refetch()}>Try again</Button>}
+          />
+        </div>
       ) : items.length === 0 ? (
-        <Card className="p-10 text-center">
-          <h2 className="font-display text-lg font-semibold">
-            {filtered ? 'No events match these filters' : 'No events recorded yet'}
-          </h2>
-          <p className="mt-1 text-sm text-dim">
-            {filtered
-              ? 'Try another meter or kind, or clear the filters.'
-              : 'Events appear here when a meter drops off, comes back, or the service changes state.'}
-          </p>
-        </Card>
+        <EmptyState
+          title={filtered ? 'No events match these filters' : 'No events recorded yet'}
+          description={
+            filtered
+              ? 'Try another meter, type or period, or clear the filters.'
+              : 'Events appear here when a meter drops off, comes back, or the service changes state.'
+          }
+        />
       ) : (
-        <Card className="p-4 sm:p-5">
+        <Panel>
           {q.isError && (
-            <p role="alert" className="mb-3 rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">
+            <p
+              role="alert"
+              className="mb-3 rounded-lg bg-[var(--bad-bg)] px-3 py-2 text-sm text-[var(--bad-text)]"
+            >
               Refresh failed: {q.error.message}. Showing what was already loaded.
             </p>
           )}
-          {groups.map((g) => (
+          {days.map((g) => (
             <section key={g.day} aria-label={dayHeading(g.day, now)} className="mb-5 last:mb-0">
-              <h2 className="sticky top-0 z-10 -mx-1 mb-2 bg-surface/80 px-1 py-1 text-sm font-medium text-dim backdrop-blur">
-                {dayHeading(g.day, now)}
-              </h2>
-              <ol className="relative space-y-0.5 before:absolute before:bottom-4 before:left-4 before:top-4 before:w-px before:bg-line/40 before:content-['']">
-                {g.items.map((e) => (
-                  <EventRow key={e.id} e={e} meterName={nameOf(e.deviceId)} now={now} />
+              <h2 className="mb-1 text-sm font-semibold text-muted">{dayHeading(g.day, now)}</h2>
+              <ol>
+                {g.runs.map((r) => (
+                  <Row key={r.key} run={r} meterName={nameOf(r.deviceId)} now={now} />
                 ))}
               </ol>
             </section>
           ))}
           <div className="mt-2 flex justify-center">
-            {q.hasNextPage ? (
-              <button
-                type="button"
-                onClick={() => void q.fetchNextPage()}
-                disabled={q.isFetchingNextPage}
-                className="inline-flex items-center gap-2 rounded-xl border border-line/50 bg-surface/60 px-4 py-2 text-sm font-medium transition-colors hover:border-live/60 hover:text-live focus-visible:outline focus-visible:outline-2 focus-visible:outline-live disabled:opacity-60"
-              >
+            {q.hasNextPage && !reachedCutoff ? (
+              <Button onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
                 {q.isFetchingNextPage && (
                   <Loader size={14} className="animate-spin" aria-hidden="true" />
                 )}
                 {q.isFetchingNextPage ? 'Loading…' : 'Load older events'}
-              </button>
+              </Button>
             ) : (
-              <p className="text-xs text-faint">That's every event for this selection.</p>
+              <p className="text-xs text-muted">That's every event for this selection.</p>
             )}
           </div>
-        </Card>
+        </Panel>
       )}
     </div>
   );

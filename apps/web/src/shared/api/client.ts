@@ -15,6 +15,14 @@ import type {
 export const API_BASE = '';
 export const API_PREFIX = '/api/v1';
 
+/** GET /api/v1/data-health. pct is null when there is nothing to measure. */
+export interface DataHealth {
+  pct: number | null;
+  goodSlots: number;
+  expectedSlots: number;
+  devices: { id: string; pct: number; lastGood: string | null }[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -42,10 +50,22 @@ export function buildUrl(path: string, query?: Query, base = API_BASE): string {
   return `${base}${API_PREFIX}${path}${qs ? `?${qs}` : ''}`;
 }
 
+/** Called on every 401 response, before the ApiError is thrown. No-op until auth lands. */
+let unauthorizedHandler: (err: ApiError) => void = () => {};
+export function onUnauthorized(handler: (err: ApiError) => void): void {
+  unauthorizedHandler = handler;
+}
+
 export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
   const res = await fetch(buildUrl(path, query), {
     ...init,
-    headers: { Accept: 'application/json', ...init?.headers },
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      ...(method === 'GET' ? {} : { 'X-EMS-CSRF': '1' }),
+      ...init?.headers,
+    },
   });
   if (!res.ok) {
     let body: ApiErrorBody | null = null;
@@ -54,7 +74,9 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+    const err = new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+    if (res.status === 401) unauthorizedHandler(err);
+    throw err;
   }
   return (await res.json()) as T;
 }
@@ -65,6 +87,8 @@ const enc = encodeURIComponent;
 export const api = {
   health: (signal?: AbortSignal) => request<Health>('/health', undefined, { signal }),
   overview: (signal?: AbortSignal) => request<Overview>('/overview', undefined, { signal }),
+  dataHealth: (q: { from: string; to: string }, signal?: AbortSignal) =>
+    request<DataHealth>('/data-health', q, { signal }),
   devices: (signal?: AbortSignal) => request<Device[]>('/devices', undefined, { signal }),
   device: (id: string, signal?: AbortSignal) =>
     request<Device>(`/devices/${enc(id)}`, undefined, { signal }),

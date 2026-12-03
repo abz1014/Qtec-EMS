@@ -2,6 +2,7 @@
 module.exports = {
   rootDir: '.',
   testEnvironment: 'node',
+  moduleNameMapper: { '^@qtech-ems/contracts$': '<rootDir>/../../packages/contracts/src/index.ts' },
   testMatch: ['<rootDir>/test/**/*.e2e-spec.ts'],
   // path-to-regexp (via @fastify/middie) is ESM-only; Jest on Node 22 cannot require() it, so transpile it.
   transform: { '^.+\\.[tj]s$': ['ts-jest', { tsconfig: 'tsconfig.e2e.json' }] },

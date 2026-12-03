@@ -1,7 +1,14 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { DeviceIdPipe } from '../devices/id.pipe';
 import { TagKeyPipe } from './tag-key.pipe';
-import { parseEnergyQuery, parseEventsQuery, parseTrendQuery, Query as Q } from './dto';
+import { DataHealthService } from './data-health.service';
+import {
+  parseDataHealthQuery,
+  parseEnergyQuery,
+  parseEventsQuery,
+  parseTrendQuery,
+  Query as Q,
+} from './dto';
 import { EnergyService } from './energy.service';
 import { EventsService } from './events.service';
 import { TrendService } from './trend.service';
@@ -12,6 +19,7 @@ export class HistoryController {
     private readonly trends: TrendService,
     private readonly energy: EnergyService,
     private readonly events: EventsService,
+    private readonly dataHealth: DataHealthService,
   ) {}
 
   @Get('devices/:id/tags/:key/trend')
@@ -31,5 +39,10 @@ export class HistoryController {
   @Get('events')
   eventList(@Query() query: Q) {
     return this.events.list(parseEventsQuery(query));
+  }
+
+  @Get('data-health')
+  dataHealthSummary(@Query() query: Q) {
+    return this.dataHealth.summary(parseDataHealthQuery(query));
   }
 }

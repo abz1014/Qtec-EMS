@@ -15,7 +15,7 @@
     "noEmit": true,
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"],
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": { "@/*": ["src/*"], "@qtech-ems/contracts": ["../../packages/contracts/src/index.ts"] }
   },
   "include": ["src", "vite.config.ts", "tailwind.config.ts"]
 }

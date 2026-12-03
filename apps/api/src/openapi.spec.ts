@@ -8,6 +8,7 @@ describe('openapi.yaml', () => {
   it('documents exactly the GET routes the API serves', () => {
     expect(Object.keys(doc.paths).sort()).toEqual(
       [
+        '/data-health',
         '/devices',
         '/devices/{id}',
         '/devices/{id}/tags',

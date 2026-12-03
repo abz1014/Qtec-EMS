@@ -86,9 +86,9 @@ function renderPage(id = 'm1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/meters/${id}`]}>
+      <MemoryRouter initialEntries={[`/diagrams/devices/${id}`]}>
         <Routes>
-          <Route path="/meters/:id" element={<MeterDetailPage />} />
+          <Route path="/diagrams/devices/:id" element={<MeterDetailPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -108,7 +108,7 @@ describe('MeterDetailPage', () => {
     const nav = screen.getByRole('navigation', { name: 'Switch meter' });
     expect(within(nav).getByRole('link', { name: 'HVAC Plant' })).toHaveAttribute(
       'href',
-      '/meters/m2',
+      '/diagrams/devices/m2',
     );
 
     const power = await screen.findByRole('region', { name: 'Power' });
