@@ -35,7 +35,7 @@ export function Shell() {
   useEffect(() => setOpen(false), [pathname]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="q-shell flex h-full flex-col">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2"
@@ -43,7 +43,7 @@ export function Shell() {
         Skip to content
       </a>
 
-      <header className="relative z-30 flex shrink-0 items-center gap-x-3 gap-y-2 md:flex-wrap bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
+      <header className="q-noprint relative z-30 flex shrink-0 items-center gap-x-3 gap-y-2 md:flex-wrap bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
         <div className="mr-1 flex shrink-0 items-center gap-2.5 whitespace-nowrap font-semibold tracking-tight">
           <span className="grid h-[26px] w-[26px] place-items-center rounded-[9px] bg-brand text-brand-ink shadow-soft">
             <Zap size={15} strokeWidth={2.5} aria-hidden="true" />
@@ -97,7 +97,7 @@ export function Shell() {
         </div>
       </header>
 
-      <div className="hidden shrink-0 items-center px-5 pb-3 pt-1 md:flex">
+      <div className="q-noprint hidden shrink-0 items-center px-5 pb-3 pt-1 md:flex">
         <nav aria-label="Main" className="inline-flex gap-0.5 rounded-full bg-head p-1">
           {NAV.map(({ to, label }) => (
             <NavLink
@@ -117,7 +117,10 @@ export function Shell() {
       </div>
 
       {open && (
-        <div id="mobile-nav" className="shrink-0 space-y-3 bg-surface px-4 pb-3 md:hidden">
+        <div
+          id="mobile-nav"
+          className="q-noprint shrink-0 space-y-3 bg-surface px-4 pb-3 md:hidden"
+        >
           <nav aria-label="Main" className="flex flex-col gap-0.5">
             {NAV.map(({ to, label, icon: Icon }) => (
               <NavLink
@@ -153,7 +156,9 @@ export function Shell() {
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-10 pt-2 md:px-8"
       >
-        <p className="mb-2 text-[11px] text-muted md:hidden">All times Asia/Karachi (PKT, UTC+5)</p>
+        <p className="q-noprint mb-2 text-[11px] text-muted md:hidden">
+          All times Asia/Karachi (PKT, UTC+5)
+        </p>
         <div className="mx-auto max-w-[1840px]">
           <Suspense fallback={<RouteSkeleton />}>
             <Outlet />
