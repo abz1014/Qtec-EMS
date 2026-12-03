@@ -131,6 +131,8 @@ export interface LineOptionInput {
   palette: ChartPalette;
   reducedMotion: boolean;
   unit?: string;
+  /** Decimals in the hover readout (default 1). */
+  digits?: number;
   limits?: Limit[];
   /** Hatched "no data" bands over null runs (default true). */
   markNoData?: boolean;
@@ -203,7 +205,7 @@ export function buildLineOption(i: LineOptionInput): EChartsCoreOption {
   return {
     ...baseOption(p, i.reducedMotion),
     legend: { show: i.legend ?? i.series.length > 1, top: 0, right: 0 },
-    tooltip: { trigger: 'axis', formatter: tooltipFormatter(unit) },
+    tooltip: { trigger: 'axis', formatter: tooltipFormatter(unit, i.digits) },
     xAxis: {
       type: 'time',
       ...(i.xRange ? { min: i.xRange.from, max: i.xRange.to } : {}),
