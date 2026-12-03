@@ -3,7 +3,8 @@ import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { useSiteSettings } from '@/shared/api/queries';
 import type { Trend } from '@/shared/api/types';
 import { NO_SOURCES, lifecycle, sourceUnits, useSourceDevices } from '../../gadgets/data';
-import { demandPoints } from '../../gadgets/DemandMdi';
+import { demandPoints, refinePeakAt, useRefinedPeak } from '../../gadgets/DemandMdi';
+import { todayExtremes } from '../../gadgets/Kpi';
 import { trendToPoints } from '../../gadgets/LineProfile';
 import { buildDetailLine, type DetailLineSeries } from '../charts';
 import { RESOLUTION_WORD, useTrendSets } from '../hooks';
@@ -91,6 +92,13 @@ function useLineCore(d: DetailCtx, kind: Kind): DetailResult {
     prevRange?.to ?? 0,
   );
 
+  // a single meter's peak over a long period is an hourly bucket: its minute is read like the gadget does
+  const refined = useRefinedPeak(
+    kind === 'demand_mdi' ? ids : [],
+    ctx.measurement,
+    cur.flatMap((q) => (q.data ? [q.data] : [])),
+  );
+
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, ...cur, ...prev]);
   if (state) return state;
@@ -99,12 +107,26 @@ function useLineCore(d: DetailCtx, kind: Kind): DetailResult {
   const curMap = new Map(ids.map((id, i) => [id, cur[i]!.data!]));
   const series = lineSeriesFor(kind, units, curMap, aggregate, each);
   const primary = series[0]!;
-  const stats = seriesStats(primary.points);
-  if (stats.present === 0)
-    return { state: 'empty', reason: 'No good readings for this measurement in this period.' };
-
   const first = cur[0]!.data!;
   const pf = powerFactorOf(first.unit);
+  let stats = seriesStats(primary.points);
+  if (stats.present === 0)
+    return { state: 'empty', reason: 'No good readings for this measurement in this period.' };
+  if (kind === 'demand_mdi' && ids.length === 1 && stats.max) {
+    const exact = refinePeakAt(stats.max.value, refined);
+    if (exact !== null) stats = { ...stats, max: { value: stats.max.value, ts: exact } };
+  }
+  // One meter: the card's minimum and maximum are the lowest and highest readings (the buckets' own
+  // min and max), not of the averages, so the detail view states the same numbers and minutes.
+  if (kind === 'kpi' && ids.length === 1) {
+    const f = pf?.factor ?? 1;
+    const ex = todayExtremes([first], aggregate, null, period.now);
+    stats = {
+      ...stats,
+      min: ex.min ? { value: ex.min.value * f, ts: ex.min.ts } : stats.min,
+      max: ex.max ? { value: ex.max.value * f, ts: ex.max.ts } : stats.max,
+    };
+  }
   const unit = pf?.unit ?? first.unit ?? '';
   const digits = unit === 'kW' ? 1 : 2;
 
