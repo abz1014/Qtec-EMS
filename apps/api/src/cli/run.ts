@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { NewPasswordSchema, ROLES, USERNAME_PATTERN } from '@qtech-ems/contracts';
+import { NewPasswordSchema, ROLES, USERNAME_PATTERN, type AuditAction } from '@qtech-ems/contracts';
 import { AppDbService } from '../app-db/app-db.service';
 import { DuplicateError, Role } from '../app-db/app.repositories';
 import { PgAppRepositories } from '../app-db/pg-app.repositories';
@@ -87,6 +87,28 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
   const db = new AppDbService({ databaseUrl } as AppConfig);
   const repos = new PgAppRepositories(db);
   const passwords = new PasswordService();
+  // CLI changes are accountable too: they are recorded with actor "cli:<OS user>". Best effort, like
+  // the API's audit trail; never contains the password.
+  const osUser = (env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40);
+  const audit = async (
+    action: AuditAction,
+    targetId: string | null,
+    detail: Record<string, unknown>,
+  ): Promise<void> => {
+    try {
+      await repos.audit.record({
+        action,
+        actorId: null,
+        actorName: `cli:${osUser}`,
+        targetType: 'user',
+        targetId,
+        detail,
+        ip: null,
+      });
+    } catch {
+      /* the audit table may be unreachable; the change itself already succeeded */
+    }
+  };
   try {
     if (action === 'list') {
       for (const u of await repos.users.list()) {
@@ -105,13 +127,19 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
         return 2;
       }
       const password = await obtainPassword(env, io, true);
+      const displayName = flags.get('display-name')?.trim() || username;
+      if (displayName.length > 100) {
+        io.err('--display-name must be at most 100 characters');
+        return 2;
+      }
       try {
-        await repos.users.create({
+        const created = await repos.users.create({
           username,
-          displayName: flags.get('display-name')?.trim() || username,
+          displayName,
           role: role as Role,
           passwordHash: await passwords.hash(password),
         });
+        await audit('user_create', created.id, { username, role, via: 'cli' });
       } catch (err) {
         if (err instanceof DuplicateError) {
           io.err(`user "${username}" already exists`);
@@ -130,13 +158,15 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     }
     if (action === 'unlock') {
       await repos.users.recordSuccess(user.id);
+      await audit('user_update', user.id, { unlock: true, via: 'cli' });
       io.out(`unlocked "${username}"`);
       return 0;
     }
     // set-password: also revokes the user's sessions
     const password = await obtainPassword(env, io, true);
     await repos.users.setPassword(user.id, await passwords.hash(password));
-    await repos.sessions.deleteForUser(user.id);
+    const revoked = await repos.sessions.deleteForUser(user.id);
+    await audit('user_password_reset', user.id, { sessionsRevoked: revoked, via: 'cli' });
     io.out(`password changed for "${username}"; sessions revoked`);
     return 0;
   } catch (err) {

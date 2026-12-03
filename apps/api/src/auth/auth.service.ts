@@ -1,18 +1,22 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
   SessionRecord,
   SessionRepository,
   UserRecord,
   UserRepository,
 } from '../app-db/app.repositories';
+import { AppConfig, DEFAULT_SESSION_ABSOLUTE_MS, DEFAULT_SESSION_IDLE_MS } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 import { LoginLimiter } from './login-limiter';
 import { PasswordService } from './password.service';
 
 export const MAX_FAILURES = 5;
 export const LOCK_MS = 15 * 60_000;
-export const IDLE_MS = 12 * 3_600_000;
-export const ABSOLUTE_MS = 7 * 24 * 3_600_000;
+export const IDLE_MS = DEFAULT_SESSION_IDLE_MS;
+export const ABSOLUTE_MS = DEFAULT_SESSION_ABSOLUTE_MS;
+/** Expired session rows are purged this often. */
+export const PURGE_EVERY_MS = 3_600_000;
 /** last_seen_at is refreshed at most this often (limits write load). */
 const TOUCH_EVERY_MS = 60_000;
 
@@ -37,15 +41,46 @@ export type LoginResult =
 
 /** Local-account authentication with opaque server-side sessions (AD-A3). */
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Auth');
   readonly limiter = new LoginLimiter();
+  private purgeTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly users: UserRepository,
     private readonly sessions: SessionRepository,
     private readonly passwords: PasswordService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /** Idle timeout in ms (sliding). */
+  get idleMs(): number {
+    return this.config.sessionIdleMs ?? IDLE_MS;
+  }
+
+  /** Absolute session lifetime in ms. */
+  get absoluteMs(): number {
+    return this.config.sessionAbsoluteMs ?? ABSOLUTE_MS;
+  }
+
+  onModuleInit(): void {
+    this.purgeTimer = setInterval(() => void this.purgeExpired(), PURGE_EVERY_MS);
+    this.purgeTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.purgeTimer);
+  }
+
+  /** Delete session rows that can no longer authenticate anyone. */
+  async purgeExpired(): Promise<number> {
+    try {
+      return await this.sessions.deleteExpired(new Date());
+    } catch (err) {
+      this.log.warn(`session purge failed: ${(err as Error).message}`);
+      return 0;
+    }
+  }
 
   async login(
     username: string,
@@ -55,48 +90,61 @@ export class AuthService {
   ): Promise<LoginResult> {
     const ipKey = ip ?? 'unknown';
     if (this.limiter.isBlocked(ipKey)) return { ok: false, reason: 'throttled' };
+    // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a successful
+    // login refunds it below.
+    this.limiter.recordFailure(ipKey);
 
     const user = await this.users.findByUsername(username);
     if (!user) {
       await this.passwords.verifyDummy(password);
-      this.limiter.recordFailure(ipKey);
       return { ok: false, reason: 'invalid' };
     }
 
     const now = new Date();
-    let failedCount = user.failedCount;
     if (user.lockedUntil) {
       if (user.lockedUntil > now) {
         await this.passwords.verifyDummy(password);
-        this.limiter.recordFailure(ipKey);
         return { ok: false, reason: 'locked', user };
       }
       await this.users.recordSuccess(user.id); // lock expired: start counting from zero
-      failedCount = 0;
     }
 
     const good = await this.passwords.verify(user.passwordHash, password);
     if (!good) {
-      this.limiter.recordFailure(ipKey);
-      const lockUntil = failedCount + 1 >= MAX_FAILURES ? new Date(Date.now() + LOCK_MS) : null;
-      await this.users.recordFailure(user.id, lockUntil);
-      if (lockUntil) this.log.warn(`account "${user.username}" locked after repeated failures`);
-      return { ok: false, reason: 'invalid', user, lockedNow: lockUntil !== null };
+      // The increment and the lock decision are one atomic statement, so parallel guesses cannot
+      // all read "0 failures" and slip past the threshold.
+      const count = await this.users.recordFailure(
+        user.id,
+        new Date(Date.now() + LOCK_MS),
+        MAX_FAILURES,
+      );
+      const lockedNow = count >= MAX_FAILURES;
+      if (lockedNow) this.log.warn(`account "${user.username}" locked after repeated failures`);
+      return { ok: false, reason: 'invalid', user, lockedNow };
     }
     // Disabled accounts get the same answer as a wrong password.
     if (user.disabled) return { ok: false, reason: 'disabled', user };
 
     await this.users.recordSuccess(user.id);
     this.limiter.clear(ipKey);
+    return { ok: true, ...(await this.openSession(user, ip, userAgent, now)) };
+  }
+
+  private async openSession(
+    user: UserRecord,
+    ip: string | null,
+    userAgent: string | null,
+    now: Date,
+  ): Promise<{ token: string; user: UserRecord; session: SessionRecord }> {
     const token = randomBytes(32).toString('base64url');
     const session = await this.sessions.create({
       tokenHash: hashToken(token),
       userId: user.id,
-      expiresAt: new Date(now.getTime() + IDLE_MS),
+      expiresAt: new Date(now.getTime() + Math.min(this.idleMs, this.absoluteMs)),
       ip,
       userAgent: userAgent?.slice(0, 300) ?? null,
     });
-    return { ok: true, token, user, session };
+    return { token, user, session };
   }
 
   /** Resolve a cookie token to user + session, sliding the idle timeout. Null when invalid. */
@@ -105,7 +153,10 @@ export class AuthService {
     if (!ctx) return null;
     const now = Date.now();
     if (now - ctx.session.lastSeenAt.getTime() >= TOUCH_EVERY_MS) {
-      const expires = Math.min(now + IDLE_MS, ctx.session.createdAt.getTime() + ABSOLUTE_MS);
+      const expires = Math.min(
+        now + this.idleMs,
+        ctx.session.createdAt.getTime() + this.absoluteMs,
+      );
       await this.sessions.touch(ctx.session.id, new Date(now), new Date(expires));
     }
     return ctx;
@@ -126,7 +177,7 @@ export class AuthService {
     if (!session) return null;
     const now = Date.now();
     if (session.expiresAt.getTime() <= now) return null;
-    if (session.createdAt.getTime() + ABSOLUTE_MS <= now) return null;
+    if (session.createdAt.getTime() + this.absoluteMs <= now) return null;
     const user = await this.users.findById(session.userId);
     if (!user || user.disabled) return null;
     return { user, session };
@@ -137,24 +188,31 @@ export class AuthService {
   }
 
   /**
-   * Self-service password change: needs the current password, revokes every other session of the
-   * user (the current one stays). 'bad_current' when the current password is wrong.
+   * Self-service password change: needs the current password. Every session of the user is revoked
+   * (including this one) and a fresh session token is issued, so a token that leaked before the
+   * change is dead and the caller keeps working with the new one. 'bad_current' when the current
+   * password is wrong.
    */
   async changePassword(
     userId: string,
     currentPassword: string,
     newPassword: string,
-    keepSessionId: string | undefined,
-  ): Promise<'ok' | 'bad_current'> {
+    ip: string | null,
+    userAgent: string | null,
+  ): Promise<{ ok: true; token: string; session: SessionRecord } | { ok: false }> {
     const user = await this.users.findById(userId);
-    if (!user || !(await this.passwords.verify(user.passwordHash, currentPassword))) {
-      return 'bad_current';
+    if (!user) return { ok: false };
+    // A stolen session must not be a free oracle for the current password: wrong guesses count
+    // against the same lockout as login, and a locked account cannot change its password.
+    if (user.lockedUntil && user.lockedUntil > new Date()) return { ok: false };
+    if (!(await this.passwords.verify(user.passwordHash, currentPassword))) {
+      await this.users.recordFailure(user.id, new Date(Date.now() + LOCK_MS), MAX_FAILURES);
+      return { ok: false };
     }
     await this.users.setPassword(userId, await this.passwords.hash(newPassword));
-    for (const s of await this.sessions.listForUser(userId, new Date())) {
-      if (s.id !== keepSessionId) await this.sessions.delete(s.id);
-    }
-    return 'ok';
+    await this.sessions.deleteForUser(userId);
+    const { token, session } = await this.openSession(user, ip, userAgent, new Date());
+    return { ok: true, token, session };
   }
 
   listSessions(userId: string): Promise<SessionRecord[]> {

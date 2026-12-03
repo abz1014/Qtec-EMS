@@ -7,7 +7,7 @@ export function formatValue(v: number | null | undefined, unit = '', digits = 1)
   return unit ? `${nf(v, digits)} ${unit}` : nf(v, digits);
 }
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
