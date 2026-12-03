@@ -119,12 +119,17 @@ function Sessions() {
             <tbody>
               {q.data.map((s) => (
                 <tr key={s.id}>
-                  <td
-                    className="max-w-[18rem] sm:truncate"
-                    data-label="Device"
-                    title={s.userAgent ?? undefined}
-                  >
-                    {s.userAgent ?? 'Unknown'} {s.current && <Pill tone="ok">This session</Pill>}
+                  <td className="sm:max-w-[18rem]" data-label="Device">
+                    <span className="flex items-center justify-end gap-2 sm:justify-start">
+                      <span className="min-w-0 sm:truncate" title={s.userAgent ?? undefined}>
+                        {s.userAgent ?? 'Unknown'}
+                      </span>
+                      {s.current && (
+                        <span className="shrink-0 whitespace-nowrap">
+                          <Pill tone="ok">This session</Pill>
+                        </span>
+                      )}
+                    </span>
                   </td>
                   <td data-label="Address">{s.ip ?? '-'}</td>
                   <td data-label="Signed in">{fmtWhen(s.createdAt)}</td>
