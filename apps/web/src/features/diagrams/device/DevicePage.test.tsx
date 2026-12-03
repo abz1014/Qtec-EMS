@@ -149,7 +149,8 @@ describe('DevicePage', () => {
     expect(within(l3).getAllByLabelText('no value').length).toBeGreaterThan(0);
     expect(within(l3).getByText(/out of range/i)).toBeInTheDocument();
     expect(within(table).getByText(/Limits: L-N 207\.0–253\.0 V/)).toBeVisible();
-    expect(within(table).getByText('rating not set')).toBeVisible();
+    // the engineer-only "rating not set" message lives in Setup, not in this operator table
+    expect(within(table).queryByText('rating not set')).toBeNull();
 
     await waitFor(() => {
       const charts = screen.getAllByTestId('chart');
@@ -217,7 +218,7 @@ describe('DevicePage', () => {
       within(screen.getByRole('region', { name: 'Energy counters' })).getByText('2,500'),
     ).toBeVisible();
     // demand tags are absent on this meter
-    const demand = screen.getByRole('region', { name: 'Demand' });
+    const demand = screen.getByRole('region', { name: 'Demand profile' });
     expect(within(demand).getAllByText('Not measured by this meter')).toHaveLength(2);
 
     // keyboard: End goes to the last tab and writes it into the URL
@@ -282,8 +283,9 @@ describe('DevicePage', () => {
       expect(within(kpis).getAllByText('Meter offline').length).toBeGreaterThan(0),
     );
     expect(within(kpis).queryByText('412.3')).toBeNull();
+    // one state chip, no separate quality/online/live chips
     expect(screen.getByText('Offline')).toBeVisible();
-    expect(screen.getByText('No communication')).toBeVisible();
+    expect(screen.queryByText('No communication')).toBeNull();
   });
 
   it('says never connected when the meter has no readings at all', async () => {
@@ -302,6 +304,6 @@ describe('DevicePage', () => {
     renderPage();
     expect(await screen.findByText('Never connected')).toBeVisible();
     expect(await screen.findByText(/no stored readings in the last 3 days/)).toBeVisible();
-    expect(screen.getByText('Offline')).toBeVisible();
+    expect(screen.queryByText('Offline')).toBeNull();
   });
 });

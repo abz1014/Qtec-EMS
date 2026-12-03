@@ -22,6 +22,10 @@ export interface Limits {
   freqNominal: Ref;
   freqTol: Ref;
   pfMin: Ref;
+  /** Voltage unbalance limit, percent (IEC 61000-2-2 compatibility level: 2). */
+  vUnbalanceMax: Ref;
+  /** Current unbalance limit, percent. */
+  iUnbalanceMax: Ref;
 }
 
 const DEFAULTS = {
@@ -31,6 +35,8 @@ const DEFAULTS = {
   freqNominal: 50,
   freqTol: 0.5,
   pfMin: 0.9,
+  vUnbalanceMax: 2,
+  iUnbalanceMax: 10,
 };
 
 function metaNumber(tags: DeviceTag[] | undefined, keys: string[], field: string): number | null {
@@ -57,6 +63,8 @@ export function deviceLimits(tags: DeviceTag[] | undefined): Limits {
     freqNominal: pick(metaNumber(tags, ['freq'], 'nominal'), DEFAULTS.freqNominal),
     freqTol: pick(metaNumber(tags, ['freq'], 'tolerance'), DEFAULTS.freqTol),
     pfMin: pick(metaNumber(tags, ['pf_total'], 'min'), DEFAULTS.pfMin),
+    vUnbalanceMax: pick(metaNumber(tags, ['v_unbalance'], 'max'), DEFAULTS.vUnbalanceMax),
+    iUnbalanceMax: pick(metaNumber(tags, ['i_unbalance'], 'max'), DEFAULTS.iUnbalanceMax),
   };
 }
 
