@@ -436,7 +436,7 @@ describe('Load profile gadget', () => {
     await screen.findByTestId('chart');
     const [, csv] = await exportCsv();
     const lines = csv.trim().split('\r\n');
-    expect(lines[0]).toBe('Time,Feeder A p_total (kW)');
+    expect(lines[0]).toBe('Time,Feeder A Active power total (kW)');
     expect(lines[3]).toBe('2026-12-02T15:00:00+05:00,');
   });
 });
