@@ -1,4 +1,33 @@
+import { siteParts } from '@qtech-ems/contracts';
+
 export const SITE_TZ = 'Asia/Karachi';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Site time (Asia/Karachi) formatters for chart axes, tooltips and labels. They use fixed-offset
+ * arithmetic (UTC+5, no DST), so the result never depends on the browser's time zone.
+ * `ms` is always a real epoch in milliseconds; never shift timestamps before formatting.
+ */
+export function fmtSiteTime(ms: number, withSeconds = false): string {
+  const p = siteParts(ms);
+  const min = Math.floor((((ms % 3_600_000) + 3_600_000) % 3_600_000) / 60_000);
+  const sec = Math.floor((((ms % 60_000) + 60_000) % 60_000) / 1000);
+  return `${p2(p.h)}:${p2(min)}${withSeconds ? `:${p2(sec)}` : ''}`;
+}
+
+/** "3 Dec" in site time. */
+export function fmtSiteDay(ms: number): string {
+  const p = siteParts(ms);
+  return `${p.d} ${MONTHS[p.m]}`;
+}
+
+/** "03 Dec, 14:32" (or with seconds) in site time. */
+export function fmtSiteDateTime(ms: number, withSeconds = false): string {
+  const p = siteParts(ms);
+  return `${p2(p.d)} ${MONTHS[p.m]}, ${fmtSiteTime(ms, withSeconds)}`;
+}
 
 export function fmtClock(d: Date): { time: string; date: string } {
   return {

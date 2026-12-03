@@ -29,7 +29,7 @@ const COUNTERS = [
 
 const DEMAND = [
   ['p_dmd_present', 'Demand now'],
-  ['p_dmd_peak', 'Demand peak'],
+  ['p_dmd_peak', 'Peak demand (meter register)'],
 ] as const;
 
 export function EnergyTab({
@@ -122,7 +122,7 @@ export function EnergyTab({
               />
               {model.peak && (
                 <p className="text-sm text-[var(--muted)]">
-                  Highest interval: {model.peak.label},{' '}
+                  Highest {grain} kWh: {model.peak.label},{' '}
                   <span className="tabular-nums">{fmtNumber(model.peak.value, 0)} kWh</span>
                 </p>
               )}

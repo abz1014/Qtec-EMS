@@ -1,5 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { siteParts } from '@qtech-ems/contracts';
+import { fmtSiteDay, fmtSiteTime } from '@/shared/lib/time';
+import { niceAxis, valueAxis } from './axis';
 import { animationOptions } from './motion';
 import { formatValue, tooltipFormatter } from './format';
 import type { ChartPalette } from './theme';
@@ -108,6 +109,8 @@ export function limitMarkLine(limits: Limit[], p: ChartPalette, unit = '') {
 function baseOption(p: ChartPalette, reducedMotion: boolean): EChartsCoreOption {
   return {
     ...animationOptions(reducedMotion),
+    // axes and tooltips are laid out in UTC so that ticks fall on whole site hours (UTC+5)
+    useUTC: true,
     textStyle: { color: p.ink },
     grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
   };
@@ -130,16 +133,23 @@ export interface LineOptionInput {
   /** Hatched "no data" bands over null runs (default true). */
   markNoData?: boolean;
   legend?: boolean;
+  /** Visible time window [from, to] in epoch ms; the axis ends exactly at `to` (usually now). */
+  xRange?: { from: number; to: number };
+  /** Keep the y baseline at zero (default true: power, energy). false fits the data. */
+  includeZero?: boolean;
+  /** Hard bounds for the y axis (e.g. power factor <= 1). */
+  yMin?: number;
+  yMax?: number;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** Time-axis label in site time (Asia/Karachi), whatever the browser's zone: HH:00, or "3 Dec" at site midnight. */
-export function siteAxisLabel(ms: number): string {
-  const p = siteParts(ms);
-  const minutes = Math.floor(ms / 60_000) % 60;
-  if (p.h === 0 && minutes === 0) return `${p.d} ${MONTHS[p.m]}`;
-  return `${String(p.h).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+/**
+ * Time-axis label in site time (Asia/Karachi), whatever the browser's zone: HH:MM, or "3 Dec" at site
+ * midnight. With `dayLabels` (ranges of several days) every tick reads as its date.
+ */
+export function siteAxisLabel(ms: number, dayLabels = false): string {
+  if (dayLabels) return fmtSiteDay(ms);
+  const t = fmtSiteTime(ms);
+  return t === '00:00' ? fmtSiteDay(ms) : t;
 }
 
 /** Smooth line/area chart. smoothMonotone:'x' keeps curves inside real min/max; nulls stay gaps. */
@@ -165,19 +175,39 @@ export function buildLineOption(i: LineOptionInput): EChartsCoreOption {
             markArea: {
               silent: true,
               itemStyle: { color: withAlpha(p.nd, 0.1), decal: hatchDecal(p.nd) },
-              label: { show: true, formatter: 'no data', color: p.muted, fontSize: 11 },
+              label: {
+                show: true,
+                formatter: 'no data',
+                position: 'insideBottom' as const,
+                color: p.muted,
+                fontSize: 11,
+              },
               data: gaps.map(([a, b]) => [{ xAxis: a }, { xAxis: b }]),
             },
           }
         : {}),
     };
   });
+  const vals = i.series
+    .flatMap((s) => s.points.map((pt) => pt[1]))
+    .filter((v): v is number => v !== null);
+  const all = [...vals, ...(i.limits ?? []).map((l) => l.value)];
+  const ax = niceAxis(all.length ? Math.min(...all) : 0, all.length ? Math.max(...all) : 1, {
+    includeZero: i.includeZero ?? true,
+    min: i.yMin,
+    max: i.yMax,
+  });
+  const dayLabels = i.xRange ? i.xRange.to - i.xRange.from >= 2 * 86_400_000 : false;
   return {
     ...baseOption(p, i.reducedMotion),
     legend: { show: i.legend ?? i.series.length > 1, top: 0, right: 0 },
     tooltip: { trigger: 'axis', formatter: tooltipFormatter(unit) },
-    xAxis: { type: 'time', axisLabel: { formatter: (v: number) => siteAxisLabel(v) } },
-    yAxis: { type: 'value', scale: false },
+    xAxis: {
+      type: 'time',
+      ...(i.xRange ? { min: i.xRange.from, max: i.xRange.to } : {}),
+      axisLabel: { formatter: (v: number) => siteAxisLabel(v, dayLabels) },
+    },
+    yAxis: valueAxis(ax),
     series,
   };
 }
@@ -200,6 +230,28 @@ export interface BarOptionInput {
   /** Index of the bucket still accumulating; drawn hatched. */
   inProgressIndex?: number;
   limits?: Limit[];
+}
+
+/** Bars start at zero: nice max over the (stacked) totals and limit lines. */
+function barValueAxis(series: BarSeriesInput[], limits?: Limit[]) {
+  const stacks = new Map<string, number[]>();
+  let top = 0;
+  let low = 0;
+  for (const s of series)
+    s.values.forEach((v, k) => {
+      if (v === null) return;
+      low = Math.min(low, v);
+      if (!s.stack) top = Math.max(top, v);
+      else {
+        const arr = stacks.get(s.stack) ?? [];
+        arr[k] = (arr[k] ?? 0) + v;
+        stacks.set(s.stack, arr);
+      }
+    });
+  for (const arr of stacks.values())
+    for (const v of arr) if (v !== undefined) top = Math.max(top, v);
+  for (const l of limits ?? []) top = Math.max(top, l.value);
+  return valueAxis(niceAxis(low, top > 0 ? top : 1, { includeZero: true }));
 }
 
 /** Stacked or compare bars; rounded tops (top-most series only when stacked), hatched in-progress bucket. */
@@ -255,7 +307,7 @@ export function buildBarOption(i: BarOptionInput): EChartsCoreOption {
       formatter: tooltipFormatter(unit),
     },
     xAxis: { type: 'category', data: i.categories },
-    yAxis: { type: 'value' },
+    yAxis: barValueAxis(i.series, i.limits),
     series,
   };
 }

@@ -10,10 +10,11 @@ import {
   type Point,
 } from '@/design/charts';
 import { api } from '@/shared/api/client';
+import { useOverview } from '@/shared/api/queries';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, sourceUnits, useSourceDevices } from './data';
-import { dayLabel, hhmm, sumPoints } from './model';
+import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
+import { dayLabel, hhmm, liveTotal, peakBasisLabel, sumPoints } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -38,7 +39,11 @@ export interface LineProfileData {
   unit: string;
   limit: { value: number; label: string } | null;
   /** Highest average point across all series. */
-  peak: { value: number; ts: number; name: string } | null;
+  peak: { value: number; ts: number; name: string; live: boolean } | null;
+  /** What the peak is: "Peak 1-min kW", "Peak hourly average kW (sum of meters)", ... */
+  peakLabel: string;
+  /** Visible window; ends at now when the period covers it. */
+  xRange: { from: number; to: number } | null;
   /** Series left out because of maxSeries. */
   hiddenSeries: number;
 }
@@ -51,29 +56,62 @@ export function trendToPoints(t: Trend): Point[] {
   ]);
 }
 
-/** One drawn line: a source, with the trend of every device behind it (summed when there are several). */
+/**
+ * One drawn line: a source, with the trend of every device behind it (summed when there are several).
+ * `live` is the current total per source id; when given, it is appended as the last point and merged into the
+ * peak, so a live value is never above a "peak" that covers now.
+ */
 export function buildLineProfile(
   trends: Array<{ id: string; name: string; trend: Trend; parts?: Trend[] }>,
   o: Pick<Options, 'limit'>,
   hiddenSeries = 0,
+  live: { values: Record<string, number | null>; at: number; from: number } | null = null,
 ): LineProfileData {
-  const series = trends.map((t) => ({
-    id: t.id,
-    name: t.name,
-    points:
-      t.parts && t.parts.length > 1
-        ? sumPoints(t.parts.map(trendToPoints))
-        : trendToPoints(t.trend),
-  }));
+  const peakCandidates: Array<{ name: string; pts: Point[] }> = [];
+  const series = trends.map((t) => {
+    const multi = !!t.parts && t.parts.length > 1;
+    const points = multi ? sumPoints(t.parts!.map(trendToPoints)) : trendToPoints(t.trend);
+    // one meter: the highest reading in each bucket; several: the sum of bucket averages
+    peakCandidates.push({
+      name: t.name,
+      pts: multi
+        ? points
+        : t.trend.points.map((p): Point => [
+            Date.parse(p.ts),
+            p.nGood > 0 && p.max !== null && Number.isFinite(p.max) ? p.max : null,
+          ]),
+    });
+    const lv = live?.values[t.id];
+    const withLive: Point[] =
+      live && lv !== null && lv !== undefined && live.at > (points[points.length - 1]?.[0] ?? 0)
+        ? [...points, [live.at, lv]]
+        : points;
+    return { id: t.id, name: t.name, points: withLive };
+  });
   let peak: LineProfileData['peak'] = null;
-  for (const s of series)
-    for (const [ts, v] of s.points)
-      if (v !== null && (peak === null || v > peak.value)) peak = { value: v, ts, name: s.name };
+  for (const c of peakCandidates)
+    for (const [ts, v] of c.pts)
+      if (v !== null && (peak === null || v > peak.value))
+        peak = { value: v, ts, name: c.name, live: false };
+  if (live)
+    for (const t of trends) {
+      const lv = live.values[t.id];
+      if (lv !== null && lv !== undefined && (peak === null || lv > peak.value))
+        peak = { value: lv, ts: live.at, name: t.name, live: true };
+    }
+  const unit = trends.find((t) => t.trend.unit)?.trend.unit ?? '';
+  const multi = trends.some((t) => t.parts && t.parts.length > 1);
   return {
     series,
-    unit: trends.find((t) => t.trend.unit)?.trend.unit ?? '',
+    unit,
     limit: o.limit ? { value: o.limit.value, label: o.limit.label } : null,
     peak,
+    peakLabel: peakBasisLabel(
+      trends[0]?.trend.resolution ?? '1m',
+      multi ? 'sum_of_averages' : 'max',
+      unit,
+    ),
+    xRange: live ? { from: live.from, to: live.at } : null,
     hiddenSeries,
   };
 }
@@ -86,6 +124,7 @@ function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileDa
   const { period } = ctx;
   const from = toSiteIso(period.current.from);
   const to = toSiteIso(Math.min(period.now, period.current.to));
+  const overview = useOverview({ refetchMs: 30_000 });
   const results = useQueries({
     queries: shownDevices.map((id) => ({
       queryKey: ['gadget-trend', id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
@@ -95,8 +134,11 @@ function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileDa
     })),
   });
   if (query.isSuccess && shownDevices.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  const state = lifecycle([query, ...results]);
+  const state = lifecycle([query, ...results, liveOptional(overview)]);
   if (state) return state;
+  // a period that includes now ends at now with the live reading; a past period is history only
+  const covers = period.current.to >= period.now;
+  const unitOf = results.find((r) => r.data?.unit)?.data?.unit ?? null;
   const byDevice = new Map(shownDevices.map((id, i) => [id, results[i]?.data]));
   const data = buildLineProfile(
     shown.flatMap((u) => {
@@ -108,6 +150,18 @@ function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileDa
     }),
     ctx.options,
     units.length - shown.length,
+    covers
+      ? {
+          values: Object.fromEntries(
+            shown.map((u) => [
+              u.id,
+              liveTotal(overview.data?.devices ?? [], u.deviceIds, ctx.measurement, unitOf),
+            ]),
+          ),
+          at: period.now,
+          from: period.current.from,
+        }
+      : null,
   );
   if (data.peak === null)
     return { state: 'empty', reason: 'No good readings for this measurement in this period.' };
@@ -127,6 +181,7 @@ function View({ data, ctx }: { data: LineProfileData; ctx: GadgetContext<Options
     reducedMotion: reduced,
     unit: data.unit,
     limits: data.limit ? [data.limit] : undefined,
+    xRange: data.xRange ?? undefined,
   });
   return (
     <div>
@@ -134,7 +189,7 @@ function View({ data, ctx }: { data: LineProfileData; ctx: GadgetContext<Options
       {data.peak && (
         <dl className="gx-sum">
           <div>
-            <dt>Peak</dt>
+            <dt>{data.peakLabel}</dt>
             <dd>
               <QualityValue
                 value={data.peak.value}
@@ -144,6 +199,7 @@ function View({ data, ctx }: { data: LineProfileData; ctx: GadgetContext<Options
               />{' '}
               <span className="gx-note-inline">
                 {data.series.length > 1 ? `${data.peak.name}, ` : ''}
+                {data.peak.live ? 'now, ' : ''}
                 {dayLabel(data.peak.ts)} {hhmm(data.peak.ts)}
               </span>
             </dd>

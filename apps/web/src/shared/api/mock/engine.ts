@@ -51,10 +51,21 @@ const sims: Sim[] = [
   mk(13, 'Workshop', BASE_KW[13]!, 0.91, false),
 ];
 
+/**
+ * Daily load shape (0.5..1.0): one series for live readings and history, so a live value is never
+ * outside the stored min/max and every "peak" is computed from the same data the live value comes from.
+ */
+export function dayShape(at: number): number {
+  const p = new Date(at + 5 * 3600_000);
+  const hr = p.getUTCHours() + p.getUTCMinutes() / 60;
+  return 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
+}
+
 export function sample(s: Sim, at = now()): Record<string, number> {
   const t = at / 1000;
   const kw =
     s.baseKw *
+    dayShape(at) *
     (1 +
       0.07 * Math.sin(t / 23 + s.phase) +
       0.012 * Math.sin(t / 5 + s.phase * 2) +
@@ -225,6 +236,18 @@ export function tags(id: string): DeviceTag[] | null {
     .map((key) => ({ key, unit: UNIT[key] ?? null, is_counter: key.startsWith('e_') }));
 }
 
+/**
+ * A simulated 40 minute comm outage at a fixed site time (08:00-08:40 PKT, today or yesterday), so every
+ * page draws the "no data" band at the same place and it does not drift between reloads.
+ */
+export function inMockOutage(t: number, at = now()): boolean {
+  const DAY = 86_400_000;
+  const midnight = Math.floor((at + 5 * 3600_000) / DAY) * DAY - 5 * 3600_000;
+  let start = midnight + 8 * 3600_000;
+  if (start + 40 * 60_000 > at) start -= DAY;
+  return t >= start && t < start + 40 * 60_000;
+}
+
 /** Trend with the API's resolution rules (1m up to 2 d, 1h up to 60 d, else 1d) and an outage gap. */
 export function trend(id: string, key: string, from: number, to: number): Trend | null {
   const s = sims.find((x) => x.device.id === id);
@@ -241,18 +264,15 @@ export function trend(id: string, key: string, from: number, to: number): Trend 
   const points: TrendPoint[] = [];
   const stride = 1;
   for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
-    // a simulated 40 minute comm outage about 3 hours ago, and a daily load shape for long ranges
-    const outage = t > to - 3 * 3600_000 - 40 * 60_000 && t < to - 3 * 3600_000;
+    const outage = inMockOutage(t);
     if (!s.online || outage) {
       points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
       continue;
     }
-    const hr = new Date(t + 5 * 3600_000).getUTCHours();
-    const shape = 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
-    const v = sample(s, t)[key]!;
-    const scaled =
-      key === 'p_total' || key.startsWith('p_') || key.startsWith('i_') ? v * shape : v;
-    const jitter = Math.abs(scaled) * 0.03 * stride ** 0.5;
+    // load shape and jitter come from the same series as live readings (see sample/dayShape)
+    const scaled = sample(s, t)[key]!;
+    const rel = key.startsWith('p_') || key.startsWith('i_') ? 0.085 : 0.03;
+    const jitter = Math.abs(scaled) * rel * stride ** 0.5;
     points.push({
       ts: new Date(t).toISOString(),
       avg: scaled,

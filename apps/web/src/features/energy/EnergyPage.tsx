@@ -407,7 +407,7 @@ export function EnergyPage() {
                 )}
               </div>
               <Tile
-                label={`Peak ${effGrain}`}
+                label={`Highest ${effGrain} ${info.unit}`}
                 value={peakInfo ? peak.text : 'No data'}
                 unit={peakInfo ? peak.unit : undefined}
                 note={peakInfo?.label}
@@ -455,9 +455,9 @@ export function EnergyPage() {
           <Panel aria-label="Per-meter breakdown" title="Ranking by meter">
             <div
               className="overflow-x-auto"
-              tabIndex={0}
               role="region"
-              aria-label="Ranking table, scrolls sideways on narrow screens"
+              aria-label="Ranking by meter table"
+              tabIndex={0}
             >
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
@@ -472,7 +472,7 @@ export function EnergyPage() {
                       Share
                     </th>
                     <th scope="col" className="py-2 pr-3 text-right font-semibold">
-                      Peak {effGrain}
+                      Highest {effGrain} ({info.unit})
                     </th>
                     <th scope="col" className="py-2 text-right font-semibold">
                       Data quality
