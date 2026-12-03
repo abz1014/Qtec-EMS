@@ -118,12 +118,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
           aria-label="Phase values"
           actions={<span className="text-xs text-[var(--muted)]">Live</span>}
         >
-          <HScroll
-            wrapClassName="-mx-4"
-            role="region"
-            aria-label="Phase values table"
-            tabIndex={0}
-          >
+          <HScroll wrapClassName="-mx-4" role="region" aria-label="Phase values table" tabIndex={0}>
             <table className="w-full min-w-[720px] text-sm">
               <thead className="text-left text-xs text-[var(--muted)]">
                 <tr>

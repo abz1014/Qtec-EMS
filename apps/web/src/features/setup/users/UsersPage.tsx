@@ -8,7 +8,17 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
-import { Button, Dialog, EmptyState, Field, HScroll, Panel, Pill, Select, TextInput } from '@/design';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  Field,
+  HScroll,
+  Panel,
+  Pill,
+  Select,
+  TextInput,
+} from '@/design';
 import { api } from '@/shared/api/client';
 import { errorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';

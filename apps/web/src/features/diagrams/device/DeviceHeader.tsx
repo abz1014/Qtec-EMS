@@ -140,16 +140,18 @@ export function DeviceHeader({
         <HScroll wrapClassName="mt-3">
           <nav aria-label="Switch meter" className="pb-1">
             <ul className="flex gap-2">
-            {devices.map((d) => (
-              <li key={d.id}>
-                <NavLink
-                  to={`/diagrams/devices/${encodeURIComponent(d.id)}${suffix}`}
-                  className={({ isActive }) => `q-pill whitespace-nowrap ${isActive ? 'info' : ''}`}
-                >
-                  {d.name}
-                </NavLink>
-              </li>
-            ))}
+              {devices.map((d) => (
+                <li key={d.id}>
+                  <NavLink
+                    to={`/diagrams/devices/${encodeURIComponent(d.id)}${suffix}`}
+                    className={({ isActive }) =>
+                      `q-pill whitespace-nowrap ${isActive ? 'info' : ''}`
+                    }
+                  >
+                    {d.name}
+                  </NavLink>
+                </li>
+              ))}
             </ul>
           </nav>
         </HScroll>

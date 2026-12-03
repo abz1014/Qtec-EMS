@@ -47,12 +47,7 @@ export function Tabs({ tabs, value, onChange, ...rest }: TabsProps) {
   }, [active.id, tabs]);
   return (
     <div>
-      <HScroll
-        ground="ground"
-        role="tablist"
-        aria-label={rest['aria-label']}
-        className="q-tabbar"
-      >
+      <HScroll ground="ground" role="tablist" aria-label={rest['aria-label']} className="q-tabbar">
         {tabs.map((t, i) => (
           <button
             key={t.id}
