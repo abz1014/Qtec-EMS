@@ -334,7 +334,7 @@ export function EnergyPage() {
                 )}
               </div>
               <Tile
-                label={`Peak ${effGrain}`}
+                label={`Highest ${effGrain} ${info.unit}`}
                 value={model.peak ? peak.text : 'No data'}
                 unit={model.peak ? peak.unit : undefined}
                 note={model.peak?.label}
@@ -394,7 +394,7 @@ export function EnergyPage() {
                       Share
                     </th>
                     <th scope="col" className="py-2 pr-3 text-right font-semibold">
-                      Peak {effGrain}
+                      Highest {effGrain} ({info.unit})
                     </th>
                     <th scope="col" className="py-2 text-right font-semibold">
                       Data quality

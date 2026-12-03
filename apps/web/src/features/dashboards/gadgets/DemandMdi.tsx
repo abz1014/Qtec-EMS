@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
 import { api } from '@/shared/api/client';
+import { useOverview } from '@/shared/api/queries';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, sourceUnits, useSourceDevices } from './data';
-import { dayLabel, hhmm, sumPoints, toKw } from './model';
+import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
+import { dayLabel, hhmm, liveTotal, peakBasisLabel, sumPoints, toKw } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -27,6 +28,10 @@ export interface DemandData {
   basis: 'max' | 'sum_of_averages';
   meterCount: number;
   sourceNote: string | null;
+  /** "Peak 1-min kW", "Peak hourly average kW (sum of meters)": the basis of the number. */
+  basisLabel: string;
+  /** The peak is the current live reading (it is above every stored bucket). */
+  peakIsLive: boolean;
 }
 
 /** Pure: the peak load over the period and how it compares with the contract MDI. */
@@ -34,6 +39,8 @@ export function buildDemand(
   trends: Trend[],
   mdiKw: number | null,
   sourceNote: string | null = null,
+  /** Live total kW now; merged so the live load is never above a peak that covers now. */
+  live: { kw: number | null; at: number } | null = null,
 ): DemandData {
   const single = trends.length === 1;
   const points: Array<[number, number | null]>[] = trends.map((t) =>
@@ -50,6 +57,12 @@ export function buildDemand(
       peakKw = v;
       peakAt = ts;
     }
+  let peakIsLive = false;
+  if (live && live.kw !== null && trends.length > 0 && (peakKw === null || live.kw > peakKw)) {
+    peakKw = live.kw;
+    peakAt = live.at;
+    peakIsLive = true;
+  }
   const pct = peakKw !== null && mdiKw !== null ? (peakKw / mdiKw) * 100 : null;
   return {
     peakKw,
@@ -60,7 +73,24 @@ export function buildDemand(
     basis: single ? 'max' : 'sum_of_averages',
     meterCount: trends.length,
     sourceNote,
+    basisLabel: peakBasisLabel(
+      trends[0]?.resolution ?? '1m',
+      single ? 'max' : 'sum_of_averages',
+      'kW',
+    ),
+    peakIsLive,
   };
+}
+
+/** Live total in kW over the ids (null unless every meter has a good reading). */
+function liveKw(
+  devices: Parameters<typeof liveTotal>[0],
+  ids: string[],
+  key: string,
+): number | null {
+  const unit = devices.find((d) => d.values[key]?.unit)?.values[key]?.unit ?? null;
+  const total = liveTotal(devices, ids, key, unit);
+  return total === null ? null : toKw(total, unit);
 }
 
 function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
@@ -71,6 +101,7 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
   const { period } = ctx;
   const from = toSiteIso(period.current.from);
   const to = toSiteIso(Math.min(period.now, period.current.to));
+  const overview = useOverview({ refetchMs: 30_000 });
   const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: ['gadget-trend', id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
@@ -80,7 +111,7 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
     })),
   });
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  const state = lifecycle([query, ...results]);
+  const state = lifecycle([query, ...results, liveOptional(overview)]);
   if (state) return state;
   const trends = results.flatMap((r) => (r.data ? [r.data] : []));
   const note =
@@ -90,6 +121,12 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
     trends.length === ids.length ? trends : [],
     ctx.options.contractMdiKw,
     note,
+    period.current.to >= period.now
+      ? {
+          kw: liveKw(overview.data?.devices ?? [], ids, ctx.measurement),
+          at: period.now,
+        }
+      : null,
   );
   return { state: 'ready', data };
 }
@@ -107,7 +144,8 @@ function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) 
       </div>
       {data.peakAt !== null && (
         <p className="gx-note">
-          Peak at {dayLabel(data.peakAt)} {hhmm(data.peakAt)}
+          {data.basisLabel} · {data.peakIsLive ? 'now, ' : ''}
+          {dayLabel(data.peakAt)} {hhmm(data.peakAt)}
         </p>
       )}
       {data.mdiKw !== null ? (
