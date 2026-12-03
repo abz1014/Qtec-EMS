@@ -71,7 +71,7 @@ function Tile({
         <span className="q-val text-3xl font-semibold">{value}</span>
         {unit && <span className="text-xs font-medium text-muted">{unit}</span>}
       </div>
-      {note && <div className="mt-1 truncate text-[11px] text-muted">{note}</div>}
+      {note && <div className="mt-1 text-[11px] text-muted">{note}</div>}
     </div>
   );
 }
@@ -438,7 +438,7 @@ export function EnergyPage() {
                 )}
               </div>
               <Tile
-                label={`Highest ${effGrain} ${info.unit}`}
+                label={`Highest ${effGrain}`}
                 value={peakInfo ? peak.text : 'No data'}
                 unit={peakInfo ? peak.unit : undefined}
                 note={peakInfo?.label}
@@ -525,7 +525,7 @@ export function EnergyPage() {
                             {m.name}
                           </span>
                         </th>
-                        <td className="q-val py-2.5 pr-3 text-right">
+                        <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                           {m.total === null ? (
                             <span className="text-muted">Not measured</span>
                           ) : (
@@ -577,7 +577,7 @@ export function EnergyPage() {
                     <th scope="row" className="py-2.5 pr-3 text-left">
                       Metered total
                     </th>
-                    <td className="q-val py-2.5 pr-3 text-right">
+                    <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                       {model.total === null ? (
                         '—'
                       ) : (
@@ -587,7 +587,7 @@ export function EnergyPage() {
                         </>
                       )}
                     </td>
-                    <td className="q-val py-2.5 pr-3 text-right">
+                    <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                       {model.total === null ? '—' : '100%'}
                     </td>
                     <td />
@@ -598,7 +598,7 @@ export function EnergyPage() {
                       <th scope="row" className="py-2.5 pr-3 text-left font-medium">
                         Unmetered / loss
                       </th>
-                      <td className="q-val py-2.5 pr-3 text-right">
+                      <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                         {unmeteredFmt.text}{' '}
                         <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
                       </td>
@@ -614,7 +614,7 @@ export function EnergyPage() {
                       <th scope="row" className="py-2.5 pr-3 text-left font-medium">
                         {tree.total.name} (total meter)
                       </th>
-                      <td className="q-val py-2.5 pr-3 text-right">
+                      <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                         {total.text} <span className="text-xs text-muted">{total.unit}</span>
                       </td>
                       <td />

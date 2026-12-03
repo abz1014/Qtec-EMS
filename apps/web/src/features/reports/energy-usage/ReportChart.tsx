@@ -73,7 +73,13 @@ export function ReportChart({ doc }: { doc: EnergyUsageReportDoc }) {
               key={r.ts}
               x={x(i)}
               y={H - M.b + 18}
-              textAnchor="middle"
+              textAnchor={
+                rows.length > 1 && i === rows.length - 1 && i % every === 0
+                  ? 'end'
+                  : i === 0 && rows.length > 1
+                    ? 'start'
+                    : 'middle'
+              }
               fontSize="11"
               fill="var(--muted)"
             >

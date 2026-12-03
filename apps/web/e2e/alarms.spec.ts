@@ -161,3 +161,17 @@ test('the device page header shows its active alarm count', async ({ page }) => 
     /No active alarms|active alarm/,
   );
 });
+
+test('?mockFault=undervoltage:mtr-10 raises an alarm from the URL, even through the "/" redirect and a reload', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto('/?mockFault=undervoltage:mtr-10'); // "/" redirects and drops the query string
+  await page.locator('main#main').waitFor();
+  await page.reload(); // the fault is kept for this tab
+  await page.goto('/alarms/active');
+  const list = page.getByRole('list', { name: 'Active alarms' });
+  await expect(
+    list.locator('li', { hasText: 'Undervoltage' }).filter({ hasText: 'Main Incomer' }),
+  ).toBeVisible({ timeout: 30_000 });
+});
