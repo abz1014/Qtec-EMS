@@ -135,7 +135,7 @@ describe('KPI gadget', () => {
     const [name, csv] = await exportCsv();
     expect(name).toBe(csvFileName('Gadget'));
     expect(csv).toBe(
-      'Measurement,Value,Unit,Quality,Sources reporting,Sources\r\np_total,30,kW,good,1,1\r\n',
+      'Measurement,Value,Unit,Quality,Sources reporting,Sources\r\nActive power total,30,kW,good,1,1\r\n',
     );
   });
 });
