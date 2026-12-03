@@ -1,17 +1,6 @@
-import { lazy, Suspense } from 'react';
 import type { RouteObject } from 'react-router-dom';
-import { Skeleton } from '@/design';
+import { lazyPage } from '@/shared/lazy';
 
-// Loaded on demand: keeps the entry chunk under its size budget.
-const EnergyPage = lazy(() => import('./EnergyPage').then((m) => ({ default: m.EnergyPage })));
+const EnergyPage = lazyPage(() => import('./EnergyPage'), 'EnergyPage', ['/trends']);
 
-export const energyRoutes: RouteObject[] = [
-  {
-    path: '/trends/energy',
-    element: (
-      <Suspense fallback={<Skeleton height={320} />}>
-        <EnergyPage />
-      </Suspense>
-    ),
-  },
-];
+export const energyRoutes: RouteObject[] = [{ path: '/trends/energy', element: <EnergyPage /> }];

@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
+import { RouteSkeleton } from '@/design';
 import '../setup/setup.css';
 
 /** Sub-navigation of the Alarms activity: Active alarms, Alarm history and Events. */
@@ -10,7 +12,9 @@ export function AlarmsLayout() {
         <NavLink to="/alarms/history">Alarm history</NavLink>
         <NavLink to="/alarms/events">Events</NavLink>
       </nav>
-      <Outlet />
+      <Suspense fallback={<RouteSkeleton />}>
+        <Outlet />
+      </Suspense>
     </div>
   );
 }
