@@ -135,7 +135,7 @@ describe('KPI gadget', () => {
     const [name, csv] = await exportCsv();
     expect(name).toBe(csvFileName('Gadget'));
     expect(csv).toBe(
-      'Measurement,Value,Unit,Quality,Sources reporting,Sources\r\np_total,30,kW,good,1,1\r\n',
+      'Measurement,Value,Unit,Quality,Sources reporting,Sources\r\nActive power total,30,kW,good,1,1\r\n',
     );
   });
 });
@@ -436,7 +436,7 @@ describe('Load profile gadget', () => {
     await screen.findByTestId('chart');
     const [, csv] = await exportCsv();
     const lines = csv.trim().split('\r\n');
-    expect(lines[0]).toBe('Time,Feeder A p_total (kW)');
+    expect(lines[0]).toBe('Time,Feeder A Active power total (kW)');
     expect(lines[3]).toBe('2026-12-02T15:00:00+05:00,');
   });
 });

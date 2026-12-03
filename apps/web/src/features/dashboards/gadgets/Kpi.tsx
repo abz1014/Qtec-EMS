@@ -1,3 +1,4 @@
+import { measurementLabel } from '../edit/measurements';
 import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
 import { startOfSiteDay, toSiteIso } from '@qtech-ems/contracts';
@@ -308,7 +309,7 @@ export const kpiGadget = defineGadget<KpiData, Options>({
     header: ['Measurement', 'Value', 'Unit', 'Quality', 'Sources reporting', 'Sources'],
     rows: [
       [
-        ctx.measurement,
+        measurementLabel(ctx.measurement),
         data.value,
         data.unit,
         data.quality === 0 ? 'good' : data.quality === 1 ? 'stale' : 'no value',

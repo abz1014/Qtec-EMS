@@ -22,11 +22,89 @@ interface Stored extends LibraryItem {
   deleted?: boolean;
 }
 
-let memory: Stored[] = [];
+export const DEMO_DOC = {
+  id: 'operations-overview',
+  name: 'Operations overview',
+  schemaVersion: 1,
+  gadgets: [
+    {
+      id: 'load',
+      type: 'kpi',
+      title: 'Plant load',
+      span: 3,
+      sources: [],
+      options: {},
+      compare: 'none',
+      period: 'today',
+      measurement: 'p_total',
+    },
+    {
+      id: 'energy',
+      type: 'energy_kpi',
+      title: 'Energy today',
+      span: 3,
+      sources: [],
+      options: {},
+      compare: 'previous',
+      period: 'today_over_yesterday',
+      measurement: 'e_act_del',
+    },
+    {
+      id: 'fleet',
+      type: 'fleet_health',
+      title: 'Meters online',
+      span: 3,
+      sources: [],
+      options: {},
+      compare: 'none',
+      period: 'today',
+    },
+    {
+      id: 'events',
+      type: 'recent_events',
+      title: 'Recent events',
+      span: 3,
+      sources: [],
+      options: {},
+      compare: 'none',
+      period: 'today',
+    },
+    {
+      id: 'profile',
+      type: 'line_profile',
+      title: 'Load profile',
+      span: 12,
+      sources: [],
+      options: {},
+      compare: 'none',
+      period: 'last_24h',
+      measurement: 'p_total',
+    },
+  ],
+};
+
+/** One Shared dashboard so the library is not empty on a fresh demo. Same document as tools/demo/shared-demo-dashboard.json. */
+export const DEMO_SHARED: Stored = {
+  id: 'demo-operations-overview',
+  kind: 'dashboard',
+  scope: 'shared',
+  siteId: SITE,
+  ownerId: 'u-engineer',
+  ownerName: 'Mock engineer',
+  name: 'Operations overview',
+  folder: 'Demo',
+  schemaVersion: 1,
+  revision: 1,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  doc: DashboardDocSchema.parse(DEMO_DOC),
+};
+
+let memory: Stored[] = [DEMO_SHARED];
 function load(): Stored[] {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    return raw ? (JSON.parse(raw) as Stored[]) : [];
+    return raw ? (JSON.parse(raw) as Stored[]) : [DEMO_SHARED];
   } catch {
     /* fall back to memory */
   }

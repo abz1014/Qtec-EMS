@@ -1,3 +1,4 @@
+import { measurementLabel } from '../edit/measurements';
 import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
@@ -242,7 +243,10 @@ export const lineProfileGadget = defineGadget<LineProfileData, Options>({
     );
     const maps = d.series.map((s) => new Map(s.points));
     return {
-      header: ['Time', ...d.series.map((s) => `${s.name} ${ctx.measurement} (${d.unit})`)],
+      header: [
+        'Time',
+        ...d.series.map((s) => `${s.name} ${measurementLabel(ctx.measurement)} (${d.unit})`),
+      ],
       rows: times.map((t) => [toSiteIso(t), ...maps.map((m) => m.get(t) ?? null)]),
     };
   },
