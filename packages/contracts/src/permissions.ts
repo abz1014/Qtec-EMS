@@ -78,6 +78,13 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   "GET /nodes/:id/energy-balance": "data.read",
   "GET /settings/site/:id": "data.read",
   "PUT /settings/site/:id": "settings.write",
+  "GET /library": "data.read",
+  "GET /library/items/:id": "data.read",
+  // Scope 'shared' additionally needs library.write.shared (checked against the body / stored item).
+  "POST /library/items": "library.write.private",
+  "PUT /library/items/:id": "library.write.private",
+  "PATCH /library/items/:id": "library.write.private",
+  "DELETE /library/items/:id": "library.write.private",
   "GET /overview": "data.read",
   "GET /live": "data.read",
 };

@@ -7,11 +7,12 @@ import { indexHierarchy } from './model';
 export const hierarchyKey = (siteId?: string) => ['hierarchy', siteId ?? 'default'] as const;
 
 /** Cached GET /hierarchy. `index` is memoised lookup tables for the response. */
-export function useHierarchy(siteId?: string) {
+export function useHierarchy(siteId?: string, opts: { enabled?: boolean } = {}) {
   const q = useQuery({
     queryKey: hierarchyKey(siteId),
     queryFn: ({ signal }) => api.hierarchy(siteId, signal),
     staleTime: 60_000,
+    enabled: opts.enabled ?? true,
   });
   const index = useMemo(() => (q.data ? indexHierarchy(q.data) : null), [q.data]);
   return { ...q, index };

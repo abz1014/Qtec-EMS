@@ -53,6 +53,9 @@ export function initMockAuth(): void {
   signedIn = s?.getItem(OUT_KEY) !== '1';
 }
 
+/** The mock session's user (other mock handlers use it for ownership and role checks). */
+export const mockUser = () => me().user;
+
 const me = (): MeResponse => ({
   user: { id: `u-${role}`, username: role, displayName: `Mock ${role}`, role },
   permissions: permissionsForRole(role),

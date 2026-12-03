@@ -5,6 +5,7 @@ import {
   AuditRepository,
   DuplicateError,
   HierarchyRepository,
+  LibraryRepository,
   SessionRepository,
   SettingsRepository,
   UserRepository,
@@ -83,11 +84,12 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
   let settings: SettingsRepository;
   let audit: AuditRepository;
   let hierarchy: HierarchyRepository;
+  let library: LibraryRepository;
 
   beforeAll(async () => {
     const s = await setup();
     teardown = s.teardown;
-    ({ users, sessions, settings, audit, hierarchy } = s.repos);
+    ({ users, sessions, settings, audit, hierarchy, library } = s.repos);
   });
 
   afterAll(async () => {
@@ -370,6 +372,102 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
       ['5', '6'].map((c) =>
         hierarchy.replace('s1', cur.revision, nodes, { siteId: 's1', nodes, c }, c.repeat(64), 'p'),
       ),
+    );
+    expect(results.filter((r) => r.kind === 'ok')).toHaveLength(1);
+    expect(results.filter((r) => r.kind === 'conflict')).toHaveLength(1);
+  });
+
+  it('library: create, list visibility, revision compare-and-set, rename, soft delete', async () => {
+    const mk = (username: string, displayName: string) =>
+      users.create({ username, displayName, role: 'operator', passwordHash: 'h' });
+    const [ann, bob] = [await mk('lib-ann', 'Ann Ünï'), await mk('lib-bob', 'Bob')];
+    const doc = { id: 'd1', name: 'Plant', schemaVersion: 1, gadgets: [], note: 'Ünï ✓' };
+    const base = { kind: 'dashboard' as const, siteId: 's1', folder: '', doc, schemaVersion: 1 };
+
+    const priv = await library.create({
+      ...base,
+      scope: 'private',
+      ownerId: ann.id,
+      name: 'b mine',
+    });
+    expect(priv.id).toMatch(UUID);
+    expect(priv).toMatchObject({
+      scope: 'private',
+      ownerId: ann.id,
+      ownerName: 'Ann Ünï',
+      revision: 1,
+      schemaVersion: 1,
+    });
+    expect(priv.doc).toEqual(doc);
+    expect(priv.createdAt).toBeInstanceOf(Date);
+    const shared = await library.create({
+      ...base,
+      scope: 'shared',
+      ownerId: bob.id,
+      name: 'a shared',
+      folder: 'Plant',
+    });
+    await library.create({ ...base, scope: 'private', ownerId: bob.id, name: 'bob private' });
+
+    // Annie sees shared + her own private; bob's private stays hidden. No doc in lists.
+    const seen = await library.list('dashboard', 's1', ann.id);
+    expect(seen.map((r) => r.name)).toEqual(['b mine', 'a shared']); // folder '' sorts before 'Plant'
+    expect(seen.every((r) => r.doc === undefined)).toBe(true);
+    expect(await library.list('dashboard', 'nope', ann.id)).toEqual([]);
+    expect(await library.list('trend', 's1', ann.id)).toEqual([]);
+    expect((await library.get(shared.id))?.doc).toEqual(doc);
+    expect(await library.get(NO_USER)).toBeNull();
+
+    // updateDoc: compare-and-set on revision.
+    const doc2 = { ...doc, name: 'Plant v2' };
+    const up = await library.updateDoc(priv.id, 1, doc2, 1);
+    expect(up.kind).toBe('ok');
+    if (up.kind === 'ok') {
+      expect(up.record.revision).toBe(2);
+      expect(up.record.doc).toEqual(doc2);
+      expect(up.record.updatedAt.getTime()).toBeGreaterThanOrEqual(priv.updatedAt.getTime());
+    }
+    expect(await library.updateDoc(priv.id, 1, doc, 1)).toEqual({
+      kind: 'conflict',
+      currentRevision: 2,
+    });
+    expect((await library.get(priv.id))?.doc).toEqual(doc2);
+    expect(await library.updateDoc(NO_USER, 1, doc, 1)).toEqual({ kind: 'not_found' });
+
+    // rename: name and/or folder, document untouched, revision bumped.
+    const rn = await library.rename(priv.id, 2, { name: 'Renamed' });
+    expect(rn.kind === 'ok' && rn.record).toMatchObject({
+      name: 'Renamed',
+      folder: '',
+      revision: 3,
+    });
+    const mv = await library.rename(priv.id, 3, { folder: 'Reports' });
+    expect(mv.kind === 'ok' && mv.record).toMatchObject({
+      name: 'Renamed',
+      folder: 'Reports',
+      revision: 4,
+    });
+    expect((mv.kind === 'ok' && mv.record.doc) || null).toEqual(doc2);
+    expect(await library.rename(priv.id, 2, { name: 'Stale' })).toEqual({
+      kind: 'conflict',
+      currentRevision: 4,
+    });
+
+    // soft delete: stale revision conflicts; success hides the item everywhere.
+    expect(await library.softDelete(priv.id, 1)).toEqual({ kind: 'conflict', currentRevision: 4 });
+    const del = await library.softDelete(priv.id, 4);
+    expect(del.kind === 'ok' && del.record.id).toBe(priv.id);
+    expect(await library.get(priv.id)).toBeNull();
+    expect(await library.softDelete(priv.id, null)).toEqual({ kind: 'not_found' });
+    expect(await library.updateDoc(priv.id, 4, doc, 1)).toEqual({ kind: 'not_found' });
+    expect((await library.list('dashboard', 's1', ann.id)).map((r) => r.id)).toEqual([shared.id]);
+    // unconditional delete
+    expect((await library.softDelete(shared.id, null)).kind).toBe('ok');
+
+    // concurrent writers: exactly one wins
+    const item = await library.create({ ...base, scope: 'shared', ownerId: ann.id, name: 'race' });
+    const results = await Promise.all(
+      ['x', 'y'].map((c) => library.updateDoc(item.id, 1, { ...doc, name: c }, 1)),
     );
     expect(results.filter((r) => r.kind === 'ok')).toHaveLength(1);
     expect(results.filter((r) => r.kind === 'conflict')).toHaveLength(1);

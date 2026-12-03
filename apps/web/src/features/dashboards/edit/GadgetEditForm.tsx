@@ -1,0 +1,225 @@
+import { useMemo, useState } from 'react';
+import {
+  COMPARE_MODES,
+  GADGET_SPANS,
+  GADGET_TYPES,
+  GadgetDocSchema,
+  PERIOD_LABELS,
+  PERIOD_PRESETS,
+  type CompareMode,
+  type GadgetDoc,
+  type GadgetSpan,
+  type GadgetType,
+  type PeriodPreset,
+} from '@qtech-ems/contracts';
+import { Button, Dialog, Field, Select, TextInput } from '@/design';
+import { SourcesPicker, useHierarchy } from '@/shared/hierarchy';
+import { getGadgetDefinition, listGadgetDefinitions } from '../gadgets/registry';
+import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
+import './edit.css';
+
+export interface GadgetEditFormProps {
+  open: boolean;
+  gadget: GadgetDoc;
+  /** Dialog title, e.g. "Edit gadget" or "Add gadget". */
+  title?: string;
+  onCancel: () => void;
+  onSave: (gadget: GadgetDoc) => void;
+}
+
+const COMPARE_LABELS: Record<CompareMode, string> = {
+  none: 'No comparison',
+  previous: 'Compare with the previous period',
+};
+
+/** Edit one gadget: title, type, size, sources, measurement, period, compare and the type's own options. */
+export function GadgetEditForm(props: GadgetEditFormProps) {
+  // Remount per open so the draft always starts from the gadget being edited.
+  return props.open ? <Form key={props.gadget.id} {...props} /> : null;
+}
+
+function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFormProps) {
+  const { data: hierarchy } = useHierarchy();
+  const [draft, setDraft] = useState<GadgetDoc>(gadget);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const types = useMemo(() => {
+    const registered = listGadgetDefinitions().map((d) => d.type);
+    // Keep an unregistered current type selectable so editing it does not silently change it.
+    return GADGET_TYPES.filter((t) => registered.includes(t) || t === gadget.type);
+  }, [gadget.type]);
+  const def = getGadgetDefinition(draft.type);
+  const value = selection ?? sourcesToSelection(draft.sources, hierarchy);
+  const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
+
+  const changeType = (type: GadgetType) => {
+    const next = getGadgetDefinition(type);
+    // A different type has different options and defaults; a custom title is kept.
+    const wasDefaultTitle = draft.title === (def?.label ?? draft.type);
+    setDraft((d) => ({
+      ...d,
+      type,
+      options: {},
+      measurement: undefined,
+      title: wasDefaultTitle ? (next?.label ?? type) : d.title,
+      span: next?.defaultSpan ?? d.span,
+    }));
+  };
+
+  const submit = () => {
+    const candidate = {
+      ...draft,
+      sources: selection ? selectionToSources(selection) : draft.sources,
+      measurement: draft.measurement?.trim() ? draft.measurement.trim() : undefined,
+    };
+    const r = GadgetDocSchema.safeParse(candidate);
+    if (!r.success) {
+      setError(
+        r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
+      );
+      return;
+    }
+    onSave(r.data);
+  };
+
+  return (
+    <Dialog open title={title} onClose={onCancel}>
+      <form
+        className="ed-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <div className="ed-fields">
+          <Field label="Title">
+            <TextInput
+              value={draft.title}
+              maxLength={120}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </Field>
+          <div className="ed-row">
+            <Field label="Gadget type">
+              <Select value={draft.type} onChange={(e) => changeType(e.target.value as GadgetType)}>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {getGadgetDefinition(t)?.label ?? t}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Width">
+              <Select
+                value={draft.span}
+                onChange={(e) => patch({ span: Number(e.target.value) as GadgetSpan })}
+              >
+                {GADGET_SPANS.map((s) => (
+                  <option key={s} value={s}>
+                    {s} of 12 columns
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          {def && <p className="q-hint">{def.description}</p>}
+          <div className="ed-row">
+            <Field label="Period">
+              <Select
+                value={draft.period}
+                onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
+              >
+                {PERIOD_PRESETS.map((p) => (
+                  <option key={p} value={p}>
+                    {PERIOD_LABELS[p]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Compare">
+              <Select
+                value={draft.compare}
+                onChange={(e) => patch({ compare: e.target.value as CompareMode })}
+              >
+                {COMPARE_MODES.map((c) => (
+                  <option key={c} value={c}>
+                    {COMPARE_LABELS[c]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <Field
+            label="Measurement"
+            hint={
+              def ? `Tag key. Leave empty for the default (${def.defaultMeasurement}).` : undefined
+            }
+          >
+            <TextInput
+              value={draft.measurement ?? ''}
+              maxLength={64}
+              placeholder={def?.defaultMeasurement}
+              onChange={(e) => patch({ measurement: e.target.value })}
+            />
+          </Field>
+          {def?.editFields.map((f) => {
+            const raw = getPath(draft.options, f.key);
+            const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
+            const shown = raw ?? getPath(def.defaultOptions as Record<string, unknown>, f.key);
+            return (
+              <Field key={f.key} label={f.label}>
+                {f.kind === 'select' ? (
+                  <Select value={String(shown ?? '')} onChange={(e) => set(e.target.value)}>
+                    {f.choices?.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                ) : f.kind === 'boolean' ? (
+                  <input
+                    type="checkbox"
+                    checked={Boolean(shown)}
+                    onChange={(e) => set(e.target.checked)}
+                  />
+                ) : f.kind === 'number' ? (
+                  <TextInput
+                    type="number"
+                    value={typeof raw === 'number' ? raw : ''}
+                    placeholder={shown === undefined ? undefined : String(shown)}
+                    onChange={(e) =>
+                      set(e.target.value === '' ? undefined : Number(e.target.value))
+                    }
+                  />
+                ) : (
+                  <TextInput
+                    value={typeof raw === 'string' ? raw : ''}
+                    placeholder={shown === undefined ? undefined : String(shown)}
+                    onChange={(e) => set(e.target.value === '' ? undefined : e.target.value)}
+                  />
+                )}
+              </Field>
+            );
+          })}
+          <fieldset className="ed-sources">
+            <legend>Sources</legend>
+            <p className="q-hint">Leave empty to read every enabled meter.</p>
+            <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
+          </fieldset>
+        </div>
+        {error && (
+          <p role="alert" className="q-err">
+            {error}
+          </p>
+        )}
+        <div className="ed-actions">
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button type="submit" variant="primary">
+            Apply
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
