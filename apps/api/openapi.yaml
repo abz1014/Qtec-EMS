@@ -3,7 +3,7 @@ info:
   title: Q-Tech EMS API
   version: 0.1.0
   description: |
-    Read-only HTTP API. There is no authentication yet; the server binds loopback only.
+    HTTP API (read-only except PUT /hierarchy). There is no authentication yet; the server binds loopback only.
     CORS allows only http://localhost:5173 and http://127.0.0.1:5173 (Vite dev server). When a
     built web app is present (WEB_DIST) it is served at / with SPA fallback outside /api.
     Timestamps are ISO 8601 in UTC. Query timestamps must carry an offset (Z or +hh:mm); encode
@@ -233,8 +233,82 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DataHealth' }
         '400': { $ref: '#/components/responses/Error' }
+  /hierarchy:
+    get:
+      summary: The site hierarchy (user-configured tree), plus Unassigned and Retired devices
+      description: |
+        `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
+        exactly one site exists. `unassigned` = enabled devices not placed in the tree;
+        `retired` = placed devices that are disabled. Types: `HierarchyResponse` in
+        `@qtech-ems/contracts`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200': { description: hierarchy }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Replace the whole hierarchy (engineer)
+      description: |
+        Body is a `HierarchyDoc` (`{siteId, nodes[]}`); path, depth and order are computed by the
+        server. `If-Match: <revision>` is required (428 when missing, 409 with
+        `details.currentRevision` when stale). Rule violations return 422 with
+        `details.issues[{code, nodeId?, message}]`. Saving an unchanged document creates no new
+        revision. Returns the new `HierarchyResponse`.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: saved }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '428': { $ref: '#/components/responses/Error' }
+  /hierarchy/revisions:
+    get:
+      summary: Hierarchy revision history, newest first
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: before
+          in: query
+          description: return revisions with a smaller revision number
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: 'HierarchyRevisionSummary[]' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /hierarchy/revisions/{revision}:
+    get:
+      summary: One stored revision (a HierarchyDoc that can be PUT back to roll back)
+      parameters:
+        - name: revision
+          in: path
+          required: true
+          schema: { type: integer }
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200': { description: HierarchyRevisionDetail }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
+    SiteId:
+      name: siteId
+      in: query
+      description: optional when exactly one site exists
+      schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
     DeviceId:
       name: id
       in: path

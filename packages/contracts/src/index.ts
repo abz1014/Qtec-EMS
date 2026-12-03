@@ -3,6 +3,7 @@ export * from './dashboard';
 export * from './devices';
 export * from './energy';
 export * from './events';
+export * from './hierarchy';
 export * from './live';
 export * from './overview';
 export * from './periods';

@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "pnpm --filter @qtech-ems/contracts build && tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

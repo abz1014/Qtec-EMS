@@ -1,0 +1,286 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+// Fixture devices on s1: mtr-10 (enabled), mtr-11 (disabled), empty-1 (enabled); added below:
+// h-a, h-b (enabled, s1), and ox-1 on site s2.
+const node = (
+  id: string,
+  parentId: string | null,
+  kind: string,
+  extra: Record<string, unknown> = {},
+) => ({ id, parentId, kind, name: `Name ${id}`, ...extra });
+
+const DOC = {
+  siteId: 's1',
+  nodes: [
+    node('plant', null, 'site'),
+    node('incomer', 'plant', 'meter', { deviceId: 'mtr-10', isTotal: true }),
+    node('area-1', 'plant', 'area'),
+    node('feeder-1', 'area-1', 'feeder'),
+    node('m-a', 'feeder-1', 'meter', { deviceId: 'h-a' }),
+    node('m-old', 'area-1', 'meter', { deviceId: 'mtr-11' }), // disabled device -> retired
+  ],
+};
+
+describe('hierarchy e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('h-a', 's1', 'Hier A', 'generic', 40, 'tcp1', true),
+           ('h-b', 's1', 'Hier B', 'generic', 41, 'tcp1', true),
+           ('ox-1', 's2', 'Other', 'generic', 42, 'tcp1', true)`,
+      );
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  const call = async (
+    method: 'GET' | 'PUT',
+    url: string,
+    opts: { body?: unknown; ifMatch?: string } = {},
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ): Promise<{ status: number; body: any; etag?: string }> => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: {
+        ...(opts.ifMatch === undefined ? {} : { 'if-match': opts.ifMatch }),
+        ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      payload: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    });
+    return {
+      status: res.statusCode,
+      body: res.json(),
+      etag: res.headers.etag as string | undefined,
+    };
+  };
+
+  const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
+
+  it('GET before any save: empty tree, enabled devices are unassigned', async () => {
+    const r = await call('GET', '/hierarchy?siteId=s1');
+    expect(r.status).toBe(200);
+    expect(r.etag).toBe('"0"');
+    expect(r.body).toMatchObject({ siteId: 's1', revision: 0, nodes: [], retired: [] });
+    expect(ids(r.body.unassigned)).toEqual(['empty-1', 'h-a', 'h-b', 'mtr-10']); // not disabled mtr-11, not s2's
+  });
+
+  it('GET without siteId is ambiguous with two sites; unknown site is 404', async () => {
+    expect((await call('GET', '/hierarchy')).status).toBe(400);
+    expect((await call('GET', '/hierarchy?siteId=nope')).status).toBe(404);
+  });
+
+  it('PUT needs If-Match (428), a number (400) and the current revision (409)', async () => {
+    expect((await call('PUT', '/hierarchy', { body: DOC })).status).toBe(428);
+    expect((await call('PUT', '/hierarchy', { body: DOC, ifMatch: 'abc' })).status).toBe(400);
+    const stale = await call('PUT', '/hierarchy', { body: DOC, ifMatch: '5' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.details).toEqual({ currentRevision: 0 });
+  });
+
+  it('PUT then GET round-trips, rebuilds paths and computes unassigned/retired', async () => {
+    const put = await call('PUT', '/hierarchy', { body: DOC, ifMatch: '0' });
+    expect(put.status).toBe(200);
+    const rev1 = put.body.revision as number;
+    expect(rev1).toBeGreaterThan(0);
+    expect(put.etag).toBe(`"${rev1}"`);
+
+    const got = await call('GET', '/hierarchy?siteId=s1');
+    expect(got.body).toEqual(put.body);
+    expect(
+      got.body.nodes.map((n: { id: string; path: string; depth: number }) => [
+        n.id,
+        n.path,
+        n.depth,
+      ]),
+    ).toEqual([
+      ['plant', '/plant/', 0],
+      ['incomer', '/plant/incomer/', 1],
+      ['area-1', '/plant/area-1/', 1],
+      ['feeder-1', '/plant/area-1/feeder-1/', 2],
+      ['m-a', '/plant/area-1/feeder-1/m-a/', 3],
+      ['m-old', '/plant/area-1/m-old/', 2],
+    ]);
+    expect(ids(got.body.unassigned)).toEqual(['empty-1', 'h-b']);
+    expect(got.body.retired).toEqual([
+      { id: 'mtr-11', name: 'Meter 11', enabled: false, nodeId: 'm-old' },
+    ]);
+
+    // The GET document can be sent back unchanged (derived keys are ignored): no new revision.
+    const again = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: got.body.nodes },
+      ifMatch: String(rev1),
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.revision).toBe(rev1);
+  });
+
+  it('a changed save creates a new revision; a stale If-Match then gets 409 and changes nothing', async () => {
+    const before = (await call('GET', '/hierarchy?siteId=s1')).body;
+    const edited = {
+      siteId: 's1',
+      nodes: [...DOC.nodes, node('m-b', 'feeder-1', 'meter', { deviceId: 'h-b' })],
+    };
+    const ok = await call('PUT', '/hierarchy', { body: edited, ifMatch: String(before.revision) });
+    expect(ok.status).toBe(200);
+    expect(ok.body.revision).toBeGreaterThan(before.revision);
+    expect(ids(ok.body.unassigned)).toEqual(['empty-1']);
+
+    const stale = await call('PUT', '/hierarchy', { body: DOC, ifMatch: String(before.revision) });
+    expect(stale.status).toBe(409);
+    expect(stale.body.details.currentRevision).toBe(ok.body.revision);
+    expect((await call('GET', '/hierarchy?siteId=s1')).body).toEqual(ok.body);
+  });
+
+  it('revision history: newest first, detail returns a re-PUTable doc', async () => {
+    const list = await call('GET', '/hierarchy/revisions?siteId=s1');
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(2);
+    expect(list.body[0].revision).toBeGreaterThan(list.body[1].revision);
+    expect(list.body[0]).toMatchObject({ createdBy: 'dev' });
+    expect(list.body[0].sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const first = await call('GET', `/hierarchy/revisions/${list.body[1].revision}?siteId=s1`);
+    expect(first.status).toBe(200);
+    expect(first.body.doc.nodes).toHaveLength(DOC.nodes.length);
+    expect((await call('GET', '/hierarchy/revisions/999999?siteId=s1')).status).toBe(404);
+
+    // Roll back by saving the old doc against the current revision.
+    const cur = (await call('GET', '/hierarchy?siteId=s1')).body.revision;
+    const back = await call('PUT', '/hierarchy', { body: first.body.doc, ifMatch: String(cur) });
+    expect(back.status).toBe(200);
+    expect(back.body.revision).toBeGreaterThan(cur);
+    expect(back.body.nodes).toHaveLength(DOC.nodes.length);
+    expect((await call('GET', '/hierarchy/revisions?siteId=s1&limit=1')).body).toHaveLength(1);
+  });
+
+  it('records an audit event per changed save', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const r = await c.query(
+        `SELECT count(*)::int AS n FROM app.audit_event WHERE action = 'hierarchy.save'`,
+      );
+      expect(r.rows[0].n).toBe(3);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('rejects rule violations with 422 and a list of issues, writing nothing', async () => {
+    const cur = (await call('GET', '/hierarchy?siteId=s1')).body;
+    const bad = {
+      siteId: 's1',
+      nodes: [
+        node('plant', null, 'site'),
+        node('second', null, 'site'),
+        node('a', 'plant', 'area'),
+        node('f', 'a', 'area', { isTotal: true }),
+        node('mx', 'plant', 'meter'),
+        node('my', 'plant', 'meter', { deviceId: 'ox-1' }), // other site
+        node('cy1', 'cy2', 'area'),
+        node('cy2', 'cy1', 'area'),
+      ],
+    };
+    const r = await call('PUT', '/hierarchy', { body: bad, ifMatch: String(cur.revision) });
+    expect(r.status).toBe(422);
+    const codes = r.body.details.issues.map((i: { code: string }) => i.code);
+    expect(codes).toEqual(
+      expect.arrayContaining([
+        'multiple_roots',
+        'total_not_meter',
+        'meter_needs_device',
+        'unknown_device',
+        'cycle',
+      ]),
+    );
+    expect((await call('GET', '/hierarchy?siteId=s1')).body).toEqual(cur);
+  });
+
+  it('rejects a malformed body with 400 and an unknown site with 404', async () => {
+    const cur = (await call('GET', '/hierarchy?siteId=s1')).body.revision;
+    const r = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: [{ id: 'a b', parentId: null, kind: 'site', name: 'x' }] },
+      ifMatch: String(cur),
+    });
+    expect(r.status).toBe(400);
+    const nf = await call('PUT', '/hierarchy', {
+      body: { siteId: 'nope', nodes: [] },
+      ifMatch: '0',
+    });
+    expect(nf.status).toBe(404);
+  });
+
+  it('two concurrent saves from the same revision: exactly one wins', async () => {
+    const cur = (await call('GET', '/hierarchy?siteId=s2')).body.revision;
+    const mk = (name: string) => ({
+      siteId: 's2',
+      nodes: [{ ...node('root2', null, 'site'), name }],
+    });
+    const [a, b] = await Promise.all([
+      call('PUT', '/hierarchy', { body: mk('One'), ifMatch: String(cur) }),
+      call('PUT', '/hierarchy', { body: mk('Two'), ifMatch: String(cur) }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+  });
+});
+
+describe('hierarchy e2e with auth on', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'on' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  it('is not reachable without a session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/v1/hierarchy' })).statusCode).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: '/api/v1/hierarchy',
+          headers: { 'if-match': '0', 'content-type': 'application/json' },
+          payload: '{"siteId":"s1","nodes":[]}',
+        })
+      ).statusCode,
+    ).toBe(401);
+  });
+});

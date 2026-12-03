@@ -5,7 +5,7 @@ import { parse } from 'yaml';
 describe('openapi.yaml', () => {
   const doc = parse(readFileSync(join(__dirname, '..', 'openapi.yaml'), 'utf8'));
 
-  it('documents exactly the GET routes the API serves', () => {
+  it('documents exactly the routes the API serves', () => {
     expect(Object.keys(doc.paths).sort()).toEqual(
       [
         '/data-health',
@@ -16,13 +16,16 @@ describe('openapi.yaml', () => {
         '/energy',
         '/events',
         '/health',
+        '/hierarchy',
+        '/hierarchy/revisions',
+        '/hierarchy/revisions/{revision}',
         '/devices/{id}/latest',
         '/live',
         '/overview',
       ].sort(),
     );
-    for (const item of Object.values(doc.paths) as Record<string, unknown>[]) {
-      expect(Object.keys(item)).toEqual(['get']);
+    for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
+      expect(Object.keys(item)).toEqual(path === '/hierarchy' ? ['get', 'put'] : ['get']);
     }
   });
 

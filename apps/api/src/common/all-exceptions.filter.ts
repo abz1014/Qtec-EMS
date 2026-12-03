@@ -41,12 +41,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     let statusCode = 500;
     let message = 'Internal server error';
+    let details: unknown;
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
       const body = exception.getResponse();
       const m = typeof body === 'string' ? body : (body as { message?: unknown }).message;
       message = Array.isArray(m) ? m.join('; ') : String(m ?? exception.message);
+      // Structured extras (validation issues, current revision on 409).
+      details = typeof body === 'object' ? (body as { details?: unknown }).details : undefined;
     } else if (isDbUnavailable(exception)) {
       statusCode = 503;
       message = 'Database unavailable';
@@ -60,6 +63,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       statusCode,
       error: STATUS_CODES[statusCode] ?? 'Error',
       message,
+      ...(details === undefined ? {} : { details }),
     });
   }
 }
