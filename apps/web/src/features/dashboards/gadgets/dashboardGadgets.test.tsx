@@ -1,0 +1,322 @@
+import { screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EnergyBalance, Trend } from '@qtech-ems/contracts';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
+import { buildDemand } from './DemandMdi';
+import { toBalanceData } from './EnergyBalance';
+import { buildFleetHealth } from './FleetHealth';
+import { buildPowerFactor } from './PowerFactor';
+import { buildRanking } from './Ranking';
+import { alignEnergy } from './model';
+import { NOW, device, gadgetDoc, renderGadget, stubApi } from './test-utils';
+
+vi.mock('@/design/charts/EChart', () => ({ EChart: () => <div data-testid="chart" /> }));
+afterEach(() => vi.unstubAllGlobals());
+
+const trend = (
+  unit: string,
+  pts: Array<[string, number | null, number | null, number]>,
+): Trend => ({
+  deviceId: 'x',
+  tagKey: 'p_total',
+  unit,
+  from: '',
+  to: '',
+  resolution: '1h',
+  points: pts.map(([ts, avg, max, nGood]) => ({ ts, avg, min: avg, max, nGood })),
+});
+
+describe('buildDemand', () => {
+  const t = trend('kW', [
+    ['2026-12-01T10:00:00Z', 400, 450, 60],
+    ['2026-12-01T11:00:00Z', 500, 620, 60],
+    ['2026-12-01T12:00:00Z', null, null, 0],
+  ]);
+  it('one meter: the highest sample, as a share of the MDI', () => {
+    const d = buildDemand([t], 800);
+    expect(d).toMatchObject({ peakKw: 620, mdiKw: 800, basis: 'max', exceeded: false });
+    expect(d.pctOfMdi).toBeCloseTo(77.5);
+    expect(d.peakAt).toBe(Date.parse('2026-12-01T11:00:00Z'));
+  });
+  it('several meters: the highest sum of interval averages', () => {
+    const d = buildDemand(
+      [
+        t,
+        trend('kW', [
+          ['2026-12-01T10:00:00Z', 100, 0, 60],
+          ['2026-12-01T11:00:00Z', 50, 0, 60],
+        ]),
+      ],
+      null,
+    );
+    expect(d).toMatchObject({
+      peakKw: 550,
+      basis: 'sum_of_averages',
+      pctOfMdi: null,
+      exceeded: false,
+    });
+  });
+  it('MDI not configured keeps the peak and reports no percentage', () => {
+    const d = buildDemand([t], null);
+    expect(d.peakKw).toBe(620);
+    expect(d.mdiKw).toBeNull();
+    expect(d.pctOfMdi).toBeNull();
+  });
+  it('above the MDI is flagged', () => expect(buildDemand([t], 600).exceeded).toBe(true));
+  it('converts watts to kW and ignores buckets with no good samples', () => {
+    const w = trend('W', [
+      ['2026-12-01T10:00:00Z', 1, 2_500, 60],
+      ['2026-12-01T11:00:00Z', 1, 9_000, 0],
+    ]);
+    expect(buildDemand([w], null).peakKw).toBe(2.5);
+  });
+  it('no samples means no peak, never zero', () => {
+    expect(buildDemand([], 500).peakKw).toBeNull();
+    expect(
+      buildDemand([trend('kW', [['2026-12-01T10:00:00Z', null, null, 0]])], 500).peakKw,
+    ).toBeNull();
+  });
+});
+
+const energy = (dev: string, unit: string, wh: Array<number | null>, tagKey = 'e') => ({
+  grain: 'hour' as const,
+  from: '',
+  to: '',
+  tags: [
+    {
+      deviceId: dev,
+      tagKey,
+      unit,
+      series: wh.map((v, i) => ({
+        ts: new Date(Date.parse('2026-12-02T00:00:00Z') + i * 3_600_000).toISOString(),
+        energy: v === null ? null : String(v),
+        nOk: 60,
+        nGap: 0,
+        nReset: 0,
+        minutes: 60,
+        expectedMinutes: 60,
+        complete: true,
+      })),
+    },
+  ],
+});
+const buckets = [0, 1, 2].map((i) => Date.parse('2026-12-02T00:00:00Z') + i * 3_600_000);
+
+describe('buildPowerFactor', () => {
+  it('is energy-weighted: kWh / sqrt(kWh^2 + kVARh^2)', () => {
+    const a = energy('m', 'Wh', [3000, 3000, 3000]);
+    const r = energy('m', 'VARh', [4000, 4000, 4000], 'r');
+    const d = buildPowerFactor(['m'], a, r, buckets);
+    expect(d.pf).toBeCloseTo(0.6);
+    expect(d).toMatchObject({ activeKwh: 9, reactiveKvarh: 12, usedBuckets: 3, quality: 0 });
+  });
+  it('sums meters before weighting', () => {
+    const a = {
+      ...energy('m1', 'Wh', [1000, 1000, 1000]),
+      tags: [
+        ...energy('m1', 'Wh', [1000, 1000, 1000]).tags,
+        ...energy('m2', 'Wh', [2000, 2000, 2000]).tags,
+      ],
+    };
+    const r = {
+      ...energy('m1', 'VARh', [0, 0, 0]),
+      tags: [...energy('m1', 'VARh', [0, 0, 0]).tags, ...energy('m2', 'VARh', [0, 0, 0]).tags],
+    };
+    expect(buildPowerFactor(['m1', 'm2'], a, r, buckets).pf).toBe(1);
+  });
+  it('uses only the intervals where both energies exist', () => {
+    const a = energy('m', 'Wh', [3000, null, 3000]);
+    const r = energy('m', 'VARh', [4000, 4000, null]);
+    const d = buildPowerFactor(['m'], a, r, buckets);
+    expect(d.usedBuckets).toBe(1);
+    expect(d.pf).toBeCloseTo(0.6);
+  });
+  it('reactive tag not measured is "not measured", never a perfect 1', () => {
+    const d = buildPowerFactor(
+      ['m'],
+      energy('m', 'Wh', [1000, 1000, 1000]),
+      { grain: 'hour', from: '', to: '', tags: [] },
+      buckets,
+    );
+    expect(d).toMatchObject({ pf: null, quality: 4 });
+  });
+  it('no readings at all is "no data"', () => {
+    const d = buildPowerFactor(
+      ['m'],
+      energy('m', 'Wh', [null, null, null]),
+      energy('m', 'VARh', [null, null, null]),
+      buckets,
+    );
+    expect(d).toMatchObject({ pf: null, quality: 2 });
+  });
+});
+
+describe('buildFleetHealth', () => {
+  const devs = [
+    { id: 'a', name: 'A', enabled: true },
+    { id: 'b', name: 'B', enabled: true },
+    { id: 'c', name: 'C', enabled: false },
+  ];
+  const ov = [
+    {
+      id: 'a',
+      online: true,
+      last_seen: '2026-12-02T11:00:00Z',
+      today_kwh: 1,
+      today_complete: true,
+    },
+    {
+      id: 'b',
+      online: false,
+      last_seen: '2026-12-02T07:00:00Z',
+      today_kwh: 1,
+      today_complete: true,
+    },
+  ];
+  const now = new Date(NOW);
+  it('counts enabled meters online and lists the ones that are not', () => {
+    const d = buildFleetHealth(devs, ov, { pct: 91.5, devices: [] }, null, 3, now);
+    expect(d).toMatchObject({ online: 1, total: 2, healthPct: 91.5, hiddenOffline: 0 });
+    expect(d.offline.map((o) => o.name)).toEqual(['B']);
+  });
+  it('scoped to devices, data health is the mean of those meters; unknown stays null', () => {
+    const health = {
+      pct: 50,
+      devices: [
+        { id: 'a', pct: 100 },
+        { id: 'b', pct: 80 },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+    expect(buildFleetHealth(devs, ov, health, ['zzz'], 3, now).healthPct).toBeNull();
+    expect(buildFleetHealth(devs, ov, undefined, null, 3, now).healthPct).toBeNull();
+  });
+  it('limits the offline list and says how many are hidden', () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({
+      id: `x${i}`,
+      name: `X${i}`,
+      enabled: true,
+    }));
+    const d = buildFleetHealth(many, [], undefined, null, 2, now);
+    expect(d.offline).toHaveLength(2);
+    expect(d.hiddenOffline).toBe(3);
+  });
+});
+
+describe('toBalanceData', () => {
+  const bal: EnergyBalance = {
+    siteId: 's',
+    nodeId: 'n',
+    tagKey: 'e',
+    grain: 'hour',
+    from: '',
+    to: '',
+    incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+    children: [{ nodeId: 'c', name: 'C', kind: 'meter', deviceIds: ['c'] }],
+    series: [],
+    summary: {
+      incomerKwh: 100,
+      childrenKwh: 90,
+      residualKwh: 10,
+      residualPct: 10,
+      coveredBuckets: 3,
+      totalBuckets: 4,
+      quality: 'partial',
+    },
+    warnings: ['one interval incomplete'],
+  };
+  it('carries the summary, the quality and the warnings', () => {
+    expect(toBalanceData(bal)).toMatchObject({
+      residualPct: 10,
+      incomerKwh: 100,
+      childrenKwh: 90,
+      quality: 'partial',
+      coveredBuckets: 3,
+      totalBuckets: 4,
+      nodeName: 'Main',
+      childCount: 1,
+      warnings: ['one interval incomplete'],
+    });
+  });
+});
+
+describe('buildRanking over sources', () => {
+  const e = energy('d1', 'Wh', [1000, 2000]);
+  e.tags.push(...energy('d2', 'Wh', [3000, 4000]).tags, ...energy('d4', 'Wh', [null, null]).tags);
+  const b = buckets.slice(0, 2);
+  it('adds up the devices behind a source and ranks the sources', () => {
+    const r = buildRanking(
+      [
+        { id: 'a', name: 'Alpha', deviceIds: ['d1', 'd2'], note: 'sum of 2 meters' },
+        { id: 'b', name: 'Beta', deviceIds: ['d4'] },
+        { id: 'c', name: 'Gamma', deviceIds: ['d9'] },
+      ],
+      e,
+      b,
+      'e_act_del',
+      10,
+    );
+    expect(r.rows.map((x) => [x.name, x.status, x.value])).toEqual([
+      ['Alpha', 'ok', 10],
+      ['Beta', 'no_data', null],
+      ['Gamma', 'not_measured', null],
+    ]);
+    expect(r.rows[0]!.note).toBe('sum of 2 meters');
+  });
+  it('a source with one silent measuring meter is no data, not a lower sum', () => {
+    const r = buildRanking([{ id: 'a', name: 'A', deviceIds: ['d1', 'd4'] }], e, b, 'e_act_del', 5);
+    expect(r.rows[0]).toMatchObject({ status: 'no_data', value: null });
+  });
+  it('alignEnergy still treats an absent device as not measured', () => {
+    expect(alignEnergy(e, 'zz', b)).toEqual({ measured: false });
+  });
+});
+
+describe('Plant Summary gadgets render with node sources', () => {
+  const routes = {
+    '/devices': () => [device('d-main', 'Main'), device('d1', 'One')],
+    '/hierarchy': () => testHierarchy(),
+    '/devices/d-main/tags/p_total/trend': () =>
+      trend('kW', [['2026-12-02T10:00:00Z', 300, 420, 60]]),
+  };
+
+  it('demand: MDI not configured shows the explicit state and the peak', async () => {
+    stubApi(routes);
+    renderGadget(
+      gadgetDoc({
+        type: 'demand_mdi',
+        title: 'Peak',
+        sources: [{ kind: 'node', id: 's' }],
+        period: 'this_month',
+        options: { contractMdiKw: null },
+      }),
+    );
+    expect(await screen.findByText('MDI not configured')).toBeInTheDocument();
+    expect(screen.getByText('420')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('demand: with an MDI it shows the gauge and the share', async () => {
+    stubApi(routes);
+    renderGadget(
+      gadgetDoc({
+        type: 'demand_mdi',
+        title: 'Peak',
+        sources: [{ kind: 'node', id: 's' }],
+        period: 'this_month',
+        options: { contractMdiKw: 840 },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50'),
+    );
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.queryByText('MDI not configured')).toBeNull();
+  });
+
+  it('a node source waits for the hierarchy and surfaces a hierarchy failure', async () => {
+    stubApi({ ...routes, '/hierarchy': () => new Response('{}', { status: 500 }) });
+    renderGadget(gadgetDoc({ type: 'kpi', title: 'Load', sources: [{ kind: 'node', id: 's' }] }));
+    expect(await screen.findByText('Could not load the site hierarchy.')).toBeInTheDocument();
+  });
+});

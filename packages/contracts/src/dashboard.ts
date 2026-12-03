@@ -16,6 +16,16 @@ export const GADGET_TYPES = [
   'line_profile',
   'recent_events',
   'device_status',
+  /** Period energy total with a like-for-like comparison. */
+  'energy_kpi',
+  /** Peak demand against the contract MDI. */
+  'demand_mdi',
+  /** Energy-weighted power factor. */
+  'power_factor',
+  /** Meters online plus data health. */
+  'fleet_health',
+  /** Node incomer versus the sum of its children. */
+  'energy_balance',
 ] as const;
 export type GadgetType = (typeof GADGET_TYPES)[number];
 

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { QualityValue } from '@/design';
 import { useOverview } from '@/shared/api/queries';
 import type { OverviewDevice } from '@/shared/api/types';
+import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
@@ -117,6 +118,11 @@ function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
           staleMinutes={data.staleMinutes}
         />
       </div>
+      {ctx.groups?.length === 1 && ctx.groups[0]!.mode !== 'device' && (
+        <p className="gx-note">
+          {ctx.groups[0]!.label} � {describeSource(ctx.groups[0]!)}
+        </p>
+      )}
       {data.value !== null && data.reporting < data.total && (
         <p className="gx-note">
           {data.reporting} of {data.total} sources reporting

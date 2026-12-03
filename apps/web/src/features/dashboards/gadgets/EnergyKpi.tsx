@@ -1,0 +1,91 @@
+import { z } from 'zod';
+import { QualityValue } from '@/design';
+import { fmtNumber } from '@/shared/lib/format';
+import { energyUnit, hhmm } from './model';
+import { usePeriodCompare, type PeriodCompareData } from './PeriodCompare';
+import { defineGadget, type GadgetContext } from './types';
+
+const optionsSchema = z.object({});
+type Options = z.infer<typeof optionsSchema>;
+
+/** Signed percentage, with a real minus sign. */
+export const fmtSignedPct = (v: number) => `${v >= 0 ? '+' : '−'}${fmtNumber(Math.abs(v), 1)}%`;
+
+/** "yesterday to 16:00" while today is running, "yesterday" once the period is closed. */
+export function compareBasis(
+  ctx: Pick<GadgetContext<Options>, 'period'>,
+  previousLabel: string | null,
+) {
+  const name = (previousLabel ?? 'previous period').toLowerCase();
+  const idx = ctx.period.inProgressIndex;
+  if (idx < 0 || ctx.period.grain !== 'hour') return name;
+  return `${name} to ${hhmm(ctx.period.buckets[idx]!)}`;
+}
+
+function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Options> }) {
+  const hasPrevious = data.previousLabel !== null;
+  return (
+    <div className="gx-kpi" data-size={ctx.size}>
+      <div className="gx-kpi-v">
+        <QualityValue
+          value={data.currentTotal}
+          quality={data.currentTotal === null ? 2 : 0}
+          format={(v) => fmtNumber(v, 0)}
+          unit={data.unit}
+        />
+      </div>
+      <p className="gx-note">{data.currentLabel}</p>
+      {hasPrevious && (
+        <dl className="gx-sum">
+          <div>
+            <dt>Same time {compareBasis(ctx, data.previousLabel)}</dt>
+            <dd>
+              <QualityValue
+                value={data.previousLikeForLike}
+                quality={data.previousLikeForLike === null ? 2 : 0}
+                format={(v) => fmtNumber(v, 0)}
+                unit={data.unit}
+              />
+            </dd>
+          </div>
+          {data.changePct !== null && (
+            <div>
+              <dt>Change</dt>
+              <dd>{fmtSignedPct(data.changePct)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {data.missing > 0 && (
+        <p className="gx-note">
+          {data.missing} {data.missing === 1 ? 'hour has' : 'hours have'} no reading
+        </p>
+      )}
+      {data.inProgressIndex >= 0 && (
+        <p className="gx-note">The change compares completed hours only.</p>
+      )}
+    </div>
+  );
+}
+
+export const energyKpiGadget = defineGadget<PeriodCompareData, Options>({
+  type: 'energy_kpi',
+  label: 'Energy total',
+  description: 'Energy over the period against the same time in the previous period.',
+  defaultSpan: 3,
+  defaultPeriod: 'today_over_yesterday',
+  defaultMeasurement: 'e_act_del',
+  defaultOptions: {},
+  optionsSchema,
+  editFields: [],
+  useData: usePeriodCompare,
+  View,
+  unit: (ctx) => energyUnit(ctx.measurement),
+  toCsv: (d) => ({
+    header: ['Period', `Energy (${d.unit})`],
+    rows: [
+      [d.currentLabel, d.currentTotal],
+      ...(d.previousLabel ? [[`${d.previousLabel} (same time)`, d.previousLikeForLike]] : []),
+    ],
+  }),
+});
