@@ -1,6 +1,6 @@
 /** Auth payloads shared by the API and the web app (EMS-DOC-003 AD-A3 / AD-A5). */
-import { z } from 'zod';
-import { ROLES } from './permissions';
+import { z } from "zod";
+import { ROLES } from "./permissions";
 
 export const RoleSchema = z.enum(ROLES);
 

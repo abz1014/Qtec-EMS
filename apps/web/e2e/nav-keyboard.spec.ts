@@ -34,6 +34,7 @@ test('every activity is reachable and activatable by keyboard alone', async ({ p
     Alarms: '/alarms/events',
     Reports: '/reports',
     'Saved Reports': '/saved-reports',
+    Setup: '/setup/hierarchy',
     Dashboards: '/dashboards',
   };
   for (const label of [...NAV_LABELS.slice(1), NAV_LABELS[0]]) {

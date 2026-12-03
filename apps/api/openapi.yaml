@@ -546,8 +546,7 @@ paths:
       summary: Site settings (contract MDI, emission factor)
       description: |
         `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0). Any
-        authenticated user may read; writes arrive with the Setup UI. Type: `SiteSettings` in
-        `@qtech-ems/contracts`.
+        authenticated user may read. Type: `SiteSettings` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
@@ -555,6 +554,28 @@ paths:
           schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
       responses:
         '200': { description: SiteSettings }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Change site settings (engineer)
+      description: |
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?}`: each a positive number, or null to clear;
+        omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
+        `settings_update` audit event. Returns the new `SiteSettings`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: SiteSettings }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
