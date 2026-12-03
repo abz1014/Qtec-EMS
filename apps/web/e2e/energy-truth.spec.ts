@@ -51,12 +51,15 @@ async function deviceTab(page: Page) {
 test('Main Incomer energy today is identical on dashboards, diagrams, trends and the device tab', async ({
   page,
 }) => {
+  // One instant for all four pages: the mock series is a function of "now", so real time passing
+  // between page loads (a slow CI runner) must not move the numbers.
+  await page.clock.setFixedTime(new Date());
   const a = await dashboards(page);
   const b = await diagrams(page);
   const c = await trendsEnergy(page);
   const d = await deviceTab(page);
   expect(a).toBeGreaterThan(0);
-  // Same series, same minute: equal within 1 kWh (a minute can pass between two page loads).
+  // Same series, same instant: equal within 1 kWh (rounding only).
   for (const v of [b, c, d]) expect(Math.abs(v - a)).toBeLessThanOrEqual(1);
 });
 
