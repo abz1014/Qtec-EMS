@@ -1,11 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '@/app/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateMockAlarms } from '@/shared/api/mock/alarms';
 import { setFault } from '@/shared/api/mock/engine';
 import { backend, wrap } from '../setup/testBackend';
 import { ActiveAlarmsPage } from './ActiveAlarmsPage';
 import { AlarmHistoryPage } from './AlarmHistoryPage';
-import { describeAlarm, fmtDuration, fmtValue } from './model';
+import { describeAlarm, fmtDuration, fmtValue, meterAlarmBadges } from './model';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
@@ -50,6 +53,35 @@ describe('alarm text', () => {
   });
 });
 
+describe('meterAlarmBadges', () => {
+  const alarm = (over: Record<string, unknown>) =>
+    ({
+      id: 'x',
+      siteId: 's',
+      ruleId: null,
+      kind: 'voltage_ln',
+      deviceId: 'm1',
+      priority: 'low',
+      state: 'active',
+      startedAt: '2026-12-03T10:00:00Z',
+      clearedAt: null,
+      acknowledgedAt: null,
+      ...over,
+    }) as never;
+  it('counts unacknowledged active alarms per meter and takes the highest priority', () => {
+    const b = meterAlarmBadges([
+      alarm({ id: '1', priority: 'low' }),
+      alarm({ id: '2', priority: 'high' }),
+      alarm({ id: '3', priority: 'medium' }),
+      alarm({ id: '4', deviceId: 'm2', acknowledgedAt: '2026-12-03T10:05:00Z' }),
+      alarm({ id: '5', deviceId: 'm3', state: 'cleared' }),
+      alarm({ id: '6', deviceId: null, priority: 'high' }),
+    ]);
+    expect([...b.keys()]).toEqual(['m1']);
+    expect(b.get('m1')).toEqual({ priority: 'high', count: 3 });
+  });
+});
+
 describe('ActiveAlarmsPage', () => {
   const raise = () => {
     const t = Date.now();
@@ -82,6 +114,26 @@ describe('ActiveAlarmsPage', () => {
       note: 'Checking the supply',
     });
     expect(await screen.findByText(/Acknowledged by/)).toHaveTextContent('operator');
+  });
+
+  it('filters to one meter with ?deviceId= and offers Show all', async () => {
+    const { qc } = backend('viewer');
+    raise();
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/alarms/active?deviceId=nope']}>
+          <AuthProvider>
+            <ActiveAlarmsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId('alarm-device-filter')).toHaveTextContent('nope');
+    expect(await screen.findByText('No active alarms')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Show all' })).toHaveAttribute(
+      'href',
+      '/alarms/active',
+    );
   });
 
   it('a viewer sees why Acknowledge is off', async () => {

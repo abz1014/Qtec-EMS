@@ -26,6 +26,8 @@ export const GADGET_TYPES = [
   "fleet_health",
   /** Node incomer versus the sum of its children. */
   "energy_balance",
+  /** Carbon today and this month: energy from the shared energy service times the site emission factor. */
+  "carbon",
 ] as const;
 export type GadgetType = (typeof GADGET_TYPES)[number];
 

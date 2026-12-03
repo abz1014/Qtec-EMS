@@ -383,6 +383,42 @@ describe('Energy total / Period compare detail', () => {
   });
 });
 
+describe('Carbon detail', () => {
+  const carbon = (factor: number | null): Routes => ({
+    ...base,
+    '/sites': () => [{ id: 'site1', name: 'Plant' }],
+    '/settings/site/site1': () => ({
+      siteId: 'site1',
+      contractMdiKw: null,
+      emissionFactorKgPerKwh: factor,
+    }),
+    '/energy/nodes': (u) => energyResponse(u, () => 1000),
+  });
+  const doc = () =>
+    gadgetDoc({ type: 'carbon', title: 'Carbon', sources: srcA, period: 'this_month' });
+
+  it('is the shared energy times the emission factor, with the table and CSV in kgCO2e', async () => {
+    stubApi(carbon(0.5));
+    renderDetail(doc());
+    await summaryList();
+    // 2 days (Dec 1 and 2) x 1 kWh x 0.5
+    expect(item('Total').getByText('1.0 kgCO₂e')).toBeInTheDocument();
+    expect(item('Energy').getByText('2 kWh')).toBeInTheDocument();
+    expect(item('Emission factor').getByText('0.5 kgCO₂e/kWh')).toBeInTheDocument();
+    expect(csv()[1].split('\r\n')[0]).toBe('Day,Energy (kWh),Carbon (kgCO₂e)');
+  });
+
+  it('without a factor it asks for one in Site settings instead of showing 0', async () => {
+    stubApi(carbon(null));
+    renderDetail(doc());
+    expect(await screen.findByText('Set emission factor in Site settings')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+      'href',
+      '/setup/settings',
+    );
+  });
+});
+
 describe('Power factor detail', () => {
   const pfRoutes = (act: number, react: number, skipReact: string[] = []): Routes => ({
     ...base,

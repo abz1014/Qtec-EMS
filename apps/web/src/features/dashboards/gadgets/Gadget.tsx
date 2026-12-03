@@ -90,8 +90,13 @@ function GadgetBody({
   siteId: string | null;
 }) {
   const period = useMemo(
-    () => resolvePeriod(gadget.period, now, gadget.compare),
-    [gadget.period, gadget.compare, now],
+    () =>
+      resolvePeriod(
+        def.fixedPeriod ?? gadget.period,
+        now,
+        def.fixedPeriod ? 'none' : gadget.compare,
+      ),
+    [def.fixedPeriod, gadget.period, gadget.compare, now],
   );
   const options = useMemo(() => resolveOptions(def, gadget.options), [def, gadget.options]);
   const base: Omit<GadgetContext, 'size'> = {
@@ -118,9 +123,13 @@ function GadgetBody({
     <GadgetFrame
       title={gadget.title}
       unit={def.unit(ctx, ready ? result.data : undefined)}
-      periodLabel={def.live ? 'Live' : period.label}
+      periodLabel={def.live ? 'Live' : (def.fixedPeriodLabel ?? period.label)}
       subtitle={subtitle}
-      period={def.live || !onPeriod ? undefined : { value: gadget.period, onChange: onPeriod }}
+      period={
+        def.live || def.fixedPeriod || !onPeriod
+          ? undefined
+          : { value: gadget.period, onChange: onPeriod }
+      }
       updatedAt={updatedAt}
       status={result.state === 'ready' ? { state: 'ready' } : result}
       onMaximize={onMaximize}

@@ -297,7 +297,11 @@ function Resolved({
       )}
       {result.state === 'empty' && (
         <div className="gd-state">
-          <EmptyState title="No data" description={result.reason} />
+          <EmptyState
+            title={result.title ?? 'No data'}
+            description={result.reason}
+            action={result.action && <Link to={result.action.to}>{result.action.label}</Link>}
+          />
         </div>
       )}
       {model && (

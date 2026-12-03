@@ -62,6 +62,8 @@ export const EnergyUsageReportDocSchema = z.object({
   tagKey: z.string().max(64),
   unit: z.string().max(16),
   includeQuality: z.boolean(),
+  /** Site emission factor (kgCO2e per kWh) when it was set at generation; the report then shows carbon. */
+  emissionFactorKgPerKwh: z.number().finite().positive().nullable().optional(),
   sources: z.array(ReportSourceSchema).min(1).max(200),
   buckets: z.array(ReportBucketSchema).max(2000),
   /** Plain-language data-quality notes (empty when not requested). */

@@ -40,7 +40,7 @@ export function usable(r: Reading | undefined): number | null {
   return r && isDisplayable(r.quality, r.value) ? r.value : null;
 }
 
-/** Convert a counter reading to kWh / kVARh. Wh/VARh counters are divided by 1000. */
+/** Convert a counter reading to kWh / kvarh. Wh/VARh counters are divided by 1000. */
 export function counterToK(r: Reading | undefined): number | null {
   const v = usable(r);
   if (v === null) return null;
@@ -246,7 +246,7 @@ export interface ReadingRow {
   time: string | null;
 }
 
-/** Every tag known from /tags and /latest, sorted by key. Counters are shown in kWh / kVARh. */
+/** Every tag known from /tags and /latest, sorted by key. Counters are shown in kWh / kvarh. */
 export function buildReadingRows(readings: Readings): ReadingRow[] {
   return Object.keys(readings)
     .sort()
@@ -257,7 +257,7 @@ export function buildReadingRows(readings: Readings): ReadingRow[] {
         key,
         label: TAG_LABELS[key] ?? key,
         value: counter ? counterToK(r) : usable(r),
-        unit: counter ? (r.unit === 'Wh' ? 'kWh' : 'kVARh') : (r.unit ?? ''),
+        unit: counter ? (r.unit === 'Wh' ? 'kWh' : 'kvarh') : (r.unit ?? ''),
         quality: r.quality,
         time: r.time,
       };

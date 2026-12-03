@@ -24,8 +24,8 @@ const PERIODS: { value: Exclude<PresetKey, 'custom' | '30d'>; label: string }[] 
 const COUNTERS = [
   ['e_act_del', 'Active, delivered', 'kWh'],
   ['e_act_rec', 'Active, received', 'kWh'],
-  ['e_react_del', 'Reactive, delivered', 'kVARh'],
-  ['e_react_rec', 'Reactive, received', 'kVARh'],
+  ['e_react_del', 'Reactive, delivered', 'kvarh'],
+  ['e_react_rec', 'Reactive, received', 'kvarh'],
 ] as const;
 
 export function EnergyTab({

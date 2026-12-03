@@ -1,3 +1,4 @@
+import { carbonGadget } from './Carbon';
 import { demandMdiGadget } from './DemandMdi';
 import { deviceStatusGadget } from './DeviceStatus';
 import { energyBalanceGadget } from './EnergyBalance';
@@ -26,5 +27,6 @@ export const BUILTIN_GADGETS = [
   powerFactorGadget,
   fleetHealthGadget,
   energyBalanceGadget,
+  carbonGadget,
 ];
 BUILTIN_GADGETS.forEach(registerGadget);
