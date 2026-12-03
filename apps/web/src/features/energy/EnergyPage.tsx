@@ -229,7 +229,11 @@ export function EnergyPage() {
             }))}
           />
           <Field label="Metric">
-            <Select value={metric} onChange={(e) => setMetric(e.target.value as MetricKey)}>
+            <Select
+              className="q-input-sm"
+              value={metric}
+              onChange={(e) => setMetric(e.target.value as MetricKey)}
+            >
               {METRICS.map((m) => (
                 <option key={m.key} value={m.key}>
                   {m.label} ({m.unit})

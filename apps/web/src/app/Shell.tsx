@@ -2,7 +2,7 @@ import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Clock, LiveIndicator } from '@/shared/ui';
-import { DataHealthLive, OfflineCounter, SitePicker } from './HeaderParts';
+import { DataHealthLive, MobileStatusChip, OfflineCounter, SitePicker } from './HeaderParts';
 import { UserMenu } from './auth';
 import { NAV } from './nav';
 import { useTheme } from './theme';
@@ -35,21 +35,31 @@ export function Shell() {
         Skip to content
       </a>
 
-      <header className="relative z-30 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
+      <header className="relative z-30 flex shrink-0 items-center gap-x-3 gap-y-2 md:flex-wrap bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
         <div className="mr-1 flex items-center gap-2.5 font-semibold tracking-tight">
           <span className="grid h-[26px] w-[26px] place-items-center rounded-[9px] bg-brand text-brand-ink shadow-soft">
             <Zap size={15} strokeWidth={2.5} aria-hidden="true" />
           </span>
           Q-Tech EMS
         </div>
-        <SitePicker />
-        <OfflineCounter />
-        <span className="hidden md:inline-flex">
+        {/* Phones get one compact bar; the full status lives in the menu sheet. */}
+        <span className="ml-auto flex min-w-0 md:hidden">
+          <MobileStatusChip
+            onClick={() => setOpen((o) => !o)}
+            expanded={open}
+            controls="mobile-nav"
+          />
+        </span>
+        <span className="hidden items-center gap-x-3 md:contents">
+          <SitePicker />
+          <OfflineCounter />
           <DataHealthLive />
         </span>
-        <div className="ml-auto flex items-center gap-2 md:gap-3">
-          <LiveIndicator />
-          <Clock />
+        <div className="flex items-center gap-2 md:ml-auto md:gap-3">
+          <span className="hidden items-center gap-3 md:flex">
+            <LiveIndicator />
+            <Clock />
+          </span>
           <button
             type="button"
             onClick={toggle}
@@ -101,10 +111,18 @@ export function Shell() {
               </NavLink>
             ))}
           </nav>
-          <div className="flex flex-wrap items-center gap-2">
-            <DataHealthLive />
+          <section aria-label="Status" className="space-y-2 border-t border-head pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <SitePicker />
+              <OfflineCounter />
+              <DataHealthLive />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <LiveIndicator />
+              <Clock />
+            </div>
             <UserMenu />
-          </div>
+          </section>
         </div>
       )}
 

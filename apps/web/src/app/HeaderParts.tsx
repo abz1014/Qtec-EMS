@@ -3,7 +3,7 @@ import { buildRows } from '@/shared/live/meterRows';
 import { useDataHealth, useOverview } from '@/shared/api/queries';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { DataHealthPill, Pill } from '@/design';
+import { DataHealthPill, Pill, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
 
@@ -47,15 +47,19 @@ export function SitePicker() {
   );
 }
 
-/** Shows how many meters are offline. Priority counters (High/Medium/Low) replace this in Phase B. */
-export function OfflineCounter() {
+function useOfflineCount() {
   const refetchMs = useOverviewRefetchMs();
   const overview = useOverview({ refetchMs });
   const live = useLiveStore((s) => s.devices);
-  const count = useMemo(
+  return useMemo(
     () => (overview.data ? buildRows(overview.data, live).filter((r) => !r.online).length : null),
     [overview.data, live],
   );
+}
+
+/** Shows how many meters are offline. Priority counters (High/Medium/Low) replace this in Phase B. */
+export function OfflineCounter() {
+  const count = useOfflineCount();
   const tone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
   return (
     <Pill
@@ -67,6 +71,45 @@ export function OfflineCounter() {
     >
       Offline meters <b className="num">{count ?? '—'}</b>
     </Pill>
+  );
+}
+
+const WORST = { bad: 3, warn: 2, nd: 1, ok: 0 } as const;
+
+/**
+ * Phone-sized status summary: one chip showing the worst state (offline meters and data health). It
+ * opens the menu sheet, which carries the full status (site, offline meters, data health, live, clock).
+ */
+export function MobileStatusChip({
+  onClick,
+  expanded,
+  controls,
+}: {
+  onClick: () => void;
+  expanded: boolean;
+  controls: string;
+}) {
+  const count = useOfflineCount();
+  const pct = useDataHealth().data?.pct;
+  const healthTone = dataHealthTone(pct === null || pct === undefined ? null : pct / 100);
+  const offlineTone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
+  const tone = WORST[offlineTone] >= WORST[healthTone] ? offlineTone : healthTone;
+  const offlineText = count === null ? '— offline' : count > 0 ? `${count} offline` : 'All online';
+  const pctText = pct === null || pct === undefined ? '—' : `${Math.round(pct)} %`;
+  const spoken = `${offlineText} · ${pctText}, show status details`;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      aria-label={spoken}
+      className={`q-pill ${tone} min-w-0 shrink cursor-pointer whitespace-nowrap font-semibold`}
+    >
+      <span className="num truncate">
+        {offlineText} · {pctText}
+      </span>
+    </button>
   );
 }
 
