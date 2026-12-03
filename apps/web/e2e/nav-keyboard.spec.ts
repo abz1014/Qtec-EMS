@@ -8,6 +8,8 @@ const focusedName = (page: Page) =>
   });
 
 async function tabUntil(page: Page, label: string, max = 30) {
+  // the shell renders once /auth/me answers; Tab before that walks a different page
+  await expect(page.locator('main#main')).toBeVisible();
   for (let i = 0; i < max; i++) {
     await page.keyboard.press('Tab');
     if ((await focusedName(page)) === label) return;

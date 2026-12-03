@@ -340,10 +340,13 @@ function WithHierarchy(props: {
 }) {
   const h = useHierarchy();
   const resolved = useMemo(
-    () => resolveGadgetSources(props.gadget.sources, h.data),
-    [props.gadget.sources, h.data],
+    () =>
+      resolveGadgetSources(props.gadget.sources, h.data, {
+        allMeters: getGadgetDefinition(props.gadget.type)?.allMeters,
+      }),
+    [props.gadget.sources, props.gadget.type, h.data],
   );
-  if (h.isPending || h.isError) {
+  if (h.isPending || (h.isError && props.gadget.sources.length > 0)) {
     const period = resolveDetailPeriod(props.controls.key, props.now);
     return (
       <Frame
@@ -388,9 +391,16 @@ export function GadgetDetail({ gadget, now: nowProp, onClose }: GadgetDetailProp
   }, [nowProp]);
   const at = nowProp ?? now;
   const controls = useControls(gadget, at);
-  const plain = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
+  const plain = useMemo(
+    () =>
+      resolveGadgetSources(gadget.sources, null, {
+        allMeters: getGadgetDefinition(gadget.type)?.allMeters,
+      }),
+    [gadget.sources, gadget.type],
+  );
   if (!getGadgetDefinition(gadget.type)) return null;
-  return hasNodeSources(gadget.sources) ? (
+  const allMeters = getGadgetDefinition(gadget.type)?.allMeters;
+  return hasNodeSources(gadget.sources) && !(allMeters && gadget.sources.length === 0) ? (
     <WithHierarchy gadget={gadget} now={at} onClose={onClose} controls={controls} />
   ) : (
     <Resolved

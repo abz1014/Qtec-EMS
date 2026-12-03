@@ -58,6 +58,8 @@ export interface GadgetDefinition<D = unknown, O = Record<string, unknown>> {
   label: string;
   description: string;
   defaultSpan: GadgetSpan;
+  /** Lists or counts meters one by one (fleet, events, ranking, per-meter lines): with no sources it reads every enabled meter, not the site total. */
+  allMeters?: boolean;
   defaultPeriod: PeriodPreset;
   defaultMeasurement: string;
   defaultOptions: O;

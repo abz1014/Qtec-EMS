@@ -74,9 +74,10 @@ export function filterItems(items: TreeItem[], q: string): TreeItem[] {
   return walk(items);
 }
 
+/** Live meters under an item. A retired meter is listed in the tree but never counted. */
 export function countMeters(item: TreeItem): number {
   return item.children.length === 0
-    ? item.kind === 'meter'
+    ? item.kind === 'meter' && !item.retired
       ? 1
       : 0
     : item.children.reduce((n, c) => n + countMeters(c), 0);

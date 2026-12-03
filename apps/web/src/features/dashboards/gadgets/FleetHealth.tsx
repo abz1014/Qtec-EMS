@@ -131,6 +131,7 @@ function View({ data, ctx }: { data: FleetHealthData; ctx: GadgetContext<Options
 
 export const fleetHealthGadget = defineGadget<FleetHealthData, Options>({
   type: 'fleet_health',
+  allMeters: true,
   label: 'Meters online',
   description: 'How many meters are reporting, which are not, and the 24 h data health.',
   defaultSpan: 3,

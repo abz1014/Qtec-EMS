@@ -221,9 +221,7 @@ export function SingleLine({
   const groupNode = (n: SlNode) => {
     const on = selected === n.id;
     const act = () => onSelect(on ? null : n.id);
-    const count = n.subtree.filter(
-      (id) => layout.nodes.find((m) => m.id === id)?.kind === 'meter',
-    ).length;
+    const count = n.liveMeters;
     const caption = `${n.kind === 'site' ? 'SITE BUS' : n.kind.toUpperCase()} · ${count} ${count === 1 ? 'meter' : 'meters'}`;
     const label = on ? 'Selected, press to clear' : 'Press to show its meters';
     return (

@@ -222,6 +222,7 @@ function View({ data, ctx }: { data: LineProfileData; ctx: GadgetContext<Options
 
 export const lineProfileGadget = defineGadget<LineProfileData, Options>({
   type: 'line_profile',
+  allMeters: true,
   label: 'Load profile',
   description: 'A measurement over time, with an optional limit line.',
   defaultSpan: 6,

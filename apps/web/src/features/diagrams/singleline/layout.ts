@@ -28,6 +28,8 @@ export interface SlNode {
   h: number;
   /** Ids of this node and everything below it (used to highlight a subtree). */
   subtree: string[];
+  /** Live meters at or below this node: a retired meter is drawn when asked for but never counted. */
+  liveMeters: number;
 }
 
 export interface SlBus {
@@ -104,6 +106,9 @@ export function layoutSingleLine(h: HierarchyResponse, showRetired = false): SlL
       w: nodeW,
       h: h2,
       subtree: [n.id, ...placed.flatMap((p) => p.subtree)],
+      liveMeters:
+        (isMeter && !(n.deviceId && idx.retiredDeviceIds.has(n.deviceId)) ? 1 : 0) +
+        placed.reduce((a, p) => a + p.liveMeters, 0),
     };
     nodes.push(node);
     if (placed.length > 0) {
