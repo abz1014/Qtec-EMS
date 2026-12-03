@@ -201,12 +201,14 @@
 }
 .gx-events li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
 .gx-ev-t {
-  flex: 1;
+  flex: 1 1 6em;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .gx-ev-d,
 .gx-ev-w {

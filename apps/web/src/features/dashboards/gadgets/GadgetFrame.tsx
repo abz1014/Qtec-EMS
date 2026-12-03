@@ -24,8 +24,8 @@ export interface GadgetFrameProps {
   onExportCsv?: () => void;
 }
 
-/** Edit arrives with the dashboard editor (A19). */
-export const EDIT_DISABLED_REASON = 'Editing is available once dashboards can be saved (A19)';
+/** Gadgets are edited from the dashboard's own Edit button, not from the gadget menu. */
+export const EDIT_DISABLED_REASON = 'Use Edit at the top of the dashboard to change gadgets';
 
 function Body({ status, children }: { status: FrameState; children: ReactNode }) {
   if (status.state === 'loading')

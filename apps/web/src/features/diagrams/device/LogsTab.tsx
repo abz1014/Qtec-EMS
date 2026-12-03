@@ -53,9 +53,9 @@ export function LogsTab({ id }: { id: string }) {
           return (
             <li
               key={e.id}
-              className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-t border-[var(--hairline-soft)] py-3 first:border-t-0"
+              className="flex items-start justify-between gap-x-4 border-t border-[var(--hairline-soft)] py-3 first:border-t-0"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{meta.label}</span>
                   <Pill tone={sev.tone} shape>
@@ -66,7 +66,7 @@ export function LogsTab({ id }: { id: string }) {
                   {cause ? `${cause}${action ? ` — ${action}` : ''}` : meta.hint}
                 </p>
               </div>
-              <div className="text-right">
+              <div className="shrink-0 text-right">
                 <time dateTime={e.time} className="q-val block text-sm">
                   {fmtEventTime(e.time)}
                 </time>

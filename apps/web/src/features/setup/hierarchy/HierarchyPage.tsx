@@ -63,7 +63,7 @@ export function HierarchyPage() {
   const { site, siteId, isLoading } = useActiveSite();
   const h = useHierarchy(siteId);
   return (
-    <div className="grid gap-4 pt-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Hierarchy</h1>
         {site && <span className="text-sm text-muted">{site.name}</span>}

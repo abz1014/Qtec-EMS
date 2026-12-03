@@ -154,6 +154,7 @@
   border: 1px solid var(--hairline);
   border-radius: var(--r-sm);
   box-shadow: var(--sh);
+  font-size: 13px;
 }
 .q-menu [role='menuitem'] {
   display: block;

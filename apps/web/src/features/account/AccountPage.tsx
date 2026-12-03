@@ -101,7 +101,7 @@ function Sessions() {
     <Panel title="My sessions">
       {q.isError && <p role="alert">Could not load your sessions.</p>}
       {q.data && (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="q-table">
             <caption className="sr-only">Places you are signed in</caption>
             <thead>
@@ -154,7 +154,7 @@ function Sessions() {
 export function AccountPage() {
   const { me, authEnabled } = useAuth();
   return (
-    <div className="grid max-w-4xl gap-5 pt-4">
+    <div className="grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-5 pt-4">
       <h1 className="text-2xl font-semibold tracking-tight">My account</h1>
       {me && (
         <p className="text-sm text-muted">

@@ -115,7 +115,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
           actions={<span className="text-xs text-[var(--muted)]">Live</span>}
         >
           <div
-            className="-mx-4 overflow-x-auto"
+            className="relative -mx-4 overflow-x-auto"
             role="region"
             aria-label="Phase values table"
             tabIndex={0}
