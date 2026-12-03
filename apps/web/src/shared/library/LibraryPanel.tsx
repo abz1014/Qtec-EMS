@@ -97,13 +97,19 @@ export function LibraryPanel({
         </label>
         {sections.map((s) => {
           const visible = s.items.filter((e) => matches(e, q));
+          // A section with nothing in it collapses to one quiet line instead of a heading and a paragraph.
+          if (s.items.length === 0) {
+            return (
+              <p key={s.id} className="q-lib-collapsed" title={s.empty}>
+                <span>{s.title}</span> none yet
+              </p>
+            );
+          }
           return (
             <section key={s.id} aria-labelledby={`lib-${s.id}`}>
               <h3 id={`lib-${s.id}`}>{s.title}</h3>
               {visible.length === 0 ? (
-                <p className="q-lib-empty">
-                  {s.items.length === 0 ? s.empty : `No ${s.title.toLowerCase()} items match.`}
-                </p>
+                <p className="q-lib-empty">{`No ${s.title.toLowerCase()} items match.`}</p>
               ) : (
                 <ul className="q-lib-list">
                   {visible.map((e) => (

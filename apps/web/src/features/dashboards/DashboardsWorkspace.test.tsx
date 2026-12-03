@@ -85,6 +85,12 @@ async function createDashboard(name: string, scope: 'My' | 'Shared' = 'My') {
   await screen.findByRole('heading', { name, level: 1 });
 }
 
+/** The item the test saved, not the seeded Shared demo dashboard. */
+const storedItem = () =>
+  (JSON.parse(localStorage.getItem('qtech.mock.library')!) as { id: string }[]).find(
+    (i) => i.id !== 'demo-operations-overview',
+  ) as never as { id: string; revision: number; doc: { gadgets: unknown[] } };
+
 describe('DashboardsWorkspace', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -198,7 +204,7 @@ describe('DashboardsWorkspace', () => {
   it('revision conflict: Reload latest drops my changes', async () => {
     renderWorkspace();
     await createDashboard('Conflicted');
-    const stored = JSON.parse(localStorage.getItem('qtech.mock.library')!)[0];
+    const stored = storedItem();
     click(btn('Edit'));
     click(btn(/^Remove /));
     await otherWriter(stored.id, { ...stored.doc, gadgets: [] }, 1); // someone else saves revision 2
@@ -208,13 +214,13 @@ describe('DashboardsWorkspace', () => {
     click(within(dlg).getByRole('button', { name: /Reload latest/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('list', { name: 'Gadgets' })).toBeNull(); // no longer editing
-    expect(JSON.parse(localStorage.getItem('qtech.mock.library')!)[0].revision).toBe(2);
+    expect(storedItem().revision).toBe(2);
   });
 
   it('revision conflict: Overwrite saves my version on top', async () => {
     renderWorkspace();
     await createDashboard('Overwritten');
-    const stored = JSON.parse(localStorage.getItem('qtech.mock.library')!)[0];
+    const stored = storedItem();
     click(btn('Edit'));
     click(btn(/^Remove /)); // my version: no gadgets
     await otherWriter(stored.id, stored.doc, 1);
@@ -222,7 +228,7 @@ describe('DashboardsWorkspace', () => {
     const dlg = await screen.findByRole('dialog', { name: 'Changed by someone else' });
     click(within(dlg).getByRole('button', { name: 'Overwrite with my changes' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    const after = JSON.parse(localStorage.getItem('qtech.mock.library')!)[0];
+    const after = storedItem();
     expect(after.revision).toBe(3);
     expect(after.doc.gadgets).toHaveLength(0);
   });
@@ -235,7 +241,7 @@ describe('DashboardsWorkspace', () => {
     fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'New name' } });
     click(within(dlg).getByRole('button', { name: 'Rename' }));
     await screen.findByRole('heading', { name: 'New name', level: 1 });
-    expect(JSON.parse(localStorage.getItem('qtech.mock.library')!)[0].doc.gadgets).toHaveLength(1);
+    expect(storedItem().doc.gadgets).toHaveLength(1);
 
     click(btn('Delete'));
     const confirm = await screen.findByRole('dialog', { name: 'Delete dashboard?' });
@@ -247,7 +253,7 @@ describe('DashboardsWorkspace', () => {
   it('delete after someone else changed it offers Delete anyway', async () => {
     renderWorkspace();
     await createDashboard('Doomed');
-    const stored = JSON.parse(localStorage.getItem('qtech.mock.library')!)[0];
+    const stored = storedItem();
     await otherWriter(stored.id, stored.doc, 1);
     click(btn('Delete'));
     click(

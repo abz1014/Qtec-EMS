@@ -213,6 +213,12 @@
   border-radius: var(--r-lg);
   box-shadow: var(--sh);
 }
+/* Plain dialogs: room between the title and the first control. Detail/maximize dialogs lay out their own heading. */
+.q-dialog:not(.gd-dialog):not(:has(.gx-max)) > h2 {
+  margin: 0 0 16px;
+  font-size: 18px;
+  line-height: 1.3;
+}
 .q-tip {
   position: absolute;
   z-index: 50;

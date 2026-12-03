@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { LibraryPanel } from './LibraryPanel';
 
 describe('LibraryPanel', () => {
-  it('shows empty states for Shared and My', () => {
+  it('collapses empty Shared and My sections to one line each', () => {
     render(<LibraryPanel />);
-    expect(screen.getByRole('heading', { name: 'Shared' })).toBeInTheDocument();
-    expect(screen.getByText(/Nothing shared yet/)).toBeInTheDocument();
-    expect(screen.getByText(/no saved items yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Shared' })).not.toBeInTheDocument();
+    expect(screen.getByText('Shared').parentElement).toHaveTextContent('Shared none yet');
+    expect(screen.getByText('My').parentElement).toHaveTextContent('My none yet');
   });
   it('lists, filters and selects entries', async () => {
     const user = setupUser();
