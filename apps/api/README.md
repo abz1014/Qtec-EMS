@@ -17,6 +17,25 @@ For local dev and demos set `AUTH=off` (loopback host only; every request acts a
 A non-loopback `API_HOST` needs `API_ALLOW_REMOTE=1` plus TLS (`TLS_CERT_FILE`+`TLS_KEY_FILE`, or
 `TLS_OFFLOAD=1` behind a TLS proxy), and cannot be combined with `AUTH=off`.
 
+### Users, audit and bootstrap
+
+Admin endpoints (`users.manage` / `audit.read`, admin role): `GET/POST /users`, `PATCH /users/:id`,
+`POST /users/:id/password`, `DELETE /users/:id/sessions`, `GET /audit`; self service
+`POST /auth/password`. Role change, disable, password reset and revoke all end the user's sessions.
+`app.audit_event` records login ok/fail/locked, logout, session and user changes (never passwords,
+tokens, hashes, or a mistyped unknown username).
+
+Create the first admin (the password comes from a hidden prompt or from the first line of the file in
+`EMS_ADMIN_PASSWORD_FILE`; never from argv):
+
+    pnpm --filter @qtech-ems/api build
+    pnpm --filter @qtech-ems/api cli users add alice --role admin
+
+Other commands: `cli users list`, `cli users set-password <name>`, `cli users unlock <name>`.
+With `API_ALLOW_REMOTE=1` the API refuses to start unless AUTH is on and an active admin exists.
+HTTPS: `TLS_CERT_FILE` + `TLS_KEY_FILE` (TLS 1.2+; session cookie gets `Secure`), or `TLS_OFFLOAD=1`
+behind a TLS proxy (cookie also `Secure`).
+
 ## Run
 
 Requires Node >= 22 and pnpm 10 (see the root `package.json`). From the repository root:

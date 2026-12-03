@@ -30,6 +30,7 @@ export async function createApp(
             https: {
               cert: readFileSync(config.tlsCertFile),
               key: readFileSync(config.tlsKeyFile),
+              minVersion: 'TLSv1.2' as const,
             },
           }
         : {}),

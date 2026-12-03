@@ -10,3 +10,4 @@ export * from './overview';
 export * from './periods';
 export * from './permissions';
 export * from './auth';
+export * from './users';

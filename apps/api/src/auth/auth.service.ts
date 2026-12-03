@@ -27,7 +27,13 @@ export interface AuthContext {
 
 export type LoginResult =
   | { ok: true; token: string; user: UserRecord; session: SessionRecord }
-  | { ok: false; reason: 'invalid' | 'locked' | 'throttled' | 'disabled'; user?: UserRecord };
+  | {
+      ok: false;
+      reason: 'invalid' | 'locked' | 'throttled' | 'disabled';
+      user?: UserRecord;
+      /** True when this very failure triggered the lockout. */
+      lockedNow?: boolean;
+    };
 
 /** Local-account authentication with opaque server-side sessions (AD-A3). */
 @Injectable()
@@ -75,7 +81,7 @@ export class AuthService {
       const lockUntil = failedCount + 1 >= MAX_FAILURES ? new Date(Date.now() + LOCK_MS) : null;
       await this.users.recordFailure(user.id, lockUntil);
       if (lockUntil) this.log.warn(`account "${user.username}" locked after repeated failures`);
-      return { ok: false, reason: 'invalid', user };
+      return { ok: false, reason: 'invalid', user, lockedNow: lockUntil !== null };
     }
     // Disabled accounts get the same answer as a wrong password.
     if (user.disabled) return { ok: false, reason: 'disabled', user };
@@ -128,6 +134,27 @@ export class AuthService {
 
   logout(sessionId: string): Promise<boolean> {
     return this.sessions.delete(sessionId);
+  }
+
+  /**
+   * Self-service password change: needs the current password, revokes every other session of the
+   * user (the current one stays). 'bad_current' when the current password is wrong.
+   */
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    keepSessionId: string | undefined,
+  ): Promise<'ok' | 'bad_current'> {
+    const user = await this.users.findById(userId);
+    if (!user || !(await this.passwords.verify(user.passwordHash, currentPassword))) {
+      return 'bad_current';
+    }
+    await this.users.setPassword(userId, await this.passwords.hash(newPassword));
+    for (const s of await this.sessions.listForUser(userId, new Date())) {
+      if (s.id !== keepSessionId) await this.sessions.delete(s.id);
+    }
+    return 'ok';
   }
 
   listSessions(userId: string): Promise<SessionRecord[]> {

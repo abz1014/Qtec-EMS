@@ -14,6 +14,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
+  ChangePasswordRequestSchema,
   LoginRequestSchema,
   MeResponse,
   SESSION_COOKIE,
@@ -23,6 +24,8 @@ import {
 import type { FastifyReply } from 'fastify';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
+import { formatIssues } from '../common/zod';
+import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
 import { ABSOLUTE_MS, AuthService } from './auth.service';
 import { AuthedRequest, DEV_USER } from './auth.guard';
@@ -31,6 +34,7 @@ import { AuthedRequest, DEV_USER } from './auth.guard';
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
+    private readonly audit: AuditService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -56,12 +60,28 @@ export class AuthController {
       req.headers['user-agent'] ?? null,
     );
     if (!r.ok) {
+      // The typed username is only recorded when it is a real account (it may be a mistyped password).
+      await this.audit.record(req, {
+        action: r.reason === 'locked' || r.lockedNow ? 'login_locked' : 'login_fail',
+        actor: r.user ? { id: r.user.id, username: r.user.username } : null,
+        targetType: r.user ? 'user' : undefined,
+        targetId: r.user?.id,
+        detail: {
+          reason: r.user ? r.reason : r.reason === 'throttled' ? 'throttled' : 'unknown_user',
+        },
+      });
       if (r.reason === 'throttled') {
         reply.header('retry-after', '900');
         throw new UnauthorizedException('Too many attempts, try again later');
       }
       throw new UnauthorizedException('Invalid username or password');
     }
+    await this.audit.record(req, {
+      action: 'login_ok',
+      actor: { id: r.user.id, username: r.user.username },
+      targetType: 'session',
+      targetId: r.session.id,
+    });
     reply.setCookie(SESSION_COOKIE, r.token, {
       httpOnly: true,
       sameSite: 'strict',
@@ -79,7 +99,14 @@ export class AuthController {
     @Req() req: AuthedRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<void> {
-    if (req.session) await this.auth.logout(req.session.id);
+    if (req.session) {
+      await this.auth.logout(req.session.id);
+      await this.audit.record(req, {
+        action: 'logout',
+        targetType: 'session',
+        targetId: req.session.id,
+      });
+    }
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
   }
 
@@ -111,6 +138,30 @@ export class AuthController {
     if (!req.user || !(await this.auth.revokeOwn(req.user.id, id))) {
       throw new NotFoundException('Session not found');
     }
+    await this.audit.record(req, { action: 'session_revoke', targetType: 'session', targetId: id });
+  }
+
+  /** Change your own password; every other session of yours is revoked. */
+  @Post('password')
+  @HttpCode(204)
+  async changePassword(@Body() body: unknown, @Req() req: AuthedRequest): Promise<void> {
+    if (!this.authOn || !req.user || !req.session) {
+      throw new NotFoundException('Authentication is disabled (AUTH=off)');
+    }
+    const parsed = ChangePasswordRequestSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const r = await this.auth.changePassword(
+      req.user.id,
+      parsed.data.currentPassword,
+      parsed.data.newPassword,
+      req.session.id,
+    );
+    if (r === 'bad_current') throw new BadRequestException('Current password is incorrect');
+    await this.audit.record(req, {
+      action: 'password_change',
+      targetType: 'user',
+      targetId: req.user.id,
+    });
   }
 
   private me(user: {
