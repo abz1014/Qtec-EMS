@@ -41,6 +41,63 @@ test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async (
   expect(seen.consoleEntries).toEqual([]);
 });
 
+test('edit a gadget period, save, reload: the change persists; no raw tag keys in the form', async ({
+  page,
+}) => {
+  const seen = watchPage(page);
+  await page.goto('/dashboards');
+  await settle(page);
+  await page.getByRole('button', { name: 'New dashboard' }).click();
+  await page.getByRole('button', { name: 'Add gadget' }).click();
+  await page
+    .getByRole('dialog', { name: 'Add gadget' })
+    .getByRole('button', { name: 'Apply' })
+    .click();
+  await page.getByRole('button', { name: 'Save as…' }).click();
+  const save = page.getByRole('dialog', { name: 'Save as…' });
+  await save.getByLabel('Name').fill('Period test');
+  await save.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'Period test', level: 1 })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page
+    .getByRole('button', { name: /^Edit / })
+    .first()
+    .click();
+  const form = page.getByRole('dialog', { name: 'Edit gadget' });
+  // Measurement is a friendly dropdown, never a tag key.
+  await expect(form.getByLabel('Measurement')).toHaveValue('p_total');
+  await expect(form.getByLabel('Measurement').locator('option:checked')).toHaveText(
+    'Active power total (kW)',
+  );
+  await expect(form).not.toContainText(/e_act_del|p_total/);
+  // A comparison period locks Compare with a reason.
+  await form.getByLabel('Period').selectOption('today_over_yesterday');
+  await expect(form.getByLabel('Compare')).toBeDisabled();
+  await expect(form).toContainText('already compares with the previous one');
+  await form.getByLabel('Period').selectOption('last_7d');
+  await expect(form.getByLabel('Compare')).toBeEnabled();
+  await form.getByRole('button', { name: 'Apply' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Gadgets' })).toHaveCount(0);
+
+  await page.reload();
+  await settle(page);
+  await page
+    .getByRole('region', { name: 'My' })
+    .getByRole('button', { name: 'Period test' })
+    .click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page
+    .getByRole('button', { name: /^Edit / })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Edit gadget' }).getByLabel('Period')).toHaveValue(
+    'last_7d',
+  );
+  expect(seen.consoleEntries).toEqual([]);
+});
+
 test('operator: Shared is disabled with a reason, My works', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/dashboards?mockRole=operator');
