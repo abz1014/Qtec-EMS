@@ -3,6 +3,7 @@ import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { hierarchyHandler } from './hierarchy';
 import { healthHandler } from './health';
+import { sitesHandler } from './sites';
 import { overviewHandler } from './overview';
 import { balanceHandler } from './balance';
 import { settingsHandler } from './settings';
@@ -18,4 +19,5 @@ export const mockHandlers: readonly MockHandler[] = [
   hierarchyHandler,
   balanceHandler,
   settingsHandler,
+  sitesHandler,
 ];

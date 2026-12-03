@@ -30,12 +30,14 @@ export function buildFleetHealth(
 ): FleetHealthData {
   const s = buildDeviceStatus(devices, overview, health?.devices ?? [], deviceIds, 10_000, now);
   const down = s.rows.filter((r) => r.tone !== 'ok');
-  let healthPct: number | null = null;
-  if (deviceIds === null) healthPct = health?.pct ?? null;
-  else {
-    const scoped = (health?.devices ?? []).filter((d) => deviceIds.includes(d.id));
-    healthPct = scoped.length ? scoped.reduce((a, d) => a + d.pct, 0) / scoped.length : null;
-  }
+  const scoped =
+    deviceIds === null ? [] : (health?.devices ?? []).filter((d) => deviceIds.includes(d.id));
+  const healthPct =
+    deviceIds === null
+      ? (health?.pct ?? null)
+      : scoped.length
+        ? scoped.reduce((a, d) => a + d.pct, 0) / scoped.length
+        : null;
   return {
     online: s.onlineCount,
     total: s.rows.length,

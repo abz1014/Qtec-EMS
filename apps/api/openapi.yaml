@@ -217,10 +217,14 @@ paths:
       description: |
         Share of (enabled device's analog tag, minute) slots with n_good > 0 among the expected
         minutes in [from, to). Minutes without a row count as missing. Cached for 60 s.
-        `nodeId` is reserved for the hierarchy (A10) and currently rejected with 400; omit
-        `siteId` for all enabled devices.
+        With `nodeId` only the devices at or below that hierarchy node are measured (404 for an
+        unknown node; a node without devices answers pct null plus a `reason`). Omit `siteId` and
+        `nodeId` for all enabled devices.
       parameters:
         - name: siteId
+          in: query
+          schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+        - name: nodeId
           in: query
           schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
         - $ref: '#/components/parameters/From'
@@ -236,6 +240,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DataHealth' }
         '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /sites:
+    get:
+      summary: List sites (any signed-in user)
+      responses:
+        '200':
+          description: sites ordered by id
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    timezone: { type: string }
   /auth/login:
     post:
       summary: Sign in; sets the ems_session cookie

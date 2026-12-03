@@ -1,4 +1,5 @@
 import { DataHealthService, minutesInRange } from './data-health.service';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
 
 describe('minutesInRange', () => {
@@ -25,10 +26,11 @@ describe('DataHealthService', () => {
         { device_id: 'a', good_slots: 90, last_good: new Date('2025-03-10T00:59:00Z') },
       ]);
     const repo = { analogTagCounts, dataHealth } as unknown as HistoryRepository;
-    const svc = new DataHealthService(repo);
+    const subtreeDevices = jest.fn().mockResolvedValue({ siteId: 's1', deviceIds: ['a'] });
+    const svc = new DataHealthService(repo, { subtreeDevices } as unknown as HierarchyService);
     let now = 1_000;
     svc.now = () => now;
-    return { svc, analogTagCounts, dataHealth, tick: (ms: number) => (now += ms) };
+    return { svc, subtreeDevices, analogTagCounts, dataHealth, tick: (ms: number) => (now += ms) };
   };
 
   it('computes expected slots and percentages; absent devices are 0%', async () => {
@@ -65,5 +67,26 @@ describe('DataHealthService', () => {
       expectedSlots: 0,
       devices: [],
     });
+  });
+
+  it('nodeId restricts to the subtree devices and caches per node', async () => {
+    const { svc, subtreeDevices, analogTagCounts } = make();
+    const r = await svc.summary({ nodeId: 'n1', from, to });
+    expect(r.devices.map((d) => d.id)).toEqual(['a']);
+    expect(r).toMatchObject({ pct: 75, expectedSlots: 120 });
+    expect(analogTagCounts).toHaveBeenCalledWith('s1');
+    await svc.summary({ nodeId: 'n1', from, to });
+    expect(subtreeDevices).toHaveBeenCalledTimes(1);
+    await svc.summary({ nodeId: 'n2', from, to });
+    expect(subtreeDevices).toHaveBeenCalledTimes(2);
+  });
+
+  it('nodeId with no devices gives pct null with a reason, without querying', async () => {
+    const { svc, subtreeDevices, dataHealth } = make();
+    subtreeDevices.mockResolvedValue({ siteId: 's1', deviceIds: [] });
+    const r = await svc.summary({ nodeId: 'n1', from, to });
+    expect(r.pct).toBeNull();
+    expect(r.reason).toMatch(/no devices/);
+    expect(dataHealth).not.toHaveBeenCalled();
   });
 });
