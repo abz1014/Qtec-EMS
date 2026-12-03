@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnergyPage } from './EnergyPage';
@@ -8,35 +8,114 @@ vi.mock('@/design/charts/EChart', () => ({
   EChart: () => <div data-testid="chart" />,
 }));
 
-const devices = [
-  { id: 'a', name: 'Main Incomer', template: 't', unit_id: 1, connection: 'c', enabled: true },
-  { id: 'b', name: 'HVAC Plant', template: 't', unit_id: 2, connection: 'c', enabled: true },
-];
+const dev = (id: string, name: string) => ({
+  id,
+  name,
+  template: 't',
+  unit_id: 1,
+  connection: 'c',
+  enabled: true,
+});
+const devices = [dev('a', 'Main Incomer'), dev('b', 'HVAC Plant')];
+const treeDevices = [dev('a', 'Main Incomer'), dev('b', 'Compressor'), dev('c', 'HVAC Plant')];
 
-function energyFor(url: URL) {
-  const ids = url.searchParams.getAll('deviceId');
-  const now = Date.now();
-  const hour = Math.floor(now / 3_600_000) * 3_600_000;
+const bucket = (hour: number, wh: number, complete: boolean) => ({
+  ts: new Date(hour).toISOString(),
+  energy: String(wh),
+  nOk: 30,
+  nGap: 0,
+  nReset: 0,
+  minutes: 30,
+  expectedMinutes: 60,
+  complete,
+});
+
+const node = (
+  nodeId: string,
+  parentId: string | null,
+  kind: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  nodeId,
+  parentId,
+  kind,
+  name: nodeId,
+  deviceId: null,
+  isTotal: false,
+  basis: 'unmeasured',
+  total: null,
+  complete: true,
+  childrenTotal: null,
+  unmeteredTotal: null,
+  unmeteredPct: null,
+  ...extra,
+});
+
+/** Total meter 'a' = 10 kWh, feeders 'b' 4 + 'c' 4 -> unmetered 2 kWh. */
+function treeResponse(url: URL) {
+  const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  const dev = (id: string, wh: number) => ({
+    deviceId: id,
+    tagKey: url.searchParams.get('tagKey'),
+    unit: 'Wh',
+    series: [bucket(hour, wh, true)],
+    total: wh / 1000,
+    complete: true,
+  });
   return {
+    siteId: 's',
+    tagKey: url.searchParams.get('tagKey'),
     grain: url.searchParams.get('grain'),
     from: '',
     to: '',
-    tags: ids.map((id, i) => ({
+    unit: 'kWh',
+    unassigned: [],
+    warnings: [],
+    devices: [dev('a', 10000), dev('b', 4000), dev('c', 4000)],
+    nodes: [
+      node('site', null, 'site', {
+        basis: 'total_meter',
+        total: 10,
+        childrenTotal: 8,
+        unmeteredTotal: 2,
+        unmeteredPct: 20,
+      }),
+      node('m-a', 'site', 'meter', {
+        name: 'Main Incomer',
+        deviceId: 'a',
+        isTotal: true,
+        basis: 'meter',
+        total: 10,
+      }),
+      node('m-b', 'site', 'meter', { deviceId: 'b', basis: 'meter', total: 4 }),
+      node('m-c', 'site', 'meter', { deviceId: 'c', basis: 'meter', total: 4 }),
+    ],
+  };
+}
+
+function energyFor(url: URL) {
+  const ids = url.searchParams.getAll('deviceId').length
+    ? url.searchParams.getAll('deviceId')
+    : devices.map((d) => d.id);
+  const now = Date.now();
+  const hour = Math.floor(now / 3_600_000) * 3_600_000;
+  return {
+    siteId: null,
+    tagKey: url.searchParams.get('tagKey'),
+    grain: url.searchParams.get('grain'),
+    from: '',
+    to: '',
+    unit: 'kWh',
+    nodes: [],
+    unassigned: [],
+    warnings: [],
+    devices: ids.map((id, i) => ({
       deviceId: id,
       tagKey: url.searchParams.get('tagKey'),
       unit: 'Wh',
-      series: [
-        {
-          ts: new Date(hour).toISOString(),
-          energy: String(2000 * (i + 1)),
-          nOk: 30,
-          nGap: 0,
-          nReset: 0,
-          minutes: 30,
-          expectedMinutes: 60,
-          complete: false,
-        },
-      ],
+      series: [bucket(hour, 2000 * (i + 1), false)],
+      total: 2 * (i + 1),
+      complete: false,
     })),
   };
 }
@@ -54,7 +133,7 @@ function setup(handler?: (u: URL) => Response, search = '') {
       calls.push(u);
       if (handler) return handler(u);
       if (u.pathname.endsWith('/devices')) return json(devices);
-      if (u.pathname.endsWith('/energy')) return json(energyFor(u));
+      if (u.pathname.endsWith('/energy/nodes')) return json(energyFor(u));
       return json({}, 404);
     }),
   );
@@ -75,8 +154,7 @@ describe('EnergyPage', () => {
   it('loads all meters by default and shows totals, breakdown and the partial note', async () => {
     setup();
     await screen.findAllByTestId('chart');
-    const energyCall = calls.find((u) => u.pathname.endsWith('/energy'))!;
-    expect(energyCall.searchParams.getAll('deviceId').sort()).toEqual(['a', 'b']);
+    const energyCall = calls.find((u) => u.pathname.endsWith('/energy/nodes'))!;
     expect(energyCall.searchParams.get('tagKey')).toBe('e_act_del');
     expect(energyCall.searchParams.get('grain')).toBe('hour');
     expect(energyCall.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
@@ -88,16 +166,41 @@ describe('EnergyPage', () => {
     expect(table).toHaveTextContent('1 partial');
   });
 
-  it('refetches for the selected meter and metric', async () => {
+  it('refetches for the selected metric', async () => {
     setup();
     await screen.findAllByTestId('chart');
-    fireEvent.click(screen.getByRole('button', { name: /HVAC Plant/ }));
     fireEvent.change(screen.getByLabelText('Metric'), { target: { value: 'e_react_del' } });
     await waitFor(() => {
-      const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
-      expect(last.searchParams.getAll('deviceId')).toEqual(['a']);
+      const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
     });
+  });
+
+  it('with a hierarchy: the Total meter is a reference, shares are over the children, loss is shown', async () => {
+    setup((u) =>
+      u.pathname.endsWith('/devices')
+        ? json(treeDevices)
+        : u.pathname.endsWith('/energy/nodes')
+          ? json(treeResponse(u))
+          : json({}, 404),
+    );
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    // meters: the two feeders only; the Total meter is not a row of the ranking
+    const rows = within(table)
+      .getAllByRole('row')
+      .map((r) => r.textContent ?? '');
+    expect(rows.filter((t) => /^(Compressor|HVAC Plant)/.test(t))).toHaveLength(2);
+    expect(rows.some((t) => /^Main Incomer \(total meter\)/.test(t))).toBe(true);
+    expect(table).toHaveTextContent('50.0%');
+    expect(table).toHaveTextContent('100%');
+    expect(table).toHaveTextContent('Unmetered / loss');
+    expect(table).toHaveTextContent('20.0% of total');
+    // Total in range is the Total meter (10 kWh), not 10 + 8
+    const figures = screen.getByRole('region', { name: 'Key figures' });
+    expect(figures).toHaveTextContent('Total in range');
+    expect(figures).toHaveTextContent('10.0');
+    expect(figures).not.toHaveTextContent('18.0');
   });
 
   it('keeps at least one meter selected', async () => {
@@ -114,7 +217,7 @@ describe('EnergyPage', () => {
     setup((u) =>
       u.pathname.endsWith('/devices')
         ? json(devices)
-        : json({ grain: 'hour', from: '', to: '', tags: [] }),
+        : json({ ...energyFor(new URL('http://x/?grain=hour')), devices: [] }),
     );
     expect(await screen.findByText('No energy recorded in this range')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Export CSV/ })).toBeDisabled();
@@ -143,20 +246,33 @@ describe('EnergyPage', () => {
     setup(undefined, '?preset=7d&meters=b&metric=e_react_del');
     expect(screen.getByRole('radio', { name: 'Last 7 days' })).toBeChecked();
     await waitFor(() => {
-      const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
-      expect(last.searchParams.getAll('deviceId')).toEqual(['b']);
+      const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
       expect(last.searchParams.get('grain')).toBe('day');
     });
+    // ?meters=b keeps only that meter selected (the page reads every meter in one request)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Main Incomer/ })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      ),
+    );
+    expect(screen.getByRole('button', { name: /HVAC Plant/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it('takes a custom range from the link and ignores bad parameters', async () => {
     setup(undefined, '?preset=custom&from=2026-11-03&to=2026-11-09&metric=nope&meters=zzz');
-    await waitFor(() => expect(calls.some((u) => u.pathname.endsWith('/energy'))).toBe(true));
+    await waitFor(() => expect(calls.some((u) => u.pathname.endsWith('/energy/nodes'))).toBe(true));
     expect(screen.getByLabelText('From')).toHaveValue('2026-11-03');
     expect(screen.getByLabelText('To')).toHaveValue('2026-11-09');
-    const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
+    const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
     expect(last.searchParams.get('tagKey')).toBe('e_act_del');
-    expect(last.searchParams.getAll('deviceId').sort()).toEqual(['a', 'b']);
+    expect(await screen.findByRole('button', { name: /Main Incomer/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });

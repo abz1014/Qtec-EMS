@@ -72,6 +72,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   "GET /devices/:id/latest": "data.read",
   "GET /devices/:id/tags/:key/trend": "data.read",
   "GET /energy": "data.read",
+  "GET /energy/nodes": "data.read",
   "GET /events": "data.read",
   "GET /data-health": "data.read",
   "GET /sites": "data.read",

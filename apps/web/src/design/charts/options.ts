@@ -219,6 +219,8 @@ export interface BarSeriesInput {
   values: Array<number | null>;
   color?: string;
   stack?: string;
+  /** Drawn as an unstacked outline line over the bars (a reference such as a Total meter). */
+  line?: boolean;
 }
 
 export interface BarOptionInput {
@@ -258,9 +260,22 @@ function barValueAxis(series: BarSeriesInput[], limits?: Limit[]) {
 export function buildBarOption(i: BarOptionInput): EChartsCoreOption {
   const { palette: p, unit = '' } = i;
   const lastOfStack = new Map<string, number>();
-  i.series.forEach((s, idx) => s.stack && lastOfStack.set(s.stack, idx));
+  i.series.forEach((s, idx) => s.stack && !s.line && lastOfStack.set(s.stack, idx));
   const series = i.series.map((s, idx) => {
     const color = s.color ?? p.series[idx % p.series.length] ?? p.brand;
+    if (s.line) {
+      return {
+        type: 'line' as const,
+        name: s.name,
+        data: s.values,
+        symbol: 'circle',
+        symbolSize: 6,
+        connectNulls: false,
+        z: 5,
+        lineStyle: { color, width: 2, type: 'dashed' as const },
+        itemStyle: { color, borderColor: p.surface, borderWidth: 1 },
+      };
+    }
     const top = !s.stack || lastOfStack.get(s.stack) === idx;
     const radius = top ? [6, 6, 0, 0] : 0;
     const data = s.values.map((v, k) =>

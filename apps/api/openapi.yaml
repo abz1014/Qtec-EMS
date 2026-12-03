@@ -780,6 +780,36 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /energy/nodes:
+    get:
+      summary: Energy over a range per hierarchy node and per device (the single energy truth)
+      description: |
+        Every page that shows energy reads this. `devices` carries each device's buckets (same
+        buckets, counter-reset and gap handling as /energy) and its `total` in kWh (`unit`).
+        `nodes` is hierarchy-aware: a meter flagged Total under a node is that node's amount (a
+        reference, never added to its siblings); `unmeteredTotal` is that Total minus the sum of the
+        other children (the Energy balance residual). A node without a Total meter is the sum of its
+        measured children. With `deviceId` the call is device-only and `nodes` is empty. Type:
+        `NodeEnergy` in `@qtech-ems/contracts`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - name: tagKey
+          in: query
+          schema: { type: string, default: e_act_del }
+        - name: deviceId
+          in: query
+          description: Restrict to these devices (repeat or comma list); device-only response.
+          schema: { type: string }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: grain
+          in: query
+          required: true
+          schema: { type: string, enum: [hour, day, month] }
+      responses:
+        '200': { description: NodeEnergy }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /nodes/{id}/energy-balance:
     get:
       summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)

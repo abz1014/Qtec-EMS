@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { api } from './client';
-import type { EnergyGrain } from './types';
+import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
 export const queryKeys = {
   overview: ['overview'] as const,
@@ -76,19 +76,117 @@ export interface EnergyParams {
   grain: EnergyGrain;
 }
 
-/** Interval energy for the selected meters. Keeps the previous chart on screen while a new range loads. */
+/** The node-energy response as the bucket-series shape the energy models read. */
+export function toEnergy(d: NodeEnergy): Energy {
+  return {
+    grain: d.grain,
+    from: d.from,
+    to: d.to,
+    tags: d.devices.map((x) => ({
+      deviceId: x.deviceId,
+      tagKey: x.tagKey,
+      unit: x.unit,
+      series: x.series,
+    })),
+  };
+}
+
+export interface NodeEnergyParams {
+  siteId?: string;
+  tagKey: string;
+  from: string;
+  to: string;
+  grain: EnergyGrain;
+}
+
+/**
+ * Energy per hierarchy node AND per device over a range: the one source every page reads (the
+ * Energy page for nodes; everything else through useEnergy / useTodayEnergy). The Total meter is a
+ * reference there, never added to its own children.
+ */
+export function useNodeEnergy(
+  p: NodeEnergyParams | null,
+  opts: { refetchMs?: number | false } = {},
+) {
+  return useQuery({
+    queryKey: ['node-energy', 'all', p] as const,
+    queryFn: ({ signal }) => api.nodeEnergy(p as NodeEnergyParams, signal),
+    enabled: p !== null,
+    placeholderData: keepPreviousData,
+    refetchInterval: opts.refetchMs ?? false,
+  });
+}
+
+/** Device-only view of the same service, as bucket series. Keeps the previous chart on screen while a new range loads. */
 export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
   const ids = [...p.deviceIds].sort();
   return useQuery({
-    queryKey: ['energy', ids, p.tagKey, p.from, p.to, p.grain] as const,
+    queryKey: ['node-energy', 'devices', ids, p.tagKey, p.from, p.to, p.grain] as const,
     queryFn: ({ signal }) =>
-      api.energy(
-        { deviceId: ids, tagKey: [p.tagKey], from: p.from, to: p.to, grain: p.grain },
+      api.nodeEnergy(
+        { deviceId: ids, tagKey: p.tagKey, from: p.from, to: p.to, grain: p.grain },
         signal,
       ),
+    select: toEnergy,
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,
     refetchInterval: opts.refetchMs ?? false,
+  });
+}
+
+const SITE_OFFSET_MS = 5 * 3_600_000;
+const siteIso = (ms: number) => {
+  const d = new Date(ms + SITE_OFFSET_MS).toISOString();
+  return `${d.slice(0, 19)}+05:00`;
+};
+
+export interface TodayEnergy {
+  kwh: number | null;
+  complete: boolean;
+}
+
+/**
+ * Each enabled device's active energy for the current site day, from the same service as every
+ * other energy figure. Undefined until loaded (callers fall back to /overview's own number).
+ */
+export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
+  const devices = useDevices();
+  const ids = (devices.data ?? []).filter((d) => d.enabled).map((d) => d.id);
+  const day = Math.floor((Date.now() + SITE_OFFSET_MS) / 86_400_000) * 86_400_000 - SITE_OFFSET_MS;
+  const q = useEnergyDevices(ids, day);
+  return q.data;
+}
+
+function useEnergyDevices(ids: string[], dayStart: number) {
+  const sorted = [...ids].sort();
+  return useQuery({
+    queryKey: ['node-energy', 'today', sorted, dayStart] as const,
+    queryFn: ({ signal }) =>
+      api.nodeEnergy(
+        {
+          deviceId: sorted,
+          tagKey: 'e_act_del',
+          from: siteIso(dayStart),
+          to: siteIso(dayStart + 86_400_000),
+          grain: 'day',
+        },
+        signal,
+      ),
+    select: (d) =>
+      new Map(d.devices.map((x) => [x.deviceId, { kwh: x.total, complete: x.complete }])),
+    enabled: sorted.length > 0,
+    refetchInterval: 60_000,
+  });
+}
+
+/** Overview devices with today's energy replaced by the shared energy figure when it is loaded. */
+export function withTodayEnergy<
+  T extends { id: string; today_kwh: number | null; today_complete: boolean },
+>(devices: T[], today: Map<string, TodayEnergy> | undefined): T[] {
+  if (!today) return devices;
+  return devices.map((d) => {
+    const t = today.get(d.id);
+    return t ? { ...d, today_kwh: t.kwh, today_complete: t.complete } : d;
   });
 }
 
