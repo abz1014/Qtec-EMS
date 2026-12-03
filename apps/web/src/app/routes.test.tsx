@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ME_KEY } from './auth';
 import { appRoutes } from './routes';
 import { ThemeProvider } from './theme';
 
@@ -22,6 +23,12 @@ const json = (b: unknown) =>
 function renderAt(path: string) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Signed in already (the sign-in flow itself is covered in auth/auth.test.tsx).
+  qc.setQueryData(ME_KEY, {
+    user: { id: 'u1', username: 'eng', displayName: 'Eng', role: 'engineer' },
+    permissions: [],
+    authEnabled: true,
+  });
   render(
     <ThemeProvider>
       <QueryClientProvider client={qc}>
@@ -32,11 +39,25 @@ function renderAt(path: string) {
   return router;
 }
 
+class NoopEventSource {
+  onopen = null;
+  onerror = null;
+  addEventListener() {}
+  close() {}
+}
+
 beforeEach(() => {
+  vi.stubGlobal('EventSource', NoopEventSource);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
+      if (p.endsWith('/auth/me'))
+        return json({
+          user: { id: 'u1', username: 'eng', displayName: 'Eng', role: 'engineer' },
+          permissions: [],
+          authEnabled: true,
+        });
       if (p.endsWith('/devices')) return json([{ id: 'm1', name: 'Main' }]);
       if (p.endsWith('/overview'))
         return json({

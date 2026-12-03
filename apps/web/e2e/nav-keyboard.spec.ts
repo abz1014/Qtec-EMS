@@ -17,6 +17,7 @@ async function tabUntil(page: Page, label: string, max = 30) {
 
 test('skip link is first in tab order and moves focus to main', async ({ page }) => {
   await page.goto('/dashboards');
+  await expect(page.locator('main#main')).toBeVisible(); // the shell renders once /auth/me answers
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeVisible();

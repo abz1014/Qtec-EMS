@@ -2,7 +2,8 @@ import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Clock, LiveIndicator } from '@/shared/ui';
-import { DataHealthLive, OfflineCounter, RoleSlot, SitePicker } from './HeaderParts';
+import { DataHealthLive, OfflineCounter, SitePicker } from './HeaderParts';
+import { UserMenu } from './auth';
 import { NAV } from './nav';
 import { useTheme } from './theme';
 
@@ -34,7 +35,7 @@ export function Shell() {
         Skip to content
       </a>
 
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
         <div className="mr-1 flex items-center gap-2.5 font-semibold tracking-tight">
           <span className="grid h-[26px] w-[26px] place-items-center rounded-[9px] bg-brand text-brand-ink shadow-soft">
             <Zap size={15} strokeWidth={2.5} aria-hidden="true" />
@@ -62,7 +63,7 @@ export function Shell() {
             )}
           </button>
           <span className="hidden md:inline-flex">
-            <RoleSlot />
+            <UserMenu />
           </span>
           <button
             type="button"
@@ -100,7 +101,7 @@ export function Shell() {
           </nav>
           <div className="flex flex-wrap items-center gap-2">
             <DataHealthLive />
-            <RoleSlot />
+            <UserMenu />
           </div>
         </div>
       )}
