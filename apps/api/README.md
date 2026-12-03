@@ -2,13 +2,20 @@
 
 Read-only HTTP API for Q-Tech EMS: NestJS 11 on Fastify, TypeScript, `pg`.
 
-## Auth/roles: next step, pending decisions
+## Authentication
 
-**Authentication is being introduced (EMS-DOC-003, Phase A).** `AUTH` defaults to `on`: the global
-guard denies every route except `@Public()` ones (`/health`) until login lands (A9). For local dev
-and demos set `AUTH=off` (loopback host only; every request acts as `dev (engineer)`). A non-loopback
-`API_HOST` needs `API_ALLOW_REMOTE=1` plus TLS (`TLS_CERT_FILE`+`TLS_KEY_FILE`, or `TLS_OFFLOAD=1`
-behind a TLS proxy), and cannot be combined with `AUTH=off`.
+`AUTH` defaults to `on` (EMS-DOC-003 AD-A3). Login (`POST /api/v1/auth/login`) sets an opaque
+`ems_session` cookie (HttpOnly, SameSite=Strict, `Secure` with TLS); only its sha256 is stored. Idle
+timeout 12 h, absolute 7 days. Every route except `/health` and `/auth/login` needs a session (401);
+state-changing requests also need `X-EMS-CSRF: 1` (403) and a same-origin `Origin`. Five failed logins
+lock an account for 15 minutes. `/live` (SSE) needs the cookie and is closed within 60 s of its
+session being revoked or expiring. Roles and permissions live in `packages/contracts/src/permissions.ts`
+(single definition, `ROUTE_ACCESS` lists every route's rule). The API loads the built contracts
+(`pnpm -r build` builds `packages/contracts` first).
+
+For local dev and demos set `AUTH=off` (loopback host only; every request acts as `dev (engineer)`).
+A non-loopback `API_HOST` needs `API_ALLOW_REMOTE=1` plus TLS (`TLS_CERT_FILE`+`TLS_KEY_FILE`, or
+`TLS_OFFLOAD=1` behind a TLS proxy), and cannot be combined with `AUTH=off`.
 
 ## Run
 

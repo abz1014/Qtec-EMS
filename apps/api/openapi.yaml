@@ -3,7 +3,10 @@ info:
   title: Q-Tech EMS API
   version: 0.1.0
   description: |
-    Read-only HTTP API. There is no authentication yet; the server binds loopback only.
+    HTTP API. Authentication: opaque session cookie `ems_session` (HttpOnly, SameSite=Strict) from
+    POST /auth/login. Every route except /health and /auth/login needs it (401), and role-gated routes
+    return 403 for a lower role. State-changing requests (non-GET) must send `X-EMS-CSRF: 1` (403
+    otherwise). With AUTH=off (loopback dev only) none of this applies.
     CORS allows only http://localhost:5173 and http://127.0.0.1:5173 (Vite dev server). When a
     built web app is present (WEB_DIST) it is served at / with SPA fallback outside /api.
     Timestamps are ISO 8601 in UTC. Query timestamps must carry an offset (Z or +hh:mm); encode
@@ -233,6 +236,67 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DataHealth' }
         '400': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      summary: Sign in; sets the ems_session cookie
+      description: Public. After 5 failed attempts the account is locked for 15 minutes. Wrong password, unknown user, disabled and locked accounts all answer 401 with the same text.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: signed in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { description: missing username or password }
+        '401': { description: invalid credentials, locked, or too many attempts from this address }
+        '403': { description: missing X-EMS-CSRF header }
+  /auth/logout:
+    post:
+      summary: Revoke the current session and clear the cookie
+      responses:
+        '204': { description: signed out }
+        '401': { description: no valid session }
+        '403': { description: missing X-EMS-CSRF header }
+  /auth/me:
+    get:
+      summary: Current user, role and permission list
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { description: no valid session }
+  /auth/sessions:
+    get:
+      summary: The caller's own live sessions
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SessionInfo' }
+        '401': { description: no valid session }
+  /auth/sessions/{id}:
+    delete:
+      summary: Revoke one of the caller's own sessions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: revoked }
+        '401': { description: no valid session }
+        '403': { description: missing X-EMS-CSRF header }
+        '404': { description: not one of your sessions }
+
 components:
   parameters:
     DeviceId:
@@ -411,3 +475,34 @@ components:
                     unit: { type: string, nullable: true }
               today_kwh: { type: number, nullable: true }
               today_complete: { type: boolean }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+    Me:
+      type: object
+      required: [user, permissions, authEnabled]
+      properties:
+        user:
+          type: object
+          required: [id, username, displayName, role]
+          properties:
+            id: { type: string }
+            username: { type: string }
+            displayName: { type: string }
+            role: { type: string, enum: [viewer, operator, engineer, admin] }
+        permissions: { type: array, items: { type: string } }
+        authEnabled: { type: boolean }
+    SessionInfo:
+      type: object
+      required: [id, createdAt, lastSeenAt, expiresAt, ip, userAgent, current]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        ip: { type: string, nullable: true }
+        userAgent: { type: string, nullable: true }
+        current: { type: boolean }

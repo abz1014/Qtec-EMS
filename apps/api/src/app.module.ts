@@ -1,6 +1,7 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AppDbModule } from './app-db/app-db.module';
+import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
 import { AppConfig } from './config';
 import { DbModule } from './db/db.module';
@@ -16,7 +17,15 @@ export class AppModule {
   static register(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [DbModule, AppDbModule, DevicesModule, HistoryModule, OverviewModule, LiveModule],
+      imports: [
+        DbModule,
+        AppDbModule,
+        AuthModule,
+        DevicesModule,
+        HistoryModule,
+        OverviewModule,
+        LiveModule,
+      ],
       controllers: [HealthController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
