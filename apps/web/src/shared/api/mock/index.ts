@@ -63,8 +63,9 @@ export function installMock(): void {
         /* not JSON */
       }
     }
+    const headers = new Headers(init?.headers);
     for (const handler of mockHandlers) {
-      const res = handler({ path, url, method, body });
+      const res = handler({ path, url, method, body, headers });
       if (res) return res;
     }
     return realFetch(input, init); // other endpoints go to the real API via the dev proxy

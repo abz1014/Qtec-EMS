@@ -1,0 +1,184 @@
+/* SourcesPicker / SourcesTree. Tokens only, so light and dark both work. */
+.q-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.q-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.q-picker-search .q-input {
+  flex: 1;
+  min-width: 0;
+}
+.q-picker-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+.q-picker-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+.q-picker-tree {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.q-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--info);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.q-tree,
+.q-tree-group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.q-tree {
+  padding: 4px;
+}
+.q-tree-item {
+  outline: none;
+}
+.q-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding-inline-end: 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  cursor: pointer;
+}
+.q-tree-row:hover {
+  background: var(--head);
+}
+.q-tree-row.sel {
+  background: var(--brand-bg);
+  color: var(--brand-ink);
+}
+.q-tree-item:focus-visible > .q-tree-row {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.q-tree-item.k-group > .q-tree-row {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.q-tree-chev {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.q-tree-chev.open {
+  transform: rotate(90deg);
+}
+.q-tree-box {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid var(--line-solid);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+  background: var(--surface);
+  color: var(--brand-ink);
+}
+.q-tree-box.on {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.q-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-tree-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .q-tree-chev {
+    transition: none;
+  }
+}
+/* LibraryPanel */
+.q-lib {
+  display: grid;
+  gap: 12px;
+}
+.q-lib h3 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.q-lib-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.q-lib-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.q-lib-item:hover {
+  background: var(--head);
+}
+.q-lib-item[aria-current='true'] {
+  background: var(--brand-bg);
+  color: var(--brand-ink);
+}
+.q-lib-item:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.q-lib-folder {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.q-lib-empty {
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}

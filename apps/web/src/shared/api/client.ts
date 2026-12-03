@@ -1,3 +1,4 @@
+import type { HierarchyDoc, HierarchyResponse } from '@qtech-ems/contracts';
 import type {
   ChangePasswordRequest,
   CreateUserRequest,
@@ -144,6 +145,15 @@ export const api = {
     request<void>(`/users/${enc(id)}/password`, undefined, send('POST', body)),
   revokeUserSessions: (id: string) =>
     request<{ revoked: number }>(`/users/${enc(id)}/sessions`, undefined, send('DELETE')),
+  hierarchy: (siteId?: string, signal?: AbortSignal) =>
+    request<HierarchyResponse>('/hierarchy', { siteId }, { signal }),
+  /** `revision` goes in If-Match: 0 for a site that was never saved. */
+  putHierarchy: (doc: HierarchyDoc, revision: number) =>
+    request<HierarchyResponse>('/hierarchy', undefined, {
+      method: 'PUT',
+      body: JSON.stringify(doc),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
   events: (
     q: {
       deviceId?: string;

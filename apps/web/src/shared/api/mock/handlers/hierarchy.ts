@@ -1,0 +1,137 @@
+import {
+  HierarchyDocSchema,
+  layoutHierarchy,
+  validateHierarchy,
+  type HierarchyDoc,
+  type HierarchyResponse,
+} from '@qtech-ems/contracts';
+import * as engine from '../engine';
+import { json, type MockHandler } from './types';
+
+/** Demo names are examples only: the product is meter-agnostic and users build their own tree. */
+const DEMO_SITE = 'site1';
+const RETIRED = { id: 'mtr-9', name: 'Old Chiller' };
+
+const DEMO_NODES: HierarchyDoc['nodes'] = [
+  { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant', deviceId: null, isTotal: false },
+  {
+    id: 'main',
+    parentId: 'site1',
+    kind: 'meter',
+    name: 'Main Incomer',
+    deviceId: 'mtr-10',
+    isTotal: true,
+  },
+  {
+    id: 'prod',
+    parentId: 'site1',
+    kind: 'area',
+    name: 'Production',
+    deviceId: null,
+    isTotal: false,
+  },
+  {
+    id: 'air',
+    parentId: 'prod',
+    kind: 'feeder',
+    name: 'Compressed Air',
+    deviceId: null,
+    isTotal: false,
+  },
+  {
+    id: 'air-m1',
+    parentId: 'air',
+    kind: 'meter',
+    name: 'Compressor Room',
+    deviceId: 'mtr-11',
+    isTotal: false,
+  },
+  {
+    id: 'util',
+    parentId: 'site1',
+    kind: 'area',
+    name: 'Utilities',
+    deviceId: null,
+    isTotal: false,
+  },
+  {
+    id: 'util-m1',
+    parentId: 'util',
+    kind: 'meter',
+    name: 'HVAC Plant',
+    deviceId: 'mtr-12',
+    isTotal: false,
+  },
+  {
+    id: 'util-m2',
+    parentId: 'util',
+    kind: 'meter',
+    name: RETIRED.name,
+    deviceId: RETIRED.id,
+    isTotal: false,
+  },
+];
+
+let doc: HierarchyDoc = { siteId: DEMO_SITE, nodes: DEMO_NODES };
+let revision = 1;
+
+function respond(): HierarchyResponse {
+  const nodes = layoutHierarchy(doc.nodes);
+  const placed = new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null));
+  const devices = engine.listDevices().map((d) => ({ id: d.id, name: d.name, enabled: true }));
+  const known = new Set(devices.map((d) => d.id));
+  return {
+    siteId: doc.siteId,
+    revision,
+    nodes,
+    unassigned: devices.filter((d) => !placed.has(d.id)),
+    retired: nodes
+      .filter((n) => n.deviceId !== null && !known.has(n.deviceId))
+      .map((n) => ({ id: n.deviceId as string, name: n.name, enabled: false, nodeId: n.id })),
+  };
+}
+
+export const hierarchyHandler: MockHandler = ({ path, method, body, headers }) => {
+  if (path !== '/hierarchy') return undefined;
+  if (method === 'PUT') return putHierarchy(body, headers.get('If-Match'));
+  return json(respond());
+};
+
+/** PUT /hierarchy with If-Match semantics (428 / 409 / 422 / 200), mirroring the API. */
+function putHierarchy(body: unknown, ifMatch: string | null): Response {
+  if (ifMatch === null)
+    return json(
+      { statusCode: 428, error: 'Precondition Required', message: 'If-Match required' },
+      428,
+    );
+  if (Number(ifMatch.replace(/"/g, '')) !== revision)
+    return json(
+      {
+        statusCode: 409,
+        error: 'Conflict',
+        message: 'Hierarchy changed',
+        details: { currentRevision: revision },
+      },
+      409,
+    );
+  const parsed = HierarchyDocSchema.safeParse(body);
+  if (!parsed.success)
+    return json({ statusCode: 400, error: 'Bad Request', message: parsed.error.message }, 400);
+  const devices = new Map(
+    [...engine.listDevices().map((d) => d.id), RETIRED.id].map((id) => [id, { siteId: DEMO_SITE }]),
+  );
+  const issues = validateHierarchy(parsed.data, { devices });
+  if (issues.length)
+    return json(
+      {
+        statusCode: 422,
+        error: 'Unprocessable Entity',
+        message: 'Invalid hierarchy',
+        details: { issues },
+      },
+      422,
+    );
+  doc = parsed.data;
+  revision += 1;
+  return json(respond());
+}

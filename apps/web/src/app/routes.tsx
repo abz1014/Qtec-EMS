@@ -7,6 +7,7 @@ import { reportsRoutes } from '@/features/reports/routes';
 import { accountRoutes } from '@/features/account/routes';
 import { usersRoutes } from '@/features/setup/users/routes';
 import { AuthRoot, LoginPage, RequireAuth } from './auth';
+import { SourcesPreviewPage } from '@/shared/hierarchy/SourcesPreviewPage';
 import { Shell } from './Shell';
 
 function LegacyMeter() {
@@ -46,6 +47,9 @@ export const appRoutes: RouteObject[] = [
               ...usersRoutes,
               ...accountRoutes,
               ...legacyRedirects,
+              ...(import.meta.env.VITE_MOCK === '1'
+                ? [{ path: '/dev/sources', element: <SourcesPreviewPage /> }]
+                : []),
               { path: '*', element: <Navigate to="/dashboards" replace /> },
             ],
           },

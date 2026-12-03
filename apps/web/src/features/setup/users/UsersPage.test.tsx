@@ -20,6 +20,7 @@ function backend(role: 'admin' | 'viewer') {
         url,
         method: (init?.method ?? 'GET').toUpperCase(),
         body,
+        headers: new Headers(init?.headers),
       }) ?? new Response('{}', { status: 404 })
     );
   });

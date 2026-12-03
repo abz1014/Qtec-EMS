@@ -5,8 +5,9 @@ export interface MockContext {
   url: URL;
   /** Upper-case HTTP method. */
   method: string;
-  /** Parsed JSON request body (undefined when there is none). */
+  /** Parsed JSON request body (undefined when absent or not JSON). */
   body?: unknown;
+  headers: Headers;
 }
 export type MockHandler = (ctx: MockContext) => Response | undefined;
 

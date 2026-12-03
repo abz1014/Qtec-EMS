@@ -1,0 +1,99 @@
+import type { HierarchyResponse } from '@qtech-ems/contracts';
+import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
+
+/**
+ * How a selection resolved:
+ * - `device`: a meter node (or an unassigned device) is read directly.
+ * - `total`: the node has an is_total meter, which measures the node as a whole.
+ * - `sum`: no total meter, so the node is the sum of its children (recursively, a child with a
+ *   total meter contributes that meter). Gadgets show "sum of N meters".
+ * - `empty`: a node with nothing measurable below it.
+ * - `unknown`: the selection id is not in the hierarchy (deleted node).
+ */
+export type ResolvedMode = 'device' | 'total' | 'sum' | 'empty' | 'unknown';
+
+export interface ResolvedSource {
+  /** The selected node id (or `unassigned:<deviceId>`). */
+  selectionId: string;
+  label: string;
+  mode: ResolvedMode;
+  /** Device ids to read, de-duplicated, in tree order. */
+  deviceIds: string[];
+  /** Number of meters behind the value (`deviceIds.length`). */
+  meterCount: number;
+  /** Subset of deviceIds whose device is retired (still part of history). */
+  retiredDeviceIds: string[];
+}
+
+/** "sum of 3 meters", "total meter", "meter", "no meters". */
+export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): string {
+  switch (s.mode) {
+    case 'device':
+      return 'meter';
+    case 'total':
+      return 'total meter';
+    case 'sum':
+      return `sum of ${s.meterCount} ${s.meterCount === 1 ? 'meter' : 'meters'}`;
+    default:
+      return 'no meters';
+  }
+}
+
+function collect(idx: HierarchyIndex, nodeId: string, out: string[]): 'total' | 'sum' | 'device' {
+  const node = idx.byId.get(nodeId);
+  if (!node) return 'sum';
+  if (node.kind === 'meter') {
+    if (node.deviceId) out.push(node.deviceId);
+    return 'device';
+  }
+  const kids = idx.children.get(node.id) ?? [];
+  const total = kids.find((k) => k.kind === 'meter' && k.isTotal && k.deviceId);
+  if (total) {
+    out.push(total.deviceId as string);
+    return 'total';
+  }
+  for (const k of kids) collect(idx, k.id, out);
+  return 'sum';
+}
+
+/**
+ * Turn node selections into the devices a gadget must read. Selection ids are hierarchy node ids,
+ * `unassigned:<deviceId>` or `retired:<nodeId>`. Order of `selection` is preserved.
+ */
+export function resolveSources(
+  selection: readonly string[],
+  hierarchy: HierarchyResponse | HierarchyIndex,
+  extra?: { unassigned?: HierarchyResponse['unassigned'] },
+): ResolvedSource[] {
+  const idx = 'byId' in hierarchy ? hierarchy : indexHierarchy(hierarchy);
+  const unassigned = 'byId' in hierarchy ? extra?.unassigned : hierarchy.unassigned;
+  const names = new Map((unassigned ?? []).map((d) => [d.id, d.name]));
+  return selection.map((raw): ResolvedSource => {
+    const make = (id: string, label: string, mode: ResolvedMode, ids: string[]): ResolvedSource => {
+      const deviceIds = [...new Set(ids)];
+      return {
+        selectionId: id,
+        label,
+        mode: deviceIds.length === 0 && mode !== 'unknown' ? 'empty' : mode,
+        deviceIds,
+        meterCount: deviceIds.length,
+        retiredDeviceIds: deviceIds.filter((d) => idx.retiredDeviceIds.has(d)),
+      };
+    };
+    if (raw.startsWith(UNASSIGNED_PREFIX)) {
+      const dev = raw.slice(UNASSIGNED_PREFIX.length);
+      return make(raw, names.get(dev) ?? dev, 'device', [dev]);
+    }
+    const id = raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
+    const node = idx.byId.get(id);
+    if (!node) return make(raw, raw, 'unknown', []);
+    const ids: string[] = [];
+    const mode = collect(idx, id, ids);
+    return make(raw, node.name, mode, ids);
+  });
+}
+
+/** All distinct device ids across resolved sources. */
+export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] {
+  return [...new Set(sources.flatMap((s) => s.deviceIds))];
+}
