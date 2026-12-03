@@ -93,3 +93,30 @@ export function pctChange(current: number | null, previous: number | null): numb
   if (current === null || previous === null || previous === 0) return null;
   return ((current - previous) / previous) * 100;
 }
+
+/** Pointwise sum of series on the same time axis. A timestamp missing (or null) in any series is null. */
+export function sumPoints(
+  series: Array<Array<[number, number | null]>>,
+): Array<[number, number | null]> {
+  if (series.length === 0) return [];
+  if (series.length === 1) return series[0]!;
+  const maps = series.map((s) => new Map(s));
+  const times = [...new Set(series.flatMap((s) => s.map((p) => p[0])))].sort((a, b) => a - b);
+  return times.map((t) => {
+    let sum = 0;
+    for (const m of maps) {
+      const v = m.get(t);
+      if (v === null || v === undefined) return [t, null];
+      sum += v;
+    }
+    return [t, sum];
+  });
+}
+
+/** Power in kW from a trend value and its unit (W, kW or MW); null for an unknown unit. */
+export function toKw(value: number, unit: string | null): number | null {
+  if (unit === null || unit === 'kW') return value;
+  if (unit === 'W') return value / 1000;
+  if (unit === 'MW') return value * 1000;
+  return null;
+}

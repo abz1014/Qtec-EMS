@@ -1,0 +1,136 @@
+import { z } from 'zod';
+import { toSiteIso } from '@qtech-ems/contracts';
+import { QualityValue } from '@/design';
+import { fmtNumber } from '@/shared/lib/format';
+import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
+import { alignEnergy, sumBuckets } from './model';
+import { defineGadget, type GadgetContext, type GadgetResult } from './types';
+
+const optionsSchema = z.object({
+  /** The reactive counter paired with the gadget's active-energy measurement. */
+  reactiveTag: z.string().min(1).max(64).default('e_react_del'),
+});
+type Options = z.infer<typeof optionsSchema>;
+
+export interface PowerFactorData {
+  /** Energy-weighted power factor 0..1; null when it cannot be computed. */
+  pf: number | null;
+  /** When pf is null: 2 no readings, 4 not measured. */
+  quality: number;
+  activeKwh: number | null;
+  reactiveKvarh: number | null;
+  /** Intervals where both energies were present / intervals so far. */
+  usedBuckets: number;
+  totalBuckets: number;
+}
+
+/**
+ * Pure: PF = kWh / sqrt(kWh^2 + kVARh^2) over the intervals where every measuring meter reported both
+ * energies. A meter that does not measure the reactive tag makes the PF "not measured" rather than 1.
+ */
+export function buildPowerFactor(
+  ids: string[],
+  active: Parameters<typeof alignEnergy>[0],
+  reactive: Parameters<typeof alignEnergy>[0],
+  buckets: number[],
+): PowerFactorData {
+  const a = ids.map((id) => alignEnergy(active, id, buckets));
+  const r = ids.map((id) => alignEnergy(reactive, id, buckets));
+  const reactiveMeasured = r.some((x) => x.measured);
+  const sumA = sumBuckets(a, buckets.length);
+  const sumR = sumBuckets(r, buckets.length);
+  let kwh = 0;
+  let kvarh = 0;
+  let used = 0;
+  sumA.forEach((x, i) => {
+    const y = sumR[i];
+    if (x === null || y === null || y === undefined) return;
+    kwh += x;
+    kvarh += y;
+    used += 1;
+  });
+  const none = {
+    activeKwh: null,
+    reactiveKvarh: null,
+    usedBuckets: 0,
+    totalBuckets: buckets.length,
+  };
+  if (!a.some((x) => x.measured)) return { pf: null, quality: 4, ...none };
+  if (!reactiveMeasured) return { pf: null, quality: 4, ...none };
+  const denom = Math.sqrt(kwh * kwh + kvarh * kvarh);
+  if (used === 0 || denom === 0) return { pf: null, quality: 2, ...none };
+  return {
+    pf: kwh / denom,
+    quality: 0,
+    activeKwh: kwh,
+    reactiveKvarh: kvarh,
+    usedBuckets: used,
+    totalBuckets: buckets.length,
+  };
+}
+
+function usePowerFactor(ctx: GadgetContext<Options>): GadgetResult<PowerFactorData> {
+  const { query, devices } = useSourceDevices(ctx);
+  const ids = devices.map((d) => d.id);
+  const { period } = ctx;
+  // buckets still to come have no energy yet and must not count as missing
+  const range = { from: toSiteIso(period.current.from), to: toSiteIso(period.current.to) };
+  const act = useGadgetEnergy(ids, ctx.measurement, range, period.grain);
+  const rea = useGadgetEnergy(ids, ctx.options.reactiveTag, range, period.grain);
+  if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
+  const state = lifecycle([query, act, rea]);
+  if (state) return state;
+  const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
+  // the bucket still accumulating is incomplete in both tags, so it is included only as far as it exists
+  return {
+    state: 'ready',
+    data: buildPowerFactor(ids, act.data, rea.data, period.buckets.slice(0, upTo)),
+  };
+}
+
+function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options> }) {
+  return (
+    <div className="gx-kpi" data-size={ctx.size}>
+      <div className="gx-kpi-v">
+        <QualityValue value={data.pf} quality={data.quality} format={(v) => fmtNumber(v, 3)} />
+      </div>
+      {data.pf !== null && data.activeKwh !== null && data.reactiveKvarh !== null && (
+        <dl className="gx-sum">
+          <div>
+            <dt>Active</dt>
+            <dd>{fmtNumber(data.activeKwh, 0)} kWh</dd>
+          </div>
+          <div>
+            <dt>Reactive</dt>
+            <dd>{fmtNumber(data.reactiveKvarh, 0)} kVARh</dd>
+          </div>
+        </dl>
+      )}
+      {data.pf !== null && data.usedBuckets < data.totalBuckets && (
+        <p className="gx-note">
+          Based on {data.usedBuckets} of {data.totalBuckets} intervals with both energies
+        </p>
+      )}
+      <p className="gx-note">Energy-weighted: kWh ÷ √(kWh² + kVARh²)</p>
+    </div>
+  );
+}
+
+export const powerFactorGadget = defineGadget<PowerFactorData, Options>({
+  type: 'power_factor',
+  label: 'Power factor',
+  description: 'Energy-weighted power factor from the active and reactive energy counters.',
+  defaultSpan: 3,
+  defaultPeriod: 'today_over_yesterday',
+  defaultMeasurement: 'e_act_del',
+  defaultOptions: { reactiveTag: 'e_react_del' },
+  optionsSchema,
+  editFields: [{ key: 'reactiveTag', label: 'Reactive energy tag', kind: 'text' }],
+  useData: usePowerFactor,
+  View,
+  unit: () => null,
+  toCsv: (d) => ({
+    header: ['Power factor', 'Active (kWh)', 'Reactive (kVARh)', 'Intervals used', 'Intervals'],
+    rows: [[d.pf, d.activeKwh, d.reactiveKvarh, d.usedBuckets, d.totalBuckets]],
+  }),
+});

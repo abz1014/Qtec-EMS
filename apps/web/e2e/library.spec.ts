@@ -4,7 +4,7 @@ import { settle, watchPage } from './support/watch';
 /** Mock mode keeps library items in localStorage, so a reload proves the save path, not React state. */
 test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async ({ page }) => {
   const seen = watchPage(page);
-  await page.goto('/dashboards/library');
+  await page.goto('/dashboards');
   await settle(page);
 
   await page.getByRole('button', { name: 'New dashboard' }).click();
@@ -17,7 +17,7 @@ test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async (
   await save.getByLabel('Name').fill('Night shift');
   await save.getByRole('radio', { name: /Shared/ }).check();
   await save.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('heading', { name: 'Night shift', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Night shift', level: 1 })).toBeVisible();
 
   // Edit: add a second gadget and save the new revision.
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -35,7 +35,7 @@ test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async (
   await settle(page);
   const shared = page.getByRole('region', { name: 'Shared' });
   await shared.getByRole('button', { name: 'Night shift' }).click();
-  await expect(page.getByRole('heading', { name: 'Night shift', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Night shift', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Gadgets' }).getByRole('listitem')).toHaveCount(2);
   expect(seen.consoleEntries).toEqual([]);
@@ -43,7 +43,7 @@ test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async (
 
 test('operator: Shared is disabled with a reason, My works', async ({ page }) => {
   const seen = watchPage(page);
-  await page.goto('/dashboards/library?mockRole=operator');
+  await page.goto('/dashboards?mockRole=operator');
   await settle(page);
   await page.getByRole('button', { name: 'New dashboard' }).click();
   await page.getByRole('button', { name: 'Save as…' }).click();
@@ -53,7 +53,7 @@ test('operator: Shared is disabled with a reason, My works', async ({ page }) =>
   await expect(save.getByRole('tooltip')).toHaveText(/Only engineers and admins/);
   await save.getByLabel('Name').fill('Operator view');
   await save.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('heading', { name: 'Operator view', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Operator view', level: 1 })).toBeVisible();
   await expect(
     page.getByRole('region', { name: 'My' }).getByRole('button', { name: 'Operator view' }),
   ).toBeVisible();

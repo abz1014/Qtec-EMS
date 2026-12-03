@@ -14,6 +14,7 @@ import { HistoryModule } from './history/history.module';
 import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({})
 export class AppModule {
@@ -28,6 +29,7 @@ export class AppModule {
         DevicesModule,
         HistoryModule,
         HierarchyModule,
+        SettingsModule,
         OverviewModule,
         LibraryModule,
         LiveModule,

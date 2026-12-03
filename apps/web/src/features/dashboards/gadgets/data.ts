@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useDevices, useEnergy } from '@/shared/api/queries';
 import type { Device } from '@/shared/api/types';
+import { describeSource } from '@/shared/hierarchy/resolveSources';
 import type { GadgetContext, GadgetResult } from './types';
 
 /** Enabled devices a gadget reads: the explicit device sources, or all enabled devices when none are set. */
@@ -46,5 +47,35 @@ export function useGadgetEnergy(
     from: range?.from ?? '',
     to: range?.to ?? '',
     grain,
+  });
+}
+
+/** What one row, bar or line of a gadget stands for: a source (node or device) and the devices behind it. */
+export interface SourceUnit {
+  id: string;
+  name: string;
+  deviceIds: string[];
+  /** "total meter", "sum of 3 meters"; null for a single device. */
+  note: string | null;
+}
+
+/**
+ * The gadget's sources as units. With explicit sources there is one unit per source (a node reads as its
+ * total meter, or the sum of what is metered below it); with none, one unit per enabled device.
+ */
+export function sourceUnits(ctx: GadgetContext, devices: Device[]): SourceUnit[] {
+  const names = new Map(devices.map((d) => [d.id, d.name]));
+  const enabled = new Set(devices.map((d) => d.id));
+  if (!ctx.groups)
+    return devices.map((d) => ({ id: d.id, name: d.name, deviceIds: [d.id], note: null }));
+  return ctx.groups.map((g) => {
+    const ids = g.deviceIds.filter((id) => enabled.has(id));
+    const single = g.mode === 'device';
+    return {
+      id: g.selectionId,
+      name: single ? (names.get(g.deviceIds[0] ?? '') ?? g.label) : g.label,
+      deviceIds: ids,
+      note: single ? null : describeSource({ ...g, meterCount: ids.length }),
+    };
   });
 }

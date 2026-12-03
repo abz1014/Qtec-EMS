@@ -124,3 +124,35 @@ export function useDataHealth() {
     staleTime: 30_000,
   });
 }
+
+/** Site settings (contract MDI). Disabled until the site id is known (from the hierarchy). */
+export function useSiteSettings(siteId: string | undefined) {
+  return useQuery({
+    queryKey: ['site-settings', siteId ?? null] as const,
+    queryFn: ({ signal }) => api.siteSettings(siteId as string, signal),
+    enabled: !!siteId,
+    staleTime: 60_000,
+  });
+}
+
+export interface BalanceParams {
+  nodeId: string;
+  siteId?: string;
+  tagKey: string;
+  from: string;
+  to: string;
+  grain: EnergyGrain;
+}
+
+/** GET /nodes/:id/energy-balance. */
+export function useEnergyBalance(p: BalanceParams | null) {
+  return useQuery({
+    queryKey: ['energy-balance', p] as const,
+    queryFn: ({ signal }) => {
+      const { nodeId, ...q } = p as BalanceParams;
+      return api.energyBalance(nodeId, q, signal);
+    },
+    enabled: p !== null,
+    refetchInterval: 60_000,
+  });
+}

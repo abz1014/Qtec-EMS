@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   safeParseDashboardDoc,
   type DashboardDoc,
@@ -6,7 +6,8 @@ import {
   type GadgetType,
   type LibraryItem,
 } from '@qtech-ems/contracts';
-import { Button, EmptyState, Panel, Pill, Skeleton } from '@/design';
+import { PanelLeft } from 'lucide-react';
+import { Button, EmptyState, Panel, Skeleton } from '@/design';
 import { useAuth } from '@/app/auth';
 import {
   LibraryPanel,
@@ -31,13 +32,20 @@ import {
   type SaveAsValues,
 } from './edit/dialogs';
 import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
+import './dashboards.css';
 import './edit/edit.css';
 
 /** A read-only dashboard that ships in code (e.g. Plant Summary). Users copy it with Save as. */
 export interface SystemDashboard {
   id: string;
   name: string;
-  doc: DashboardDoc;
+  /** The document to draw; null while `loading` or `error` explains why there is none. */
+  doc: DashboardDoc | null;
+  loading?: boolean;
+  /** Shown instead of the dashboard (e.g. a failed request with a retry button). */
+  error?: ReactNode;
+  /** Shown above the dashboard (e.g. "set up the hierarchy first"). */
+  notice?: ReactNode;
 }
 
 const NEW_ID = '__new__';
@@ -75,13 +83,17 @@ export function DashboardsWorkspace({
   const canShared = can('library.write.shared');
 
   const lib = useLibrary('dashboard', siteId);
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialSelectedId ?? systemDashboards[0]?.id ?? null,
+  );
   const [draft, setDraft] = useState<DashboardDoc | null>(null);
   const [gadgetForm, setGadgetForm] = useState<{ gadget: GadgetDoc; isNew: boolean } | null>(null);
   const [dialog, setDialog] = useState<'saveAs' | 'rename' | 'delete' | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
 
+  const home = systemDashboards[0]?.id ?? null;
   const system = systemDashboards.find((s) => s.id === selectedId);
   const isNew = selectedId === NEW_ID;
   const stored = selectedId !== null && !system && !isNew ? selectedId : null;
@@ -138,6 +150,7 @@ export function DashboardsWorkspace({
     setSelectedId(id);
     setDraft(null);
     setError(null);
+    setLibOpen(false);
   };
 
   const fail = (err: unknown, action: ConflictAction, retry: (rev: number) => void) => {
@@ -208,7 +221,7 @@ export function DashboardsWorkspace({
       { id: item.id, revision },
       {
         onSuccess: () => {
-          setSelectedId(null);
+          setSelectedId(home);
           setDraft(null);
           setDialog(null);
           setConflict(null);
@@ -259,6 +272,15 @@ export function DashboardsWorkspace({
       );
     }
     if (stored && !item) return <Skeleton height={160} />;
+    if (system?.error) return <div role="alert">{system.error}</div>;
+    if (system?.loading) {
+      return (
+        <div role="status" aria-label="Loading dashboard" className="dash-loading">
+          <Skeleton height={120} />
+          <Skeleton height={120} />
+        </div>
+      );
+    }
     if (!shown) {
       return (
         <EmptyState
@@ -269,6 +291,7 @@ export function DashboardsWorkspace({
     }
     return (
       <>
+        {system?.notice}
         {editing && (
           <Panel title="Gadgets">
             <GadgetList
@@ -286,29 +309,50 @@ export function DashboardsWorkspace({
     );
   };
 
+  const sub = system
+    ? 'System dashboard · read-only'
+    : item
+      ? item.scope === 'shared'
+        ? `Shared dashboard${item.ownerName ? ` · by ${item.ownerName}` : ''}`
+        : 'My dashboard'
+      : isNew
+        ? 'Not saved yet'
+        : '';
+
   return (
-    <div className="ed-layout">
-      <LibraryPanel
-        title="Dashboards"
-        system={systemDashboards.length > 0 ? entries.system : undefined}
-        shared={entries.shared}
-        mine={entries.mine}
-        selectedId={selectedId}
-        onSelect={(e) => select(e.id)}
-        onAdd={startNew}
-        addDisabledReason={saveAsDenied}
-        addLabel="New dashboard"
-      />
-      <div className="ed-main">
+    <div className="dash">
+      <aside
+        className="dash-lib"
+        data-open={libOpen ? 'true' : 'false'}
+        aria-label="Dashboard library"
+      >
+        <LibraryPanel
+          title="Dashboards"
+          system={systemDashboards.length > 0 ? entries.system : undefined}
+          shared={entries.shared}
+          mine={entries.mine}
+          selectedId={selectedId}
+          onSelect={(e) => select(e.id)}
+          onAdd={startNew}
+          addDisabledReason={saveAsDenied}
+          addLabel="New dashboard"
+        />
+      </aside>
+      <div className="dash-main">
+        <div className="dash-head">
+          <h1>{title || 'Dashboards'}</h1>
+          <span className="dash-sub">{sub}</span>
+          <button
+            type="button"
+            className="q-btn sm dash-lib-toggle"
+            aria-expanded={libOpen}
+            onClick={() => setLibOpen((o) => !o)}
+          >
+            <PanelLeft size={14} aria-hidden="true" /> Library
+          </button>
+        </div>
         {selectedId !== null && (
-          <div className="ed-bar">
-            <h2>{title}</h2>
-            {item && <Pill>{item.scope === 'shared' ? 'Shared' : 'My'}</Pill>}
-            {system && <Pill>System</Pill>}
-            {item && item.ownerName && item.scope === 'shared' && (
-              <span className="ed-item-meta">by {item.ownerName}</span>
-            )}
-            <span className="ed-spacer" />
+          <div className="ed-bar" role="toolbar" aria-label="Dashboard actions">
             {!editing && (system || item) && (
               <Button
                 variant="primary"
@@ -353,7 +397,7 @@ export function DashboardsWorkspace({
                 onClick={() => {
                   if (!leave()) return;
                   setDraft(null);
-                  if (isNew) setSelectedId(null);
+                  if (isNew) setSelectedId(home);
                 }}
               >
                 {isNew ? 'Discard' : 'Cancel editing'}

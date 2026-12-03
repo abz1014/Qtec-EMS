@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render as rtlRender, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { hierarchyKey } from '@/shared/hierarchy/useHierarchy';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { describe, expect, it } from 'vitest';
 import { parseDashboardDoc } from '@qtech-ems/contracts';
 import { DashboardRenderer } from './DashboardRenderer';
@@ -8,15 +10,12 @@ import { registerGadget } from './gadgets/registry';
 import { defineGadget } from './gadgets/types';
 import { z } from 'zod';
 
-// Node sources resolve through the hierarchy query, so the renderer needs a QueryClient.
-const render = (ui: ReactElement) =>
-  rtlRender(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      {ui}
-    </QueryClientProvider>,
-  );
+/** The hierarchy is preloaded, so node sources resolve synchronously. */
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(hierarchyKey(), testHierarchy());
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 const NOW = Date.parse('2026-12-02T11:25:00Z');
 
@@ -59,7 +58,7 @@ const doc = parseDashboardDoc({
       span: 4,
       sources: [
         { kind: 'device', id: 'x' },
-        { kind: 'node', id: 'n' },
+        { kind: 'node', id: 'm1' },
         { kind: 'device', id: 'y' },
       ],
       period: 'last_7d',
@@ -89,10 +88,10 @@ describe('DashboardRenderer', () => {
     ]);
   });
 
-  it('resolves context: device sources (node skipped), options merged, measurement default, period', () => {
+  it('resolves context: device and node sources, options merged, measurement default, period', () => {
     fake();
     render(<DashboardRenderer doc={doc} now={NOW} />);
-    expect(screen.getByTestId('fake-a')).toHaveTextContent('2|custom|p_total|Last 7 d');
+    expect(screen.getByTestId('fake-a')).toHaveTextContent('3|custom|p_total|Last 7 d');
     // no sources = all devices (null); default options; explicit measurement
     expect(screen.getByTestId('fake-b')).toHaveTextContent(
       '-1|default|q_total|Today over yesterday',

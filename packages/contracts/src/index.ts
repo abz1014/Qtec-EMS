@@ -10,6 +10,7 @@ export * from './overview';
 export * from './periods';
 export * from './sites';
 export * from './permissions';
+export * from './settings';
 export * from './auth';
 export * from './users';
 export * from './library';

@@ -6,6 +6,8 @@ import type {
   LibraryKind,
   LibraryListResponse,
   RenameLibraryItemRequest,
+  EnergyBalance,
+  SiteSettings,
 } from '@qtech-ems/contracts';
 import type {
   ChangePasswordRequest,
@@ -196,6 +198,14 @@ export const api = {
       method: 'DELETE',
       headers: revision === undefined ? {} : { 'If-Match': String(revision) },
     }),
+  /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
+  energyBalance: (
+    nodeId: string,
+    q: { siteId?: string; tagKey: string; from: string; to: string; grain: EnergyGrain },
+    signal?: AbortSignal,
+  ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
+  siteSettings: (siteId: string, signal?: AbortSignal) =>
+    request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   events: (
     q: {
       deviceId?: string;

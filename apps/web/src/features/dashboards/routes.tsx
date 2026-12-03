@@ -1,10 +1,7 @@
 import type { RouteObject } from 'react-router-dom';
-import { DashboardsWorkspace } from './DashboardsWorkspace';
+import { DashboardsPage } from './DashboardsPage';
 
-/**
- * Saved dashboards (library persistence, A19). The Dashboards activity page (A16) owns /dashboards and
- * can mount DashboardsWorkspace with its system dashboards; until then it lives at /dashboards/library.
- */
+/** The Dashboards activity (Plant Summary by default). Replaces the Overview page (A16). */
 export const dashboardsRoutes: RouteObject[] = [
-  { path: '/dashboards/library', element: <DashboardsWorkspace /> },
+  { path: '/dashboards', element: <DashboardsPage /> },
 ];

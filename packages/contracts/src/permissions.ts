@@ -83,6 +83,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   'PUT /library/items/:id': 'library.write.private',
   'PATCH /library/items/:id': 'library.write.private',
   'DELETE /library/items/:id': 'library.write.private',
+  'GET /settings/site/:id': 'data.read',
   'GET /overview': 'data.read',
   'GET /live': 'data.read',
 };

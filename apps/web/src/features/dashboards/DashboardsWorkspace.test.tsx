@@ -82,7 +82,7 @@ async function createDashboard(name: string, scope: 'My' | 'Shared' = 'My') {
     click(radio);
   }
   click(within(dlg).getByRole('button', { name: 'Save' }));
-  await screen.findByRole('heading', { name, level: 2 });
+  await screen.findByRole('heading', { name, level: 1 });
 }
 
 describe('DashboardsWorkspace', () => {
@@ -108,7 +108,7 @@ describe('DashboardsWorkspace', () => {
     expect(
       within(within(lib).getByRole('region', { name: 'My' })).getByText('Mine one'),
     ).toBeVisible();
-    expect(screen.getByText('Shared', { selector: '.q-pill' })).toBeVisible();
+    expect(screen.getByText(/^Shared dashboard/)).toBeVisible();
   });
 
   it('operator: Shared is disabled with the reason; My works; shared items cannot be edited', async () => {
@@ -129,10 +129,10 @@ describe('DashboardsWorkspace', () => {
     );
     fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'Op board' } });
     click(within(dlg).getByRole('button', { name: 'Save' }));
-    await screen.findByRole('heading', { name: 'Op board', level: 2 });
+    await screen.findByRole('heading', { name: 'Op board', level: 1 });
 
     click(await screen.findByRole('button', { name: 'Team board' }));
-    await screen.findByRole('heading', { name: 'Team board', level: 2 });
+    await screen.findByRole('heading', { name: 'Team board', level: 1 });
     const edit = btn('Edit');
     expect(edit).toHaveAttribute('aria-disabled', 'true');
     expect(edit).toHaveAccessibleDescription(
@@ -233,7 +233,7 @@ describe('DashboardsWorkspace', () => {
     const dlg = await screen.findByRole('dialog', { name: 'Rename dashboard' });
     fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'New name' } });
     click(within(dlg).getByRole('button', { name: 'Rename' }));
-    await screen.findByRole('heading', { name: 'New name', level: 2 });
+    await screen.findByRole('heading', { name: 'New name', level: 1 });
     expect(JSON.parse(localStorage.getItem('qtech.mock.library')!)[0].doc.gadgets).toHaveLength(1);
 
     click(btn('Delete'));
@@ -266,7 +266,7 @@ describe('DashboardsWorkspace', () => {
         systemDashboards={[{ id: 'plant-summary', name: 'Plant Summary', doc }]}
       />,
     );
-    click(await screen.findByRole('button', { name: 'Plant Summary' }));
+    await screen.findByRole('heading', { name: 'Plant Summary', level: 1 });
     const edit = await screen.findByRole('button', { name: 'Edit' });
     expect(edit).toHaveAccessibleDescription(/read-only/);
     expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();

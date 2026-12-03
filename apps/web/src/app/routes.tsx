@@ -3,7 +3,6 @@ import { dashboardsRoutes } from '@/features/dashboards/routes';
 import { energyRoutes } from '@/features/energy/routes';
 import { eventsRoutes } from '@/features/events/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
-import { overviewRoutes } from '@/features/overview/routes';
 import { reportsRoutes } from '@/features/reports/routes';
 import { accountRoutes } from '@/features/account/routes';
 import { usersRoutes } from '@/features/setup/users/routes';
@@ -40,7 +39,6 @@ export const appRoutes: RouteObject[] = [
           {
             element: <Shell />,
             children: [
-              ...overviewRoutes,
               ...dashboardsRoutes,
               ...diagramsRoutes,
               ...energyRoutes,
