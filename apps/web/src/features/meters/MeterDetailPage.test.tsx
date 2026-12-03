@@ -12,7 +12,6 @@ vi.mock('@/shared/ui/EChart', () => ({
       data-points={option.series?.find((s) => s.name === 'avg')?.data.length}
     />
   ),
-  cssColor: () => '#888',
 }));
 
 const now = new Date().toISOString();
