@@ -78,12 +78,20 @@ describe('mockup fixture: data rules', () => {
     expect(D.allMeters().some((m) => m.retired)).toBe(true);
     expect(D.meters().some((m) => m.retired)).toBe(false);
     expect(D.meters()).toHaveLength(D.allMeters().length - 1);
-    expect(D.resolve(['m12'])).toEqual([MOCKUP_MAIN]);
+    expect(D.resolve(['m12'])).toEqual([]);
+    expect(T(['m12'])).toBe(0);
     expect(D.leafIdsOf('utilities')).toEqual(['m07', 'm08', 'm09']);
     expect(D.leafMeterIds()).not.toContain('m12');
     expect(D.live('m12')).toBeNull();
     close(T(['m12', 'm02']), T('m02'));
     expect(D.health()).toBe(91);
+  });
+
+  it('drops non-metered nodes (utility, transformer) from a selection', () => {
+    expect(D.resolve(['utility'])).toEqual([]);
+    expect(D.resolve(['xfmr', 'm02'])).toEqual(['m02']);
+    expect(T(['utility', 'xfmr'])).toBe(0);
+    expect(D.resolve(['nope'])).toEqual([]);
   });
 
   it('annual period runs Jan-Dec with December partial', () => {

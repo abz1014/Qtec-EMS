@@ -327,19 +327,23 @@ export function createMockupData() {
   }
 
   /* ---------- selection ---------- */
-  /** empty -> [main]; retired and unknown dropped; any id with a selected ancestor dropped; de-duplicated. */
+  /** empty -> [main]; retired, unknown and non-metered (utility, xfmr) dropped, all dropped -> []; any id with a selected ancestor dropped; de-duplicated. */
   function resolve(sel: Selection): string[] {
     let ids: string[] = sel == null ? [] : Array.isArray(sel) ? [...sel] : [sel as string];
+    if (!ids.length) return [MOCKUP_MAIN]; // empty selection = site total
     const src = ids;
-    ids = src.filter((id, i) => nodes[id] && !nodes[id]!.retired && src.indexOf(id) === i);
-    if (!ids.length) return [MOCKUP_MAIN];
+    ids = src.filter(
+      (id, i) =>
+        nodes[id] && !nodes[id]!.retired && nodes[id]!.metered !== false && src.indexOf(id) === i,
+    );
+    // ids were given but none is countable (retired / unknown / non-metered): nothing selected, zero energy
     const all = ids;
-    ids = all.filter((id) => !all.some((o) => o !== id && isAncestor(o, id)));
-    return ids.length ? ids : [MOCKUP_MAIN];
+    return all.filter((id) => !all.some((o) => o !== id && isAncestor(o, id)));
   }
   const aggCache: Record<string, Series> = {};
   function agg(sel: Selection): Series {
     const ids = resolve(sel);
+    if (!ids.length) return (aggCache[''] ??= mk(zeros(), zeros()));
     const key = ids.slice().sort().join('|');
     const hit = aggCache[key];
     if (hit) return hit;
@@ -955,7 +959,7 @@ export function createMockupData() {
     );
     chk(
       'rule 3: retired meter contributes nothing to totals',
-      close(T(['m12']), T(MOCKUP_MAIN)) &&
+      T(['m12']) === 0 &&
         close(T(['m12', 'm02']), T('m02')) &&
         close(T('utilities'), T(['m07', 'm08', 'm09'])),
     );
