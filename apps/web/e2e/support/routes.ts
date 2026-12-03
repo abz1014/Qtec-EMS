@@ -25,6 +25,7 @@ export const ROUTES: AppRoute[] = [
   { name: 'device-setup', path: '/diagrams/devices/mtr-10?tab=setup', heading: 'Main Incomer' },
   { name: 'device-offline', path: '/diagrams/devices/mtr-13', heading: 'Workshop' },
   { name: 'trends-energy', path: '/trends/energy', heading: 'Energy' },
+  { name: 'trends-power', path: '/trends/power', heading: 'Power & quantities' },
   { name: 'alarms-active', path: '/alarms/active', heading: 'Active alarms' },
   { name: 'alarms-history', path: '/alarms/history', heading: 'Alarm history' },
   { name: 'alarms-events', path: '/alarms/events', heading: 'Events' },
