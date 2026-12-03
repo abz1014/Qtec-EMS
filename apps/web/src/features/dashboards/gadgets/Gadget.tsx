@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useState } from 'react';
 import { periodSubtitle } from '@/design/charts';
 import { SITE_TIMEZONE, resolvePeriod, type GadgetDoc } from '@qtech-ems/contracts';
 import { csvFileName, downloadCsv, toCsv } from './csv';
-import { GadgetDetail } from '../detail/GadgetDetail';
+import { GadgetDetail } from '../detail/lazy';
 import { GadgetFrame } from './GadgetFrame';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import {

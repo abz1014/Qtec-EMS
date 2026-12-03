@@ -80,7 +80,9 @@ describe('gadget detail route', () => {
   it('Maximize opens /dashboards/:id/gadgets/:gadgetId and Back closes it', async () => {
     renderAt('/dashboards');
     fireEvent.click(await screen.findByRole('button', { name: 'Maximize Site load' }));
-    expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Site load/);
+    expect(await screen.findByRole('dialog', {}, { timeout: 8000 })).toHaveAccessibleName(
+      /Site load/,
+    );
     expect(screen.getByLabelText('location')).toHaveTextContent('/dashboards/plant/gadgets/load');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -89,7 +91,9 @@ describe('gadget detail route', () => {
 
   it('the link opens the detail directly, with data from the underlying series', async () => {
     renderAt('/dashboards/plant/gadgets/load');
-    expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Site load/);
+    expect(await screen.findByRole('dialog', {}, { timeout: 8000 })).toHaveAccessibleName(
+      /Site load/,
+    );
     expect(await screen.findByLabelText('Summary')).toHaveTextContent('Maximum');
     expect(screen.getAllByTestId('chart').length).toBeGreaterThan(0);
   });

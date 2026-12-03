@@ -21,7 +21,7 @@ import {
   useUpdateLibraryItem,
   type LibraryEntry,
 } from '@/shared/library';
-import { GadgetDetail } from './detail/GadgetDetail';
+import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
 import { GadgetDetailHost } from './gadgets/Gadget';
 import { GadgetEditForm } from './edit/GadgetEditForm';
