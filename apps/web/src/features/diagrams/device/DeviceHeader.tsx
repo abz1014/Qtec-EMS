@@ -1,12 +1,7 @@
 import { Link, NavLink, useSearchParams } from 'react-router-dom';
-<<<<<<< HEAD
 import { Pill } from '@/design';
-=======
-import { Pill, QualityPill } from '@/design';
 import { useActiveAlarms } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
-import { LiveIndicator } from '@/shared/ui';
->>>>>>> origin/main
 import type { Device } from '@/shared/api/types';
 import { fmtAgo } from '@/shared/lib/time';
 import type { MeterState } from '@/shared/live/meterState';
@@ -137,13 +132,8 @@ export function DeviceHeader({
             <span className="text-xs text-[var(--muted)]" title={lastSeen ?? undefined}>
               {updated}
             </span>
-<<<<<<< HEAD
           )}
-=======
-          </div>
           <DeviceAlarmPill id={id} />
-          <LiveIndicator />
->>>>>>> origin/main
         </div>
       </div>
       {devices && devices.length > 1 && (
