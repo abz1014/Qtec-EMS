@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { queryKeys } from '../api/queries';
 import type { Overview } from '../api/types';
 import { connectLive } from './connection';
@@ -20,7 +21,16 @@ export const POLL_FALLBACK_MS = 5000;
 export function useLiveConnection(): void {
   const qc = useQueryClient();
 
-  useEffect(() => connectLive({ store: liveStore }), []);
+  // A dropped stream may be an expired session: GET /auth/me answers 401, which the client's
+  // unauthorized handler turns into a redirect to /login (the stream itself cannot show its status).
+  useEffect(
+    () =>
+      connectLive({
+        store: liveStore,
+        onFail: () => void api.me().catch(() => undefined),
+      }),
+    [],
+  );
 
   useEffect(() => {
     const unsub = qc.getQueryCache().subscribe((ev) => {

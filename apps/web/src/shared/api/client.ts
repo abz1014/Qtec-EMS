@@ -1,4 +1,14 @@
 import type {
+  ChangePasswordRequest,
+  CreateUserRequest,
+  LoginRequest,
+  MeResponse,
+  SessionInfo,
+  SetPasswordRequest,
+  UpdateUserRequest,
+  UserDto,
+} from '@qtech-ems/contracts';
+import type {
   Device,
   DeviceTag,
   DeviceLatest,
@@ -78,8 +88,18 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
     if (res.status === 401) unauthorizedHandler(err);
     throw err;
   }
-  return (await res.json()) as T;
+  // 204 (logout, revoke, password) has no body.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
+
+/** JSON body helper for non-GET calls. */
+const send = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): RequestInit => ({
+  method,
+  ...(body === undefined
+    ? {}
+    : { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
+});
 
 const enc = encodeURIComponent;
 
@@ -106,6 +126,24 @@ export const api = {
     q: { deviceId: string[]; tagKey: string[]; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<Energy>('/energy', q, { signal }),
+  // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
+  me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
+  login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
+  logout: () => request<void>('/auth/logout', undefined, send('POST')),
+  sessions: () => request<SessionInfo[]>('/auth/sessions'),
+  revokeSession: (id: string) =>
+    request<void>(`/auth/sessions/${enc(id)}`, undefined, send('DELETE')),
+  changePassword: (body: ChangePasswordRequest) =>
+    request<void>('/auth/password', undefined, send('POST', body)),
+  users: () => request<UserDto[]>('/users'),
+  createUser: (body: CreateUserRequest) =>
+    request<UserDto>('/users', undefined, send('POST', body)),
+  updateUser: (id: string, body: UpdateUserRequest) =>
+    request<UserDto>(`/users/${enc(id)}`, undefined, send('PATCH', body)),
+  setUserPassword: (id: string, body: SetPasswordRequest) =>
+    request<void>(`/users/${enc(id)}/password`, undefined, send('POST', body)),
+  revokeUserSessions: (id: string) =>
+    request<{ revoked: number }>(`/users/${enc(id)}/sessions`, undefined, send('DELETE')),
   events: (
     q: {
       deviceId?: string;

@@ -1,5 +1,6 @@
 import * as engine from './engine';
 import { mockHandlers } from './handlers';
+import { initMockAuth } from './handlers/auth';
 
 type Listener = (ev: MessageEvent) => void;
 
@@ -41,6 +42,7 @@ class MockEventSource {
 
 /** Replace fetch (for the endpoints below) and EventSource with simulated ones. */
 export function installMock(): void {
+  initMockAuth();
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = new URL(
@@ -50,8 +52,19 @@ export function installMock(): void {
     if (!url.pathname.startsWith('/api/v1/')) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 120));
     const path = url.pathname.slice('/api/v1'.length);
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    ).toUpperCase();
+    let body: unknown;
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        /* not JSON */
+      }
+    }
     for (const handler of mockHandlers) {
-      const res = handler({ path, url });
+      const res = handler({ path, url, method, body });
       if (res) return res;
     }
     return realFetch(input, init); // other endpoints go to the real API via the dev proxy

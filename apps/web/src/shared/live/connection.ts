@@ -18,6 +18,8 @@ export interface ConnectionOptions {
   maxDelayMs?: number;
   /** reconnect if nothing (not even a ping) arrives for this long */
   silenceMs?: number;
+  /** Called every time the stream drops (EventSource hides the HTTP status, so the app probes auth here). */
+  onFail?: () => void;
 }
 
 /** One shared SSE connection with exponential-backoff reconnect and a silence watchdog. */
@@ -29,6 +31,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     minDelayMs = 1000,
     maxDelayMs = 15_000,
     silenceMs = 45_000,
+    onFail,
   } = opts;
 
   let src: SourceLike | null = null;
@@ -70,6 +73,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     src = null;
     clearTimeout(watchdog);
     store.getState().setStatus('down');
+    onFail?.();
     const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
     attempt += 1;
     retry = setTimeout(open, delay);
