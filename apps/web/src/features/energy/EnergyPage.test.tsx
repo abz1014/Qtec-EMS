@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnergyPage } from './EnergyPage';
 
@@ -44,7 +45,7 @@ let calls: URL[] = [];
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
 
-function setup(handler?: (u: URL) => Response) {
+function setup(handler?: (u: URL) => Response, search = '') {
   calls = [];
   vi.stubGlobal(
     'fetch',
@@ -60,7 +61,9 @@ function setup(handler?: (u: URL) => Response) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <EnergyPage />
+      <MemoryRouter initialEntries={[`/trends/energy${search}`]}>
+        <EnergyPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -134,5 +137,26 @@ describe('EnergyPage', () => {
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } });
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-01' } });
     expect(screen.getByRole('radio', { name: 'Hour' })).toBeDisabled();
+  });
+
+  it('preselects meters, period and metric from the link (a gadget detail opens Trends this way)', async () => {
+    setup(undefined, '?preset=7d&meters=b&metric=e_react_del');
+    expect(screen.getByRole('radio', { name: 'Last 7 days' })).toBeChecked();
+    await waitFor(() => {
+      const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
+      expect(last.searchParams.getAll('deviceId')).toEqual(['b']);
+      expect(last.searchParams.get('tagKey')).toBe('e_react_del');
+      expect(last.searchParams.get('grain')).toBe('day');
+    });
+  });
+
+  it('takes a custom range from the link and ignores bad parameters', async () => {
+    setup(undefined, '?preset=custom&from=2026-11-03&to=2026-11-09&metric=nope&meters=zzz');
+    await waitFor(() => expect(calls.some((u) => u.pathname.endsWith('/energy'))).toBe(true));
+    expect(screen.getByLabelText('From')).toHaveValue('2026-11-03');
+    expect(screen.getByLabelText('To')).toHaveValue('2026-11-09');
+    const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
+    expect(last.searchParams.get('tagKey')).toBe('e_act_del');
+    expect(last.searchParams.getAll('deviceId').sort()).toEqual(['a', 'b']);
   });
 });

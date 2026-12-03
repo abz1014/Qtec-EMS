@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import { periodSubtitle } from '@/design/charts';
 import { SITE_TIMEZONE, resolvePeriod, type GadgetDoc } from '@qtech-ems/contracts';
 import { csvFileName, downloadCsv, toCsv } from './csv';
+import { GadgetDetail } from '../detail/lazy';
 import { GadgetFrame } from './GadgetFrame';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import {
@@ -17,7 +18,15 @@ export interface GadgetProps {
   gadget: GadgetDoc;
   /** Epoch ms used to resolve the period; the renderer passes one value for the whole dashboard. */
   now: number;
+  /** Opens the gadget's detail view. */
+  onMaximize?: () => void;
 }
+
+/**
+ * Lets a host (the Dashboards page) own the detail view: it opens a route-backed overlay, so the detail
+ * is linkable and Back closes it. Without a host a gadget opens its own detail dialog.
+ */
+export const GadgetDetailHost = createContext<{ open: (gadgetId: string) => void } | null>(null);
 
 function Unavailable({ gadget }: { gadget: GadgetDoc }) {
   return (
@@ -38,6 +47,7 @@ function GadgetBody({
   now,
   resolved,
   siteId,
+  onMaximize,
 }: GadgetProps & {
   def: AnyGadgetDefinition;
   resolved: ResolvedGadgetSources;
@@ -79,6 +89,7 @@ function GadgetBody({
       periodLabel={def.live ? 'Live' : period.label}
       subtitle={subtitle}
       status={result.state === 'ready' ? { state: 'ready' } : result}
+      onMaximize={onMaximize}
       onExportCsv={
         ready
           ? () => downloadCsv(csvFileName(gadget.title), toCsv(def.toCsv(result.data, ctx)))
@@ -93,7 +104,7 @@ function GadgetBody({
 }
 
 /** A gadget with hierarchy node sources: waits for the hierarchy, then resolves them to devices. */
-function NodeGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
+function NodeGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyGadgetDefinition }) {
   const h = useHierarchy();
   const resolved = useMemo(
     () => resolveGadgetSources(gadget.sources, h.data),
@@ -126,11 +137,12 @@ function NodeGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefiniti
       now={now}
       resolved={resolved}
       siteId={h.data?.siteId ?? null}
+      onMaximize={onMaximize}
     />
   );
 }
 
-function PlainGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
+function PlainGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyGadgetDefinition }) {
   const resolved = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
   return (
     <GadgetBody
@@ -140,17 +152,26 @@ function PlainGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinit
       now={now}
       resolved={resolved}
       siteId={null}
+      onMaximize={onMaximize}
     />
   );
 }
 
 /** Resolves a DashboardDoc gadget entry against the registry and renders it in its frame. */
 export function Gadget({ gadget, now }: GadgetProps) {
+  const host = useContext(GadgetDetailHost);
+  const [local, setLocal] = useState(false);
   const def = getGadgetDefinition(gadget.type);
   if (!def) return <Unavailable gadget={gadget} />;
-  return hasNodeSources(gadget.sources) ? (
-    <NodeGadget def={def} gadget={gadget} now={now} />
-  ) : (
-    <PlainGadget def={def} gadget={gadget} now={now} />
+  const onMaximize = () => (host ? host.open(gadget.id) : setLocal(true));
+  return (
+    <>
+      {hasNodeSources(gadget.sources) ? (
+        <NodeGadget def={def} gadget={gadget} now={now} onMaximize={onMaximize} />
+      ) : (
+        <PlainGadget def={def} gadget={gadget} now={now} onMaximize={onMaximize} />
+      )}
+      {local && <GadgetDetail gadget={gadget} onClose={() => setLocal(false)} />}
+    </>
   );
 }
