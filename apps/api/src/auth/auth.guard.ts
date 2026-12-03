@@ -9,7 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, roleAtLeast } from '@qtech-ems/contracts';
 import type { FastifyRequest } from 'fastify';
-import { AppConfig } from '../config';
+import { AppConfig, isLoopbackHost } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { Role } from '../app-db/app.repositories';
 import { IS_PUBLIC_KEY, ROLES_KEY } from './auth.decorators';
@@ -59,6 +59,10 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthedRequest>();
     if ((this.config.auth ?? 'on') === 'off') {
+      // No login in this mode, so the browser's same-origin rules are the only protection:
+      // a page on another site (CSRF) or a rebound DNS name (Host is not loopback) must not drive it.
+      this.checkLoopbackHost(req);
+      if (!SAFE_METHODS.has(req.method.toUpperCase())) this.checkOrigin(req);
       req.user = DEV_USER;
       return true;
     }
@@ -90,17 +94,32 @@ export class AuthGuard implements CanActivate {
     if (req.headers[CSRF_HEADER] !== CSRF_VALUE) {
       throw new ForbiddenException(`Missing ${CSRF_HEADER} header`);
     }
+    this.checkOrigin(req);
+  }
+
+  /** A present Origin must name this very host (browsers always send it on cross-site writes). */
+  private checkOrigin(req: FastifyRequest): void {
     const origin = req.headers.origin;
-    if (origin !== undefined) {
-      let host: string | null = null;
-      try {
-        host = new URL(origin).host;
-      } catch {
-        /* malformed Origin is rejected below */
-      }
-      if (host === null || host !== req.headers.host) {
-        throw new ForbiddenException('Cross-origin request rejected');
-      }
+    if (origin === undefined) return;
+    let host: string | null = null;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      /* malformed Origin is rejected below */
     }
+    if (host === null || host !== req.headers.host) {
+      throw new ForbiddenException('Cross-origin request rejected');
+    }
+  }
+
+  /** AUTH=off serves loopback names only (DNS-rebinding defence). */
+  private checkLoopbackHost(req: FastifyRequest): void {
+    let hostname = '';
+    try {
+      hostname = new URL(`http://${req.headers.host ?? ''}`).hostname;
+    } catch {
+      /* rejected below */
+    }
+    if (!isLoopbackHost(hostname)) throw new ForbiddenException('Host not allowed');
   }
 }

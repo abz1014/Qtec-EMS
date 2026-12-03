@@ -4,8 +4,10 @@ module.exports = {
   testEnvironment: 'node',
   moduleNameMapper: { '^@qtech-ems/contracts$': '<rootDir>/../../packages/contracts/src/index.ts' },
   testMatch: ['<rootDir>/test/**/*.e2e-spec.ts'],
-  // path-to-regexp (via @fastify/middie) is ESM-only; Jest on Node 22 cannot require() it, so transpile it.
+  // path-to-regexp (via @fastify/middie) and content-disposition (via @fastify/static) are ESM-only; Jest on Node 22 cannot require() it, so transpile it.
   transform: { '^.+\\.[tj]s$': ['ts-jest', { tsconfig: 'tsconfig.e2e.json' }] },
-  transformIgnorePatterns: ['node_modules/(?!\\.pnpm/path-to-regexp|path-to-regexp)'],
+  transformIgnorePatterns: [
+    'node_modules/(?!\\.pnpm/(path-to-regexp|content-disposition)|path-to-regexp|content-disposition)',
+  ],
   testTimeout: 120000,
 };
