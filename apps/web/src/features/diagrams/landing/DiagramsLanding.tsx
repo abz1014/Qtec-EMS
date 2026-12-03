@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { EmptyState, Panel, Segmented, Skeleton } from '@/design';
@@ -8,8 +8,12 @@ import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { buildRows } from '@/shared/live/meterRows';
 import { DeviceCard } from './DeviceCard';
-import { SingleLine } from '../singleline/SingleLine';
 import { landingGroups } from './model';
+
+// split out of the entry chunk: the single-line drawing is only needed on this view
+const SingleLine = lazy(() =>
+  import('../singleline/SingleLine').then((m) => ({ default: m.SingleLine })),
+);
 
 /** /diagrams: hierarchy tree (single select) plus device cards for the selected subtree. */
 export function DiagramsLanding() {
@@ -85,13 +89,15 @@ export function DiagramsLanding() {
                   />
                   Show retired meters
                 </label>
-                <SingleLine
-                  hierarchy={hierarchy.data}
-                  rows={byId}
-                  showRetired={showRetired}
-                  selected={selected}
-                  onSelect={(id) => select(id ? [id] : [])}
-                />
+                <Suspense fallback={<Skeleton height={240} />}>
+                  <SingleLine
+                    hierarchy={hierarchy.data}
+                    rows={byId}
+                    showRetired={showRetired}
+                    selected={selected}
+                    onSelect={(id) => select(id ? [id] : [])}
+                  />
+                </Suspense>
               </Panel>
               <Panel title="Unassigned meters">
                 {hierarchy.data.unassigned.length === 0 ? (
