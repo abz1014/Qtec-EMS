@@ -9,6 +9,7 @@ import {
   VisualMapComponent,
   MarkLineComponent,
   MarkAreaComponent,
+  MarkPointComponent,
   AriaComponent,
   TitleComponent,
 } from 'echarts/components';
@@ -30,6 +31,7 @@ echarts.use([
   VisualMapComponent,
   MarkLineComponent,
   MarkAreaComponent,
+  MarkPointComponent,
   AriaComponent,
   TitleComponent,
   LegacyGridContainLabel,

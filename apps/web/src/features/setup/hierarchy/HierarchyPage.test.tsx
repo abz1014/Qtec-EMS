@@ -42,7 +42,7 @@ describe('role gating', () => {
         expect(isOff(btn(name))).toBe(true);
       }
       expect(screen.getAllByText(REASON).length).toBeGreaterThan(0);
-      expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
+      expect(await screen.findByLabelText('Name')).toHaveAttribute('readonly');
       expect(isOff(btn('Export JSON'))).toBe(false);
       // clicking a disabled control changes nothing
       fireEvent.click(btn('Add area'));

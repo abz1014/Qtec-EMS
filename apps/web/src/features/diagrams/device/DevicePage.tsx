@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { RotateCw } from 'lucide-react';
 import { Button, Panel, Tabs } from '@/design';
@@ -8,13 +8,16 @@ import { useHierarchy } from '@/shared/hierarchy';
 import { useLiveDevice, useLiveStatus } from '@/shared/live/useLive';
 import { useMeterState } from '@/shared/live/useMeterState';
 import { DeviceHeader, overallQuality } from './DeviceHeader';
-import { EnergyTab } from './EnergyTab';
 import { deviceLimits } from './limits';
 import { LogsTab } from './LogsTab';
-import { PqTab } from './PqTab';
 import { mergeReadings } from './readings';
 import { SetupTab } from './SetupTab';
 import { VoltsAmpsTab } from './VoltsAmpsTab';
+
+// the Energy & Demand tab pulls in the dashboard demand logic; load it only when the tab is opened
+const EnergyTab = lazy(() => import('./EnergyTab').then((m) => ({ default: m.EnergyTab })));
+
+const PqTab = lazy(() => import('./PqTab').then((m) => ({ default: m.PqTab })));
 
 export const TAB_IDS = ['volts', 'pq', 'energy', 'logs', 'setup'] as const;
 export type TabId = (typeof TAB_IDS)[number];
@@ -125,19 +128,45 @@ export function DevicePage() {
               {
                 id: 'pq',
                 label: 'Power Quality',
-                content: <PqTab readings={readings} offline={!online} />,
+                content: (
+                  <Suspense
+                    fallback={
+                      <p role="status" className="p-6 text-center text-sm">
+                        Loading…
+                      </p>
+                    }
+                  >
+                    <PqTab {...common} />
+                  </Suspense>
+                ),
               },
               {
                 id: 'energy',
                 label: 'Energy & Demand',
-                content: <EnergyTab {...common} name={name} />,
+                content: (
+                  <Suspense
+                    fallback={
+                      <p role="status" className="p-6 text-center text-sm">
+                        Loading…
+                      </p>
+                    }
+                  >
+                    <EnergyTab {...common} name={name} />
+                  </Suspense>
+                ),
               },
               { id: 'logs', label: 'Logs', content: <LogsTab id={id} /> },
               {
                 id: 'setup',
                 label: 'Setup (read-only)',
                 content: (
-                  <SetupTab id={id} device={device.data} readings={readings} retired={retired} />
+                  <SetupTab
+                    id={id}
+                    device={device.data}
+                    readings={readings}
+                    retired={retired}
+                    limits={limits}
+                  />
                 ),
               },
             ]}
