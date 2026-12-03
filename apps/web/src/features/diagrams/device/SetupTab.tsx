@@ -67,7 +67,12 @@ export function SetupTab({
         {rows.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">No tags are configured for this meter.</p>
         ) : (
-          <div role="region" aria-label="Tag table" tabIndex={0} className="overflow-x-auto">
+          <div
+            role="region"
+            aria-label="Tag table"
+            tabIndex={0}
+            className="relative overflow-x-auto"
+          >
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--hairline)] text-xs text-[var(--muted)]">

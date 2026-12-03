@@ -12,6 +12,8 @@ function num(v: number | null | undefined): v is number {
 /** Fixed decimals with thin grouping; null/NaN renders as an em dash, never 0. */
 export function fmtNumber(v: number | null | undefined, digits = 1): string {
   if (!num(v)) return EM_DASH;
+  // Never render negative zero: -0 and tiny negatives that round to zero print as plain 0.
+  if (Math.abs(v) < 0.5 * 10 ** -digits) v = 0;
   return v.toLocaleString('en-US', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
@@ -44,6 +46,14 @@ export function fmtPf(pf: number | null | undefined, lead?: number | boolean | n
   if (!num(pf)) return { text: EM_DASH, unit: '' };
   const dir = lead === null || lead === undefined ? '' : lead ? 'lead' : 'lag';
   return { text: Math.abs(pf).toFixed(2), unit: dir };
+}
+
+/** Signed change in percent with a real minus sign. A change that rounds to zero is "0.0%", never "+0.0%" or "−0.0%". */
+export function fmtSignedPct(v: number | null | undefined, digits = 1): string {
+  if (!num(v)) return EM_DASH;
+  const body = fmtNumber(Math.abs(v), digits);
+  if (Number(body.replace(/,/g, '')) === 0) return `${body}%`;
+  return `${v > 0 ? '+' : '−'}${body}%`;
 }
 
 export function fmtPercent(v: number | null | undefined, digits = 0): string {

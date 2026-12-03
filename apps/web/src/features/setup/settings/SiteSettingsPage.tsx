@@ -117,7 +117,7 @@ export function SiteSettingsPage() {
   const { site, siteId, isLoading } = useActiveSite();
   const q = useSiteSettings(siteId);
   return (
-    <div className="mx-auto grid max-w-2xl gap-4 pt-4">
+    <div className="grid max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Site settings</h1>
         {site && <span className="text-sm text-muted">{site.name}</span>}

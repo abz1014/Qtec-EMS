@@ -7,6 +7,7 @@ import {
   fmtKwh,
   fmtNumber,
   fmtPf,
+  fmtSignedPct,
   fmtVolts,
   whToKwh,
 } from './format';
@@ -42,5 +43,21 @@ describe('formatters', () => {
   it('converts Wh to kWh', () => {
     expect(whToKwh(2500)).toBe(2.5);
     expect(whToKwh(null)).toBeNull();
+  });
+  it('never renders negative zero', () => {
+    expect(fmtNumber(-0, 1)).toBe('0.0');
+    expect(fmtNumber(-0.04, 1)).toBe('0.0');
+    expect(fmtNumber(-0.4, 0)).toBe('0');
+    expect(fmtNumber(-0.06, 1)).toBe('-0.1');
+    expect(fmtKw(-0.001).text).toBe('0.0');
+  });
+  it('signs percentage changes and drops the sign when they round to zero', () => {
+    expect(fmtSignedPct(1.94)).toBe('+1.9%');
+    expect(fmtSignedPct(-8.06)).toBe('−8.1%');
+    expect(fmtSignedPct(-0.04)).toBe('0.0%');
+    expect(fmtSignedPct(0.04)).toBe('0.0%');
+    expect(fmtSignedPct(-0)).toBe('0.0%');
+    expect(fmtSignedPct(null)).toBe(EM_DASH);
+    expect(fmtSignedPct(-1234.5)).toBe('−1,234.5%');
   });
 });

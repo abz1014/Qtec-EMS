@@ -110,7 +110,10 @@ export function kindOptions(seen: Iterable<string>): string[] {
   return [...KNOWN_KINDS, ...extra];
 }
 
-/** Concatenate pages, dropping repeats (a refetch can overlap page boundaries). Order is kept. */
+/**
+ * Concatenate pages, dropping repeats (a refetch can overlap page boundaries), and return newest first.
+ * The sort is stable, so events with the same timestamp keep the order the API gave them.
+ */
 export function flattenPages(pages: { items: EventItem[] }[] | undefined): EventItem[] {
   const seen = new Set<string>();
   const out: EventItem[] = [];
@@ -120,7 +123,10 @@ export function flattenPages(pages: { items: EventItem[] }[] | undefined): Event
       seen.add(e.id);
       out.push(e);
     }
-  return out;
+  return out
+    .map((e, i) => ({ e, i, t: Date.parse(e.time) }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map((x) => x.e);
 }
 
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: SITE_TZ });

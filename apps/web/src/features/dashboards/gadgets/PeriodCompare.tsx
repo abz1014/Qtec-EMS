@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { bucketStarts, toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { fmtNumber } from '@/shared/lib/format';
+import { fmtNumber, fmtSignedPct } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
 import {
   alignEnergy,
@@ -31,6 +31,8 @@ export interface PeriodCompareData {
   inProgressIndex: number;
   unit: string;
   currentTotal: number | null;
+  /** Current total over the closed buckets only: the figure the change is computed from. */
+  currentClosedTotal: number | null;
   /** Previous total over the same closed buckets as the current one, for a like-for-like change. */
   previousLikeForLike: number | null;
   changePct: number | null;
@@ -78,6 +80,7 @@ export function buildPeriodCompare(
     inProgressIndex: period.inProgressIndex,
     unit: energyUnit(ctx.measurement),
     currentTotal,
+    currentClosedTotal: closedTotal,
     previousLikeForLike: likeForLike,
     changePct: pctChange(closedTotal, likeForLike),
     missing: closedCurrent.filter((v) => v === null).length,
@@ -148,10 +151,7 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
         {data.changePct !== null && (
           <div>
             <dt>vs {data.previousLabel}</dt>
-            <dd>
-              {data.changePct >= 0 ? '+' : '−'}
-              {fmtNumber(Math.abs(data.changePct), 1)}%
-            </dd>
+            <dd>{fmtSignedPct(data.changePct)}</dd>
           </div>
         )}
       </dl>
