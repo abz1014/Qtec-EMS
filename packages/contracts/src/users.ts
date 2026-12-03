@@ -74,6 +74,10 @@ export const AUDIT_ACTIONS = [
   'user_update',
   'user_password_reset',
   'user_sessions_revoke',
+  'library_create',
+  'library_update',
+  'library_rename',
+  'library_delete',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

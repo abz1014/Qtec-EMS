@@ -1,10 +1,22 @@
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { parseDashboardDoc } from '@qtech-ems/contracts';
 import { DashboardRenderer } from './DashboardRenderer';
 import { registerGadget } from './gadgets/registry';
 import { defineGadget } from './gadgets/types';
 import { z } from 'zod';
+
+// Node sources resolve through the hierarchy query, so the renderer needs a QueryClient.
+const render = (ui: ReactElement) =>
+  rtlRender(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      {ui}
+    </QueryClientProvider>,
+  );
 
 const NOW = Date.parse('2026-12-02T11:25:00Z');
 

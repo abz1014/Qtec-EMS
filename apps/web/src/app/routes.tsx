@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
+import { dashboardsRoutes } from '@/features/dashboards/routes';
 import { energyRoutes } from '@/features/energy/routes';
 import { eventsRoutes } from '@/features/events/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
@@ -30,6 +31,7 @@ export const appRoutes: RouteObject[] = [
     element: <Shell />,
     children: [
       ...overviewRoutes,
+      ...dashboardsRoutes,
       ...diagramsRoutes,
       ...energyRoutes,
       ...eventsRoutes,

@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { HierarchyKind, HierarchyNode, layoutHierarchy } from '@qtech-ems/contracts';
+import {
+  HierarchyKind,
+  HierarchyNode,
+  LibraryKind,
+  LibraryScope,
+  layoutHierarchy,
+} from '@qtech-ems/contracts';
 import { MssqlAppDb, big, json, nv } from './mssql-app-db';
 import {
   AuditEvent,
@@ -8,6 +14,10 @@ import {
   DuplicateError,
   HierarchyReplaceResult,
   HierarchyRepository,
+  LibraryRecord,
+  LibraryRepository,
+  LibraryWriteResult,
+  NewLibraryItem,
   HierarchyRevisionRecord,
   HierarchyState,
   NewSession,
@@ -517,6 +527,141 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
   }
 }
 
+interface LibraryRow {
+  id: string;
+  kind: LibraryKind;
+  scope: LibraryScope;
+  owner_id: string;
+  owner_name: string;
+  site_id: string;
+  name: string;
+  folder: string;
+  doc?: string;
+  schema_version: number;
+  revision: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const LIB_COLS = `i.id, i.kind, i.scope, i.owner_id, u.display_name AS owner_name, i.site_id, i.name,
+  i.folder, i.schema_version, i.revision, i.created_at, i.updated_at`;
+const LIB_FROM = 'app.library_item i JOIN app.app_user u ON u.id = i.owner_id';
+
+const toLibrary = (r: LibraryRow): LibraryRecord => ({
+  id: r.id,
+  kind: r.kind,
+  scope: r.scope,
+  ownerId: r.owner_id,
+  ownerName: r.owner_name,
+  siteId: r.site_id,
+  name: r.name,
+  folder: r.folder,
+  ...(r.doc === undefined ? {} : { doc: JSON.parse(r.doc) as unknown }),
+  schemaVersion: Number(r.schema_version),
+  revision: Number(r.revision),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export class MssqlLibraryRepository implements LibraryRepository {
+  constructor(private readonly db: MssqlAppDb) {}
+
+  async list(kind: LibraryKind, siteId: string, ownerId: string): Promise<LibraryRecord[]> {
+    const rows = await this.db.query<LibraryRow>(
+      `SELECT ${LIB_COLS} FROM ${LIB_FROM}
+        WHERE i.deleted_at IS NULL AND i.kind = @p1 AND i.site_id = @p2
+          AND (i.scope = 'shared' OR i.owner_id = @p3)
+        ORDER BY i.folder, i.name, i.id`,
+      [kind, siteId, ownerId],
+    );
+    return rows.map(toLibrary);
+  }
+
+  async get(id: string): Promise<LibraryRecord | null> {
+    const rows = await this.db.query<LibraryRow>(
+      `SELECT ${LIB_COLS}, i.doc FROM ${LIB_FROM} WHERE i.id = @p1 AND i.deleted_at IS NULL`,
+      [id],
+    );
+    return rows[0] ? toLibrary(rows[0]) : null;
+  }
+
+  async create(item: NewLibraryItem): Promise<LibraryRecord> {
+    const id = randomUUID();
+    await this.db.execute(
+      `INSERT INTO app.library_item (id, kind, scope, owner_id, site_id, name, folder, doc, schema_version)
+       VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9)`,
+      [
+        id,
+        item.kind,
+        item.scope,
+        item.ownerId,
+        item.siteId,
+        nv(item.name),
+        nv(item.folder),
+        json(item.doc),
+        item.schemaVersion,
+      ],
+    );
+    return (await this.get(id)) as LibraryRecord;
+  }
+
+  private async afterWrite(id: string, changed: number): Promise<LibraryWriteResult> {
+    const cur = await this.get(id);
+    if (!cur) return { kind: 'not_found' };
+    if (changed === 0) return { kind: 'conflict', currentRevision: cur.revision };
+    return { kind: 'ok', record: cur };
+  }
+
+  async updateDoc(
+    id: string,
+    expectedRevision: number,
+    doc: unknown,
+    schemaVersion: number,
+  ): Promise<LibraryWriteResult> {
+    const n = await this.db.execute(
+      `UPDATE app.library_item SET doc = @p3, schema_version = @p4, revision = revision + 1,
+              updated_at = SYSUTCDATETIME()
+        WHERE id = @p1 AND revision = @p2 AND deleted_at IS NULL`,
+      [id, expectedRevision, json(doc), schemaVersion],
+    );
+    return this.afterWrite(id, n);
+  }
+
+  async rename(
+    id: string,
+    expectedRevision: number,
+    change: { name?: string; folder?: string },
+  ): Promise<LibraryWriteResult> {
+    const n = await this.db.execute(
+      `UPDATE app.library_item SET name = COALESCE(@p3, name), folder = COALESCE(@p4, folder),
+              revision = revision + 1, updated_at = SYSUTCDATETIME()
+        WHERE id = @p1 AND revision = @p2 AND deleted_at IS NULL`,
+      [
+        id,
+        expectedRevision,
+        change.name === undefined ? nv(null) : nv(change.name),
+        change.folder === undefined ? nv(null) : nv(change.folder),
+      ],
+    );
+    return this.afterWrite(id, n);
+  }
+
+  async softDelete(id: string, expectedRevision: number | null): Promise<LibraryWriteResult> {
+    const before = await this.get(id);
+    if (!before) return { kind: 'not_found' };
+    const n = await this.db.execute(
+      `UPDATE app.library_item SET deleted_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME()
+        WHERE id = @p1 AND deleted_at IS NULL${expectedRevision === null ? '' : ' AND revision = @p2'}`,
+      expectedRevision === null ? [id] : [id, expectedRevision],
+    );
+    if (n === 0) {
+      const cur = await this.get(id);
+      return cur ? { kind: 'conflict', currentRevision: cur.revision } : { kind: 'not_found' };
+    }
+    return { kind: 'ok', record: before };
+  }
+}
+
 /** All app-schema repositories on one SQL Server pool. */
 export class MssqlAppRepositories {
   readonly users: UserRepository;
@@ -524,6 +669,7 @@ export class MssqlAppRepositories {
   readonly settings: SettingsRepository;
   readonly audit: AuditRepository;
   readonly hierarchy: HierarchyRepository;
+  readonly library: LibraryRepository;
 
   constructor(db: MssqlAppDb) {
     this.users = new MssqlUserRepository(db);
@@ -531,5 +677,6 @@ export class MssqlAppRepositories {
     this.settings = new MssqlSettingsRepository(db);
     this.audit = new MssqlAuditRepository(db);
     this.hierarchy = new MssqlHierarchyRepository(db);
+    this.library = new MssqlLibraryRepository(db);
   }
 }

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { resolvedDeviceIds, resolveSources, useHierarchy } from '@/shared/hierarchy';
 import { periodSubtitle } from '@/design/charts';
 import { SITE_TIMEZONE, resolvePeriod, type GadgetDoc } from '@qtech-ems/contracts';
 import { csvFileName, downloadCsv, toCsv } from './csv';
@@ -25,13 +26,32 @@ function Unavailable({ gadget }: { gadget: GadgetDoc }) {
   );
 }
 
+/**
+ * Devices a gadget reads: device sources directly, node sources through the hierarchy (A12
+ * resolveSources). null = all enabled devices (no sources). While the hierarchy loads, a gadget that
+ * has node sources reads nothing.
+ */
+function useSourceDeviceIds(sources: GadgetDoc['sources']): string[] | null {
+  const nodeIds = useMemo(
+    () => sources.flatMap((s) => (s.kind === 'node' ? [s.id] : [])),
+    [sources],
+  );
+  const { data } = useHierarchy(undefined, { enabled: nodeIds.length > 0 });
+  return useMemo(() => {
+    const direct = resolveDeviceIds(sources);
+    if (direct === null || nodeIds.length === 0) return direct;
+    if (!data) return direct;
+    return [...new Set([...direct, ...resolvedDeviceIds(resolveSources(nodeIds, data))])];
+  }, [sources, nodeIds, data]);
+}
+
 function GadgetBody({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefinition }) {
   const period = useMemo(
     () => resolvePeriod(gadget.period, now, gadget.compare),
     [gadget.period, gadget.compare, now],
   );
   const options = useMemo(() => resolveOptions(def, gadget.options), [def, gadget.options]);
-  const deviceIds = useMemo(() => resolveDeviceIds(gadget.sources), [gadget.sources]);
+  const deviceIds = useSourceDeviceIds(gadget.sources);
   const base: Omit<GadgetContext, 'size'> = {
     gadget,
     period,

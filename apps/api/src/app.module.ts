@@ -11,6 +11,7 @@ import { DevicesModule } from './devices/devices.module';
 import { HealthController } from './health/health.controller';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { HistoryModule } from './history/history.module';
+import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
 
@@ -28,6 +29,7 @@ export class AppModule {
         HistoryModule,
         HierarchyModule,
         OverviewModule,
+        LibraryModule,
         LiveModule,
       ],
       controllers: [HealthController],

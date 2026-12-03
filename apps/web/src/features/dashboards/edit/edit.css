@@ -1,0 +1,141 @@
+/* Dashboard editing: forms, gadget list, dialogs. Tokens only (light and dark). */
+.ed-form {
+  display: grid;
+  gap: 12px;
+  min-width: min(520px, 80vw);
+}
+.ed-fields {
+  display: grid;
+  gap: 12px;
+  max-height: 62vh;
+  overflow: auto;
+  padding: 2px;
+}
+.ed-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ed-sources {
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  padding: 8px 12px 12px;
+  display: grid;
+  gap: 6px;
+}
+.ed-sources legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.ed-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ed-dialog-text {
+  margin: 8px 0 12px;
+  color: var(--muted);
+}
+.ed-scope {
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ed-scope legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0;
+  margin-bottom: 4px;
+}
+.ed-scope label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ed-scope [aria-disabled='true'] {
+  opacity: 0.6;
+}
+.ed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ed-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.ed-item-main {
+  flex: 1;
+  min-width: 0;
+}
+.ed-item-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-item-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ed-item-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ed-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ed-bar h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.ed-spacer {
+  flex: 1;
+}
+.ed-banner {
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--head);
+  font-size: 13px;
+}
+.ed-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1fr;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .ed-layout {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+}
+.ed-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.ed-form .q-input:not([type='checkbox']):not([type='radio']) {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.ed-row > * {
+  min-width: 0;
+}

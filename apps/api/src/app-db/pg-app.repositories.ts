@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { HierarchyNode, HierarchyKind, layoutHierarchy } from '@qtech-ems/contracts';
+import {
+  HierarchyNode,
+  HierarchyKind,
+  LibraryKind,
+  LibraryScope,
+  layoutHierarchy,
+} from '@qtech-ems/contracts';
 import { AppDbService } from './app-db.service';
 import {
   AuditEvent,
@@ -11,6 +17,10 @@ import {
   HierarchyRepository,
   HierarchyRevisionRecord,
   HierarchyState,
+  LibraryRecord,
+  LibraryRepository,
+  LibraryWriteResult,
+  NewLibraryItem,
   NewSession,
   NewUser,
   Role,
@@ -500,6 +510,135 @@ export class PgHierarchyRepository implements HierarchyRepository {
   }
 }
 
+interface LibraryRow {
+  id: string;
+  kind: LibraryKind;
+  scope: LibraryScope;
+  owner_id: string;
+  owner_name: string;
+  site_id: string;
+  name: string;
+  folder: string;
+  doc?: unknown;
+  schema_version: number;
+  revision: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const LIB_COLS = `i.id, i.kind, i.scope, i.owner_id, u.display_name AS owner_name, i.site_id, i.name,
+  i.folder, i.schema_version, i.revision, i.created_at, i.updated_at`;
+const LIB_FROM = 'library_item i JOIN app_user u ON u.id = i.owner_id';
+
+const toLibrary = (r: LibraryRow): LibraryRecord => ({
+  id: r.id,
+  kind: r.kind,
+  scope: r.scope,
+  ownerId: r.owner_id,
+  ownerName: r.owner_name,
+  siteId: r.site_id,
+  name: r.name,
+  folder: r.folder,
+  ...(r.doc === undefined ? {} : { doc: r.doc }),
+  schemaVersion: Number(r.schema_version),
+  revision: Number(r.revision),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export class PgLibraryRepository implements LibraryRepository {
+  constructor(private readonly db: AppDbService) {}
+
+  async list(kind: LibraryKind, siteId: string, ownerId: string): Promise<LibraryRecord[]> {
+    const rows = await this.db.query<LibraryRow>(
+      `SELECT ${LIB_COLS} FROM ${LIB_FROM}
+        WHERE i.deleted_at IS NULL AND i.kind = $1 AND i.site_id = $2
+          AND (i.scope = 'shared' OR i.owner_id = $3)
+        ORDER BY i.folder, i.name, i.id`,
+      [kind, siteId, ownerId],
+    );
+    return rows.map(toLibrary);
+  }
+
+  async get(id: string): Promise<LibraryRecord | null> {
+    const rows = await this.db.query<LibraryRow>(
+      `SELECT ${LIB_COLS}, i.doc FROM ${LIB_FROM} WHERE i.id = $1 AND i.deleted_at IS NULL`,
+      [id],
+    );
+    return rows[0] ? toLibrary(rows[0]) : null;
+  }
+
+  async create(item: NewLibraryItem): Promise<LibraryRecord> {
+    const id = randomUUID();
+    await this.db.execute(
+      `INSERT INTO library_item (id, kind, scope, owner_id, site_id, name, folder, doc, schema_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        id,
+        item.kind,
+        item.scope,
+        item.ownerId,
+        item.siteId,
+        item.name,
+        item.folder,
+        JSON.stringify(item.doc),
+        item.schemaVersion,
+      ],
+    );
+    return (await this.get(id)) as LibraryRecord;
+  }
+
+  private async afterWrite(id: string, changed: number): Promise<LibraryWriteResult> {
+    const cur = await this.get(id);
+    if (!cur) return { kind: 'not_found' };
+    if (changed === 0) return { kind: 'conflict', currentRevision: cur.revision };
+    return { kind: 'ok', record: cur };
+  }
+
+  async updateDoc(
+    id: string,
+    expectedRevision: number,
+    doc: unknown,
+    schemaVersion: number,
+  ): Promise<LibraryWriteResult> {
+    const n = await this.db.execute(
+      `UPDATE library_item SET doc = $3, schema_version = $4, revision = revision + 1, updated_at = now()
+        WHERE id = $1 AND revision = $2 AND deleted_at IS NULL`,
+      [id, expectedRevision, JSON.stringify(doc), schemaVersion],
+    );
+    return this.afterWrite(id, n);
+  }
+
+  async rename(
+    id: string,
+    expectedRevision: number,
+    change: { name?: string; folder?: string },
+  ): Promise<LibraryWriteResult> {
+    const n = await this.db.execute(
+      `UPDATE library_item SET name = COALESCE($3, name), folder = COALESCE($4, folder),
+              revision = revision + 1, updated_at = now()
+        WHERE id = $1 AND revision = $2 AND deleted_at IS NULL`,
+      [id, expectedRevision, change.name ?? null, change.folder ?? null],
+    );
+    return this.afterWrite(id, n);
+  }
+
+  async softDelete(id: string, expectedRevision: number | null): Promise<LibraryWriteResult> {
+    const before = await this.get(id);
+    if (!before) return { kind: 'not_found' };
+    const n = await this.db.execute(
+      `UPDATE library_item SET deleted_at = now(), updated_at = now()
+        WHERE id = $1 AND ($2::int IS NULL OR revision = $2::int) AND deleted_at IS NULL`,
+      [id, expectedRevision],
+    );
+    if (n === 0) {
+      const cur = await this.get(id);
+      return cur ? { kind: 'conflict', currentRevision: cur.revision } : { kind: 'not_found' };
+    }
+    return { kind: 'ok', record: before };
+  }
+}
+
 /** All app-schema repositories on one write pool; the module exposes each under its abstract token. */
 @Injectable()
 export class PgAppRepositories {
@@ -508,6 +647,7 @@ export class PgAppRepositories {
   readonly settings: SettingsRepository;
   readonly audit: AuditRepository;
   readonly hierarchy: HierarchyRepository;
+  readonly library: LibraryRepository;
 
   constructor(db: AppDbService) {
     this.users = new PgUserRepository(db);
@@ -515,5 +655,6 @@ export class PgAppRepositories {
     this.settings = new PgSettingsRepository(db);
     this.audit = new PgAuditRepository(db);
     this.hierarchy = new PgHierarchyRepository(db);
+    this.library = new PgLibraryRepository(db);
   }
 }

@@ -1,4 +1,13 @@
-import type { HierarchyDoc, HierarchyResponse } from '@qtech-ems/contracts';
+import type {
+  CreateLibraryItemRequest,
+  HierarchyDoc,
+  HierarchyResponse,
+  LibraryItem,
+  LibraryKind,
+  LibraryListResponse,
+  MeResponse,
+  RenameLibraryItemRequest,
+} from '@qtech-ems/contracts';
 import type {
   Device,
   DeviceTag,
@@ -79,6 +88,7 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
     if (res.status === 401) unauthorizedHandler(err);
     throw err;
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
@@ -115,6 +125,36 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(doc),
       headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
+  /** The signed-in user and their permissions (AUTH=off: the dev identity). */
+  me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
+  library: (q: { kind?: LibraryKind; siteId?: string }, signal?: AbortSignal) =>
+    request<LibraryListResponse>('/library', q, { signal }),
+  libraryItem: (id: string, signal?: AbortSignal) =>
+    request<LibraryItem>(`/library/items/${enc(id)}`, undefined, { signal }),
+  createLibraryItem: (body: CreateLibraryItemRequest) =>
+    request<LibraryItem>('/library/items', undefined, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  /** `revision` goes in If-Match; a stale one is a 409 with details.currentRevision. */
+  updateLibraryItem: (id: string, doc: unknown, revision: number) =>
+    request<LibraryItem>(`/library/items/${enc(id)}`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify({ doc }),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
+  renameLibraryItem: (id: string, change: RenameLibraryItemRequest, revision: number) =>
+    request<LibraryItem>(`/library/items/${enc(id)}`, undefined, {
+      method: 'PATCH',
+      body: JSON.stringify(change),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
+  deleteLibraryItem: (id: string, revision?: number) =>
+    request<void>(`/library/items/${enc(id)}`, undefined, {
+      method: 'DELETE',
+      headers: revision === undefined ? {} : { 'If-Match': String(revision) },
     }),
   events: (
     q: {
