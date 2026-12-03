@@ -83,7 +83,7 @@ export abstract class SessionRepository {
 export interface SettingRecord {
   siteId: string;
   key: string;
-  /** Any JSON value. */
+  /** A JSON object or array (the schema rejects bare scalars): wrap scalars, e.g. { v: 1500 }. */
   value: unknown;
   updatedAt: Date;
 }
@@ -91,7 +91,7 @@ export interface SettingRecord {
 export abstract class SettingsRepository {
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
-  /** Insert or overwrite (last write wins; the table carries no revision). */
+  /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
   abstract put(siteId: string, key: string, value: unknown): Promise<SettingRecord>;
 }
 

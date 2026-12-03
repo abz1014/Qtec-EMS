@@ -135,10 +135,11 @@ describe('app repositories e2e', () => {
 
   it('settings: put inserts then overwrites; JSON values round-trip; list', async () => {
     expect(await settings.get('s1', 'contract_mdi_kw')).toBeNull();
-    const a = await settings.put('s1', 'contract_mdi_kw', 1250.5);
-    expect(a).toMatchObject({ siteId: 's1', key: 'contract_mdi_kw', value: 1250.5 });
-    const b = await settings.put('s1', 'contract_mdi_kw', 1300);
-    expect(b.value).toBe(1300);
+    const a = await settings.put('s1', 'contract_mdi_kw', { v: 1250.5 });
+    expect(a).toMatchObject({ siteId: 's1', key: 'contract_mdi_kw', value: { v: 1250.5 } });
+    const b = await settings.put('s1', 'contract_mdi_kw', { v: 1300 });
+    expect(b.value).toEqual({ v: 1300 });
+    await expect(settings.put('s1', 'bad', 5)).rejects.toThrow(TypeError);
     await settings.put('s1', 'note', { text: 'x', list: [1, 2] });
     expect((await settings.list('s1')).map((r) => r.key)).toEqual(['contract_mdi_kw', 'note']);
     expect((await settings.get('s1', 'note'))?.value).toEqual({ text: 'x', list: [1, 2] });

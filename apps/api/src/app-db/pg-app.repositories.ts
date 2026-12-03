@@ -259,6 +259,9 @@ export class PgSettingsRepository implements SettingsRepository {
 
   /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
   async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+    if (value === null || typeof value !== 'object') {
+      throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
+    }
     const json = JSON.stringify(value);
     const update = () =>
       this.db.execute(

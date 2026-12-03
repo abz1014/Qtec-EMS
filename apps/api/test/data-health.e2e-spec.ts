@@ -56,7 +56,7 @@ describe('data health e2e', () => {
       await c.end();
     }
     app = await createApp(
-      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false },
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
     );
     await app.init();
