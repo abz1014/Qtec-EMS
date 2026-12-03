@@ -8,7 +8,7 @@ import { ROUTES } from '../support/routes';
  */
 export default async function globalSetup(config: FullConfig) {
   if (process.env.QA_SERVER !== 'dev') return;
-  const baseURL = config.projects[0]?.use.baseURL ?? 'http://127.0.0.1:4174';
+  const baseURL = config.projects[0]?.use.baseURL ?? '';
   const browser = await chromium.launch();
   const page = await browser.newPage();
   for (let pass = 0; pass < 2; pass++) {

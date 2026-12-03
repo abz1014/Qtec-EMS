@@ -300,7 +300,7 @@ describe('DevicePage', () => {
       ),
     );
     renderPage();
-    expect(await screen.findByText('never connected')).toBeVisible();
+    expect(await screen.findByText('Never connected')).toBeVisible();
     expect(await screen.findByText(/no stored readings in the last 3 days/)).toBeVisible();
     expect(screen.getByText('Offline')).toBeVisible();
   });

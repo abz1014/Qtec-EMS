@@ -1,5 +1,5 @@
 import type { Energy, EnergyBucket, EnergyGrain, EventItem, EventsPage } from '../types';
-import { listDevices } from './engine';
+import { gatewayOutage, listDevices, offlineSinceOf } from './engine';
 
 /** Simulated /energy and /events. Deterministic so screenshots and tests are stable. */
 
@@ -67,8 +67,8 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
         n++;
         const end = nextOf(t, grain);
         const expected = (end - t) / 60_000;
-        // the Workshop meter went offline 4 h ago: nothing recorded since
-        const lastSeen = dev.unit_id === 13 ? now - 4 * HOUR : now;
+        // an offline meter recorded nothing after it stopped answering (a fixed instant, see the engine)
+        const lastSeen = offlineSinceOf(dev.id, now) ?? now;
         if (t > lastSeen) continue;
         const covered = Math.min(end, lastSeen, now) - t;
         const minutes = Math.round(covered / 60_000);
@@ -109,46 +109,141 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
 
 /* ---- events ---- */
 
-const KINDS: { kind: string; detail: (i: number) => Record<string, unknown>; site?: boolean }[] = [
-  { kind: 'comm_fail', detail: () => ({ reason: 'timeout', retries: 3 }) },
-  { kind: 'comm_restored', detail: (i) => ({ downtime_s: 20 + (i % 9) * 35 }) },
-  {
-    kind: 'counter_reset',
-    detail: (i) => ({ tag: 'e_act_del', previous: 884_201 + i, current: 12 }),
-  },
-  { kind: 'block_split', detail: () => ({ block: 'energy', from_regs: 24, into: [12, 12] }) },
-  {
-    kind: 'config_changed',
-    detail: (i) => ({ revision: 3 + (i % 5), changed: ['poll_interval_ms'] }),
-    site: true,
-  },
-  { kind: 'service_start', detail: () => ({ version: '0.4.2', devices: 4 }), site: true },
-  { kind: 'service_stop', detail: () => ({ reason: 'shutdown' }), site: true },
-  { kind: 'watchdog_restart', detail: () => ({ stalled_s: 95 }), site: true },
-];
+/**
+ * Deterministic event history. Everything is derived from a fixed start date and a seeded generator, never
+ * from "now minus N minutes", so the global Events page, every device's Logs tab and the status shown on
+ * the other pages tell the same story on every request and every reload.
+ */
+const HISTORY_START = Date.UTC(2026, 6, 1) - OFFSET; // 1 Jul 2026 00:00 PKT
 
-let cache: EventItem[] | null = null;
-function allEvents(): EventItem[] {
-  if (cache) return cache;
+/** Stable id from the event itself, so the same event has the same id on every request. */
+function eventId(time: number, kind: string, deviceId: string | null): string {
+  let h = 0;
+  for (const c of `${kind}|${deviceId ?? ''}`) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `0194${time.toString(16).padStart(12, '0').slice(-8)}-0000-7000-8000-${h.toString(16).padStart(12, '0')}`;
+}
+const iso = (ms: number) => new Date(ms).toISOString().replace('Z', '000Z');
+
+type RawEvent = { time: number; item: Omit<EventItem, 'id' | 'time'> };
+
+/** Seeded history from the fixed start date up to `until`. Does not depend on the clock. */
+function seededEvents(until: number): RawEvent[] {
   const devs = listDevices();
-  const now = Date.now();
-  const out: EventItem[] = [];
-  let t = now - 40_000;
-  for (let i = 0; i < 160; i++) {
-    // strictly newest first: each event is older than the previous one, gaps get wider the further back
-    if (i > 0) t -= 4 * 60_000 + Math.floor(rnd(i) * 9 * 60_000) + i * 20_000;
-    const k = KINDS[Math.floor(rnd(i + 7) * KINDS.length)]!;
-    const dev = devs[Math.floor(rnd(i + 3) * devs.length)]!;
-    out.push({
-      id: `0194${(100000 - i).toString(16).padStart(8, '0')}-0000-7000-8000-${i.toString(16).padStart(12, '0')}`,
-      time: new Date(t).toISOString().replace('Z', '000Z'),
-      deviceId: k.site ? null : dev.id,
-      kind: k.kind,
-      detail: k.detail(i),
-    });
+  const out: RawEvent[] = [];
+  const add = (
+    time: number,
+    deviceId: string | null,
+    kind: string,
+    detail: Record<string, unknown>,
+  ) => {
+    if (time <= until) out.push({ time, item: { deviceId, kind, detail } });
+  };
+  const days = Math.floor((until - HISTORY_START) / DAY) + 1;
+
+  // the collector was installed on day 0
+  add(HISTORY_START + 9 * HOUR + 30 * 60_000, null, 'service_start', {
+    version: '0.4.2',
+    devices: devs.length,
+  });
+  for (const d of devs)
+    if (d.unit_id !== 13)
+      add(HISTORY_START + 9 * HOUR + 30 * 60_000 + 4_000, d.id, 'block_split', {
+        block: 'energy',
+        from_regs: 24,
+        into: [12, 12],
+      });
+
+  for (let day = 0; day < days; day++) {
+    const d0 = HISTORY_START + day * DAY;
+    // about one communication drop per meter every two to three weeks; short, and always restored
+    for (const d of devs) {
+      if (d.unit_id === 13) continue;
+      const r = rnd(day * 31 + d.unit_id * 7 + 1);
+      if (r < 0.05) {
+        const at = d0 + Math.floor(rnd(day + d.unit_id * 13) * 22 * HOUR) + HOUR;
+        const downtime = 45 + Math.floor(rnd(day * 3 + d.unit_id) * 600); // 45 s to about 11 min
+        add(at, d.id, 'comm_fail', { reason: 'timeout', retries: 3 });
+        add(at + downtime * 1000, d.id, 'comm_restored', { downtime_s: downtime });
+      }
+      // a counter rollover is rare
+      if (rnd(day * 17 + d.unit_id * 5 + 2) < 0.004)
+        add(d0 + 3 * HOUR + Math.floor(rnd(day + d.unit_id) * HOUR), d.id, 'counter_reset', {
+          tag: 'e_act_del',
+          previous: 884_201 + day,
+          current: 12,
+        });
+    }
+    // planned site work: a configuration change now and then, a maintenance restart about monthly
+    if (rnd(day * 11 + 3) < 0.06)
+      add(d0 + 10 * HOUR + Math.floor(rnd(day) * 4 * HOUR), null, 'config_changed', {
+        revision: 3 + (day % 5),
+        changed: ['poll_interval_ms'],
+      });
+    if (day > 0 && day % 70 === 12) {
+      add(d0 + 2 * HOUR + 10 * 60_000, null, 'service_stop', { reason: 'shutdown' });
+      add(d0 + 2 * HOUR + 12 * 60_000, null, 'service_start', {
+        version: '0.4.2',
+        devices: devs.length,
+      });
+    }
   }
-  cache = out;
+
   return out;
+}
+
+/** Events tied to the live status (not random): they use the same fixed instants as the other pages. */
+function statusEvents(now: number): RawEvent[] {
+  const devs = listDevices();
+  const out: RawEvent[] = [];
+  // the shared gateway outage that the trends show as a gap (online meters only): most recent occurrence
+  const { start: g0, end: g1 } = gatewayOutage(now);
+  for (const d of devs) {
+    const since = offlineSinceOf(d.id, now);
+    if (since !== null) {
+      // an offline meter: its Communication lost event is the instant every page shows as "since"
+      out.push({
+        time: since,
+        item: { deviceId: d.id, kind: 'comm_fail', detail: { reason: 'timeout', retries: 3 } },
+      });
+      continue;
+    }
+    if (g0 <= now)
+      out.push({
+        time: g0,
+        item: { deviceId: d.id, kind: 'comm_fail', detail: { reason: 'timeout', retries: 3 } },
+      });
+    if (g1 <= now)
+      out.push({
+        time: g1,
+        item: {
+          deviceId: d.id,
+          kind: 'comm_restored',
+          detail: { downtime_s: Math.round((g1 - g0) / 1000) },
+        },
+      });
+  }
+  return out;
+}
+
+let cache: { day: number; items: RawEvent[] } | null = null;
+function allEvents(): EventItem[] {
+  const now = Date.now();
+  const day = Math.floor((now + OFFSET) / DAY);
+  // the seeded part is built through the end of today once per day; later events are hidden per request
+  if (!cache || cache.day !== day) cache = { day, items: seededEvents(floorTo(now, 'day') + DAY) };
+  const raw = [...cache.items, ...statusEvents(now)].filter((e) => e.time <= now);
+  // newest first; ties broken by kind and device so the order never changes between requests
+  raw.sort(
+    (a, b) =>
+      b.time - a.time ||
+      a.item.kind.localeCompare(b.item.kind) ||
+      (a.item.deviceId ?? '').localeCompare(b.item.deviceId ?? ''),
+  );
+  return raw.map((e) => ({
+    id: eventId(e.time, e.item.kind, e.item.deviceId),
+    time: iso(e.time),
+    ...e.item,
+  }));
 }
 
 const enc = (i: number) =>

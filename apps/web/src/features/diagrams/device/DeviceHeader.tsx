@@ -3,6 +3,7 @@ import { Pill, QualityPill } from '@/design';
 import { LiveIndicator } from '@/shared/ui';
 import type { Device } from '@/shared/api/types';
 import { fmtAgo, fmtSince } from '@/shared/lib/time';
+import type { MeterState } from '@/shared/live/meterState';
 import type { Readings } from './readings';
 
 const KEY_TAGS = ['p_total', 'v_ln_avg', 'i_avg', 'freq'];
@@ -24,6 +25,8 @@ export interface DeviceHeaderProps {
   devices: Device[] | undefined;
   online: boolean;
   lastSeen: string | null;
+  /** The shared meter state (same label as the Diagrams cards); absent until the overview has loaded. */
+  state?: MeterState;
   quality: number;
   /** The device was retired (disabled) but still has a node in the hierarchy. */
   retired?: boolean;
@@ -44,6 +47,7 @@ export function DeviceHeader({
   devices,
   online,
   lastSeen,
+  state,
   quality,
   retired = false,
 }: DeviceHeaderProps) {
@@ -82,12 +86,19 @@ export function DeviceHeader({
             <Pill tone={online ? 'ok' : 'bad'} shape>
               {online ? 'Online' : 'Offline'}
             </Pill>
-            <span className="text-xs text-[var(--muted)]" title={lastSeen ?? undefined}>
-              {lastSeen
-                ? online
-                  ? `updated ${fmtAgo(lastSeen)}`
-                  : `last seen ${fmtSince(lastSeen)}`
-                : 'never connected'}
+            <span
+              className="text-xs text-[var(--muted)]"
+              title={state?.since ?? lastSeen ?? undefined}
+            >
+              {!online && state
+                ? state.label
+                : lastSeen
+                  ? online
+                    ? `updated ${fmtAgo(lastSeen)}`
+                    : `Comm fail since ${fmtSince(state?.since ?? lastSeen)}`
+                  : online
+                    ? 'online'
+                    : 'Never connected'}
             </span>
           </div>
           <LiveIndicator />

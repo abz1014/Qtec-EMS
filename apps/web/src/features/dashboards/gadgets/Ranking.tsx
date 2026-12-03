@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
+import { useOverview } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
+import { meterStateOf } from '@/shared/live/meterState';
 import { NO_SOURCES, lifecycle, sourceUnits, useGadgetEnergy, useSourceDevices } from './data';
 import { alignEnergy, energyUnit, totalOf } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
@@ -40,10 +42,14 @@ export function buildRanking(
   buckets: number[],
   measurement: string,
   maxRows: number,
+  /** Meters that never reported (shared meter state): they measure nothing, whatever the energy query says. */
+  neverConnected: ReadonlySet<string> = new Set(),
 ): RankingData {
   const rows: RankingRow[] = devices.map((d) => {
     const note = d.note ?? null;
-    const parts = (d.deviceIds ?? [d.id]).map((id) => alignEnergy(energy, id, buckets));
+    const parts = (d.deviceIds ?? [d.id])
+      .filter((id) => !neverConnected.has(id))
+      .map((id) => alignEnergy(energy, id, buckets));
     const measured = parts.flatMap((a) => (a.measured ? [totalOf(a.values)] : []));
     if (measured.length === 0)
       return { id: d.id, name: d.name, value: null, status: 'not_measured', share: 0, note };
@@ -79,6 +85,7 @@ export function buildRanking(
 
 function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
   const { query, devices } = useSourceDevices(ctx);
+  const overview = useOverview();
   const units = sourceUnits(ctx, devices);
   const ids = devices.map((d) => d.id);
   const { period } = ctx;
@@ -89,7 +96,8 @@ function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
     period.grain,
   );
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  const state = lifecycle([query, energy]);
+  // the shared state only refines the ranking: if it fails, rank from the energy alone
+  const state = lifecycle([query, energy, ...(overview.isError ? [] : [overview])]);
   if (state) return state;
   const data = buildRanking(
     units,
@@ -97,6 +105,11 @@ function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
     period.buckets,
     ctx.measurement,
     ctx.options.maxRows,
+    new Set(
+      (overview.data?.devices ?? [])
+        .filter((o) => meterStateOf(o.online, o.last_seen).kind === 'never')
+        .map((o) => o.id),
+    ),
   );
   if (data.rows.every((r) => r.status !== 'ok'))
     return {

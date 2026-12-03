@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: [
       'dist/**',
       'dist-mock/**',
+      'dist-live/**',
       'e2e/test-results/**',
       'e2e/playwright-report/**',
       'e2e/qa-report/**',

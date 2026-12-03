@@ -129,7 +129,14 @@ describe('overview / latest / static web e2e', () => {
       today_complete: false,
     });
     expect(byId['ov-2'].values.p_total).toMatchObject({ value: null, quality: 2 });
-    expect(byId['empty-1']).toMatchObject({ online: false, values: {} });
+    // a device with no readings never reports energy (the web shows it as "not measured")
+    expect(byId['empty-1']).toMatchObject({
+      online: false,
+      values: {},
+      last_seen: null,
+      today_kwh: null,
+      today_complete: false,
+    });
   });
 
   it('serves the web app at / with SPA fallback, never for /api', async () => {

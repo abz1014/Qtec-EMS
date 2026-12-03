@@ -32,7 +32,7 @@ export const EDIT_DISABLED_REASON = 'Use Edit at the top of the dashboard to cha
 function Body({ status, children }: { status: FrameState; children: ReactNode }) {
   if (status.state === 'loading')
     return (
-      <div className="gx-state" aria-busy="true" aria-label="Loading">
+      <div className="gx-state" role="status" aria-busy="true" aria-label="Loading">
         <Skeleton height={14} width="40%" />
         <Skeleton height={90} />
       </div>
@@ -80,10 +80,10 @@ export function GadgetFrame({
   return (
     <article className="gx" aria-label={title}>
       <header className="gx-h">
-        <h3 className="gx-t">
+        <h2 className="gx-t">
           {title}
           {unit && <span className="gx-u">{unit}</span>}
-        </h3>
+        </h2>
         <div className="gx-hc">
           <button
             type="button"

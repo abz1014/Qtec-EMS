@@ -33,11 +33,11 @@ describe('SourcesPicker tree keyboard (WAI-ARIA tree)', () => {
     focusFirst(user);
     expect(item('Plant')).toHaveFocus();
     user.keyboard('{ArrowDown}');
-    expect(item('Main')).toHaveFocus();
+    expect(item('Main Total')).toHaveFocus();
     user.keyboard('{ArrowDown}');
     expect(item('Alpha')).toHaveFocus();
     user.keyboard('{ArrowUp}');
-    expect(item('Main')).toHaveFocus();
+    expect(item('Main Total')).toHaveFocus();
     user.keyboard('{End}');
     expect(item('Retired')).toHaveFocus();
     user.keyboard('{Home}');
@@ -67,7 +67,7 @@ describe('SourcesPicker tree keyboard (WAI-ARIA tree)', () => {
     focusFirst(user);
     user.keyboard('{ArrowDown}'); // Main (leaf)
     user.keyboard('{ArrowRight}');
-    expect(item('Main')).toHaveFocus();
+    expect(item('Main Total')).toHaveFocus();
     user.keyboard('{ArrowLeft}');
     expect(item('Plant')).toHaveFocus();
   });

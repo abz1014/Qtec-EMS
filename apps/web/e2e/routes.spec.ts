@@ -4,7 +4,8 @@ import { settle, watchPage } from './support/watch';
 
 const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-for (const route of ROUTES) {
+// Pages that need a higher role or a signed-out session are covered by auth.spec.ts and the QA role matrix.
+for (const route of ROUTES.filter((r) => !r.signedOut && !r.minRole)) {
   test(`renders ${route.path}`, async ({ page }) => {
     const seen = watchPage(page);
     await page.goto(route.path);

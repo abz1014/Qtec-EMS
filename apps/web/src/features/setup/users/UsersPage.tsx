@@ -258,7 +258,12 @@ export function UsersPage() {
         {q.isError && <p role="alert">Could not load users.</p>}
         {q.data && q.data.length === 0 && <EmptyState title="No users yet" />}
         {q.data && q.data.length > 0 && (
-          <div className="relative overflow-x-auto">
+          <div
+            className="relative overflow-x-auto"
+            role="region"
+            aria-label="Users table"
+            tabIndex={0}
+          >
             <table className="q-table">
               <caption className="sr-only">User accounts</caption>
               <thead>
