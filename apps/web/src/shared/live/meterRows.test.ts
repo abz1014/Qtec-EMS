@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Overview } from '@/shared/api/types';
-import { buildRows } from './meterRows';
+import { buildRows, mergeLiveOverview } from './meterRows';
 import { meterStateOf } from './meterState';
 
 const ov: Overview = {
@@ -90,5 +90,26 @@ describe('shared meter state', () => {
     const [row] = buildRows(never, {});
     expect(row!.state.kind).toBe('never');
     expect(row!.todayKwh).toBeNull();
+  });
+});
+
+describe('mergeLiveOverview', () => {
+  it('a gadget reads the live kW, so it agrees with the cards (same value as buildRows)', () => {
+    const live = { a: { online: true, values: { p_total: { v: 12, q: 0 as const, t: 'now' } } } };
+    const merged = mergeLiveOverview(ov, live);
+    expect(merged.devices[0]!.values['p_total']).toEqual({
+      value: 12,
+      quality: 0,
+      time: 'now',
+      unit: 'kW',
+    });
+    expect(merged.devices[0]!.values['freq']!.value).toBe(50); // not carried by the stream: snapshot stays
+    expect(buildRows(merged, {})[0]!.kw.value).toBe(buildRows(ov, live)[0]!.kw.value);
+  });
+  it('live offline is honoured and meters without a live entry are untouched', () => {
+    const merged = mergeLiveOverview(ov, { b: { online: false, values: {} } });
+    expect(merged.devices[1]!.online).toBe(false);
+    expect(merged.devices[0]).toBe(ov.devices[0]);
+    expect(mergeLiveOverview(ov, {})).toBe(ov);
   });
 });

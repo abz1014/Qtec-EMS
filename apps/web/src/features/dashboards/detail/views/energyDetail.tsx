@@ -1,6 +1,7 @@
 import { toSiteIso } from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { NO_SOURCES, sourceUnits, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
+import { fmtSignedPct } from '@/shared/lib/format';
 import { energyUnit } from '../../gadgets/model';
 import { usePeriodCompare } from '../../gadgets/PeriodCompare';
 import { buildRanking } from '../../gadgets/Ranking';
@@ -63,10 +64,7 @@ export function useEnergyDetail(d: DetailCtx): DetailResult {
           },
           {
             label: 'Change',
-            value:
-              data.changePct === null
-                ? '—'
-                : `${data.changePct > 0 ? '+' : data.changePct < 0 ? '−' : ''}${fmtDigits(Math.abs(data.changePct), 1)}%`,
+            value: fmtSignedPct(data.changePct),
             note: period.compareLabel ?? undefined,
           },
         ]

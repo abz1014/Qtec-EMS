@@ -62,3 +62,27 @@ export function buildRows(
     };
   });
 }
+
+/**
+ * The overview with live values merged in: a value the live stream holds replaces the snapshot's, so
+ * a gadget reads the same kW as the device cards and the single-line diagram. Pure; keys the stream
+ * does not carry keep the snapshot value.
+ */
+export function mergeLiveOverview(
+  overview: Overview,
+  live: Record<string, LiveDevice | undefined>,
+): Overview {
+  let changed = false;
+  const devices = overview.devices.map((d) => {
+    const l = live[d.id];
+    if (!l) return d;
+    const values = { ...d.values };
+    for (const [key, lv] of Object.entries(l.values)) {
+      const prev = values[key];
+      values[key] = { value: lv.v, quality: lv.q, time: lv.t, unit: prev?.unit ?? null };
+    }
+    changed = true;
+    return { ...d, online: l.online, values };
+  });
+  return changed ? { ...overview, devices } : overview;
+}

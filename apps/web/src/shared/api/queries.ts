@@ -68,6 +68,23 @@ export function useTrend(
   });
 }
 
+/** Energy that includes "now" is still accumulating: every page re-reads it each minute. */
+export const OPEN_ENERGY_REFETCH_MS = 60_000;
+
+/**
+ * Refetch interval for an energy window. A window that ends in the future keeps growing, so it is
+ * re-read every minute; a closed window never changes. An explicit `refetchMs` always wins.
+ */
+export function energyRefetchMs(
+  to: string,
+  explicit?: number | false,
+  now: number = Date.now(),
+): number | false {
+  if (explicit !== undefined) return explicit;
+  const end = Date.parse(to);
+  return Number.isFinite(end) && end > now ? OPEN_ENERGY_REFETCH_MS : false;
+}
+
 export interface EnergyParams {
   deviceIds: string[];
   tagKey: string;
@@ -113,7 +130,7 @@ export function useNodeEnergy(
     queryFn: ({ signal }) => api.nodeEnergy(p as NodeEnergyParams, signal),
     enabled: p !== null,
     placeholderData: keepPreviousData,
-    refetchInterval: opts.refetchMs ?? false,
+    refetchInterval: p === null ? false : energyRefetchMs(p.to, opts.refetchMs),
   });
 }
 
@@ -130,7 +147,7 @@ export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } 
     select: toEnergy,
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,
-    refetchInterval: opts.refetchMs ?? false,
+    refetchInterval: energyRefetchMs(p.to, opts.refetchMs),
   });
 }
 

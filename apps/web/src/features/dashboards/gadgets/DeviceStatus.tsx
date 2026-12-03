@@ -1,15 +1,10 @@
 import { z } from 'zod';
 import { Pill, QualityValue, type ShapeKind } from '@/design';
-import {
-  useDataHealth,
-  useDevices,
-  useOverview,
-  useTodayEnergy,
-  withTodayEnergy,
-} from '@/shared/api/queries';
+import { useDataHealth, useDevices, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
 import { meterStateOf } from '@/shared/live/meterState';
+import { useLiveOverview } from '@/shared/live/useMeterState';
 import { NO_SOURCES, lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -83,7 +78,7 @@ function useDeviceStatus(
   ctx: GadgetContext<Options>,
 ): GadgetResult<DeviceStatusData & { total: number }> {
   const devices = useDevices();
-  const overview = useOverview({ refetchMs: 30_000 });
+  const overview = useLiveOverview(30_000);
   const health = useDataHealth();
   const today = useTodayEnergy();
   // data health is a nicety: its failure leaves the column empty instead of failing the gadget

@@ -11,7 +11,7 @@ import {
   type Point,
 } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useOverview } from '@/shared/api/queries';
+import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
@@ -25,7 +25,7 @@ const optionsSchema = z.object({
     .nullable()
     .default(null),
   maxSeries: z.number().int().min(1).max(8).default(4),
-  maxPoints: z.number().int().min(50).max(2000).default(600),
+  maxPoints: z.number().int().min(50).max(2000).default(1500),
 });
 type Options = z.infer<typeof optionsSchema>;
 
@@ -125,7 +125,7 @@ function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileDa
   const { period } = ctx;
   const from = toSiteIso(period.current.from);
   const to = toSiteIso(Math.min(period.now, period.current.to));
-  const overview = useOverview({ refetchMs: 30_000 });
+  const overview = useLiveOverview(30_000);
   const results = useQueries({
     queries: shownDevices.map((id) => ({
       queryKey: ['gadget-trend', id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
@@ -228,7 +228,7 @@ export const lineProfileGadget = defineGadget<LineProfileData, Options>({
   defaultSpan: 6,
   defaultPeriod: 'last_24h',
   defaultMeasurement: 'p_total',
-  defaultOptions: { limit: null, maxSeries: 4, maxPoints: 600 },
+  defaultOptions: { limit: null, maxSeries: 4, maxPoints: 1500 },
   optionsSchema,
   editFields: [
     { key: 'limit.value', label: 'Limit value', kind: 'number' },
