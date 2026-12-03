@@ -20,8 +20,11 @@ max_block: 125
 
 blocks:
   - {name: basic,  function: 3, start: 3000, count: 112, rate: fast}
-  - {name: energy, function: 3, start: 3204, count: 36,  rate: slow}
+  - {name: energy, function: 3, start: 3204, count: 24,  rate: slow}
   - {name: demand, function: 3, start: 3764, count: 8,   rate: slow}
+  # UNVERIFIED (EMS plan B1.3 / X0.4): apparent energy is in its own block so an
+  # unverified address can never break the verified energy block above.
+  - {name: apparent, function: 3, start: 3236, count: 4,  rate: slow}
   # UNVERIFIED (EMS plan B1.3 / X0.4): the register list xlsx is not in the repo,
   # so the thd block start/count and every thd_* address below are from the
   # PM5500 harmonics map as recalled, NOT checked against the list. Confirm
@@ -63,9 +66,9 @@ tags:
   - {key: e_act_rec,   block: energy, addr: 3208, type: int64, unit: Wh,   counter: true, verify: true}
   - {key: e_react_del, block: energy, addr: 3220, type: int64, unit: VARh, counter: true, verify: true}
   - {key: e_react_rec, block: energy, addr: 3224, type: int64, unit: VARh, counter: true, verify: true}
-  # UNVERIFIED address: apparent energy import (kVAh) at 3236, INT64 VAh. The
-  # energy block count was widened from 24 to 36 to cover 3204-3239.
-  - {key: e_app_del,   block: energy, addr: 3236, type: int64, unit: VAh,  counter: true, verify: true}
+  # UNVERIFIED address: apparent energy import (kVAh) at 3236, INT64 VAh, in
+  # its own block (apparent) separate from the verified energy block.
+  - {key: e_app_del,   block: apparent, addr: 3236, type: int64, unit: VAh,  counter: true, verify: true}
   # Demand
   - {key: p_dmd_present, block: demand, addr: 3766, type: float32, unit: kW, verify: true}
   - {key: p_dmd_peak,    block: demand, addr: 3770, type: float32, unit: kW, verify: true}

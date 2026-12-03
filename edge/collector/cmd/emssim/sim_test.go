@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +246,34 @@ func TestThdAndApparentEnergyServed(t *testing.T) {
 	got := int64(uint64(w[0])<<48 | uint64(w[1])<<32 | uint64(w[2])<<16 | uint64(w[3]))
 	if got != sim.meters[10].eAppDel || got <= 1500000 {
 		t.Fatalf("e_app_del served %d, state %d", got, sim.meters[10].eAppDel)
+	}
+}
+
+func TestStateKeepsZeroAppEnergyAndLoadsOldFiles(t *testing.T) {
+	sim, _ := newTestSim(t, 10)
+	sim.meters[10].eAppDel, sim.meters[10].remAppDel = 0, 0
+	path := t.TempDir() + "/state.json"
+	if err := sim.SaveState(path); err != nil {
+		t.Fatal(err)
+	}
+	sim2, _ := newTestSim(t, 10)
+	if ok, err := sim2.LoadState(path); err != nil || !ok {
+		t.Fatalf("load: %v %v", ok, err)
+	}
+	if got := sim2.meters[10].eAppDel; got != 0 {
+		t.Fatalf("reset-to-0 e_app_del re-seeded to %d", got)
+	}
+	// an old file without e_app_del keeps the seeded value
+	old := `{"saved":"2026-01-01T00:00:00Z","meters":{"10":{"e_act_del":5}}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sim3, _ := newTestSim(t, 10)
+	seeded := sim3.meters[10].eAppDel
+	if ok, err := sim3.LoadState(path); err != nil || !ok {
+		t.Fatalf("load old: %v %v", ok, err)
+	}
+	if sim3.meters[10].eAppDel != seeded || seeded == 0 {
+		t.Fatalf("old state changed e_app_del: %d vs %d", sim3.meters[10].eAppDel, seeded)
 	}
 }

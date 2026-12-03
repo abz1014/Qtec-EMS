@@ -82,10 +82,13 @@ for (const theme of ['light', 'dark'] as const) {
           }
           if (id === 'logs')
             await expect(page.getByRole('list', { name: 'Device events' })).toBeVisible();
-          if (id === 'pq')
-            await expect(
-              page.getByText(/Not measured by this meter's template/).first(),
-            ).toBeVisible();
+          if (id === 'pq') {
+            const thd = page.getByTestId('pq-thd');
+            await expect(thd).toContainText('Voltage THD L1');
+            await expect(thd).toContainText('Current THD L3');
+            // the template has no THD average points
+            await expect(thd).not.toContainText('Voltage THD average');
+          }
           await page.screenshot({
             path: `${SHOTS}/a17-device-${id}-${theme}-${vp.name}.png`,
             fullPage: true,

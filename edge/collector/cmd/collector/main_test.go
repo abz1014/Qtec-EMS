@@ -80,11 +80,11 @@ func TestValidateDevConfig(t *testing.T) {
 	require.Equal(t, 0, run([]string{"validate", "-config", devConfig}, &out, &errb), errb.String())
 	s := out.String()
 	assert.Contains(t, s, "4 devices")
-	assert.Equal(t, 4, strings.Count(s, "4 blocks"))
+	assert.Equal(t, 4, strings.Count(s, "5 blocks"))
 	for _, want := range []string{"device mtr-10: unit 10", "device mtr-13: unit 13", "35 tags",
 		"block basic", "fc3 wire start 2999 count 112 rate fast",
-		"block energy", "wire start 3203 count 36 rate slow", "block demand", "block thd", "wire start 21299 count 26 rate slow",
-		"4 requests per fast cycle", "12 per slow cycle", "[REDACTED]"} {
+		"block energy", "wire start 3203 count 24 rate slow", "block demand", "block apparent", "wire start 3235 count 4 rate slow", "block thd", "wire start 21299 count 26 rate slow",
+		"4 requests per fast cycle", "16 per slow cycle", "[REDACTED]"} {
 		assert.Contains(t, s, want)
 	}
 }
