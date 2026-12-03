@@ -10,6 +10,7 @@ import type {
   Trend,
   TrendPoint,
 } from '../types';
+import { BASE_KW, WORKSHOP_LOST_HOUR, lastOccurrence, todayKwh } from './series';
 
 /** Simulated PM5500 meters. Development tool only (VITE_MOCK=1); nothing outside this folder imports it. */
 interface Sim {
@@ -20,32 +21,20 @@ interface Sim {
   lead: boolean;
   online: boolean;
   offlineSince: number | null;
-  todayKwh: number;
 }
 
 const now = () => Date.now();
+
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const PKT = 5 * HOUR_MS; // Asia/Karachi, no DST
-const hoursSinceMidnightPkt = () => {
-  const p = new Date(now() + PKT);
-  return p.getUTCHours() + p.getUTCMinutes() / 60;
-};
 
 /** Start of the Karachi day containing `at`, as a UTC instant. */
 const pktMidnight = (at: number) => Math.floor((at + PKT) / DAY_MS) * DAY_MS - PKT;
 
-/**
- * The most recent occurrence of a fixed time of day (PKT). Anchored to the calendar, never to "now minus
- * N hours", so a reload shows the same instant and every page and event list agrees on it.
- */
-export function lastOccurrence(hourPkt: number, at = now()): number {
-  const t = pktMidnight(at) + hourPkt * HOUR_MS;
-  return t <= at ? t : t - DAY_MS;
-}
+export { lastOccurrence };
 
 /** Workshop (unit 13) stopped answering at this fixed time of day (06:55 PKT). */
-const WORKSHOP_LOST_HOUR = 6 + 55 / 60;
 /** A short site-wide gateway outage that the online meters share: 08:00 to 08:40 PKT, most recent finished one. */
 export function gatewayOutage(at = now()): { start: number; end: number } {
   const dur = 40 * 60_000;
@@ -59,10 +48,6 @@ export function offlineSinceOf(deviceId: string, at = now()): number | null {
   const s = sims.find((x) => x.device.id === deviceId);
   return s && !s.online ? lastOccurrence(WORKSHOP_LOST_HOUR, at) : null;
 }
-
-/** Kwh a meter at `baseKw` accrues between two instants in the mock load model. */
-const kwhBetween = (baseKw: number, from: number, to: number) =>
-  baseKw * (Math.max(0, to - from) / HOUR_MS) * 0.8;
 
 function mk(n: number, name: string, baseKw: number, pf: number, online = true): Sim {
   return {
@@ -80,18 +65,14 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
     lead: false,
     online,
     offlineSince: online ? null : lastOccurrence(WORKSHOP_LOST_HOUR),
-    // an offline meter only accrued energy until it stopped answering (none today when that was yesterday)
-    todayKwh: online
-      ? baseKw * hoursSinceMidnightPkt() * 0.8
-      : kwhBetween(baseKw, pktMidnight(now()), lastOccurrence(WORKSHOP_LOST_HOUR)),
   };
 }
 
 const sims: Sim[] = [
-  mk(10, 'Main Incomer', 392, 0.96),
-  mk(11, 'Compressor Room', 228, 0.89),
-  mk(12, 'HVAC Plant', 152, 0.93),
-  mk(13, 'Workshop', 36, 0.91, false),
+  mk(10, 'Main Incomer', BASE_KW[10]!, 0.96),
+  mk(11, 'Compressor Room', BASE_KW[11]!, 0.89),
+  mk(12, 'HVAC Plant', BASE_KW[12]!, 0.93),
+  mk(13, 'Workshop', BASE_KW[13]!, 0.91, false),
 ];
 
 /**
@@ -146,9 +127,9 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     pf_total_lead: s.lead ? 1 : 0,
     freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
     // lifetime counter: 45 days of this meter's energy before today, so it always exceeds any trend window
-    e_act_del: (s.todayKwh + s.baseKw * 0.8 * 24 * 45) * 1000,
+    e_act_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 1000,
     e_act_rec: 3_200 * (s.device.unit_id - 9),
-    e_react_del: (s.todayKwh + s.baseKw * 0.8 * 24 * 45) * 300,
+    e_react_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 300,
     e_react_rec: 1_100 * (s.device.unit_id - 9),
   };
   (['a', 'b', 'c'] as const).forEach((p, i) => {
@@ -218,7 +199,8 @@ function ovDevice(s: Sim): OverviewDevice {
         ? null
         : new Date(s.offlineSince).toISOString(),
     values,
-    today_kwh: s.online || (s.offlineSince ?? 0) > pktMidnight(now()) ? s.todayKwh : null,
+    today_kwh:
+      s.online || (s.offlineSince ?? 0) > pktMidnight(now()) ? todayKwh(s.device.unit_id) : null,
     today_complete: s.device.id !== 'mtr-12',
   };
 }
@@ -275,14 +257,13 @@ export function backfill(): LiveUpdate[] {
   return out;
 }
 
-/** One simulated second of updates; also accrues today's kWh. */
+/** One simulated second of updates. */
 export function tick(): LiveUpdate[] {
   const t = new Date().toISOString();
   const out: LiveUpdate[] = [];
   for (const s of sims) {
     if (!s.online) continue;
     const vals = sample(s);
-    s.todayKwh += vals['p_total']! / 3600;
     for (const [key, v] of Object.entries(vals))
       out.push({ device_id: s.device.id, key, v, q: 0, t });
   }
