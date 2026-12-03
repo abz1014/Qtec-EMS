@@ -6,6 +6,7 @@ import {
   AppRepositorySet,
   AuditRepository,
   HierarchyRepository,
+  LibraryRepository,
   SessionRepository,
   SettingsRepository,
   UserRepository,
@@ -58,6 +59,11 @@ type AppRepositories = AppRepositorySet;
       useFactory: (r: AppRepositories) => r.hierarchy,
     },
     {
+      provide: LibraryRepository,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.library,
+    },
+    {
       provide: AuditRepository,
       inject: [APP_REPOSITORIES],
       useFactory: (r: AppRepositories) => r.audit,
@@ -70,6 +76,7 @@ type AppRepositories = AppRepositorySet;
     SettingsRepository,
     AuditRepository,
     HierarchyRepository,
+    LibraryRepository,
   ],
 })
 export class AppDbModule {}

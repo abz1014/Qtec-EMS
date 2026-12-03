@@ -1,10 +1,7 @@
-import { useState } from 'react';
-import { PanelLeft } from 'lucide-react';
-import { Button, EmptyState, Skeleton } from '@/design';
+import { Button, EmptyState } from '@/design';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { LibraryPanel, type LibraryEntry } from '@/shared/library';
-import { DashboardRenderer } from './DashboardRenderer';
+import { DashboardsWorkspace, type SystemDashboard } from './DashboardsWorkspace';
 import {
   PLANT_SUMMARY_ID,
   PLANT_SUMMARY_NAME,
@@ -12,11 +9,6 @@ import {
   plantSummaryMode,
 } from './plantSummary';
 import './dashboards.css';
-
-/** System dashboards ship in code. Shared and My stay empty until library persistence arrives (A19). */
-const SYSTEM: LibraryEntry[] = [
-  { id: PLANT_SUMMARY_ID, name: PLANT_SUMMARY_NAME, kind: 'dashboard' },
-];
 
 function Banner({ mode }: { mode: 'empty' | 'no_meters' }) {
   return (
@@ -33,80 +25,36 @@ function Banner({ mode }: { mode: 'empty' | 'no_meters' }) {
   );
 }
 
-/** Dashboards activity: the library on the left, the selected dashboard on the 12-column grid. */
+/**
+ * Dashboards activity (A16 owns the page, A19 the library flows): System dashboards ship in code
+ * (Plant Summary, built from the hierarchy and site settings); Shared and My come from the library and
+ * can be edited, saved, renamed and deleted by role.
+ */
 export function DashboardsPage() {
-  const [selected, setSelected] = useState(PLANT_SUMMARY_ID);
-  const [libOpen, setLibOpen] = useState(false);
   const h = useHierarchy();
   const settings = useSiteSettings(h.data?.siteId);
   const settled = !h.isPending && (!h.data || !settings.isPending);
 
-  let body;
-  if (h.isError)
-    body = (
-      <div role="alert">
-        <EmptyState
-          title="Could not load the site hierarchy"
-          description={h.error instanceof Error ? h.error.message : 'Request failed'}
-          action={<Button onClick={() => void h.refetch()}>Try again</Button>}
-        />
-      </div>
+  const plant: SystemDashboard = { id: PLANT_SUMMARY_ID, name: PLANT_SUMMARY_NAME, doc: null };
+  if (h.isError) {
+    plant.error = (
+      <EmptyState
+        title="Could not load the site hierarchy"
+        description={h.error instanceof Error ? h.error.message : 'Request failed'}
+        action={<Button onClick={() => void h.refetch()}>Try again</Button>}
+      />
     );
-  else if (!settled)
-    body = (
-      <div role="status" aria-label="Loading dashboard" className="dash-loading">
-        <Skeleton height={120} />
-        <Skeleton height={120} />
-      </div>
-    );
-  else {
+  } else if (!settled) {
+    plant.loading = true;
+  } else {
     const mode = plantSummaryMode(h.data);
     // A failed settings request is treated as "not set"; the MDI gadget says so instead of guessing.
-    const doc = buildPlantSummary({
+    plant.doc = buildPlantSummary({
       hierarchy: h.data,
       contractMdiKw: settings.data?.contractMdiKw ?? null,
     });
-    body = (
-      <>
-        {mode !== 'ready' && <Banner mode={mode} />}
-        <DashboardRenderer doc={doc} />
-      </>
-    );
+    if (mode !== 'ready') plant.notice = <Banner mode={mode} />;
   }
 
-  return (
-    <div className="dash">
-      <aside
-        className="dash-lib"
-        data-open={libOpen ? 'true' : 'false'}
-        aria-label="Dashboard library"
-      >
-        <LibraryPanel
-          title="Dashboards"
-          system={SYSTEM}
-          selectedId={selected}
-          onSelect={(e) => {
-            setSelected(e.id);
-            setLibOpen(false);
-          }}
-        />
-      </aside>
-      <div className="dash-main">
-        <div className="dash-head">
-          <h1>{PLANT_SUMMARY_NAME}</h1>
-          <span className="dash-sub">System dashboard · read-only</span>
-          <button
-            type="button"
-            className="q-btn sm dash-lib-toggle"
-            aria-expanded={libOpen}
-
-            onClick={() => setLibOpen((o) => !o)}
-          >
-            <PanelLeft size={14} aria-hidden="true" /> Library
-          </button>
-        </div>
-        {body}
-      </div>
-    </div>
-  );
+  return <DashboardsWorkspace systemDashboards={[plant]} />;
 }

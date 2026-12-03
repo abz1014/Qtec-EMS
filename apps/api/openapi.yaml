@@ -3,7 +3,7 @@ info:
   title: Q-Tech EMS API
   version: 0.1.0
   description: |
-    HTTP API (read-only except PUT /hierarchy and the auth routes). Authentication: opaque session cookie `ems_session` (HttpOnly, SameSite=Strict) from
+    HTTP API (read-only except PUT /hierarchy, the library routes and the auth routes). Authentication: opaque session cookie `ems_session` (HttpOnly, SameSite=Strict) from
     POST /auth/login. Every route except /health and /auth/login needs it (401), and role-gated routes
     return 403 for a lower role. State-changing requests (non-GET) must send `X-EMS-CSRF: 1` (403
     otherwise). With AUTH=off (loopback dev only) none of this applies.
@@ -512,6 +512,128 @@ paths:
       responses:
         '200': { description: HierarchyRevisionDetail }
         '404': { $ref: '#/components/responses/Error' }
+  /library:
+    get:
+      summary: Library items of a kind, grouped System / Shared / My (My = the caller's private items)
+      description: |
+        Lists carry no `doc`. `siteId` may be omitted when exactly one site exists. Types:
+        `LibraryListResponse` in `@qtech-ems/contracts`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - name: kind
+          in: query
+          schema: { type: string, enum: [dashboard, trend, report, alarm_view], default: dashboard }
+      responses:
+        '200': { description: LibraryListResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /library/items:
+    post:
+      summary: Save as (create a library item)
+      description: |
+        Body `CreateLibraryItemRequest` (`kind` dashboard, `scope` private or shared, `name`, `folder`,
+        `doc` = DashboardDoc v1, optional `siteId`). Private needs library.write.private (operator);
+        shared needs library.write.shared (engineer), otherwise 403. Returns 201 with the `LibraryItem`
+        and an `ETag` of its revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: LibraryItem }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /library/items/{id}:
+    get:
+      summary: One library item with its document
+      description: Someone else's private item answers 404. `ETag` is the revision.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: LibraryItem }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Replace the document (needs If-Match)
+      description: |
+        Body `{doc}`. `If-Match: <revision>` is required (428 when missing). A stale revision, or an
+        item deleted meanwhile, returns 409 with `details.currentRevision` (null when deleted).
+        Shared items need library.write.shared; private items only their owner. Audited.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: LibraryItem }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '428': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Rename and/or move to a folder (needs If-Match)
+      description: Body `{name?, folder?}`. Same authorisation and conflict rules as PUT.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: LibraryItem }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '428': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete (soft delete)
+      description: |
+        `If-Match` is optional; with it a stale revision returns 409. Same authorisation as PUT.
+        Returns 204.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '204': { description: deleted }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /nodes/{id}/energy-balance:
     get:
       summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)

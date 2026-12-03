@@ -1,0 +1,477 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import {
+  safeParseDashboardDoc,
+  type DashboardDoc,
+  type GadgetDoc,
+  type GadgetType,
+  type LibraryItem,
+} from '@qtech-ems/contracts';
+import { PanelLeft } from 'lucide-react';
+import { Button, EmptyState, Panel, Skeleton } from '@/design';
+import { useAuth } from '@/app/auth';
+import {
+  LibraryPanel,
+  conflictOf,
+  useCreateLibraryItem,
+  useDeleteLibraryItem,
+  useLibrary,
+  useLibraryItem,
+  useRenameLibraryItem,
+  useUpdateLibraryItem,
+  type LibraryEntry,
+} from '@/shared/library';
+import { DashboardRenderer } from './DashboardRenderer';
+import { GadgetEditForm } from './edit/GadgetEditForm';
+import { GadgetList } from './edit/GadgetList';
+import {
+  ConfirmDeleteDialog,
+  ConflictDialog,
+  RenameDialog,
+  SaveAsDialog,
+  type ConflictAction,
+  type SaveAsValues,
+} from './edit/dialogs';
+import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
+import './dashboards.css';
+import './edit/edit.css';
+
+/** A read-only dashboard that ships in code (e.g. Plant Summary). Users copy it with Save as. */
+export interface SystemDashboard {
+  id: string;
+  name: string;
+  /** The document to draw; null while `loading` or `error` explains why there is none. */
+  doc: DashboardDoc | null;
+  loading?: boolean;
+  /** Shown instead of the dashboard (e.g. a failed request with a retry button). */
+  error?: ReactNode;
+  /** Shown above the dashboard (e.g. "set up the hierarchy first"). */
+  notice?: ReactNode;
+}
+
+const NEW_ID = '__new__';
+const SYSTEM_READONLY = 'System dashboards are read-only. Use Save as… to make your own copy.';
+
+interface Conflict {
+  action: ConflictAction;
+  currentRevision: number | null;
+  /** Repeat the action against the given revision (overwrite). */
+  retry: (revision: number) => void;
+}
+
+const sameDoc = (a: DashboardDoc | null, b: DashboardDoc | null) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
+
+/**
+ * Library persistence UI for dashboards: pick a dashboard from System / Shared / My, edit it (gadget
+ * form, add, remove, reorder), Save, Save as…, Rename and Delete. Page layout belongs to the Dashboards
+ * activity; mount this component where the saved dashboards should appear.
+ */
+export function DashboardsWorkspace({
+  systemDashboards = [],
+  siteId,
+  initialSelectedId = null,
+}: {
+  systemDashboards?: readonly SystemDashboard[];
+  siteId?: string;
+  initialSelectedId?: string | null;
+}) {
+  const { can, status } = useAuth();
+  const ready = status === 'authenticated';
+  const canPrivate = can('library.write.private');
+  const canShared = can('library.write.shared');
+
+  const lib = useLibrary('dashboard', siteId);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialSelectedId ?? systemDashboards[0]?.id ?? null,
+  );
+  const [draft, setDraft] = useState<DashboardDoc | null>(null);
+  const [gadgetForm, setGadgetForm] = useState<{ gadget: GadgetDoc; isNew: boolean } | null>(null);
+  const [dialog, setDialog] = useState<'saveAs' | 'rename' | 'delete' | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
+
+  const home = systemDashboards[0]?.id ?? null;
+  const system = systemDashboards.find((s) => s.id === selectedId);
+  const isNew = selectedId === NEW_ID;
+  const stored = selectedId !== null && !system && !isNew ? selectedId : null;
+  const itemQ = useLibraryItem(stored);
+  const item: LibraryItem | null = stored && itemQ.data?.id === stored ? itemQ.data : null;
+
+  const create = useCreateLibraryItem();
+  const update = useUpdateLibraryItem();
+  const rename = useRenameLibraryItem();
+  const del = useDeleteLibraryItem();
+  const busy = create.isPending || update.isPending || rename.isPending || del.isPending;
+
+  const parsed = useMemo(() => (item ? safeParseDashboardDoc(item.doc) : null), [item]);
+  const baseDoc: DashboardDoc | null = system
+    ? system.doc
+    : isNew
+      ? blankDashboard()
+      : parsed?.success
+        ? parsed.data
+        : null;
+  const editing = draft !== null;
+  const shown = draft ?? baseDoc;
+  const dirty = editing && !sameDoc(draft, isNew ? blankDashboard() : baseDoc);
+  const title = item?.name ?? system?.name ?? (isNew ? 'New dashboard' : '');
+
+  const entries = useMemo(
+    () => ({
+      system: systemDashboards.map((s): LibraryEntry => ({
+        id: s.id,
+        name: s.name,
+        kind: 'dashboard',
+      })),
+      shared: lib.entries.shared,
+      mine: lib.entries.mine,
+    }),
+    [systemDashboards, lib.entries],
+  );
+
+  const editDenied: string | undefined = system
+    ? SYSTEM_READONLY
+    : !ready
+      ? undefined
+      : item?.scope === 'shared' && !canShared
+        ? 'Only engineers and admins can change shared dashboards.'
+        : !canPrivate
+          ? 'Your role cannot edit dashboards.'
+          : undefined;
+  // Until /auth/me answers nothing is denied; the API enforces the role either way.
+  const saveAsDenied = !ready || canPrivate ? undefined : 'Your role cannot save dashboards.';
+
+  const leave = (): boolean => !dirty || window.confirm('Discard your unsaved changes?');
+  const select = (id: string | null) => {
+    if (!leave()) return;
+    setSelectedId(id);
+    setDraft(null);
+    setError(null);
+    setLibOpen(false);
+  };
+
+  const fail = (err: unknown, action: ConflictAction, retry: (rev: number) => void) => {
+    const c = conflictOf(err);
+    if (c) setConflict({ action, currentRevision: c.currentRevision, retry });
+    else setError(messageOf(err));
+  };
+
+  const doSave = (revision: number) => {
+    if (!item || !draft) return;
+    setError(null);
+    update.mutate(
+      { id: item.id, doc: draft, revision },
+      {
+        onSuccess: () => {
+          setDraft(null);
+          setConflict(null);
+        },
+        onError: (e) => fail(e, 'save', doSave),
+      },
+    );
+  };
+
+  const doSaveAs = (v: SaveAsValues) => {
+    if (!shown) return;
+    setError(null);
+    const doc: DashboardDoc = {
+      ...shown,
+      name: v.name,
+      id: shown.id === 'new' ? crypto.randomUUID() : shown.id,
+    };
+    create.mutate(
+      { kind: 'dashboard', scope: v.scope, siteId, name: v.name, folder: v.folder, doc },
+      {
+        onSuccess: (created) => {
+          setSelectedId(created.id);
+          setDraft(null);
+          setDialog(null);
+          setConflict(null);
+        },
+        onError: (e) => setError(messageOf(e)),
+      },
+    );
+  };
+
+  const doRename = (change: { name: string; folder: string }) => (revision: number) => {
+    if (!item) return;
+    setError(null);
+    rename.mutate(
+      { id: item.id, change, revision },
+      {
+        onSuccess: () => {
+          setDialog(null);
+          setConflict(null);
+        },
+        onError: (e) => {
+          setDialog(null);
+          fail(e, 'rename', doRename(change));
+        },
+      },
+    );
+  };
+
+  const doDelete = (revision: number | undefined) => {
+    if (!item) return;
+    setError(null);
+    del.mutate(
+      { id: item.id, revision },
+      {
+        onSuccess: () => {
+          setSelectedId(home);
+          setDraft(null);
+          setDialog(null);
+          setConflict(null);
+        },
+        onError: (e) => {
+          setDialog(null);
+          fail(e, 'delete', (rev) => doDelete(rev));
+        },
+      },
+    );
+  };
+
+  const reload = () => {
+    const wasSave = conflict?.action === 'save';
+    setConflict(null);
+    if (wasSave) setDraft(null);
+    void itemQ.refetch();
+  };
+
+  const applyGadget = (g: GadgetDoc) => {
+    if (!draft || !gadgetForm) return;
+    setDraft(gadgetForm.isNew ? addGadget(draft, g) : replaceGadget(draft, g));
+    setGadgetForm(null);
+  };
+
+  const startNew = () => {
+    if (!leave()) return;
+    setSelectedId(NEW_ID);
+    setDraft(blankDashboard());
+    setError(null);
+  };
+
+  const body = () => {
+    if (selectedId === null) {
+      return (
+        <EmptyState
+          title="Pick a dashboard"
+          description="Choose one from the library, or create a new dashboard."
+        />
+      );
+    }
+    if (stored && itemQ.isError) {
+      return (
+        <EmptyState
+          title="Could not open this dashboard"
+          description="It may have been deleted by someone else."
+        />
+      );
+    }
+    if (stored && !item) return <Skeleton height={160} />;
+    if (system?.error) return <div role="alert">{system.error}</div>;
+    if (system?.loading) {
+      return (
+        <div role="status" aria-label="Loading dashboard" className="dash-loading">
+          <Skeleton height={120} />
+          <Skeleton height={120} />
+        </div>
+      );
+    }
+    if (!shown) {
+      return (
+        <EmptyState
+          title="This dashboard cannot be shown"
+          description="Its saved document is not a valid dashboard."
+        />
+      );
+    }
+    return (
+      <>
+        {system?.notice}
+        {editing && (
+          <Panel title="Gadgets">
+            <GadgetList
+              doc={draft}
+              onChange={setDraft}
+              onEdit={(g) => setGadgetForm({ gadget: g, isNew: false })}
+              onAdd={(type: GadgetType) =>
+                setGadgetForm({ gadget: newGadget(draft, type), isNew: true })
+              }
+            />
+          </Panel>
+        )}
+        {shown.gadgets.length > 0 && <DashboardRenderer doc={{ ...shown, name: title }} />}
+      </>
+    );
+  };
+
+  const sub = system
+    ? 'System dashboard · read-only'
+    : item
+      ? item.scope === 'shared'
+        ? `Shared dashboard${item.ownerName ? ` · by ${item.ownerName}` : ''}`
+        : 'My dashboard'
+      : isNew
+        ? 'Not saved yet'
+        : '';
+
+  return (
+    <div className="dash">
+      <aside
+        className="dash-lib"
+        data-open={libOpen ? 'true' : 'false'}
+        aria-label="Dashboard library"
+      >
+        <LibraryPanel
+          title="Dashboards"
+          system={systemDashboards.length > 0 ? entries.system : undefined}
+          shared={entries.shared}
+          mine={entries.mine}
+          selectedId={selectedId}
+          onSelect={(e) => select(e.id)}
+          onAdd={startNew}
+          addDisabledReason={saveAsDenied}
+          addLabel="New dashboard"
+        />
+      </aside>
+      <div className="dash-main">
+        <div className="dash-head">
+          <h1>{title || 'Dashboards'}</h1>
+          <span className="dash-sub">{sub}</span>
+          <button
+            type="button"
+            className="q-btn sm dash-lib-toggle"
+            aria-expanded={libOpen}
+            onClick={() => setLibOpen((o) => !o)}
+          >
+            <PanelLeft size={14} aria-hidden="true" /> Library
+          </button>
+        </div>
+        {selectedId !== null && (
+          <div className="ed-bar" role="toolbar" aria-label="Dashboard actions">
+            {!editing && (system || item) && (
+              <Button
+                variant="primary"
+                onClick={() => setDraft(baseDoc)}
+                disabledReason={editDenied}
+                disabled={!baseDoc}
+              >
+                Edit
+              </Button>
+            )}
+            {editing && !isNew && item && (
+              <Button
+                variant="primary"
+                onClick={() => doSave(item.revision)}
+                disabled={busy || !dirty}
+              >
+                Save
+              </Button>
+            )}
+            {(system || item || editing) && (
+              <Button
+                variant={isNew ? 'primary' : 'default'}
+                onClick={() => setDialog('saveAs')}
+                disabledReason={saveAsDenied}
+                disabled={!shown}
+              >
+                Save as…
+              </Button>
+            )}
+            {item && !editing && (
+              <Button onClick={() => setDialog('rename')} disabledReason={editDenied}>
+                Rename
+              </Button>
+            )}
+            {item && !editing && (
+              <Button onClick={() => setDialog('delete')} disabledReason={editDenied}>
+                Delete
+              </Button>
+            )}
+            {editing && (
+              <Button
+                onClick={() => {
+                  if (!leave()) return;
+                  setDraft(null);
+                  if (isNew) setSelectedId(home);
+                }}
+              >
+                {isNew ? 'Discard' : 'Cancel editing'}
+              </Button>
+            )}
+          </div>
+        )}
+        {editing && (
+          <p className="ed-banner" role="status">
+            {isNew
+              ? 'New dashboard (not saved yet). Add gadgets, then use Save as….'
+              : dirty
+                ? 'You have unsaved changes.'
+                : 'Editing. Change gadgets below, then Save.'}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="q-err">
+            {error}
+          </p>
+        )}
+        {body()}
+      </div>
+
+      {gadgetForm && (
+        <GadgetEditForm
+          open
+          gadget={gadgetForm.gadget}
+          title={gadgetForm.isNew ? 'Add gadget' : 'Edit gadget'}
+          onCancel={() => setGadgetForm(null)}
+          onSave={applyGadget}
+        />
+      )}
+      <SaveAsDialog
+        open={dialog === 'saveAs'}
+        initialName={isNew ? '' : `${title} copy`}
+        canShared={canShared}
+        busy={create.isPending}
+        error={dialog === 'saveAs' ? error : null}
+        onCancel={() => {
+          setDialog(null);
+          setError(null);
+        }}
+        onSave={doSaveAs}
+      />
+      <RenameDialog
+        open={dialog === 'rename' && item !== null}
+        name={item?.name ?? ''}
+        folder={item?.folder ?? ''}
+        busy={rename.isPending}
+        onCancel={() => setDialog(null)}
+        onSave={(v) => item && doRename(v)(item.revision)}
+      />
+      <ConfirmDeleteDialog
+        open={dialog === 'delete'}
+        name={title}
+        busy={del.isPending}
+        onCancel={() => setDialog(null)}
+        onConfirm={() => item && doDelete(item.revision)}
+      />
+      <ConflictDialog
+        action={conflict?.action ?? null}
+        currentRevision={conflict?.currentRevision ?? null}
+        busy={busy}
+        onReload={reload}
+        onOverwrite={() =>
+          conflict?.currentRevision != null && conflict.retry(conflict.currentRevision)
+        }
+        onSaveAsNew={() => {
+          setConflict(null);
+          setDialog('saveAs');
+        }}
+        onCancel={() => setConflict(null)}
+      />
+    </div>
+  );
+}
