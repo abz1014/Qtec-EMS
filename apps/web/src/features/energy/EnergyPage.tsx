@@ -301,14 +301,14 @@ export function EnergyPage() {
 
       <Panel aria-label="Energy controls">
         <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-          <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
+          <HScroll>
             <Segmented
               aria-label="Range"
               value={preset}
               onChange={pickPreset}
               options={PRESETS.map((p) => ({ value: p.key, label: p.label }))}
             />
-          </div>
+          </HScroll>
           <Segmented
             aria-label="Grain"
             value={effGrain}
