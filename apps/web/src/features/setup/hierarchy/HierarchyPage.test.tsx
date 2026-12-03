@@ -67,7 +67,6 @@ describe('editing and saving', () => {
     const place = screen.getAllByRole('button', { name: /^Place / })[0]!;
     const deviceName = place.getAttribute('aria-label')!.replace('Place ', '');
     fireEvent.click(place);
-    const tree = screen.getByRole('tree');
     expect(node(deviceName)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: `Place ${deviceName}` })).toBeNull(); // no longer unassigned
 
@@ -163,7 +162,6 @@ describe('validation display', () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
     await openImport(IMPORT_BAD);
-    const tree = screen.getByRole('tree');
     const b = block('Meter B');
     expect(within(b).getByText(/more than one total meter/)).toBeInTheDocument();
     const x = block('Inside a meter');
@@ -322,7 +320,6 @@ describe('import and export', () => {
       },
     });
     fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
-    const tree = screen.getByRole('tree');
     expect(node('Workshop block')).toBeInTheDocument();
     expect(queryNode('Production')).toBeNull();
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();

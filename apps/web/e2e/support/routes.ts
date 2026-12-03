@@ -8,7 +8,7 @@ export interface AppRoute {
 }
 
 export const ROUTES: AppRoute[] = [
-  { name: 'dashboards', path: '/dashboards', heading: 'Overview' },
+  { name: 'dashboards', path: '/dashboards', heading: 'Plant Summary' },
   { name: 'device-online', path: '/diagrams/devices/mtr-10', heading: 'Main Incomer' },
   { name: 'device-offline', path: '/diagrams/devices/mtr-13', heading: 'Workshop' },
   { name: 'trends-energy', path: '/trends/energy', heading: 'Energy' },

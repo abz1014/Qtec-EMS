@@ -470,7 +470,11 @@ export function HierarchyEditor({
         >
           <span className="q-hed-kind">{KIND_LABEL[n.kind]}</span>
           <span className="q-hed-name font-medium">{n.name || '(unnamed)'}</span>
-          {n.deviceId && <span className="q-hed-sub">{dev && dev.name !== n.name ? `${n.deviceId} (${dev.name})` : n.deviceId}</span>}
+          {n.deviceId && (
+            <span className="q-hed-sub">
+              {dev && dev.name !== n.name ? `${n.deviceId} (${dev.name})` : n.deviceId}
+            </span>
+          )}
           {n.isTotal && <Pill tone="info">Total</Pill>}
           {retiredIds.has(n.id) && (
             <Pill tone="warn" shape>

@@ -4,9 +4,10 @@ import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { hierarchyHandler } from './hierarchy';
 import { healthHandler } from './health';
-import { settingsHandler } from './settings';
 import { sitesHandler } from './sites';
 import { overviewHandler } from './overview';
+import { balanceHandler } from './balance';
+import { settingsHandler } from './settings';
 import type { MockHandler } from './types';
 
 /** Single registration list: add a domain handler file and list it here. First non-undefined answer wins. */
@@ -18,6 +19,7 @@ export const mockHandlers: readonly MockHandler[] = [
   energyHandler,
   eventsHandler,
   hierarchyHandler,
-  sitesHandler,
+  balanceHandler,
   settingsHandler,
+  sitesHandler,
 ];

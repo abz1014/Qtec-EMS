@@ -2,21 +2,21 @@
  * Energy balance of a hierarchy node (AD-A1): the node's total (incomer) meter versus the sum of its
  * children. Meter-agnostic: which meters feed which node is whatever the user configured.
  */
-import type { EnergyGrain } from './energy';
+import type { EnergyGrain } from "./energy";
 
 /** good: every contributor present and complete; partial: something missing or incomplete; missing: no residual can be computed. */
-export type BalanceQuality = 'good' | 'partial' | 'missing';
+export type BalanceQuality = "good" | "partial" | "missing";
 
 /** How a child's energy is obtained. */
 export type BalanceSourceKind =
   /** The child is itself a (non-total) meter. */
-  | 'meter'
+  | "meter"
   /** The child area/feeder has a total meter; that meter is used. */
-  | 'total_meter'
+  | "total_meter"
   /** No total meter: the sum of the child's own children. */
-  | 'children_sum'
+  | "children_sum"
   /** Nothing below the child is metered. */
-  | 'unmeasured';
+  | "unmeasured";
 
 export interface BalanceSource {
   nodeId: string;

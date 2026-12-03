@@ -19,6 +19,7 @@ describe('openapi.yaml', () => {
         '/hierarchy',
         '/hierarchy/revisions',
         '/nodes/{id}/energy-balance',
+        '/settings/site/{id}',
         '/hierarchy/revisions/{revision}',
         '/devices/{id}/latest',
         '/live',
@@ -47,6 +48,7 @@ describe('openapi.yaml', () => {
       '/users/{id}/password': ['post'],
       '/users/{id}/sessions': ['delete'],
       '/hierarchy': ['get', 'put'],
+      '/settings/site/{id}': ['get', 'put'],
     };
     for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
       expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);

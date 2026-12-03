@@ -14,7 +14,7 @@ async function signIn(page: Page, username: string, password = PASSWORD) {
 
 test('mock mode boots already signed in as an engineer', async ({ page }) => {
   await page.goto('/dashboards');
-  await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Overview');
+  await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Plant Summary');
   await expect(page.getByText('Engineer', { exact: true })).toBeVisible();
 });
 
@@ -33,7 +33,7 @@ test('login -> dashboard -> logout, returning to the page that was asked for', a
   await expect(page.getByText('Operator', { exact: true })).toBeVisible();
 
   await page.goto('/dashboards');
-  await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Overview');
+  await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Plant Summary');
   await page.getByRole('button', { name: /User menu/ }).click();
   await page.getByRole('menuitem', { name: /Sign out/ }).click();
   await expect(page).toHaveURL(/\/login$/);

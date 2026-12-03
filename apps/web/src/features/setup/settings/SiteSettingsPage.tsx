@@ -4,17 +4,17 @@ import {
   type SiteSettings,
   type SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
-import { fmtWhen } from '@/features/account/AccountPage';
 import { api } from '@/shared/api/client';
+import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
 
-const settingsKey = (siteId: string) => ['settings', 'site', siteId] as const;
+const settingsKey = (siteId: string) => ['site-settings', siteId] as const;
 
 /** Blank means "not set" (null); otherwise a positive number up to `max`. */
 function parse(text: string, max: number): { value: number | null; error?: string } {
@@ -108,9 +108,6 @@ function SettingsForm({ data }: { data: SiteSettings }) {
         >
           {m.isPending ? 'Saving...' : 'Save settings'}
         </Button>
-        {data.updatedAt && (
-          <span className="text-sm text-muted">Last changed {fmtWhen(data.updatedAt)}</span>
-        )}
       </div>
     </form>
   );
@@ -118,11 +115,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
 
 export function SiteSettingsPage() {
   const { site, siteId, isLoading } = useActiveSite();
-  const q = useQuery({
-    queryKey: settingsKey(siteId ?? ''),
-    queryFn: ({ signal }) => api.siteSettings(siteId!, signal),
-    enabled: !!siteId,
-  });
+  const q = useSiteSettings(siteId);
   return (
     <div className="mx-auto grid max-w-2xl gap-4 pt-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

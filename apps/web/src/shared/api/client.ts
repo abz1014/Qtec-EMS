@@ -1,4 +1,5 @@
 import type {
+  EnergyBalance,
   HierarchyDoc,
   HierarchyResponse,
   HierarchyRevisionDetail,
@@ -171,14 +172,20 @@ export const api = {
     request<HierarchyRevisionSummary[]>('/hierarchy/revisions', { siteId, limit }, { signal }),
   hierarchyRevision: (revision: number, siteId?: string, signal?: AbortSignal) =>
     request<HierarchyRevisionDetail>(`/hierarchy/revisions/${revision}`, { siteId }, { signal }),
-  siteSettings: (siteId: string, signal?: AbortSignal) =>
-    request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   putSiteSettings: (siteId: string, body: SiteSettingsUpdate) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, {
       method: 'PUT',
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
     }),
+  /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
+  energyBalance: (
+    nodeId: string,
+    q: { siteId?: string; tagKey: string; from: string; to: string; grain: EnergyGrain },
+    signal?: AbortSignal,
+  ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
+  siteSettings: (siteId: string, signal?: AbortSignal) =>
+    request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   events: (
     q: {
       deviceId?: string;

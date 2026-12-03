@@ -97,6 +97,19 @@ export function bumpMockHierarchyRevision(by = 'other.engineer'): void {
   history = [{ revision, doc, createdBy: by, createdAt: new Date().toISOString() }, ...history];
 }
 
+/** `?hierarchy=empty` shows a site nobody has configured yet (revision 0). */
+const emptyRequested = () =>
+  typeof location !== 'undefined' &&
+  new URLSearchParams(location.search).get('hierarchy') === 'empty';
+
+export function mockHierarchy(): HierarchyResponse {
+  if (emptyRequested()) {
+    const devices = engine.listDevices().map((d) => ({ id: d.id, name: d.name, enabled: true }));
+    return { siteId: DEMO_SITE, revision: 0, nodes: [], unassigned: devices, retired: [] };
+  }
+  return respond();
+}
+
 function respond(): HierarchyResponse {
   const nodes = layoutHierarchy(doc.nodes);
   const placed = new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null));
@@ -139,7 +152,7 @@ export const hierarchyHandler: MockHandler = ({ path, method, body, headers }) =
   }
   if (path !== '/hierarchy') return undefined;
   if (method === 'PUT') return putHierarchy(body, headers.get('If-Match'));
-  return json(respond());
+  return json(mockHierarchy());
 };
 
 /** PUT /hierarchy with If-Match semantics (428 / 409 / 422 / 200), mirroring the API. */

@@ -4,39 +4,36 @@ import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
-import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { SettingsService } from './settings.service';
 
-@Controller('settings/site')
+@Controller('settings')
 export class SettingsController {
   constructor(
     private readonly settings: SettingsService,
-    private readonly hierarchy: HierarchyService,
     private readonly audit: AuditService,
   ) {}
 
-  /** Any signed-in user can read (gauges use the values). 404 for an unknown site. */
-  @Get(':id')
-  async get(@Param('id') id: string): Promise<SiteSettings> {
-    return this.settings.get(await this.hierarchy.resolveSite(id));
+  /** Any authenticated user (data.read): the dashboards need the contract MDI. */
+  @Get('site/:id')
+  site(@Param('id') id: string) {
+    return this.settings.getSite(id);
   }
 
   /** Engineer or admin. Omitted keys stay as they are; null clears one. */
-  @Put(':id')
+  @Put('site/:id')
   @Requires('settings.write')
   async put(
     @Param('id') id: string,
     @Body() body: unknown,
     @Req() req: AuthedRequest,
   ): Promise<SiteSettings> {
-    const siteId = await this.hierarchy.resolveSite(id);
     const parsed = SiteSettingsUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const res = await this.settings.update(siteId, parsed.data);
+    const res = await this.settings.updateSite(id, parsed.data);
     await this.audit.record(req, {
       action: 'settings_update',
       targetType: 'site',
-      targetId: siteId,
+      targetId: res.siteId,
       detail: { ...parsed.data },
     });
     return res;

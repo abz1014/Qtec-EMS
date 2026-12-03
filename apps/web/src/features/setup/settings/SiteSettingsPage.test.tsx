@@ -14,7 +14,7 @@ describe('SiteSettingsPage', () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
-    expect(mdi).toHaveValue('1500');
+    expect(mdi).toHaveValue('750');
     expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
     fireEvent.change(mdi, { target: { value: '2000' } });
     fireEvent.change(screen.getByLabelText('Emission factor (kg CO2 per kWh)'), {
@@ -46,7 +46,7 @@ describe('SiteSettingsPage', () => {
       const { qc, calls } = backend(role);
       wrap(qc, <SiteSettingsPage />);
       const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
-      expect(mdi).toHaveValue('1500');
+      expect(mdi).toHaveValue('750');
       expect(mdi).toHaveAttribute('readonly');
       expect(screen.getAllByText('Engineers can change this').length).toBeGreaterThan(0);
       expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);

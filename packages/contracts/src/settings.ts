@@ -1,19 +1,29 @@
 /**
- * Site settings (AD-A3): stored in app.site_setting as JSON objects {"v": value}. The API exposes a
- * flat, typed view of the known keys. `null` means "not set".
+ * Site settings (AD-A1): stored in app.site_setting as one JSON object per key, `{"v": <number>}`.
+ * Contract MDI is the maximum demand the site agreed with its utility; the Plant Summary uses it as a limit.
  */
 import { z } from "zod";
 
-/** Keys stored in app.site_setting. */
-export const SITE_SETTING_KEYS = [
-  "contract_mdi_kw",
-  "emission_factor_kg_per_kwh",
-] as const;
-export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number];
+export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
+export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
 
-/** Contract maximum demand in kW (upper bound only guards typos). */
+/** GET and PUT /api/v1/settings/site/:id. A value that was never set is null (never 0). */
+export interface SiteSettings {
+  siteId: string;
+  contractMdiKw: number | null;
+  emissionFactorKgPerKwh: number | null;
+}
+
+/** Reads a positive finite number out of a stored `{v: n}` value; anything else is "not set". */
+export function settingNumber(value: unknown): number | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = (value as { v?: unknown }).v;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** Upper bounds only guard against typos. */
 export const MDI_MAX_KW = 10_000_000;
-/** Emission factor in kg CO2 per kWh. */
+/** kg CO2 per kWh. */
 export const EMISSION_FACTOR_MAX = 10;
 
 const nullablePositive = (max: number) =>
@@ -27,12 +37,3 @@ export const SiteSettingsUpdateSchema = z
   })
   .strict();
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;
-
-/** GET and PUT /settings/site/:id response. */
-export interface SiteSettings {
-  siteId: string;
-  contractMdiKw: number | null;
-  emissionFactorKgPerKwh: number | null;
-  /** Latest change across the keys, null when nothing was ever saved. */
-  updatedAt: string | null;
-}

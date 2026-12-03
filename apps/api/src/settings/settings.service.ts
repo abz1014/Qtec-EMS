@@ -1,41 +1,42 @@
 import { Injectable } from '@nestjs/common';
-import type { SiteSettings, SiteSettingsUpdate } from '@qtech-ems/contracts';
-import { SettingsRepository, type SettingRecord } from '../app-db/app.repositories';
-
-/** Reads a number out of a stored {"v": n} object; anything else reads as not set. */
-function num(rec: SettingRecord | undefined): number | null {
-  const v = (rec?.value as { v?: unknown } | null | undefined)?.v;
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
+import {
+  SETTING_CONTRACT_MDI_KW,
+  SETTING_EMISSION_FACTOR,
+  settingNumber,
+  SiteSettings,
+  SiteSettingsUpdate,
+} from '@qtech-ems/contracts';
+import { SettingsRepository } from '../app-db/app.repositories';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 
 @Injectable()
 export class SettingsService {
-  constructor(private readonly repo: SettingsRepository) {}
+  constructor(
+    private readonly repo: SettingsRepository,
+    private readonly sites: HierarchyService,
+  ) {}
 
-  async get(siteId: string): Promise<SiteSettings> {
-    const byKey = new Map((await this.repo.list(siteId)).map((r) => [r.key, r]));
-    const mdi = byKey.get('contract_mdi_kw');
-    const ef = byKey.get('emission_factor_kg_per_kwh');
-    const times = [mdi, ef]
-      .filter((r): r is SettingRecord => r !== undefined)
-      .map((r) => r.updatedAt);
+  /** The site's settings; a value that was never set (or is not a positive number) is null. */
+  async getSite(siteId: string): Promise<SiteSettings> {
+    const site = await this.sites.resolveSite(siteId);
+    const [mdi, ef] = await Promise.all([
+      this.repo.get(site, SETTING_CONTRACT_MDI_KW),
+      this.repo.get(site, SETTING_EMISSION_FACTOR),
+    ]);
     return {
-      siteId,
-      contractMdiKw: num(mdi),
-      emissionFactorKgPerKwh: num(ef),
-      updatedAt: times.length
-        ? new Date(Math.max(...times.map((t) => t.getTime()))).toISOString()
-        : null,
+      siteId: site,
+      contractMdiKw: settingNumber(mdi?.value),
+      emissionFactorKgPerKwh: settingNumber(ef?.value),
     };
   }
 
-  async update(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
+  /** Stores the given keys as {"v": n} (null clears: stored as {"v": null}) and returns the result. */
+  async updateSite(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
+    const site = await this.sites.resolveSite(siteId);
     if (patch.contractMdiKw !== undefined)
-      await this.repo.put(siteId, 'contract_mdi_kw', { v: patch.contractMdiKw });
+      await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw });
     if (patch.emissionFactorKgPerKwh !== undefined)
-      await this.repo.put(siteId, 'emission_factor_kg_per_kwh', {
-        v: patch.emissionFactorKgPerKwh,
-      });
-    return this.get(siteId);
+      await this.repo.put(site, SETTING_EMISSION_FACTOR, { v: patch.emissionFactorKgPerKwh });
+    return this.getSite(site);
   }
 }
