@@ -1,6 +1,8 @@
 import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { RouteSkeleton } from '@/design';
+import { prefetchRoute } from '@/shared/lazy';
 import { Clock, LiveIndicator } from '@/shared/ui';
 import {
   AlarmCounters,
@@ -98,7 +100,13 @@ export function Shell() {
       <div className="hidden shrink-0 items-center px-5 pb-3 pt-1 md:flex">
         <nav aria-label="Main" className="inline-flex gap-0.5 rounded-full bg-head p-1">
           {NAV.map(({ to, label }) => (
-            <NavLink key={to} to={to} className={tab}>
+            <NavLink
+              key={to}
+              to={to}
+              className={tab}
+              onMouseEnter={() => prefetchRoute(to)}
+              onFocus={() => prefetchRoute(to)}
+            >
               {label}
             </NavLink>
           ))}
@@ -112,7 +120,13 @@ export function Shell() {
         <div id="mobile-nav" className="shrink-0 space-y-3 bg-surface px-4 pb-3 md:hidden">
           <nav aria-label="Main" className="flex flex-col gap-0.5">
             {NAV.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} className={mobileTab} onClick={() => setOpen(false)}>
+              <NavLink
+                key={to}
+                to={to}
+                className={mobileTab}
+                onClick={() => setOpen(false)}
+                onFocus={() => prefetchRoute(to)}
+              >
                 <Icon size={18} aria-hidden="true" className="mr-3 shrink-0" />
                 {label}
               </NavLink>
@@ -141,7 +155,9 @@ export function Shell() {
       >
         <p className="mb-2 text-[11px] text-muted md:hidden">All times Asia/Karachi (PKT, UTC+5)</p>
         <div className="mx-auto max-w-[1840px]">
-          <Outlet />
+          <Suspense fallback={<RouteSkeleton />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>
