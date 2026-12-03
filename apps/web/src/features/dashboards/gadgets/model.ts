@@ -120,3 +120,46 @@ export function toKw(value: number, unit: string | null): number | null {
   if (unit === 'MW') return value * 1000;
   return null;
 }
+
+/**
+ * Says what a "peak" number is. A single meter's peak is the highest reading inside a bucket
+ * ("max"); several meters can only be summed from bucket averages ("sum of averages").
+ */
+export function peakBasisLabel(
+  resolution: '1m' | '1h' | '1d',
+  kind: 'max' | 'sum_of_averages',
+  unit: string,
+): string {
+  const bucket = resolution === '1m' ? '1-min' : resolution === '1h' ? 'hourly' : 'daily';
+  const u = unit ? ` ${unit}` : '';
+  if (kind === 'sum_of_averages') return `Peak ${bucket} average${u} (sum of meters)`;
+  return resolution === '1m' ? `Peak 1-min${u}` : `Peak reading${u}`;
+}
+
+/**
+ * The live total over `ids` for one measurement, in `unit`; null unless every id has a good reading in
+ * that unit (a partial sum would read as a real, lower load).
+ */
+export function liveTotal(
+  devices: Array<{
+    id: string;
+    values: Record<
+      string,
+      { value: number | null; quality: number; unit: string | null } | undefined
+    >;
+  }>,
+  ids: string[],
+  key: string,
+  unit: string | null,
+): number | null {
+  if (ids.length === 0) return null;
+  let sum = 0;
+  for (const id of ids) {
+    const v = devices.find((d) => d.id === id)?.values[key];
+    if (!v || (v.quality !== 0 && v.quality !== 1) || v.value === null || !Number.isFinite(v.value))
+      return null;
+    if ((v.unit ?? null) !== (unit ?? null)) return null;
+    sum += v.value;
+  }
+  return sum;
+}
