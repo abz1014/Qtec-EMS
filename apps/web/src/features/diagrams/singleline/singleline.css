@@ -1,0 +1,12 @@
+.sl-node {
+  cursor: pointer;
+  outline: none;
+}
+.sl-node:hover .sl-box,
+.sl-node:hover > rect:first-of-type {
+  stroke: var(--muted);
+}
+.sl-node:focus-visible > rect:first-of-type {
+  stroke: var(--brand);
+  stroke-width: 3;
+}
