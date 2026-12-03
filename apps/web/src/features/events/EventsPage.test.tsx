@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventsPage } from './EventsPage';
 
@@ -33,7 +34,9 @@ function setup(events: (u: URL) => unknown) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <EventsPage />
+      <MemoryRouter>
+        <EventsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -104,6 +107,19 @@ describe('EventsPage', () => {
     expect(document.body.textContent).not.toMatch(/ProgramData|\.json|"reason"/);
   });
 
+  it('links an expanded event to the trend, centred on its time', async () => {
+    setup(() => ({ items: [mk(0, 'comm_fail')], nextCursor: null }));
+    const row = within(await screen.findByRole('list')).getByRole('button', {
+      name: /Communication lost/,
+    });
+    fireEvent.click(row);
+    const link = screen.getByRole('link', { name: /View trend/ });
+    const u = new URL(link.getAttribute('href')!, 'http://x');
+    expect(u.pathname).toBe('/trends/power');
+    expect(u.searchParams.get('at')).toBeTruthy();
+    expect(u.searchParams.get('meters')).toBeTruthy();
+  });
+
   it('groups repeats of the same event on one meter into one expandable row', async () => {
     setup(() => ({
       items: [mk(0, 'comm_fail'), mk(5, 'comm_fail'), mk(10, 'comm_fail'), mk(20, 'comm_restored')],
@@ -165,7 +181,9 @@ describe('EventsPage', () => {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <EventsPage />
+        <MemoryRouter>
+          <EventsPage />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('db down');
