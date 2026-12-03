@@ -11,18 +11,13 @@ import {
 export type Theme = 'dark' | 'light';
 const KEY = 'qtech-theme';
 
-/** Stored choice wins; otherwise follow the system preference; otherwise light. */
+/** Stored choice wins; otherwise light. The OS colour-scheme preference is deliberately ignored. */
 export function initialTheme(): Theme {
   try {
     const s = localStorage.getItem(KEY);
     if (s === 'light' || s === 'dark') return s;
   } catch {
     /* storage unavailable */
-  }
-  try {
-    if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark';
-  } catch {
-    /* matchMedia unavailable */
   }
   return 'light';
 }
@@ -37,7 +32,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-  // Persist only an explicit choice, so an untouched install keeps following the system.
+  // Persist only an explicit choice, so an untouched install always starts in light.
   const toggle = useCallback(
     () =>
       setTheme((t) => {
