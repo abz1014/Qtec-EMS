@@ -121,7 +121,7 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
       ...(hasPrevious
         ? [{ name: data.previousLabel!, values: data.previous!, color: palette.nd }]
         : []),
-      { name: data.currentLabel, values: data.current, color: palette.brand },
+      { name: data.currentLabel, values: data.current, color: palette.series[0] },
     ],
     palette,
     reducedMotion: reduced,

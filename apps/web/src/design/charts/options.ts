@@ -276,7 +276,13 @@ export function buildHeatmapOption(i: HeatmapOptionInput): EChartsCoreOption {
       left: 'center',
       bottom: 0,
       textStyle: { color: p.muted },
-      inRange: { color: [withAlpha(p.info, 0.15), p.info, p.brand] },
+      inRange: {
+        color: [
+          withAlpha(p.series[0] ?? p.info, 0.12),
+          withAlpha(p.series[0] ?? p.info, 0.55),
+          p.series[0] ?? p.info,
+        ],
+      },
     },
     series: [
       {

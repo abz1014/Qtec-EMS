@@ -133,6 +133,15 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
       measurement: 'e_act_del',
       period: 'week_over_week',
     }),
+    gadget({
+      id: 'heatmap',
+      type: 'heatmap',
+      title: 'Hour by day',
+      span: 6,
+      sources: site,
+      measurement: 'e_act_del',
+      period: 'last_7d',
+    }),
     ...(below.length
       ? [
           gadget({
@@ -146,15 +155,6 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
           }),
         ]
       : []),
-    gadget({
-      id: 'heatmap',
-      type: 'heatmap',
-      title: 'Hour by day',
-      span: 6,
-      sources: site,
-      measurement: 'e_act_del',
-      period: 'last_7d',
-    }),
     gadget({ id: 'events', type: 'recent_events', title: 'Recent events', span: 6 }),
   ];
   return parseDashboardDoc({
