@@ -32,11 +32,17 @@ export interface GadgetContext<O = Record<string, unknown>> {
   size: GadgetSize;
 }
 
+/** A link shown under an empty state (e.g. to the setting that is missing). */
+export interface EmptyAction {
+  label: string;
+  to: string;
+}
+
 /** Uniform lifecycle so the frame renders loading / error / no-data the same way for every gadget. */
 export type GadgetResult<D> =
   | { state: 'loading' }
   | { state: 'error'; message: string; retry?: () => void }
-  | { state: 'empty'; reason: string }
+  | { state: 'empty'; reason: string; title?: string; action?: EmptyAction }
   | { state: 'ready'; data: D };
 
 /** Edit-form field stub; the form itself arrives with A19. */
@@ -59,6 +65,10 @@ export interface GadgetDefinition<D = unknown, O = Record<string, unknown>> {
   editFields: EditField[];
   /** Not period-driven: the subtitle says "Live" instead of the period. */
   live?: boolean;
+  /** Always shows this period whatever the doc says (no period picker), e.g. carbon: today and this month. */
+  fixedPeriod?: PeriodPreset;
+  /** Label for the period pill when `fixedPeriod` is set. */
+  fixedPeriodLabel?: string;
   useData(ctx: GadgetContext<O>): GadgetResult<D>;
   View: ComponentType<{ data: D; ctx: GadgetContext<O> }>;
   /** Unit shown next to the title. */

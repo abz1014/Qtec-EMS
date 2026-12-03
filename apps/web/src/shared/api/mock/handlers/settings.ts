@@ -7,6 +7,13 @@ const SITE = 'site1';
 const mdiOff = () =>
   typeof location !== 'undefined' && new URLSearchParams(location.search).get('mdi') === 'off';
 
+/** `?ef=off` shows a site whose emission factor was never set; otherwise the demo seed is 0.45 kgCO2e/kWh. */
+const efOff = () =>
+  typeof location !== 'undefined' && new URLSearchParams(location.search).get('ef') === 'off';
+
+/** Demo seed for the emission factor (kgCO2e per kWh), also used by tools/demo/seed-demo.ps1. */
+export const DEMO_EMISSION_FACTOR = 0.45;
+
 let edits: Partial<SiteSettings> = {};
 
 /** Test helper: back to the seeded values. */
@@ -29,7 +36,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   const settings: SiteSettings = {
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
-    emissionFactorKgPerKwh: null,
+    emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
     ...edits,
   };
   return json(settings);

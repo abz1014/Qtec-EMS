@@ -16,6 +16,32 @@ async function open(page: Page, query = '', theme: 'light' | 'dark' = 'light') {
 
 const gadget = (page: Page, title: string) => page.getByRole('article', { name: title });
 
+test('Carbon gadget shows today and this month, or asks for the emission factor', async ({
+  page,
+}) => {
+  const seen = await open(page);
+  const carbon = gadget(page, 'Carbon');
+  await expect(carbon).toContainText('kgCO₂e');
+  await expect(carbon).toContainText('This month');
+  await expect(carbon).toContainText('0.45 kgCO₂e/kWh');
+  await carbon
+    .getByRole('button', { name: /Maximize|Open/i })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog')).toContainText('Emission factor');
+  expect(seen.consoleEntries).toEqual([]);
+});
+
+test('Carbon gadget without a factor shows the empty state, never 0', async ({ page }) => {
+  await open(page, '?ef=off');
+  const carbon = gadget(page, 'Carbon');
+  await expect(carbon).toContainText('Set emission factor in Site settings');
+  await expect(carbon.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+    'href',
+    '/setup/settings',
+  );
+});
+
 test('Plant Summary shows every gadget from the user hierarchy, with MDI set', async ({ page }) => {
   const seen = await open(page);
   for (const t of [
@@ -24,6 +50,7 @@ test('Plant Summary shows every gadget from the user hierarchy, with MDI set', a
     'Peak demand vs MDI',
     'Power factor',
     'Meters online',
+    'Carbon',
     'Energy balance',
     'Load profile',
     'Weekly compare',

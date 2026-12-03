@@ -108,3 +108,29 @@ export function fmtDuration(fromIso: string, toMs: number): string {
   if (h < 24) return `${h} h ${String(m % 60).padStart(2, '0')} min`;
   return `${Math.floor(h / 24)} d ${h % 24} h`;
 }
+
+export interface MeterAlarmBadge {
+  /** Highest priority among the meter's active, unacknowledged alarms. */
+  priority: AlarmPriority;
+  count: number;
+}
+
+/** Per meter: its active alarms nobody acknowledged yet, with the highest priority (for the diagram badge). */
+export function meterAlarmBadges(items: readonly AlarmDto[]): Map<string, MeterAlarmBadge> {
+  const out = new Map<string, MeterAlarmBadge>();
+  for (const a of items) {
+    if (a.state !== 'active' || a.acknowledgedAt !== null || a.deviceId === null) continue;
+    const cur = out.get(a.deviceId);
+    if (!cur) out.set(a.deviceId, { priority: a.priority, count: 1 });
+    else {
+      cur.count += 1;
+      if (PRIORITY_ORDER.indexOf(a.priority) < PRIORITY_ORDER.indexOf(cur.priority))
+        cur.priority = a.priority;
+    }
+  }
+  return out;
+}
+
+/** /alarms/active filtered to one meter. */
+export const activeAlarmsHref = (deviceId: string) =>
+  `/alarms/active?deviceId=${encodeURIComponent(deviceId)}`;

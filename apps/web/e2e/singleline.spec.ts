@@ -97,3 +97,31 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+/** Alarm badge on a meter node: highest priority colour, links to that meter's active alarms. */
+for (const theme of ['light', 'dark'] as const) {
+  test(`single-line alarm badge ${theme} 390`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
+    const seen = watchPage(page);
+    await page.goto('/diagrams?hierarchy=full&mockFault=undervoltage:mtr-10');
+    const svg = page.getByRole('group', { name: 'Single-line diagram' });
+    const badge = svg.getByTestId('sl-alarm-mtr-10');
+    await expect(badge).toBeVisible({ timeout: 45_000 });
+    await expect(badge).toHaveAttribute('data-priority', 'high');
+    await expect(badge).toHaveAccessibleName(/active alarms?, highest priority High/);
+    const over = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(over).toBeLessThanOrEqual(0);
+    await badge.scrollIntoViewIfNeeded();
+    await badge.click();
+    await expect(page).toHaveURL(/\/alarms\/active\?deviceId=mtr-10/);
+    await expect(page.getByTestId('alarm-device-filter')).toContainText('Showing alarms for');
+    await expect(page.getByRole('list', { name: 'Active alarms', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Show all' }).click();
+    await expect(page).toHaveURL(/\/alarms\/active$/);
+    expect(seen.consoleEntries).toEqual([]);
+  });
+}

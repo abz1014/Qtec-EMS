@@ -6,6 +6,7 @@ import { PgAppRepositories } from '../app-db/pg-app.repositories';
 import { PasswordService } from '../auth/password.service';
 import type { AppConfig } from '../config';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { SettingsService } from '../settings/settings.service';
 
 export interface CliIo {
   out(line: string): void;
@@ -21,6 +22,7 @@ export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL)
   users unlock <username>
   users list
   hierarchy import <file.json> --site <siteId> [--revision <n>]
+  settings set --site <siteId> [--emission-factor <kgCO2e per kWh>] [--contract-mdi <kW>]
 
 hierarchy import replaces the site's hierarchy with the document in the file (the file's siteId
 is overridden by --site). Without --revision it replaces whatever revision is current. The
@@ -73,6 +75,9 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
   const [group, action, username] = positional;
   if (group === 'hierarchy' && action === 'import') {
     return importHierarchy(positional[2], flags, env, io);
+  }
+  if (group === 'settings' && action === 'set') {
+    return setSettings(flags, env, io);
   }
   if (group !== 'users' || !['add', 'set-password', 'unlock', 'list'].includes(action ?? '')) {
     io.err(USAGE);
@@ -229,6 +234,55 @@ async function importHierarchy(
     io.err(e.message ?? String(err));
     const issues = e.getResponse?.()?.details?.issues;
     for (const i of issues ?? []) io.err(`  - ${i.message}`);
+    return 1;
+  } finally {
+    await db.onModuleDestroy();
+  }
+}
+
+/** Positive number, or undefined when the flag is absent; null when present but invalid. */
+function numberFlag(flags: Map<string, string>, name: string): number | undefined | null {
+  if (!flags.has(name)) return undefined;
+  const n = Number(flags.get(name));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+async function setSettings(
+  flags: Map<string, string>,
+  env: NodeJS.ProcessEnv,
+  io: CliIo,
+): Promise<number> {
+  const siteId = flags.get('site')?.trim();
+  const ef = numberFlag(flags, 'emission-factor');
+  const mdi = numberFlag(flags, 'contract-mdi');
+  if (!siteId || ef === null || mdi === null || (ef === undefined && mdi === undefined)) {
+    io.err(
+      'usage: settings set --site <siteId> [--emission-factor <kgCO2e per kWh>] [--contract-mdi <kW>] (positive numbers)',
+    );
+    return 2;
+  }
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    io.err('DATABASE_URL is required');
+    return 2;
+  }
+  const db = new AppDbService({ databaseUrl } as AppConfig);
+  const repos = new PgAppRepositories(db);
+  const service = new SettingsService(
+    repos.settings,
+    new HierarchyService(repos.hierarchy, repos.audit),
+  );
+  try {
+    const saved = await service.updateSite(siteId, {
+      ...(ef !== undefined && { emissionFactorKgPerKwh: ef }),
+      ...(mdi !== undefined && { contractMdiKw: mdi }),
+    });
+    io.out(
+      `site "${saved.siteId}": emission factor ${saved.emissionFactorKgPerKwh ?? 'not set'} kgCO2e/kWh, contract MDI ${saved.contractMdiKw ?? 'not set'} kW`,
+    );
+    return 0;
+  } catch (err) {
+    io.err((err as Error).message);
     return 1;
   } finally {
     await db.onModuleDestroy();

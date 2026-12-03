@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import { parseDashboardDoc, type GadgetDoc } from '@qtech-ems/contracts';
 import './builtin';
@@ -45,7 +46,9 @@ export function renderGadget(gadget: GadgetDoc, now = NOW) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Gadget gadget={gadget} now={now} />
+      <MemoryRouter>
+        <Gadget gadget={gadget} now={now} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

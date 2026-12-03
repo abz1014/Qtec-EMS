@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
+import { activeAlarmsHref, PRIORITY_META, type MeterAlarmBadge } from '@/features/alarms/model';
 import { fmtKw, fmtKwh } from '@/shared/lib/format';
 import type { MeterRow } from '@/shared/live/meterRows';
 import { layoutSingleLine, type SlNode } from './layout';
@@ -40,10 +41,19 @@ export interface SingleLineProps {
   showRetired: boolean;
   selected: string | null;
   onSelect: (nodeId: string | null) => void;
+  /** Active, unacknowledged alarms per device id; a meter with none has no badge. */
+  alarms?: ReadonlyMap<string, MeterAlarmBadge>;
 }
 
 /** Auto-drawn single-line diagram of the hierarchy with live values. Pan by scrolling, zoom by buttons. */
-export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }: SingleLineProps) {
+export function SingleLine({
+  hierarchy,
+  rows,
+  showRetired,
+  selected,
+  onSelect,
+  alarms,
+}: SingleLineProps) {
   const navigate = useNavigate();
   const layout = useMemo(() => layoutSingleLine(hierarchy, showRetired), [hierarchy, showRetired]);
   const [zoom, setZoom] = useState(1);
@@ -76,6 +86,48 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
     else if (e.key === '0') setZoom(1);
   };
 
+  /** Corner badge: count of unacknowledged alarms, coloured by the highest priority; opens that meter's alarms. */
+  const alarmBadge = (n: SlNode, deviceId: string, b: MeterAlarmBadge) => {
+    const meta = PRIORITY_META[b.priority];
+    const text = `${b.count} active ${b.count === 1 ? 'alarm' : 'alarms'}, highest priority ${meta.label}`;
+    const cx = n.x + n.w - 4;
+    const cy = n.y + 2;
+    const tone = meta.tone;
+    return (
+      <a
+        href={activeAlarmsHref(deviceId)}
+        aria-label={text}
+        data-testid={`sl-alarm-${deviceId}`}
+        data-priority={b.priority}
+        className="sl-alarm"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          navigate(activeAlarmsHref(deviceId));
+        }}
+      >
+        <title>{text}</title>
+        <circle
+          cx={cx}
+          cy={cy}
+          r={11}
+          strokeWidth={2}
+          style={{ fill: `var(--${tone}-bg)`, stroke: meta.color }}
+        />
+        <text
+          x={cx}
+          y={cy + 4}
+          fontSize={11}
+          fontWeight={700}
+          textAnchor="middle"
+          style={{ fill: tone === 'info' ? 'var(--ink)' : `var(--${tone}-text)` }}
+        >
+          {b.count > 9 ? '9+' : b.count}
+        </text>
+      </a>
+    );
+  };
+
   const dim = (id: string) => (lit && !lit.has(id) ? 0.5 : 1);
   const meterNode = (n: SlNode) => {
     const row = n.deviceId ? rows.get(n.deviceId) : undefined;
@@ -85,81 +137,84 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
     // the name comes from the visible text (an aria-label that differs from it fails axe); state goes in the description
     const label = v.stateLabel;
     const go = () => navigate(href);
+    const badge = n.deviceId ? alarms?.get(n.deviceId) : undefined;
     return (
-      <a
-        key={n.id}
-        href={href}
-        aria-description={label}
-        data-testid={`sl-meter-${n.deviceId}`}
-        data-tone={v.tone}
-        className="sl-node"
-        style={{ opacity: dim(n.id) }}
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-          e.preventDefault();
-          go();
-        }}
-      >
-        <rect
-          className="sl-box"
-          x={n.x}
-          y={n.y}
-          width={n.w}
-          height={n.h}
-          rx={8}
-          style={{ fill: 'var(--surface)', stroke: 'var(--line-solid)' }}
-        />
-        <rect x={n.x} y={n.y} width={6} height={n.h} rx={3} style={{ fill: t.stroke }} />
-        {/* meter symbol: circle with a diagonal, the usual single-line mark */}
-        <circle
-          cx={n.x + 28}
-          cy={n.y + n.h / 2}
-          r={11}
-          style={{ fill: t.fill, stroke: t.stroke }}
-          strokeWidth={1.5}
-        />
-        <path
-          d={`M ${n.x + 22} ${n.y + n.h / 2 + 5} L ${n.x + 34} ${n.y + n.h / 2 - 5}`}
-          style={{ stroke: t.stroke }}
-          strokeWidth={1.5}
-          fill="none"
-        />
-        <clipPath id={`sl-c-${n.id}`}>
-          <rect x={n.x + 48} y={n.y} width={n.w - 56} height={n.h} />
-        </clipPath>
-        <text
-          clipPath={`url(#sl-c-${n.id})`}
-          x={n.x + 48}
-          y={n.y + 20}
-          fontSize={13}
-          fontWeight={600}
-          style={{ fill: 'var(--ink)' }}
+      <g key={n.id}>
+        <a
+          href={href}
+          aria-description={label}
+          data-testid={`sl-meter-${n.deviceId}`}
+          data-tone={v.tone}
+          className="sl-node"
+          style={{ opacity: dim(n.id) }}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            go();
+          }}
         >
-          {n.name}
-        </text>
-        <text
-          x={n.x + 48}
-          y={n.y + 38}
-          fontSize={12}
-          style={{ fill: v.tone === 'bad' ? t.text : 'var(--muted)' }}
-        >
-          <tspan fontWeight={600} style={{ fill: v.tone === 'ok' ? 'var(--ink)' : t.text }}>
-            {v.kw}
-          </tspan>
-          {` · ${v.kwh}`}
-        </text>
-        {n.isTotal && (
+          <rect
+            className="sl-box"
+            x={n.x}
+            y={n.y}
+            width={n.w}
+            height={n.h}
+            rx={8}
+            style={{ fill: 'var(--surface)', stroke: 'var(--line-solid)' }}
+          />
+          <rect x={n.x} y={n.y} width={6} height={n.h} rx={3} style={{ fill: t.stroke }} />
+          {/* meter symbol: circle with a diagonal, the usual single-line mark */}
+          <circle
+            cx={n.x + 28}
+            cy={n.y + n.h / 2}
+            r={11}
+            style={{ fill: t.fill, stroke: t.stroke }}
+            strokeWidth={1.5}
+          />
+          <path
+            d={`M ${n.x + 22} ${n.y + n.h / 2 + 5} L ${n.x + 34} ${n.y + n.h / 2 - 5}`}
+            style={{ stroke: t.stroke }}
+            strokeWidth={1.5}
+            fill="none"
+          />
+          <clipPath id={`sl-c-${n.id}`}>
+            <rect x={n.x + 48} y={n.y} width={n.w - 56} height={n.h} />
+          </clipPath>
           <text
-            x={n.x + n.w - 8}
-            y={n.y + 15}
-            fontSize={10}
-            textAnchor="end"
-            style={{ fill: 'var(--muted)' }}
+            clipPath={`url(#sl-c-${n.id})`}
+            x={n.x + 48}
+            y={n.y + 20}
+            fontSize={13}
+            fontWeight={600}
+            style={{ fill: 'var(--ink)' }}
           >
-            INCOMER
+            {n.name}
           </text>
-        )}
-      </a>
+          <text
+            x={n.x + 48}
+            y={n.y + 38}
+            fontSize={12}
+            style={{ fill: v.tone === 'bad' ? t.text : 'var(--muted)' }}
+          >
+            <tspan fontWeight={600} style={{ fill: v.tone === 'ok' ? 'var(--ink)' : t.text }}>
+              {v.kw}
+            </tspan>
+            {` · ${v.kwh}`}
+          </text>
+          {n.isTotal && (
+            <text
+              x={n.x + n.w - 8}
+              y={n.y + 15}
+              fontSize={10}
+              textAnchor="end"
+              style={{ fill: 'var(--muted)' }}
+            >
+              INCOMER
+            </text>
+          )}
+        </a>
+        {badge && n.deviceId && alarmBadge(n, n.deviceId, badge)}
+      </g>
     );
   };
 

@@ -34,7 +34,7 @@ const QUANTITIES: MeasurementChoice[] = [
 ];
 
 /** Gadgets whose measurement is fixed by what they show: the form hides the field. */
-const FIXED: readonly GadgetType[] = ['device_status', 'fleet_health', 'recent_events'];
+const FIXED: readonly GadgetType[] = ['device_status', 'fleet_health', 'recent_events', 'carbon'];
 
 /** The measurements a gadget type can show, or null when it has no choice. */
 export function measurementChoices(type: GadgetType): MeasurementChoice[] | null {

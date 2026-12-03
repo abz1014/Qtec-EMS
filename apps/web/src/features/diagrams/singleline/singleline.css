@@ -10,3 +10,14 @@
   stroke: var(--brand);
   stroke-width: 3;
 }
+.sl-alarm {
+  cursor: pointer;
+  outline: none;
+}
+.sl-alarm:hover circle {
+  stroke-width: 3;
+}
+.sl-alarm:focus-visible circle {
+  stroke: var(--brand);
+  stroke-width: 3;
+}

@@ -64,7 +64,7 @@ describe('balanceTone', () => {
 });
 
 describe('units and readings', () => {
-  it('converts Wh/VARh counters to kWh/kVARh', () => {
+  it('converts Wh/VARh counters to kWh/kvarh', () => {
     expect(counterToK(r(1_500_000, 0, 'Wh'))).toBe(1500);
     expect(counterToK(r(2500, 0, 'VARh'))).toBe(2.5);
     expect(counterToK(r(12, 0, 'kWh'))).toBe(12);
@@ -102,7 +102,7 @@ describe('units and readings', () => {
     });
     const by = Object.fromEntries(rows.map((x) => [x.key, x]));
     expect(by['e_act_del']).toMatchObject({ value: 2000, unit: 'kWh' });
-    expect(by['e_react_del']).toMatchObject({ value: 5, unit: 'kVARh' });
+    expect(by['e_react_del']).toMatchObject({ value: 5, unit: 'kvarh' });
     expect(by['freq']!.value).toBeNull();
   });
 });

@@ -60,7 +60,7 @@ export function fmtPercent(v: number | null | undefined, digits = 0): string {
   return num(v) ? `${fmtNumber(v, digits)}%` : EM_DASH;
 }
 
-/** Wh / VARh counters -> kWh / kVARh style value in thousands. */
+/** Wh / VARh counters -> kWh / kvarh style value in thousands. */
 export function whToKwh(wh: number | null | undefined): number | null {
   return num(wh) ? wh / 1000 : null;
 }
