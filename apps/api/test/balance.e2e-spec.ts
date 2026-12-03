@@ -112,7 +112,8 @@ describe('energy balance e2e', () => {
     const r = await get(`/nodes/plant/energy-balance?${DAY1}`);
     expect(r.status).toBe(200);
     expect(r.body.tagKey).toBe('e_act_del');
-    expect(r.body.warnings).toEqual([]);
+    // Only the fixture's unrelated device (mtr-10, seeded with e_import only) lacks the tag.
+    expect(r.body.warnings).toEqual(['device "mtr-10" has no tag "e_act_del"']);
     expect(r.body.incomer).toMatchObject({ deviceIds: ['b-inc'] });
     expect(r.body.series).toHaveLength(1);
     // Twice the e_import numbers (14.4 / 8.64 / 4.32 kWh): they come from the e_act_del counters.
