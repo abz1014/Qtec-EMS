@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { initialTheme } from './theme';
+import { act, renderHook } from '@testing-library/react';
+import { ThemeProvider, initialTheme, useTheme } from './theme';
 
 function media(dark: boolean) {
   vi.stubGlobal('matchMedia', () => ({ matches: dark }));
@@ -15,8 +16,22 @@ describe('initialTheme', () => {
     media(false);
     expect(initialTheme()).toBe('light');
   });
-  it('follows system dark on first load', () => {
+  it('ignores OS dark preference when nothing is stored', () => {
     media(true);
+    expect(initialTheme()).toBe('light');
+  });
+  it('stored dark wins', () => {
+    media(false);
+    localStorage.setItem('qtech-theme', 'dark');
+    expect(initialTheme()).toBe('dark');
+  });
+  it('toggle persists the explicit choice', () => {
+    media(true);
+    const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+    expect(result.current.theme).toBe('light');
+    act(() => result.current.toggle());
+    expect(result.current.theme).toBe('dark');
+    expect(localStorage.getItem('qtech-theme')).toBe('dark');
     expect(initialTheme()).toBe('dark');
   });
   it('stored choice beats system preference', () => {

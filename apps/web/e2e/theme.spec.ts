@@ -3,12 +3,12 @@ import { THEME_KEY } from './support/routes';
 
 const html = (page: import('@playwright/test').Page) => page.locator('html');
 
-test('follows the system preference when nothing is stored', async ({ browser }) => {
+test('defaults to light regardless of the system preference', async ({ browser }) => {
   for (const scheme of ['light', 'dark'] as const) {
     const ctx = await browser.newContext({ colorScheme: scheme });
     const page = await ctx.newPage();
     await page.goto('/dashboards');
-    await expect(html(page)).toHaveAttribute('data-theme', scheme);
+    await expect(html(page)).toHaveAttribute('data-theme', 'light');
     await ctx.close();
   }
 });
@@ -50,6 +50,7 @@ test('stored choice beats the system preference, with no flash of the wrong them
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme} theme renders on every activity`, async ({ browser }) => {
     const ctx = await browser.newContext({ colorScheme: theme });
+    await ctx.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
     const page = await ctx.newPage();
     for (const path of ['/dashboards', '/trends/energy', '/alarms/events', '/reports']) {
       await page.goto(path);
