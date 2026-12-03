@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth';
 import { initMockAuth } from '@/shared/api/mock/handlers/auth';
 import { mockHandlers } from '@/shared/api/mock/handlers';
-import { DashboardsWorkspace } from './DashboardsWorkspace';
+import { DashboardsWorkspace, clearSessionPeriods } from './DashboardsWorkspace';
 
 /** Routes fetch through the real mock handlers (same rules as the API: 403/409/428). */
 function installFetch() {
@@ -95,6 +95,7 @@ describe('DashboardsWorkspace', () => {
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
+    clearSessionPeriods();
   });
 
   it('engineer: Save as My and Shared; both lists are populated', async () => {
@@ -273,5 +274,61 @@ describe('DashboardsWorkspace', () => {
     click(btn('Save as…'));
     const dlg = await screen.findByRole('dialog', { name: 'Save as…' });
     expect(within(dlg).getByLabelText('Name')).toHaveValue('Plant Summary copy');
+  });
+
+  it('a card period dropdown on a My dashboard is saved into the document', async () => {
+    const calls = installFetch();
+    renderWorkspace();
+    await createDashboard('Periods');
+    click(btn('Edit'));
+    fireEvent.change(screen.getByLabelText('New gadget'), { target: { value: 'ranking' } });
+    click(btn('Add gadget'));
+    const add = await screen.findByRole('dialog', { name: 'Add gadget' });
+    click(within(add).getByRole('button', { name: 'Apply' }));
+    click(btn('Save'));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Gadgets' })).toBeNull());
+    const puts = () => calls.filter((c) => c.method === 'PUT').length;
+    const before = puts();
+    const select = await screen.findByRole('combobox', { name: /Period for/ });
+    fireEvent.change(select, { target: { value: 'last_30d' } });
+    expect(select).toHaveValue('last_30d');
+    await waitFor(() => expect(puts()).toBe(before + 1));
+    // the saved document carries it: still selected after the item reloads
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /Period for/ })).toHaveValue('last_30d'),
+    );
+  });
+
+  it('on a System dashboard a card period applies for the session and nothing is saved', async () => {
+    const calls = installFetch();
+    const doc = {
+      id: 'sys',
+      name: 'Plant',
+      schemaVersion: 1 as const,
+      gadgets: [
+        {
+          id: 'r',
+          type: 'ranking' as const,
+          title: 'Rank',
+          span: 6 as const,
+          sources: [],
+          period: 'last_7d' as const,
+          compare: 'none' as const,
+          options: {},
+        },
+      ],
+    };
+    wrap(
+      <DashboardsWorkspace
+        systemDashboards={[{ id: 'plant-summary', name: 'Plant Summary', doc }]}
+      />,
+    );
+    const select = await screen.findByRole('combobox', { name: 'Period for Rank' });
+    expect(select).toHaveValue('last_7d');
+    fireEvent.change(select, { target: { value: 'yesterday' } });
+    expect(await screen.findByRole('combobox', { name: 'Period for Rank' })).toHaveValue(
+      'yesterday',
+    );
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
   });
 });

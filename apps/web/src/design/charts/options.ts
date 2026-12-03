@@ -2,7 +2,7 @@ import type { EChartsCoreOption } from 'echarts/core';
 import { fmtSiteDay, fmtSiteTime } from '@/shared/lib/time';
 import { niceAxis, valueAxis } from './axis';
 import { animationOptions } from './motion';
-import { formatValue, tooltipFormatter } from './format';
+import { esc, formatValue, tooltipFormatter } from './format';
 import type { ChartPalette } from './theme';
 
 /** [epoch ms, value]; null value = no reading (never interpolated, never zero). */
@@ -328,16 +328,25 @@ export interface HeatmapOptionInput {
 export function buildHeatmapOption(i: HeatmapOptionInput): EChartsCoreOption {
   const { palette: p, unit = '' } = i;
   const vals = i.cells.map((c) => c[2]).filter((v): v is number => v !== null);
+  const vMin = i.min ?? (vals.length ? Math.min(...vals) : 0);
+  const vMax = i.max ?? (vals.length ? Math.max(...vals) : 1);
   return {
     ...baseOption(p, i.reducedMotion),
     // room under the axis labels for the horizontal colour scale
     grid: { left: 8, right: 16, top: 28, bottom: 48, containLabel: true },
-    tooltip: { formatter: (a: { value: unknown[] }) => formatValue(a.value[2] as number, unit) },
+    tooltip: {
+      formatter: (a: { value: unknown[] }) =>
+        `${esc(i.yLabels[a.value[1] as number] ?? '')}, ${esc(i.xLabels[a.value[0] as number] ?? '')}:00<br/><b>${esc(
+          formatValue(a.value[2] as number, unit),
+        )}</b>`,
+    },
     xAxis: { type: 'category', data: i.xLabels, splitArea: { show: false } },
     yAxis: { type: 'category', data: i.yLabels, splitLine: { show: false } },
     visualMap: {
-      min: i.min ?? (vals.length ? Math.min(...vals) : 0),
-      max: i.max ?? (vals.length ? Math.max(...vals) : 1),
+      min: vMin,
+      max: vMax,
+      // the scale is labelled with its end values and the unit, so a colour can be read as a number
+      text: [formatValue(vMax, unit, 0), formatValue(vMin, unit, 0)],
       calculable: false,
       orient: 'horizontal',
       left: 'center',

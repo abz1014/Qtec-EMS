@@ -4,6 +4,10 @@
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
 }
+/* Rows take the height of their content: a short card is not stretched to match a tall neighbour. */
+.gx-grid {
+  align-items: start;
+}
 .gx-cell {
   min-width: 0;
   grid-column: span 12;
@@ -62,14 +66,47 @@
   gap: 4px;
   justify-self: end;
 }
-.gx-pill {
+.gx-pr {
   grid-column: 1 / -1;
-  justify-self: start;
+  display: flex;
+  min-width: 0;
+}
+.gx-pill {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.gx-pill-sel {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 24px 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--hairline-soft);
+  background: var(--head)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23728095' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 9px center;
+  color: var(--ink);
+  cursor: pointer;
+}
+.gx-pill-sel:hover {
+  border-color: var(--line-solid);
+}
+.gx-pill-sel:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.gx-upd {
+  margin: 0;
+  padding: 0 18px 12px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .gx-u {
   margin-left: 6px;
@@ -85,7 +122,7 @@
 .gx-b {
   flex: 1;
   min-width: 0;
-  padding: 10px 18px 18px;
+  padding: 10px 18px 8px;
 }
 .gx-state {
   display: grid;
@@ -262,4 +299,123 @@
 }
 .gx-bar[data-over='true'] > span {
   background: var(--bad);
+}
+.gx-kpi-vi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gx-info {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-solid);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: italic;
+  cursor: help;
+}
+.gx-info:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.gx-spark {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin-top: 8px;
+  color: var(--s1);
+}
+.gx-spark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.gx-spark .gx-spark-a {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.12;
+}
+.gx-meters {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.gx-meters li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.gx-meters .gx-mn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gx-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.gx-dot[data-kind='comm_fail'] {
+  background: var(--bad);
+}
+.gx-dot[data-kind='never'] {
+  background: transparent;
+  border: 2px solid var(--nd);
+}
+.gx-stack {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+.gx-stack > span {
+  display: block;
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 2px;
+  border-right: 2px solid var(--surface);
+  background: var(--s1);
+}
+.gx-stack > .gx-stack-r {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--hairline-soft),
+    var(--hairline-soft) 3px,
+    transparent 3px,
+    transparent 6px
+  );
+  border-right: 0;
+}
+.gx-stack > .gx-stack-over {
+  background: var(--bad);
+}
+.gx-bal {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.gx-bal-row {
+  display: grid;
+  gap: 3px;
+}
+.gx-mbad {
+  color: var(--bad-text);
 }

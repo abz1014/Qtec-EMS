@@ -110,6 +110,7 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
       span: 3,
       sources: site,
       measurement: 'e_act_del',
+      period: 'today',
     }),
     gadget({
       id: 'load-profile',
