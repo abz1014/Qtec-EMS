@@ -51,18 +51,19 @@ export function ImportDialog({
   };
   return (
     <Dialog open title="Import hierarchy" onClose={onClose}>
-      <div className="grid gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <p className="m-0 text-sm text-muted">
           Choose a JSON file exported from this screen, or paste it below. It replaces the tree you
           are editing; nothing is saved until you press Save.
         </p>
         <input
           type="file"
+          className="q-file"
           accept="application/json,.json"
           aria-label="JSON file"
           onChange={onFile}
         />
-        <label className="grid gap-1 text-sm">
+        <label className="grid grid-cols-[minmax(0,1fr)] gap-1 text-sm">
           Hierarchy JSON
           <textarea
             className="q-input"

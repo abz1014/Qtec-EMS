@@ -109,11 +109,10 @@ function RuleCard({
     : normalizeRuleParams(rule.kind, parsedParams);
   const raiseN = parseDelay(raise);
   const clearN = parseDelay(clear);
-  const error = !check.ok
-    ? check.error
-    : raiseN === null || clearN === null
-      ? `Delays are whole seconds from 0 to ${RULE_DELAY_MAX_S}`
-      : null;
+  const delayError = `Whole seconds, 0 to ${RULE_DELAY_MAX_S}`;
+  // Delay problems are marked on their own fields; this is the card-level message for the limits.
+  const error = !check.ok ? check.error : null;
+  const delaysBad = raiseN === null || clearN === null;
   const dirty =
     enabled !== rule.enabled ||
     priority !== rule.priority ||
@@ -147,10 +146,14 @@ function RuleCard({
     e.preventDefault();
     setMsg(null);
     onSaved(false);
-    if (readOnly || error || !dirty) return;
+    if (readOnly || error || delaysBad || !dirty) return;
     save.mutate();
   };
-  const saveReason = readOnly ?? error ?? (!dirty ? 'No changes to save' : null);
+  const saveReason =
+    readOnly ??
+    error ??
+    (delaysBad ? 'Fix the delays first' : null) ??
+    (!dirty ? 'No changes to save' : null);
   const info = ALARM_KIND_INFO[rule.kind];
   const idp = `rule-${rule.id}`;
 
@@ -205,7 +208,11 @@ function RuleCard({
               </Field>
             );
           })}
-          <Field label="Raise after (s)" hint="The condition must last this long.">
+          <Field
+            label="Raise after (s)"
+            hint="The condition must last this long."
+            error={raiseN === null ? delayError : undefined}
+          >
             <TextInput
               inputMode="numeric"
               value={raise}
@@ -213,7 +220,11 @@ function RuleCard({
               onChange={(e) => setRaise(e.target.value)}
             />
           </Field>
-          <Field label="Clear after (s)" hint="Back inside the limits for this long.">
+          <Field
+            label="Clear after (s)"
+            hint="Back inside the limits for this long."
+            error={clearN === null ? delayError : undefined}
+          >
             <TextInput
               inputMode="numeric"
               value={clear}
@@ -302,7 +313,7 @@ function AddRule({
     (dupe ? 'A rule of this kind already exists for this scope' : null);
   return (
     <Panel title="Add a rule for part of the plant">
-      <p className="mt-0 text-sm text-muted">
+      <p className="mb-3 mt-0 text-sm text-muted">
         A rule on an area, feeder or meter replaces the site-wide rule of the same kind for the
         meters below it. Use it for a different limit or priority there.
       </p>
