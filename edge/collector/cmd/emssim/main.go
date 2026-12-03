@@ -25,6 +25,9 @@
 // line per command, one reply line "ok ..." or "err ...". -state <file>
 // persists the energy counters every 10 s and on exit and loads them at start.
 //
+// -incomer <unit> (default off) makes that unit the site incomer: its kW and
+// energy follow the other units so they are always 95-97 % of it (3-5 % losses).
+//
 // -rtu-over-tcp <loopback addr> (default off) additionally serves the simulated
 // units as Modbus RTU framing over TCP (a serial gateway in transparent mode):
 // an rtubridge in front of the Modbus TCP listener, so the collector's
@@ -119,6 +122,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	rtuOverTCP := fs.String("rtu-over-tcp", "", "optional loopback listener serving the simulator as Modbus RTU over TCP, e.g. 127.0.0.1:5022 (default off)")
 	profiles := fs.String("profiles", "", "load profiles, unit=shape:base-peak[:noise%[:pfmin-pfmax]] comma-separated, e.g. 11=hvac:20-60,12=production:30-90:3 (default: fixed load)")
 	profileFile := fs.String("profile-file", "", "YAML or JSON file mapping unit -> profile (shape, base_kw, peak_kw, noise_pct, pf_min, pf_max); -profiles entries override it")
+	incomer := fs.Int("incomer", 0, "unit that is the site incomer: its load is derived from the other units (they are 95-97 % of it, losses 3-5 %); 0 = off")
 	tzName := fs.String("tz", DefaultTZ, "time zone the load shapes follow")
 	statePath := fs.String("state", "", "optional JSON file that persists the energy counters")
 	if err := fs.Parse(args); err != nil {
@@ -171,11 +175,22 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	defer srv.Stop()
 	sim := NewSim(srv, ids)
+	if *incomer != 0 {
+		if *incomer < 1 || *incomer > 247 {
+			return fmt.Errorf("bad -incomer %d (want 1..247)", *incomer)
+		}
+	}
 	if len(profs) > 0 {
 		if err := sim.SetProfiles(profs, loc); err != nil {
 			return err
 		}
 		logf(out, "load profiles active for %d unit(s), time zone %s", len(profs), loc)
+	}
+	if *incomer != 0 {
+		if err := sim.SetIncomer(uint8(*incomer)); err != nil {
+			return err
+		}
+		logf(out, "incomer unit %d: load derived from the other units (children 95-97 %%)", *incomer)
 	}
 	logf(out, "emssim listening on %s units=%v tick=%s (commands: o|on|off|r <unit>, pf <unit> lead|lag, gap <unit> on|off, load <unit> <kW>|auto, alloff, allon, s, q)", srv.Addr(), ids, *tick)
 
