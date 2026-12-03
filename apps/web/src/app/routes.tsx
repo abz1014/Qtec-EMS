@@ -1,7 +1,7 @@
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { energyRoutes } from '@/features/energy/routes';
 import { eventsRoutes } from '@/features/events/routes';
-import { meterRoutes } from '@/features/meters/routes';
+import { diagramsRoutes } from '@/features/diagrams/routes';
 import { overviewRoutes } from '@/features/overview/routes';
 import { reportsRoutes } from '@/features/reports/routes';
 import { Shell } from './Shell';
@@ -29,7 +29,7 @@ export const appRoutes: RouteObject[] = [
     element: <Shell />,
     children: [
       ...overviewRoutes,
-      ...meterRoutes,
+      ...diagramsRoutes,
       ...energyRoutes,
       ...eventsRoutes,
       ...reportsRoutes,

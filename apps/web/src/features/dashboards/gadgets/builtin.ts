@@ -1,0 +1,20 @@
+import { deviceStatusGadget } from './DeviceStatus';
+import { heatmapGadget } from './Heatmap';
+import { kpiGadget } from './Kpi';
+import { lineProfileGadget } from './LineProfile';
+import { periodCompareGadget } from './PeriodCompare';
+import { rankingGadget } from './Ranking';
+import { recentEventsGadget } from './RecentEvents';
+import { registerGadget } from './registry';
+
+/** The built-in gadget types (DOC-003 A13). Importing this module registers them. */
+export const BUILTIN_GADGETS = [
+  kpiGadget,
+  periodCompareGadget,
+  rankingGadget,
+  heatmapGadget,
+  lineProfileGadget,
+  recentEventsGadget,
+  deviceStatusGadget,
+];
+BUILTIN_GADGETS.forEach(registerGadget);
