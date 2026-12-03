@@ -18,7 +18,7 @@ const hhmm = (iso: string) =>
     hour12: false,
   });
 
-const sinceOf = (text: string | null) =>
+const sinceOf = (text: string | null | undefined) =>
   /since (?:\d{2} \w{3} )?(\d{2}:\d{2})/.exec(text ?? '')?.[1];
 
 async function go(page: Page, path: string) {
