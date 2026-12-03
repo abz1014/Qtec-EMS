@@ -7,6 +7,7 @@ import {
   Field,
   Panel,
   Pill,
+  HScroll,
   Segmented,
   Select,
   Skeleton,
@@ -300,14 +301,14 @@ export function EnergyPage() {
 
       <Panel aria-label="Energy controls">
         <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-          <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
+          <HScroll>
             <Segmented
               aria-label="Range"
               value={preset}
               onChange={pickPreset}
               options={PRESETS.map((p) => ({ value: p.key, label: p.label }))}
             />
-          </div>
+          </HScroll>
           <Segmented
             aria-label="Grain"
             value={effGrain}
@@ -483,12 +484,7 @@ export function EnergyPage() {
           </Panel>
 
           <Panel aria-label="Per-meter breakdown" title="Ranking by meter">
-            <div
-              className="overflow-x-auto"
-              role="region"
-              aria-label="Ranking by meter table"
-              tabIndex={0}
-            >
+            <HScroll role="region" aria-label="Ranking by meter table" tabIndex={0}>
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
                   <tr className="text-left text-xs text-muted">
@@ -628,7 +624,7 @@ export function EnergyPage() {
                   )}
                 </tfoot>
               </table>
-            </div>
+            </HScroll>
           </Panel>
         </>
       )}

@@ -1,4 +1,5 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { HScroll } from './HScroll';
 
 export interface TabItem {
   id: string;
@@ -36,9 +37,17 @@ export function Tabs({ tabs, value, onChange, ...rest }: TabsProps) {
     }
   };
   const active = tabs.find((t) => t.id === value) ?? tabs[0]!;
+  // On a phone the bar scrolls: bring the active tab into view (horizontally only, never the page).
+  useEffect(() => {
+    const el = refs.current[tabs.findIndex((t) => t.id === active.id)];
+    const bar = el?.parentElement;
+    if (!el || !bar) return;
+    const left = el.offsetLeft - (bar.clientWidth - el.offsetWidth) / 2;
+    if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, left);
+  }, [active.id, tabs]);
   return (
     <div>
-      <div role="tablist" aria-label={rest['aria-label']} className="q-tabbar">
+      <HScroll ground="ground" role="tablist" aria-label={rest['aria-label']} className="q-tabbar">
         {tabs.map((t, i) => (
           <button
             key={t.id}
@@ -56,7 +65,7 @@ export function Tabs({ tabs, value, onChange, ...rest }: TabsProps) {
             {t.label}
           </button>
         ))}
-      </div>
+      </HScroll>
       <div role="tabpanel" id={`${base}-p-${active.id}`} aria-labelledby={`${base}-t-${active.id}`}>
         {active.content}
       </div>

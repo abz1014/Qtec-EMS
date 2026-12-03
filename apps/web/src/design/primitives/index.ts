@@ -11,4 +11,5 @@ export * from './EmptyState';
 export * from './Skeleton';
 export * from './Field';
 export * from './DisabledReason';
+export * from './HScroll';
 export * from './RouteSkeleton';

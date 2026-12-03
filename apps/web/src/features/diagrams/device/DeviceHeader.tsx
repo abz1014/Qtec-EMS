@@ -1,5 +1,5 @@
 import { Link, NavLink, useSearchParams } from 'react-router-dom';
-import { Pill } from '@/design';
+import { HScroll, Pill } from '@/design';
 import { useActiveAlarms } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import type { Device } from '@/shared/api/types';
@@ -137,20 +137,24 @@ export function DeviceHeader({
         </div>
       </div>
       {devices && devices.length > 1 && (
-        <nav aria-label="Switch meter" className="-mx-1 mt-3 overflow-x-auto px-1 pb-1">
-          <ul className="flex gap-2">
-            {devices.map((d) => (
-              <li key={d.id}>
-                <NavLink
-                  to={`/diagrams/devices/${encodeURIComponent(d.id)}${suffix}`}
-                  className={({ isActive }) => `q-pill whitespace-nowrap ${isActive ? 'info' : ''}`}
-                >
-                  {d.name}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <HScroll wrapClassName="mt-3">
+          <nav aria-label="Switch meter" className="pb-1">
+            <ul className="flex gap-2">
+              {devices.map((d) => (
+                <li key={d.id}>
+                  <NavLink
+                    to={`/diagrams/devices/${encodeURIComponent(d.id)}${suffix}`}
+                    className={({ isActive }) =>
+                      `q-pill whitespace-nowrap ${isActive ? 'info' : ''}`
+                    }
+                  >
+                    {d.name}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </HScroll>
       )}
     </header>
   );
