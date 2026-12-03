@@ -9,6 +9,7 @@ import { DbModule } from './db/db.module';
 import { APP_CONFIG } from './db/db.service';
 import { DevicesModule } from './devices/devices.module';
 import { HealthController } from './health/health.controller';
+import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { HistoryModule } from './history/history.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
@@ -25,6 +26,7 @@ export class AppModule {
         UsersModule,
         DevicesModule,
         HistoryModule,
+        HierarchyModule,
         OverviewModule,
         LiveModule,
       ],

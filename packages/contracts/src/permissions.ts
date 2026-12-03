@@ -70,6 +70,10 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   'GET /energy': 'data.read',
   'GET /events': 'data.read',
   'GET /data-health': 'data.read',
+  'GET /hierarchy': 'data.read',
+  'PUT /hierarchy': 'hierarchy.write',
+  'GET /hierarchy/revisions': 'data.read',
+  'GET /hierarchy/revisions/:revision': 'data.read',
   'GET /overview': 'data.read',
   'GET /live': 'data.read',
 };
