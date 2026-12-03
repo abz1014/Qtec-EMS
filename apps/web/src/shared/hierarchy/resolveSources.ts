@@ -39,20 +39,32 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
   }
 }
 
-function collect(idx: HierarchyIndex, nodeId: string, out: string[]): 'total' | 'sum' | 'device' {
+/**
+ * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
+ * node's total or sum never includes one.
+ */
+function collect(
+  idx: HierarchyIndex,
+  nodeId: string,
+  out: string[],
+  direct = true,
+): 'total' | 'sum' | 'device' {
   const node = idx.byId.get(nodeId);
   if (!node) return 'sum';
   if (node.kind === 'meter') {
-    if (node.deviceId) out.push(node.deviceId);
+    if (node.deviceId && (direct || !idx.retiredDeviceIds.has(node.deviceId)))
+      out.push(node.deviceId);
     return 'device';
   }
   const kids = idx.children.get(node.id) ?? [];
-  const total = kids.find((k) => k.kind === 'meter' && k.isTotal && k.deviceId);
+  const total = kids.find(
+    (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !idx.retiredDeviceIds.has(k.deviceId),
+  );
   if (total) {
     out.push(total.deviceId as string);
     return 'total';
   }
-  for (const k of kids) collect(idx, k.id, out);
+  for (const k of kids) collect(idx, k.id, out, false);
   return 'sum';
 }
 
@@ -96,4 +108,31 @@ export function resolveSources(
 /** All distinct device ids across resolved sources. */
 export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] {
   return [...new Set(sources.flatMap((s) => s.deviceIds))];
+}
+
+/**
+ * Selection ids with nesting removed: a selected node whose ancestor is also selected is dropped, so a meter
+ * is never added together with its own ancestors or descendants (the ancestor wins). A total meter is a
+ * child of the node it measures, so it is dropped when that node is selected too. Order is preserved;
+ * ids outside the hierarchy (unassigned, unknown) are kept.
+ */
+export function pruneNested(
+  selection: readonly string[],
+  hierarchy: HierarchyResponse | HierarchyIndex,
+): string[] {
+  const idx = 'byId' in hierarchy ? hierarchy : indexHierarchy(hierarchy);
+  const nodeOf = (raw: string) =>
+    raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
+  const chosen = new Set(selection.map(nodeOf));
+  const covered = (raw: string): boolean => {
+    let p = idx.byId.get(nodeOf(raw))?.parentId ?? null;
+    while (p !== null) {
+      if (chosen.has(p)) return true;
+      p = idx.byId.get(p)?.parentId ?? null;
+    }
+    return false;
+  };
+  return [...new Set(selection)].filter(
+    (raw) => raw.startsWith(UNASSIGNED_PREFIX) || !covered(raw),
+  );
 }

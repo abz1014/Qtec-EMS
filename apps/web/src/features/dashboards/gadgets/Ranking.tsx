@@ -162,6 +162,7 @@ function View({ data }: { data: RankingData; ctx: GadgetContext<Options> }) {
 
 export const rankingGadget = defineGadget<RankingData, Options>({
   type: 'ranking',
+  allMeters: true,
   label: 'Ranking',
   description:
     'Devices ranked by energy over the period. Meters that do not measure it are marked.',

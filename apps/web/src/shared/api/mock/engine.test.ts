@@ -14,6 +14,30 @@ describe('mock engine: one series for live values and history', () => {
       expect(live).toBeGreaterThanOrEqual(min);
     }
   });
+  it('a month peak is never below the same meter 1-minute peak today', () => {
+    const now = Date.now();
+    const startOfDay = Math.floor((now + 5 * 3_600_000) / 86_400_000) * 86_400_000 - 5 * 3_600_000;
+    const day = trend('mtr-10', 'p_total', startOfDay, now, 2000)!;
+    const month = trend('mtr-10', 'p_total', now - 30 * 86_400_000, now, 2000)!;
+    expect(day.resolution).toBe('1m');
+    expect(month.resolution).toBe('1h');
+    const peak = (t: NonNullable<typeof day>) =>
+      Math.max(...t.points.filter((p) => p.nGood > 0).map((p) => p.max!));
+    expect(peak(month)).toBeGreaterThanOrEqual(peak(day) - 1e-6);
+  });
+  it('history is deterministic: the same range reads the same twice', () => {
+    const to = Math.floor(Date.now() / 60_000) * 60_000;
+    expect(trend('mtr-10', 'p_total', to - 3_600_000, to)).toEqual(
+      trend('mtr-10', 'p_total', to - 3_600_000, to),
+    );
+  });
+  it('1-minute power history is smooth: no minute differs from the next by more than 2 %', () => {
+    const to = Math.floor(Date.now() / 60_000) * 60_000;
+    const t = trend('mtr-10', 'p_total', to - 6 * 3_600_000, to, 2000)!;
+    const v = t.points.filter((p) => p.nGood > 0).map((p) => p.avg!);
+    for (let i = 1; i < v.length; i++)
+      expect(Math.abs(v[i]! - v[i - 1]!) / v[i - 1]!).toBeLessThan(0.02);
+  });
   it('the daily shape is shared and smooth', () => {
     const a = dayShape(Date.UTC(2026, 11, 3, 6, 0));
     const b = dayShape(Date.UTC(2026, 11, 3, 6, 1));

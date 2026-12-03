@@ -15,9 +15,10 @@ describe('resolveSources', () => {
   it('resolves a node without a total to the sum of its children, recursing', () => {
     const r = one('a');
     expect(r.mode).toBe('sum');
-    expect(r.deviceIds).toEqual(['d1', 'd2', 'd3']);
-    expect(r.meterCount).toBe(3);
-    expect(describeSource(r)).toBe('sum of 3 meters');
+    // d3 is retired: history only, never part of a sum
+    expect(r.deviceIds).toEqual(['d1', 'd2']);
+    expect(r.meterCount).toBe(2);
+    expect(describeSource(r)).toBe('sum of 2 meters');
   });
   it('a child with its own total contributes only that total', () => {
     expect(one('b')).toMatchObject({ mode: 'total', deviceIds: ['d4'] });
@@ -25,8 +26,8 @@ describe('resolveSources', () => {
   it('resolves a meter to its device', () => {
     expect(one('m1')).toMatchObject({ mode: 'device', deviceIds: ['d1'] });
   });
-  it('flags retired devices but keeps them (history)', () => {
-    expect(one('a').retiredDeviceIds).toEqual(['d3']);
+  it('a retired meter is never in a total, but can still be read on its own', () => {
+    expect(one('a').retiredDeviceIds).toEqual([]);
     expect(resolveSources(['retired:m3'], h)[0]).toMatchObject({
       mode: 'device',
       deviceIds: ['d3'],
@@ -46,7 +47,7 @@ describe('resolveSources', () => {
     expect(one('gone')).toMatchObject({ mode: 'unknown', deviceIds: [] });
   });
   it('de-duplicates devices across selections', () => {
-    expect(resolvedDeviceIds(resolveSources(['a', 'm1'], h))).toEqual(['d1', 'd2', 'd3']);
+    expect(resolvedDeviceIds(resolveSources(['a', 'm1'], h))).toEqual(['d1', 'd2']);
   });
   it('singular wording', () => {
     expect(describeSource({ mode: 'sum', meterCount: 1 })).toBe('sum of 1 meter');

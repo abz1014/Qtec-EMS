@@ -102,6 +102,7 @@ function View({ data }: { data: RecentEventsData; ctx: GadgetContext<Options> })
 
 export const recentEventsGadget = defineGadget<RecentEventsData, Options>({
   type: 'recent_events',
+  allMeters: true,
   label: 'Recent events',
   description: 'The latest communication and system events.',
   defaultSpan: 4,
