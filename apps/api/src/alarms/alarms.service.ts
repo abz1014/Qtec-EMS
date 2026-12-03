@@ -101,6 +101,9 @@ function refsFromTags(
   };
 }
 
+/** Called with the site id after the alarm set (raised, cleared, priority or acknowledgement) changed. */
+export type AlarmsChangedListener = (siteId: string) => void;
+
 /**
  * Alarms-lite: limit rules per site, evaluated on the live cache every few seconds (no collector
  * change). State lives in app.alarm so a restart keeps active alarms.
@@ -112,6 +115,7 @@ export class AlarmsService implements OnModuleInit, OnModuleDestroy {
   private readonly refs = new Map<string, { at: number; refs: DeviceRefs }>();
   private timer: NodeJS.Timeout | undefined;
   private busy = false;
+  private readonly listeners = new Set<AlarmsChangedListener>();
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -132,6 +136,26 @@ export class AlarmsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     clearInterval(this.timer);
+  }
+
+  /**
+   * Explicit change hook for consumers such as alarm outputs (and the future Plan B engine). A
+   * listener must not throw or block: errors are swallowed and logged so evaluation never breaks.
+   * Returns an unsubscribe function.
+   */
+  onChange(listener: AlarmsChangedListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emitChange(siteId: string): void {
+    for (const l of this.listeners) {
+      try {
+        l(siteId);
+      } catch (e) {
+        this.log.warn(`alarm change listener failed: ${(e as Error).message}`);
+      }
+    }
   }
 
   // ---- rules -------------------------------------------------------------------------------
@@ -235,6 +259,7 @@ export class AlarmsService implements OnModuleInit, OnModuleDestroy {
   async acknowledge(id: string, by: string, note: string | null): Promise<AlarmDto> {
     const res = await this.repo.acknowledge(id, by, note, new Date());
     if (res.kind === 'not_found') throw new NotFoundException(`alarm "${id}" not found`);
+    this.emitChange(res.record.siteId);
     return toDto(res.record);
   }
 
@@ -363,8 +388,10 @@ export class AlarmsService implements OnModuleInit, OnModuleDestroy {
         { id: a.id, peakValue: a.peakValue, priority: a.priority, direction: a.direction },
       ]),
     );
+    let changed = false;
     for (const act of this.engine.step(now, obs, active)) {
       if (act.type === 'open') {
+        changed = true;
         const o = act.obs;
         try {
           await this.repo.open({
@@ -395,9 +422,12 @@ export class AlarmsService implements OnModuleInit, OnModuleDestroy {
         )
           continue;
         await this.repo.touch(act.id, act);
+        if (act.priority) changed = true;
       } else {
         await this.repo.clear(act.id, new Date(now), act.lastValue);
+        changed = true;
       }
     }
+    if (changed) this.emitChange(siteId);
   }
 }

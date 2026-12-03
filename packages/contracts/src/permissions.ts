@@ -28,6 +28,8 @@ export const PERMISSIONS = {
   "alarms.ack": "operator",
   /** Create/edit/delete alarm rules. */
   "alarms.rules.write": "engineer",
+  /** View, edit and test alarm outputs (the one write path to the plant; see EMS-DOC-001). */
+  "outputs.manage": "admin",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
   /** Read the audit log. */
@@ -98,6 +100,10 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   "POST /alarms/rules": "alarms.rules.write",
   "PUT /alarms/rules/:id": "alarms.rules.write",
   "DELETE /alarms/rules/:id": "alarms.rules.write",
+  "GET /alarm-outputs": "outputs.manage",
+  "PUT /alarm-outputs": "outputs.manage",
+  "GET /alarm-outputs/status": "outputs.manage",
+  "POST /alarm-outputs/:id/test": "outputs.manage",
   "GET /live": "data.read",
 };
 

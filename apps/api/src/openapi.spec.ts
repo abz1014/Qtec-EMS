@@ -45,6 +45,9 @@ describe('openapi.yaml', () => {
         '/alarms/rules',
         '/alarms/rules/{id}',
         '/alarms/{id}/ack',
+        '/alarm-outputs',
+        '/alarm-outputs/status',
+        '/alarm-outputs/{id}/test',
       ].sort(),
     );
     const methods: Record<string, string[]> = {
@@ -63,6 +66,8 @@ describe('openapi.yaml', () => {
       '/alarms/rules': ['get', 'post'],
       '/alarms/rules/{id}': ['put', 'delete'],
       '/alarms/{id}/ack': ['post'],
+      '/alarm-outputs': ['get', 'put'],
+      '/alarm-outputs/{id}/test': ['post'],
     };
     for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
       expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);

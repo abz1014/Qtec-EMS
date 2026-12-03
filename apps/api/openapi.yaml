@@ -209,6 +209,64 @@ paths:
             application/json:
               schema: { type: object, properties: { ok: { type: boolean } } }
         '404': { $ref: '#/components/responses/Error' }
+  /alarm-outputs:
+    get:
+      summary: Configured alarm outputs and whether the feature is enabled (admin)
+      responses:
+        '200':
+          description: outputs
+          content:
+            application/json:
+              schema: { type: object }
+    put:
+      summary: Replace the alarm output list (admin; audited)
+      description: Refuses (422) an output that targets a configured meter connection. Only FC05 and FC06 are ever sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: outputs
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /alarm-outputs/status:
+    get:
+      summary: Last known state of each alarm output (admin)
+      responses:
+        '200':
+          description: statuses
+          content:
+            application/json:
+              schema: { type: object }
+  /alarm-outputs/{id}/test:
+    post:
+      summary: Switch an output on or off by hand (admin; audited; 1 call per second per output)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { state: { type: string, enum: [on, off] } } }
+      responses:
+        '200':
+          description: the new status
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
   /alarms/{id}/ack:
     post:
       summary: Acknowledge an alarm (operator or above; audited)

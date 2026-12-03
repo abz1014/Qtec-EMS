@@ -32,6 +32,15 @@ export interface AppConfig {
   trustProxy?: string[];
   /** Alarm evaluation period in ms (default 2000); 0 disables the timer (tests call evaluateOnce). */
   alarmEvalMs?: number;
+  /**
+   * Alarm outputs (the one write path to the plant, EMS-DOC-001): 'off' (default) never writes and
+   * the Test button answers 409.
+   */
+  alarmOutputs?: 'on' | 'off';
+  /** host:port or host:port/unit entries an alarm output may never target (meter gateways). */
+  alarmOutputDeny?: string[];
+  /** Re-assert period of alarm outputs in ms (default 60 000). Tests shorten it. */
+  alarmOutputReassertMs?: number;
   /** Session idle timeout in ms (default 12 h). Tests shorten it. */
   sessionIdleMs?: number;
   /** Session absolute lifetime in ms (default 7 days). Tests shorten it. */
@@ -95,6 +104,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const auth: 'on' | 'off' = authRaw;
   if (auth === 'off' && !isLoopbackHost(host)) {
     throw new Error(`AUTH=off is only allowed on a loopback API_HOST, got "${host}"`);
+  }
+
+  const outRaw = env.ALARM_OUTPUTS?.trim().toLowerCase() || 'off';
+  if (outRaw !== 'on' && outRaw !== 'off') {
+    throw new Error(`ALARM_OUTPUTS must be "on" or "off", got "${outRaw}"`);
+  }
+  const alarmOutputs: 'on' | 'off' = outRaw;
+  const alarmOutputDeny = (env.ALARM_OUTPUT_DENY ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  for (const entry of alarmOutputDeny) {
+    if (!/^[^\s:]+:\d{1,5}(\/\d{1,3})?$/.test(entry)) {
+      throw new Error(
+        `ALARM_OUTPUT_DENY entry "${entry}" must look like host:port or host:port/unit`,
+      );
+    }
   }
 
   const tlsCertFile = env.TLS_CERT_FILE?.trim() || undefined;
@@ -181,6 +207,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     onlineThresholdS,
     webDist,
     auth,
+    alarmOutputs,
+    alarmOutputDeny: alarmOutputDeny.length > 0 ? alarmOutputDeny : undefined,
     tlsCertFile,
     tlsKeyFile,
     tlsOffload,

@@ -95,6 +95,8 @@ export const AUDIT_ACTIONS = [
   "alarm_rule_create",
   "alarm_rule_update",
   "alarm_rule_delete",
+  "alarm_output_update",
+  "alarm_output_test",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
