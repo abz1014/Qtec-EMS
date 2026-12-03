@@ -5,7 +5,7 @@ import { eventsRoutes } from '@/features/events/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
 import { reportsRoutes } from '@/features/reports/routes';
 import { accountRoutes } from '@/features/account/routes';
-import { usersRoutes } from '@/features/setup/users/routes';
+import { setupRoutes } from '@/features/setup/routes';
 import { AuthRoot, LoginPage, RequireAuth } from './auth';
 import { SourcesPreviewPage } from '@/shared/hierarchy/SourcesPreviewPage';
 import { Shell } from './Shell';
@@ -44,7 +44,7 @@ export const appRoutes: RouteObject[] = [
               ...energyRoutes,
               ...eventsRoutes,
               ...reportsRoutes,
-              ...usersRoutes,
+              ...setupRoutes,
               ...accountRoutes,
               ...legacyRedirects,
               ...(import.meta.env.VITE_MOCK === '1'

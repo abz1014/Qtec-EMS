@@ -19,6 +19,8 @@ export const ROUTES: AppRoute[] = [
   { name: 'alarms-events', path: '/alarms/events', heading: 'Events' },
   { name: 'reports', path: '/reports', heading: 'Reports' },
   { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
+  { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
+  { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
 ];
 
 export const NAV_LABELS = [
@@ -28,6 +30,7 @@ export const NAV_LABELS = [
   'Alarms',
   'Reports',
   'Saved Reports',
+  'Setup',
 ] as const;
 
 export const THEMES = ['light', 'dark'] as const;

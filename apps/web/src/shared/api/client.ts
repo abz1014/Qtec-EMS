@@ -2,7 +2,10 @@ import type {
   EnergyBalance,
   HierarchyDoc,
   HierarchyResponse,
+  HierarchyRevisionDetail,
+  HierarchyRevisionSummary,
   SiteSettings,
+  SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
 import type {
   ChangePasswordRequest,
@@ -164,6 +167,16 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(doc),
       headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
+  hierarchyRevisions: (siteId?: string, limit = 50, signal?: AbortSignal) =>
+    request<HierarchyRevisionSummary[]>('/hierarchy/revisions', { siteId, limit }, { signal }),
+  hierarchyRevision: (revision: number, siteId?: string, signal?: AbortSignal) =>
+    request<HierarchyRevisionDetail>(`/hierarchy/revisions/${revision}`, { siteId }, { signal }),
+  putSiteSettings: (siteId: string, body: SiteSettingsUpdate) =>
+    request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
     }),
   /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
   energyBalance: (

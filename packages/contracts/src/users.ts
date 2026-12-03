@@ -1,14 +1,19 @@
 /** Users admin and audit payloads (EMS-DOC-003 AD-A3 / AD-A5). Timestamps are ISO 8601 UTC. */
-import { z } from 'zod';
-import { RoleSchema } from './auth';
+import { z } from "zod";
+import { RoleSchema } from "./auth";
 
 export const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,64}$/;
 /** Minimum length for any new password (no composition rules: length wins). */
 export const PASSWORD_MIN_LENGTH = 10;
 export const PASSWORD_MAX_LENGTH = 256;
 
-export const UsernameSchema = z.string().regex(USERNAME_PATTERN, '3-64 letters, digits, . _ -');
-export const NewPasswordSchema = z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH);
+export const UsernameSchema = z
+  .string()
+  .regex(USERNAME_PATTERN, "3-64 letters, digits, . _ -");
+export const NewPasswordSchema = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH)
+  .max(PASSWORD_MAX_LENGTH);
 
 /** A user as listed by the admin endpoints. Never contains the password hash. */
 export const UserDtoSchema = z.object({
@@ -44,11 +49,13 @@ export const UpdateUserRequestSchema = z
     disabled: z.boolean().optional(),
     unlock: z.literal(true).optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, { message: 'nothing to change' });
+  .refine((v) => Object.keys(v).length > 0, { message: "nothing to change" });
 export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
 
 /** POST /users/:id/password (admin reset; revokes all of the user's sessions). */
-export const SetPasswordRequestSchema = z.object({ password: NewPasswordSchema });
+export const SetPasswordRequestSchema = z.object({
+  password: NewPasswordSchema,
+});
 export type SetPasswordRequest = z.infer<typeof SetPasswordRequestSchema>;
 
 /** POST /auth/password (self service; keeps the current session, revokes the others). */
@@ -59,21 +66,26 @@ export const ChangePasswordRequestSchema = z.object({
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 
 /** DELETE /users/:id/sessions */
-export const RevokeSessionsResponseSchema = z.object({ revoked: z.number().int() });
-export type RevokeSessionsResponse = z.infer<typeof RevokeSessionsResponseSchema>;
+export const RevokeSessionsResponseSchema = z.object({
+  revoked: z.number().int(),
+});
+export type RevokeSessionsResponse = z.infer<
+  typeof RevokeSessionsResponseSchema
+>;
 
 /** Audit actions written by the API. */
 export const AUDIT_ACTIONS = [
-  'login_ok',
-  'login_fail',
-  'login_locked',
-  'logout',
-  'session_revoke',
-  'password_change',
-  'user_create',
-  'user_update',
-  'user_password_reset',
-  'user_sessions_revoke',
+  "login_ok",
+  "login_fail",
+  "login_locked",
+  "logout",
+  "session_revoke",
+  "password_change",
+  "user_create",
+  "user_update",
+  "user_password_reset",
+  "user_sessions_revoke",
+  "settings_update",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

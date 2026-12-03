@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 /** One site as listed by GET /api/v1/sites. */
 export const SiteSummarySchema = z.object({

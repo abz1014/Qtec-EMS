@@ -4,6 +4,7 @@ import {
   SETTING_EMISSION_FACTOR,
   settingNumber,
   SiteSettings,
+  SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
 import { SettingsRepository } from '../app-db/app.repositories';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -27,5 +28,15 @@ export class SettingsService {
       contractMdiKw: settingNumber(mdi?.value),
       emissionFactorKgPerKwh: settingNumber(ef?.value),
     };
+  }
+
+  /** Stores the given keys as {"v": n} (null clears: stored as {"v": null}) and returns the result. */
+  async updateSite(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
+    const site = await this.sites.resolveSite(siteId);
+    if (patch.contractMdiKw !== undefined)
+      await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw });
+    if (patch.emissionFactorKgPerKwh !== undefined)
+      await this.repo.put(site, SETTING_EMISSION_FACTOR, { v: patch.emissionFactorKgPerKwh });
+    return this.getSite(site);
   }
 }
