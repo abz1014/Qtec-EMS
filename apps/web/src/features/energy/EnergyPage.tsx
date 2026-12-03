@@ -12,12 +12,13 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { useDevices, useEnergy } from '@/shared/api/queries';
+import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import {
   METRICS,
   PRESETS,
+  bucketKwh,
   buildEnergyModel,
   customRange,
   defaultGrain,
@@ -84,15 +85,7 @@ export function EnergyPage() {
   const [customFrom, setCustomFrom] = useState(() => toDateInput(Date.now() - 6 * 86_400_000));
   const [customTo, setCustomTo] = useState(() => toDateInput(Date.now()));
 
-  const meters = useMemo(
-    () => (devices.data ?? []).filter((d) => d.enabled).map((d) => ({ id: d.id, name: d.name })),
-    [devices.data],
-  );
-  const selected = useMemo(
-    () => meters.filter((m) => !excluded.includes(m.id)),
-    [meters, excluded],
-  );
-
+  const info = metricInfo(metric);
   // The range only moves at midnight, so a fresh `now` per preset change is enough.
   const range: Range | null = useMemo(
     () =>
@@ -101,23 +94,48 @@ export function EnergyPage() {
   );
   const hourOk = range ? hourGrainAllowed(range) : true;
   const effGrain: EnergyGrain = grain === 'hour' && !hourOk ? 'day' : grain;
-  const info = metricInfo(metric);
 
-  const energy = useEnergy(
-    {
-      deviceIds: selected.map((m) => m.id),
-      tagKey: metric,
-      from: range ? toSiteIso(range.from) : '',
-      to: range ? toSiteIso(range.to) : '',
-      grain: effGrain,
-    },
+  const node = useNodeEnergy(
+    range
+      ? { tagKey: metric, from: toSiteIso(range.from), to: toSiteIso(range.to), grain: effGrain }
+      : null,
     { refetchMs: preset === 'custom' || preset === 'yesterday' ? false : 60_000 },
   );
+  const energyData = useMemo(() => (node.data ? toEnergy(node.data) : undefined), [node.data]);
+  const tree = useMemo(() => {
+    const nodes = node.data?.nodes ?? [];
+    const root = nodes.find((n) => n.parentId === null);
+    if (!root) return null;
+    const total = nodes.find(
+      (n) => n.parentId === root.nodeId && n.kind === 'meter' && n.isTotal && n.deviceId,
+    );
+    // Meters that are not a Total meter at any level: the children whose shares make 100 %.
+    const placed = new Set(
+      nodes.filter((n) => n.kind === 'meter' && n.deviceId && !n.isTotal).map((n) => n.deviceId!),
+    );
+    return { root, total: total ?? null, placed };
+  }, [node.data]);
+  const meters = useMemo(
+    () =>
+      (devices.data ?? [])
+        .filter((d) => d.enabled && (!tree || tree.placed.has(d.id)))
+        .map((d) => ({ id: d.id, name: d.name })),
+    [devices.data, tree],
+  );
+  const selected = useMemo(
+    () => meters.filter((m) => !excluded.includes(m.id)),
+    [meters, excluded],
+  );
+  const allSelected = selected.length === meters.length;
+  const notInTree = useMemo(() => {
+    const names = new Map((devices.data ?? []).map((d) => [d.id, d.name]));
+    return (node.data?.unassigned ?? []).map((id) => names.get(id) ?? id);
+  }, [node.data, devices.data]);
 
   const model = useMemo(
     () =>
-      range ? buildEnergyModel(energy.data, selected, { range, grain: effGrain, metric }) : null,
-    [energy.data, selected, range, effGrain, metric],
+      range ? buildEnergyModel(energyData, selected, { range, grain: effGrain, metric }) : null,
+    [energyData, selected, range, effGrain, metric],
   );
 
   const pickPreset = (k: PresetKey) => {
@@ -135,10 +153,41 @@ export function EnergyPage() {
     return i < 0 ? 'transparent' : (palette.series[i % palette.series.length] ?? palette.brand);
   };
   const hasData = !!model && model.rows.length > 0;
-  const refreshing = energy.isFetching && !energy.isPending;
-  const total = fmtEnergy(model?.total ?? null, info.unit);
-  const peak = fmtEnergy(model?.peak?.value ?? null, info.unit);
-  const avg = fmtEnergy(model?.avgPerDay ?? null, info.unit);
+  const refreshing = node.isFetching && !node.isPending;
+  // Total in range: the Total meter (or the sum of the top-level nodes without one) when every
+  // meter is shown; the sum of the chosen meters otherwise. Never the Total plus its own feeders.
+  const rootNode = tree?.root;
+  const grandTotal = allSelected && rootNode ? rootNode.total : (model?.total ?? null);
+  const unmetered = allSelected && rootNode ? rootNode.unmeteredTotal : null;
+  const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
+  const total = fmtEnergy(grandTotal, info.unit);
+  const metered = fmtEnergy(model?.total ?? null, info.unit);
+  const unmeteredFmt = fmtEnergy(unmetered, info.unit);
+  const totalMeterId = tree?.total?.deviceId ?? null;
+  const totalLine = useMemo(() => {
+    if (!totalMeterId || !energyData || !model) return null;
+    const t = energyData.tags.find((x) => x.deviceId === totalMeterId);
+    if (!t) return null;
+    const by = new Map(t.series.map((b) => [Date.parse(b.ts), bucketKwh(b, t.unit)]));
+    return model.rows.map((r) => by.get(r.ts) ?? null);
+  }, [totalMeterId, energyData, model]);
+  // Peak and average follow the Total meter when it is drawn; otherwise the sum of the meters.
+  const peakInfo = useMemo(() => {
+    if (!model) return null;
+    if (!(allSelected && totalLine)) return model.peak;
+    let best: { ts: number; value: number; label: string } | null = null;
+    model.rows.forEach((r, i) => {
+      const v = totalLine[i];
+      if (v != null && (!best || v > best.value)) best = { ts: r.ts, value: v, label: r.longLabel };
+    });
+    return best ?? model.peak;
+  }, [model, totalLine, allSelected]);
+  const avgPerDay =
+    model?.avgPerDay != null && model.total && grandTotal !== null
+      ? (model.avgPerDay * grandTotal) / model.total
+      : (model?.avgPerDay ?? null);
+  const peak = fmtEnergy(peakInfo?.value ?? null, info.unit);
+  const avg = fmtEnergy(avgPerDay, info.unit);
   const ranking = useMemo(
     () =>
       [...(model?.meters ?? [])].sort(
@@ -163,19 +212,31 @@ export function EnergyPage() {
       model
         ? buildBarOption({
             categories: model.rows.map((r) => r.label),
-            series: selected.map((m, i) => ({
-              name: m.name,
-              stack: 'energy',
-              color: palette.series[i % palette.series.length],
-              values: model.rows.map((r) => r.cells[m.id]?.value ?? null),
-            })),
+            series: [
+              ...selected.map((m, i) => ({
+                name: m.name,
+                stack: 'energy',
+                color: palette.series[i % palette.series.length],
+                values: model.rows.map((r) => r.cells[m.id]?.value ?? null),
+              })),
+              ...(totalLine && tree?.total
+                ? [
+                    {
+                      name: `${tree.total.name} (total meter)`,
+                      line: true,
+                      color: palette.ink,
+                      values: totalLine,
+                    },
+                  ]
+                : []),
+            ],
             palette,
             reducedMotion: reduced,
             unit: info.unit,
             inProgressIndex: inProgress >= 0 ? inProgress : undefined,
           })
         : null,
-    [model, selected, palette, reduced, info.unit, inProgress],
+    [model, selected, palette, reduced, info.unit, inProgress, totalLine, tree],
   );
 
   return (
@@ -189,7 +250,7 @@ export function EnergyPage() {
         </div>
         <div className="flex items-center gap-3">
           <span role="status" className="text-xs text-muted" aria-live="polite">
-            {refreshing ? 'Refreshing…' : energy.isSuccess ? 'Up to date' : ''}
+            {refreshing ? 'Refreshing…' : node.isSuccess ? 'Up to date' : ''}
           </span>
           <Button
             disabled={!hasData}
@@ -294,20 +355,25 @@ export function EnergyPage() {
             );
           })}
           {devices.isPending && <span className="text-xs text-muted">Loading meters…</span>}
+          {notInTree.length > 0 && (
+            <span className="basis-full text-xs text-muted">
+              Not in the hierarchy, so left out: {notInTree.join(', ')}.
+            </span>
+          )}
         </div>
       </Panel>
 
       {devices.isError ? (
         <EmptyState title="Can't load the meter list" description={`${devices.error.message}.`} />
-      ) : energy.isError && !energy.data ? (
+      ) : node.isError && !node.data ? (
         <div role="alert">
           <EmptyState
             title="Can't load energy data"
-            description={`${energy.error.message}.`}
-            action={<Button onClick={() => void energy.refetch()}>Try again</Button>}
+            description={`${node.error.message}.`}
+            action={<Button onClick={() => void node.refetch()}>Try again</Button>}
           />
         </div>
-      ) : !model || (energy.isPending && selected.length > 0) ? (
+      ) : !model || (node.isPending && selected.length > 0) ? (
         <div role="status" aria-label="Loading energy">
           <Skeleton height={320} />
         </div>
@@ -322,9 +388,16 @@ export function EnergyPage() {
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
               <div>
                 <Tile
-                  label="Total in range"
-                  value={model.total === null ? 'No data' : total.text}
-                  unit={model.total === null ? undefined : total.unit}
+                  label={allSelected ? 'Total in range' : 'Selected meters'}
+                  value={grandTotal === null ? 'No data' : total.text}
+                  unit={grandTotal === null ? undefined : total.unit}
+                  note={
+                    allSelected && tree?.total
+                      ? `${tree.total.name}, total meter`
+                      : allSelected && tree
+                        ? 'Sum of the top-level nodes'
+                        : undefined
+                  }
                 />
                 {model.partialBuckets > 0 && (
                   <div className="mt-1 text-[11px] text-muted">
@@ -335,14 +408,14 @@ export function EnergyPage() {
               </div>
               <Tile
                 label={`Peak ${effGrain}`}
-                value={model.peak ? peak.text : 'No data'}
-                unit={model.peak ? peak.unit : undefined}
-                note={model.peak?.label}
+                value={peakInfo ? peak.text : 'No data'}
+                unit={peakInfo ? peak.unit : undefined}
+                note={peakInfo?.label}
               />
               <Tile
                 label="Average per day"
-                value={model.avgPerDay === null ? 'No data' : avg.text}
-                unit={model.avgPerDay === null ? undefined : avg.unit}
+                value={avgPerDay === null ? 'No data' : avg.text}
+                unit={avgPerDay === null ? undefined : avg.unit}
               />
               <Tile
                 label="Largest share"
@@ -380,7 +453,12 @@ export function EnergyPage() {
           </Panel>
 
           <Panel aria-label="Per-meter breakdown" title="Ranking by meter">
-            <div className="overflow-x-auto">
+            <div
+              className="overflow-x-auto"
+              tabIndex={0}
+              role="region"
+              aria-label="Ranking table, scrolls sideways on narrow screens"
+            >
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
                   <tr className="text-left text-xs text-muted">
@@ -471,15 +549,15 @@ export function EnergyPage() {
                 <tfoot>
                   <tr className="border-t border-[var(--hairline)] font-semibold">
                     <th scope="row" className="py-2.5 pr-3 text-left">
-                      Total
+                      Metered total
                     </th>
                     <td className="q-val py-2.5 pr-3 text-right">
                       {model.total === null ? (
                         '—'
                       ) : (
                         <>
-                          {total.text}{' '}
-                          <span className="text-xs font-normal text-muted">{total.unit}</span>
+                          {metered.text}{' '}
+                          <span className="text-xs font-normal text-muted">{metered.unit}</span>
                         </>
                       )}
                     </td>
@@ -489,6 +567,35 @@ export function EnergyPage() {
                     <td />
                     <td />
                   </tr>
+                  {unmetered !== null && (
+                    <tr className="border-t border-[var(--hairline-soft)]">
+                      <th scope="row" className="py-2.5 pr-3 text-left font-medium">
+                        Unmetered / loss
+                      </th>
+                      <td className="q-val py-2.5 pr-3 text-right">
+                        {unmeteredFmt.text}{' '}
+                        <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
+                      </td>
+                      <td className="q-val py-2.5 pr-3 text-right text-muted">
+                        {unmeteredPct === null ? '—' : `${fmtNumber(unmeteredPct, 1)}% of total`}
+                      </td>
+                      <td />
+                      <td className="py-2.5 text-right text-xs text-muted">Energy balance</td>
+                    </tr>
+                  )}
+                  {allSelected && rootNode?.total != null && tree?.total && (
+                    <tr className="border-t border-[var(--hairline-soft)]">
+                      <th scope="row" className="py-2.5 pr-3 text-left font-medium">
+                        {tree.total.name} (total meter)
+                      </th>
+                      <td className="q-val py-2.5 pr-3 text-right">
+                        {total.text} <span className="text-xs text-muted">{total.unit}</span>
+                      </td>
+                      <td />
+                      <td />
+                      <td className="py-2.5 text-right text-xs text-muted">Reference</td>
+                    </tr>
+                  )}
                 </tfoot>
               </table>
             </div>

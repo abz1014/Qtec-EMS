@@ -10,6 +10,7 @@ import type {
   Trend,
   TrendPoint,
 } from '../types';
+import { BASE_KW, todayKwh } from './series';
 
 /** Simulated PM5500 meters. Development tool only (VITE_MOCK=1); nothing outside this folder imports it. */
 interface Sim {
@@ -20,14 +21,9 @@ interface Sim {
   lead: boolean;
   online: boolean;
   offlineSince: number | null;
-  todayKwh: number;
 }
 
 const now = () => Date.now();
-const hoursSinceMidnightPkt = () => {
-  const p = new Date(now() + 5 * 3600_000);
-  return p.getUTCHours() + p.getUTCMinutes() / 60;
-};
 
 function mk(n: number, name: string, baseKw: number, pf: number, online = true): Sim {
   return {
@@ -45,15 +41,14 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
     lead: false,
     online,
     offlineSince: online ? null : now() - 4 * 3600_000 - 17 * 60_000,
-    todayKwh: baseKw * hoursSinceMidnightPkt() * 0.8,
   };
 }
 
 const sims: Sim[] = [
-  mk(10, 'Main Incomer', 392, 0.96),
-  mk(11, 'Compressor Room', 228, 0.89),
-  mk(12, 'HVAC Plant', 152, 0.93),
-  mk(13, 'Workshop', 36, 0.91, false),
+  mk(10, 'Main Incomer', BASE_KW[10]!, 0.96),
+  mk(11, 'Compressor Room', BASE_KW[11]!, 0.89),
+  mk(12, 'HVAC Plant', BASE_KW[12]!, 0.93),
+  mk(13, 'Workshop', BASE_KW[13]!, 0.91, false),
 ];
 
 export function sample(s: Sim, at = now()): Record<string, number> {
@@ -82,9 +77,9 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     pf_total: pf,
     pf_total_lead: s.lead ? 1 : 0,
     freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
-    e_act_del: s.todayKwh * 1000 + 1_254_000 * (s.device.unit_id - 9),
+    e_act_del: todayKwh(s.device.unit_id) * 1000 + 1_254_000 * (s.device.unit_id - 9),
     e_act_rec: 3_200 * (s.device.unit_id - 9),
-    e_react_del: s.todayKwh * 300 + 402_000 * (s.device.unit_id - 9),
+    e_react_del: todayKwh(s.device.unit_id) * 300 + 402_000 * (s.device.unit_id - 9),
     e_react_rec: 1_100 * (s.device.unit_id - 9),
   };
   (['a', 'b', 'c'] as const).forEach((p, i) => {
@@ -149,7 +144,7 @@ function ovDevice(s: Sim): OverviewDevice {
     online: s.online,
     last_seen: s.online ? iso : new Date(s.offlineSince ?? now()).toISOString(),
     values,
-    today_kwh: s.todayKwh,
+    today_kwh: todayKwh(s.device.unit_id),
     today_complete: s.device.id !== 'mtr-12',
   };
 }
@@ -206,14 +201,13 @@ export function backfill(): LiveUpdate[] {
   return out;
 }
 
-/** One simulated second of updates; also accrues today's kWh. */
+/** One simulated second of updates. */
 export function tick(): LiveUpdate[] {
   const t = new Date().toISOString();
   const out: LiveUpdate[] = [];
   for (const s of sims) {
     if (!s.online) continue;
     const vals = sample(s);
-    s.todayKwh += vals['p_total']! / 3600;
     for (const [key, v] of Object.entries(vals))
       out.push({ device_id: s.device.id, key, v, q: 0, t });
   }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { QualityValue } from '@/design';
-import { useOverview } from '@/shared/api/queries';
+import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
 import type { OverviewDevice } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
@@ -96,9 +96,10 @@ export function buildKpi(
 
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const q = useOverview({ refetchMs: 30_000 });
+  const today = useTodayEnergy();
   const state = lifecycle([q]);
   if (state) return state;
-  const devices = (q.data?.devices ?? []).filter(
+  const devices = withTodayEnergy(q.data?.devices ?? [], today).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
   );
   if (devices.length === 0) return { state: 'empty', reason: NO_SOURCES };

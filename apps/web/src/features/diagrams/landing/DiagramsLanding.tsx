@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { EmptyState, Panel, Skeleton } from '@/design';
-import { useOverview } from '@/shared/api/queries';
+import { useOverview, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
 import { SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
@@ -16,7 +16,18 @@ export function DiagramsLanding() {
   const hierarchy = useHierarchy();
   const overview = useOverview({ refetchMs: useOverviewRefetchMs() });
   const live = useLiveStore((s) => s.devices);
-  const rows = useMemo(() => buildRows(overview.data, live), [overview.data, live]);
+  const today = useTodayEnergy();
+  const rows = useMemo(
+    () =>
+      buildRows(
+        overview.data && {
+          ...overview.data,
+          devices: withTodayEnergy(overview.data.devices, today),
+        },
+        live,
+      ),
+    [overview.data, today, live],
+  );
   const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const groups = useMemo(
     () => (hierarchy.data ? landingGroups(hierarchy.data, selected) : []),

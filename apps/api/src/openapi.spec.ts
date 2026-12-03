@@ -14,6 +14,7 @@ describe('openapi.yaml', () => {
         '/devices/{id}/tags',
         '/devices/{id}/tags/{key}/trend',
         '/energy',
+        '/energy/nodes',
         '/events',
         '/health',
         '/hierarchy',

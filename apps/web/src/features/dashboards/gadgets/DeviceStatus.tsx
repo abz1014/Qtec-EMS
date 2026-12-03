@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { Pill, QualityValue, type ShapeKind } from '@/design';
-import { useDataHealth, useDevices, useOverview } from '@/shared/api/queries';
+import {
+  useDataHealth,
+  useDevices,
+  useOverview,
+  useTodayEnergy,
+  withTodayEnergy,
+} from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
 import { NO_SOURCES, lifecycle } from './data';
@@ -77,12 +83,13 @@ function useDeviceStatus(
   const devices = useDevices();
   const overview = useOverview({ refetchMs: 30_000 });
   const health = useDataHealth();
+  const today = useTodayEnergy();
   // data health is a nicety: its failure leaves the column empty instead of failing the gadget
   const state = lifecycle([devices, overview]);
   if (state) return state;
   const d = buildDeviceStatus(
     devices.data ?? [],
-    (overview.data?.devices ?? []).map((o) => ({ ...o })),
+    withTodayEnergy(overview.data?.devices ?? [], today).map((o) => ({ ...o })),
     health.data?.devices ?? [],
     ctx.deviceIds,
     ctx.options.maxRows,
