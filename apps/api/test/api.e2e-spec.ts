@@ -1,3 +1,4 @@
+import { AppConfig } from '../src/config';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
@@ -5,11 +6,12 @@ import { Fixture, createFixture } from './db-fixture';
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
-const config = (databaseUrl: string) => ({
+const config = (databaseUrl: string): AppConfig => ({
   databaseUrl,
   host: '127.0.0.1',
   port: 0,
   allowRemote: false,
+  auth: 'off',
 });
 
 describe('API e2e', () => {

@@ -4,9 +4,11 @@ Read-only HTTP API for Q-Tech EMS: NestJS 11 on Fastify, TypeScript, `pg`.
 
 ## Auth/roles: next step, pending decisions
 
-**There is no authentication or authorization yet.** The decision on the scheme and roles is
-pending. Until then the server binds `127.0.0.1` only and refuses any non-loopback `API_HOST`
-unless `API_ALLOW_REMOTE=1` is set (a warning is logged). Do not expose it to a network.
+**Authentication is being introduced (EMS-DOC-003, Phase A).** `AUTH` defaults to `on`: the global
+guard denies every route except `@Public()` ones (`/health`) until login lands (A9). For local dev
+and demos set `AUTH=off` (loopback host only; every request acts as `dev (engineer)`). A non-loopback
+`API_HOST` needs `API_ALLOW_REMOTE=1` plus TLS (`TLS_CERT_FILE`+`TLS_KEY_FILE`, or `TLS_OFFLOAD=1`
+behind a TLS proxy), and cannot be combined with `AUTH=off`.
 
 ## Run
 
@@ -20,16 +22,19 @@ DATABASE_URL=postgres://ems_ro:***@127.0.0.1:5432/ems pnpm --filter @qtech-ems/a
 
 ## Environment
 
-| Variable             | Default                                | Meaning                                                                                                                                    |
-| -------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`       | (required)                             | PostgreSQL connection string. The password is never logged.                                                                                |
-| `API_HOST`           | `127.0.0.1`                            | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`.                                                                       |
-| `API_PORT`           | `3000`                                 | Listen port.                                                                                                                               |
-| `API_ALLOW_REMOTE`   | unset                                  | `1` allows a non-loopback `API_HOST` (no auth yet; logs a warning).                                                                        |
-| `DB_ENGINE`          | `postgres`                             | Database engine. Only `postgres` is supported; any other value fails at startup.                                                           |
-| `LIVE_URL`           | `http://127.0.0.1:9108/live/stream`    | Collector SSE stream the `/live` relay reads (`off` disables the relay).                                                                   |
-| `ONLINE_THRESHOLD_S` | `15`                                   | Seconds; a device is online when its newest good stored row is at most this old (0..86400). Keep it above the collector `sample_interval`. |
-| `WEB_DIST`           | `../web/dist` (relative to `apps/api`) | Built web app. Served at `/` when it contains `index.html`.                                                                                |
+| Variable                         | Default                                | Meaning                                                                                                                                    |
+| -------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                   | (required)                             | PostgreSQL connection string. The password is never logged.                                                                                |
+| `API_HOST`                       | `127.0.0.1`                            | Listen address. Non-loopback is refused unless `API_ALLOW_REMOTE=1`.                                                                       |
+| `API_PORT`                       | `3000`                                 | Listen port.                                                                                                                               |
+| `API_ALLOW_REMOTE`               | unset                                  | `1` allows a non-loopback `API_HOST`; requires TLS (below).                                                                                |
+| `AUTH`                           | `on`                                   | `on` or `off`. `off` only on a loopback `API_HOST`.                                                                                        |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | unset                                  | PEM files; serve HTTPS directly. Set both or neither.                                                                                      |
+| `TLS_OFFLOAD`                    | unset                                  | `1`: a reverse proxy terminates TLS (satisfies the remote TLS requirement).                                                                |
+| `DB_ENGINE`                      | `postgres`                             | Database engine. Only `postgres` is supported; any other value fails at startup.                                                           |
+| `LIVE_URL`                       | `http://127.0.0.1:9108/live/stream`    | Collector SSE stream the `/live` relay reads (`off` disables the relay).                                                                   |
+| `ONLINE_THRESHOLD_S`             | `15`                                   | Seconds; a device is online when its newest good stored row is at most this old (0..86400). Keep it above the collector `sample_interval`. |
+| `WEB_DIST`                       | `../web/dist` (relative to `apps/api`) | Built web app. Served at `/` when it contains `index.html`.                                                                                |
 
 Use a **read-only database role** (`SELECT` on `site`, `device`, `tag` and the history tables below). Sessions are also
 opened with `default_transaction_read_only=on`; the pool has at most 5 connections and every

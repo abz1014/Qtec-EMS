@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { ConsoleLogger, LoggerService } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -22,7 +23,17 @@ export async function createApp(
 ): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule.register(config),
-    new FastifyAdapter({ trustProxy: false }),
+    new FastifyAdapter({
+      trustProxy: false,
+      ...(config.tlsCertFile && config.tlsKeyFile
+        ? {
+            https: {
+              cert: readFileSync(config.tlsCertFile),
+              key: readFileSync(config.tlsKeyFile),
+            },
+          }
+        : {}),
+    }),
     { logger },
   );
   app.setGlobalPrefix(GLOBAL_PREFIX);
@@ -33,6 +44,7 @@ export async function createApp(
     spaIndex = readFileSync(join(config.webDist, 'index.html'), 'utf8');
     await app.register(fastifyStatic, { root: config.webDist, wildcard: true });
   }
+  await app.register(fastifyCookie);
   app.useGlobalFilters(new AllExceptionsFilter(spaIndex));
   app.enableShutdownHooks();
   return app;

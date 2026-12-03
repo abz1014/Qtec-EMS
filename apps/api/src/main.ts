@@ -14,15 +14,15 @@ async function bootstrap(): Promise<void> {
   }
 
   const log = new Logger('Bootstrap');
-  if (config.allowRemote) {
+  if (config.auth === 'off') {
     log.warn(
-      `API_ALLOW_REMOTE=1: listening on ${config.host} WITHOUT authentication (not implemented yet)`,
+      'AUTH=off: every request acts as "dev (engineer)"; loopback only, never for production',
     );
   }
   const app = await createApp(config, logger);
   await app.listen(config.port, config.host);
   log.log(
-    `listening on http://${config.host}:${config.port}/api/v1 (db ${redactDsn(config.databaseUrl)})`,
+    `listening on ${config.tlsCertFile ? 'https' : 'http'}://${config.host}:${config.port}/api/v1 (db ${redactDsn(config.databaseUrl)})`,
   );
 }
 
