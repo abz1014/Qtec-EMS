@@ -4,25 +4,45 @@ import { useDataHealth, useOverview } from '@/shared/api/queries';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { DataHealthPill, Pill } from '@/design';
+import { useActiveSite } from '@/shared/site';
+import { ChevronDown } from 'lucide-react';
 
-/** Single site for now; A10 (hierarchy) supplies the real list. */
-export const SITES = [{ id: 'main', name: 'Main site' }];
-
+/**
+ * Site selector fed by GET /sites. With a single site it is a plain label (no chevron, nothing to
+ * choose); with several it is a select that changes the site Setup works on.
+ */
 export function SitePicker() {
+  const { sites, site, setSiteId } = useActiveSite();
+  const name = site?.name ?? 'Site';
+  const label = <span className="text-muted">Site</span>;
+  if (sites.length <= 1) {
+    return (
+      <span className="q-pill gap-2" aria-label={`Site: ${name}`} role="group">
+        {label}
+        <span className="max-w-[9rem] truncate font-semibold">{name}</span>
+      </span>
+    );
+  }
   return (
-    <label className="q-pill gap-2">
-      <span className="text-muted">Site</span>
+    <label className="q-pill relative gap-2 pr-7">
+      {label}
       <select
         aria-label="Site"
-        defaultValue={SITES[0]!.id}
-        className="max-w-[9rem] cursor-pointer truncate bg-transparent font-semibold outline-none"
+        value={site?.id}
+        onChange={(e) => setSiteId(e.target.value)}
+        className="max-w-[9rem] cursor-pointer appearance-none truncate bg-transparent font-semibold outline-none"
       >
-        {SITES.map((s) => (
+        {sites.map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}
           </option>
         ))}
       </select>
+      <ChevronDown
+        size={14}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2.5 text-muted"
+      />
     </label>
   );
 }

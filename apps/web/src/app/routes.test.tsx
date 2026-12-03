@@ -56,6 +56,7 @@ beforeEach(() => {
           permissions: [],
           authEnabled: true,
         });
+      if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Plant' }]);
       if (p.endsWith('/devices')) return json([{ id: 'm1', name: 'Main' }]);
       if (p.endsWith('/overview'))
         return json({
@@ -116,14 +117,14 @@ describe('shell', () => {
     expect(document.getElementById('main')).toBeInTheDocument();
   });
 
-  it('lists the six activities and marks the current one', async () => {
+  it('lists the seven activities and marks the current one', async () => {
     renderAt('/trends/energy');
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(
       within(nav)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Dashboards', 'Diagrams', 'Trends', 'Alarms', 'Reports', 'Saved Reports']);
+    ).toEqual(['Dashboards', 'Diagrams', 'Trends', 'Alarms', 'Reports', 'Saved Reports', 'Setup']);
     expect(within(nav).getByRole('link', { name: 'Trends' })).toHaveAttribute(
       'aria-current',
       'page',

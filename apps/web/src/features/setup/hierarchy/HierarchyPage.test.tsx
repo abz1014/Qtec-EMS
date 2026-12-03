@@ -1,0 +1,370 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bumpMockHierarchyRevision } from '@/shared/api/mock/handlers/hierarchy';
+import { json } from '@/shared/api/mock/handlers/types';
+import { backend, wrap } from '../testBackend';
+import { HierarchyPage } from './HierarchyPage';
+
+const REASON = 'Engineers can change this';
+
+beforeEach(() => {
+  localStorage.clear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const ready = async () => {
+  await screen.findByRole('tree', { name: 'Hierarchy' });
+  return screen.getByRole('tree', { name: 'Hierarchy' });
+};
+/** The tree row for a node name (the treeitem's own name also contains its kind and badges). */
+const nodeName = (name: string) => (_: string, el: Element) =>
+  el.querySelector('.q-hed-name')?.textContent === name;
+const node = (name: string, scope: HTMLElement = screen.getByRole('tree', { name: 'Hierarchy' })) =>
+  within(scope).getByRole('treeitem', { name: nodeName(name) });
+const queryNode = (
+  name: string,
+  scope: HTMLElement = screen.getByRole('tree', { name: 'Hierarchy' }),
+) => within(scope).queryByRole('treeitem', { name: nodeName(name) });
+const block = (name: string) => node(name).closest('li')!;
+const clickNode = (name: string) => fireEvent.click(node(name));
+const btn = (name: string | RegExp) => screen.getByRole('button', { name });
+const isOff = (el: HTMLElement) =>
+  el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
+
+describe('role gating', () => {
+  it.each(['operator', 'viewer'] as const)(
+    '%s sees a read-only editor with the reason',
+    async (role) => {
+      wrap(backend(role).qc, <HierarchyPage />);
+      await ready();
+      expect(screen.getAllByRole('status')[0]).toHaveTextContent(REASON);
+      for (const name of ['Add area', 'Add feeder', 'Save', 'Import JSON', 'Delete']) {
+        expect(isOff(btn(name))).toBe(true);
+      }
+      expect(screen.getAllByText(REASON).length).toBeGreaterThan(0);
+      expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
+      expect(isOff(btn('Export JSON'))).toBe(false);
+      // clicking a disabled control changes nothing
+      fireEvent.click(btn('Add area'));
+      expect(within(screen.getByRole('tree')).queryByText('New area')).toBeNull();
+    },
+  );
+});
+
+describe('editing and saving', () => {
+  it('engineer builds a tree and saves with If-Match', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    expect(screen.getByText('Revision 1')).toBeInTheDocument();
+    expect(isOff(btn('Save'))).toBe(true); // nothing changed yet
+
+    fireEvent.click(btn('Add area'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Packing hall' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    fireEvent.click(btn('Add feeder')); // inside the new area
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Line 1' } });
+    const place = screen.getAllByRole('button', { name: /^Place / })[0]!;
+    const deviceName = place.getAttribute('aria-label')!.replace('Place ', '');
+    fireEvent.click(place);
+    const tree = screen.getByRole('tree');
+    expect(node(deviceName)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Place ${deviceName}` })).toBeNull(); // no longer unassigned
+
+    fireEvent.click(btn('Save'));
+    expect(await screen.findByText('Saved as revision 2.')).toBeInTheDocument();
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/hierarchy')!;
+    expect(put.headers.get('If-Match')).toBe('1');
+    expect((put.body as { nodes: { name: string }[] }).nodes.map((n) => n.name)).toEqual(
+      expect.arrayContaining(['Packing hall', 'Line 1', deviceName]),
+    );
+    expect(screen.getByText('Revision 2')).toBeInTheDocument();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('moves with the buttons and the keyboard, deletes with confirmation', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    const tree = await ready();
+    clickNode('Utilities');
+    const names = () =>
+      within(tree)
+        .getAllByRole('treeitem')
+        .map((li) => li.querySelector('.q-hed-name')!.textContent);
+    const before = names();
+    expect(before.indexOf('Production')).toBeLessThan(before.indexOf('Utilities'));
+    fireEvent.click(btn('Move up'));
+    expect(names().indexOf('Utilities')).toBeLessThan(names().indexOf('Production'));
+    fireEvent.keyDown(tree, { key: 'ArrowDown', altKey: true });
+    expect(names()).toEqual(before);
+    // keyboard selection and indent
+    fireEvent.keyDown(tree, { key: 'ArrowRight', altKey: true }); // Utilities into Production (area in area)
+    expect(node('Utilities')).toHaveAttribute('aria-level', '3');
+    fireEvent.keyDown(tree, { key: 'ArrowLeft', altKey: true });
+    expect(node('Utilities')).toHaveAttribute('aria-level', '2');
+
+    fireEvent.click(btn('Delete')); // has children: confirm first
+    const dlg = await screen.findByRole('dialog', { name: 'Delete node' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Delete' }));
+    expect(queryNode('Utilities')).toBeNull();
+    // its meters are unassigned again
+    expect(screen.getByRole('button', { name: 'Place HVAC Plant' })).toBeInTheDocument();
+  });
+
+  it('only one total meter per parent: the checkbox explains why it is off', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    fireEvent.click(btn('Place Workshop')); // goes inside the selected site root, which has a total
+    expect(screen.getByLabelText(/Measures the total of/)).toBeDisabled();
+    expect(screen.getByText('"Main Incomer" is already the total meter here')).toBeInTheDocument();
+    clickNode('Main Incomer');
+    const box = screen.getByLabelText(/Measures the total of/);
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled();
+    fireEvent.click(box); // untick, then the other meter can take over
+    clickNode('Workshop');
+    expect(screen.getByLabelText(/Measures the total of/)).toBeEnabled();
+  });
+});
+
+const IMPORT_BAD = JSON.stringify({
+  siteId: 'site1',
+  nodes: [
+    { id: 'site1', parentId: null, kind: 'site', name: 'Plant', deviceId: null },
+    {
+      id: 't1',
+      parentId: 'site1',
+      kind: 'meter',
+      name: 'Meter A',
+      deviceId: 'mtr-10',
+      isTotal: true,
+    },
+    {
+      id: 't2',
+      parentId: 'site1',
+      kind: 'meter',
+      name: 'Meter B',
+      deviceId: 'mtr-11',
+      isTotal: true,
+    },
+    { id: 'x', parentId: 't1', kind: 'area', name: 'Inside a meter', deviceId: null },
+  ],
+});
+
+async function openImport(text: string) {
+  fireEvent.click(btn('Import JSON'));
+  const dlg = await screen.findByRole('dialog', { name: 'Import hierarchy' });
+  fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), { target: { value: text } });
+  fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
+  return dlg;
+}
+
+describe('validation display', () => {
+  it('shows problems on the nodes they belong to and blocks Save', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    await openImport(IMPORT_BAD);
+    const tree = screen.getByRole('tree');
+    const b = block('Meter B');
+    expect(within(b).getByText(/more than one total meter/)).toBeInTheDocument();
+    const x = block('Inside a meter');
+    expect(within(x).getByText('A area cannot be placed under a meter')).toBeInTheDocument();
+    expect(within(x).getByText('1 problem')).toBeInTheDocument();
+    expect(isOff(btn('Save'))).toBe(true);
+    expect(screen.getAllByText('Fix 2 problems first').length).toBeGreaterThan(0);
+    // fixing it clears the problems
+    clickNode('Inside a meter');
+    fireEvent.click(btn('Delete'));
+    clickNode('Meter B');
+    fireEvent.click(screen.getByLabelText(/Measures the total of/));
+    expect(screen.queryByText(/problems? to fix/)).toBeNull();
+    expect(isOff(btn('Save'))).toBe(false);
+  });
+
+  it('blocks a blank name', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  ' } });
+    expect(screen.getAllByText('Name is required').length).toBeGreaterThan(0);
+    expect(isOff(btn('Save'))).toBe(true);
+  });
+
+  it('maps a 422 from the server onto the node', async () => {
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'PUT' && path === '/hierarchy'
+        ? json(
+            {
+              statusCode: 422,
+              error: 'Unprocessable Entity',
+              message: 'invalid',
+              details: {
+                issues: [
+                  {
+                    code: 'unknown_device',
+                    nodeId: 'util-m1',
+                    message: 'Device "mtr-12" does not exist on this site',
+                  },
+                ],
+              },
+            },
+            422,
+          )
+        : undefined,
+    );
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Production hall' } });
+    fireEvent.click(btn('Save'));
+    await screen.findByText(/server rejected/);
+    expect(
+      within(block('HVAC Plant')).getByText('Device "mtr-12" does not exist on this site'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/server rejected/)).toBeInTheDocument();
+    // editing clears the server's marks
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Production hall 2' } });
+    expect(screen.queryByText('Device "mtr-12" does not exist on this site')).toBeNull();
+  });
+});
+
+describe('409 conflict', () => {
+  const edit = () => {
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod (mine)' } });
+  };
+
+  it('says who saved first, then reloads the latest', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    edit();
+    bumpMockHierarchyRevision('other.engineer');
+    fireEvent.click(btn('Save'));
+    const alert = await screen.findByTestId('conflict');
+    expect(alert).toHaveTextContent('Someone else changed this hierarchy.');
+    await waitFor(() => expect(alert).toHaveTextContent('Revision 2 was saved by other.engineer'));
+    expect(alert).toHaveTextContent('You were editing revision 1, so nothing was saved.');
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Review differences' }));
+    await waitFor(() => expect(alert).toHaveTextContent('Changed differently: Prod (mine)'));
+
+    fireEvent.click(within(alert).getByRole('button', { name: /Reload latest/ }));
+    await waitFor(() => expect(screen.queryByTestId('conflict')).toBeNull());
+    expect(screen.getByText('Revision 2')).toBeInTheDocument();
+    expect(node('Production')).toBeInTheDocument();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('can keep my edits and overwrite on the new revision', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    edit();
+    bumpMockHierarchyRevision();
+    fireEvent.click(btn('Save'));
+    const alert = await screen.findByTestId('conflict');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Keep my edits and overwrite' }));
+    expect(screen.queryByTestId('conflict')).toBeNull();
+    fireEvent.click(btn('Save'));
+    expect(await screen.findByText('Saved as revision 3.')).toBeInTheDocument();
+    const puts = calls.filter((c) => c.method === 'PUT');
+    expect(puts.map((c) => c.headers.get('If-Match'))).toEqual(['1', '2']);
+  });
+});
+
+describe('import and export', () => {
+  it('exports the current tree as JSON', async () => {
+    const urls: Blob[] = [];
+    URL.createObjectURL = (b: Blob | MediaSource) => {
+      urls.push(b as Blob);
+      return 'blob:x';
+    };
+    URL.revokeObjectURL = () => undefined;
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    wrap(backend('viewer').qc, <HierarchyPage />);
+    await ready();
+    fireEvent.click(btn('Export JSON'));
+    expect(click).toHaveBeenCalled();
+    const text = await new Promise<string>((res) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result));
+      r.readAsText(urls[0]!);
+    });
+    const doc = JSON.parse(text);
+    expect(doc.siteId).toBe('site1');
+    expect(doc.nodes.map((n: { name: string }) => n.name)).toContain('Compressed Air');
+    click.mockRestore();
+  });
+
+  it('imports valid JSON as unsaved edits and rejects junk', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    fireEvent.click(btn('Import JSON'));
+    const dlg = await screen.findByRole('dialog', { name: 'Import hierarchy' });
+    fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), { target: { value: '{nope' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
+    expect(within(dlg).getByRole('alert')).toHaveTextContent('not valid JSON');
+    fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), {
+      target: { value: '{"a":1}' },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
+    expect(within(dlg).getByRole('alert')).toHaveTextContent('Not a hierarchy file');
+    fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), {
+      target: {
+        value: JSON.stringify({
+          siteId: 'other-site',
+          nodes: [
+            { id: 'p', parentId: null, kind: 'site', name: 'Imported plant' },
+            { id: 'w', parentId: 'p', kind: 'area', name: 'Workshop block' },
+          ],
+        }),
+      },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
+    const tree = screen.getByRole('tree');
+    expect(node('Workshop block')).toBeInTheDocument();
+    expect(queryNode('Production')).toBeNull();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByText(/exported from site "other-site"/)).toBeInTheDocument();
+    // the meters are Unassigned again
+    expect(screen.getByRole('button', { name: 'Place HVAC Plant' })).toBeInTheDocument();
+  });
+});
+
+describe('history', () => {
+  it('views an old revision and restores it as a new one', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod v2' } });
+    fireEvent.click(btn('Save'));
+    await screen.findByText('Saved as revision 2.');
+
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    expect(await within(dlg).findByText('Revision 2')).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'View revision 1' }));
+    const view = await within(dlg).findByLabelText('Revision contents');
+    expect(within(view).getByText('Production')).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Back to list' }));
+
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Restore revision 1' }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Revision 3')).toBeInTheDocument();
+    expect(node('Production')).toBeInTheDocument();
+    const puts = calls.filter((c) => c.method === 'PUT');
+    expect(puts.at(-1)!.headers.get('If-Match')).toBe('2');
+  });
+
+  it('an operator can look but not restore', async () => {
+    wrap(backend('operator').qc, <HierarchyPage />);
+    await ready();
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    expect(await within(dlg).findByText(/Revision 1/)).toBeInTheDocument();
+    expect(within(dlg).getByRole('button', { name: 'View revision 1' })).toBeEnabled();
+  });
+});

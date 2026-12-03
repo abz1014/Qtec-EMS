@@ -13,6 +13,7 @@ import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { HistoryModule } from './history/history.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({})
 export class AppModule {
@@ -28,6 +29,7 @@ export class AppModule {
         HistoryModule,
         HierarchyModule,
         OverviewModule,
+        SettingsModule,
         LiveModule,
       ],
       controllers: [HealthController],

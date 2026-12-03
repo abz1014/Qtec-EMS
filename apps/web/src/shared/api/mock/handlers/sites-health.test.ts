@@ -13,7 +13,7 @@ const ask = async (path: string, search = '') => {
 describe('mock sites and data-health', () => {
   it('lists sites', async () => {
     expect(await ask('/sites')).toEqual([
-      { id: 'site-1', name: 'Demo site', timezone: 'Asia/Karachi' },
+      { id: 'site1', name: 'Demo Plant', timezone: 'Asia/Karachi' },
     ]);
   });
 

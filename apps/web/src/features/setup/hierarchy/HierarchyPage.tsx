@@ -1,0 +1,832 @@
+import {
+  validateHierarchy,
+  type HierarchyDoc,
+  type HierarchyIssue,
+  type HierarchyKind,
+  type HierarchyResponse,
+} from '@qtech-ems/contracts';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useDisabledReason } from '@/app/auth';
+import { Button, Dialog, EmptyState, Field, Panel, Pill, Skeleton, TextInput } from '@/design';
+import { errorText } from '@/features/account/errors';
+import { ApiError, api } from '@/shared/api/client';
+import { hierarchyKey, useHierarchy, useSaveHierarchy } from '@/shared/hierarchy';
+import { useActiveSite } from '@/shared/site';
+import '../setup.css';
+import { ConflictPanel, type ConflictState } from './ConflictPanel';
+import { HistoryDialog } from './HistoryDialog';
+import { ImportDialog } from './ImportDialog';
+import {
+  addNode,
+  byId,
+  canContain,
+  childrenOf,
+  diffNodes,
+  fromDocNodes,
+  moveBlocked,
+  moveNode,
+  newId,
+  removeNode,
+  reparent,
+  setTotal,
+  signature,
+  subtreeIds,
+  toEditNodes,
+  totalHolder,
+  type EditNode,
+  type MoveOp,
+} from './tree';
+
+interface Problem {
+  nodeId?: string;
+  message: string;
+}
+
+const KIND_LABEL: Record<HierarchyKind, string> = {
+  site: 'Site',
+  area: 'Area',
+  feeder: 'Feeder',
+  meter: 'Meter',
+};
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function detailsOf(e: unknown): Record<string, unknown> {
+  return e instanceof ApiError && e.body?.details && typeof e.body.details === 'object'
+    ? (e.body.details as Record<string, unknown>)
+    : {};
+}
+
+/** Page: waits for the site list and the hierarchy, then mounts the editor on that snapshot. */
+export function HierarchyPage() {
+  const { site, siteId, isLoading } = useActiveSite();
+  const h = useHierarchy(siteId);
+  return (
+    <div className="grid gap-4 pt-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Hierarchy</h1>
+        {site && <span className="text-sm text-muted">{site.name}</span>}
+      </div>
+      {(isLoading || h.isLoading || (!siteId && !h.isError)) && <Skeleton height={240} />}
+      {h.isError && (
+        <p role="alert" className="text-sm text-bad-text">
+          Could not load the hierarchy.
+        </p>
+      )}
+      {siteId && h.data && (
+        <HierarchyEditor key={siteId} hierarchy={h.data} siteName={site?.name ?? siteId} />
+      )}
+    </div>
+  );
+}
+
+export function HierarchyEditor({
+  hierarchy,
+  siteName,
+}: {
+  hierarchy: HierarchyResponse;
+  siteName: string;
+}) {
+  const siteId = hierarchy.siteId;
+  const qc = useQueryClient();
+  const save = useSaveHierarchy(siteId);
+  const writeReason = useDisabledReason('hierarchy.write');
+  const writable = writeReason === null;
+
+  const [server, setServer] = useState(hierarchy);
+  const [nodes, setNodes] = useState<EditNode[]>(() => toEditNodes(hierarchy.nodes));
+  const [baseSig, setBaseSig] = useState(() => signature(toEditNodes(hierarchy.nodes)));
+  const [rev, setRev] = useState(hierarchy.revision);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [serverIssues, setServerIssues] = useState<HierarchyIssue[]>([]);
+  const [conflict, setConflict] = useState<ConflictState | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dialog, setDialog] = useState<'import' | 'history' | 'delete' | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const nameBox = useRef<HTMLDivElement>(null);
+  const nameInput = () => nameBox.current?.querySelector('input') ?? null;
+  const treeRef = useRef<HTMLUListElement>(null);
+  const focusName = useRef(false);
+
+  const dirty = signature(nodes) !== baseSig;
+
+  const adopt = useCallback((res: HierarchyResponse) => {
+    const n = toEditNodes(res.nodes);
+    setServer(res);
+    setNodes(n);
+    setBaseSig(signature(n));
+    setRev(res.revision);
+    setSelected((s) =>
+      s && n.some((x) => x.id === s) ? s : (n.find((x) => x.parentId === null)?.id ?? null),
+    );
+    setServerIssues([]);
+    setConflict(null);
+    setSaveError(null);
+  }, []);
+
+  // Leaving with unsaved edits asks first (browser level; in-app links are not intercepted).
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (selected === null && nodes.length > 0)
+      setSelected(nodes.find((n) => n.parentId === null)?.id ?? null);
+  }, [nodes, selected]);
+
+  useEffect(() => {
+    if (focusName.current) {
+      focusName.current = false;
+      nameInput()?.focus();
+      nameInput()?.select();
+    }
+  });
+
+  /** Devices the editor knows: placed ones, unassigned, retired. */
+  const devices = useMemo(() => {
+    const m = new Map<string, { name: string; enabled: boolean }>();
+    for (const n of server.nodes)
+      if (n.deviceId) m.set(n.deviceId, { name: n.name, enabled: true });
+    for (const d of server.unassigned) m.set(d.id, { name: d.name, enabled: true });
+    for (const d of server.retired) m.set(d.id, { name: d.name, enabled: false });
+    return m;
+  }, [server]);
+
+  const placed = useMemo(
+    () => new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null)),
+    [nodes],
+  );
+  const unassigned = useMemo(
+    () => [...devices].filter(([id, d]) => d.enabled && !placed.has(id)),
+    [devices, placed],
+  );
+  const retired = useMemo(
+    () => nodes.filter((n) => n.deviceId && devices.get(n.deviceId)?.enabled === false),
+    [nodes, devices],
+  );
+  const retiredIds = useMemo(() => new Set(retired.map((n) => n.id)), [retired]);
+
+  const problems = useMemo(() => {
+    const doc = { siteId, nodes };
+    const known = new Map([...devices.keys()].map((id) => [id, { siteId }]));
+    const list: Problem[] = [...validateHierarchy(doc, { devices: known }), ...serverIssues].map(
+      (i) => ({ nodeId: i.nodeId, message: i.message }),
+    );
+    for (const n of nodes)
+      if (!n.name.trim()) list.push({ nodeId: n.id, message: 'Name is required' });
+    // The same finding from the browser and the server is shown once.
+    const seen = new Set<string>();
+    return list.filter((p) => {
+      const k = `${p.nodeId}|${p.message}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [siteId, nodes, devices, serverIssues]);
+  const problemsByNode = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const p of problems)
+      if (p.nodeId) m.set(p.nodeId, [...(m.get(p.nodeId) ?? []), p.message]);
+    return m;
+  }, [problems]);
+  const generalProblems = problems.filter(
+    (p) => !p.nodeId || !nodes.some((n) => n.id === p.nodeId),
+  );
+
+  const map = useMemo(() => byId(nodes), [nodes]);
+  const sel = selected ? map.get(selected) : undefined;
+
+  // Rows in display order, plus anything not reachable from the root (e.g. a bad import).
+  const { rows, detached } = useMemo(() => {
+    const out: { node: EditNode; depth: number }[] = [];
+    const seen = new Set<string>();
+    const walk = (n: EditNode, depth: number) => {
+      if (seen.has(n.id)) return;
+      seen.add(n.id);
+      out.push({ node: n, depth });
+      for (const c of childrenOf(nodes, n.id)) walk(c, depth + 1);
+    };
+    for (const r of nodes.filter((n) => n.parentId === null)) walk(r, 0);
+    const lost = nodes.filter((n) => !seen.has(n.id));
+    return { rows: out, detached: lost };
+  }, [nodes]);
+
+  const edit = (next: EditNode[], select?: string) => {
+    setNodes(next);
+    setServerIssues([]);
+    setSaveError(null);
+    setNote(null);
+    if (select) setSelected(select);
+  };
+
+  const add = (kind: HierarchyKind, deviceId: string | null = null, name?: string) => {
+    if (!sel) return;
+    const label = name ?? `New ${kind}`;
+    const r = addNode(nodes, sel.id, kind, label, deviceId);
+    edit(r.nodes, r.id);
+    if (!deviceId) focusName.current = true;
+  };
+
+  const createRoot = () => {
+    const id = newId([], siteId);
+    edit(
+      [
+        {
+          id,
+          parentId: null,
+          kind: 'site',
+          name: siteName,
+          deviceId: null,
+          isTotal: false,
+          sortOrder: 0,
+        },
+      ],
+      id,
+    );
+  };
+
+  const move = (op: MoveOp) => {
+    if (selected) edit(moveNode(nodes, selected, op));
+  };
+
+  const doDelete = () => {
+    if (!sel || sel.parentId === null) return;
+    const parent = sel.parentId;
+    edit(removeNode(nodes, sel.id), parent);
+    setDialog(null);
+    treeRef.current?.focus();
+  };
+  const askDelete = () => {
+    if (!sel || sel.parentId === null) return;
+    if (subtreeIds(nodes, sel.id).size > 1) setDialog('delete');
+    else doDelete();
+  };
+
+  const addReason = (kind: HierarchyKind): string | null => {
+    if (writeReason) return writeReason;
+    if (!sel) return 'Select a node first';
+    return canContain(sel, kind) ? null : `A ${kind} cannot go inside a ${sel.kind}`;
+  };
+  const moveReason = (op: MoveOp) =>
+    writeReason ?? (selected ? moveBlocked(nodes, selected, op) : 'Select a node first');
+  const deleteReason =
+    writeReason ??
+    (!sel
+      ? 'Select a node first'
+      : sel.parentId === null
+        ? 'The site root cannot be deleted'
+        : null);
+  const saveReason =
+    writeReason ??
+    (problems.length > 0
+      ? `Fix ${plural(problems.length, 'problem')} first`
+      : !dirty
+        ? 'No changes to save'
+        : null);
+
+  const doSave = async () => {
+    if (saveReason || busy) return;
+    setSaveError(null);
+    setNote(null);
+    try {
+      const doc: HierarchyDoc = { siteId, nodes: nodes.map((n) => ({ ...n })) };
+      const res = await save.mutateAsync({ doc, revision: rev });
+      adopt(res);
+      setNote(`Saved as revision ${res.revision}.`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const current = Number(detailsOf(e).currentRevision ?? rev);
+        const c: ConflictState = { currentRevision: current };
+        setConflict(c);
+        // Who and when are best effort: the history may be unreadable.
+        api
+          .hierarchyRevisions(siteId, 1)
+          .then((l) => setConflict((cur) => (cur ? { ...cur, latest: l[0] } : cur)))
+          .catch(() => undefined);
+      } else if (e instanceof ApiError && e.status === 422) {
+        const issues = detailsOf(e).issues;
+        setServerIssues(Array.isArray(issues) ? (issues as HierarchyIssue[]) : []);
+        setSaveError('The server rejected the hierarchy. Problems are marked on the tree.');
+      } else {
+        setSaveError(errorText(e));
+      }
+    }
+  };
+
+  const latest = () =>
+    qc.fetchQuery({
+      queryKey: hierarchyKey(siteId),
+      queryFn: ({ signal }) => api.hierarchy(siteId, signal),
+      staleTime: 0,
+    });
+
+  const reload = async () => {
+    setBusy(true);
+    try {
+      adopt(await latest());
+      setNote('Loaded the latest saved version.');
+    } catch (e) {
+      setSaveError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const review = async () => {
+    setBusy(true);
+    try {
+      const theirs = await latest();
+      setConflict((c) => (c ? { ...c, diff: diffNodes(nodes, toEditNodes(theirs.nodes)) } : c));
+    } catch (e) {
+      setSaveError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const overwrite = () => {
+    if (!conflict) return;
+    setRev(conflict.currentRevision);
+    setConflict(null);
+    setNote(
+      `Now based on revision ${conflict.currentRevision}. Press Save to overwrite it with your edits.`,
+    );
+  };
+
+  const restore = async (doc: HierarchyDoc) => {
+    const res = await save.mutateAsync({ doc, revision: rev });
+    adopt(res);
+    setNote(`Restored. Saved as revision ${res.revision}.`);
+  };
+
+  const exportJson = () => {
+    const doc = { siteId, nodes: nodes.map((n) => ({ ...n })) };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }),
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hierarchy-${siteId}-rev${rev}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
+    const i = rows.findIndex((r) => r.node.id === selected);
+    const go = (j: number) => {
+      const r = rows[Math.max(0, Math.min(rows.length - 1, j))];
+      if (r) setSelected(r.node.id);
+    };
+    if (e.altKey && writable) {
+      const op = (
+        { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'indent', ArrowLeft: 'outdent' } as const
+      )[e.key as 'ArrowUp'];
+      if (op) {
+        e.preventDefault();
+        move(op);
+      }
+      return;
+    }
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        go(i + 1);
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        go(i - 1);
+        break;
+      case 'Home':
+        e.preventDefault();
+        go(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        go(rows.length - 1);
+        break;
+      case 'F2':
+        if (writable) {
+          e.preventDefault();
+          nameInput()?.focus();
+        }
+        break;
+      case 'Delete':
+        if (writable && !deleteReason) {
+          e.preventDefault();
+          askDelete();
+        }
+        break;
+    }
+  };
+
+  const parentName = sel?.parentId ? map.get(sel.parentId)?.name : undefined;
+  const holder = sel && sel.kind === 'meter' ? totalHolder(nodes, sel.id) : undefined;
+  const totalReason =
+    writeReason ??
+    (holder && !sel?.isTotal ? `"${holder.name}" is already the total meter here` : null);
+
+  const rowView = (n: EditNode, depth: number) => {
+    const msgs = problemsByNode.get(n.id) ?? [];
+    const dev = n.deviceId ? devices.get(n.deviceId) : undefined;
+    const draggable = writable && n.parentId !== null;
+    return (
+      <li key={n.id} role="none" className="q-hed-item">
+        <div
+          role="treeitem"
+          id={`hed-${n.id}`}
+          aria-level={depth + 1}
+          aria-selected={n.id === selected}
+          className={`q-hed-row${n.id === selected ? ' sel' : ''}${overId === n.id ? ' over' : ''}`}
+          style={{ paddingInlineStart: 8 + depth * 18 }}
+          draggable={draggable}
+          onClick={() => {
+            setSelected(n.id);
+            treeRef.current?.focus();
+          }}
+          onDragStart={() => setDragId(n.id)}
+          onDragEnd={() => {
+            setDragId(null);
+            setOverId(null);
+          }}
+          onDragOver={(e) => {
+            if (dragId && dragId !== n.id) {
+              e.preventDefault();
+              setOverId(n.id);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (dragId && writable) edit(reparent(nodes, dragId, n.id), dragId);
+            setDragId(null);
+            setOverId(null);
+          }}
+        >
+          <span className="q-hed-kind">{KIND_LABEL[n.kind]}</span>
+          <span className="q-hed-name font-medium">{n.name || '(unnamed)'}</span>
+          {n.deviceId && <span className="q-hed-sub">{dev && dev.name !== n.name ? `${n.deviceId} (${dev.name})` : n.deviceId}</span>}
+          {n.isTotal && <Pill tone="info">Total</Pill>}
+          {retiredIds.has(n.id) && (
+            <Pill tone="warn" shape>
+              Retired
+            </Pill>
+          )}
+          {msgs.length > 0 && (
+            <Pill tone="bad" shape>
+              {plural(msgs.length, 'problem')}
+            </Pill>
+          )}
+        </div>
+        {msgs.length > 0 && (
+          <ul className="q-hed-issues" aria-label={`Problems with ${n.name || n.id}`}>
+            {msgs.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tone="nd">{rev === 0 ? 'Not saved yet' : `Revision ${rev}`}</Pill>
+        {dirty && (
+          <Pill tone="warn" shape>
+            Unsaved changes
+          </Pill>
+        )}
+        <div className="q-hed-actions ml-auto">
+          <Button onClick={() => setDialog('history')}>History</Button>
+          <Button onClick={exportJson} disabled={nodes.length === 0}>
+            Export JSON
+          </Button>
+          <Button onClick={() => setDialog('import')} disabledReason={writeReason ?? undefined}>
+            Import JSON
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              adopt(server);
+              setNote(null);
+            }}
+            disabledReason={writeReason ?? (dirty ? undefined : 'No changes to discard')}
+          >
+            Discard changes
+          </Button>
+          <Button
+            variant="primary"
+            onClick={doSave}
+            disabled={save.isPending}
+            disabledReason={saveReason ?? undefined}
+          >
+            {save.isPending ? 'Saving...' : 'Save'}
+          </Button>
+        </div>
+      </div>
+
+      {writeReason && (
+        <p role="status" className="q-hed-readonly m-0">
+          <b>{writeReason}.</b> You can look at the hierarchy and export it, but not edit it.
+        </p>
+      )}
+      {note && (
+        <p role="status" className="m-0 text-sm text-muted">
+          {note}
+        </p>
+      )}
+      {saveError && (
+        <p role="alert" className="m-0 text-sm text-bad-text">
+          {saveError}
+        </p>
+      )}
+      {conflict && (
+        <ConflictPanel
+          conflict={conflict}
+          editingRevision={rev}
+          busy={busy}
+          onReload={reload}
+          onReview={review}
+          onOverwrite={overwrite}
+        />
+      )}
+      {generalProblems.length > 0 && (
+        <div role="alert" className="q-hed-notice bad">
+          <b>{plural(generalProblems.length, 'problem')} to fix before saving</b>
+          <ul className="m-0 list-disc pl-5 text-sm">
+            {generalProblems.map((p) => (
+              <li key={`${p.nodeId}|${p.message}`}>{p.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {nodes.length === 0 ? (
+        <Panel>
+          <EmptyState
+            title="No hierarchy yet"
+            description="Start with the site, then add areas and feeders and place your meters. Names are yours to choose."
+            action={
+              <div className="mt-3">
+                <Button
+                  variant="primary"
+                  onClick={createRoot}
+                  disabledReason={writeReason ?? undefined}
+                >
+                  Create site root
+                </Button>
+              </div>
+            }
+          />
+        </Panel>
+      ) : (
+        <div className="q-hed">
+          <Panel title="Tree">
+            <div className="q-hed-bar" role="toolbar" aria-label="Edit tree">
+              <Button
+                size="sm"
+                onClick={() => add('area')}
+                disabledReason={addReason('area') ?? undefined}
+              >
+                Add area
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => add('feeder')}
+                disabledReason={addReason('feeder') ?? undefined}
+              >
+                Add feeder
+              </Button>
+              <span className="sep" aria-hidden="true" />
+              <Button
+                size="sm"
+                onClick={() => move('up')}
+                disabledReason={moveReason('up') ?? undefined}
+              >
+                Move up
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => move('down')}
+                disabledReason={moveReason('down') ?? undefined}
+              >
+                Move down
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => move('indent')}
+                disabledReason={moveReason('indent') ?? undefined}
+              >
+                Indent
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => move('outdent')}
+                disabledReason={moveReason('outdent') ?? undefined}
+              >
+                Outdent
+              </Button>
+              <span className="sep" aria-hidden="true" />
+              <Button size="sm" onClick={askDelete} disabledReason={deleteReason ?? undefined}>
+                Delete
+              </Button>
+            </div>
+            <ul
+              ref={treeRef}
+              role="tree"
+              aria-label="Hierarchy"
+              tabIndex={0}
+              aria-activedescendant={selected ? `hed-${selected}` : undefined}
+              className="q-hed-tree"
+              onKeyDown={onKeyDown}
+            >
+              {rows.map((r) => rowView(r.node, r.depth))}
+              {detached.length > 0 && (
+                <li role="none" className="q-hed-sub px-2 pt-2">
+                  Not connected to the site:
+                </li>
+              )}
+              {detached.map((n) => rowView(n, 0))}
+            </ul>
+            <p className="q-hed-sub m-0 mt-2">
+              Arrow keys select. Alt+Arrow moves the selected node (up, down, indent, outdent). F2
+              renames, Delete removes. You can also drag a node onto a new parent.
+            </p>
+          </Panel>
+
+          <div className="q-hed-side">
+            <Panel title="Selected node">
+              {sel ? (
+                <div className="grid gap-3">
+                  <div ref={nameBox}>
+                    <Field label="Name" error={!sel.name.trim() ? 'Name is required' : undefined}>
+                      <TextInput
+                        value={sel.name}
+                        readOnly={!writable}
+                        onChange={(e) =>
+                          edit(
+                            nodes.map((n) =>
+                              n.id === sel.id ? { ...n, name: e.target.value } : n,
+                            ),
+                          )
+                        }
+                      />
+                    </Field>
+                  </div>
+                  <p className="m-0 text-sm text-muted">
+                    {KIND_LABEL[sel.kind]}
+                    {sel.deviceId && (
+                      <> · meter {devices.get(sel.deviceId)?.name ?? sel.deviceId}</>
+                    )}
+                    {parentName && <> · inside {parentName}</>}
+                  </p>
+                  {sel.kind === 'meter' && (
+                    <>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={sel.isTotal}
+                          disabled={!!totalReason}
+                          aria-describedby="hed-total-hint"
+                          onChange={(e) => edit(setTotal(nodes, sel.id, e.target.checked))}
+                        />
+                        Measures the total of {parentName ?? 'its parent'}
+                      </label>
+                      <span id="hed-total-hint" className="q-hed-sub">
+                        {totalReason ?? 'At most one meter per parent can be its total.'}
+                      </span>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p className="m-0 text-sm text-muted">Select a node in the tree.</p>
+              )}
+            </Panel>
+
+            <Panel title={`Unassigned meters (${unassigned.length})`}>
+              {unassigned.length === 0 ? (
+                <p className="m-0 text-sm text-muted">Every enabled meter is placed in the tree.</p>
+              ) : (
+                <>
+                  <p className="q-hed-sub m-0 mb-1">
+                    {sel && canContain(sel, 'meter')
+                      ? `Place goes inside "${sel.name}".`
+                      : 'Select a site, area or feeder to place a meter inside it.'}
+                  </p>
+                  <ul className="m-0 list-none p-0">
+                    {unassigned.map(([id, d]) => (
+                      <li key={id} className="q-hed-device">
+                        <span className="n text-sm">{d.name}</span>
+                        <Button
+                          size="sm"
+                          aria-label={`Place ${d.name}`}
+                          onClick={() => add('meter', id, d.name)}
+                          disabledReason={addReason('meter') ?? undefined}
+                        >
+                          Place
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Panel>
+
+            <Panel title={`Retired meters (${retired.length})`}>
+              {retired.length === 0 ? (
+                <p className="m-0 text-sm text-muted">No placed meter has been retired.</p>
+              ) : (
+                <>
+                  <p className="q-hed-sub m-0 mb-1">
+                    These meters were removed from the collector configuration. They keep their
+                    place so history stays complete.
+                  </p>
+                  <ul className="m-0 list-none p-0">
+                    {retired.map((n) => (
+                      <li key={n.id} className="q-hed-device">
+                        <span className="n text-sm">{n.name}</span>
+                        <Button
+                          size="sm"
+                          aria-label={`Show ${n.name}`}
+                          onClick={() => setSelected(n.id)}
+                        >
+                          Show
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Panel>
+          </div>
+        </div>
+      )}
+
+      {dialog === 'import' && (
+        <ImportDialog
+          siteId={siteId}
+          onClose={() => setDialog(null)}
+          onImport={(doc, n) => {
+            edit(fromDocNodes(doc.nodes));
+            setSelected(null);
+            setNote(n ?? 'Imported. Review the tree, then press Save.');
+          }}
+        />
+      )}
+      {dialog === 'history' && (
+        <HistoryDialog
+          siteId={siteId}
+          currentRevision={rev}
+          restoreReason={writeReason}
+          dirty={dirty}
+          onRestore={restore}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'delete' && sel && (
+        <DeleteConfirm
+          name={sel.name}
+          count={subtreeIds(nodes, sel.id).size - 1}
+          onCancel={() => setDialog(null)}
+          onConfirm={doDelete}
+        />
+      )}
+    </div>
+  );
+}
+
+function DeleteConfirm({
+  name,
+  count,
+  onCancel,
+  onConfirm,
+}: {
+  name: string;
+  count: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open title="Delete node" onClose={onCancel}>
+      <div className="grid gap-3">
+        <p className="m-0 text-sm">
+          Delete <b>{name}</b> and the {plural(count, 'node')} inside it? Meters inside it go back
+          to Unassigned. Nothing is saved until you press Save.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="primary" onClick={onConfirm}>
+            Delete
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

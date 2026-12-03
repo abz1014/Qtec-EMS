@@ -12,3 +12,4 @@ export * from './sites';
 export * from './permissions';
 export * from './auth';
 export * from './users';
+export * from './settings';
