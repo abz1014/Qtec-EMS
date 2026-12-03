@@ -50,10 +50,10 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
 }
 
 const sims: Sim[] = [
-  mk(10, 'Main Incomer', 412, 0.96),
-  mk(11, 'Compressor Room', 138, 0.89),
-  mk(12, 'HVAC Plant', 96, 0.93),
-  mk(13, 'Workshop', 44, 0.91, false),
+  mk(10, 'Main Incomer', 392, 0.96),
+  mk(11, 'Compressor Room', 228, 0.89),
+  mk(12, 'HVAC Plant', 152, 0.93),
+  mk(13, 'Workshop', 36, 0.91, false),
 ];
 
 export function sample(s: Sim, at = now()): Record<string, number> {

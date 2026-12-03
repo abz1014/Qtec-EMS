@@ -103,7 +103,7 @@ function NodeGadget({ def, gadget, now }: GadgetProps & { def: AnyGadgetDefiniti
     return (
       <GadgetFrame
         title={gadget.title}
-        periodLabel="�"
+        periodLabel="—"
         subtitle={SITE_TIMEZONE}
         status={
           h.isError

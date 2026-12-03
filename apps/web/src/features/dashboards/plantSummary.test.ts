@@ -47,8 +47,8 @@ describe('buildPlantSummary', () => {
       'energy_balance',
       'line_profile',
       'period_compare',
-      'ranking',
       'heatmap',
+      'ranking',
       'recent_events',
     ]);
   });

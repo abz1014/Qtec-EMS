@@ -7,7 +7,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const OFFSET = 5 * HOUR; // Asia/Karachi, no DST
 
-const BASE_KW: Record<number, number> = { 10: 412, 11: 138, 12: 96, 13: 44 };
+const BASE_KW: Record<number, number> = { 10: 392, 11: 228, 12: 152, 13: 36 };
 
 /** Pseudo-random in [0,1) from an integer seed. */
 function rnd(n: number): number {
