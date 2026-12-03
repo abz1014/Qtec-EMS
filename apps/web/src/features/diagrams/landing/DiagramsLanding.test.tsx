@@ -91,11 +91,7 @@ describe('DiagramsLanding', () => {
     expect(screen.getByRole('region', { name: 'Unassigned' })).toBeVisible();
 
     const tree = screen.getByRole('tree', { name: 'Hierarchy' });
-    fireEvent.click(
-      within(tree)
-        .getByRole('treeitem', { name: /^Beta$/ })
-        .querySelector('.q-tree-row')!,
-    );
+    fireEvent.click(within(tree).getByRole('treeitem', { name: /^Beta$/ }));
     const sub = await screen.findByRole('region', { name: 'Beta' });
     expect(within(sub).getByRole('link', { name: /^Beta Total/ })).toHaveAttribute(
       'href',

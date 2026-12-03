@@ -1,5 +1,6 @@
 import type { Overview, OverviewDevice, Quality } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
+import { meterStateOf, type MeterState } from './meterState';
 import type { LiveDevice } from './store';
 
 export interface Reading {
@@ -12,6 +13,8 @@ export interface MeterRow {
   name: string;
   online: boolean;
   lastSeen: string | null;
+  /** The shared meter state; every page reads status from here. */
+  state: MeterState;
   kw: Reading;
   vLn: Reading;
   iAvg: Reading;
@@ -39,20 +42,23 @@ export function buildRows(
       const ov = d.values[key];
       return ov ? { value: ov.value, quality: ov.quality } : MISSING;
     };
+    const state = meterStateOf(online, d.last_seen);
     const lead = read('pf_total_lead');
     return {
       id: d.id,
       name: d.name,
       online,
       lastSeen: d.last_seen,
+      state,
       kw: read('p_total'),
       vLn: read('v_ln_avg'),
       iAvg: read('i_avg'),
       pf: read('pf_total'),
       pfLead: isDisplayable(lead.quality, lead.value) ? lead.value !== 0 : null,
       hz: read('freq'),
-      todayKwh: d.today_kwh,
-      todayComplete: d.today_complete,
+      // a meter that never reported measures nothing: never show energy for it
+      todayKwh: state.kind === 'never' ? null : d.today_kwh,
+      todayComplete: state.kind === 'never' ? false : d.today_complete,
     };
   });
 }

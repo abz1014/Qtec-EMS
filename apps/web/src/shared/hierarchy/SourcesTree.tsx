@@ -52,7 +52,7 @@ export function SourcesTree({
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpanded(items));
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const uid = useId();
-  const refs = useRef(new Map<string, HTMLLIElement>());
+  const refs = useRef(new Map<string, HTMLDivElement>());
   const typed = useRef({ buf: '', at: 0 });
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
@@ -167,36 +167,40 @@ export function SourcesTree({
             ? 0
             : countMeters(item);
       return (
-        <li
-          key={item.key}
-          ref={(el) => {
-            if (el) refs.current.set(item.key, el);
-            else refs.current.delete(item.key);
-          }}
-          role="treeitem"
-          aria-labelledby={`${uid}-${item.key}`}
-          data-key={item.key}
-          aria-level={level}
-          aria-setsize={list.length}
-          aria-posinset={i + 1}
-          aria-expanded={hasKids ? open : undefined}
-          aria-selected={multiple || item.selId !== null ? sel : undefined}
-          tabIndex={item.key === tabKey ? 0 : -1}
-          className={`q-tree-item k-${item.kind}`}
-          onFocus={(e) => {
-            if (e.target === e.currentTarget) setFocusKey(item.key);
-          }}
-          onClick={(e) => {
-            // Nested items bubble: only the innermost treeitem handles the click.
-            if ((e.target as HTMLElement).closest('[role="treeitem"]') !== e.currentTarget) return;
-            focusItem(item.key);
-            if (item.selId) onToggle(item.selId);
-            else if (hasKids) setOpen(item.key, !open);
-          }}
-        >
+        <li key={item.key} role="none">
+          {/* The treeitem is the row, not the <li>: its subtree text is then exactly its own label, so the
+              accessible name matches the visible text. Nested items sit in a sibling group and are
+              related by aria-level/aria-setsize/aria-posinset (the APG flat-tree pattern). */}
           <div
-            className={`q-tree-row${sel ? ' sel' : ''}`}
+            ref={(el) => {
+              if (el) refs.current.set(item.key, el);
+              else refs.current.delete(item.key);
+            }}
+            role="treeitem"
+            aria-labelledby={[
+              `${uid}-${item.key}`,
+              item.isTotal && `${uid}-${item.key}-total`,
+              item.retired && `${uid}-${item.key}-retired`,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            data-key={item.key}
+            aria-level={level}
+            aria-setsize={list.length}
+            aria-posinset={i + 1}
+            aria-expanded={hasKids ? open : undefined}
+            aria-selected={multiple || item.selId !== null ? sel : undefined}
+            tabIndex={item.key === tabKey ? 0 : -1}
+            className={`q-tree-item q-tree-row k-${item.kind}${sel ? ' sel' : ''}`}
             style={{ paddingInlineStart: 8 + (level - 1) * 16 }}
+            onFocus={(e) => {
+              if (e.target === e.currentTarget) setFocusKey(item.key);
+            }}
+            onClick={() => {
+              focusItem(item.key);
+              if (item.selId) onToggle(item.selId);
+              else if (hasKids) setOpen(item.key, !open);
+            }}
           >
             {hasKids ? (
               <button
@@ -216,16 +220,28 @@ export function SourcesTree({
               <span className="q-tree-chev" aria-hidden="true" />
             )}
             {item.selId !== null && (
-              <span className={`q-tree-box${sel ? ' on' : ''}`} aria-hidden="true">
-                {sel ? '✓' : ''}
-              </span>
+              <span className={`q-tree-box${sel ? ' on' : ''}`} aria-hidden="true" />
             )}
             <span id={`${uid}-${item.key}`} className="q-tree-label">
               {item.label}
             </span>
-            {item.isTotal && <Pill tone="info">Total</Pill>}
-            {item.retired && <Pill tone="warn">Retired</Pill>}
-            {item.kind !== 'meter' && meters > 0 && <span className="q-tree-count">{meters}</span>}
+            {/* Whitespace text nodes keep the row's text "Name Total" (flex layout ignores them). */}
+            {item.isTotal && ' '}
+            {item.isTotal && (
+              <span id={`${uid}-${item.key}-total`} className="contents">
+                <Pill tone="info">Total</Pill>
+              </span>
+            )}
+            {item.retired && ' '}
+            {item.retired && (
+              <span id={`${uid}-${item.key}-retired`} className="contents">
+                <Pill tone="warn">Retired</Pill>
+              </span>
+            )}
+            {/* The count is drawn by CSS (::after) so the row's text is exactly its accessible name. */}
+            {item.kind !== 'meter' && meters > 0 && (
+              <span className="q-tree-count" data-count={meters} aria-hidden="true" />
+            )}
           </div>
           {open && (
             <ul role="group" className="q-tree-group">

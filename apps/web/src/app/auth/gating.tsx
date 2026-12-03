@@ -24,6 +24,14 @@ export function permissionReason(permission: Permission): string {
     : `${ROLE_PLURAL[min]} can change this`;
 }
 
+/** Reason shown when a whole page is closed to the user (as opposed to one disabled control). */
+function pageReason(permission: Permission): string {
+  const min = PERMISSIONS[permission];
+  return min === 'admin'
+    ? 'Only administrators can open this page.'
+    : `${ROLE_PLURAL[min]} and above can open this page.`;
+}
+
 /** Null when the current user holds the permission, otherwise the reason text (for DisabledReason). */
 export function useDisabledReason(permission: Permission): string | null {
   const { can } = useAuth();
@@ -57,8 +65,9 @@ export function RequireRole({
       {fallback ?? (
         <div className="mx-auto mt-8 max-w-xl">
           <EmptyState
+            as="h1"
             title="You do not have access to this page"
-            description={permissionReason(permission)}
+            description={pageReason(permission)}
           />
         </div>
       )}

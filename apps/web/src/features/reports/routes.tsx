@@ -7,6 +7,7 @@ function ComingLater({ title, items }: { title: string; items: string[] }) {
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <Panel>
         <EmptyState
+          as="h2"
           title="Not available yet"
           description="Available in a later release."
           action={

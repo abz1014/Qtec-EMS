@@ -14,7 +14,7 @@ async function boot() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <Providers>
-        <RouterProvider router={createAppRouter()} />
+        <RouterProvider router={createAppRouter()} future={{ v7_startTransition: true }} />
       </Providers>
     </StrictMode>,
   );
