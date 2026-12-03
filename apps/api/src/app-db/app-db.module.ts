@@ -3,6 +3,7 @@ import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { AppDbService } from './app-db.service';
 import {
+  AlarmRepository,
   AppRepositorySet,
   AuditRepository,
   HierarchyRepository,
@@ -64,6 +65,11 @@ type AppRepositories = AppRepositorySet;
       useFactory: (r: AppRepositories) => r.library,
     },
     {
+      provide: AlarmRepository,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.alarms,
+    },
+    {
       provide: AuditRepository,
       inject: [APP_REPOSITORIES],
       useFactory: (r: AppRepositories) => r.audit,
@@ -77,6 +83,7 @@ type AppRepositories = AppRepositorySet;
     AuditRepository,
     HierarchyRepository,
     LibraryRepository,
+    AlarmRepository,
   ],
 })
 export class AppDbModule {}

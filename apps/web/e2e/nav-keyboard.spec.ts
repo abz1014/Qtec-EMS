@@ -31,7 +31,7 @@ test('every activity is reachable and activatable by keyboard alone', async ({ p
   const expected: Record<string, string> = {
     Diagrams: '/diagrams',
     Trends: '/trends/energy',
-    Alarms: '/alarms/events',
+    Alarms: '/alarms/active',
     Reports: '/reports',
     'Saved Reports': '/saved-reports',
     Setup: '/setup/hierarchy',

@@ -1,4 +1,5 @@
 import * as engine from './engine';
+import { startMockAlarms } from './alarms';
 import { mockHandlers } from './handlers';
 import { initMockAuth } from './handlers/auth';
 
@@ -40,9 +41,29 @@ class MockEventSource {
   }
 }
 
+/**
+ * Demo faults: `?mockFault=undervoltage:mtr-10` (comma list allowed) at load, and
+ * `window.__qtecMock.setFault('mtr-10', 'undervoltage' | 'overvoltage' | null)` at any time. The Alarms
+ * page's demo panel uses the same hook, so the feature never imports the mock engine.
+ */
+function installFaultHooks(): void {
+  const hook = {
+    setFault: engine.setFault,
+    getFaults: engine.getFaults,
+  };
+  (window as unknown as { __qtecMock: typeof hook }).__qtecMock = hook;
+  const raw = new URLSearchParams(location.search).get('mockFault') ?? '';
+  for (const part of raw.split(',')) {
+    const [fault, id] = part.split(':');
+    if ((fault === 'undervoltage' || fault === 'overvoltage') && id) engine.setFault(id, fault);
+  }
+}
+
 /** Replace fetch (for the endpoints below) and EventSource with simulated ones. */
 export function installMock(): void {
   initMockAuth();
+  installFaultHooks();
+  startMockAlarms();
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = new URL(
