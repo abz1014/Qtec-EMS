@@ -10,6 +10,9 @@ import { ThemeProvider } from './theme';
 vi.mock('@/features/overview/OverviewPage', () => ({ OverviewPage: () => <h1>Overview page</h1> }));
 vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
 vi.mock('@/features/events/EventsPage', () => ({ EventsPage: () => <h1>Events page</h1> }));
+vi.mock('@/features/diagrams/landing/DiagramsLanding', () => ({
+  DiagramsLanding: () => <h1>Diagrams</h1>,
+}));
 vi.mock('@/features/diagrams/device/DevicePage', async () => {
   const { useParams } = await import('react-router-dom');
   return { DevicePage: () => <h1>Meter {useParams().id}</h1> };
