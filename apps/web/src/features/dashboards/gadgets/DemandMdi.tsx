@@ -34,6 +34,23 @@ export interface DemandData {
   peakIsLive: boolean;
 }
 
+/**
+ * Pure: the series the peak is read from, in kW. One meter plots its highest sample per interval; several
+ * meters plot the sum of their interval averages (their individual peaks need not coincide).
+ */
+export function demandPoints(trends: Trend[]): Array<[number, number | null]> {
+  const single = trends.length === 1;
+  return sumPoints(
+    trends.map((t) =>
+      t.points.map((p): [number, number | null] => {
+        const raw = single ? p.max : p.avg;
+        const kw = p.nGood > 0 && raw !== null && Number.isFinite(raw) ? toKw(raw, t.unit) : null;
+        return [Date.parse(p.ts), kw];
+      }),
+    ),
+  );
+}
+
 /** Pure: the peak load over the period and how it compares with the contract MDI. */
 export function buildDemand(
   trends: Trend[],
@@ -43,16 +60,9 @@ export function buildDemand(
   live: { kw: number | null; at: number } | null = null,
 ): DemandData {
   const single = trends.length === 1;
-  const points: Array<[number, number | null]>[] = trends.map((t) =>
-    t.points.map((p): [number, number | null] => {
-      const raw = single ? p.max : p.avg;
-      const kw = p.nGood > 0 && raw !== null && Number.isFinite(raw) ? toKw(raw, t.unit) : null;
-      return [Date.parse(p.ts), kw];
-    }),
-  );
   let peakKw: number | null = null;
   let peakAt: number | null = null;
-  for (const [ts, v] of sumPoints(points))
+  for (const [ts, v] of demandPoints(trends))
     if (v !== null && (peakKw === null || v > peakKw)) {
       peakKw = v;
       peakAt = ts;

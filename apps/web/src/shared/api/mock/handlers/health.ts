@@ -1,4 +1,22 @@
+import * as engine from '../engine';
 import { json, type MockHandler } from './types';
+
+const HOUR = 3_600_000;
+/** Per-meter data health. The Workshop meter has been offline for 4 h; the others lose a little to gaps. */
+const LOSS: Record<string, number> = { 'mtr-10': 0.1, 'mtr-11': 1.1, 'mtr-12': 5.9 };
+
+function perDevice(from: number, to: number) {
+  const span = Math.max(HOUR, to - from);
+  return engine.listDevices().map((d) => {
+    const off = d.id === 'mtr-13' ? Math.min(4 * HOUR, span) / span : 0;
+    const pct = Math.max(0, 100 * (1 - off) - (LOSS[d.id] ?? 0));
+    return {
+      id: d.id,
+      pct: Math.round(pct * 100) / 100,
+      lastGood: new Date(d.id === 'mtr-13' ? to - 4 * HOUR : to).toISOString(),
+    };
+  });
+}
 
 export const healthHandler: MockHandler = ({ path, url }) => {
   if (path === '/health') return json({ status: 'ok', mock: true });
@@ -13,7 +31,17 @@ export const healthHandler: MockHandler = ({ path, url }) => {
         devices: [],
         reason: `node "${nodeId}" has no devices below it`,
       });
-    return json({ pct: 98.4, goodSlots: 14170, expectedSlots: 14400, devices: [] });
+    const to = Date.parse(url.searchParams.get('to') ?? '') || Date.now();
+    const from = Date.parse(url.searchParams.get('from') ?? '') || to - 24 * HOUR;
+    const devices = perDevice(from, to);
+    const pct = devices.reduce((a, d) => a + d.pct, 0) / devices.length;
+    const expectedSlots = Math.round(((to - from) / 60_000) * devices.length);
+    return json({
+      pct: Math.round(pct * 100) / 100,
+      goodSlots: Math.round((expectedSlots * pct) / 100),
+      expectedSlots,
+      devices,
+    });
   }
   return undefined;
 };

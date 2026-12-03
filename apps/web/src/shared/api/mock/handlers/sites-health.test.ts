@@ -18,7 +18,10 @@ describe('mock sites and data-health', () => {
   });
 
   it('data-health with a nodeId answers; an empty node gives null with a reason', async () => {
-    expect(await ask('/data-health', '?nodeId=area-1')).toMatchObject({ pct: 98.4 });
+    expect(await ask('/data-health', '?nodeId=area-1')).toMatchObject({
+      pct: expect.any(Number),
+      devices: expect.arrayContaining([expect.objectContaining({ id: 'mtr-10' })]),
+    });
     expect(await ask('/data-health', '?nodeId=area-empty')).toMatchObject({
       pct: null,
       reason: expect.stringContaining('no devices'),

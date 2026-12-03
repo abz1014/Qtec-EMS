@@ -1,6 +1,15 @@
 import type { Energy, EnergyBucket, EnergyGrain, EventItem, EventsPage } from '../types';
 import { gatewayOutage, listDevices, offlineSinceOf } from './engine';
-import { DAY, HOUR, SITE_OFFSET as OFFSET, energyWh, lastSeenMs, nowMinute, rnd } from './series';
+import {
+  DAY,
+  HOUR,
+  SITE_OFFSET as OFFSET,
+  energyWh,
+  lastSeenMs,
+  nowMinute,
+  reactiveRatio,
+  rnd,
+} from './series';
 
 /** Simulated /energy and /events. Deterministic so screenshots and tests are stable. */
 
@@ -43,7 +52,11 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
         const expected = (end - t) / 60_000;
         if (t > lastSeen) continue;
         const minutes = Math.round((Math.min(end, lastSeen, now) - t) / 60_000);
-        const wh = Math.round(energyWh(dev.unit_id, t, end, now) * scale);
+        const react = key === 'e_react_del';
+        const wh = Math.round(
+          energyWh(dev.unit_id, t, end, now, react ? reactiveRatio : undefined) *
+            (react ? 1 : scale),
+        );
         const seed = Math.floor(t / HOUR) + dev.unit_id * 1000;
         const gap = grain !== 'month' && dev.unit_id === 12 && seed % 19 === 0 ? 3 : 0;
         const reset = grain !== 'month' && dev.unit_id === 11 && seed % 41 === 0 ? 1 : 0;

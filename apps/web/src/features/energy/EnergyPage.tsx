@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import {
   Button,
@@ -78,12 +79,31 @@ export function EnergyPage() {
   const palette = useChartPalette();
   const reduced = useReducedMotion();
   const devices = useDevices();
-  const [preset, setPreset] = useState<PresetKey>('today');
-  const [grain, setGrain] = useState<EnergyGrain>('hour');
-  const [metric, setMetric] = useState<MetricKey>('e_act_del');
+  // A link can preselect the view: ?preset=today|yesterday|7d|month|30d|custom&from=&to=&metric=&meters=a,b
+  const [params] = useSearchParams();
+  const [preset, setPreset] = useState<PresetKey>(() => {
+    const p = params.get('preset');
+    return PRESETS.some((x) => x.key === p) ? (p as PresetKey) : 'today';
+  });
+  const [grain, setGrain] = useState<EnergyGrain>(() => {
+    const p = params.get('preset');
+    return PRESETS.some((x) => x.key === p) && p !== 'custom'
+      ? defaultGrain(p as PresetKey)
+      : 'hour';
+  });
+  const [metric, setMetric] = useState<MetricKey>(() => {
+    const m = params.get('metric');
+    return METRICS.some((x) => x.key === m) ? (m as MetricKey) : 'e_act_del';
+  });
   const [excluded, setExcluded] = useState<string[]>([]);
-  const [customFrom, setCustomFrom] = useState(() => toDateInput(Date.now() - 6 * 86_400_000));
-  const [customTo, setCustomTo] = useState(() => toDateInput(Date.now()));
+  const dateParam = (k: string, fallback: number) => {
+    const v = params.get(k);
+    return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : toDateInput(fallback);
+  };
+  const [customFrom, setCustomFrom] = useState(() =>
+    dateParam('from', Date.now() - 6 * 86_400_000),
+  );
+  const [customTo, setCustomTo] = useState(() => dateParam('to', Date.now()));
 
   const info = metricInfo(metric);
   // The range only moves at midnight, so a fresh `now` per preset change is enough.
@@ -127,6 +147,16 @@ export function EnergyPage() {
     [meters, excluded],
   );
   const allSelected = selected.length === meters.length;
+  // apply ?meters= once, when the meter list is known (at least one meter always stays selected)
+  const meterParam = params.get('meters');
+  const meterParamApplied = useRef(false);
+  useEffect(() => {
+    if (meterParamApplied.current || !meterParam || meters.length === 0) return;
+    meterParamApplied.current = true;
+    const want = new Set(meterParam.split(','));
+    if (meters.some((m) => want.has(m.id)))
+      setExcluded(meters.filter((m) => !want.has(m.id)).map((m) => m.id));
+  }, [meterParam, meters]);
   const notInTree = useMemo(() => {
     const names = new Map((devices.data ?? []).map((d) => [d.id, d.name]));
     return (node.data?.unassigned ?? []).map((id) => names.get(id) ?? id);

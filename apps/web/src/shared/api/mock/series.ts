@@ -32,9 +32,17 @@ export function rnd(n: number): number {
 }
 
 /** Plant load shape: a working-day curve with a night base. */
-function shape(hour: number): number {
+export function shape(hour: number): number {
   const day = Math.exp(-(((hour - 13) / 5.5) ** 2));
-  return 0.45 + 0.7 * day;
+  return 0.4 + 0.5 * day;
+}
+
+/**
+ * Reactive-to-active energy ratio by hour: a lightly loaded plant draws relatively more reactive power, so
+ * the power factor dips below 0.90 overnight and recovers (about 0.96) at the daytime peak.
+ */
+export function reactiveRatio(hour: number): number {
+  return 0.29 + 0.3 * (1 - (shape(hour) - 0.4) / 0.5);
 }
 
 /** Real consumption in kWh of one feeder load in the hour starting at `hourStart`. */
@@ -59,13 +67,23 @@ export function lastSeenMs(unit: number, now: number): number {
 export const nowMinute = (now = Date.now()) => Math.floor(now / 60_000) * 60_000;
 
 /** Energy in Wh the unit's meter recorded in [start, end), clipped to what it has reported. */
-export function energyWh(unit: number, start: number, end: number, now = Date.now()): number {
+export function energyWh(
+  unit: number,
+  start: number,
+  end: number,
+  now = Date.now(),
+  /** Optional per-hour multiplier by site hour of day (e.g. the reactive/active ratio). */
+  weight: (hour: number) => number = () => 1,
+): number {
   const stop = Math.min(end, lastSeenMs(unit, nowMinute(now)));
   let kwh = 0;
   for (let s = Math.floor((start + SITE_OFFSET) / HOUR) * HOUR - SITE_OFFSET; s < stop; s += HOUR) {
     const lo = Math.max(s, start);
     const hi = Math.min(s + HOUR, stop);
-    if (hi > lo) kwh += hourKwh(unit, s) * ((hi - lo) / HOUR);
+    if (hi > lo) {
+      const h = new Date(s + SITE_OFFSET).getUTCHours();
+      kwh += hourKwh(unit, s) * weight(h) * ((hi - lo) / HOUR);
+    }
   }
   return Math.round(kwh * 1000);
 }
