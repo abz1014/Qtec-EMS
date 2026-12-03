@@ -95,7 +95,12 @@ test('Setup nav links Hierarchy, Site settings and Users', async ({ page }) => {
   await settle(page);
   await expect(page).toHaveURL(/\/setup\/hierarchy$/);
   const sub = page.getByRole('navigation', { name: 'Setup' });
-  await expect(sub.getByRole('link')).toHaveText(['Hierarchy', 'Site settings', 'Users']);
+  await expect(sub.getByRole('link')).toHaveText([
+    'Hierarchy',
+    'Site settings',
+    'Alarm rules',
+    'Users',
+  ]);
   await sub.getByRole('link', { name: 'Users' }).click();
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
 });

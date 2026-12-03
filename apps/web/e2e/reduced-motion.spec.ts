@@ -45,5 +45,5 @@ test('pages remain fully usable with motion reduced', async ({ page }) => {
   await page.goto('/trends/energy');
   await expect(page.getByRole('heading', { level: 1, name: 'Energy' })).toBeVisible();
   await page.getByRole('link', { name: 'Alarms' }).click();
-  await expect(page).toHaveURL(/\/alarms\/events$/);
+  await expect(page).toHaveURL(/\/alarms\/active$/);
 });

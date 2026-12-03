@@ -1,7 +1,7 @@
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { dashboardsRoutes } from '@/features/dashboards/routes';
 import { energyRoutes } from '@/features/energy/routes';
-import { eventsRoutes } from '@/features/events/routes';
+import { alarmsRoutes } from '@/features/alarms/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
 import { reportsRoutes } from '@/features/reports/routes';
 import { accountRoutes } from '@/features/account/routes';
@@ -24,7 +24,6 @@ export const legacyRedirects: RouteObject[] = [
   { path: '/events', element: <Navigate to="/alarms/events" replace /> },
   // Activity landings that have a single page for now.
   { path: '/trends', element: <Navigate to="/trends/energy" replace /> },
-  { path: '/alarms', element: <Navigate to="/alarms/events" replace /> },
 ];
 
 /** Each feature exports its own route array; compose them here and add a nav entry in nav.ts. */
@@ -42,7 +41,7 @@ export const appRoutes: RouteObject[] = [
               ...dashboardsRoutes,
               ...diagramsRoutes,
               ...energyRoutes,
-              ...eventsRoutes,
+              ...alarmsRoutes,
               ...reportsRoutes,
               ...setupRoutes,
               ...accountRoutes,
