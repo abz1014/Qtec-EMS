@@ -17,6 +17,7 @@ import type {
   EventsPage,
   Health,
   Overview,
+  SiteSummary,
   Trend,
   ApiErrorBody,
 } from './types';
@@ -31,6 +32,8 @@ export interface DataHealth {
   goodSlots: number;
   expectedSlots: number;
   devices: { id: string; pct: number; lastGood: string | null }[];
+  /** Why pct is null (nodeId queries). */
+  reason?: string;
 }
 
 export class ApiError extends Error {
@@ -98,8 +101,11 @@ const enc = encodeURIComponent;
 export const api = {
   health: (signal?: AbortSignal) => request<Health>('/health', undefined, { signal }),
   overview: (signal?: AbortSignal) => request<Overview>('/overview', undefined, { signal }),
-  dataHealth: (q: { from: string; to: string }, signal?: AbortSignal) =>
-    request<DataHealth>('/data-health', q, { signal }),
+  sites: (signal?: AbortSignal) => request<SiteSummary[]>('/sites', undefined, { signal }),
+  dataHealth: (
+    q: { from: string; to: string; siteId?: string; nodeId?: string },
+    signal?: AbortSignal,
+  ) => request<DataHealth>('/data-health', q, { signal }),
   devices: (signal?: AbortSignal) => request<Device[]>('/devices', undefined, { signal }),
   device: (id: string, signal?: AbortSignal) =>
     request<Device>(`/devices/${enc(id)}`, undefined, { signal }),

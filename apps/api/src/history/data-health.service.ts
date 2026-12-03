@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataHealthQuery } from './dto';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
 
 export interface DeviceHealthDto {
@@ -16,6 +17,8 @@ export interface DataHealthDto {
   goodSlots: number;
   expectedSlots: number;
   devices: DeviceHealthDto[];
+  /** Why pct is null, when it is. */
+  reason?: string;
 }
 
 export const DATA_HEALTH_TTL_MS = 60_000;
@@ -39,7 +42,10 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 export class DataHealthService {
   private readonly cache = new Map<string, { at: number; value: DataHealthDto }>();
 
-  constructor(private readonly repo: HistoryRepository) {}
+  constructor(
+    private readonly repo: HistoryRepository,
+    private readonly hierarchy: HierarchyService,
+  ) {}
 
   /** Overridable clock for tests. */
   now(): number {
@@ -47,8 +53,7 @@ export class DataHealthService {
   }
 
   async summary(q: DataHealthQuery): Promise<DataHealthDto> {
-    // TODO(A10): key by nodeId and resolve its device set through HierarchyRepository.
-    const key = `${q.siteId ?? '*'}|${q.from.getTime()}|${q.to.getTime()}`;
+    const key = `${q.nodeId ?? ''}|${q.siteId ?? '*'}|${q.from.getTime()}|${q.to.getTime()}`;
     const t = this.now();
     const hit = this.cache.get(key);
     if (hit && t - hit.at < DATA_HEALTH_TTL_MS) return hit.value;
@@ -64,7 +69,25 @@ export class DataHealthService {
 
   private async compute(q: DataHealthQuery): Promise<DataHealthDto> {
     const minutes = minutesInRange(q.from, q.to);
-    const counts = await this.repo.analogTagCounts(q.siteId ?? null);
+    let siteId = q.siteId ?? null;
+    let subtree: Set<string> | null = null;
+    if (q.nodeId !== undefined) {
+      // Unknown node -> 404 from the hierarchy service.
+      const sub = await this.hierarchy.subtreeDevices(q.nodeId, q.siteId);
+      siteId = sub.siteId;
+      if (sub.deviceIds.length === 0) {
+        return {
+          pct: null,
+          goodSlots: 0,
+          expectedSlots: 0,
+          devices: [],
+          reason: `node "${q.nodeId}" has no devices below it`,
+        };
+      }
+      subtree = new Set(sub.deviceIds);
+    }
+    let counts = await this.repo.analogTagCounts(siteId);
+    if (subtree) counts = counts.filter((c) => subtree.has(c.device_id));
     const rows = await this.repo.dataHealth(
       counts.map((c) => c.device_id),
       q.from,
@@ -86,11 +109,15 @@ export class DataHealthService {
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
       };
     });
-    return {
+    const out: DataHealthDto = {
       pct: expected > 0 ? round2((100 * good) / expected) : null,
       goodSlots: good,
       expectedSlots: expected,
       devices,
     };
+    if (out.pct === null && q.nodeId !== undefined) {
+      out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
+    }
+    return out;
   }
 }

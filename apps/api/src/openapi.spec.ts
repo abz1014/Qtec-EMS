@@ -23,6 +23,7 @@ describe('openapi.yaml', () => {
         '/devices/{id}/latest',
         '/live',
         '/overview',
+        '/sites',
         '/auth/login',
         '/auth/logout',
         '/auth/me',
