@@ -92,9 +92,9 @@ describe('DashboardRenderer', () => {
     fake();
     render(<DashboardRenderer doc={doc} now={NOW} />);
     expect(screen.getByTestId('fake-a')).toHaveTextContent('3|custom|p_total|Last 7 d');
-    // no sources = all devices (null); default options; explicit measurement
+    // no sources = the site total meter (one device); default options; explicit measurement
     expect(screen.getByTestId('fake-b')).toHaveTextContent(
-      '-1|default|q_total|Today over yesterday',
+      '1|default|q_total|Today over yesterday',
     );
   });
 

@@ -156,10 +156,12 @@ function NodeGadget({
 }: GadgetProps & { def: AnyGadgetDefinition }) {
   const h = useHierarchy();
   const resolved = useMemo(
-    () => resolveGadgetSources(gadget.sources, h.data),
-    [gadget.sources, h.data],
+    () => resolveGadgetSources(gadget.sources, h.data, { allMeters: def.allMeters }),
+    [gadget.sources, h.data, def.allMeters],
   );
-  if (h.isPending || h.isError)
+  // with no sources the hierarchy only names the site total: if it cannot load, read every enabled meter
+  const optional = gadget.sources.length === 0;
+  if (h.isPending || (h.isError && !optional))
     return (
       <GadgetFrame
         title={gadget.title}
@@ -199,7 +201,10 @@ function PlainGadget({
   onMaximize,
   onPeriod,
 }: GadgetProps & { def: AnyGadgetDefinition }) {
-  const resolved = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
+  const resolved = useMemo(
+    () => resolveGadgetSources(gadget.sources, null, { allMeters: def.allMeters }),
+    [gadget.sources, def.allMeters],
+  );
   return (
     <GadgetBody
       key={gadget.type}
@@ -229,7 +234,7 @@ export function Gadget({ gadget, now }: GadgetProps) {
     periodHost ? periodHost.setPeriod(gadget.id, p) : setLocalPeriod(p);
   return (
     <>
-      {hasNodeSources(shown.sources) ? (
+      {hasNodeSources(shown.sources) && !(def.allMeters && shown.sources.length === 0) ? (
         <NodeGadget
           def={def}
           gadget={shown}

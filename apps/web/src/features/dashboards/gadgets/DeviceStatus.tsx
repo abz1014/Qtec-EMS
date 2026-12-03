@@ -160,6 +160,7 @@ function View({
 
 export const deviceStatusGadget = defineGadget<DeviceStatusData & { total: number }, Options>({
   type: 'device_status',
+  allMeters: true,
   label: 'Device status',
   description: 'Connection state, today’s energy and 24 h data health per device.',
   defaultSpan: 6,

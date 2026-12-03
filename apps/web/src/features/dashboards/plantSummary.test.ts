@@ -93,8 +93,29 @@ describe('buildPlantSummary', () => {
 });
 
 describe('resolveGadgetSources', () => {
-  it('no sources reads all enabled devices', () => {
-    expect(resolveGadgetSources([], testHierarchy())).toEqual({ deviceIds: null, groups: null });
+  it('no sources means the site total meter, not every meter', () => {
+    const r = resolveGadgetSources([], testHierarchy());
+    expect(r.deviceIds).toEqual(['d-main']);
+    expect(r.groups![0]).toMatchObject({ mode: 'total' });
+  });
+  it('no sources on a fleet gadget, or without a hierarchy, still reads every enabled device', () => {
+    expect(resolveGadgetSources([], testHierarchy(), { allMeters: true })).toEqual({
+      deviceIds: null,
+      groups: null,
+    });
+    expect(resolveGadgetSources([])).toEqual({ deviceIds: null, groups: null });
+  });
+  it('a meter is never added with its ancestor: the ancestor wins', () => {
+    const r = resolveGadgetSources(
+      [
+        { kind: 'node', id: 'm1' },
+        { kind: 'node', id: 's' },
+        { kind: 'device', id: 'd-main' },
+      ],
+      testHierarchy(),
+    );
+    expect(r.deviceIds).toEqual(['d-main']);
+    expect(r.groups!.map((g) => g.selectionId)).toEqual(['s']);
   });
   it('a node with a total meter resolves to that meter only', () => {
     const r = resolveGadgetSources([{ kind: 'node', id: 's' }], testHierarchy());
@@ -104,7 +125,7 @@ describe('resolveGadgetSources', () => {
   it('a node without one is the sum of what is below it', () => {
     const r = resolveGadgetSources([{ kind: 'node', id: 'a' }], testHierarchy());
     expect(r.groups![0]).toMatchObject({ mode: 'sum' });
-    expect(r.deviceIds).toEqual(['d1', 'd2', 'd3']);
+    expect(r.deviceIds).toEqual(['d1', 'd2']);
   });
   it('mixes devices and nodes, de-duplicating', () => {
     const r = resolveGadgetSources(
@@ -114,7 +135,7 @@ describe('resolveGadgetSources', () => {
       ],
       testHierarchy(),
     );
-    expect(r.deviceIds).toEqual(['d1', 'd2', 'd3']);
+    expect(r.deviceIds).toEqual(['d1', 'd2']);
   });
   it('a node that is not in the hierarchy resolves to nothing', () => {
     const r = resolveGadgetSources([{ kind: 'node', id: 'gone' }], testHierarchy());

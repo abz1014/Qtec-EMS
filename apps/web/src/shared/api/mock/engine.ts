@@ -96,19 +96,28 @@ export function setFault(deviceId: string, fault: MockFault | null): void {
 }
 export const getFaults = (): Record<string, MockFault> => Object.fromEntries(faults);
 
+/**
+ * Deterministic per-second jitter in 0..1. History is rebuilt on every request, so a random jitter made the
+ * same minute read differently each time (and a period's peak could disagree with the day's peak).
+ */
+function noise(at: number, salt: number): number {
+  const x = Math.sin(Math.floor(at / 1000) * 12.9898 + salt * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
 export function sample(s: Sim, at = now()): Record<string, number> {
   const t = at / 1000;
   const kw =
     s.baseKw *
     dayShape(at) *
     (1 +
-      0.07 * Math.sin(t / 23 + s.phase) +
-      0.012 * Math.sin(t / 5 + s.phase * 2) +
-      (Math.random() - 0.5) * 0.004);
+      0.05 * Math.sin(t / 1100 + s.phase) +
+      0.012 * Math.sin(t / 310 + s.phase * 2) +
+      (noise(at, 1) - 0.5) * 0.004);
   const fault = faults.get(s.device.id);
   // a fault only shapes the live readings and the last minute of history, never older stored data
   const faultV = fault && at > now() - 60_000 ? FAULT_VOLTS[fault] : 0;
-  const v = 230 + faultV + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.15;
+  const v = 230 + faultV + 1.6 * Math.sin(t / 900 + s.phase) + (noise(at, 2) - 0.5) * 0.15;
   // power factor sags a little at light load (capacitors/reactive share), like a real plant
   const pf = Math.min(
     0.995,
@@ -136,9 +145,9 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     pf_total_lead: s.lead ? 1 : 0,
     freq:
       50 +
-      0.05 * Math.sin(t / 13) +
+      0.05 * Math.sin(t / 420) +
       0.08 * Math.sin(t / 1500 + s.phase) +
-      (Math.random() - 0.5) * 0.02,
+      (noise(at, 3) - 0.5) * 0.02,
     // lifetime counter: 45 days of this meter's energy before today, so it always exceeds any trend window
     e_act_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 1000,
     e_act_rec: 3_200 * (s.device.unit_id - 9),
@@ -324,22 +333,38 @@ export function trend(
   const step = stepOf[resolution];
   const points: TrendPoint[] = [];
   const stride = 1;
+  const cutoff = offlineSinceOf(id);
+  // daily buckets sample every 10 minutes to keep a year of them cheap
+  const subStep = step > 3_600_000 ? 600_000 : 60_000;
   for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
-    const outage = inMockOutage(t);
-    if (!s.online || outage) {
+    // an offline meter has history up to the moment it stopped answering, and nothing after
+    const down = (m: number) => inMockOutage(m) || (cutoff !== null && m >= cutoff);
+    if (down(t)) {
       points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
       continue;
     }
-    // load shape and jitter come from the same series as live readings (see sample/dayShape)
-    const scaled = sample(s, t)[key]!;
+    // load shape and jitter come from the same series as live readings (see sample/dayShape). A coarser
+    // bucket is built from the 1-minute samples inside it, so its max is never below a 1-minute peak.
     const rel = key.startsWith('p_') || key.startsWith('i_') ? 0.085 : 0.03;
-    const jitter = Math.abs(scaled) * rel * stride ** 0.5;
+    let sum = 0;
+    let n = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let m = t; m < t + step; m += subStep) {
+      if (down(m)) continue;
+      const v = sample(s, m)[key]!;
+      const j = Math.abs(v) * rel;
+      sum += v;
+      n++;
+      lo = Math.min(lo, v - j);
+      hi = Math.max(hi, v + j);
+    }
     points.push({
       ts: new Date(t).toISOString(),
-      avg: scaled,
-      min: scaled - jitter,
-      max: scaled + jitter,
-      nGood: 12 * stride,
+      avg: sum / n,
+      min: lo,
+      max: hi,
+      nGood: 12,
     });
   }
   return {
