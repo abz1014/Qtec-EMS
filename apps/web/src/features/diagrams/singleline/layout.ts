@@ -1,4 +1,4 @@
-import type { HierarchyResponse } from '@qtech-ems/contracts';
+import type { HierarchyKind, HierarchyResponse } from '@qtech-ems/contracts';
 import { indexHierarchy } from '@/shared/hierarchy';
 
 /** Geometry shared by the layout and the renderer (SVG user units). */
@@ -11,7 +11,7 @@ export const SL = {
   pad: 16,
 } as const;
 
-export type SlKind = 'site' | 'area' | 'feeder' | 'meter';
+export type SlKind = HierarchyKind;
 
 export interface SlNode {
   id: string;

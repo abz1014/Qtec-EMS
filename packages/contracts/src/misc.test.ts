@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { loadPct, phaseUnbalancePct, tagLabel } from "./metrics";
+import { KpiDenominatorsPutSchema, normalisedKpi } from "./kpi";
+import {
+  AckRequestSchema,
+  AlarmListQuerySchema,
+  AlarmViewDocSchema,
+  BulkAckRequestSchema,
+  ShelveRequestSchema,
+} from "./alarmApi";
+import { ReportParamsSchema, ReportRunRequestSchema, REPORT_PREVIEW_TEMPLATES, REPORT_TEMPLATE_IDS } from "./reports";
+import { PERMISSIONS, ROUTE_ACCESS, hasPermission, permissionsForRole } from "./permissions";
+import { CORE_ROUTES, alarmsRoutes, auditRoutes, costRoutes, kpiRoutes, reportsRoutes, trendsRoutes } from "./routes";
+import { AUDIT_ACTIONS } from "./users";
+import { DEFAULT_BALANCE_TAG } from "./balance";
+
+describe("metrics", () => {
+  it("phase unbalance is the largest deviation from the mean as a share of the mean", () => {
+    expect(phaseUnbalancePct([230, 230, 230])).toBe(0);
+    expect(phaseUnbalancePct([220, 230, 240])).toBeCloseTo((10 / 230) * 100, 9);
+  });
+  it("is null (never 0) for missing values, a single phase or a zero mean", () => {
+    expect(phaseUnbalancePct([230, null, 230])).toBeNull();
+    expect(phaseUnbalancePct([230])).toBeNull();
+    expect(phaseUnbalancePct([0, 0, 0])).toBeNull();
+    expect(phaseUnbalancePct([230, Number.NaN, 230])).toBeNull();
+  });
+  it("load percent needs a positive rating", () => {
+    expect(loadPct(50, 200)).toBe(25);
+    expect(loadPct(50, 0)).toBeNull();
+    expect(loadPct(null, 200)).toBeNull();
+  });
+  it("labels tags and falls back to the key", () => {
+    expect(tagLabel("e_act_del")).toBe("Active energy delivered");
+    expect(tagLabel("~v_unbalance")).toBe("Voltage unbalance");
+    expect(tagLabel("custom_tag")).toBe("custom_tag");
+  });
+});
+
+describe("balance default", () => {
+  it("is the active energy delivered counter, not e_import", () => {
+    expect(DEFAULT_BALANCE_TAG).toBe("e_act_del");
+  });
+});
+
+describe("kpi", () => {
+  it("normalises energy by a positive denominator only", () => {
+    expect(normalisedKpi(1000, 4)).toBe(250);
+    expect(normalisedKpi(1000, 0)).toBeNull();
+    expect(normalisedKpi(null, 4)).toBeNull();
+  });
+  it("validates the PUT body", () => {
+    const entry = { id: "k1", name: "Output", unit: "t", periodGrain: "month", periodStart: "2026-11-01T00:00:00+05:00", value: 120 };
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [entry] }).success).toBe(true);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [] }).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, value: 0 }] }).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, periodGrain: "week" }] }).success).toBe(false);
+  });
+});
+
+describe("alarm API contracts", () => {
+  it("parses the list query with defaults and comma lists", () => {
+    const q = AlarmListQuerySchema.parse({ priority: "high,medium", deviceId: "a,b", limit: "50" });
+    expect(q).toMatchObject({ view: "active", shelved: "exclude", priority: ["high", "medium"], deviceId: ["a", "b"], limit: 50 });
+    expect(AlarmListQuerySchema.parse({}).limit).toBe(25);
+  });
+  it("rejects unsupported page sizes, views and priorities", () => {
+    expect(AlarmListQuerySchema.safeParse({ limit: "30" }).success).toBe(false);
+    expect(AlarmListQuerySchema.safeParse({ view: "mine" }).success).toBe(false);
+    expect(AlarmListQuerySchema.safeParse({ priority: "urgent" }).success).toBe(false);
+  });
+  it("limits ack notes and bulk size", () => {
+    expect(AckRequestSchema.safeParse({ note: "x".repeat(500) }).success).toBe(true);
+    expect(AckRequestSchema.safeParse({ note: "x".repeat(501) }).success).toBe(false);
+    expect(BulkAckRequestSchema.safeParse({ ids: Array.from({ length: 500 }, (_, i) => `a${i}`) }).success).toBe(true);
+    expect(BulkAckRequestSchema.safeParse({ ids: Array.from({ length: 501 }, (_, i) => `a${i}`) }).success).toBe(false);
+    expect(BulkAckRequestSchema.safeParse({ ids: [] }).success).toBe(false);
+  });
+  it("shelve needs 5-1440 minutes and a note", () => {
+    expect(ShelveRequestSchema.safeParse({ minutes: 5, note: "maintenance" }).success).toBe(true);
+    expect(ShelveRequestSchema.safeParse({ minutes: 4, note: "x" }).success).toBe(false);
+    expect(ShelveRequestSchema.safeParse({ minutes: 1441, note: "x" }).success).toBe(false);
+    expect(ShelveRequestSchema.safeParse({ minutes: 60 }).success).toBe(false);
+    expect(ShelveRequestSchema.safeParse({ minutes: 60, note: " " }).success).toBe(false);
+  });
+  it("alarm view doc has defaults", () => {
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1 });
+    expect(v).toMatchObject({ view: "active", priority: [], nodeId: null, q: "", shelved: "exclude" });
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 2 }).success).toBe(false);
+  });
+});
+
+describe("reports", () => {
+  it("lists the six templates and marks the unfinished ones as Preview", () => {
+    expect(REPORT_TEMPLATE_IDS).toHaveLength(6);
+    expect(REPORT_PREVIEW_TEMPLATES).not.toContain("energy_usage");
+    expect(REPORT_PREVIEW_TEMPLATES).toHaveLength(5);
+  });
+  it("validates params and run requests", () => {
+    const params = { template: "energy_usage", period: "last_month" };
+    const p = ReportParamsSchema.parse(params);
+    expect(p.sources).toEqual([]);
+    expect(ReportRunRequestSchema.safeParse({ params, format: "xlsx" }).success).toBe(true);
+    expect(ReportRunRequestSchema.safeParse({ params, format: "docx" }).success).toBe(false);
+    expect(ReportParamsSchema.safeParse({ ...params, template: "billing" }).success).toBe(false);
+  });
+});
+
+describe("permissions and route registry", () => {
+  it("adds the planned permissions at the planned roles", () => {
+    expect(PERMISSIONS["alarms.shelve"]).toBe("operator");
+    expect(PERMISSIONS["devices.settings.write"]).toBe("engineer");
+    expect(PERMISSIONS["security.manage"]).toBe("admin");
+    expect(PERMISSIONS["reports.run"]).toBe("viewer");
+    expect(hasPermission("viewer", "reports.run")).toBe(true);
+    expect(hasPermission("operator", "devices.settings.write")).toBe(false);
+    expect(permissionsForRole("admin")).toContain("security.manage");
+  });
+  it("composes ROUTE_ACCESS from the per-feature files", () => {
+    expect(Object.keys(ROUTE_ACCESS).sort()).toEqual(
+      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes)].sort(),
+    );
+    expect(ROUTE_ACCESS["GET /health"]).toBe("public");
+    expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
+  });
+  it("keeps the existing route set, with every access rule a known value", () => {
+    expect(Object.keys(CORE_ROUTES)).toHaveLength(45);
+    for (const a of Object.values(ROUTE_ACCESS))
+      expect(a === "public" || a === "authenticated" || a in PERMISSIONS).toBe(true);
+  });
+  it("audit actions stay unique and keep the existing ones", () => {
+    expect(new Set(AUDIT_ACTIONS).size).toBe(AUDIT_ACTIONS.length);
+    for (const a of ["login_ok", "alarm_ack", "alarm_rule_delete", "report_run", "kpi_denominator_update", "alarm_shelve"])
+      expect(AUDIT_ACTIONS).toContain(a);
+  });
+});

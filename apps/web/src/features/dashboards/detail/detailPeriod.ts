@@ -61,6 +61,7 @@ export function fromPreset(
     case 'today_over_yesterday':
       return { key: 'today', compare: 'previous' };
     case 'week_over_week':
+    case 'this_week_over_last':
       return { key: 'this_week', compare: 'previous' };
     case 'today':
       return { key: 'today', compare: compare === 'previous' ? 'previous' : 'none' };
@@ -76,6 +77,12 @@ export function fromPreset(
       return { key: 'last_30d', compare: compare === 'previous' ? 'previous' : 'none' };
     case 'this_month':
       return { key: 'this_month', compare: compare === 'previous' ? 'previous' : 'none' };
+    // Redesign presets: the detail window has no month/year choices yet; the closest window until the
+    // detail view learns them (wave 2 gadget tasks).
+    case 'last_month':
+    case 'this_year':
+    case 'last_12m_over_prev':
+      return { key: 'last_30d', compare: preset === 'last_12m_over_prev' ? 'previous' : 'none' };
   }
 }
 

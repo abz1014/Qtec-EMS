@@ -95,6 +95,22 @@ export const AUDIT_ACTIONS = [
   "alarm_rule_create",
   "alarm_rule_update",
   "alarm_rule_delete",
+  "alarm_ack_bulk",
+  "alarm_rule_enable",
+  "alarm_rule_disable",
+  "audit_export",
+  "alarm_shelve",
+  "alarm_unshelve",
+  "alarm_purge",
+  "device_settings_update",
+  "security_settings_update",
+  "audit_purge",
+  "report_run",
+  "report_purge",
+  "kpi_denominator_update",
+  /** Tariff or weather location changed in Setup (system settings). */
+  "tariff_update",
+  "weather_location_update",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

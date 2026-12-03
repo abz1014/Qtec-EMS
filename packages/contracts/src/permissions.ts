@@ -4,6 +4,22 @@
  * explain why. The role-matrix e2e test is generated from ROUTE_ACCESS, so a route that is not listed
  * here cannot ship.
  */
+import {
+  CORE_ROUTES,
+  alarmsRoutes,
+  alarmRulesRoutes,
+  incidentsRoutes,
+  auditRoutes,
+  trendsRoutes,
+  deviceExtRoutes,
+  topologyRoutes,
+  securityRoutes,
+  reportsRoutes,
+  kpiRoutes,
+  costRoutes,
+  weatherRoutes,
+} from "./routes";
+
 export const ROLES = ["viewer", "operator", "engineer", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -28,6 +44,14 @@ export const PERMISSIONS = {
   "alarms.ack": "operator",
   /** Create/edit/delete alarm rules. */
   "alarms.rules.write": "engineer",
+  /** Shelve and unshelve alarms. */
+  "alarms.shelve": "operator",
+  /** Edit device settings (rated current, nominal voltage). */
+  "devices.settings.write": "engineer",
+  /** Change security settings (password policy, idle timeout, retention). */
+  "security.manage": "admin",
+  /** Preview, run and download own reports. */
+  "reports.run": "viewer",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
   /** Read the audit log. */
@@ -51,54 +75,24 @@ export function permissionsForRole(role: Role): Permission[] {
  */
 export type RouteAccess = "public" | "authenticated" | Permission;
 
-/** Routes below `/api/v1`, keyed `"<METHOD> <path>"` with `:param` placeholders. */
+/**
+ * Routes below `/api/v1`, keyed `"<METHOD> <path>"` with `:param` placeholders. Composed from the per-feature
+ * files in `./routes/` so each controller task edits only its own file.
+ */
 export const ROUTE_ACCESS: Record<string, RouteAccess> = {
-  "GET /health": "public",
-  "POST /auth/login": "public",
-  "POST /auth/logout": "authenticated",
-  "GET /auth/me": "authenticated",
-  "GET /auth/sessions": "authenticated",
-  "DELETE /auth/sessions/:id": "authenticated",
-  "POST /auth/password": "authenticated",
-  "GET /users": "users.manage",
-  "POST /users": "users.manage",
-  "PATCH /users/:id": "users.manage",
-  "POST /users/:id/password": "users.manage",
-  "DELETE /users/:id/sessions": "users.manage",
-  "GET /audit": "audit.read",
-  "GET /devices": "data.read",
-  "GET /devices/:id": "data.read",
-  "GET /devices/:id/tags": "data.read",
-  "GET /devices/:id/latest": "data.read",
-  "GET /devices/:id/tags/:key/trend": "data.read",
-  "GET /energy": "data.read",
-  "GET /energy/nodes": "data.read",
-  "GET /events": "data.read",
-  "GET /data-health": "data.read",
-  "GET /sites": "data.read",
-  "GET /hierarchy": "data.read",
-  "PUT /hierarchy": "hierarchy.write",
-  "GET /hierarchy/revisions": "data.read",
-  "GET /hierarchy/revisions/:revision": "data.read",
-  "GET /nodes/:id/energy-balance": "data.read",
-  "GET /settings/site/:id": "data.read",
-  "PUT /settings/site/:id": "settings.write",
-  "GET /library": "data.read",
-  "GET /library/items/:id": "data.read",
-  // Scope 'shared' additionally needs library.write.shared (checked against the body / stored item).
-  "POST /library/items": "library.write.private",
-  "PUT /library/items/:id": "library.write.private",
-  "PATCH /library/items/:id": "library.write.private",
-  "DELETE /library/items/:id": "library.write.private",
-  "GET /overview": "data.read",
-  "GET /alarms/active": "data.read",
-  "GET /alarms/history": "data.read",
-  "POST /alarms/:id/ack": "alarms.ack",
-  "GET /alarms/rules": "data.read",
-  "POST /alarms/rules": "alarms.rules.write",
-  "PUT /alarms/rules/:id": "alarms.rules.write",
-  "DELETE /alarms/rules/:id": "alarms.rules.write",
-  "GET /live": "data.read",
+  ...CORE_ROUTES,
+  ...alarmsRoutes,
+  ...alarmRulesRoutes,
+  ...incidentsRoutes,
+  ...auditRoutes,
+  ...trendsRoutes,
+  ...deviceExtRoutes,
+  ...topologyRoutes,
+  ...securityRoutes,
+  ...reportsRoutes,
+  ...kpiRoutes,
+  ...costRoutes,
+  ...weatherRoutes,
 };
 
 /** Minimum role for a route access rule ('public' -> null: no session needed). */

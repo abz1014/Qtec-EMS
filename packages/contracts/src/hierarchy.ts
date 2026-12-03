@@ -6,17 +6,51 @@
  */
 import { z } from "zod";
 
-export const HIERARCHY_KINDS = ["site", "area", "feeder", "meter"] as const;
+export const HIERARCHY_KINDS = [
+  "site",
+  "area",
+  "feeder",
+  "meter",
+  /** Non-metered: the utility supply feeding the site (one-line diagram only). */
+  "supply",
+  /** Non-metered: a transformer between the supply and the incomer (one-line diagram only). */
+  "transformer",
+] as const;
 export type HierarchyKind = (typeof HIERARCHY_KINDS)[number];
+
+/**
+ * Kinds that carry no meter and no energy. They draw on the one-line diagram only and MUST be ignored by
+ * every energy, balance and counting computation (they are never a "child" of a balance, never "unmeasured").
+ */
+export const NON_METERED_KINDS = ["supply", "transformer"] as const;
+export const isNonMeteredKind = (kind: HierarchyKind): boolean =>
+  (NON_METERED_KINDS as readonly string[]).includes(kind);
+
+/** Load icon of a node on the one-line diagram. Presentation only; any node kind may carry one. */
+export const HIERARCHY_ICONS = [
+  "motor",
+  "process",
+  "fan",
+  "pump",
+  "lighting",
+  "building",
+  "generic",
+] as const;
+export type HierarchyIcon = (typeof HIERARCHY_ICONS)[number];
+
+export const HIERARCHY_RATING_MAX = 10_000_000;
 
 /** Which kinds may be placed directly under a parent of the given kind. */
 export const ALLOWED_CHILD_KINDS: Readonly<
   Record<HierarchyKind, readonly HierarchyKind[]>
 > = {
-  site: ["area", "feeder", "meter"],
+  site: ["area", "feeder", "meter", "supply", "transformer"],
   area: ["area", "feeder", "meter"],
   feeder: ["feeder", "meter"],
   meter: [],
+  /** supply -> transformer -> (site incomer) */
+  supply: ["transformer"],
+  transformer: [],
 };
 
 export const HIERARCHY_MAX_NODES = 1000;
@@ -37,6 +71,12 @@ export const HierarchyNodeInputSchema = /* @__PURE__ */ z.object({
   isTotal: /* @__PURE__ */ z.boolean().default(false),
   /** Position among siblings; defaults to the array index. */
   sortOrder: /* @__PURE__ */ z.number().int().min(0).max(1_000_000).optional(),
+  /** Load icon for the one-line diagram. */
+  icon: /* @__PURE__ */ z.enum(HIERARCHY_ICONS).optional(),
+  /** Nominal voltage in kV; only on `supply` and `transformer`. */
+  ratingKv: /* @__PURE__ */ z.number().finite().positive().max(HIERARCHY_RATING_MAX).optional(),
+  /** Rated power in kVA; only on `transformer`. */
+  ratingKva: /* @__PURE__ */ z.number().finite().positive().max(HIERARCHY_RATING_MAX).optional(),
 });
 export type HierarchyNodeInput = z.input<typeof HierarchyNodeInputSchema>;
 
@@ -56,6 +96,9 @@ export interface HierarchyNode {
   deviceId: string | null;
   isTotal: boolean;
   sortOrder: number;
+  icon?: HierarchyIcon;
+  ratingKv?: number;
+  ratingKva?: number;
   /** e.g. `/site1/prod/f3/` */
   path: string;
   depth: number;
@@ -114,6 +157,8 @@ export const HIERARCHY_ISSUE_CODES = [
   "unknown_device",
   "device_other_site",
   "path_too_long",
+  /** ratingKv/ratingKva on a kind that does not take it. */
+  "rating_not_allowed",
 ] as const;
 export type HierarchyIssueCode = (typeof HIERARCHY_ISSUE_CODES)[number];
 
@@ -273,6 +318,18 @@ export function validateHierarchy(
     }
   }
 
+  for (const n of nodes) {
+    const kind: HierarchyKind = n.kind;
+    const kvBad = n.ratingKv !== undefined && kind !== "supply" && kind !== "transformer";
+    const kvaBad = n.ratingKva !== undefined && kind !== "transformer";
+    if (kvBad || kvaBad)
+      add(
+        "rating_not_allowed",
+        `${kvBad ? "ratingKv" : "ratingKva"} is not allowed on a ${kind}`,
+        n.id,
+      );
+  }
+
   // Path length, only when the structure is sound enough to walk.
   if (issues.every((i) => i.code !== "cycle" && i.code !== "parent_missing")) {
     for (const n of nodes) {
@@ -327,6 +384,9 @@ export function layoutHierarchy(
         deviceId: n.deviceId ?? null,
         isTotal: n.isTotal ?? false,
         sortOrder: position,
+        ...(n.icon !== undefined ? { icon: n.icon } : {}),
+        ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
+        ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
         path,
         depth,
       });

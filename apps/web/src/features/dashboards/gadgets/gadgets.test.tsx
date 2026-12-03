@@ -590,9 +590,11 @@ describe('Device status gadget', () => {
 
 describe('registry', () => {
   it('every gadget type in the schema has a definition with valid defaults', async () => {
-    const { GADGET_TYPES } = await import('@qtech-ems/contracts');
+    const { GADGET_TYPES, isRedesignGadgetType } = await import('@qtech-ems/contracts');
     const { getGadgetDefinition } = await import('./registry');
-    for (const t of GADGET_TYPES) {
+    // Redesign types are in the schema but get their renderer in their own wave-2 task; drop the
+    // filter entry by entry as each registers.
+    for (const t of GADGET_TYPES.filter((x) => !isRedesignGadgetType(x))) {
       const def = getGadgetDefinition(t);
       expect(def, t).toBeDefined();
       expect(def!.optionsSchema.safeParse(def!.defaultOptions).success, t).toBe(true);

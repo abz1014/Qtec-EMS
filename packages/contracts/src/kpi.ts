@@ -1,0 +1,45 @@
+/**
+ * Normalised KPIs (B5.0 / M10): energy divided by a user-entered denominator (production units, floor area,
+ * ...). Denominators are entered per period in Setup (KPI inputs); there are no built-in names.
+ */
+import { z } from "zod";
+
+export const KPI_PERIOD_GRAINS = ["day", "month", "year"] as const;
+export type KpiPeriodGrain = (typeof KPI_PERIOD_GRAINS)[number];
+
+export const KpiDenominatorSchema = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ z.string().min(1).max(64),
+  siteId: /* @__PURE__ */ z.string().min(1).max(64),
+  name: /* @__PURE__ */ z.string().trim().min(1).max(120),
+  /** e.g. "tonnes", "m2". */
+  unit: /* @__PURE__ */ z.string().trim().min(1).max(32),
+  periodGrain: /* @__PURE__ */ z.enum(KPI_PERIOD_GRAINS),
+  /** Start of the period, site ISO with +05:00. */
+  periodStart: /* @__PURE__ */ z.string().min(10).max(40),
+  value: /* @__PURE__ */ z.number().finite().positive().max(1e12),
+  enteredBy: /* @__PURE__ */ z.string().max(200).nullable(),
+  enteredAt: /* @__PURE__ */ z.string().max(40).nullable(),
+});
+export type KpiDenominator = z.infer<typeof KpiDenominatorSchema>;
+
+/** PUT /kpi-denominators: upserts entries by (id, periodStart); at most 500 per request. */
+export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
+  .object({
+    entries: /* @__PURE__ */ z
+      .array(KpiDenominatorSchema.omit({ siteId: true, enteredBy: true, enteredAt: true }))
+      .min(1)
+      .max(500),
+  })
+  .strict();
+export type KpiDenominatorsPut = z.infer<typeof KpiDenominatorsPutSchema>;
+
+/** Energy per unit of the denominator; null when either is missing or the denominator is not positive. */
+export function normalisedKpi(
+  energyKwh: number | null | undefined,
+  denominator: number | null | undefined,
+): number | null {
+  if (typeof energyKwh !== "number" || typeof denominator !== "number") return null;
+  if (!Number.isFinite(energyKwh) || !Number.isFinite(denominator) || denominator <= 0)
+    return null;
+  return energyKwh / denominator;
+}

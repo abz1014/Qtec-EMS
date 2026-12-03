@@ -1,3 +1,4 @@
+import type { HierarchyKind } from "./hierarchy";
 export type EnergyGrain = "hour" | "day" | "month";
 
 export interface EnergyBucket {
@@ -55,7 +56,7 @@ export interface NodeEnergyDevice {
 export interface NodeEnergyNode {
   nodeId: string;
   parentId: string | null;
-  kind: "site" | "area" | "feeder" | "meter";
+  kind: HierarchyKind;
   name: string;
   deviceId: string | null;
   isTotal: boolean;

@@ -48,6 +48,8 @@ const KIND_LABEL: Record<HierarchyKind, string> = {
   area: 'Area',
   feeder: 'Feeder',
   meter: 'Meter',
+  supply: 'Supply',
+  transformer: 'Transformer',
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

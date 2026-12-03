@@ -8,7 +8,8 @@ import { CompareModeSchema, PeriodPresetSchema } from "./periodSchemas";
 
 export const DASHBOARD_SCHEMA_VERSION = 1 as const;
 
-export const GADGET_TYPES = [
+/** Gadget types the app already renders (registered in the web gadget registry). */
+export const LEGACY_GADGET_TYPES = [
   "kpi",
   "period_compare",
   "ranking",
@@ -28,6 +29,45 @@ export const GADGET_TYPES = [
   "energy_balance",
   /** Carbon today and this month: energy from the shared energy service times the site emission factor. */
   "carbon",
+] as const;
+
+/**
+ * Gadget types added for the redesign (X0.1). The schema accepts them now so system dashboards and the
+ * data-source table (`GADGET_META` in gadgets.ts) can be authored; the web registry adds each renderer in
+ * its own task. Until a renderer exists the type is listed in the web registry as "not yet registered".
+ */
+export const REDESIGN_GADGET_TYPES = [
+  /** Cost split (off-peak, peak, MDI, fixed) from `GET /cost`; Preview until a tariff is set. */
+  "cost_breakdown",
+  /** Total energy cost per day / by component / by area (`options.view`); Preview until a tariff is set. */
+  "cost_total",
+  /** Open-Meteo weather for the site location; hidden or greyed when the feed is offline. */
+  "weather",
+  /** ITIC / CBEMA scatter of voltage events (duration vs magnitude). Events under about 5 s are not seen. */
+  "itic_scatter",
+  /** Daily energy bars with power factor line. */
+  "energy_pf_combo",
+  /** Meter energy ranking by day. */
+  "ranking_by_day",
+  /** One quantity over time: voltage or current unbalance, power factor, frequency, THD (`options.quantity`). */
+  "quantity_trend",
+  /** Incomer versus sum of children, per area. */
+  "balance_by_area",
+  /** Energy flow: node to children to residual. */
+  "sankey",
+  /** Alarm counts by priority / type over a period. */
+  "alarm_summary",
+  /** Power factor gauge (no surcharge text). */
+  "pf_gauge",
+  /** Carbon trend against `co2_target_kg_per_month` (B5.0). */
+  "co2_trend",
+  /** Energy divided by a user-entered denominator, e.g. kWh per tonne (B5.0). */
+  "normalised_kpi",
+] as const;
+
+export const GADGET_TYPES = [
+  ...LEGACY_GADGET_TYPES,
+  ...REDESIGN_GADGET_TYPES,
 ] as const;
 export type GadgetType = (typeof GADGET_TYPES)[number];
 
@@ -60,6 +100,26 @@ export const GadgetDocSchema = /* @__PURE__ */ z.object({
   measurement: /* @__PURE__ */ z.string().min(1).max(64).optional(),
   period: PeriodPresetSchema.default("today_over_yesterday"),
   compare: CompareModeSchema.default("none"),
+  /**
+   * Allowed periods for this gadget's period dropdown (the mockup lists them per gadget). Empty or absent =
+   * the type's default list (`GADGET_META` in gadgets.ts). `period` must be one of them when given.
+   */
+  periods: /* @__PURE__ */ z.array(PeriodPresetSchema).max(12).optional(),
+  /** Mockup grid cell: width and height in grid cells, optional explicit column and row (1-based). */
+  cell: /* @__PURE__ */ z
+    .object({
+      w: /* @__PURE__ */ z.number().int().min(1).max(12).default(1),
+      h: /* @__PURE__ */ z.number().int().min(1).max(12).default(1),
+      c: /* @__PURE__ */ z.number().int().min(1).max(12).optional(),
+      r: /* @__PURE__ */ z.number().int().min(1).max(12).optional(),
+    })
+    .optional(),
+  /** Trend library item id opened by "Open in trend" (e.g. `site-load`, `energy-meter`). */
+  trendId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
+  /** Preview badge text shown in the gadget header; absent = real data, no badge. */
+  badge: /* @__PURE__ */ z.string().trim().min(1).max(80).optional(),
+  /** Subtitle override; absent = the period range and "(Pakistan Time)". */
+  subtitle: /* @__PURE__ */ z.string().trim().min(1).max(160).optional(),
   /** Per-type options; validated by the gadget registry, opaque to storage. */
   options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
 });
@@ -71,6 +131,15 @@ export const DashboardDocSchema = /* @__PURE__ */ z
     name: /* @__PURE__ */ z.string().trim().min(1).max(200),
     schemaVersion: /* @__PURE__ */ z.literal(DASHBOARD_SCHEMA_VERSION),
     gadgets: /* @__PURE__ */ z.array(GadgetDocSchema).max(48),
+    /** Mockup grid: columns, rows, minimum row height (px) and gap (px). Absent = the 12-column span layout. */
+    layout: /* @__PURE__ */ z
+      .object({
+        cols: /* @__PURE__ */ z.number().int().min(1).max(12),
+        rows: /* @__PURE__ */ z.number().int().min(1).max(24),
+        minRow: /* @__PURE__ */ z.number().int().min(100).max(1000).optional(),
+        gap: /* @__PURE__ */ z.number().int().min(0).max(32).optional(),
+      })
+      .optional(),
   })
   .superRefine((doc, ctx) => {
     const seen = new Set<string>();
@@ -82,6 +151,12 @@ export const DashboardDocSchema = /* @__PURE__ */ z
           message: `Duplicate gadget id "${g.id}"`,
         });
       seen.add(g.id);
+      if (g.periods && g.periods.length > 0 && !g.periods.includes(g.period))
+        ctx.addIssue({
+          code: "custom",
+          path: ["gadgets", i, "period"],
+          message: `Period "${g.period}" is not in the gadget's period list`,
+        });
     });
   });
 export type DashboardDoc = z.infer<typeof DashboardDocSchema>;
