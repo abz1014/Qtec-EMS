@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import {
   safeParseDashboardDoc,
   type DashboardDoc,
@@ -20,7 +21,9 @@ import {
   useUpdateLibraryItem,
   type LibraryEntry,
 } from '@/shared/library';
+import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
+import { GadgetDetailHost } from './gadgets/Gadget';
 import { GadgetEditForm } from './edit/GadgetEditForm';
 import { GadgetList } from './edit/GadgetList';
 import {
@@ -83,9 +86,20 @@ export function DashboardsWorkspace({
   const canShared = can('library.write.shared');
 
   const lib = useLibrary('dashboard', siteId);
+  // A gadget's detail is a route: /dashboards/:dashboardId/gadgets/:gadgetId (linkable; Back closes it).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const route = matchPath('/dashboards/:dashId/gadgets/:gid', location.pathname);
+  const routeDash = route?.params.dashId ?? null;
+  const routeGadget = route?.params.gid ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(
-    initialSelectedId ?? systemDashboards[0]?.id ?? null,
+    initialSelectedId ?? routeDash ?? systemDashboards[0]?.id ?? null,
   );
+  useEffect(() => {
+    if (routeDash && routeDash !== selectedId) setSelectedId(routeDash);
+    // only a change of the URL moves the selection; the user's own picks do not touch the route
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeDash]);
   const [draft, setDraft] = useState<DashboardDoc | null>(null);
   const [gadgetForm, setGadgetForm] = useState<{ gadget: GadgetDoc; isNew: boolean } | null>(null);
   const [dialog, setDialog] = useState<'saveAs' | 'rename' | 'delete' | null>(null);
@@ -118,6 +132,28 @@ export function DashboardsWorkspace({
   const shown = draft ?? baseDoc;
   const dirty = editing && !sameDoc(draft, isNew ? blankDashboard() : baseDoc);
   const title = item?.name ?? system?.name ?? (isNew ? 'New dashboard' : '');
+
+  const openDetail = useCallback(
+    (gadgetId: string) =>
+      navigate(
+        `/dashboards/${encodeURIComponent(selectedId ?? '')}/gadgets/${encodeURIComponent(gadgetId)}`,
+        { state: { gadgetDetail: true } },
+      ),
+    [navigate, selectedId],
+  );
+  const closeDetail = useCallback(() => {
+    if ((location.state as { gadgetDetail?: boolean } | null)?.gadgetDetail) navigate(-1);
+    else navigate('/dashboards', { replace: true });
+  }, [navigate, location.state]);
+  const detailGadget =
+    routeGadget && routeDash === selectedId
+      ? (shown?.gadgets.find((g) => g.id === routeGadget) ?? null)
+      : null;
+  const settled = shown !== null && routeDash === selectedId;
+  useEffect(() => {
+    // a stale link (the gadget was removed or never existed) falls back to the dashboard
+    if (routeGadget && settled && !detailGadget) navigate('/dashboards', { replace: true });
+  }, [routeGadget, settled, detailGadget, navigate]);
 
   const entries = useMemo(
     () => ({
@@ -304,7 +340,14 @@ export function DashboardsWorkspace({
             />
           </Panel>
         )}
-        {shown.gadgets.length > 0 && <DashboardRenderer doc={{ ...shown, name: title }} />}
+        {shown.gadgets.length > 0 && (
+          <GadgetDetailHost.Provider value={isNew ? null : { open: openDetail }}>
+            <DashboardRenderer doc={{ ...shown, name: title }} />
+            {detailGadget && (
+              <GadgetDetail key={detailGadget.id} gadget={detailGadget} onClose={closeDetail} />
+            )}
+          </GadgetDetailHost.Provider>
+        )}
       </>
     );
   };

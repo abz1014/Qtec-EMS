@@ -1,0 +1,401 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { SITE_TIMEZONE, type GadgetDoc } from '@qtech-ems/contracts';
+import { Button, Dialog, EmptyState, Select, Skeleton } from '@/design';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
+import { sourceUnits, useSourceDevices } from '../gadgets/data';
+import {
+  getGadgetDefinition,
+  hasNodeSources,
+  resolveGadgetSources,
+  resolveOptions,
+  type ResolvedGadgetSources,
+} from '../gadgets/registry';
+import type { GadgetContext } from '../gadgets/types';
+import {
+  DETAIL_PERIODS,
+  customProblem,
+  defaultCustom,
+  fromPreset,
+  resolveDetailPeriod,
+  weekCompareAllowed,
+  type CustomRange,
+  type DetailCompare,
+  type DetailPeriodKey,
+} from './detailPeriod';
+import { fmtSiteDateTime } from './model';
+import { detailMeasurement, detailSpecFor } from './registry';
+import { trendsHref } from './trendsLink';
+import type { DetailCtx, DetailModel, DetailResult } from './types';
+import { DetailTable, SourceLinks, SummaryStrip } from './ui';
+import './detail.css';
+
+export interface GadgetDetailProps {
+  gadget: GadgetDoc;
+  /** Epoch ms; the detail refreshes it every minute on its own. */
+  now?: number;
+  onClose: () => void;
+}
+
+interface Controls {
+  key: DetailPeriodKey;
+  setKey: (k: DetailPeriodKey) => void;
+  compare: DetailCompare;
+  setCompare: (c: DetailCompare) => void;
+  custom: CustomRange;
+  setCustom: (c: CustomRange) => void;
+}
+
+function csvOf(model: DetailModel) {
+  const keep = model.table.columns.map((c, i) => (c.render ? -1 : i)).filter((i) => i >= 0);
+  return {
+    header: keep.map((i) => model.table.columns[i]!.label),
+    rows: model.table.rows.map((r) => keep.map((i) => r[i])),
+  };
+}
+
+function Skeletons() {
+  return (
+    <div className="gd-state" aria-busy="true" aria-label="Loading">
+      <Skeleton height={56} />
+      <Skeleton height={300} />
+      <Skeleton height={120} />
+    </div>
+  );
+}
+
+function Frame({
+  gadget,
+  unit,
+  controls,
+  period,
+  sources,
+  actions,
+  onClose,
+  children,
+}: {
+  gadget: GadgetDoc;
+  unit: string | null;
+  controls: Controls;
+  period: ReturnType<typeof resolveDetailPeriod>;
+  sources: ReactNode;
+  actions: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const spec = detailSpecFor(gadget);
+  const problem = controls.key === 'custom' ? customProblem(controls.custom) : null;
+  const end = Math.min(period.now, period.current.to);
+  const title = (
+    <>
+      {gadget.title}
+      {unit && (
+        <>
+          {' '}
+          <span className="gd-unit">{unit}</span>
+        </>
+      )}
+    </>
+  );
+  const prevPeriod = resolveDetailPeriod(controls.key, period.now, 'previous', controls.custom);
+  return (
+    <Dialog open title={title} onClose={onClose} className="gd-dialog">
+      <div className="gd">
+        <p className="gd-range">
+          {period.label}
+          {' · '}
+          {fmtSiteDateTime(period.current.from)} to {fmtSiteDateTime(end)}
+          {' · '}
+          {SITE_TIMEZONE}
+          {period.compareLabel && period.previous && (
+            <>
+              {' · '}
+              {period.compareLabel} ({period.previous.label})
+            </>
+          )}
+        </p>
+        {sources}
+        <div className="gd-controls">
+          <label className="gd-ctl">
+            <span>Period</span>
+            <Select
+              value={controls.key}
+              onChange={(e) => controls.setKey(e.target.value as DetailPeriodKey)}
+            >
+              {DETAIL_PERIODS.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {controls.key === 'custom' && (
+            <>
+              <label className="gd-ctl">
+                <span>From</span>
+                <input
+                  className="q-input"
+                  type="date"
+                  value={controls.custom.from}
+                  max={controls.custom.to}
+                  onChange={(e) => controls.setCustom({ ...controls.custom, from: e.target.value })}
+                />
+              </label>
+              <label className="gd-ctl">
+                <span>To</span>
+                <input
+                  className="q-input"
+                  type="date"
+                  value={controls.custom.to}
+                  min={controls.custom.from}
+                  onChange={(e) => controls.setCustom({ ...controls.custom, to: e.target.value })}
+                />
+              </label>
+            </>
+          )}
+          {spec.compare && (
+            <label className="gd-ctl">
+              <span>Compare</span>
+              <Select
+                value={controls.compare}
+                onChange={(e) => controls.setCompare(e.target.value as DetailCompare)}
+              >
+                <option value="none">No comparison</option>
+                <option value="previous">{prevPeriod.compareLabel ?? 'Previous period'}</option>
+                {weekCompareAllowed(controls.key) && (
+                  <option value="week">vs same day last week</option>
+                )}
+              </Select>
+            </label>
+          )}
+          <div className="gd-actions">
+            {actions}
+            <Button size="sm" onClick={onClose}>
+              Close
+            </Button>
+          </div>
+        </div>
+        {problem && (
+          <p className="gd-problem" role="alert">
+            {problem} Showing the last 7 days until the dates are valid.
+          </p>
+        )}
+        <div className="gd-body">{children}</div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Resolves sources, calls the view's hook, and draws the whole detail. */
+function Resolved({
+  gadget,
+  now,
+  onClose,
+  resolved,
+  siteId,
+  controls,
+}: {
+  gadget: GadgetDoc;
+  now: number;
+  onClose: () => void;
+  resolved: ResolvedGadgetSources;
+  siteId: string | null;
+  controls: Controls;
+}) {
+  const def = getGadgetDefinition(gadget.type);
+  const spec = detailSpecFor(gadget);
+  const valid = controls.key !== 'custom' || customProblem(controls.custom) === null;
+  const custom = valid ? controls.custom : defaultCustom(now);
+  const compare = !spec.compare
+    ? 'none'
+    : controls.compare === 'week' && !weekCompareAllowed(controls.key)
+      ? 'previous'
+      : controls.compare;
+  const period = useMemo(
+    () => resolveDetailPeriod(controls.key, now, compare, custom),
+    [controls.key, now, compare, custom],
+  );
+  const options = useMemo(
+    () => (def ? resolveOptions(def, gadget.options) : gadget.options),
+    [def, gadget.options],
+  );
+  const ctx: GadgetContext = {
+    gadget,
+    period,
+    options,
+    measurement: detailMeasurement(gadget, gadget.measurement ?? def?.defaultMeasurement ?? ''),
+    deviceIds: resolved.deviceIds,
+    groups: resolved.groups,
+    siteId,
+    size: 'large',
+  };
+  const d: DetailCtx = { gadget, ctx, period };
+  const result: DetailResult = spec.hook(d);
+  const { devices } = useSourceDevices(ctx);
+  const units = sourceUnits(ctx, devices);
+  const model = result.state === 'ready' ? result.data : null;
+
+  const sources = (
+    <div className="gd-srcline">
+      <span className="gd-srclabel">
+        {resolved.deviceIds === null
+          ? `All ${units.length} enabled meters`
+          : `${units.length} ${units.length === 1 ? 'source' : 'sources'}`}
+        {resolved.groups && resolved.groups.length === 1 && resolved.groups[0]!.mode !== 'device'
+          ? `: ${resolved.groups[0]!.label}`
+          : ''}
+      </span>
+      <SourceLinks units={units} />
+    </div>
+  );
+  const actions = (
+    <>
+      {spec.trends && (
+        <Link
+          className="q-btn sm"
+          to={trendsHref(ctx.measurement, resolved.deviceIds ?? devices.map((x) => x.id), period)}
+        >
+          Open in Trends
+        </Link>
+      )}
+      <Button
+        size="sm"
+        disabled={!model}
+        onClick={() => model && downloadCsv(csvFileName(gadget.title), toCsv(csvOf(model)))}
+      >
+        Export CSV
+      </Button>
+    </>
+  );
+
+  return (
+    <Frame
+      gadget={gadget}
+      unit={model?.unit ?? null}
+      controls={{ ...controls, compare }}
+      period={period}
+      sources={sources}
+      actions={actions}
+      onClose={onClose}
+    >
+      {result.state === 'loading' && <Skeletons />}
+      {result.state === 'error' && (
+        <div className="gd-state" role="alert">
+          <EmptyState
+            title="Could not load this view"
+            description={result.message}
+            action={
+              result.retry && (
+                <Button size="sm" onClick={result.retry}>
+                  Try again
+                </Button>
+              )
+            }
+          />
+        </div>
+      )}
+      {result.state === 'empty' && (
+        <div className="gd-state">
+          <EmptyState title="No data" description={result.reason} />
+        </div>
+      )}
+      {model && (
+        <>
+          <div className="gd-chartwrap">{model.chart}</div>
+          <SummaryStrip items={model.summary} />
+          {model.notes && model.notes.length > 0 && (
+            <ul className="gd-notes">
+              {model.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
+          {model.extra}
+          <DetailTable spec={model.table} />
+        </>
+      )}
+    </Frame>
+  );
+}
+
+function useControls(gadget: GadgetDoc, now: number): Controls {
+  const start = fromPreset(gadget.period, gadget.compare);
+  const [key, setKey] = useState<DetailPeriodKey>(start.key);
+  const [compare, setCompare] = useState<DetailCompare>(start.compare);
+  const [custom, setCustom] = useState<CustomRange>(() => defaultCustom(now));
+  return { key, setKey, compare, setCompare, custom, setCustom };
+}
+
+/** Node sources resolve through the hierarchy, which must load first. */
+function WithHierarchy(props: {
+  gadget: GadgetDoc;
+  now: number;
+  onClose: () => void;
+  controls: Controls;
+}) {
+  const h = useHierarchy();
+  const resolved = useMemo(
+    () => resolveGadgetSources(props.gadget.sources, h.data),
+    [props.gadget.sources, h.data],
+  );
+  if (h.isPending || h.isError) {
+    const period = resolveDetailPeriod(props.controls.key, props.now);
+    return (
+      <Frame
+        gadget={props.gadget}
+        unit={null}
+        controls={props.controls}
+        period={period}
+        sources={null}
+        actions={null}
+        onClose={props.onClose}
+      >
+        {h.isError ? (
+          <div className="gd-state" role="alert">
+            <EmptyState
+              title="Could not load the site hierarchy"
+              action={
+                <Button size="sm" onClick={() => void h.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <Skeletons />
+        )}
+      </Frame>
+    );
+  }
+  return <Resolved {...props} resolved={resolved} siteId={h.data?.siteId ?? null} />;
+}
+
+/**
+ * The gadget's detail view: a near-full-screen dialog (a full-screen sheet on phones) with the period
+ * selector, compare, the underlying chart, a summary strip, the plotted data table and CSV export.
+ */
+export function GadgetDetail({ gadget, now: nowProp, onClose }: GadgetDetailProps) {
+  const [now, setNow] = useState(() => nowProp ?? Date.now());
+  useEffect(() => {
+    if (nowProp !== undefined) return;
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, [nowProp]);
+  const at = nowProp ?? now;
+  const controls = useControls(gadget, at);
+  const plain = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
+  if (!getGadgetDefinition(gadget.type)) return null;
+  return hasNodeSources(gadget.sources) ? (
+    <WithHierarchy gadget={gadget} now={at} onClose={onClose} controls={controls} />
+  ) : (
+    <Resolved
+      gadget={gadget}
+      now={at}
+      onClose={onClose}
+      resolved={plain}
+      siteId={null}
+      controls={controls}
+    />
+  );
+}

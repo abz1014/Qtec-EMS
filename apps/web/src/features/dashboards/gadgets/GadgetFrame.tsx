@@ -22,6 +22,8 @@ export interface GadgetFrameProps {
   children: (size: GadgetSize) => ReactNode;
   /** Called by "Export CSV"; the item is disabled while there is nothing to export. */
   onExportCsv?: () => void;
+  /** Opens the gadget's detail view. Without it, Maximize shows the body larger in a plain dialog. */
+  onMaximize?: () => void;
 }
 
 /** Gadgets are edited from the dashboard's own Edit button, not from the gadget menu. */
@@ -69,9 +71,11 @@ export function GadgetFrame({
   status,
   children,
   onExportCsv,
+  onMaximize,
 }: GadgetFrameProps) {
   const [maximized, setMaximized] = useState(false);
   const ready = status.state === 'ready';
+  const maximize = () => (onMaximize ? onMaximize() : setMaximized(true));
 
   return (
     <article className="gx" aria-label={title}>
@@ -85,7 +89,7 @@ export function GadgetFrame({
             type="button"
             className="q-btn ghost sm"
             aria-label={`Maximize ${title}`}
-            onClick={() => setMaximized(true)}
+            onClick={maximize}
           >
             <span aria-hidden="true">⤢</span>
           </button>
@@ -94,7 +98,7 @@ export function GadgetFrame({
             alignEnd
             label={`${title} actions`}
             items={[
-              { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
+              { id: 'maximize', label: 'Maximize', onSelect: maximize },
               {
                 id: 'csv',
                 label: 'Export CSV',
