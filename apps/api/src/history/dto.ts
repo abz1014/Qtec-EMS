@@ -109,18 +109,19 @@ export const MAX_DATA_HEALTH_SPAN_MS = 31 * 86_400_000;
 
 export interface DataHealthQuery {
   siteId?: string;
+  /** Hierarchy node whose subtree's devices are measured. */
+  nodeId?: string;
   from: Date;
   to: Date;
 }
 
 export function parseDataHealthQuery(q: Query): DataHealthQuery {
   const r = new QueryReader(q);
-  // TODO(A10): accept nodeId and resolve it to its device set via HierarchyRepository.
-  if (q.nodeId !== undefined) r.fail('nodeId is not supported yet (hierarchy arrives in A10)');
+  const nodeId = r.id('nodeId', false);
   const siteId = r.id('siteId', false);
   const from = r.instant('from', true);
   const to = r.instant('to', true);
   r.range(from, to, MAX_DATA_HEALTH_SPAN_MS, '31 days');
   r.done();
-  return { siteId, from: from!, to: to! };
+  return { siteId, nodeId, from: from!, to: to! };
 }
