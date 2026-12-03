@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { AppDbService } from './app-db.service';
 import {
   AuditRepository,
+  HierarchyRepository,
   SessionRepository,
   SettingsRepository,
   UserRepository,
@@ -30,11 +31,23 @@ import { PgAppRepositories } from './pg-app.repositories';
       useFactory: (r: PgAppRepositories) => r.settings,
     },
     {
+      provide: HierarchyRepository,
+      inject: [PgAppRepositories],
+      useFactory: (r: PgAppRepositories) => r.hierarchy,
+    },
+    {
       provide: AuditRepository,
       inject: [PgAppRepositories],
       useFactory: (r: PgAppRepositories) => r.audit,
     },
   ],
-  exports: [AppDbService, UserRepository, SessionRepository, SettingsRepository, AuditRepository],
+  exports: [
+    AppDbService,
+    UserRepository,
+    SessionRepository,
+    SettingsRepository,
+    AuditRepository,
+    HierarchyRepository,
+  ],
 })
 export class AppDbModule {}
