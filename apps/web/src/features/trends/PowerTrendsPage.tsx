@@ -2,7 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQueries } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import { Button, EmptyState, Field, Panel, Segmented, Select, Skeleton, TextInput } from '@/design';
+import {
+  Button,
+  EmptyState,
+  Field,
+  HScroll,
+  Panel,
+  Segmented,
+  Select,
+  Skeleton,
+  TextInput,
+} from '@/design';
 import { EChart, buildLineOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { api } from '@/shared/api/client';
 import { queryKeys } from '@/shared/api/queries';
@@ -268,7 +278,7 @@ export function PowerTrendsPage() {
         <div className="min-w-0 space-y-5">
           <Panel aria-label="Trend controls">
             <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-              <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap">
+              <HScroll>
                 <Segmented
                   aria-label="Window"
                   value={win}
@@ -278,7 +288,7 @@ export function PowerTrendsPage() {
                   }}
                   options={WINDOWS.map((w) => ({ value: w.key, label: w.label }))}
                 />
-              </div>
+              </HScroll>
               <Field label="Quantity">
                 <Select
                   className="q-input-sm"
