@@ -169,3 +169,11 @@ test('route map: maskCap only on chart-dominant routes and above the 40 % defaul
   for (const r of capped) assert.ok(r.maskCap > DEFAULT_THRESHOLDS.maxMaskedSharePct && r.maskCap <= 80, r.id);
   assert.equal(evaluate({ boxes: [], masked: { pct: 0 }, unmasked: { pct: 0 }, maskShares: { mockup: 70, app: 70 } }, { ...DEFAULT_THRESHOLDS, maxMaskedSharePct: 75 }).ok, true);
 });
+
+test('required list can drop library for tabs without one (setup)', () => {
+  const m = { topbar: [box(0, 0, 1, 1)], tabs: [box(0, 0, 1, 1)], library: [], content: [box(0, 0, 1, 1)] };
+  const req = REQUIRED_SPECS.filter((n) => n !== 'library');
+  assert.equal(compareBoxes(m, m, 4, req).filter((x) => !x.ok).length, 0);
+  assert.equal(compareBoxes(m, m).filter((x) => !x.ok).length, 1);
+  assert.equal(ROUTES.find((r) => r.id === '20').noLibrary, true);
+});

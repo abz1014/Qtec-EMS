@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 import { capture, DEFAULT_CLOCK } from './lib/capture.mjs';
-import { compareBoxes, DEFAULT_THRESHOLDS, diffImages, evaluate, maskShare } from './lib/compare.mjs';
+import { compareBoxes, DEFAULT_THRESHOLDS, diffImages, evaluate, maskShare, REQUIRED_SPECS } from './lib/compare.mjs';
 import { buildHtml, buildMarkdown } from './lib/report.mjs';
 import { parseSize, routeUrl, selectRoutes, SIZES } from './lib/routes.mjs';
 import { startStaticServer } from './lib/server.mjs';
@@ -80,7 +80,7 @@ try {
       const chartMasks = [...volatile, ...m.chartRects, ...a.chartRects];
       const masked = diffImages(m.png, a.png, { masks: chartMasks, threshold: thresholds.pixelmatchThreshold });
       const unmasked = diffImages(m.png, a.png, { masks: volatile, threshold: thresholds.pixelmatchThreshold });
-      const boxes = compareBoxes(m.boxes, a.boxes, thresholds.boxTolerancePx);
+      const boxes = compareBoxes(m.boxes, a.boxes, thresholds.boxTolerancePx, route.noLibrary ? REQUIRED_SPECS.filter((n) => n !== 'library') : REQUIRED_SPECS);
       const pngSize = (await import('pngjs')).PNG.sync.read(m.png);
       const maskShares = {
         mockup: maskShare([...volatile, ...m.chartRects], pngSize.width, pngSize.height),
