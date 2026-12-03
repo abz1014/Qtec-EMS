@@ -62,6 +62,12 @@ export function fromPreset(
       return { key: 'today', compare: 'previous' };
     case 'week_over_week':
       return { key: 'this_week', compare: 'previous' };
+    case 'today':
+      return { key: 'today', compare: compare === 'previous' ? 'previous' : 'none' };
+    case 'yesterday':
+      return { key: 'yesterday', compare: compare === 'previous' ? 'previous' : 'none' };
+    case 'this_week':
+      return { key: 'this_week', compare: compare === 'previous' ? 'previous' : 'none' };
     case 'last_24h':
       return { key: 'last_24h', compare: compare === 'previous' ? 'previous' : 'none' };
     case 'last_7d':
