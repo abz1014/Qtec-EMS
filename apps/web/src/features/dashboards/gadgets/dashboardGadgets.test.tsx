@@ -244,6 +244,23 @@ describe('buildRanking over sources', () => {
   const e = energy('d1', 'Wh', [1000, 2000]);
   e.tags.push(...energy('d2', 'Wh', [3000, 4000]).tags, ...energy('d4', 'Wh', [null, null]).tags);
   const b = buckets.slice(0, 2);
+  it('ranks a never-connected meter as not measured, whatever the energy query says', () => {
+    const r = buildRanking(
+      [
+        { id: 'a', name: 'Alpha', deviceIds: ['d1'] },
+        { id: 'n', name: 'Never', deviceIds: ['d2'] },
+      ],
+      e,
+      b,
+      'e_act_del',
+      10,
+      new Set(['d2']),
+    );
+    expect(r.rows.map((x) => [x.name, x.status, x.value])).toEqual([
+      ['Alpha', 'ok', 3],
+      ['Never', 'not_measured', null],
+    ]);
+  });
   it('adds up the devices behind a source and ranks the sources', () => {
     const r = buildRanking(
       [

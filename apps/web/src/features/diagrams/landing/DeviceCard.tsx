@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Pill, QualityValue } from '@/design';
 import { fmtAmps, fmtHz, fmtKw, fmtKwh, fmtPf, fmtVolts } from '@/shared/lib/format';
-import { fmtOfflineLabel } from '@/shared/lib/time';
 import type { MeterRow } from '@/shared/live/meterRows';
 import type { LandingCard } from './model';
 
@@ -21,7 +20,7 @@ const fmt = (f: (v: number | null) => { text: string; unit: string }) => (v: num
 
 /** Compact meter card for the Diagrams landing. `row` is absent for devices with no overview data (retired). */
 export function DeviceCard({ card, row }: { card: LandingCard; row: MeterRow | undefined }) {
-  const online = row?.online ?? false;
+  const online = row?.state.online ?? false;
   const kwh = fmtKwh(row?.todayKwh ?? null);
   return (
     <li>
@@ -55,9 +54,7 @@ export function DeviceCard({ card, row }: { card: LandingCard; row: MeterRow | u
           </p>
         ) : (
           <>
-            {!online && (
-              <p className="mt-2 text-xs text-[var(--muted)]">{fmtOfflineLabel(row.lastSeen)}</p>
-            )}
+            {!online && <p className="mt-2 text-xs text-[var(--muted)]">{row.state.label}</p>}
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
               <Cell label="Active power">
                 <QualityValue
@@ -95,7 +92,11 @@ export function DeviceCard({ card, row }: { card: LandingCard; row: MeterRow | u
                 />
               </Cell>
               <Cell label="Energy today">
-                {row.todayKwh === null ? '—' : `${kwh.text} ${kwh.unit}`}
+                {row.todayKwh === null
+                  ? row.state.kind === 'never'
+                    ? '— not measured'
+                    : '—'
+                  : `${kwh.text} ${kwh.unit}`}
               </Cell>
             </dl>
           </>

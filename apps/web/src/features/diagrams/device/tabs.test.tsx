@@ -138,7 +138,7 @@ describe('Power Quality tab', () => {
     renderTab('pq');
     const freq = await screen.findByTestId('pq-freq');
     expect(within(freq).getAllByLabelText('no value').length).toBe(1);
-    expect(screen.getByText('never connected')).toBeVisible();
+    expect(screen.getByText('Never connected')).toBeVisible();
   });
 });
 

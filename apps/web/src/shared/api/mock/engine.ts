@@ -24,10 +24,40 @@ interface Sim {
 }
 
 const now = () => Date.now();
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const PKT = 5 * HOUR_MS; // Asia/Karachi, no DST
 const hoursSinceMidnightPkt = () => {
-  const p = new Date(now() + 5 * 3600_000);
+  const p = new Date(now() + PKT);
   return p.getUTCHours() + p.getUTCMinutes() / 60;
 };
+
+/** Start of the Karachi day containing `at`, as a UTC instant. */
+const pktMidnight = (at: number) => Math.floor((at + PKT) / DAY_MS) * DAY_MS - PKT;
+
+/**
+ * The most recent occurrence of a fixed time of day (PKT). Anchored to the calendar, never to "now minus
+ * N hours", so a reload shows the same instant and every page and event list agrees on it.
+ */
+export function lastOccurrence(hourPkt: number, at = now()): number {
+  const t = pktMidnight(at) + hourPkt * HOUR_MS;
+  return t <= at ? t : t - DAY_MS;
+}
+
+/** Workshop (unit 13) stopped answering at this fixed time of day (06:55 PKT). */
+const WORKSHOP_LOST_HOUR = 6 + 55 / 60;
+/** A short site-wide gateway outage that the online meters share: 08:20 to 09:00 PKT. */
+export const GATEWAY_OUTAGE = { startHour: 8 + 20 / 60, endHour: 9 } as const;
+
+/** Time the meter last produced a good sample while it is offline; null when it is online. */
+export function offlineSinceOf(deviceId: string, at = now()): number | null {
+  const s = sims.find((x) => x.device.id === deviceId);
+  return s && !s.online ? lastOccurrence(WORKSHOP_LOST_HOUR, at) : null;
+}
+
+/** Kwh a meter at `baseKw` accrues between two instants in the mock load model. */
+const kwhBetween = (baseKw: number, from: number, to: number) =>
+  baseKw * (Math.max(0, to - from) / HOUR_MS) * 0.8;
 
 function mk(n: number, name: string, baseKw: number, pf: number, online = true): Sim {
   return {
@@ -44,8 +74,11 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
     pf,
     lead: false,
     online,
-    offlineSince: online ? null : now() - 4 * 3600_000 - 17 * 60_000,
-    todayKwh: baseKw * hoursSinceMidnightPkt() * 0.8,
+    offlineSince: online ? null : lastOccurrence(WORKSHOP_LOST_HOUR),
+    // an offline meter only accrued energy until it stopped answering (none today when that was yesterday)
+    todayKwh: online
+      ? baseKw * hoursSinceMidnightPkt() * 0.8
+      : kwhBetween(baseKw, pktMidnight(now()), lastOccurrence(WORKSHOP_LOST_HOUR)),
   };
 }
 
@@ -82,9 +115,10 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     pf_total: pf,
     pf_total_lead: s.lead ? 1 : 0,
     freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
-    e_act_del: s.todayKwh * 1000 + 1_254_000 * (s.device.unit_id - 9),
+    // lifetime counter: 45 days of this meter's energy before today, so it always exceeds any trend window
+    e_act_del: (s.todayKwh + s.baseKw * 0.8 * 24 * 45) * 1000,
     e_act_rec: 3_200 * (s.device.unit_id - 9),
-    e_react_del: s.todayKwh * 300 + 402_000 * (s.device.unit_id - 9),
+    e_react_del: (s.todayKwh + s.baseKw * 0.8 * 24 * 45) * 300,
     e_react_rec: 1_100 * (s.device.unit_id - 9),
   };
   (['a', 'b', 'c'] as const).forEach((p, i) => {
@@ -147,9 +181,14 @@ function ovDevice(s: Sim): OverviewDevice {
     id: s.device.id,
     name: s.device.name,
     online: s.online,
-    last_seen: s.online ? iso : new Date(s.offlineSince ?? now()).toISOString(),
+    // offline: the fixed instant it stopped answering (same on every request and every page)
+    last_seen: s.online
+      ? iso
+      : s.offlineSince === null
+        ? null
+        : new Date(s.offlineSince).toISOString(),
     values,
-    today_kwh: s.todayKwh,
+    today_kwh: s.online || (s.offlineSince ?? 0) > pktMidnight(now()) ? s.todayKwh : null,
     today_complete: s.device.id !== 'mtr-12',
   };
 }
@@ -247,8 +286,11 @@ export function trend(id: string, key: string, from: number, to: number): Trend 
   const points: TrendPoint[] = [];
   const stride = 1;
   for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
-    // a simulated 40 minute comm outage about 3 hours ago, and a daily load shape for long ranges
-    const outage = t > to - 3 * 3600_000 - 40 * 60_000 && t < to - 3 * 3600_000;
+    // the shared gateway outage (08:20 to 09:00 PKT, the Communication lost / Back online events) and a
+    // daily load shape for long ranges
+    const outageStart = lastOccurrence(GATEWAY_OUTAGE.startHour, now());
+    const outageEnd = outageStart + (GATEWAY_OUTAGE.endHour - GATEWAY_OUTAGE.startHour) * HOUR_MS;
+    const outage = t >= outageStart && t < outageEnd && t <= now();
     if (!s.online || outage) {
       points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
       continue;
