@@ -42,9 +42,8 @@ test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async (
 });
 
 test('operator: Shared is disabled with a reason, My works', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('qtech.mock.role', 'operator'));
   const seen = watchPage(page);
-  await page.goto('/dashboards/library');
+  await page.goto('/dashboards/library?mockRole=operator');
   await settle(page);
   await page.getByRole('button', { name: 'New dashboard' }).click();
   await page.getByRole('button', { name: 'Save as…' }).click();

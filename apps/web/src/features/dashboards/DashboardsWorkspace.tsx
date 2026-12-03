@@ -7,7 +7,7 @@ import {
   type LibraryItem,
 } from '@qtech-ems/contracts';
 import { Button, EmptyState, Panel, Pill, Skeleton } from '@/design';
-import { useCan } from '@/shared/auth/useMe';
+import { useAuth } from '@/app/auth';
 import {
   LibraryPanel,
   conflictOf,
@@ -69,7 +69,8 @@ export function DashboardsWorkspace({
   siteId?: string;
   initialSelectedId?: string | null;
 }) {
-  const { can, ready } = useCan();
+  const { can, status } = useAuth();
+  const ready = status === 'authenticated';
   const canPrivate = can('library.write.private');
   const canShared = can('library.write.shared');
 

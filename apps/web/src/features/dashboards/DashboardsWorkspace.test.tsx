@@ -1,6 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '@/app/auth';
+import { initMockAuth } from '@/shared/api/mock/handlers/auth';
 import { mockHandlers } from '@/shared/api/mock/handlers';
 import { DashboardsWorkspace } from './DashboardsWorkspace';
 
@@ -37,13 +40,26 @@ async function otherWriter(id: string, doc: unknown, revision: number) {
   });
 }
 
-function renderWorkspace() {
+const wrap = (ui: React.ReactNode) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <DashboardsWorkspace />
+      <MemoryRouter>
+        <AuthProvider>{ui}</AuthProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+/** The mock auth session decides the role (same switch as ?mockRole= in the browser). */
+function setRole(role: 'viewer' | 'operator' | 'engineer' | 'admin') {
+  sessionStorage.clear();
+  window.history.replaceState(null, '', `/?mockRole=${role}`);
+  initMockAuth();
+}
+
+function renderWorkspace() {
+  return wrap(<DashboardsWorkspace />);
 }
 
 const click = (el: HTMLElement) => fireEvent.click(el);
@@ -72,6 +88,7 @@ async function createDashboard(name: string, scope: 'My' | 'Shared' = 'My') {
 describe('DashboardsWorkspace', () => {
   beforeEach(() => {
     localStorage.clear();
+    setRole('engineer');
     installFetch();
   });
   afterEach(() => {
@@ -95,11 +112,11 @@ describe('DashboardsWorkspace', () => {
   });
 
   it('operator: Shared is disabled with the reason; My works; shared items cannot be edited', async () => {
-    localStorage.setItem('qtech.mock.role', 'engineer');
+    setRole('engineer');
     const first = renderWorkspace();
     await createDashboard('Team board', 'Shared');
     first.unmount();
-    localStorage.setItem('qtech.mock.role', 'operator');
+    setRole('operator');
 
     renderWorkspace();
     click(await screen.findByRole('button', { name: /New dashboard/ }));
@@ -127,7 +144,7 @@ describe('DashboardsWorkspace', () => {
   });
 
   it('viewer cannot create or save', async () => {
-    localStorage.setItem('qtech.mock.role', 'viewer');
+    setRole('viewer');
     renderWorkspace();
     // The button is re-created once /auth/me answers and the reason wrapper appears.
     await waitFor(() =>
@@ -244,13 +261,10 @@ describe('DashboardsWorkspace', () => {
 
   it('system dashboards are read-only but can be copied with Save as', async () => {
     const doc = { id: 'sys', name: 'Plant', schemaVersion: 1 as const, gadgets: [] };
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <DashboardsWorkspace
-          systemDashboards={[{ id: 'plant-summary', name: 'Plant Summary', doc }]}
-        />
-      </QueryClientProvider>,
+    wrap(
+      <DashboardsWorkspace
+        systemDashboards={[{ id: 'plant-summary', name: 'Plant Summary', doc }]}
+      />,
     );
     click(await screen.findByRole('button', { name: 'Plant Summary' }));
     const edit = await screen.findByRole('button', { name: 'Edit' });

@@ -3,39 +3,21 @@ import {
   DashboardDocSchema,
   RenameLibraryItemRequestSchema,
   hasPermission,
-  permissionsForRole,
   type LibraryItem,
   type LibraryItemSummary,
-  type Role,
 } from '@qtech-ems/contracts';
+import { mockUser } from './auth';
 import { json, notFound, type MockHandler } from './types';
 
 /**
- * Mock auth + library. The role comes from localStorage `qtech.mock.role` (default engineer) so e2e tests
- * and developers can try operator behaviour. Items persist in localStorage `qtech.mock.library`, which is
+ * Mock library. The role and user come from the mock auth session (`?mockRole=operator`). Items persist in localStorage `qtech.mock.library`, which is
  * how a page reload keeps saved dashboards. Mirrors the API: 403 / 404 / 409 / 428 rules.
  */
-const ROLE_KEY = 'qtech.mock.role';
 const STORE_KEY = 'qtech.mock.library';
 const SITE = 'site1';
-const ME = {
-  id: '11111111-1111-4111-8111-111111111111',
-  username: 'mock',
-  displayName: 'Mock User',
-};
 
 interface Stored extends LibraryItem {
   deleted?: boolean;
-}
-
-function role(): Role {
-  try {
-    const r = localStorage.getItem(ROLE_KEY);
-    if (r === 'viewer' || r === 'operator' || r === 'engineer' || r === 'admin') return r;
-  } catch {
-    /* storage unavailable */
-  }
-  return 'engineer';
 }
 
 let memory: Stored[] = [];
@@ -72,7 +54,7 @@ const summary = ({ doc: _doc, deleted: _d, ...rest }: Stored): LibraryItemSummar
   return rest;
 };
 
-const visible = (i: Stored) => !i.deleted && (i.scope === 'shared' || i.ownerId === ME.id);
+const visible = (i: Stored) => !i.deleted && (i.scope === 'shared' || i.ownerId === mockUser().id);
 
 function parseIfMatch(h: string | null): number | null | 'missing' {
   if (h === null) return 'missing';
@@ -81,7 +63,7 @@ function parseIfMatch(h: string | null): number | null | 'missing' {
 }
 
 function mayWrite(item: Stored | { scope: 'shared' | 'private' }): Response | null {
-  const r = role();
+  const r = mockUser().role;
   if (item.scope === 'shared' && !hasPermission(r, 'library.write.shared'))
     return err(
       403,
@@ -94,14 +76,6 @@ function mayWrite(item: Stored | { scope: 'shared' | 'private' }): Response | nu
 }
 
 export const libraryHandler: MockHandler = ({ path, method, body, headers, url }) => {
-  if (path === '/auth/me' && method === 'GET') {
-    const r = role();
-    return json({
-      user: { ...ME, role: r },
-      permissions: permissionsForRole(r),
-      authEnabled: false,
-    });
-  }
   if (path === '/library' && method === 'GET') {
     const items = load().filter(visible);
     const kind = url.searchParams.get('kind') ?? 'dashboard';
@@ -179,8 +153,8 @@ function create(body: unknown): Response {
     kind: b.kind,
     scope: b.scope,
     siteId: b.siteId ?? SITE,
-    ownerId: ME.id,
-    ownerName: ME.displayName,
+    ownerId: mockUser().id,
+    ownerName: mockUser().displayName,
     name: b.name,
     folder: b.folder,
     schemaVersion: 1,
