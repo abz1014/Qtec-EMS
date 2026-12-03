@@ -115,8 +115,8 @@ function View({ data }: { data: RankingData; ctx: GadgetContext<Options> }) {
         {data.rows.map((r) => (
           <li key={r.id} data-status={r.status}>
             <span className="gx-rank-n">
-              {r.name}
-              {r.note && <span className="gx-note-inline"> � {r.note}</span>}
+              <span className="gx-rank-name">{r.name}</span>
+              {r.note && <span className="gx-note-inline">{r.note}</span>}
             </span>
             {r.status === 'ok' ? (
               <span

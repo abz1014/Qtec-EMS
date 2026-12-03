@@ -81,28 +81,37 @@ export function GadgetFrame({
           {title}
           {unit && <span className="gx-u">{unit}</span>}
         </h3>
-        <Pill>{periodLabel}</Pill>
-        <button
-          type="button"
-          className="q-btn ghost sm"
-          aria-label={`Maximize ${title}`}
-          onClick={() => setMaximized(true)}
-        >
-          <span aria-hidden="true">⤢</span>
-        </button>
-        <GadgetMenu
-          label={`${title} actions`}
-          items={[
-            { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
-            {
-              id: 'csv',
-              label: 'Export CSV',
-              onSelect: () => onExportCsv?.(),
-              disabledReason: ready && onExportCsv ? undefined : 'No data to export',
-            },
-            { id: 'edit', label: 'Edit', onSelect: () => {}, disabledReason: EDIT_DISABLED_REASON },
-          ]}
-        />
+        <div className="gx-hc">
+          <Pill className="gx-pill" title={periodLabel}>
+            {periodLabel}
+          </Pill>
+          <button
+            type="button"
+            className="q-btn ghost sm"
+            aria-label={`Maximize ${title}`}
+            onClick={() => setMaximized(true)}
+          >
+            <span aria-hidden="true">⤢</span>
+          </button>
+          <GadgetMenu
+            label={`${title} actions`}
+            items={[
+              { id: 'maximize', label: 'Maximize', onSelect: () => setMaximized(true) },
+              {
+                id: 'csv',
+                label: 'Export CSV',
+                onSelect: () => onExportCsv?.(),
+                disabledReason: ready && onExportCsv ? undefined : 'No data to export',
+              },
+              {
+                id: 'edit',
+                label: 'Edit',
+                onSelect: () => {},
+                disabledReason: EDIT_DISABLED_REASON,
+              },
+            ]}
+          />
+        </div>
       </header>
       <p className="gx-s">{subtitle}</p>
       <div className="gx-b">
