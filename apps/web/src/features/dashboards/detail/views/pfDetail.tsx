@@ -125,7 +125,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           note: `${below} of ${stats.present} intervals`,
         },
         { label: 'Active energy', value: fmtDigits(head.activeKwh, 0, 'kWh') },
-        { label: 'Reactive energy', value: fmtDigits(head.reactiveKvarh, 0, 'kVARh') },
+        { label: 'Reactive energy', value: fmtDigits(head.reactiveKvarh, 0, 'kvarh') },
         {
           label: 'Data quality',
           value: fmtQuality(stats.qualityPct),
@@ -133,7 +133,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         },
       ],
       notes: [
-        'Per interval: kWh ÷ √(kWh² + kVARh²). The period figure weights each interval by its energy.',
+        'Per interval: kWh ÷ √(kWh² + kvarh²). The period figure weights each interval by its energy.',
         'An interval missing either energy is left empty, never drawn as 1 or 0.',
       ],
       table: {
@@ -141,7 +141,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         columns: [
           { label: period.grain === 'hour' ? 'Hour (Asia/Karachi)' : 'Day' },
           { label: 'Active (kWh)', numeric: true, digits: 1 },
-          { label: 'Reactive (kVARh)', numeric: true, digits: 1 },
+          { label: 'Reactive (kvarh)', numeric: true, digits: 1 },
           { label: 'Power factor', numeric: true, digits: 3 },
           ...(compare && period.previous
             ? [{ label: `${period.previous.label} power factor`, numeric: true, digits: 3 }]

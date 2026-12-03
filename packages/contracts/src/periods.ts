@@ -18,6 +18,9 @@ export const PERIOD_PRESETS = [
   "last_7d",
   "last_30d",
   "this_month",
+  "today",
+  "yesterday",
+  "this_week",
 ] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
 export const PeriodPresetSchema = z.enum(PERIOD_PRESETS);
@@ -34,6 +37,9 @@ export const PERIOD_LABELS: Record<PeriodPreset, string> = {
   last_7d: "Last 7 d",
   last_30d: "Last 30 d",
   this_month: "This month",
+  today: "Today",
+  yesterday: "Yesterday",
+  this_week: "This week",
 };
 
 /** Presets that are a comparison by definition. */
@@ -139,6 +145,23 @@ export function resolvePeriod(
       cur = { from: today, to: today + DAY, label: "Today" };
       prev = { from: today - DAY, to: today, label: "Yesterday" };
       break;
+    case "today":
+      grain = "hour";
+      cur = { from: today, to: today + DAY, label: "Today" };
+      prev = { from: today - DAY, to: today, label: "Yesterday" };
+      break;
+    case "yesterday":
+      grain = "hour";
+      cur = { from: today - DAY, to: today, label: "Yesterday" };
+      prev = { from: today - 2 * DAY, to: today - DAY, label: "Day before" };
+      break;
+    case "this_week": {
+      const wk = startOfSiteWeek(t);
+      grain = "day";
+      cur = { from: wk, to: wk + 7 * DAY, label: "This week" };
+      prev = { from: wk - 7 * DAY, to: wk, label: "Last week" };
+      break;
+    }
     case "week_over_week": {
       const wk = startOfSiteWeek(t);
       grain = "day";

@@ -410,7 +410,7 @@ describe('Power factor detail', () => {
     expect(screen.getByText('Below 0.90', { selector: 'small' })).toBeInTheDocument();
     expect(item('Below 0.90').getByText('100%')).toBeInTheDocument();
     expect(csv()[1].split('\r\n')[0]).toBe(
-      'Hour (Asia/Karachi),Active (kWh),Reactive (kVARh),Power factor,Yesterday power factor',
+      'Hour (Asia/Karachi),Active (kWh),Reactive (kvarh),Power factor,Yesterday power factor',
     );
   });
 

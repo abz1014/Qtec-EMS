@@ -20,12 +20,20 @@ export interface BalanceData {
   totalBuckets: number;
   nodeName: string | null;
   childCount: number;
+  /** Each child's energy over the intervals the balance covers (so the bars add up to childrenKwh). */
+  children: Array<{ name: string; kwh: number }>;
   warnings: string[];
 }
 
 /** Pure: the headline numbers of an energy-balance response. */
 export function toBalanceData(b: EnergyBalance): BalanceData {
+  const used = b.series.filter((x) => x.residualKwh !== null);
+  const children = b.children.flatMap((c, i) => {
+    const kwh = used.reduce((a, x) => a + (x.byChild[i] ?? 0), 0);
+    return kwh > 0 ? [{ name: c.name, kwh }] : [];
+  });
   return {
+    children,
     residualPct: b.summary.residualPct,
     residualKwh: b.summary.residualKwh,
     incomerKwh: b.summary.incomerKwh,
@@ -68,6 +76,45 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
   return { state: 'ready', data: toBalanceData(b) };
 }
 
+/** The incomer against what is metered below it: one full bar, one bar split per child plus the gap. */
+function BalanceBars({ data }: { data: BalanceData }) {
+  const incomer = data.incomerKwh as number;
+  const below = data.childrenKwh ?? 0;
+  const scale = Math.max(incomer, below);
+  const pct = (v: number) => `${Math.max(0, (v / scale) * 100)}%`;
+  const gap = incomer - below;
+  return (
+    <div
+      className="gx-bal"
+      role="img"
+      aria-label={`Incomer ${fmtNumber(incomer, 0)} kWh, metered below ${fmtNumber(below, 0)} kWh`}
+    >
+      <div className="gx-bal-row">
+        <span>Incomer</span>
+        <div className="gx-stack">
+          <span
+            className="gx-bal-in"
+            style={{ width: pct(incomer), opacity: 0.75, background: 'var(--ink)' }}
+          />
+        </div>
+      </div>
+      <div className="gx-bal-row">
+        <span>Metered below</span>
+        <div className="gx-stack">
+          {data.children.map((c, i) => (
+            <span
+              key={c.name}
+              title={`${c.name}: ${fmtNumber(c.kwh, 0)} kWh`}
+              style={{ width: pct(c.kwh), background: `var(--s${(i % 4) + 1})` }}
+            />
+          ))}
+          {gap > 0 && <span className="gx-stack-r" title="Unmetered" style={{ width: pct(gap) }} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> }) {
   const quality = data.residualPct === null ? 2 : 0;
   return (
@@ -97,6 +144,9 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
           </div>
         </dl>
       )}
+      {data.residualPct !== null && data.incomerKwh !== null && data.incomerKwh > 0 && (
+        <BalanceBars data={data} />
+      )}
       {data.quality !== 'good' && (
         <div className="gx-mdi">
           <Pill tone={data.quality === 'partial' ? 'warn' : 'nd'} shape>
@@ -120,7 +170,7 @@ export const energyBalanceGadget = defineGadget<BalanceData, Options>({
   label: 'Energy balance',
   description: 'A node’s total meter against the sum of what is metered below it.',
   defaultSpan: 3,
-  defaultPeriod: 'today_over_yesterday',
+  defaultPeriod: 'today',
   defaultMeasurement: 'e_act_del',
   defaultOptions: {},
   optionsSchema,

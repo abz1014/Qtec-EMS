@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { DataHealthPill, Pill, QualityValue } from '@/design';
+import { DataHealthPill, QualityValue } from '@/design';
 import { useDataHealth, useDevices, useOverview } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
+import type { MeterStateKind } from '@/shared/live/meterState';
+import { useMeterRows } from '@/shared/live/useMeterState';
 import { NO_SOURCES, lifecycle } from './data';
 import { buildDeviceStatus } from './DeviceStatus';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
@@ -9,12 +11,17 @@ import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 const optionsSchema = z.object({ maxOffline: z.number().int().min(1).max(10).default(3) });
 type Options = z.infer<typeof optionsSchema>;
 
+/** Meters listed on the card; the rest are counted. */
+const LIST_MAX = 8;
+
 export interface FleetHealthData {
   online: number;
   total: number;
   /** Meters that are not online, worst first. */
   offline: Array<{ id: string; name: string; status: string }>;
   hiddenOffline: number;
+  /** Every meter in scope with its shared state, worst first (the list the card draws). */
+  meters: Array<{ id: string; name: string; kind: MeterStateKind; label: string }>;
   /** 24 h data health 0..100 over the meters in scope; null when it could not be measured. */
   healthPct: number | null;
 }
@@ -43,6 +50,12 @@ export function buildFleetHealth(
     total: s.rows.length,
     offline: down.slice(0, maxOffline).map((r) => ({ id: r.id, name: r.name, status: r.status })),
     hiddenOffline: Math.max(0, down.length - maxOffline),
+    meters: s.rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      kind: r.tone === 'ok' ? 'online' : r.tone === 'nd' ? 'never' : 'comm_fail',
+      label: r.status,
+    })),
     healthPct,
   };
 }
@@ -51,6 +64,8 @@ function useFleetHealth(ctx: GadgetContext<Options>): GadgetResult<FleetHealthDa
   const devices = useDevices();
   const overview = useOverview({ refetchMs: 30_000 });
   const health = useDataHealth();
+  // the shared meter state (live stream first), the same one the header and the device pages show
+  const rows = useMeterRows(30_000);
   // data health is a nicety: its failure leaves it as "unknown" instead of failing the gadget
   const state = lifecycle([devices, overview]);
   if (state) return state;
@@ -63,6 +78,19 @@ function useFleetHealth(ctx: GadgetContext<Options>): GadgetResult<FleetHealthDa
     new Date(ctx.period.now),
   );
   if (d.total === 0) return { state: 'empty', reason: NO_SOURCES };
+  if (rows) {
+    const byId = new Map(rows.map((r) => [r.id, r.state]));
+    const meters = d.meters.map((m) => {
+      const st = byId.get(m.id);
+      return st ? { ...m, kind: st.kind, label: st.label } : m;
+    });
+    const order = { comm_fail: 0, never: 1, online: 2 } as const;
+    meters.sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name));
+    return {
+      state: 'ready',
+      data: { ...d, meters, online: meters.filter((m) => m.kind === 'online').length },
+    };
+  }
   return { state: 'ready', data: d };
 }
 
@@ -80,20 +108,20 @@ function View({ data, ctx }: { data: FleetHealthData; ctx: GadgetContext<Options
       <div className="gx-mdi">
         <DataHealthPill ratio={data.healthPct === null ? null : data.healthPct / 100} />
       </div>
-      {data.offline.length > 0 && (
-        <ul className="gx-events">
-          {data.offline.map((o) => (
-            <li key={o.id}>
-              <Pill tone="bad" shape>
-                {o.status}
-              </Pill>
-              <span className="gx-ev-t">{o.name}</span>
-            </li>
-          ))}
-        </ul>
+      <ul className="gx-meters" aria-label="Meters">
+        {data.meters.slice(0, LIST_MAX).map((m) => (
+          <li key={m.id}>
+            <span className="gx-dot" data-kind={m.kind} aria-hidden="true" />
+            <span className="gx-mn">{m.name}</span>
+            <span className={m.kind === 'online' ? 'gx-note-inline' : 'gx-note-inline gx-mbad'}>
+              {m.label}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {data.meters.length > LIST_MAX && (
+        <p className="gx-note">+{data.meters.length - LIST_MAX} more not shown</p>
       )}
-      {data.hiddenOffline > 0 && <p className="gx-note">+{data.hiddenOffline} more not shown</p>}
-      {data.offline.length === 0 && <p className="gx-note">Every meter is reporting.</p>}
       {data.healthPct !== null && (
         <p className="gx-note">Data health {fmtNumber(data.healthPct, 1)}% over the last 24 h</p>
       )}
@@ -110,7 +138,7 @@ export const fleetHealthGadget = defineGadget<FleetHealthData, Options>({
   defaultMeasurement: 'online',
   defaultOptions: { maxOffline: 3 },
   optionsSchema,
-  editFields: [{ key: 'maxOffline', label: 'Offline meters listed', kind: 'number' }],
+  editFields: [],
   live: true,
   useData: useFleetHealth,
   View,

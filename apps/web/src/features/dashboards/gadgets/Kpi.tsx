@@ -1,11 +1,18 @@
+import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
+import { startOfSiteDay, toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
+import type { Point } from '@/design/charts';
+import { api } from '@/shared/api/client';
 import { useOverview } from '@/shared/api/queries';
-import type { OverviewDevice } from '@/shared/api/types';
+import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
 import { meterStateOf } from '@/shared/live/meterState';
+import { combinePoints, type CombineMode } from '../detail/model';
 import { NO_SOURCES, lifecycle } from './data';
+import { MiniSpark } from './MiniSpark';
+import { hhmm } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -25,6 +32,11 @@ export interface KpiData {
   staleMinutes: number | null;
   /** Today's energy is still being completed (a source has missing minutes). */
   incomplete: boolean;
+  /** The last 60 minutes of the measurement, combined over the sources; null when there is no trend. */
+  spark: { points: Point[]; from: number; to: number } | null;
+  /** Lowest and highest value so far today (the live value included); null when unknown. */
+  min: { value: number; ts: number } | null;
+  max: { value: number; ts: number } | null;
 }
 
 interface Reading {
@@ -80,6 +92,9 @@ export function buildKpi(
       total: rs.length,
       staleMinutes: null,
       incomplete,
+      spark: null,
+      min: null,
+      max: null,
     };
   }
   const nums = ok.map((r) => r.value as number);
@@ -96,18 +111,111 @@ export function buildKpi(
     total: rs.length,
     staleMinutes: stale.length ? Math.max(0, (now - oldest) / 60_000) : null,
     incomplete,
+    spark: null,
+    min: null,
+    max: null,
   };
+}
+
+const goodPoint = (p: Trend['points'][number], f: 'avg' | 'min' | 'max'): number | null => {
+  const v = p[f];
+  return p.nGood > 0 && v !== null && Number.isFinite(v) ? v : null;
+};
+
+/**
+ * Pure: the lowest and highest value so far today. One meter uses its per-bucket min and max readings;
+ * several can only be combined from bucket averages. The live value is merged in, so a "max today" is
+ * never below what the card shows now.
+ */
+export function todayExtremes(
+  trends: Trend[],
+  mode: CombineMode,
+  live: number | null,
+  now: number,
+): { min: KpiData['min']; max: KpiData['max'] } {
+  let min: KpiData['min'] = null;
+  let max: KpiData['max'] = null;
+  const see = (v: number | null, ts: number, lo = v, hi = v) => {
+    if (lo !== null && (min === null || lo < min.value)) min = { value: lo, ts };
+    if (hi !== null && (max === null || hi > max.value)) max = { value: hi, ts };
+  };
+  if (trends.length === 1)
+    for (const p of trends[0]!.points)
+      see(null, Date.parse(p.ts), goodPoint(p, 'min'), goodPoint(p, 'max'));
+  else if (trends.length > 1)
+    for (const [ts, v] of combinePoints(
+      trends.map((t) => t.points.map((p): Point => [Date.parse(p.ts), goodPoint(p, 'avg')])),
+      mode,
+    ))
+      see(v, ts);
+  if (trends.length > 0) see(live, now);
+  return { min, max };
+}
+
+/** Pure: the combined last-hour line. */
+export function lastHour(trends: Trend[], mode: CombineMode, from: number, to: number) {
+  if (trends.length === 0) return null;
+  const pts = combinePoints(
+    trends.map((t) => t.points.map((p): Point => [Date.parse(p.ts), goodPoint(p, 'avg')])),
+    mode,
+  ).filter(([t]) => t >= from && t <= to);
+  return pts.filter((p) => p[1] !== null).length >= 2 ? { points: pts, from, to } : null;
 }
 
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const q = useOverview({ refetchMs: 30_000 });
-  const state = lifecycle([q]);
-  if (state) return state;
   const devices = (q.data?.devices ?? []).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
   );
+  // the trend is an addition: it never fails the card, and it only exists for real tags (not today_kwh)
+  const wantTrend = ctx.measurement !== 'today_kwh' && devices.length > 0 && devices.length <= 60;
+  const nowMin = Math.floor(ctx.period.now / 60_000) * 60_000;
+  const dayFrom = toSiteIso(startOfSiteDay(ctx.period.now));
+  const hourFrom = nowMin - 3_600_000;
+  const toIso = toSiteIso(nowMin + 60_000);
+  const today = useQueries({
+    queries: devices.map((d) => ({
+      queryKey: ['kpi-today', d.id, ctx.measurement, dayFrom, toIso] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.trend(d.id, ctx.measurement, { from: dayFrom, to: toIso, maxPoints: 300 }, signal),
+      enabled: wantTrend,
+      retry: false,
+      refetchInterval: 60_000,
+    })),
+  });
+  const hour = useQueries({
+    queries: devices.map((d) => ({
+      queryKey: ['kpi-hour', d.id, ctx.measurement, hourFrom, toIso] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.trend(
+          d.id,
+          ctx.measurement,
+          { from: toSiteIso(hourFrom), to: toIso, maxPoints: 60 },
+          signal,
+        ),
+      enabled: wantTrend,
+      retry: false,
+      refetchInterval: 60_000,
+    })),
+  });
+  const state = lifecycle([q]);
+  if (state) return state;
   if (devices.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  return { state: 'ready', data: buildKpi(devices, ctx.measurement, ctx.options, ctx.period.now) };
+  const data = buildKpi(devices, ctx.measurement, ctx.options, ctx.period.now);
+  const all = (rs: typeof today) =>
+    rs.length > 0 && rs.every((r) => r.data) ? rs.map((r) => r.data!) : [];
+  const mode = ctx.options.aggregate;
+  const dayTrends = all(today);
+  const ex = todayExtremes(dayTrends, mode, data.value, ctx.period.now);
+  return {
+    state: 'ready',
+    data: {
+      ...data,
+      spark: lastHour(all(hour), mode, hourFrom, ctx.period.now),
+      min: ex.min,
+      max: ex.max,
+    },
+  };
 }
 
 function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
@@ -123,6 +231,35 @@ function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
           staleMinutes={data.staleMinutes}
         />
       </div>
+      {data.spark && (
+        <MiniSpark
+          points={data.spark.points}
+          from={data.spark.from}
+          to={data.spark.to}
+          label="Last 60 minutes"
+        />
+      )}
+      {data.spark && <p className="gx-note">Last 60 minutes</p>}
+      {data.min && data.max && (
+        <dl className="gx-sum">
+          <div>
+            <dt>Min today</dt>
+            <dd>
+              {fmtNumber(data.min.value, digits)}
+              {data.unit ? ` ${data.unit}` : ''}{' '}
+              <span className="gx-note-inline">{hhmm(data.min.ts)}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Max today</dt>
+            <dd>
+              {fmtNumber(data.max.value, digits)}
+              {data.unit ? ` ${data.unit}` : ''}{' '}
+              <span className="gx-note-inline">{hhmm(data.max.ts)}</span>
+            </dd>
+          </div>
+        </dl>
+      )}
       {ctx.groups?.length === 1 && ctx.groups[0]!.mode !== 'device' && (
         <p className="gx-note">
           {ctx.groups[0]!.label} · {describeSource(ctx.groups[0]!)}
