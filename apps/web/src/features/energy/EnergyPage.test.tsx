@@ -246,20 +246,33 @@ describe('EnergyPage', () => {
     setup(undefined, '?preset=7d&meters=b&metric=e_react_del');
     expect(screen.getByRole('radio', { name: 'Last 7 days' })).toBeChecked();
     await waitFor(() => {
-      const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
-      expect(last.searchParams.getAll('deviceId')).toEqual(['b']);
+      const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
       expect(last.searchParams.get('grain')).toBe('day');
     });
+    // ?meters=b keeps only that meter selected (the page reads every meter in one request)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Main Incomer/ })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      ),
+    );
+    expect(screen.getByRole('button', { name: /HVAC Plant/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it('takes a custom range from the link and ignores bad parameters', async () => {
     setup(undefined, '?preset=custom&from=2026-11-03&to=2026-11-09&metric=nope&meters=zzz');
-    await waitFor(() => expect(calls.some((u) => u.pathname.endsWith('/energy'))).toBe(true));
+    await waitFor(() => expect(calls.some((u) => u.pathname.endsWith('/energy/nodes'))).toBe(true));
     expect(screen.getByLabelText('From')).toHaveValue('2026-11-03');
     expect(screen.getByLabelText('To')).toHaveValue('2026-11-09');
-    const last = calls.filter((u) => u.pathname.endsWith('/energy')).at(-1)!;
+    const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
     expect(last.searchParams.get('tagKey')).toBe('e_act_del');
-    expect(last.searchParams.getAll('deviceId').sort()).toEqual(['a', 'b']);
+    expect(await screen.findByRole('button', { name: /Main Incomer/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });
