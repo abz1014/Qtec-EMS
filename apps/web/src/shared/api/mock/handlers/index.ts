@@ -1,3 +1,4 @@
+import { alarmsHandler } from './alarms';
 import { authHandler } from './auth';
 import { devicesHandler } from './devices';
 import { energyHandler } from './energy';
@@ -19,6 +20,7 @@ export const mockHandlers: readonly MockHandler[] = [
   healthHandler,
   energyHandler,
   eventsHandler,
+  alarmsHandler,
   hierarchyHandler,
   libraryHandler,
   balanceHandler,

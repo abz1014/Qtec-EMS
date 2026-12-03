@@ -1,4 +1,5 @@
 import { Navigate, type RouteObject } from 'react-router-dom';
+import { AlarmRulesPage } from './alarms/AlarmRulesPage';
 import { HierarchyPage } from './hierarchy/HierarchyPage';
 import { SiteSettingsPage } from './settings/SiteSettingsPage';
 import { SetupLayout } from './SetupLayout';
@@ -12,6 +13,7 @@ export const setupRoutes: RouteObject[] = [
       { path: '/setup', element: <Navigate to="/setup/hierarchy" replace /> },
       { path: '/setup/hierarchy', element: <HierarchyPage /> },
       { path: '/setup/settings', element: <SiteSettingsPage /> },
+      { path: '/setup/alarms', element: <AlarmRulesPage /> },
       ...usersRoutes,
     ],
   },

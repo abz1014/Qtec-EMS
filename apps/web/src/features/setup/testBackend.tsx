@@ -6,6 +6,7 @@ import { vi } from 'vitest';
 import type { Role } from '@qtech-ems/contracts';
 import { permissionsForRole } from '@qtech-ems/contracts';
 import { AuthProvider, ME_KEY } from '@/app/auth';
+import { resetMockAlarms } from '@/shared/api/mock/alarms';
 import { mockHandlers } from '@/shared/api/mock/handlers';
 import { initMockAuth } from '@/shared/api/mock/handlers/auth';
 import { resetMockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
@@ -25,6 +26,7 @@ export function backend(role: Role, override?: Override) {
   initMockAuth();
   resetMockHierarchy();
   resetMockSettings();
+  resetMockAlarms();
   const calls: { method: string; path: string; body: unknown; headers: Headers }[] = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
