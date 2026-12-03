@@ -1,5 +1,9 @@
 import type { RouteObject } from 'react-router-dom';
-import { DashboardsPage } from './DashboardsPage';
+import { lazyPage } from '@/shared/lazy';
+
+const DashboardsPage = lazyPage(() => import('./DashboardsPage'), 'DashboardsPage', [
+  '/dashboards',
+]);
 
 /** The Dashboards activity (Plant Summary by default). Replaces the Overview page (A16). */
 export const dashboardsRoutes: RouteObject[] = [

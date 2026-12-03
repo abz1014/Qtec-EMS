@@ -2,6 +2,7 @@
   "name": "@qtech-ems/contracts",
   "version": "0.0.0",
   "private": true,
+  "sideEffects": false,
   "description": "Shared DTO types, zod schemas and the permission matrix for the API and the web app. Source is consumed directly by the web app and by tests (path aliases); the API loads the CJS build in dist/ at runtime.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

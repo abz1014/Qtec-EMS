@@ -1,5 +1,7 @@
+import { Suspense } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '@/app/auth';
+import { RouteSkeleton } from '@/design';
 import './setup.css';
 
 /** Sub-navigation shared by the Setup pages. Each page renders its own h1. */
@@ -12,7 +14,9 @@ export function SetupLayout() {
         <NavLink to="/setup/settings">Site settings</NavLink>
         {can('users.manage') && <NavLink to="/setup/users">Users</NavLink>}
       </nav>
-      <Outlet />
+      <Suspense fallback={<RouteSkeleton />}>
+        <Outlet />
+      </Suspense>
     </div>
   );
 }
