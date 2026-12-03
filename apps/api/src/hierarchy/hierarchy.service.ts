@@ -7,12 +7,14 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  HIERARCHY_NODE_ID_RE,
   HierarchyDocSchema,
   HierarchyNode,
   HierarchyResponse,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
   layoutHierarchy,
+  SiteSummary,
   validateHierarchy,
 } from '@qtech-ems/contracts';
 import { AuditRepository, HierarchyRepository } from '../app-db/app.repositories';
@@ -63,6 +65,33 @@ export class HierarchyService {
     throw new BadRequestException(
       ids.length === 0 ? 'no site exists yet' : 'siteId is required (more than one site exists)',
     );
+  }
+
+  async listSites(): Promise<SiteSummary[]> {
+    return this.repo.listSites();
+  }
+
+  /**
+   * Device ids placed at or below a node (a meter node yields its own device). Throws 404 for
+   * an unknown node. `siteId` is the node's site.
+   */
+  async subtreeDevices(
+    nodeId: string,
+    siteId: string | undefined,
+  ): Promise<{ siteId: string; deviceIds: string[] }> {
+    if (!HIERARCHY_NODE_ID_RE.test(nodeId)) throw new BadRequestException('invalid node id');
+    const sites =
+      siteId !== undefined ? [await this.resolveSite(siteId)] : await this.repo.listSiteIds();
+    for (const s of sites) {
+      const { nodes } = await this.repo.getCurrent(s);
+      const node = nodes.find((n) => n.id === nodeId);
+      if (!node) continue;
+      const deviceIds = nodes
+        .filter((n) => n.deviceId && n.path.startsWith(node.path))
+        .map((n) => n.deviceId as string);
+      return { siteId: s, deviceIds: [...new Set(deviceIds)] };
+    }
+    throw new NotFoundException(`node "${nodeId}" not found`);
   }
 
   async get(siteId: string): Promise<HierarchyResponse> {

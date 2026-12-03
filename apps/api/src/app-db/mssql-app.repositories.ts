@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HierarchyKind, HierarchyNode, layoutHierarchy } from '@qtech-ems/contracts';
+import { HierarchyKind, HierarchyNode, SiteSummary, layoutHierarchy } from '@qtech-ems/contracts';
 import { MssqlAppDb, big, json, nv } from './mssql-app-db';
 import {
   AuditEvent,
@@ -386,6 +386,10 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
   async listSiteIds(): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>('SELECT id FROM dbo.site ORDER BY id');
     return rows.map((r) => r.id);
+  }
+
+  async listSites(): Promise<SiteSummary[]> {
+    return this.db.query<SiteSummary>('SELECT id, name, timezone FROM dbo.site ORDER BY id');
   }
 
   async listSiteDevices(siteId: string): Promise<SiteDevice[]> {

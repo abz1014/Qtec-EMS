@@ -5,7 +5,7 @@
  * LibraryRepository arrives with A19.
  */
 
-import type { HierarchyNode } from '@qtech-ems/contracts';
+import type { HierarchyNode, SiteSummary } from '@qtech-ems/contracts';
 
 export type Role = 'viewer' | 'operator' | 'engineer' | 'admin';
 export const ROLES: readonly Role[] = ['viewer', 'operator', 'engineer', 'admin'];
@@ -159,6 +159,8 @@ export abstract class HierarchyRepository {
   abstract siteExists(siteId: string): Promise<boolean>;
   /** Ids of every site, ordered. */
   abstract listSiteIds(): Promise<string[]>;
+  /** Every site with its display name and timezone, ordered by id. */
+  abstract listSites(): Promise<SiteSummary[]>;
   /** All devices of the site (enabled and disabled), ordered by id. */
   abstract listSiteDevices(siteId: string): Promise<SiteDevice[]>;
   abstract getCurrent(siteId: string): Promise<HierarchyState>;
