@@ -1,0 +1,529 @@
+/* Q-Tech EMS redesign shell. Ported from mockup css/base.css (shell parts) and css/shell.css; selectors are
+   scoped under .ems-v2 so the legacy screens are not affected. Tokens live in design/tokens.css. */
+.ems-v2 {
+  height: 100%;
+  font: 14px/1.35 var(--font);
+  color: var(--ink);
+  background: var(--ground);
+  overflow: hidden;
+}
+.ems-v2 *,
+.ems-v2 *::before,
+.ems-v2 *::after {
+  box-sizing: border-box;
+}
+.ems-v2 button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ems-v2 a {
+  color: inherit;
+}
+.ems-v2 :focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 1px;
+}
+.ems-v2 .ico {
+  display: block;
+}
+
+/* popup menus */
+.ems-v2 .ctxmenu {
+  position: fixed;
+  z-index: 2500;
+  min-width: 170px;
+  background: #fff;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh);
+  padding: 4px;
+}
+.ems-v2 .ctxmenu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+}
+.ems-v2 .ctxmenu button:hover {
+  background: var(--brand-bg);
+}
+.ems-v2 .ctxmenu button.danger {
+  color: var(--bad-text);
+}
+.ems-v2 .ctxmenu .sep {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px 0;
+}
+.ems-v2 .btn-ghost {
+  background: #fff;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 5px 12px;
+  font-size: 13px;
+}
+.ems-v2 .btn-ghost:hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+.ems-v2 .placeholder {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  padding: 24px;
+}
+.ems-v2 .ph-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--brand-dark);
+}
+.ems-v2 .ph-sub {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.ems-v2 .ph-wrap {
+  height: 100%;
+  min-height: 280px;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.ems-v2 .ph-wrap > .gadget {
+  flex: 1;
+}
+
+.ems-v2 #app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.ems-v2 #topbar {
+  height: var(--topbar-h);
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  background: var(--brand-dark);
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  position: relative;
+  z-index: 20;
+}
+.ems-v2 .brand {
+  display: flex;
+  align-items: center;
+  padding: 0 14px 0 12px;
+  text-decoration: none;
+}
+.ems-v2 .brand {
+  gap: 9px;
+}
+.ems-v2 .brand img {
+  display: block;
+  width: 30px;
+  height: 30px;
+  background: #fff;
+  border-radius: 7px;
+  padding: 3px;
+  box-sizing: content-box;
+  flex: none;
+}
+.ems-v2 .brand-name {
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.ems-v2 .tabs {
+  display: flex;
+  align-items: stretch;
+}
+.ems-v2 .tab {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  color: rgb(255 255 255 / 0.88);
+  border-bottom: 3px solid transparent;
+  margin-top: 3px;
+}
+.ems-v2 .tab:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.1);
+}
+.ems-v2 .tab.active {
+  color: #fff;
+  font-weight: 600;
+  border-bottom-color: #fff;
+}
+.ems-v2 .tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ems-v2 .tb-site {
+  opacity: 0.95;
+  font-weight: 600;
+}
+.ems-v2 .tb-alarms {
+  display: flex;
+  gap: 4px;
+  text-decoration: none;
+}
+.ems-v2 .chip {
+  min-width: 26px;
+  text-align: center;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  font-weight: 700;
+  font-size: 12px;
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 0.85);
+}
+.ems-v2 .chip.p-H {
+  background: #c0392b;
+}
+.ems-v2 .chip.p-M {
+  background: #d98f10;
+  color: #1a1a1a;
+  border-color: rgb(26 26 26 / 0.6);
+}
+.ems-v2 .chip.p-L {
+  background: #2f67bd;
+}
+.ems-v2 .tb-health {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  background: rgb(255 255 255 / 0.16);
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  font-weight: 600;
+}
+.ems-v2 .tb-health .ico {
+  width: 16px;
+  height: 16px;
+}
+.ems-v2 .tb-clock {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.95;
+}
+.ems-v2 .tb-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #fff;
+  text-decoration: none;
+}
+.ems-v2 .tb-btn:hover,
+.ems-v2 .tb-btn.active {
+  background: rgb(255 255 255 / 0.2);
+}
+.ems-v2 .tb-user {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.8);
+  background: var(--brand-dark);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0;
+}
+
+.ems-v2 #body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: #cfe8f7 url('./bg/sky-grass.svg') center bottom / cover no-repeat;
+  position: relative;
+}
+.ems-v2 #body[data-bg='night'] {
+  background-image: url('./bg/night-plant.svg');
+}
+.ems-v2 #body[data-bg='plain'] {
+  background-image: none;
+  background-color: var(--ground);
+}
+.ems-v2 #library {
+  flex: none;
+  width: var(--lib-w);
+  margin: 8px 0 8px 8px;
+  background: #fff;
+  border: 1px solid var(--line-solid);
+  border-top: 3px solid var(--brand);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  transition: width 0.2s;
+  overflow: hidden;
+}
+.ems-v2 #content {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+}
+.ems-v2 .view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.ems-v2.no-lib #library {
+  display: none;
+}
+.ems-v2.lib-collapsed #library {
+  width: var(--lib-w-collapsed);
+}
+
+.ems-v2 .lib-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.ems-v2 .lib-rail {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+  gap: 10px;
+}
+.ems-v2 .lib-rail-title {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+}
+.ems-v2.lib-collapsed .lib-main {
+  display: none;
+}
+.ems-v2.lib-collapsed .lib-rail {
+  display: flex;
+}
+.ems-v2 .lib-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--head);
+}
+.ems-v2 .lib-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #394350;
+}
+.ems-v2 .lib-head-btns {
+  display: flex;
+  gap: 2px;
+}
+.ems-v2 .lib-iconbtn {
+  background: none;
+  border: 0;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  color: #4b5563;
+}
+.ems-v2 .lib-iconbtn:hover {
+  background: var(--brand-bg);
+  color: var(--brand-dark);
+}
+.ems-v2 .lib-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--muted);
+}
+.ems-v2 .lib-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  padding: 3px 0;
+}
+.ems-v2 .lib-back {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 5px 10px;
+  background: #eceff2;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+.ems-v2 .lib-backbtn {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.ems-v2 .lib-backbtn .ico {
+  width: 14px;
+  height: 14px;
+}
+.ems-v2 .lib-backname {
+  color: var(--muted-2);
+  font-weight: 600;
+}
+.ems-v2 .lib-list {
+  flex: 1;
+  overflow-y: auto;
+}
+.ems-v2 .lib-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 10px;
+  height: 40px;
+  border-bottom: 1px solid var(--hairline-soft);
+  border-left: 3px solid transparent;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ems-v2 .lib-row:hover {
+  background: #f5faf6;
+}
+.ems-v2 .lib-row.active {
+  background: var(--brand-bg);
+  border-left-color: var(--brand);
+  border-top: 1px solid var(--brand);
+  font-weight: 600;
+}
+.ems-v2 .lib-ico {
+  color: var(--muted);
+  display: flex;
+}
+.ems-v2 .lib-ico .ico {
+  width: 14px;
+  height: 14px;
+}
+.ems-v2 .lib-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ems-v2 .lib-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+}
+.ems-v2 .lib-folder {
+  font-size: 11px;
+  color: var(--muted-2);
+}
+.ems-v2 .lib-kebab {
+  background: none;
+  border: 0;
+  padding: 6px 4px;
+  color: #4b5563;
+  border-radius: var(--r-sm);
+}
+.ems-v2 .lib-kebab:hover {
+  background: rgb(0 0 0 / 0.07);
+}
+.ems-v2 .lib-chev {
+  color: var(--muted);
+}
+.ems-v2 .lib-empty {
+  padding: 18px;
+  color: var(--muted);
+  text-align: center;
+}
+.ems-v2 .lib-foot {
+  border-top: 1px solid var(--hairline);
+  background: var(--head);
+}
+.ems-v2 .lib-note {
+  font-size: 10.5px;
+  color: var(--muted-2);
+  padding: 5px 10px 0;
+}
+.ems-v2 .lib-foot-btns {
+  display: flex;
+}
+.ems-v2 .lib-foot-btns button {
+  flex: 1;
+  height: 34px;
+  background: none;
+  border: 0;
+  color: #5f6b7d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ems-v2 .lib-foot-btns button + button {
+  border-left: 1px solid var(--hairline);
+}
+.ems-v2 .lib-foot-btns button:hover {
+  background: var(--brand-bg);
+  color: var(--brand-dark);
+}
+.ems-v2 .lib-foot-btns .ico {
+  width: 20px;
+  height: 20px;
+}
+
+@media (max-width: 1500px) {
+  .ems-v2 {
+    --lib-w: 250px;
+  }
+  .ems-v2 .tab {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .ems-v2 .tb-right {
+    gap: 8px;
+  }
+}
+@media (max-width: 1380px) {
+  .ems-v2 .tb-site {
+    display: none;
+  }
+}
+
+/* Legacy (v1) pages hosted inside the new frame until their tab is ported. */
+.ems-v2 .ems-legacy {
+  max-width: 1840px;
+  margin: 0 auto;
+  padding: 0 8px 40px;
+}
+.ems-v2 .ems-legacy {
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+}

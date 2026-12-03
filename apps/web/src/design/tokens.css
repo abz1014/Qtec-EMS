@@ -1,7 +1,9 @@
 /*
  * Design tokens v2.1 - single source of truth for colour, radius, shadow and motion.
- * Light is the default; dark applies under [data-theme='dark'] (set on <html> by app/theme.tsx).
- * Brand orange (--brand) is for brand, selection and primary actions only - never for status or data.
+ * Ported literally from the approved mockup (css/base.css). The new (v2) shell is light only.
+ * The dark block below is legacy: it only serves the v1 screens and is deleted with them (X3.1).
+ * Brand green (--brand #41934A) is for brand, selection and primary actions only - never for status or data.
+ * White on --brand is 3.82:1 (large text only); bars that carry white text use --brand-dark (5.04:1).
  * Status text tokens (--*-text) are the AA-safe foreground for the matching tinted --*-bg.
  * Contrast of text tokens against surfaces is enforced by src/design/tokens.test.ts.
  */
@@ -14,14 +16,19 @@
   --head: #f3f5fa;
   --ink: #1a2230;
   --muted: #5f6b7d;
+  --muted-2: #5d6978;
   --hairline: rgb(16 24 40 / 0.1);
   --hairline-soft: rgb(16 24 40 / 0.06);
   --line-solid: #d5dbe6;
 
   /* brand / selection / primary */
-  --brand: #ee7a12;
-  --brand-bg: #fff0e0;
-  --brand-ink: #1f1204;
+  --brand: #41934a;
+  --brand-dark: #377d3f;
+  --brand-light: #b3d4b7;
+  --brand-bg: #ecf4ed;
+  --brand-black: #111111;
+  --brand-grey: #5a5a5a;
+  --brand-ink: #ffffff;
 
   /* semantic status: base, AA text on tint, tint */
   --ok: #2e9d63;
@@ -43,22 +50,28 @@
   --p-lo: #4f86d9;
 
   /* chart series */
-  --s1: #3e78c2;
-  --s2: #1f9e9a;
-  --s3: #8a63c9;
+  --s1: #2e9e48;
+  --s2: #3e78c2;
+  --s3: #e6a423;
   --s4: #6b7788;
-  --s5: #c2457a;
-  --s6: #7f8f1f;
+  --s5: #8a63c9;
+  --s6: #1f9e9a;
 
   /* radii */
-  --r-sm: 8px;
-  --r-md: 14px;
-  --r-lg: 16px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
   --r-pill: 999px;
 
   /* shadows */
-  --sh: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px rgb(16 24 40 / 0.06);
+  --sh: 0 1px 2px rgb(16 24 40 / 0.08), 0 4px 14px rgb(16 24 40 / 0.1);
   --shs: 0 1px 2px rgb(16 24 40 / 0.05), 0 2px 6px rgb(16 24 40 / 0.06);
+
+  /* shell geometry and type (mockup) */
+  --topbar-h: 42px;
+  --lib-w: 300px;
+  --lib-w-collapsed: 44px;
+  --font: 'Segoe UI', Arial, Helvetica, sans-serif;
 
   /* motion */
   --dur-fast: 0.18s;
@@ -76,13 +89,18 @@
   --head: #1c2430;
   --ink: #e6ebf2;
   --muted: #9aa6b6;
+  --muted-2: #9aa6b6;
   --hairline: rgb(255 255 255 / 0.1);
   --hairline-soft: rgb(255 255 255 / 0.06);
   --line-solid: #2a3442;
 
-  --brand: #ff8f33;
-  --brand-bg: #3a2716;
-  --brand-ink: #1f1204;
+  --brand: #5fb069;
+  --brand-dark: #377d3f;
+  --brand-light: #2a4a2e;
+  --brand-bg: #1b2f1e;
+  --brand-black: #e6ebf2;
+  --brand-grey: #9aa6b6;
+  --brand-ink: #0b1a0d;
 
   --ok: #4cc584;
   --ok-text: #6fd6a0;
@@ -101,12 +119,12 @@
   --p-med: #edb94a;
   --p-lo: #6faaf7;
 
-  --s1: #78aef5;
-  --s2: #47c9c4;
-  --s3: #b79cf0;
+  --s1: #5fb069;
+  --s2: #78aef5;
+  --s3: #edb94a;
   --s4: #9aa6b6;
-  --s5: #f08cb5;
-  --s6: #b9cc4e;
+  --s5: #b79cf0;
+  --s6: #47c9c4;
 
   --sh: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.4);
   --shs: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 8px rgb(0 0 0 / 0.35);
@@ -124,17 +142,17 @@
     --hairline: rgb(16 24 40 / 0.1);
     --hairline-soft: rgb(16 24 40 / 0.06);
     --line-solid: #d5dbe6;
-    --brand: #ee7a12;
-    --brand-bg: #fff0e0;
+    --brand: #41934a;
+    --brand-bg: #ecf4ed;
     --ok-text: #1f7a49;
     --ok-bg: #e6f5ec;
     --warn-text: #8c5e00;
     --warn-bg: #fff3d6;
     --bad-text: #b03030;
     --bad-bg: #fbe8e8;
-    --s1: #3e78c2;
-    --s2: #1f9e9a;
-    --s3: #8a63c9;
+    --s1: #2e9e48;
+    --s2: #3e78c2;
+    --s3: #e6a423;
     --s4: #6b7788;
   }
 }

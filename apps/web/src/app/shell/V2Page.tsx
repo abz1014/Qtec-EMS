@@ -1,0 +1,27 @@
+import type { ReactNode } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { isV2Path } from '../uiFlags';
+import { parseV2Route, titleOfRoute } from './librarySpec';
+
+/** Placeholder body for a redesign page that its tab's task has not built yet (mockup `EMS.placeholder`). */
+export function V2Placeholder() {
+  const { pathname } = useLocation();
+  const route = parseV2Route(pathname);
+  const title = route ? titleOfRoute(route) : 'Q-Tech EMS';
+  return (
+    <div className="placeholder">
+      <h1 className="ph-title">{title}</h1>
+      <p className="ph-sub">This page is being rebuilt in the new design.</p>
+    </div>
+  );
+}
+
+/**
+ * Route element for a mockup path that has no legacy screen: shows the placeholder while the tab is on
+ * the redesign, otherwise what the path did before (`fallback`, default the dashboards redirect).
+ */
+export function V2Only({ fallback }: { fallback?: ReactNode }) {
+  const { pathname, search } = useLocation();
+  if (isV2Path(pathname, search) && parseV2Route(pathname)) return <V2Placeholder />;
+  return <>{fallback ?? <Navigate to="/dashboards" replace />}</>;
+}

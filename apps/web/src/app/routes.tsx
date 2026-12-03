@@ -11,6 +11,7 @@ import { AuthRoot, RequireAuth } from './auth';
 import { lazyPage } from '@/shared/lazy';
 import { RouteSkeleton } from '@/design';
 import { Shell } from './Shell';
+import { v2Routes } from './v2Routes';
 
 const LoginPage = lazyPage(() => import('./auth/LoginPage'), 'LoginPage', ['/login']);
 
@@ -61,6 +62,7 @@ export const appRoutes: RouteObject[] = [
               ...reportsRoutes,
               ...setupRoutes,
               ...accountRoutes,
+              ...v2Routes,
               ...legacyRedirects,
               ...(import.meta.env.VITE_MOCK === '1'
                 ? [{ path: '/dev/sources', element: <SourcesPreviewPage /> }]
