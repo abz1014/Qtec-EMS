@@ -2,6 +2,7 @@ import { Panel, Pill, QualityPill } from '@/design';
 import type { Device } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSince } from '@/shared/lib/time';
+import type { Limits } from './limits';
 import { buildReadingRows, problemCount, type Readings } from './readings';
 
 const DIGITS: Record<string, number> = { freq: 2, pf_total: 3, pf_total_lead: 0 };
@@ -21,11 +22,13 @@ export function SetupTab({
   device,
   readings,
   retired,
+  limits,
 }: {
   id: string;
   device: Device | undefined;
   readings: Readings;
   retired: boolean;
+  limits?: Limits;
 }) {
   const rows = buildReadingRows(readings);
   const problems = problemCount(readings);
@@ -37,6 +40,17 @@ export function SetupTab({
           <Item term="Template">{device?.template ?? '—'}</Item>
           <Item term="Connection">{device?.connection ?? '—'}</Item>
           <Item term="Modbus unit">{device ? device.unit_id : '—'}</Item>
+          {limits && (
+            <Item term="Rated current">
+              {limits.rated ? (
+                `${fmtNumber(limits.rated.value, 1)} A per phase`
+              ) : (
+                <span className="text-[var(--muted)]">
+                  Rating not set (add a rated value to the template&apos;s current tags)
+                </span>
+              )}
+            </Item>
+          )}
           <Item term="Status">
             {retired ? (
               <Pill tone="warn">Retired</Pill>

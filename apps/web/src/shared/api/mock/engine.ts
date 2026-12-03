@@ -108,11 +108,20 @@ export function sample(s: Sim, at = now()): Record<string, number> {
   const fault = faults.get(s.device.id);
   // a fault only shapes the live readings and the last minute of history, never older stored data
   const faultV = fault && at > now() - 60_000 ? FAULT_VOLTS[fault] : 0;
-  const v = 230 + faultV + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.4;
-  const pf = Math.min(0.995, s.pf + 0.012 * Math.sin(t / 31 + s.phase));
+  const v = 230 + faultV + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.15;
+  // power factor sags a little at light load (capacitors/reactive share), like a real plant
+  const pf = Math.min(
+    0.995,
+    s.pf + 0.012 * Math.sin(t / 1700 + s.phase) + (dayShape(at) - 0.75) * 0.1,
+  );
   const iAvg = (kw * 1000) / (3 * v * pf);
-  // slightly unbalanced phases so the balance graphics have something to show
-  const k = [1.04, 0.97, 0.99];
+  // slightly unbalanced phases that drift through the day (a few percent on current, under 1 % on voltage)
+  const k = [
+    1.04 + 0.025 * Math.sin(t / 1800 + s.phase),
+    0.97 + 0.02 * Math.sin(t / 2400 + s.phase * 1.3),
+    0.99 + 0.02 * Math.sin(t / 2100 + s.phase * 0.7),
+  ];
+  const dv = [0.9, -1.4, 0.5].map((d, i) => d * (1.4 + Math.sin(t / 3000 + s.phase + i)));
   const out: Record<string, number> = {
     p_total: kw,
     q_total: kw * Math.tan(Math.acos(pf)),
@@ -125,7 +134,11 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     i_n: iAvg * 0.06,
     pf_total: pf,
     pf_total_lead: s.lead ? 1 : 0,
-    freq: 50 + 0.05 * Math.sin(t / 13) + (Math.random() - 0.5) * 0.02,
+    freq:
+      50 +
+      0.05 * Math.sin(t / 13) +
+      0.08 * Math.sin(t / 1500 + s.phase) +
+      (Math.random() - 0.5) * 0.02,
     // lifetime counter: 45 days of this meter's energy before today, so it always exceeds any trend window
     e_act_del: (todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 1000,
     e_act_rec: 3_200 * (s.device.unit_id - 9),
@@ -135,7 +148,7 @@ export function sample(s: Sim, at = now()): Record<string, number> {
   (['a', 'b', 'c'] as const).forEach((p, i) => {
     out[`p_${p}`] = (kw / 3) * k[i]!;
     out[`i_${p}`] = iAvg * k[i]!;
-    out[`v_${p}n`] = v + (1 - k[i]!) * 6;
+    out[`v_${p}n`] = v + dv[i]!;
   });
   out['v_ab'] = (out['v_an']! + out['v_bn']!) * 0.866;
   out['v_bc'] = (out['v_bn']! + out['v_cn']!) * 0.866;
