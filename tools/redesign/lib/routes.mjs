@@ -1,6 +1,7 @@
 // Route map: mockup hash route -> app path, plus the per-route click path needed to reach the captured state.
 // `id` matches the reference shots in demo-run/mockup-shots (NN-*.png). Extra routes have an `x-` id and no reference shot.
 // `app` is a path on the real app (history routing, same paths as the mockup per deviation row 15).
+// `maskCap` raises the max masked share of the page (default 40 %) for chart-dominant dashboards; measured from the mockup.
 // `steps` are applied in BOTH the mockup and the app after load, in order.
 
 const HR = 3600_000;
@@ -10,17 +11,17 @@ const ALARM_TO = ALARM_FROM + 2 * HR;
 
 export const COLLAPSE_LIBRARY = { click: 'button[aria-label="Collapse library panel"]' };
 
-/** @type {{id:string,name:string,mockup:string,app:string,ref?:string,steps?:{click:string}[]}[]} */
+/** @type {{id:string,name:string,mockup:string,app:string,ref?:string,steps?:{click:string}[],maskCap?:number}[]} */
 export const ROUTES = [
-  { id: '01', name: 'plant-summary', mockup: '#/dashboards/plant-energy/summary', app: '/dashboards/plant-energy/summary', ref: '01-plant-summary.png' },
-  { id: '02', name: 'energy-annual', mockup: '#/dashboards/plant-energy/annual', app: '/dashboards/plant-energy/annual', ref: '02-energy-annual.png' },
-  { id: '03', name: 'energy-last30', mockup: '#/dashboards/plant-energy/last30', app: '/dashboards/plant-energy/last30', ref: '03-energy-last30.png' },
-  { id: '04', name: 'energy-cost', mockup: '#/dashboards/plant-energy/cost', app: '/dashboards/plant-energy/cost', ref: '04-energy-cost.png' },
-  { id: '05', name: 'consumption-ranking', mockup: '#/dashboards/plant-energy/ranking', app: '/dashboards/plant-energy/ranking', ref: '05-consumption-ranking.png' },
-  { id: '06', name: 'heat-maps', mockup: '#/dashboards/plant-energy/heatmaps', app: '/dashboards/plant-energy/heatmaps', ref: '06-heat-maps.png' },
-  { id: '07', name: 'sankey', mockup: '#/dashboards/plant-energy/sankey', app: '/dashboards/plant-energy/sankey', ref: '07-sankey.png' },
+  { id: '01', name: 'plant-summary', maskCap: 50, mockup: '#/dashboards/plant-energy/summary', app: '/dashboards/plant-energy/summary', ref: '01-plant-summary.png' },
+  { id: '02', name: 'energy-annual', maskCap: 75, mockup: '#/dashboards/plant-energy/annual', app: '/dashboards/plant-energy/annual', ref: '02-energy-annual.png' },
+  { id: '03', name: 'energy-last30', maskCap: 75, mockup: '#/dashboards/plant-energy/last30', app: '/dashboards/plant-energy/last30', ref: '03-energy-last30.png' },
+  { id: '04', name: 'energy-cost', maskCap: 75, mockup: '#/dashboards/plant-energy/cost', app: '/dashboards/plant-energy/cost', ref: '04-energy-cost.png' },
+  { id: '05', name: 'consumption-ranking', maskCap: 75, mockup: '#/dashboards/plant-energy/ranking', app: '/dashboards/plant-energy/ranking', ref: '05-consumption-ranking.png' },
+  { id: '06', name: 'heat-maps', maskCap: 75, mockup: '#/dashboards/plant-energy/heatmaps', app: '/dashboards/plant-energy/heatmaps', ref: '06-heat-maps.png' },
+  { id: '07', name: 'sankey', maskCap: 75, mockup: '#/dashboards/plant-energy/sankey', app: '/dashboards/plant-energy/sankey', ref: '07-sankey.png' },
   { id: '08', name: 'status-table', mockup: '#/dashboards/plant-energy/status', app: '/dashboards/plant-energy/status', ref: '08-status-table.png' },
-  { id: '09', name: 'ops-live-load', mockup: '#/dashboards/operations/live', app: '/dashboards/operations/live', ref: '09-ops-live-load.png' },
+  { id: '09', name: 'ops-live-load', maskCap: 50, mockup: '#/dashboards/operations/live', app: '/dashboards/operations/live', ref: '09-ops-live-load.png' },
   { id: '10', name: 'ops-power-quality', mockup: '#/dashboards/operations/pq', app: '/dashboards/operations/pq', ref: '10-ops-power-quality.png' },
   { id: '11', name: 'one-line-diagram', mockup: '#/diagrams/one-line', app: '/diagrams/one-line', ref: '11-one-line-diagram.png' },
   { id: '12', name: 'communications', mockup: '#/diagrams/comms', app: '/diagrams/comms', ref: '12-communications.png' },
@@ -37,7 +38,7 @@ export const ROUTES = [
   // Route captures named in the plan (no NN reference shot)
   { id: 'x-balance', name: 'ops-balance', mockup: '#/dashboards/operations/balance', app: '/dashboards/operations/balance' },
   { id: 'x-health', name: 'ops-health', mockup: '#/dashboards/operations/health', app: '/dashboards/operations/health' },
-  { id: 'x-copy-summary', name: 'my-copy-summary', mockup: '#/dashboards/my/copy-summary', app: '/dashboards/my/copy-summary' },
+  { id: 'x-copy-summary', name: 'my-copy-summary', maskCap: 50, mockup: '#/dashboards/my/copy-summary', app: '/dashboards/my/copy-summary' },
   { id: 'x-unacked', name: 'alarms-unacked', mockup: '#/alarms/unacked', app: '/alarms/unacked' },
   { id: 'x-history', name: 'alarms-history', mockup: '#/alarms/history', app: '/alarms/history' },
   { id: 'x-priority', name: 'alarms-priority', mockup: '#/alarms/priority', app: '/alarms/priority' },
@@ -66,7 +67,7 @@ export const BOX_SPECS = [
 ];
 
 /** Charts are masked in the "masked" pixel pass (<= 3 %). */
-export const CHART_MASK_SEL = 'canvas, [_echarts_instance_], .chart, [data-fidelity="chart"]';
+export const CHART_MASK_SEL = 'canvas, [data-fidelity="chart"]';
 /** Always masked: values that legitimately move between runs (the header clock). */
 export const VOLATILE_MASK_SEL = '.tb-clock, [data-fidelity="clock"]';
 

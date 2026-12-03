@@ -7,9 +7,9 @@ const FREEZE_CSS = '*,*::before,*::after{animation:none!important;transition:non
 
 /**
  * @param {import('@playwright/test').Browser} browser
- * @param {{url:string, kind:'mockup'|'app', size:{width:number,height:number}, steps?:{click:string}[], clock:string, settleMs?:number}} o
+ * @param {{url:string, kind:'mockup'|'app', size:{width:number,height:number}, steps?:{click:string}[], clock:string, settleMs?:number, fullPage?:boolean}} o
  */
-export async function capture(browser, { url, kind, size, steps = [], clock, settleMs = 1500 }) {
+export async function capture(browser, { url, kind, size, steps = [], clock, settleMs = 1500, fullPage = false }) {
   const context = await browser.newContext({
     viewport: size,
     deviceScaleFactor: 1,
@@ -49,7 +49,7 @@ export async function capture(browser, { url, kind, size, steps = [], clock, set
         sel,
       );
     const [chartRects, volatileRects] = await Promise.all([rects(CHART_MASK_SEL), rects(VOLATILE_MASK_SEL)]);
-    const png = await page.screenshot({ type: 'png' });
+    const png = await page.screenshot({ type: 'png', fullPage });
     return { png, boxes, chartRects, volatileRects };
   } finally {
     await context.close();

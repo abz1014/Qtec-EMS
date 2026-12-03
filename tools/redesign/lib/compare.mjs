@@ -7,31 +7,40 @@ export const DEFAULT_THRESHOLDS = {
   maskedMaxPct: 3,
   unmaskedMaxPct: 8,
   pixelmatchThreshold: 0.1,
+  maxMaskedSharePct: 40,
+  maxMaskShareDiffPct: 5,
 };
 
 /** @typedef {{x:number,y:number,width:number,height:number}} Box */
 
-/** Largest absolute difference between the four edges' coordinates (x, y, width, height). */
+/** Edge movement: max of |dLeft|, |dTop|, |dRight|, |dBottom|. */
 export function boxDelta(a, b) {
   return Math.max(
     Math.abs(a.x - b.x),
     Math.abs(a.y - b.y),
-    Math.abs(a.width - b.width),
-    Math.abs(a.height - b.height),
+    Math.abs(a.x + a.width - (b.x + b.width)),
+    Math.abs(a.y + a.height - (b.y + b.height)),
   );
 }
 
+/** Specs that must exist in the mockup for a capture to be meaningful. */
+export const REQUIRED_SPECS = ['topbar', 'tabs', 'library', 'content'];
+
 /**
  * Compare named element boxes. `mockup` and `app` map spec name -> Box[] (document order).
- * Elements are paired by index. Missing elements and count mismatches fail.
+ * Walks the union of keys. Elements are paired by index. A required spec with no mockup boxes,
+ * a missing spec and a count mismatch all fail.
  */
-export function compareBoxes(mockup, app, tolerancePx = DEFAULT_THRESHOLDS.boxTolerancePx) {
+export function compareBoxes(mockup, app, tolerancePx = DEFAULT_THRESHOLDS.boxTolerancePx, required = REQUIRED_SPECS) {
   const results = [];
-  for (const name of Object.keys(mockup)) {
+  const names = [...new Set([...Object.keys(mockup), ...Object.keys(app)])];
+  for (const name of names) {
     const m = mockup[name] ?? [];
     const a = app[name] ?? [];
-    const countOk = m.length === a.length;
-    if (!countOk) {
+    if (required.includes(name) && m.length === 0) {
+      results.push({ name, index: -1, ok: false, reason: 'required element missing in mockup capture' });
+    }
+    if (m.length !== a.length) {
       results.push({ name, index: -1, ok: false, reason: `count mismatch: mockup ${m.length}, app ${a.length}` });
     }
     const n = Math.min(m.length, a.length);
@@ -112,15 +121,35 @@ export function diffImages(bufA, bufB, { masks = [], threshold = DEFAULT_THRESHO
   return { pct, diffPixels, totalPixels: total, sizeMismatch: false, diffPng: PNG.sync.write(diff) };
 }
 
-/** Verdict for one route at one size. */
-export function evaluate({ boxes, masked, unmasked }, thresholds = DEFAULT_THRESHOLDS) {
+/** Share of the page covered by the mask union, in percent. */
+export function maskShare(rects, width, height) {
+  return (maskedArea(rects, width, height) / (width * height)) * 100;
+}
+
+/** Verdict for one route at one size. `maskShares` = { mockup, app } in percent. */
+export function evaluate({ boxes, masked, unmasked, maskShares }, thresholds = DEFAULT_THRESHOLDS) {
   const boxFailures = boxes.filter((b) => !b.ok);
   const maskedOk = masked.pct <= thresholds.maskedMaxPct;
   const unmaskedOk = unmasked.pct <= thresholds.unmaskedMaxPct;
+  let maskOk = true;
+  const maskReasons = [];
+  if (maskShares) {
+    const { mockup, app } = maskShares;
+    if (Math.max(mockup, app) > thresholds.maxMaskedSharePct) {
+      maskOk = false;
+      maskReasons.push(`masked share above ${thresholds.maxMaskedSharePct} % (mockup ${mockup.toFixed(1)} %, app ${app.toFixed(1)} %)`);
+    }
+    if (Math.abs(mockup - app) > thresholds.maxMaskShareDiffPct) {
+      maskOk = false;
+      maskReasons.push(`masked share differs by more than ${thresholds.maxMaskShareDiffPct} points (mockup ${mockup.toFixed(1)} %, app ${app.toFixed(1)} %)`);
+    }
+  }
   return {
-    ok: boxFailures.length === 0 && maskedOk && unmaskedOk,
+    ok: boxFailures.length === 0 && maskedOk && unmaskedOk && maskOk,
     boxFailures: boxFailures.length,
     maskedOk,
     unmaskedOk,
+    maskOk,
+    maskReasons,
   };
 }

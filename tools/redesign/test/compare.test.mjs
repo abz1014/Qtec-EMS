@@ -24,7 +24,7 @@ function solid(w, h, rgb, paint = []) {
 
 test('boxDelta is the largest edge difference', () => {
   assert.equal(boxDelta(box(0, 0, 100, 40), box(0, 0, 100, 40)), 0);
-  assert.equal(boxDelta(box(0, 0, 100, 40), box(3, -2, 104, 40)), 4);
+  assert.equal(boxDelta(box(0, 0, 100, 40), box(3, -2, 104, 40)), 7);
 });
 
 test('compareBoxes honours the 4 px tolerance (inclusive)', () => {
@@ -99,4 +99,73 @@ test('routeUrl builds mockup hash urls and app history urls with the query', () 
   assert.equal(routeUrl(selectRoutes(['01'])[0], 'http://x:1', 'app', 'fixture=mockup'), 'http://x:1/dashboards/plant-energy/summary?fixture=mockup');
   assert.throws(() => selectRoutes(['nope']));
   assert.deepEqual(parseSize('1366x768'), { width: 1366, height: 768 });
+});
+
+import { maskShare, REQUIRED_SPECS } from '../lib/compare.mjs';
+import { boxLine, buildHtml, buildMarkdown } from '../lib/report.mjs';
+
+test('boxDelta is edge movement: a right/bottom-edge shift counts', () => {
+  assert.equal(boxDelta(box(0, 0, 100, 40), box(0, 0, 100, 40)), 0);
+  assert.equal(boxDelta(box(0, 0, 100, 40), box(3, 0, 100, 40)), 3);
+  assert.equal(boxDelta(box(10, 10, 100, 40), box(14, 10, 96, 40)), 4); // left +4, right unchanged
+  assert.equal(boxDelta(box(0, 0, 100, 40), box(0, 0, 100, 47)), 7); // bottom +7
+  assert.equal(boxDelta(box(0, 0, 100, 40), box(5, 0, 100, 40)), 5); // both left and right move 5
+});
+
+test('compareBoxes walks the union of keys (app-only specs fail)', () => {
+  const r = compareBoxes({ topbar: [box(0, 0, 1, 1)] }, { topbar: [box(0, 0, 1, 1)], toast: [box(0, 0, 1, 1)] });
+  const bad = r.filter((x) => !x.ok);
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].name, 'toast');
+  assert.match(bad[0].reason, /count mismatch: mockup 0, app 1/);
+});
+
+test('required specs with no mockup boxes fail even when the app also has none', () => {
+  for (const name of REQUIRED_SPECS) {
+    const r = compareBoxes({ [name]: [] }, { [name]: [] });
+    assert.equal(r.filter((x) => !x.ok).length, 1, name);
+    assert.match(r[0].reason, /required element missing/);
+  }
+  assert.equal(compareBoxes({ gadget: [] }, { gadget: [] }).filter((x) => !x.ok).length, 0);
+});
+
+test('maskShare is a percentage of the page', () => {
+  assert.equal(maskShare([box(0, 0, 50, 100)], 100, 100), 50);
+  assert.equal(maskShare([], 100, 100), 0);
+});
+
+const okBoxes = [{ ok: true }];
+const px = { pct: 0 };
+
+test('evaluate fails when the masked share exceeds the cap', () => {
+  const v = evaluate({ boxes: okBoxes, masked: px, unmasked: px, maskShares: { mockup: 41, app: 41 } });
+  assert.equal(v.ok, false);
+  assert.match(v.maskReasons[0], /above 40/);
+  assert.equal(evaluate({ boxes: okBoxes, masked: px, unmasked: px, maskShares: { mockup: 40, app: 40 } }).ok, true);
+});
+
+test('evaluate fails when mockup and app masked shares differ by more than 5 points', () => {
+  assert.equal(evaluate({ boxes: okBoxes, masked: px, unmasked: px, maskShares: { mockup: 10, app: 15 } }).ok, true);
+  const v = evaluate({ boxes: okBoxes, masked: px, unmasked: px, maskShares: { mockup: 10, app: 15.5 } });
+  assert.equal(v.ok, false);
+  assert.match(v.maskReasons[0], /differs/);
+});
+
+test('report handles count-mismatch rows without a delta', () => {
+  const boxes = [{ name: 'tabs', index: -1, ok: false, reason: 'count mismatch: mockup 7, app 0' }, { name: 'gadget', index: 0, ok: false, delta: 6.25, mockup: box(0, 0, 1, 1), app: box(0, 0, 1, 1) }];
+  assert.equal(boxLine(boxes[0]), 'tabs: count mismatch: mockup 7, app 0');
+  assert.equal(boxLine({ name: 'x', index: 0, ok: false }), 'x: no comparison');
+  const verdict = evaluate({ boxes, masked: px, unmasked: px, maskShares: { mockup: 1, app: 1 } });
+  const results = [{ id: '01', name: 'a', size: '1x1', verdict, boxes, masked: px, unmasked: px, maskShares: { mockup: 1, app: 1 }, files: null }];
+  const args = { meta: { when: 'w', mockupLabel: 'm', appLabel: 'a', clock: 'c' }, results, thresholds: DEFAULT_THRESHOLDS };
+  assert.match(buildMarkdown(args), /tabs: count mismatch/);
+  assert.match(buildMarkdown(args), /max edge delta 6\.2 px|max edge delta 6\.3 px/);
+  assert.match(buildHtml(args), /count mismatch/);
+});
+
+test('route map: maskCap only on chart-dominant routes and above the 40 % default', () => {
+  const capped = ROUTES.filter((r) => r.maskCap);
+  assert.ok(capped.length > 0);
+  for (const r of capped) assert.ok(r.maskCap > DEFAULT_THRESHOLDS.maxMaskedSharePct && r.maskCap <= 80, r.id);
+  assert.equal(evaluate({ boxes: [], masked: { pct: 0 }, unmasked: { pct: 0 }, maskShares: { mockup: 70, app: 70 } }, { ...DEFAULT_THRESHOLDS, maxMaskedSharePct: 75 }).ok, true);
 });

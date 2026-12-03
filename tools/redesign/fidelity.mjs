@@ -6,14 +6,14 @@
 //   pnpm fidelity --self                                 mockup vs mockup (harness self-test, expects 0 %)
 //   pnpm fidelity --shoot                                only capture mockup baselines
 // Options: --routes 01,05  --sizes 1920x1080,1366x768  --out <dir>  --mockup-dir <dir>  --mockup-port 5305
-//          --clock <ISO>  --app-query "fixture=mockup"  --ref-shots <dir of NN-*.png>  --settle <ms>
+//          --full-page  --clock <ISO>  --app-query "fixture=mockup"  --ref-shots <dir of NN-*.png>  --settle <ms>
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 import { capture, DEFAULT_CLOCK } from './lib/capture.mjs';
-import { compareBoxes, DEFAULT_THRESHOLDS, diffImages, evaluate } from './lib/compare.mjs';
+import { compareBoxes, DEFAULT_THRESHOLDS, diffImages, evaluate, maskShare } from './lib/compare.mjs';
 import { buildHtml, buildMarkdown } from './lib/report.mjs';
 import { parseSize, routeUrl, selectRoutes, SIZES } from './lib/routes.mjs';
 import { startStaticServer } from './lib/server.mjs';
@@ -35,6 +35,7 @@ const { values: o } = parseArgs({
     'app-query': { type: 'string', default: 'fixture=mockup' },
     'ref-shots': { type: 'string' },
     settle: { type: 'string', default: '1500' },
+    'full-page': { type: 'boolean', default: false },
   },
 });
 
@@ -62,7 +63,7 @@ try {
   const refResults = [];
   for (const route of routes) {
     for (const size of sizes) {
-      const common = { size, steps: route.steps, clock: o.clock, settleMs };
+      const common = { size, steps: route.steps, clock: o.clock, settleMs, fullPage: o['full-page'] };
       const m = await capture(browser, { ...common, kind: 'mockup', url: routeUrl(route, mockup.url, 'mockup') });
       const mFile = `mockup/${route.id}-${route.name}@${sizeName(size)}.png`;
       await write(mFile, m.png);
@@ -80,7 +81,12 @@ try {
       const masked = diffImages(m.png, a.png, { masks: chartMasks, threshold: thresholds.pixelmatchThreshold });
       const unmasked = diffImages(m.png, a.png, { masks: volatile, threshold: thresholds.pixelmatchThreshold });
       const boxes = compareBoxes(m.boxes, a.boxes, thresholds.boxTolerancePx);
-      const verdict = evaluate({ boxes, masked, unmasked }, thresholds);
+      const pngSize = (await import('pngjs')).PNG.sync.read(m.png);
+      const maskShares = {
+        mockup: maskShare([...volatile, ...m.chartRects], pngSize.width, pngSize.height),
+        app: maskShare([...volatile, ...a.chartRects], pngSize.width, pngSize.height),
+      };
+      const verdict = evaluate({ boxes, masked, unmasked, maskShares }, route.maskCap ? { ...thresholds, maxMaskedSharePct: route.maskCap } : thresholds);
       const dFile = `diff/${route.id}-${route.name}@${sizeName(size)}.png`;
       if (masked.diffPng) await write(dFile, masked.diffPng);
       results.push({
@@ -89,6 +95,7 @@ try {
         size: sizeName(size),
         verdict,
         boxes,
+        maskShares,
         masked: { pct: masked.pct, diffPixels: masked.diffPixels },
         unmasked: { pct: unmasked.pct, diffPixels: unmasked.diffPixels },
         files: { mockup: mFile, app: aFile, diff: masked.diffPng ? dFile : null },

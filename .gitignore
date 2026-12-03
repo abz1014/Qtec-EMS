@@ -1,5 +1,6 @@
 dist/
 data/
+!tools/redesign/mockup-snapshot/js/data/
 logs/
 *.db
 *.db-wal
