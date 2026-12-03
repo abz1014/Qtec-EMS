@@ -11,7 +11,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   pnpm --filter @qtech-ems/web qa    @qa suite: routes x themes x viewports, writes e2e/qa-report/
  */
 const dev = process.env.QA_SERVER === 'dev';
-const port = dev ? 4174 : 4173;
+const port = Number(process.env.E2E_PORT ?? (dev ? 4174 : 4173));
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
