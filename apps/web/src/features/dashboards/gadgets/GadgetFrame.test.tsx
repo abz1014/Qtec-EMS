@@ -87,6 +87,24 @@ describe('GadgetFrame chrome', () => {
   });
 });
 
+describe('GadgetFrame period dropdown and freshness', () => {
+  it('the period is a real dropdown that reports the choice', () => {
+    const onChange = vi.fn();
+    frame({ period: { value: 'today_over_yesterday', onChange } });
+    const select = screen.getByRole('combobox', { name: 'Period for Energy' });
+    expect(select).toHaveValue('today_over_yesterday');
+    expect(screen.getAllByRole('option').length).toBeGreaterThanOrEqual(7);
+    fireEvent.change(select, { target: { value: 'last_7d' } });
+    expect(onChange).toHaveBeenCalledWith('last_7d');
+  });
+
+  it('without a period control the pill is a plain label; "Updated" shows with seconds when ready', () => {
+    frame({ updatedAt: Date.parse('2026-12-03T06:17:03Z') });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByText('Updated 11:17:03')).toBeInTheDocument();
+  });
+});
+
 describe('GadgetFrame states', () => {
   it('loading shows a busy skeleton and no body', () => {
     frame({ status: { state: 'loading' } });

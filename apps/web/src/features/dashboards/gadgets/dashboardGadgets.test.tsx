@@ -374,3 +374,79 @@ describe('buildLineProfile live merge', () => {
     expect(d.xRange).toBeNull();
   });
 });
+
+describe('W4 density helpers', () => {
+  it('fmtRange writes an absolute site-time range', async () => {
+    const { fmtRange } = await import('./model');
+    // 27 Nov 00:00 to 3 Dec 11:17 PKT
+    expect(fmtRange(Date.parse('2026-11-26T19:00:00Z'), Date.parse('2026-12-03T06:17:00Z'))).toBe(
+      '27 Nov 00:00 – 3 Dec 11:17 PKT',
+    );
+    // one day names the date once
+    expect(fmtRange(Date.parse('2026-12-02T19:00:00Z'), Date.parse('2026-12-03T06:17:00Z'))).toBe(
+      '3 Dec 00:00 – 11:17 PKT',
+    );
+  });
+
+  it('todayExtremes merges the live value so max today is never below it', async () => {
+    const { todayExtremes } = await import('./Kpi');
+    const t = (ts: string, avg: number, min: number, max: number) => ({
+      ts,
+      avg,
+      min,
+      max,
+      nGood: 5,
+    });
+    const trend = {
+      unit: 'kW',
+      resolution: '1h',
+      points: [t('2026-12-03T01:00:00Z', 100, 90, 120), t('2026-12-03T02:00:00Z', 110, 95, 130)],
+    } as never;
+    const ex = todayExtremes([trend], 'sum', 150, Date.parse('2026-12-03T06:00:00Z'));
+    expect(ex.min?.value).toBe(90);
+    expect(ex.max?.value).toBe(150);
+    expect(todayExtremes([], 'sum', 150, 0)).toEqual({ min: null, max: null });
+  });
+
+  it('the new presets resolve: today, yesterday, this week', async () => {
+    const { resolvePeriod } = await import('@qtech-ems/contracts');
+    const now = Date.parse('2026-12-03T06:17:00Z');
+    expect(resolvePeriod('today', now).previous).toBeNull();
+    expect(resolvePeriod('today', now).current.label).toBe('Today');
+    expect(resolvePeriod('yesterday', now).current.to).toBe(
+      resolvePeriod('today', now).current.from,
+    );
+    expect(resolvePeriod('this_week', now, 'previous').previous?.label).toBe('Last week');
+  });
+
+  it('buildFleetHealth lists every meter with its shared state', () => {
+    const devs = [
+      { id: 'a', name: 'A', enabled: true },
+      { id: 'b', name: 'B', enabled: true },
+      { id: 'c', name: 'C', enabled: true },
+    ];
+    const ov = [
+      {
+        id: 'a',
+        online: true,
+        last_seen: '2026-12-02T11:00:00Z',
+        today_kwh: 1,
+        today_complete: true,
+      },
+      {
+        id: 'b',
+        online: false,
+        last_seen: '2026-12-02T07:00:00Z',
+        today_kwh: 1,
+        today_complete: true,
+      },
+      { id: 'c', online: false, last_seen: null, today_kwh: null, today_complete: false },
+    ];
+    const d = buildFleetHealth(devs, ov, undefined, null, 3, new Date(NOW));
+    expect(d.meters.map((m) => [m.name, m.kind])).toEqual([
+      ['B', 'comm_fail'],
+      ['C', 'never'],
+      ['A', 'online'],
+    ]);
+  });
+});

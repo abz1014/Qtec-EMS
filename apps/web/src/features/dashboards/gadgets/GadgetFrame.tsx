@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Dialog, EmptyState, Menu, Pill, Skeleton } from '@/design';
+import type { PeriodPreset } from '@qtech-ems/contracts';
+import { fmtSiteTime } from '@/shared/lib/time';
 import type { GadgetSize } from './types';
 import './gadgets.css';
 
@@ -9,14 +11,31 @@ export type FrameState =
   | { state: 'empty'; reason: string }
   | { state: 'ready' };
 
+/** Periods a card can switch between, in the order the dropdown lists them. */
+export const CARD_PERIODS: ReadonlyArray<{ value: PeriodPreset; label: string }> = [
+  { value: 'today_over_yesterday', label: 'Today over yesterday' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last_24h', label: 'Last 24 h' },
+  { value: 'last_7d', label: 'Last 7 d' },
+  { value: 'week_over_week', label: 'This week over last week' },
+  { value: 'this_week', label: 'This week' },
+  { value: 'this_month', label: 'This month' },
+  { value: 'last_30d', label: 'Last 30 d' },
+];
+
 export interface GadgetFrameProps {
   title: string;
   /** Unit shown beside the title, e.g. "kWh". */
   unit?: string | null;
   /** Period pill text, e.g. "Today over yesterday". */
   periodLabel: string;
-  /** "Today 00:00-16:25 · Asia/Karachi" */
+  /** "27 Nov 00:00 – 3 Dec 11:17 PKT" */
   subtitle: string;
+  /** Makes the period pill a dropdown. Without it the pill is a plain label (live gadgets). */
+  period?: { value: PeriodPreset; onChange: (p: PeriodPreset) => void };
+  /** Epoch ms of the last data refresh; shown as "Updated hh:mm:ss". */
+  updatedAt?: number | null;
   status: FrameState;
   /** The gadget body; rendered again, larger, inside the maximize dialog. */
   children: (size: GadgetSize) => ReactNode;
@@ -68,6 +87,8 @@ export function GadgetFrame({
   unit,
   periodLabel,
   subtitle,
+  period,
+  updatedAt,
   status,
   children,
   onExportCsv,
@@ -114,14 +135,37 @@ export function GadgetFrame({
             ]}
           />
         </div>
-        <Pill className="gx-pill" title={periodLabel}>
-          {periodLabel}
-        </Pill>
+        <div className="gx-pr">
+          {period ? (
+            <select
+              className="gx-pill gx-pill-sel"
+              aria-label={`Period for ${title}`}
+              value={period.value}
+              onChange={(e) => period.onChange(e.target.value as PeriodPreset)}
+            >
+              {CARD_PERIODS.some((p) => p.value === period.value) ? null : (
+                <option value={period.value}>{periodLabel}</option>
+              )}
+              {CARD_PERIODS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Pill className="gx-pill" title={periodLabel}>
+              {periodLabel}
+            </Pill>
+          )}
+        </div>
       </header>
       <p className="gx-s">{subtitle}</p>
       <div className="gx-b">
         <Body status={status}>{children('normal')}</Body>
       </div>
+      {updatedAt != null && ready && (
+        <p className="gx-upd">Updated {fmtSiteTime(updatedAt, true)}</p>
+      )}
       <Dialog open={maximized} title={title} onClose={() => setMaximized(false)}>
         <div className="gx-max">
           <div className="gx-max-bar">

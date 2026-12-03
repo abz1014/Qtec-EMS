@@ -1,6 +1,12 @@
-import { createContext, useContext, useMemo, useState } from 'react';
-import { periodSubtitle } from '@/design/charts';
-import { SITE_TIMEZONE, resolvePeriod, type GadgetDoc } from '@qtech-ems/contracts';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsFetching } from '@tanstack/react-query';
+import {
+  SITE_TIMEZONE,
+  resolvePeriod,
+  type GadgetDoc,
+  type PeriodPreset,
+} from '@qtech-ems/contracts';
+import { fmtRange } from './model';
 import { csvFileName, downloadCsv, toCsv } from './csv';
 import { GadgetDetail } from '../detail/lazy';
 import { GadgetFrame } from './GadgetFrame';
@@ -20,6 +26,8 @@ export interface GadgetProps {
   now: number;
   /** Opens the gadget's detail view. */
   onMaximize?: () => void;
+  /** Called when the card's period dropdown changes. */
+  onPeriod?: (preset: PeriodPreset) => void;
 }
 
 /**
@@ -27,6 +35,33 @@ export interface GadgetProps {
  * is linkable and Back closes it. Without a host a gadget opens its own detail dialog.
  */
 export const GadgetDetailHost = createContext<{ open: (gadgetId: string) => void } | null>(null);
+
+/**
+ * Lets a host (the Dashboards workspace) own each card's period: it saves the choice into the dashboard
+ * (My and Shared) or keeps it for the session (System). Without a host a card keeps the choice itself.
+ */
+export const GadgetPeriodHost = createContext<{
+  setPeriod: (gadgetId: string, preset: PeriodPreset) => void;
+} | null>(null);
+
+/**
+ * When the card's data last refreshed: the first time it is ready, then whenever a fetch settles or the
+ * dashboard's own refresh tick moves. Queries are shared, so this is the dashboard's refresh, not one card's.
+ */
+function useUpdatedAt(ready: boolean, now: number): number | null {
+  const fetching = useIsFetching();
+  const prev = useRef(fetching);
+  const [at, setAt] = useState<number | null>(null);
+  useEffect(() => {
+    const settled = prev.current > 0 && fetching === 0;
+    prev.current = fetching;
+    if (ready && (at === null || settled)) setAt(Date.now());
+  }, [ready, fetching, at]);
+  useEffect(() => {
+    if (ready) setAt(Date.now());
+  }, [now, ready]);
+  return ready ? at : null;
+}
 
 function Unavailable({ gadget }: { gadget: GadgetDoc }) {
   return (
@@ -48,6 +83,7 @@ function GadgetBody({
   resolved,
   siteId,
   onMaximize,
+  onPeriod,
 }: GadgetProps & {
   def: AnyGadgetDefinition;
   resolved: ResolvedGadgetSources;
@@ -73,14 +109,10 @@ function GadgetBody({
 
   const subtitle = def.live
     ? `Live · ${SITE_TIMEZONE}`
-    : periodSubtitle({
-        label: period.current.label,
-        from: new Date(period.current.from),
-        to: new Date(Math.min(period.now, period.current.to)),
-        timeZone: SITE_TIMEZONE,
-      });
+    : fmtRange(period.current.from, Math.min(period.now, period.current.to));
   const Bodyview = def.View;
   const ready = result.state === 'ready';
+  const updatedAt = useUpdatedAt(ready, now);
 
   return (
     <GadgetFrame
@@ -88,6 +120,8 @@ function GadgetBody({
       unit={def.unit(ctx, ready ? result.data : undefined)}
       periodLabel={def.live ? 'Live' : period.label}
       subtitle={subtitle}
+      period={def.live || !onPeriod ? undefined : { value: gadget.period, onChange: onPeriod }}
+      updatedAt={updatedAt}
       status={result.state === 'ready' ? { state: 'ready' } : result}
       onMaximize={onMaximize}
       onExportCsv={
@@ -104,7 +138,13 @@ function GadgetBody({
 }
 
 /** A gadget with hierarchy node sources: waits for the hierarchy, then resolves them to devices. */
-function NodeGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyGadgetDefinition }) {
+function NodeGadget({
+  def,
+  gadget,
+  now,
+  onMaximize,
+  onPeriod,
+}: GadgetProps & { def: AnyGadgetDefinition }) {
   const h = useHierarchy();
   const resolved = useMemo(
     () => resolveGadgetSources(gadget.sources, h.data),
@@ -138,11 +178,18 @@ function NodeGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyGa
       resolved={resolved}
       siteId={h.data?.siteId ?? null}
       onMaximize={onMaximize}
+      onPeriod={onPeriod}
     />
   );
 }
 
-function PlainGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyGadgetDefinition }) {
+function PlainGadget({
+  def,
+  gadget,
+  now,
+  onMaximize,
+  onPeriod,
+}: GadgetProps & { def: AnyGadgetDefinition }) {
   const resolved = useMemo(() => resolveGadgetSources(gadget.sources), [gadget.sources]);
   return (
     <GadgetBody
@@ -153,6 +200,7 @@ function PlainGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyG
       resolved={resolved}
       siteId={null}
       onMaximize={onMaximize}
+      onPeriod={onPeriod}
     />
   );
 }
@@ -160,18 +208,36 @@ function PlainGadget({ def, gadget, now, onMaximize }: GadgetProps & { def: AnyG
 /** Resolves a DashboardDoc gadget entry against the registry and renders it in its frame. */
 export function Gadget({ gadget, now }: GadgetProps) {
   const host = useContext(GadgetDetailHost);
+  const periodHost = useContext(GadgetPeriodHost);
   const [local, setLocal] = useState(false);
+  const [localPeriod, setLocalPeriod] = useState<PeriodPreset | null>(null);
   const def = getGadgetDefinition(gadget.type);
   if (!def) return <Unavailable gadget={gadget} />;
   const onMaximize = () => (host ? host.open(gadget.id) : setLocal(true));
+  // with a host the doc already carries the choice; alone, the card remembers it
+  const shown = !periodHost && localPeriod ? { ...gadget, period: localPeriod } : gadget;
+  const onPeriod = (p: PeriodPreset) =>
+    periodHost ? periodHost.setPeriod(gadget.id, p) : setLocalPeriod(p);
   return (
     <>
-      {hasNodeSources(gadget.sources) ? (
-        <NodeGadget def={def} gadget={gadget} now={now} onMaximize={onMaximize} />
+      {hasNodeSources(shown.sources) ? (
+        <NodeGadget
+          def={def}
+          gadget={shown}
+          now={now}
+          onMaximize={onMaximize}
+          onPeriod={onPeriod}
+        />
       ) : (
-        <PlainGadget def={def} gadget={gadget} now={now} onMaximize={onMaximize} />
+        <PlainGadget
+          def={def}
+          gadget={shown}
+          now={now}
+          onMaximize={onMaximize}
+          onPeriod={onPeriod}
+        />
       )}
-      {local && <GadgetDetail gadget={gadget} onClose={() => setLocal(false)} />}
+      {local && <GadgetDetail gadget={shown} onClose={() => setLocal(false)} />}
     </>
   );
 }

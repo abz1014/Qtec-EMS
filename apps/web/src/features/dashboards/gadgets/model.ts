@@ -10,7 +10,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const p2 = (n: number) => String(n).padStart(2, '0');
 
 /** kWh for active energy tags, kVARh for reactive. */
-export const energyUnit = (tagKey: string) => (tagKey.includes('react') ? 'kVARh' : 'kWh');
+export const energyUnit = (tagKey: string) => (tagKey.includes('react') ? 'kvarh' : 'kWh');
 
 export type DeviceBuckets =
   /** The API returned no series for this device and tag: the meter does not measure it. */
@@ -162,4 +162,21 @@ export function liveTotal(
     sum += v.value;
   }
   return sum;
+}
+
+/** "3 Dec 00:00" in site time. */
+export function dayTime(ts: number): string {
+  const p = siteParts(ts);
+  return `${p.d} ${MONTHS[p.m]} ${hhmm(ts)}`;
+}
+
+/**
+ * The absolute range a gadget shows under its title: "27 Nov 00:00 – 3 Dec 11:17 PKT". A range inside one
+ * day names the date once ("3 Dec 00:00 – 11:17 PKT").
+ */
+export function fmtRange(from: number, to: number): string {
+  const a = siteParts(from);
+  const b = siteParts(to);
+  const sameDay = a.y === b.y && a.m === b.m && a.d === b.d;
+  return `${dayTime(from)} – ${sameDay ? hhmm(to) : dayTime(to)} PKT`;
 }

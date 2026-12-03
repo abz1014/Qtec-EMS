@@ -98,6 +98,14 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+.q-btn.primary[aria-disabled='true'],
+.q-btn.primary:disabled {
+  /* a disabled primary action is neutral, not a faded brand colour that reads as broken */
+  background: var(--head);
+  border-color: var(--line-solid);
+  color: var(--muted);
+  opacity: 1;
+}
 .q-seg {
   display: inline-flex;
   padding: 2px;
