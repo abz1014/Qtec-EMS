@@ -7,16 +7,13 @@ import { useActiveSite } from '@/shared/site';
 import { prefetchRoute } from '@/shared/lazy';
 import { useAuth, ROLE_LABEL } from '../auth';
 import { useTheme } from '../theme';
-import { isV2Tab, tabOfPath, type UiTab } from '../uiFlags';
+import { isV2Tab, rememberTabPath, rememberedTabPath, tabOfPath } from '../uiFlags';
 import { barClock } from './clock';
 import { Ico } from './icons';
 import { LibraryV2, readCollapsed, writeCollapsed } from './LibraryV2';
 import { LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
-
-/** Last page visited per tab, so a tab click returns to where you were (mockup `router.lastFor`). */
-const lastFor = new Map<UiTab, string>();
 
 const PRIORITIES = [
   ['high', 'H', 'High'],
@@ -100,11 +97,11 @@ export function ShellV2() {
   }, []);
 
   useEffect(() => {
-    if (tab) lastFor.set(tab, here.current);
+    if (tab) rememberTabPath(tab, here.current);
   }, [tab, pathname, search]);
 
   const tabHref = (t: (typeof V2_TABS)[number]) => {
-    const remembered = lastFor.get(t.tab);
+    const remembered = rememberedTabPath(t.tab, search);
     if (remembered) return remembered;
     return isV2Tab(t.tab, search) ? t.to : t.legacy;
   };
@@ -123,6 +120,10 @@ export function ShellV2() {
       <div id="app">
         <a
           href="#content"
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById('content')?.focus();
+          }}
           className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2"
         >
           Skip to content
@@ -172,7 +173,7 @@ export function ShellV2() {
               to="/alarms/active"
               className="tb-alarms"
               title="Active alarms (High / Medium / Low)"
-              aria-label="Active alarms"
+              aria-label={`Active alarms: ${counts?.high ?? 0} high, ${counts?.medium ?? 0} medium, ${counts?.low ?? 0} low`}
             >
               {PRIORITIES.map(([key, letter, name]) => (
                 <span

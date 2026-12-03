@@ -48,6 +48,8 @@ const pairs: [string, string][] = [
   ['bad-text', 'surface'],
   ['ink', 'info-bg'],
   ['ink', 'brand-bg'],
+  // white (dark theme: near-black) text on solid brand surfaces: v1 .q-btn.primary, tree ticks, bg-brand
+  ['brand-ink', 'brand-dark'],
 ];
 
 describe('design tokens', () => {
@@ -114,6 +116,22 @@ describe('design tokens', () => {
 
   it('the brand-dark top bar carries white text at 4.5:1 or better', () => {
     expect(contrast('#ffffff', light['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('every solid-brand surface that carries brand-ink uses the AA-safe brand-dark', () => {
+    const tw = readFileSync('tailwind.config.ts', 'utf8');
+    expect(tw).toMatch(/brand: v\('brand-dark'\)/);
+    const primary = /\.q-btn\.primary \{([^}]*)\}/.exec(
+      readFileSync('src/design/design.css', 'utf8'),
+    );
+    expect(primary![1]).toContain('background: var(--brand-dark)');
+    expect(primary![1]).toContain('color: var(--brand-ink)');
+    const tick = /\.q-tree-box\.on \{([^}]*)\}/.exec(
+      readFileSync('src/shared/hierarchy/sources.css', 'utf8'),
+    );
+    expect(tick![1]).toContain('background: var(--brand-dark)');
+    for (const t of [light, dark])
+      expect(contrast(t['brand-ink']!, t['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('white on --brand is large-text only (3:1), as documented', () => {

@@ -128,7 +128,7 @@ describe('redesign shell (?ui=v2)', () => {
     const lib = await screen.findByRole('complementary', { name: 'Library' });
     expect(lib.querySelector('.lib-title')).toHaveTextContent('Dashboard Library');
     expect(within(lib).getByText('1 - Plant Summary')).toBeInTheDocument();
-    expect(within(lib).getByText('1 - Plant Summary').closest('.lib-row')).toHaveAttribute(
+    expect(within(lib).getByRole('link', { name: /1 - Plant Summary/ })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -143,6 +143,29 @@ describe('redesign shell (?ui=v2)', () => {
     fireEvent.click(within(lib).getByRole('button', { name: 'Collapse library panel' }));
     expect(screen.getByTestId('shell-v2')).toHaveClass('lib-collapsed');
     expect(localStorage.getItem('ems.lib.collapsed')).toBe('1');
+  });
+
+  it('library rows are real links with a sibling kebab, and Space activates them', async () => {
+    const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
+    const link = await screen.findByRole('link', { name: /2 - Energy - Annual/ });
+    expect(link).toHaveAttribute('href', '/dashboards/plant-energy/annual');
+    expect(link.querySelector('button')).toBeNull();
+    fireEvent.keyDown(link, { key: ' ' });
+    expect(router.state.location.pathname).toBe('/dashboards/plant-energy/annual');
+  });
+
+  it('alarm chips announce the counts', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v2');
+    expect(
+      await screen.findByRole('link', { name: 'Active alarms: 2 high, 3 medium, 4 low' }),
+    ).toBeInTheDocument();
+  });
+
+  it('skip link focuses the content without changing the URL', async () => {
+    const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
+    fireEvent.click(screen.getByRole('link', { name: 'Skip to content' }));
+    expect(document.getElementById('content')).toHaveFocus();
+    expect(router.state.location.hash).toBe('');
   });
 
   it('navigates from a library row to the real path', async () => {

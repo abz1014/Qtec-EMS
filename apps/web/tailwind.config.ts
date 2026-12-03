@@ -19,7 +19,9 @@ export default {
         ink: v('ink'),
         muted: v('muted'),
         'muted-2': v('muted-2'),
-        brand: v('brand'),
+        // Solid brand surfaces carry white text, so they use brand-dark (5.04:1); --brand (3.82:1) stays
+        // for the mockup's own accents, which reference the CSS variable directly.
+        brand: v('brand-dark'),
         'brand-dark': v('brand-dark'),
         'brand-light': v('brand-light'),
         'brand-bg': v('brand-bg'),

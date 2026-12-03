@@ -33,20 +33,37 @@ export function PopMenu({
       if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node))
         setPos(null);
     };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPos(null);
-        btn.current?.focus();
-      }
-    };
     document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', key);
     menu.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
     return () => {
       document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', key);
     };
   }, [pos]);
+
+  const close = (refocus: boolean) => {
+    setPos(null);
+    if (refocus) btn.current?.focus();
+  };
+
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    const items = [
+      ...(menu.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? []),
+    ];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const go = (n: number) => {
+      e.preventDefault();
+      items[(n + items.length) % items.length]?.focus();
+    };
+    if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i < 0 ? items.length - 1 : i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(items.length - 1);
+    else if (e.key === 'Escape') {
+      e.preventDefault();
+      close(true);
+    } else if (e.key === 'Tab') close(false);
+  };
 
   const open = () => {
     const r = btn.current!.getBoundingClientRect();
@@ -70,7 +87,13 @@ export function PopMenu({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={pos !== null}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'ArrowDown' && !pos) {
+            e.preventDefault();
+            open();
+          }
+        }}
         onClick={(e) => {
           e.stopPropagation();
           if (pos) setPos(null);
@@ -87,7 +110,7 @@ export function PopMenu({
           className="ctxmenu"
           style={{ top: pos.top, left: pos.left }}
           onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
+          onKeyDown={onMenuKey}
         >
           {items.map((it, i) =>
             it.sep ? (
@@ -100,7 +123,7 @@ export function PopMenu({
                 disabled={it.disabled}
                 className={it.danger ? 'danger' : undefined}
                 onClick={() => {
-                  setPos(null);
+                  close(true);
                   it.onClick?.();
                 }}
               >

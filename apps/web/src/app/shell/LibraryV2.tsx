@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Ico } from './icons';
 import { LIBRARY_SPECS, type LibFolder, type LibItem, type V2Route } from './librarySpec';
 import { PopMenu } from './PopMenu';
@@ -58,27 +58,28 @@ export function LibraryV2({
       ? route.item === item.id
       : route.folder === folder.id && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;
-    const go = () => nav(href);
     return (
-      <div
-        key={`${folder.id}/${item.id}`}
-        className={`lib-row${active ? ' active' : ''}`}
-        role="link"
-        tabIndex={0}
-        aria-current={active ? 'page' : undefined}
-        onClick={go}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') go();
-        }}
-      >
-        <span className="lib-ico">
-          <Ico name={item.noNumber ? 'plus' : 'grid'} size={14} />
-        </span>
-        <span className="lib-name" title={label}>
-          {label}
-        </span>
-        {item.badge && <span className="lib-badge">{item.badge}</span>}
-        {showFolder && <span className="lib-folder">{folder.name}</span>}
+      <div key={`${folder.id}/${item.id}`} className={`lib-row${active ? ' active' : ''}`}>
+        <Link
+          to={href}
+          className="lib-link"
+          aria-current={active ? 'page' : undefined}
+          title={label}
+          onKeyDown={(e) => {
+            // A link activates on Enter only; the mockup's rows also take Space.
+            if (e.key === ' ') {
+              e.preventDefault();
+              nav(href);
+            }
+          }}
+        >
+          <span className="lib-ico">
+            <Ico name={item.noNumber ? 'plus' : 'grid'} size={14} />
+          </span>
+          <span className="lib-name">{label}</span>
+          {item.badge && <span className="lib-badge">{item.badge}</span>}
+          {showFolder && <span className="lib-folder">{folder.name}</span>}
+        </Link>
         <PopMenu
           label={`More actions for ${item.name}`}
           triggerClass="lib-kebab"

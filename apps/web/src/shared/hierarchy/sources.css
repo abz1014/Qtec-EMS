@@ -113,8 +113,8 @@
   content: '✓';
 }
 .q-tree-box.on {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
 }
 .q-tree-label {
   flex: 1;

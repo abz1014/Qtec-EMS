@@ -27,6 +27,30 @@ export const UI_V2: Record<UiTab, boolean> = {
 };
 
 const KEY = 'qtech-ui';
+
+/** Last page visited per tab, so a tab click returns to where you were (mockup `router.lastFor`). */
+const lastPath = new Map<UiTab, string>();
+export function rememberTabPath(tab: UiTab, path: string) {
+  // Never remember the ?ui= override itself: replaying it would undo a later reset.
+  const [pathname, qs = ''] = path.split('?');
+  const q = new URLSearchParams(qs);
+  q.delete('ui');
+  const rest = q.toString();
+  lastPath.set(tab, rest ? `${pathname}?${rest}` : pathname!);
+}
+export const clearTabMemory = () => lastPath.clear();
+/** The remembered page for a tab, unless the flags no longer allow it (the redesign was switched off). */
+export function rememberedTabPath(tab: UiTab, search?: string): string | null {
+  const p = lastPath.get(tab);
+  if (!p) return null;
+  const pathname = p.split('?')[0]!;
+  return isV2Path(pathname, search) || !isRedesignOnlyPath(pathname) ? p : null;
+}
+// Paths that only exist in the redesign (no legacy screen of the same name).
+const isRedesignOnlyPath = (pathname: string) =>
+  /^\/(whats-new|dashboards\/[^/]+\/[^/]+|diagrams\/(device|one-line|comms|meter-list)|trends\/(?!energy$|power$)[^/]+|alarms\/(?!active$|history$|events$)[^/]+|reports\/(?!energy-usage$)[^/]+)/.test(
+    pathname,
+  );
 export type UiOverride = 'v1' | 'v2' | null;
 
 /** The active `?ui=` override. A value in the current URL wins and is remembered for the session. */
@@ -35,10 +59,12 @@ export function uiOverride(search: string = globalThis.location?.search ?? ''): 
     const q = new URLSearchParams(search).get('ui');
     if (q === 'v1' || q === 'v2') {
       sessionStorage.setItem(KEY, q);
+      if (q === 'v1') clearTabMemory();
       return q;
     }
     if (q === 'reset') {
       sessionStorage.removeItem(KEY);
+      clearTabMemory();
       return null;
     }
     const s = sessionStorage.getItem(KEY);

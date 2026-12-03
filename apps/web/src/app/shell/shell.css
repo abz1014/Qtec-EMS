@@ -527,3 +527,14 @@
 .ems-v2 .ems-legacy {
   font-family: 'Inter Variable', Inter, system-ui, sans-serif;
 }
+
+.ems-v2 .lib-link {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: inherit;
+}
