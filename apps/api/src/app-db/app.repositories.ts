@@ -183,3 +183,12 @@ export abstract class HierarchyRepository {
   ): Promise<Omit<HierarchyRevisionRecord, 'doc'>[]>;
   abstract getRevision(siteId: string, revision: number): Promise<HierarchyRevisionRecord | null>;
 }
+
+/** One engine's complete set of app repositories (PgAppRepositories, MssqlAppRepositories). */
+export interface AppRepositorySet {
+  readonly users: UserRepository;
+  readonly sessions: SessionRepository;
+  readonly settings: SettingsRepository;
+  readonly audit: AuditRepository;
+  readonly hierarchy: HierarchyRepository;
+}

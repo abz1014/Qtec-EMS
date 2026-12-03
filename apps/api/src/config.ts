@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 
-export type DbEngine = 'postgres';
+export type DbEngine = 'postgres' | 'mssql';
 
 export interface AppConfig {
   /** Defaults to postgres when omitted. */
@@ -53,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
   const engine = env.DB_ENGINE?.trim().toLowerCase() || 'postgres';
+  // mssql stays rejected until F6 delivers MssqlHistoryRepository; the app repositories (A15) are ready.
   if (engine !== 'postgres') {
     throw new Error(`DB_ENGINE "${engine}" is not supported yet; only "postgres" is available`);
   }
