@@ -462,15 +462,3 @@ export function energyCsv(
   }
   return lines.join('\r\n') + '\r\n';
 }
-
-/* ---------- colours ---------- */
-
-const SERIES_TOKENS = ['power', 'live', 'info', 'good', 'warn'];
-const SERIES_HEX = ['#c084fc', '#f472b6', '#fb923c', '#2dd4bf'];
-
-/** Token name or hex for the i-th meter. Resolve tokens with cssColor(). */
-export function seriesColorSpec(i: number): { token?: string; hex?: string } {
-  return i < SERIES_TOKENS.length
-    ? { token: SERIES_TOKENS[i] }
-    : { hex: SERIES_HEX[(i - SERIES_TOKENS.length) % SERIES_HEX.length] };
-}
