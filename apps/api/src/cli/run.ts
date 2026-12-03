@@ -5,6 +5,7 @@ import { DuplicateError, Role } from '../app-db/app.repositories';
 import { PgAppRepositories } from '../app-db/pg-app.repositories';
 import { PasswordService } from '../auth/password.service';
 import type { AppConfig } from '../config';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 
 export interface CliIo {
   out(line: string): void;
@@ -19,6 +20,11 @@ export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL)
   users set-password <username>
   users unlock <username>
   users list
+  hierarchy import <file.json> --site <siteId> [--revision <n>]
+
+hierarchy import replaces the site's hierarchy with the document in the file (the file's siteId
+is overridden by --site). Without --revision it replaces whatever revision is current. The
+document is validated exactly as PUT /hierarchy validates it, and the save is audited as "cli".
 
 The password is read from an interactive prompt, or from the first line of the file named by
 EMS_ADMIN_PASSWORD_FILE. It is never accepted on the command line.`;
@@ -65,6 +71,9 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
   }
   const { positional, flags } = parseFlags(argv);
   const [group, action, username] = positional;
+  if (group === 'hierarchy' && action === 'import') {
+    return importHierarchy(positional[2], flags, env, io);
+  }
   if (group !== 'users' || !['add', 'set-password', 'unlock', 'list'].includes(action ?? '')) {
     io.err(USAGE);
     return 2;
@@ -162,6 +171,64 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     return 0;
   } catch (err) {
     io.err((err as Error).message);
+    return 1;
+  } finally {
+    await db.onModuleDestroy();
+  }
+}
+
+async function importHierarchy(
+  file: string | undefined,
+  flags: Map<string, string>,
+  env: NodeJS.ProcessEnv,
+  io: CliIo,
+): Promise<number> {
+  const siteId = flags.get('site')?.trim();
+  if (!file || !siteId) {
+    io.err('usage: hierarchy import <file.json> --site <siteId> [--revision <n>]');
+    return 2;
+  }
+  const revFlag = flags.get('revision');
+  if (revFlag !== undefined && !/^\d+$/.test(revFlag)) {
+    io.err('--revision must be a non-negative integer');
+    return 2;
+  }
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    io.err('DATABASE_URL is required');
+    return 2;
+  }
+  let doc: { siteId?: unknown; nodes?: unknown };
+  try {
+    doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    io.err(`cannot read ${file}: ${(err as Error).message}`);
+    return 1;
+  }
+  const db = new AppDbService({ databaseUrl } as AppConfig);
+  const repos = new PgAppRepositories(db);
+  const service = new HierarchyService(repos.hierarchy, repos.audit);
+  try {
+    await service.resolveSite(siteId);
+    const expected = revFlag !== undefined ? Number(revFlag) : (await service.get(siteId)).revision;
+    const saved = await service.save({ ...doc, siteId }, expected, { id: 'cli', username: 'cli' });
+    io.out(
+      `imported ${saved.nodes.length} nodes into site "${siteId}" (revision ${saved.revision})`,
+    );
+    if (saved.unassigned.length > 0) {
+      io.out(
+        `${saved.unassigned.length} enabled device(s) are not placed: ${saved.unassigned.map((d) => d.id).join(', ')}`,
+      );
+    }
+    return 0;
+  } catch (err) {
+    const e = err as {
+      message?: string;
+      getResponse?: () => { details?: { issues?: { message: string }[] } };
+    };
+    io.err(e.message ?? String(err));
+    const issues = e.getResponse?.()?.details?.issues;
+    for (const i of issues ?? []) io.err(`  - ${i.message}`);
     return 1;
   } finally {
     await db.onModuleDestroy();

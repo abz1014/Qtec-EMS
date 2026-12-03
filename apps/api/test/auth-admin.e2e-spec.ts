@@ -453,6 +453,48 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       ).toBe(2);
     });
 
+    it('hierarchy import validates, saves, audits and replaces', async () => {
+      const node = (id: string, parentId: string | null, kind: string, extra = {}) => ({
+        id,
+        parentId,
+        kind,
+        name: id,
+        ...extra,
+      });
+      const file = join(dir, 'h.json');
+      writeFileSync(
+        file,
+        JSON.stringify({
+          siteId: 'ignored',
+          nodes: [
+            node('plant', null, 'site'),
+            node('m1', 'plant', 'meter', { deviceId: 'mtr-10' }),
+          ],
+        }),
+      );
+      expect(await runCli(['hierarchy', 'import', file, '--site', 's1'], env(), io())).toBe(0);
+      expect(out.join(' ')).toContain('imported 2 nodes into site "s1" (revision 1)');
+      // Re-importing the same document is a no-op revision-wise but still succeeds.
+      expect(await runCli(['hierarchy', 'import', file, '--site', 's1'], env(), io())).toBe(0);
+      // A stale explicit revision conflicts.
+      expect(
+        await runCli(['hierarchy', 'import', file, '--site', 's1', '--revision', '0'], env(), io()),
+      ).toBe(1);
+      expect(errs.join(' ')).toContain('changed by someone else');
+      // Rule violations are reported, nothing is saved.
+      writeFileSync(
+        file,
+        JSON.stringify({
+          nodes: [node('plant', null, 'site'), node('m1', 'plant', 'meter', { deviceId: 'nope' })],
+        }),
+      );
+      errs.length = 0;
+      expect(await runCli(['hierarchy', 'import', file, '--site', 's1'], env(), io())).toBe(1);
+      expect(errs.join(' ')).toContain('invalid');
+      expect(await runCli(['hierarchy', 'import', file, '--site', 'zz'], env(), io())).toBe(1);
+      expect(await runCli(['hierarchy', 'import', file], env(), io())).toBe(2);
+    });
+
     it('prints usage for unknown commands', async () => {
       expect(await runCli(['nope'], env(), io())).toBe(2);
       expect(errs.join('\n')).toContain('users add');

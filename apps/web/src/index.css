@@ -29,12 +29,6 @@
 }
 
 @layer components {
-  /* Surface used by Card (kept under its legacy name) */
-  .glass {
-    background: var(--surface);
-    border-radius: var(--r-md);
-    box-shadow: var(--sh);
-  }
   /* Tabular numerals for figures that must align */
   .tnum,
   .num {
@@ -63,36 +57,8 @@
     opacity: 1;
   }
 }
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 .pulse-ring {
   animation: pulse-ring 2s infinite;
-}
-.stagger > * {
-  animation: rise 0.6s var(--ease-out) both;
-}
-.stagger > *:nth-child(1) {
-  animation-delay: 0.04s;
-}
-.stagger > *:nth-child(2) {
-  animation-delay: 0.1s;
-}
-.stagger > *:nth-child(3) {
-  animation-delay: 0.16s;
-}
-.stagger > *:nth-child(4) {
-  animation-delay: 0.22s;
-}
-.stagger > *:nth-child(n + 5) {
-  animation-delay: 0.28s;
 }
 
 @media (prefers-reduced-motion: reduce) {

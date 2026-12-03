@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Overview } from '@/shared/api/types';
-import { buildRows, computeTotals, sumHistories } from './model';
+import { buildRows } from './meterRows';
 
 const ov: Overview = {
   generated_at: '2026-01-01T00:00:00Z',
@@ -42,16 +42,7 @@ const ov: Overview = {
   ],
 };
 
-describe('overview model', () => {
-  it('totals only count online meters with displayable values', () => {
-    const t = computeTotals(buildRows(ov, {}));
-    expect(t.totalKw).toBe(40);
-    expect(t.online).toBe(2);
-    expect(t.total).toBe(3);
-    expect(t.avgHz).toBeCloseTo(49.95);
-    expect(t.todayKwh).toBe(105);
-    expect(t.todayPartial).toBe(true);
-  });
+describe('meter rows', () => {
   it('live values override overview and live offline wins', () => {
     const rows = buildRows(ov, {
       a: { online: true, values: { p_total: { v: 12, q: 0, t: 't' } } },
@@ -60,7 +51,6 @@ describe('overview model', () => {
     expect(rows[0]!.kw.value).toBe(12);
     expect(rows[1]!.online).toBe(false);
     expect(rows[1]!.kw).toEqual({ value: null, quality: 2 });
-    expect(computeTotals(rows).totalKw).toBe(12);
   });
   it('offline meters never leak their last value', () => {
     const rows = buildRows(ov, {});
@@ -69,25 +59,5 @@ describe('overview model', () => {
   it('reads lead/lag from pf_total_lead', () => {
     expect(buildRows(ov, {})[0]!.pfLead).toBe(true);
     expect(buildRows(ov, {})[1]!.pfLead).toBeNull();
-  });
-  it('returns null total when nothing is displayable', () => {
-    expect(computeTotals([]).totalKw).toBeNull();
-  });
-  it('sums histories with forward fill', () => {
-    const h = (pairs: [number, number][]) => pairs.map(([t, v]) => ({ t, v }));
-    const out = sumHistories(
-      [
-        h([
-          [0, 1],
-          [10_000, 2],
-        ]),
-        h([
-          [0, 10],
-          [5_000, 20],
-        ]),
-      ],
-      5000,
-    );
-    expect(out.map((p) => p.v)).toEqual([11, 21, 22]);
   });
 });

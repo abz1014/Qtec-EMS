@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { buildRows } from '@/features/overview/model';
+import { buildRows } from '@/shared/live/meterRows';
 import { useDataHealth, useOverview } from '@/shared/api/queries';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
