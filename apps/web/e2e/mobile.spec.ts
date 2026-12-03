@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { NAV_LABELS } from './support/routes';
+import { NAV_LABELS, ROUTES } from './support/routes';
+import { settle } from './support/watch';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -81,4 +82,27 @@ test('phone header is one compact bar; full status lives in the menu sheet', asy
   await expect(sheet.getByText('Offline meters')).toBeVisible();
   await expect(sheet.getByText('Data health')).toBeVisible();
   await expect(sheet.getByText('PKT')).toBeVisible();
+});
+
+test.describe('390 px: no horizontal page overflow', () => {
+  for (const route of ROUTES) {
+    test(`${route.name} (${route.path})`, async ({ page }) => {
+      await page.addInitScript(
+        ([signedOut]) => {
+          sessionStorage.setItem('ems.mock.role', 'admin');
+          if (signedOut) sessionStorage.setItem('ems.mock.out', '1');
+        },
+        [!!route.signedOut],
+      );
+      await page.goto(route.path);
+      await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(route.heading);
+      await settle(page);
+      const over = await page.evaluate(() => ({
+        doc: document.documentElement.scrollWidth - window.innerWidth,
+        body: document.body.scrollWidth - window.innerWidth,
+      }));
+      expect(over.doc, `${route.path} document overflow (px)`).toBeLessThanOrEqual(0);
+      expect(over.body, `${route.path} body overflow (px)`).toBeLessThanOrEqual(0);
+    });
+  }
 });

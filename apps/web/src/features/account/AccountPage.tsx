@@ -2,7 +2,7 @@ import { PASSWORD_MIN_LENGTH } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
-import { Button, EmptyState, Field, Panel, Pill, TextInput } from '@/design';
+import { Button, EmptyState, Field, HScroll, Panel, Pill, TextInput } from '@/design';
 import { api } from '@/shared/api/client';
 import { SITE_TZ } from '@/shared/lib/time';
 import { errorText } from './errors';
@@ -101,13 +101,8 @@ function Sessions() {
     <Panel title="My sessions">
       {q.isError && <p role="alert">Could not load your sessions.</p>}
       {q.data && (
-        <div
-          className="relative overflow-x-auto"
-          role="region"
-          aria-label="Sessions table"
-          tabIndex={0}
-        >
-          <table className="q-table">
+        <HScroll role="region" aria-label="Sessions table" tabIndex={0}>
+          <table className="q-table q-stack">
             <caption className="sr-only">Places you are signed in</caption>
             <thead>
               <tr>
@@ -124,13 +119,17 @@ function Sessions() {
             <tbody>
               {q.data.map((s) => (
                 <tr key={s.id}>
-                  <td className="max-w-[18rem] truncate" title={s.userAgent ?? undefined}>
+                  <td
+                    className="max-w-[18rem] sm:truncate"
+                    data-label="Device"
+                    title={s.userAgent ?? undefined}
+                  >
                     {s.userAgent ?? 'Unknown'} {s.current && <Pill tone="ok">This session</Pill>}
                   </td>
-                  <td>{s.ip ?? '-'}</td>
-                  <td>{fmtWhen(s.createdAt)}</td>
-                  <td>{fmtWhen(s.lastSeenAt)}</td>
-                  <td>{fmtWhen(s.expiresAt)}</td>
+                  <td data-label="Address">{s.ip ?? '-'}</td>
+                  <td data-label="Signed in">{fmtWhen(s.createdAt)}</td>
+                  <td data-label="Last active">{fmtWhen(s.lastSeenAt)}</td>
+                  <td data-label="Expires">{fmtWhen(s.expiresAt)}</td>
                   <td>
                     <Button
                       size="sm"
@@ -150,7 +149,7 @@ function Sessions() {
               ))}
             </tbody>
           </table>
-        </div>
+        </HScroll>
       )}
     </Panel>
   );

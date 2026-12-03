@@ -1,4 +1,4 @@
-import { Panel, Pill, QualityPill } from '@/design';
+import { HScroll, Panel, Pill, QualityPill } from '@/design';
 import type { Device } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSince } from '@/shared/lib/time';
@@ -81,12 +81,7 @@ export function SetupTab({
         {rows.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">No tags are configured for this meter.</p>
         ) : (
-          <div
-            role="region"
-            aria-label="Tag table"
-            tabIndex={0}
-            className="relative overflow-x-auto"
-          >
+          <HScroll role="region" aria-label="Tag table" tabIndex={0}>
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--hairline)] text-xs text-[var(--muted)]">
@@ -132,7 +127,7 @@ export function SetupTab({
                 ))}
               </tbody>
             </table>
-          </div>
+          </HScroll>
         )}
       </Panel>
     </div>

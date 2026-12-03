@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
-import { Button, EmptyState, Panel, Segmented, isDisplayable } from '@/design';
+import { Button, EmptyState, HScroll, Panel, Segmented, isDisplayable } from '@/design';
 import { EChart, useChartPalette, useReducedMotion, type Limit } from '@/design/charts';
 import { api } from '@/shared/api/client';
 import { useSearchParams } from 'react-router-dom';
@@ -118,8 +118,8 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
           aria-label="Phase values"
           actions={<span className="text-xs text-[var(--muted)]">Live</span>}
         >
-          <div
-            className="relative -mx-4 overflow-x-auto"
+          <HScroll
+            wrapClassName="-mx-4"
             role="region"
             aria-label="Phase values table"
             tabIndex={0}
@@ -190,7 +190,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                 </tr>
               </tbody>
             </table>
-          </div>
+          </HScroll>
         </Panel>
 
         <Panel title="Phase voltage vs limits" aria-label="Phase voltage vs limits">

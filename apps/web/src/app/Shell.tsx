@@ -42,7 +42,7 @@ export function Shell() {
       </a>
 
       <header className="relative z-30 flex shrink-0 items-center gap-x-3 gap-y-2 md:flex-wrap bg-surface/70 px-4 py-2 backdrop-blur md:px-5">
-        <div className="mr-1 flex items-center gap-2.5 font-semibold tracking-tight">
+        <div className="mr-1 flex shrink-0 items-center gap-2.5 whitespace-nowrap font-semibold tracking-tight">
           <span className="grid h-[26px] w-[26px] place-items-center rounded-[9px] bg-brand text-brand-ink shadow-soft">
             <Zap size={15} strokeWidth={2.5} aria-hidden="true" />
           </span>

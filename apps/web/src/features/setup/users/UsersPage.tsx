@@ -8,7 +8,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
-import { Button, Dialog, EmptyState, Field, Panel, Pill, Select, TextInput } from '@/design';
+import { Button, Dialog, EmptyState, Field, HScroll, Panel, Pill, Select, TextInput } from '@/design';
 import { api } from '@/shared/api/client';
 import { errorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
@@ -258,13 +258,8 @@ export function UsersPage() {
         {q.isError && <p role="alert">Could not load users.</p>}
         {q.data && q.data.length === 0 && <EmptyState title="No users yet" />}
         {q.data && q.data.length > 0 && (
-          <div
-            className="relative overflow-x-auto"
-            role="region"
-            aria-label="Users table"
-            tabIndex={0}
-          >
-            <table className="q-table">
+          <HScroll role="region" aria-label="Users table" tabIndex={0}>
+            <table className="q-table q-stack">
               <caption className="sr-only">User accounts</caption>
               <thead>
                 <tr>
@@ -281,10 +276,12 @@ export function UsersPage() {
               <tbody>
                 {q.data.map((u) => (
                   <tr key={u.id}>
-                    <td className="font-semibold">{u.displayName}</td>
-                    <td>{u.username}</td>
-                    <td>{ROLE_LABEL[u.role]}</td>
-                    <td>
+                    <td className="font-semibold" data-label="Name">
+                      {u.displayName}
+                    </td>
+                    <td data-label="Username">{u.username}</td>
+                    <td data-label="Role">{ROLE_LABEL[u.role]}</td>
+                    <td data-label="Status">
                       {u.disabled ? (
                         <Pill tone="nd">Disabled</Pill>
                       ) : u.lockedUntil ? (
@@ -293,7 +290,7 @@ export function UsersPage() {
                         <Pill tone="ok">Active</Pill>
                       )}
                     </td>
-                    <td>{fmtWhen(u.passwordChangedAt)}</td>
+                    <td data-label="Password changed">{fmtWhen(u.passwordChangedAt)}</td>
                     <td>
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <Button
@@ -324,7 +321,7 @@ export function UsersPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </HScroll>
         )}
       </Panel>
       <CreateDialog open={modal?.kind === 'create'} onClose={close} />
