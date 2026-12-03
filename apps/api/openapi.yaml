@@ -490,6 +490,35 @@ paths:
       responses:
         '200': { description: HierarchyRevisionDetail }
         '404': { $ref: '#/components/responses/Error' }
+  /nodes/{id}/energy-balance:
+    get:
+      summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)
+      description: |
+        The node's total (incomer) meter against the sum of each child's total meter (or the child
+        meter itself; a child without a total meter counts as the sum of what is metered below it).
+        Computed from the counter tag `tagKey` (default `e_import`, Wh or kWh) with the same buckets
+        as /energy. `residualPct` is (incomer - children) / incomer * 100. `quality` is `good`,
+        `partial` (a contributor missing or incomplete) or `missing` (no residual). Retired
+        (disabled) devices still count. Type: `EnergyBalance` in `@qtech-ems/contracts`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
+        - $ref: '#/components/parameters/SiteId'
+        - name: tagKey
+          in: query
+          schema: { type: string, default: e_import }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: grain
+          in: query
+          required: true
+          schema: { type: string, enum: [hour, day, month] }
+      responses:
+        '200': { description: EnergyBalance }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     SiteId:
