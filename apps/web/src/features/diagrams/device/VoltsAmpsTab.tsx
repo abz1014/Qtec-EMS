@@ -108,24 +108,29 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
 
   return (
     <div className="mt-3 space-y-4">
-      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-4 lg:grid-cols-[2fr_1fr] [&>*]:min-w-0">
         <Panel
           title="Phase values"
           aria-label="Phase values"
           actions={<span className="text-xs text-[var(--muted)]">Live</span>}
         >
-          <div className="-mx-4 overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
+          <div
+            className="-mx-4 overflow-x-auto"
+            role="region"
+            aria-label="Phase values table"
+            tabIndex={0}
+          >
+            <table className="w-full min-w-[720px] text-sm">
               <thead className="text-left text-xs text-[var(--muted)]">
                 <tr>
                   <th className="px-3 py-2">Phase</th>
-                  <th className="px-3 py-2 text-right">Voltage L-N (V)</th>
-                  <th className="px-3 py-2 text-right">Voltage L-L (V)</th>
-                  <th className="px-3 py-2 text-right">Current (A)</th>
-                  <th className="px-3 py-2 text-right">Min V today</th>
-                  <th className="px-3 py-2 text-right">Max V today</th>
-                  <th className="px-3 py-2 text-right">Min A today</th>
-                  <th className="px-3 py-2 text-right">Max A today</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Voltage L-N (V)</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Voltage L-L (V)</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Current (A)</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Min V today</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Max V today</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Min A today</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right">Max A today</th>
                 </tr>
               </thead>
               <tbody>
@@ -135,7 +140,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                       {x.label}
                     </th>
                     {cell(x.vln, x.vlnQ)}
-                    <td className="px-3 py-2 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                       <Val value={x.vll} quality={x.vllQ} offline={offline} />
                       <span className="ml-1 text-xs text-[var(--muted)]">({x.vllPair})</span>
                     </td>
@@ -165,7 +170,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                   <td className="px-3 py-2 text-right tabular-nums">
                     {fmtNumber(lim.vll.value, 1)}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                     {lim.rated ? `rated ${fmtNumber(lim.rated.value, 1)}` : 'rating not set'}
                   </td>
                   <td colSpan={4} className="px-3 py-2 text-xs">

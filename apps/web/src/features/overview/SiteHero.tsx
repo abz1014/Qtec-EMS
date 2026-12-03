@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import { AnimatedNumber, Card, EChart, cssColor } from '@/shared/ui';
+import { AnimatedNumber, Card, EChart } from '@/shared/ui';
+import { useChartPalette } from '@/design/charts';
+import { buildSiteLoadOption } from './heroChart';
 import { fmtHz, fmtKw, fmtKwh } from '@/shared/lib/format';
 import type { HistoryPoint } from '@/shared/live/store';
 import type { SiteTotals } from './model';
@@ -22,62 +24,9 @@ function Stat({
   );
 }
 
-export function SiteHero({
-  totals,
-  history,
-  theme,
-}: {
-  totals: SiteTotals;
-  history: HistoryPoint[];
-  theme: string;
-}) {
-  const option = useMemo(() => {
-    const power = cssColor('power');
-    return {
-      animation: false,
-      grid: { left: 0, right: 0, top: 8, bottom: 0 },
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: cssColor('raised', 0.95),
-        borderColor: cssColor('line', 0.6),
-        textStyle: { color: cssColor('ink') },
-        valueFormatter: (v: number) => `${v.toFixed(1)} kW`,
-      },
-      xAxis: { type: 'time', show: false },
-      yAxis: {
-        type: 'value',
-        show: false,
-        scale: true,
-        min: (v: { min: number; max: number }) =>
-          // floor the padding at 10 % of the peak so near-flat real data is not blown up into a cliff
-          Math.max(0, v.min - Math.max((v.max - v.min) * 0.8, v.max * 0.1)),
-      },
-      series: [
-        {
-          type: 'line',
-          data: history.map((p) => [p.t, p.v]),
-          showSymbol: false,
-          smooth: 0.3,
-          lineStyle: { width: 2.5, color: power },
-          areaStyle: {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 0,
-              y2: 1,
-              colorStops: [
-                { offset: 0, color: cssColor('power', 0.45) },
-                { offset: 1, color: cssColor('power', 0) },
-              ],
-            },
-          },
-        },
-      ],
-    };
-    // theme is a dependency so colours re-resolve after toggling
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, theme]);
+export function SiteHero({ totals, history }: { totals: SiteTotals; history: HistoryPoint[] }) {
+  const palette = useChartPalette();
+  const option = useMemo(() => buildSiteLoadOption(history, palette), [history, palette]);
 
   return (
     <Card className="relative overflow-hidden p-6 xl:p-8" aria-label="Site totals">
