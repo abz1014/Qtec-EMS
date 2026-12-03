@@ -142,6 +142,75 @@ describe('Power Quality tab', () => {
   });
 });
 
+const trendPts = (n: number, f: (i: number) => number) => ({
+  deviceId: 'd1',
+  tagKey: 'x',
+  unit: null,
+  from: new Date(Date.now() - 3_600_000).toISOString(),
+  to: new Date().toISOString(),
+  resolution: '1m',
+  points: Array.from({ length: n }, (_, i) => ({
+    // whole-minute buckets, like the API, so the phases line up
+    ts: new Date(Math.floor(Date.now() / 60_000) * 60_000 - (n - i) * 60_000).toISOString(),
+    avg: f(i),
+    min: f(i) - 1,
+    max: f(i) + 1,
+    nGood: 5,
+  })),
+});
+
+describe('Power Quality trends', () => {
+  it('draws a 24 h trend per measurement and collapses a missing THD to one line', async () => {
+    const withTrends = {
+      '/api/v1/devices/d1/tags/freq/trend': () => json(trendPts(30, () => 50)),
+      '/api/v1/devices/d1/tags/pf_total/trend': () => json(trendPts(30, () => 0.95)),
+      '/api/v1/devices/d1/tags/v_an/trend': () => json(trendPts(30, () => 230)),
+      '/api/v1/devices/d1/tags/v_bn/trend': () => json(trendPts(30, () => 236)),
+      '/api/v1/devices/d1/tags/v_cn/trend': () => json(trendPts(30, () => 233)),
+      '/api/v1/devices/d1/latest': () =>
+        json({
+          device_id: 'd1',
+          values: [
+            val('freq', 50, 'Hz'),
+            val('pf_total', 0.95, null),
+            val('v_an', 230, 'V'),
+            val('v_bn', 236, 'V'),
+            val('v_cn', 233, 'V'),
+          ],
+        }),
+    };
+    vi.stubGlobal('fetch', vi.fn(stub(withTrends)));
+    renderTab('pq');
+    await waitFor(() => expect(screen.getAllByTestId('chart').length).toBeGreaterThanOrEqual(3));
+    const thd = screen.getByTestId('pq-thd');
+    expect(thd.tagName).toBe('P');
+    expect(thd).toHaveTextContent(/Not measured by this meter's template/);
+    expect(
+      within(screen.getByTestId('pq-freq')).getByText(/Band 49\.50 to 50\.50 Hz/),
+    ).toBeVisible();
+    expect(within(screen.getByTestId('pq-pf')).getByText(/Minimum 0\.90/)).toBeVisible();
+  });
+});
+
+describe('Energy & Demand tab', () => {
+  const kw = (i: number) => 100 + (i === 20 ? 150 : i);
+  it('shows the peak with its time and says when the MDI is not configured', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        stub({
+          '/api/v1/devices/d1/tags/p_total/trend': () =>
+            json({ ...trendPts(40, kw), unit: 'kW', tagKey: 'p_total' }),
+        }),
+      ),
+    );
+    renderTab('energy');
+    const panel = await screen.findByRole('region', { name: 'Demand profile' });
+    await waitFor(() => expect(within(panel).getByText('MDI not configured')).toBeVisible());
+    expect(within(panel).getByText(/Peak 1-min kW/)).toBeVisible();
+  });
+});
+
 describe('Logs tab', () => {
   it('lists this device events only', async () => {
     const fetchMock = vi.fn(stub());

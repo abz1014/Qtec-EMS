@@ -10,8 +10,9 @@ import {
   toSiteIso,
   type PresetKey,
 } from '@/features/energy/model';
-import { Kpi, Val } from './Kpi';
-import { counterToK, usable, type Readings } from './readings';
+import { DemandPanel } from './DemandPanel';
+import { Kpi } from './Kpi';
+import { counterToK, type Readings } from './readings';
 
 const PERIODS: { value: Exclude<PresetKey, 'custom' | '30d'>; label: string }[] = [
   { value: 'today', label: 'Today' },
@@ -25,11 +26,6 @@ const COUNTERS = [
   ['e_act_rec', 'Active, received', 'kWh'],
   ['e_react_del', 'Reactive, delivered', 'kVARh'],
   ['e_react_rec', 'Reactive, received', 'kVARh'],
-] as const;
-
-const DEMAND = [
-  ['p_dmd_present', 'Demand now'],
-  ['p_dmd_peak', 'Peak demand (meter register)'],
 ] as const;
 
 export function EnergyTab({
@@ -151,33 +147,7 @@ export function EnergyTab({
         </div>
       </Panel>
 
-      <Panel title="Demand" aria-label="Demand">
-        <div className="grid grid-cols-2 gap-3">
-          {DEMAND.map(([key, text]) => {
-            const reading = r[key];
-            const measured = reading !== undefined && reading.quality !== 4;
-            return measured ? (
-              <Kpi
-                key={key}
-                label={text}
-                value={usable(reading)}
-                quality={reading.quality}
-                digits={1}
-                unit="kW"
-                offline={offline}
-                reference="Average over the meter's demand window"
-              />
-            ) : (
-              <div key={key} className="rounded-xl border border-[var(--hairline)] p-3">
-                <div className="text-xs text-[var(--muted)]">{text}</div>
-                <div className="mt-1 text-sm">
-                  <Val value={null} quality={4} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Panel>
+      <DemandPanel id={id} readings={r} offline={offline} />
     </div>
   );
 }

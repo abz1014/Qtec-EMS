@@ -1,8 +1,7 @@
 import { Link, NavLink, useSearchParams } from 'react-router-dom';
-import { Pill, QualityPill } from '@/design';
-import { LiveIndicator } from '@/shared/ui';
+import { Pill } from '@/design';
 import type { Device } from '@/shared/api/types';
-import { fmtAgo, fmtSince } from '@/shared/lib/time';
+import { fmtAgo } from '@/shared/lib/time';
 import type { MeterState } from '@/shared/live/meterState';
 import type { Readings } from './readings';
 
@@ -17,6 +16,24 @@ export function overallQuality(r: Readings, online: boolean): number {
   if (qs.includes(2)) return 2;
   if (qs.includes(3)) return 3;
   return qs.includes(1) ? 1 : 0;
+}
+
+/** One chip for the whole state: the shared meter state, downgraded to a warning when the data is not good. */
+export function stateChip(
+  online: boolean,
+  state: MeterState | undefined,
+  quality: number,
+  lastSeen: string | null = null,
+): { tone: 'ok' | 'warn' | 'bad' | 'nd'; label: string } {
+  if (!online) {
+    const never = state ? state.kind === 'never' : lastSeen === null;
+    return {
+      tone: never ? 'nd' : 'bad',
+      label: state?.label ?? (never ? 'Never connected' : 'Offline'),
+    };
+  }
+  if (quality !== 0) return { tone: 'warn', label: 'Online, check data' };
+  return { tone: 'ok', label: 'Online' };
 }
 
 export interface DeviceHeaderProps {
@@ -54,6 +71,8 @@ export function DeviceHeader({
   const [params] = useSearchParams();
   const tab = params.get('tab');
   const suffix = tab ? `?tab=${encodeURIComponent(tab)}` : '';
+  const chip = stateChip(online, state, quality, lastSeen);
+  const updated = online && lastSeen ? `updated ${fmtAgo(lastSeen)}` : null;
   return (
     <header className="q-panel p-4">
       <nav aria-label="Breadcrumb" className="text-xs text-[var(--muted)]">
@@ -80,28 +99,15 @@ export function DeviceHeader({
             {device && <Meta term="Template" value={device.template} />}
           </dl>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="status" className="flex items-center gap-2">
-            <QualityPill quality={quality} />
-            <Pill tone={online ? 'ok' : 'bad'} shape>
-              {online ? 'Online' : 'Offline'}
-            </Pill>
-            <span
-              className="text-xs text-[var(--muted)]"
-              title={state?.since ?? lastSeen ?? undefined}
-            >
-              {!online && state
-                ? state.label
-                : lastSeen
-                  ? online
-                    ? `updated ${fmtAgo(lastSeen)}`
-                    : `Comm fail since ${fmtSince(state?.since ?? lastSeen)}`
-                  : online
-                    ? 'online'
-                    : 'Never connected'}
+        <div role="status" className="flex flex-wrap items-center gap-2">
+          <Pill tone={chip.tone} shape>
+            {chip.label}
+          </Pill>
+          {updated && (
+            <span className="text-xs text-[var(--muted)]" title={lastSeen ?? undefined}>
+              {updated}
             </span>
-          </div>
-          <LiveIndicator />
+          )}
         </div>
       </div>
       {devices && devices.length > 1 && (

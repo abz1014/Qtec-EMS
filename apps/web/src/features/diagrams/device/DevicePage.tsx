@@ -125,7 +125,7 @@ export function DevicePage() {
               {
                 id: 'pq',
                 label: 'Power Quality',
-                content: <PqTab readings={readings} offline={!online} />,
+                content: <PqTab {...common} />,
               },
               {
                 id: 'energy',
@@ -137,7 +137,13 @@ export function DevicePage() {
                 id: 'setup',
                 label: 'Setup (read-only)',
                 content: (
-                  <SetupTab id={id} device={device.data} readings={readings} retired={retired} />
+                  <SetupTab
+                    id={id}
+                    device={device.data}
+                    readings={readings}
+                    retired={retired}
+                    limits={limits}
+                  />
                 ),
               },
             ]}
