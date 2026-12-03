@@ -37,6 +37,20 @@ describe('AlarmRulesPage', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
+  it('marks a bad delay on its own field and blocks saving', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const card = await screen.findByRole('region', { name: 'Power factor rule, Whole site' });
+    const raise = card.querySelector('input[inputmode="numeric"]') as HTMLInputElement;
+    fireEvent.change(raise, { target: { value: 'x' } });
+    expect(await screen.findByText(/Whole seconds, 0 to/)).toBeInTheDocument();
+    expect(raise).toHaveAttribute('aria-invalid', 'true');
+    expect(off(screen.getByRole('button', { name: 'Save rule: Power factor, Whole site' }))).toBe(
+      true,
+    );
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
   it.each(['viewer', 'operator'] as const)(
     '%s reads the rules and sees why they cannot edit',
     async (role) => {

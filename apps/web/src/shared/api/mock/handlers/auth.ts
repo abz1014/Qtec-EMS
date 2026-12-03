@@ -96,7 +96,7 @@ let sessions: SessionInfo[] = [
     lastSeenAt: iso(now - 60_000),
     expiresAt: iso(now + 6 * 86_400_000),
     ip: '127.0.0.1',
-    userAgent: 'Mock browser (this session)',
+    userAgent: 'Mock browser on this PC',
     current: true,
   },
   {
