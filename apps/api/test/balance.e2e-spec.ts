@@ -35,23 +35,29 @@ describe('energy balance e2e', () => {
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
            ('b-inc', 'e_import', 'Wh', true), ('b-f1', 'e_import', 'Wh', true),
-           ('b-f2', 'e_import', 'Wh', true)`,
+           ('b-f2', 'e_import', 'Wh', true),
+           ('b-inc', 'e_act_del', 'Wh', true), ('b-f1', 'e_act_del', 'Wh', true),
+           ('b-f2', 'e_act_del', 'Wh', true)`,
       );
       // Karachi day 2025-03-11 (19:00Z .. 19:00Z): +10 / +6 / +3 Wh per minute.
       // Karachi day 2025-03-12: only incomer and f1 report (f2 has a gap).
       // One continuous counter per device from 2025-03-10T19:00Z, one reading per minute.
-      const feed = (dev: string, rate: number, minutes: number) =>
+      const feed = (dev: string, rate: number, minutes: number, key = 'e_import') =>
         c.query(
           `INSERT INTO counter_reading (time, tag_id, value, quality)
            SELECT TIMESTAMPTZ '2025-03-10T19:00:00Z' + i * INTERVAL '1 minute', t.id,
                   1000 + $2::int * i, 0
              FROM generate_series(0, $3::int) AS i
-             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = 'e_import') t`,
-          [dev, rate, minutes],
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = $4) t`,
+          [dev, rate, minutes, key],
         );
       await feed('b-inc', 10, 2880);
       await feed('b-f1', 6, 2880);
       await feed('b-f2', 3, 1440);
+      // The default balance tag (e_act_del) at twice the rate, so the source of the numbers is visible.
+      await feed('b-inc', 20, 2880, 'e_act_del');
+      await feed('b-f1', 12, 2880, 'e_act_del');
+      await feed('b-f2', 6, 1440, 'e_act_del');
       await c.query(
         `SELECT ems_compute_energy('2025-03-10T00:00:00Z'::timestamptz, '2025-03-14T00:00:00Z'::timestamptz)`,
       );
@@ -101,6 +107,24 @@ describe('energy balance e2e', () => {
     return { status: res.statusCode, body: res.json() };
   };
   const DAY1 = 'from=2025-03-10T19:00:00Z&to=2025-03-11T19:00:00Z&grain=day';
+
+  it('without tagKey the balance reads e_act_del (the default), not e_import and not missing', async () => {
+    const r = await get(`/nodes/plant/energy-balance?${DAY1}`);
+    expect(r.status).toBe(200);
+    expect(r.body.tagKey).toBe('e_act_del');
+    expect(r.body.warnings).toEqual([]);
+    expect(r.body.incomer).toMatchObject({ deviceIds: ['b-inc'] });
+    expect(r.body.series).toHaveLength(1);
+    // Twice the e_import numbers (14.4 / 8.64 / 4.32 kWh): they come from the e_act_del counters.
+    expect(r.body.series[0]).toMatchObject({
+      incomerKwh: 28.8,
+      childrenKwh: 25.92,
+      residualKwh: 2.88,
+      byChild: [17.28, 8.64, null],
+    });
+    expect(r.body.series[0].quality).not.toBe('missing');
+    expect(r.body.summary.quality).not.toBe('missing');
+  });
 
   it('incomer = sum of feeders, residual 10 % (retired meter included)', async () => {
     const r = await get(`/nodes/plant/energy-balance?${DAY1}&tagKey=e_import`);
