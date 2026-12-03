@@ -120,6 +120,9 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     expect(await users.findById(NO_USER)).toBeNull();
 
     expect(await users.countActiveAdmins()).toBe(1);
+    expect(await users.setDisplayName(u.id, 'Alice B.')).toBe(true);
+    expect((await users.findById(u.id))?.displayName).toBe('Alice B.');
+    expect(await users.setDisplayName(NO_USER, 'x')).toBe(false);
     expect(await users.setRole(u.id, 'viewer')).toBe(true);
     expect(await users.countActiveAdmins()).toBe(0);
     expect(await users.setRole(u.id, 'admin')).toBe(true);

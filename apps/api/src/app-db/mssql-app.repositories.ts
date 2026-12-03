@@ -168,6 +168,15 @@ export class MssqlUserRepository implements UserRepository {
     return Number(rows[0].n);
   }
 
+  async setDisplayName(id: string, displayName: string): Promise<boolean> {
+    return (
+      (await this.db.execute('UPDATE app.app_user SET display_name = @p2 WHERE id = @p1', [
+        id,
+        displayName,
+      ])) > 0
+    );
+  }
+
   async setRole(id: string, role: Role): Promise<boolean> {
     return (
       (await this.db.execute('UPDATE app.app_user SET role = @p2 WHERE id = @p1', [id, role])) > 0

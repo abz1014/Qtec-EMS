@@ -1,4 +1,4 @@
-import type { Quality } from "./common";
+import type { Quality } from './common';
 
 export interface OverviewValue {
   value: number | null;

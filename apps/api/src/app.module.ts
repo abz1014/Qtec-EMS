@@ -4,6 +4,7 @@ import { AppDbModule } from './app-db/app-db.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
 import { AppConfig } from './config';
+import { UsersModule } from './users/users.module';
 import { DbModule } from './db/db.module';
 import { APP_CONFIG } from './db/db.service';
 import { DevicesModule } from './devices/devices.module';
@@ -22,6 +23,7 @@ export class AppModule {
         DbModule,
         AppDbModule,
         AuthModule,
+        UsersModule,
         DevicesModule,
         HistoryModule,
         HierarchyModule,
