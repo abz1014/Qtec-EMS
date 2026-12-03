@@ -14,7 +14,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
-import { Roles } from '../auth/auth.decorators';
+import { Requires } from '../auth/auth.decorators';
 import { AuthUser, DEV_USER } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService, parseIfMatch, parseRevisionsQuery } from './hierarchy.service';
@@ -40,7 +40,7 @@ export class HierarchyController {
 
   /** Engineer or admin. `If-Match: <revision>` is required (0 for a site never saved). */
   @Put()
-  @Roles('engineer')
+  @Requires('hierarchy.write')
   async put(
     @Body() body: unknown,
     @Headers('if-match') ifMatch: string | undefined,

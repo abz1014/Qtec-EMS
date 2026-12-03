@@ -74,6 +74,8 @@ export abstract class SessionRepository {
   /** Generates the id. */
   abstract create(session: NewSession): Promise<SessionRecord>;
   abstract findByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
+  /** A user's live (unexpired at `now`) sessions, newest first. */
+  abstract listForUser(userId: string, now: Date): Promise<SessionRecord[]>;
   abstract touch(id: string, lastSeenAt: Date, expiresAt: Date): Promise<boolean>;
   abstract delete(id: string): Promise<boolean>;
   /** Revoke every session of a user (role or password change). Returns the count. */

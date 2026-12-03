@@ -1,6 +1,7 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AppDbModule } from './app-db/app-db.module';
+import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
 import { AppConfig } from './config';
 import { DbModule } from './db/db.module';
@@ -20,6 +21,7 @@ export class AppModule {
       imports: [
         DbModule,
         AppDbModule,
+        AuthModule,
         DevicesModule,
         HistoryModule,
         HierarchyModule,

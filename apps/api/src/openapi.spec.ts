@@ -22,10 +22,21 @@ describe('openapi.yaml', () => {
         '/devices/{id}/latest',
         '/live',
         '/overview',
+        '/auth/login',
+        '/auth/logout',
+        '/auth/me',
+        '/auth/sessions',
+        '/auth/sessions/{id}',
       ].sort(),
     );
+    const methods: Record<string, string[]> = {
+      '/auth/login': ['post'],
+      '/auth/logout': ['post'],
+      '/auth/sessions/{id}': ['delete'],
+      '/hierarchy': ['get', 'put'],
+    };
     for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
-      expect(Object.keys(item)).toEqual(path === '/hierarchy' ? ['get', 'put'] : ['get']);
+      expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);
     }
   });
 

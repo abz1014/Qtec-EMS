@@ -277,7 +277,11 @@ describe('hierarchy e2e with auth on', () => {
         await app.inject({
           method: 'PUT',
           url: '/api/v1/hierarchy',
-          headers: { 'if-match': '0', 'content-type': 'application/json' },
+          headers: {
+            'if-match': '0',
+            'content-type': 'application/json',
+            'x-ems-csrf': '1',
+          },
           payload: '{"siteId":"s1","nodes":[]}',
         })
       ).statusCode,
