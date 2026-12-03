@@ -146,6 +146,8 @@ describe('motion', () => {
   });
   it('uses a 300 ms update animation otherwise', () => {
     expect(animationOptions(false).animationDurationUpdate).toBe(300);
+    // no intro animation: a chart must be complete on its first painted frame
+    expect(animationOptions(false).animationDuration).toBe(0);
   });
 });
 

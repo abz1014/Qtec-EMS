@@ -75,10 +75,15 @@ function RuleCard({
   rule,
   scopeName,
   readOnly,
+  saved,
+  onSaved,
 }: {
   rule: AlarmRule;
   scopeName: string;
   readOnly: string | null;
+  /** True when this rule was just saved: the saved rule remounts (new updatedAt) and must still say so. */
+  saved: boolean;
+  onSaved: (saved: boolean) => void;
 }) {
   const qc = useQueryClient();
   const names = ALARM_PARAMS[rule.kind];
@@ -89,7 +94,9 @@ function RuleCard({
   );
   const [raise, setRaise] = useState(String(rule.raiseDelayS));
   const [clear, setClear] = useState(String(rule.clearDelayS));
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(
+    saved ? { ok: true, text: 'Saved.' } : null,
+  );
 
   const parsedParams: Record<string, number | null> = {};
   for (const n of names) {
@@ -125,6 +132,7 @@ function RuleCard({
       }),
     onSuccess: () => {
       setMsg({ ok: true, text: 'Saved.' });
+      onSaved(true);
       void qc.invalidateQueries({ queryKey: ['alarms'] });
     },
     onError: (e) => setMsg({ ok: false, text: errorText(e) }),
@@ -138,6 +146,7 @@ function RuleCard({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    onSaved(false);
     if (readOnly || error || !dirty) return;
     save.mutate();
   };
@@ -349,6 +358,7 @@ export function AlarmRulesPage() {
   const q = useAlarmRules(siteId);
   const settings = useSiteSettings(siteId);
   const h = useHierarchy(siteId);
+  const [savedRuleId, setSavedRuleId] = useState<string | null>(null);
   const readOnly = useDisabledReason('alarms.rules.write');
   const nodes = useMemo(
     () =>
@@ -397,6 +407,8 @@ export function AlarmRulesPage() {
           rule={r}
           scopeName={nameOf(r.scopeNodeId)}
           readOnly={readOnly}
+          saved={savedRuleId === r.id}
+          onSaved={(on) => setSavedRuleId(on ? r.id : null)}
         />
       ))}
       {siteId && q.data && (

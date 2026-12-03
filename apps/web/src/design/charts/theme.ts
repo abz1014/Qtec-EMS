@@ -32,6 +32,8 @@ const FALLBACK: Record<string, string> = {
   '--s2': '#1f9e9a',
   '--s3': '#8a63c9',
   '--s4': '#6b7788',
+  '--s5': '#c2457a',
+  '--s6': '#7f8f1f',
 };
 
 export const readCssVar: VarReader = (name) => {
@@ -56,7 +58,7 @@ export function buildPalette(read: VarReader = readCssVar): ChartPalette {
     bad: v('--bad'),
     nd: v('--nd'),
     info: v('--info'),
-    series: ['--s1', '--s2', '--s3', '--s4'].map(v),
+    series: ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6'].map(v),
   };
 }
 

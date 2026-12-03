@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ChevronDown, Loader } from 'lucide-react';
 import { Button, EmptyState, Panel, Pill, Skeleton } from '@/design';
 import { useDevices, useEvents } from '@/shared/api/queries';
 import type { EventItem } from '@/shared/api/types';
 import { fmtAgo } from '@/shared/lib/time';
+import { powerTrendHref } from '@/features/trends/link';
 import {
   PERIODS,
   SEVERITY_STYLE,
@@ -154,6 +156,16 @@ function Row({ run, meterName, now }: { run: EventRun; meterName: string; now: n
             </ul>
           ) : (
             <p className="q-val mt-2 text-xs text-muted">{fmtEventExact(last.time)}</p>
+          )}
+          {last.deviceId && (
+            <p className="mt-2 text-xs">
+              <Link
+                to={powerTrendHref({ deviceIds: [last.deviceId], quantity: 'kw', at: last.time })}
+                className="font-medium text-ink underline underline-offset-2 hover:no-underline"
+              >
+                View trend, 1 h either side
+              </Link>
+            </p>
           )}
         </div>
       )}

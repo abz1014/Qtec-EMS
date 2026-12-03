@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { dashboardsRoutes } from '@/features/dashboards/routes';
-import { energyRoutes } from '@/features/energy/routes';
+import { trendsRoutes } from '@/features/trends/routes';
 import { alarmsRoutes } from '@/features/alarms/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
 import { reportsRoutes } from '@/features/reports/routes';
@@ -56,7 +56,7 @@ export const appRoutes: RouteObject[] = [
             children: [
               ...dashboardsRoutes,
               ...diagramsRoutes,
-              ...energyRoutes,
+              ...trendsRoutes,
               ...alarmsRoutes,
               ...reportsRoutes,
               ...setupRoutes,
