@@ -65,6 +65,14 @@ describe('users admin, audit, CLI, TLS e2e', () => {
     return { res, token: c ? c.split(';')[0].slice(SESSION_COOKIE.length + 1) : '' };
   };
 
+  const cookieOf = (res: { headers: Record<string, unknown> }): string => {
+    const c = ([] as string[])
+      .concat(res.headers['set-cookie'] as string[])
+      .find((x) => x?.startsWith(`${SESSION_COOKIE}=`));
+    if (!c) throw new Error('no session cookie');
+    return c.split(';')[0].slice(SESSION_COOKIE.length + 1);
+  };
+
   let adminId: string;
   let adminTok: string;
 
@@ -243,7 +251,7 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await call('GET', '/auth/me', { cookie: b })).statusCode).toBe(401);
     });
 
-    it('self-service password change keeps this session and revokes the others', async () => {
+    it('self-service password change revokes every session and issues a fresh cookie', async () => {
       const a = (await loginAs('olive')).token;
       const b = (await loginAs('olive')).token;
       const wrong = await call('POST', '/auth/password', {
@@ -256,9 +264,53 @@ describe('users admin, audit, CLI, TLS e2e', () => {
         body: { currentPassword: PW, newPassword: NEW_PW },
       });
       expect(ok.statusCode).toBe(204);
-      expect((await call('GET', '/auth/me', { cookie: a })).statusCode).toBe(200);
+      const fresh = cookieOf(ok);
+      expect(fresh).not.toBe(a); // rotation: the pre-change token is dead
+      expect((await call('GET', '/auth/me', { cookie: a })).statusCode).toBe(401);
       expect((await call('GET', '/auth/me', { cookie: b })).statusCode).toBe(401);
+      expect((await call('GET', '/auth/me', { cookie: fresh })).statusCode).toBe(200);
       expect((await loginAs('olive', NEW_PW)).res.statusCode).toBe(200);
+    });
+
+    it('a stolen session cannot brute-force the current password through /auth/password', async () => {
+      await users.create({
+        username: 'guessed',
+        displayName: 'Guessed',
+        role: 'viewer',
+        passwordHash: await passwords.hash(PW),
+      });
+      const tok = (await loginAs('guessed')).token;
+      for (let i = 0; i < 5; i++) {
+        const r = await call('POST', '/auth/password', {
+          cookie: tok,
+          body: { currentPassword: `wrong-guess-${i}`, newPassword: NEW_PW },
+        });
+        expect(r.statusCode).toBe(400);
+      }
+      // Locked now: even the right current password is refused.
+      const right = await call('POST', '/auth/password', {
+        cookie: tok,
+        body: { currentPassword: PW, newPassword: NEW_PW },
+      });
+      expect(right.statusCode).toBe(400);
+      expect((await users.findByUsername('guessed'))?.lockedUntil).not.toBeNull();
+    });
+
+    it('parallel wrong guesses still trip the lockout (atomic counter)', async () => {
+      await users.create({
+        username: 'burst',
+        displayName: 'Burst',
+        role: 'viewer',
+        passwordHash: await passwords.hash(PW),
+      });
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) => loginAs('burst', `wrong-burst-${i}`)),
+      );
+      expect(results.every((r) => r.res.statusCode === 401)).toBe(true);
+      const u = await users.findByUsername('burst');
+      expect(u?.failedCount).toBeGreaterThanOrEqual(5); // later arrivals see the lock and stop counting
+      expect(u?.lockedUntil).not.toBeNull();
+      expect((await loginAs('burst')).res.statusCode).toBe(401); // right password, still locked
     });
   });
 
@@ -378,6 +430,27 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await loginAs('cli-admin', NEW_PW)).res.statusCode).toBe(200);
       expect(await runCli(['users', 'unlock', 'cli-admin'], env(), io())).toBe(0);
       expect(await runCli(['users', 'unlock', 'ghost'], env(), io())).toBe(1);
+    });
+
+    it('CLI changes are audited (without the password)', async () => {
+      const res = await call('GET', '/audit?limit=500', { cookie: adminTok });
+      const page = AuditPageSchema.parse(res.json());
+      const cli = page.events.filter((e) => e.actorName?.startsWith('cli:'));
+      const actions = new Set(cli.map((e) => e.action));
+      expect(actions).toContain('user_create');
+      expect(actions).toContain('user_password_reset');
+      expect(actions).toContain('user_update');
+      expect(JSON.stringify(page)).not.toContain(PW);
+    });
+
+    it('rejects an over-long display name', async () => {
+      expect(
+        await runCli(
+          ['users', 'add', 'long-name', '--role', 'viewer', '--display-name', 'x'.repeat(101)],
+          env(),
+          io([PW, PW]),
+        ),
+      ).toBe(2);
     });
 
     it('prints usage for unknown commands', async () => {

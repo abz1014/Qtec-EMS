@@ -46,7 +46,11 @@ export abstract class UserRepository {
   abstract setDisabled(id: string, disabled: boolean): Promise<boolean>;
   abstract setPassword(id: string, passwordHash: string): Promise<boolean>;
   /** Records a failed login; locks the account until `lockUntil` when given. Returns the new count. */
-  abstract recordFailure(id: string, lockUntil: Date | null): Promise<number>;
+  /**
+   * Count one failed login and return the new count. With `lockAt`, the row is locked until
+   * `lockUntil` in the same statement when the new count reaches it (atomic under concurrency).
+   */
+  abstract recordFailure(id: string, lockUntil: Date | null, lockAt?: number): Promise<number>;
   /** Clears failed_count and the lock after a successful login. */
   abstract recordSuccess(id: string): Promise<void>;
 }

@@ -172,7 +172,18 @@ describe('permission gating per role', () => {
 describe('returnTo', () => {
   it('accepts only same-origin paths', () => {
     expect(safeReturnTo('/trends/energy?a=1')).toBe('/trends/energy?a=1');
-    for (const bad of [null, '', 'https://evil.example', '//evil.example', '/\\evil', '/login'])
+    for (const bad of [
+      null,
+      '',
+      'https://evil.example',
+      '//evil.example',
+      '/\\evil',
+      '/\t/evil.example',
+      '/\n/evil.example',
+      '/a\\b',
+      '/login',
+      '/login?returnTo=/x',
+    ])
       expect(safeReturnTo(bad)).toBe('/dashboards');
   });
 });

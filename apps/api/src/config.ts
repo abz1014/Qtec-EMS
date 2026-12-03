@@ -24,7 +24,20 @@ export interface AppConfig {
   tlsKeyFile?: string;
   /** A reverse proxy terminates TLS in front of the API. */
   tlsOffload?: boolean;
+  /**
+   * Addresses of the reverse proxy (comma list of IPs or CIDRs, or `loopback`) whose X-Forwarded-For
+   * is believed, so the per-IP login limiter and the audit trail see the real client. Unset
+   * (default): the socket address is used and the header is ignored.
+   */
+  trustProxy?: string[];
+  /** Session idle timeout in ms (default 12 h). Tests shorten it. */
+  sessionIdleMs?: number;
+  /** Session absolute lifetime in ms (default 7 days). Tests shorten it. */
+  sessionAbsoluteMs?: number;
 }
+
+export const DEFAULT_SESSION_IDLE_MS = 12 * 3_600_000;
+export const DEFAULT_SESSION_ABSOLUTE_MS = 7 * 24 * 3_600_000;
 
 export const DEFAULT_LIVE_URL = 'http://127.0.0.1:9108/live/stream';
 export const DEFAULT_ONLINE_THRESHOLD_S = 15;
@@ -97,6 +110,41 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  const trustProxy = (env.TRUST_PROXY ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  for (const entry of trustProxy) {
+    const [addr, bits, ...rest] = entry.split('/');
+    const okAddr = entry === 'loopback' || isIP(addr) !== 0;
+    const okBits =
+      bits === undefined ||
+      (/^\d{1,3}$/.test(bits) && Number(bits) <= (isIP(addr) === 6 ? 128 : 32));
+    if (!okAddr || !okBits || rest.length > 0) {
+      throw new Error(`TRUST_PROXY entry "${entry}" is not an IP address, CIDR or "loopback"`);
+    }
+  }
+  if (trustProxy.length > 0 && !tlsOffload) {
+    throw new Error('TRUST_PROXY needs TLS_OFFLOAD=1 (a reverse proxy in front of the API)');
+  }
+
+  const sessionIdleMs = boundedEnv(
+    env.SESSION_IDLE_MINUTES,
+    'SESSION_IDLE_MINUTES',
+    1,
+    10_080,
+    720,
+    60_000,
+  );
+  const sessionAbsoluteMs = boundedEnv(
+    env.SESSION_ABSOLUTE_HOURS,
+    'SESSION_ABSOLUTE_HOURS',
+    1,
+    720,
+    168,
+    3_600_000,
+  );
+
   const rawLive = env.LIVE_URL?.trim();
   let liveUrl: string | undefined =
     rawLive === undefined || rawLive === '' ? DEFAULT_LIVE_URL : rawLive;
@@ -134,5 +182,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tlsCertFile,
     tlsKeyFile,
     tlsOffload,
+    trustProxy: trustProxy.length > 0 ? trustProxy : undefined,
+    sessionIdleMs,
+    sessionAbsoluteMs,
   };
+}
+
+/** A bounded positive number from the environment, multiplied by `unitMs`. */
+function boundedEnv(
+  raw: string | undefined,
+  name: string,
+  min: number,
+  max: number,
+  fallback: number,
+  unitMs: number,
+): number {
+  const t = raw?.trim();
+  const n = t === undefined || t === '' ? fallback : Number(t);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new Error(`${name} must be a number in [${min}, ${max}], got "${t}"`);
+  }
+  return n * unitMs;
 }

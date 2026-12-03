@@ -27,7 +27,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { formatIssues } from '../common/zod';
 import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
-import { ABSOLUTE_MS, AuthService } from './auth.service';
+import { AuthService } from './auth.service';
 import { AuthedRequest, DEV_USER } from './auth.guard';
 
 @Controller('auth')
@@ -82,15 +82,19 @@ export class AuthController {
       targetType: 'session',
       targetId: r.session.id,
     });
-    reply.setCookie(SESSION_COOKIE, r.token, {
+    this.setSessionCookie(reply, r.token);
+    reply.header('cache-control', 'no-store');
+    return this.me(r.user);
+  }
+
+  private setSessionCookie(reply: FastifyReply, token: string): void {
+    reply.setCookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'strict',
       path: '/',
       secure: Boolean(this.config.tlsCertFile || this.config.tlsOffload),
-      maxAge: Math.floor(ABSOLUTE_MS / 1000),
+      maxAge: Math.floor(this.auth.absoluteMs / 1000),
     });
-    reply.header('cache-control', 'no-store');
-    return this.me(r.user);
   }
 
   @Post('logout')
@@ -141,10 +145,17 @@ export class AuthController {
     await this.audit.record(req, { action: 'session_revoke', targetType: 'session', targetId: id });
   }
 
-  /** Change your own password; every other session of yours is revoked. */
+  /**
+   * Change your own password. Every session of yours is revoked and this response carries a fresh
+   * session cookie (the old token is dead, so a leaked one cannot outlive the change).
+   */
   @Post('password')
   @HttpCode(204)
-  async changePassword(@Body() body: unknown, @Req() req: AuthedRequest): Promise<void> {
+  async changePassword(
+    @Body() body: unknown,
+    @Req() req: AuthedRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
     if (!this.authOn || !req.user || !req.session) {
       throw new NotFoundException('Authentication is disabled (AUTH=off)');
     }
@@ -154,9 +165,12 @@ export class AuthController {
       req.user.id,
       parsed.data.currentPassword,
       parsed.data.newPassword,
-      req.session.id,
+      req.ip ?? null,
+      req.headers['user-agent'] ?? null,
     );
-    if (r === 'bad_current') throw new BadRequestException('Current password is incorrect');
+    if (!r.ok) throw new BadRequestException('Current password is incorrect');
+    this.setSessionCookie(reply, r.token);
+    reply.header('cache-control', 'no-store');
     await this.audit.record(req, {
       action: 'password_change',
       targetType: 'user',

@@ -214,13 +214,16 @@ export class MssqlUserRepository implements UserRepository {
     );
   }
 
-  async recordFailure(id: string, lockUntil: Date | null): Promise<number> {
+  async recordFailure(id: string, lockUntil: Date | null, lockAt?: number): Promise<number> {
     const rows = await this.db.query<{ failed_count: number }>(
       `UPDATE app.app_user SET failed_count = failed_count + 1,
-              locked_until = COALESCE(CAST(@p2 AS datetime2(6)), locked_until)
+              locked_until = CASE
+                WHEN CAST(@p3 AS int) IS NULL THEN COALESCE(CAST(@p2 AS datetime2(6)), locked_until)
+                WHEN failed_count + 1 >= CAST(@p3 AS int) THEN CAST(@p2 AS datetime2(6))
+                ELSE locked_until END
        OUTPUT inserted.failed_count
         WHERE id = @p1`,
-      [id, lockUntil],
+      [id, lockUntil, lockAt ?? null],
     );
     return rows[0]?.failed_count ?? 0;
   }

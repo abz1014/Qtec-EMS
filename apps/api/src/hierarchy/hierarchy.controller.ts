@@ -55,7 +55,7 @@ export class HierarchyController {
   async put(
     @Body() body: unknown,
     @Headers('if-match') ifMatch: string | undefined,
-    @Req() req: { user?: AuthUser },
+    @Req() req: { user?: AuthUser; ip?: string },
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     if (ifMatch === undefined) {
@@ -67,7 +67,7 @@ export class HierarchyController {
     const expected = parseIfMatch(ifMatch);
     if (expected === null) throw new BadRequestException('If-Match must be a revision number');
     const user = req.user ?? DEV_USER;
-    const res = await this.hierarchy.save(body, expected, user);
+    const res = await this.hierarchy.save(body, expected, user, req.ip ?? null);
     void reply.header('ETag', `"${res.revision}"`);
     return res;
   }
