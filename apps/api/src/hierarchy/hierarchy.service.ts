@@ -15,6 +15,7 @@ import {
   HierarchyRevisionSummary,
   layoutHierarchy,
   SiteSummary,
+  isNonMeteredKind,
   validateHierarchy,
 } from '@qtech-ems/contracts';
 import { AuditRepository, HierarchyRepository } from '../app-db/app.repositories';
@@ -125,6 +126,13 @@ export class HierarchyService {
       );
     }
     const doc = parsed.data;
+    // The diagram-only kinds need storage support (DB kind constraint, task A2); until then a clean 400.
+    const unsupported = doc.nodes.find((n) => isNonMeteredKind(n.kind));
+    if (unsupported) {
+      throw new BadRequestException(
+        `nodes[${doc.nodes.indexOf(unsupported)}].kind: "${unsupported.kind}" nodes are not supported by this server version yet`,
+      );
+    }
     if (!(await this.repo.siteExists(doc.siteId))) {
       throw new NotFoundException(`site "${doc.siteId}" not found`);
     }

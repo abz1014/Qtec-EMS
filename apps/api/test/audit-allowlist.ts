@@ -1,0 +1,13 @@
+/**
+ * Write routes (non-GET in ROUTE_ACCESS) that are allowed to have no `audit.record(` call in their controller
+ * method, each with a written reason (G4). Keep this list short: a new write route must be audited in its
+ * own PR, or be added here with a reason a reviewer accepts.
+ */
+export const AUDIT_ALLOWLIST: Record<string, string> = {
+  'PUT /hierarchy':
+    'Audited in HierarchyService.save (action hierarchy.save), the controller only delegates.',
+  'POST /library/items': 'Audited in LibraryService.create (library_create).',
+  'PUT /library/items/:id': 'Audited in LibraryService.update (library_update).',
+  'PATCH /library/items/:id': 'Audited in LibraryService.rename (library_rename).',
+  'DELETE /library/items/:id': 'Audited in LibraryService.remove (library_delete).',
+};

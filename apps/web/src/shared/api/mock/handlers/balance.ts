@@ -1,4 +1,9 @@
-import type { BalanceBucket, BalanceSource, EnergyBalance } from '@qtech-ems/contracts';
+import {
+  DEFAULT_BALANCE_TAG,
+  type BalanceBucket,
+  type BalanceSource,
+  type EnergyBalance,
+} from '@qtech-ems/contracts';
 import { indexHierarchy, resolveSources } from '@/shared/hierarchy';
 import * as engine from '../engine';
 import * as history from '../history';
@@ -14,7 +19,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const idx = indexHierarchy(h);
   const node = idx.byId.get(nodeId);
   if (!node) return notFound(`node "${nodeId}" not found`);
-  const tagKey = url.searchParams.get('tagKey') ?? 'e_import';
+  const tagKey = url.searchParams.get('tagKey') ?? DEFAULT_BALANCE_TAG;
   const grain = (url.searchParams.get('grain') ?? 'day') as 'hour' | 'day' | 'month';
   const kids = idx.children.get(node.id) ?? [];
   const totalKid = kids.find((k) => k.kind === 'meter' && k.isTotal && k.deviceId) ?? null;

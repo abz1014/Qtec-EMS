@@ -56,7 +56,7 @@ describe('parseBalanceQuery', () => {
       to: '2025-03-11T19:00:00Z',
       grain: 'day',
     });
-    expect(q).toMatchObject({ tagKey: 'e_import', grain: 'day' });
+    expect(q).toMatchObject({ tagKey: 'e_act_del', grain: 'day' });
   });
 });
 
