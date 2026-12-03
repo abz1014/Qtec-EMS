@@ -98,8 +98,18 @@ jobs:
   # QA loop suite (@qa): routes x themes x viewports. Findings are real (contrast, layout, console...), so the
   # checks are NOT weakened; the suite steps are report-only (step-level continue-on-error, so the PR check stays green) until the findings are fixed.
   # TODO(A20 follow-up): remove the continue-on-error lines below so this job blocks once the QA loop has cleared the findings.
+  # Sharded by role (the QA matrix is routes x roles x themes x viewports): every role still runs the full route/theme/viewport
+  # matrix in both the preview and the dev-server pass, so no coverage is dropped; wall time is about one quarter.
+  # The signed-out login page runs in every shard (cheap). Screenshots of scrolled regions come from the engineer shard.
   qa:
+    name: qa (${{ matrix.role }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [viewer, operator, engineer, admin]
+    env:
+      QA_ROLES: ${{ matrix.role }}
     steps:
       - uses: actions/checkout@v7
 
@@ -142,14 +152,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           for f in apps/web/e2e/qa-report/summary.md apps/web/e2e/qa-report-dev/summary.md; do
-            [ -f "$f" ] && { echo "## $f"; cat "$f"; } >> "$GITHUB_STEP_SUMMARY" || true
+            [ -f "$f" ] && { echo "## $f (${{ matrix.role }})"; cat "$f"; } >> "$GITHUB_STEP_SUMMARY" || true
           done
 
       - name: Upload QA report and screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: qa-report
+          name: qa-report-${{ matrix.role }}
           path: |
             apps/web/e2e/qa-report
             apps/web/e2e/qa-report-dev

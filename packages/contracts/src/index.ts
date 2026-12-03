@@ -10,6 +10,7 @@ export * from "./library";
 export * from "./live";
 export * from "./overview";
 export * from "./periods";
+export * from "./periodSchemas";
 export * from "./sites";
 export * from "./permissions";
 export * from "./settings";

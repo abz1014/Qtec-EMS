@@ -88,36 +88,36 @@ export interface AlarmRulesResponse {
   rules: AlarmRule[];
 }
 
-const priorityEnum = z.enum(ALARM_PRIORITIES);
-const kindEnum = z.enum(ALARM_KINDS);
-const delay = z.number().int().min(0).max(RULE_DELAY_MAX_S);
-const paramValue = z.number().finite().nullable();
+const priorityEnum = /* @__PURE__ */ z.enum(ALARM_PRIORITIES);
+const kindEnum = /* @__PURE__ */ z.enum(ALARM_KINDS);
+const delay = /* @__PURE__ */ z.number().int().min(0).max(RULE_DELAY_MAX_S);
+const paramValue = /* @__PURE__ */ z.number().finite().nullable();
 
 const NODE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /** POST /alarms/rules body. */
-export const AlarmRuleCreateSchema = z
+export const AlarmRuleCreateSchema = /* @__PURE__ */ z
   .object({
-    siteId: z.string().regex(NODE_ID).optional(),
+    siteId: /* @__PURE__ */ z.string().regex(NODE_ID).optional(),
     kind: kindEnum,
-    scopeNodeId: z.string().regex(NODE_ID).nullable().optional(),
-    enabled: z.boolean().optional(),
+    scopeNodeId: /* @__PURE__ */ z.string().regex(NODE_ID).nullable().optional(),
+    enabled: /* @__PURE__ */ z.boolean().optional(),
     priority: priorityEnum,
-    params: z.record(z.string(), paramValue).optional(),
-    raiseDelayS: delay.optional(),
-    clearDelayS: delay.optional(),
+    params: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), paramValue).optional(),
+    raiseDelayS: /* @__PURE__ */ delay.optional(),
+    clearDelayS: /* @__PURE__ */ delay.optional(),
   })
   .strict();
 export type AlarmRuleCreate = z.infer<typeof AlarmRuleCreateSchema>;
 
 /** PUT /alarms/rules/:id body (kind and scope are fixed once created). */
-export const AlarmRuleUpdateSchema = z
+export const AlarmRuleUpdateSchema = /* @__PURE__ */ z
   .object({
-    enabled: z.boolean().optional(),
-    priority: priorityEnum.optional(),
-    params: z.record(z.string(), paramValue).optional(),
-    raiseDelayS: delay.optional(),
-    clearDelayS: delay.optional(),
+    enabled: /* @__PURE__ */ z.boolean().optional(),
+    priority: /* @__PURE__ */ priorityEnum.optional(),
+    params: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), paramValue).optional(),
+    raiseDelayS: /* @__PURE__ */ delay.optional(),
+    clearDelayS: /* @__PURE__ */ delay.optional(),
   })
   .strict();
 export type AlarmRuleUpdate = z.infer<typeof AlarmRuleUpdateSchema>;
@@ -250,8 +250,8 @@ export interface AlarmHistoryPage {
 }
 
 /** POST /alarms/:id/ack body. */
-export const AlarmAckSchema = z
-  .object({ note: z.string().trim().max(500).optional() })
+export const AlarmAckSchema = /* @__PURE__ */ z
+  .object({ note: /* @__PURE__ */ z.string().trim().max(500).optional() })
   .strict();
 export type AlarmAck = z.infer<typeof AlarmAckSchema>;
 

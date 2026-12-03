@@ -10,6 +10,7 @@ const echartsChunk = js.find((f) => /^echarts-/.test(f));
 const html = readFileSync(join(dist, 'index.html'), 'utf8');
 const entry = js.find((f) => /^index-/.test(f));
 const errors = [];
+const ENTRY_BUDGET_KB = 330;
 
 if (!echartsChunk) errors.push('no echarts-*.js chunk found');
 else {
@@ -18,7 +19,12 @@ else {
   // static import in entry looks like `from"./echarts-xxx.js"`; lazy ones sit inside dynamic import()/preload deps.
   if (new RegExp(`(?:^|[;}\\n])import[^;]*?from\\s*"\\./${echartsChunk}"`).test(entrySrc))
     errors.push('entry chunk statically imports echarts');
-  if (statSync(join(assets, entry)).size > 600 * 1024) errors.push('entry chunk exceeds 600 kB');
+  // Measured 313 kB after zod left the entry (periods schemas split out); budget = measured + about 5 %.
+  // If this trips, find what entered the entry chunk (a heavy import, or a zod schema sharing a module with
+  // constants the shell uses) instead of raising it.
+  const entryKb = statSync(join(assets, entry)).size / 1024;
+  if (entryKb > ENTRY_BUDGET_KB)
+    errors.push(`entry chunk ${entryKb.toFixed(1)} kB exceeds ${ENTRY_BUDGET_KB} kB`);
 }
 for (const f of js) console.log(`${f}  ${kb(f)} kB`);
 if (errors.length) {

@@ -1,3 +1,5 @@
+import * as echarts from 'echarts/core';
+import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import {
   buildBarOption,
@@ -12,6 +14,9 @@ import {
 import { animationOptions } from './motion';
 import { buildEChartsTheme, buildPalette } from './theme';
 import { formatValue, periodSubtitle, tooltipFormatter } from './format';
+// Registers the production module set. Imported statically (not inside the test): a cold dynamic import of
+// echarts takes several seconds on a loaded machine and blew the 5 s per-test timeout.
+import './EChartCore';
 
 const p = buildPalette(() => '');
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -185,10 +190,7 @@ describe('theme, colours, formatting', () => {
 });
 
 describe('echarts registration', () => {
-  it('registers heatmap, visualMap, markLine and markArea', async () => {
-    const echarts = await import('echarts/core');
-    const { SVGRenderer } = await import('echarts/renderers');
-    await import('./EChartCore'); // registers the production module set
+  it('registers heatmap, visualMap, markLine and markArea', () => {
     echarts.use(SVGRenderer); // test-only: headless SVG instead of canvas
     const render = (o: unknown) => {
       const c = echarts.init(null, undefined, {

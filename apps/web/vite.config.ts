@@ -36,6 +36,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // Tests are deterministic; the limit only has to survive a machine running several jsdom workers at once.
+    testTimeout: 20_000,
     css: false,
     // Playwright specs live in e2e/ and are run by `pnpm e2e` / `pnpm qa`, not by Vitest.
     exclude: [
