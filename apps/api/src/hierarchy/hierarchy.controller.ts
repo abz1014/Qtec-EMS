@@ -19,6 +19,17 @@ import { AuthUser, DEV_USER } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService, parseIfMatch, parseRevisionsQuery } from './hierarchy.service';
 
+@Controller('sites')
+export class SitesController {
+  constructor(private readonly hierarchy: HierarchyService) {}
+
+  /** Every site, for any authenticated user (data.read). */
+  @Get()
+  list() {
+    return this.hierarchy.listSites();
+  }
+}
+
 @Controller('hierarchy')
 export class HierarchyController {
   constructor(private readonly hierarchy: HierarchyService) {}

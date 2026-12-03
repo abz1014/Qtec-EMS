@@ -249,6 +249,9 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     expect(await hierarchy.siteExists('s1')).toBe(true);
     expect(await hierarchy.siteExists('nope')).toBe(false);
     expect(await hierarchy.listSiteIds()).toEqual(['s1']);
+    expect(await hierarchy.listSites()).toEqual([
+      { id: 's1', name: expect.any(String), timezone: expect.any(String) },
+    ]);
     expect(await hierarchy.listSiteDevices('s1')).toEqual([
       { id: 'empty-1', name: 'No tags', enabled: true },
       { id: 'mtr-10', name: 'Meter 10', enabled: true },

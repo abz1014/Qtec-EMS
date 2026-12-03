@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { HierarchyNode, HierarchyKind, layoutHierarchy } from '@qtech-ems/contracts';
+import { HierarchyNode, HierarchyKind, SiteSummary, layoutHierarchy } from '@qtech-ems/contracts';
 import { AppDbService } from './app-db.service';
 import {
   AuditEvent,
@@ -383,6 +383,10 @@ export class PgHierarchyRepository implements HierarchyRepository {
   async listSiteIds(): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>('SELECT id FROM public.site ORDER BY id');
     return rows.map((r) => r.id);
+  }
+
+  async listSites(): Promise<SiteSummary[]> {
+    return this.db.query<SiteSummary>('SELECT id, name, timezone FROM public.site ORDER BY id');
   }
 
   async listSiteDevices(siteId: string): Promise<SiteDevice[]> {
