@@ -1,6 +1,8 @@
 import type { RouteObject } from 'react-router-dom';
 import { RequireRole } from '@/app/auth';
-import { UsersPage } from './UsersPage';
+import { lazyPage } from '@/shared/lazy';
+
+const UsersPage = lazyPage(() => import('./UsersPage'), 'UsersPage', ['/setup']);
 
 export const usersRoutes: RouteObject[] = [
   {
