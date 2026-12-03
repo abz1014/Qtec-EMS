@@ -112,9 +112,62 @@ describe('data health e2e', () => {
     expect(r.body.devices[0].lastGood).toBeNull();
   });
 
+  it('nodeId: health over the node subtree, 404 unknown, null with reason when empty', async () => {
+    const n = (id: string, parentId: string | null, kind: string, deviceId?: string) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      ...(deviceId ? { deviceId } : {}),
+    });
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: { 'if-match': '0', 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        siteId: 's1',
+        nodes: [
+          n('plant', null, 'site'),
+          n('area-a', 'plant', 'area'),
+          n('m-a', 'area-a', 'meter', 'dh-a'),
+          n('area-none', 'plant', 'area'),
+          n('area-notags', 'plant', 'area'),
+          n('m-empty', 'area-notags', 'meter', 'empty-1'),
+        ],
+      }),
+    });
+    expect(put.statusCode).toBe(200);
+
+    const area = await get(`/data-health?nodeId=area-a&${Q}`);
+    expect(area.status).toBe(200);
+    expect(area.body).toMatchObject({ pct: 66.67, goodSlots: 80, expectedSlots: 120 });
+    expect(area.body.devices.map((d: { id: string }) => d.id)).toEqual(['dh-a']);
+    // the whole site node sees the same single enabled-with-tags device
+    expect((await get(`/data-health?nodeId=plant&siteId=s1&${Q}`)).body.devices).toHaveLength(1);
+    // a meter node is its own subtree
+    expect((await get(`/data-health?nodeId=m-a&${Q}`)).body.goodSlots).toBe(80);
+
+    expect((await get(`/data-health?nodeId=nope&${Q}`)).status).toBe(404);
+
+    const none = await get(`/data-health?nodeId=area-none&${Q}`);
+    expect(none.status).toBe(200);
+    expect(none.body).toMatchObject({ pct: null, devices: [] });
+    expect(none.body.reason).toMatch(/no devices/);
+    const notags = await get(`/data-health?nodeId=area-notags&${Q}`);
+    expect(notags.body.pct).toBeNull();
+    expect(notags.body.reason).toMatch(/analog tags/);
+  });
+
+  it('GET /sites lists sites', async () => {
+    const r = await get('/sites');
+    expect(r.status).toBe(200);
+    expect(r.body.map((s: { id: string }) => s.id)).toEqual(['s1', 's2']);
+    expect(r.body[1]).toEqual({ id: 's2', name: 'Other site', timezone: 'Asia/Karachi' });
+  });
+
   it('validates the query', async () => {
     expect((await get('/data-health')).status).toBe(400);
-    expect((await get(`/data-health?nodeId=n1&${Q}`)).status).toBe(400);
+    expect((await get(`/data-health?nodeId=a%20b&${Q}`)).status).toBe(400);
     expect(
       (await get('/data-health?from=2025-03-10T01:00:00Z&to=2025-03-10T00:00:00Z')).status,
     ).toBe(400);
