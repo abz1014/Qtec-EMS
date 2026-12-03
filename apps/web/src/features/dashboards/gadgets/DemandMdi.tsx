@@ -3,12 +3,15 @@ import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
 import { api } from '@/shared/api/client';
-import { useOverview } from '@/shared/api/queries';
+import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
 import { dayLabel, hhmm, liveTotal, peakBasisLabel, sumPoints, toKw } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
+
+/** The span re-read around an hourly or daily peak bucket to find its minute. */
+const REFINE_SPAN_MS = { '1m': 60_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
 
 const optionsSchema = z.object({
   /** Contract maximum demand in kW; null = not configured (Setup › Site settings). */
@@ -51,6 +54,55 @@ export function demandPoints(trends: Trend[]): Array<[number, number | null]> {
   );
 }
 
+/**
+ * Pure: the exact minute of a peak. `refined` is one meter's peak hour read at 1-minute resolution; its highest
+ * reading is the hourly maximum, so when it equals `peakKw` its minute is the peak's minute. null otherwise
+ * (the data moved between the two reads): the hourly bucket is kept rather than a minute invented.
+ */
+export function refinePeakAt(peakKw: number | null, refined: Trend | null): number | null {
+  if (peakKw === null || !refined || refined.resolution !== '1m') return null;
+  let best: { kw: number; ts: number } | null = null;
+  for (const [ts, v] of demandPoints([refined]))
+    if (v !== null && (best === null || v > best.kw)) best = { kw: v, ts };
+  return best && Math.abs(best.kw - peakKw) < 1e-6 ? best.ts : null;
+}
+
+/** Pure: the hour (or day) bucket holding one meter's peak, when the series is coarser than a minute. */
+export function coarsePeakBucket(trends: Trend[]): { at: number; span: number } | null {
+  const t = trends[0];
+  if (trends.length !== 1 || !t || t.resolution === '1m') return null;
+  let at: number | null = null;
+  let kw: number | null = null;
+  for (const [ts, v] of demandPoints(trends))
+    if (v !== null && (kw === null || v > kw)) {
+      kw = v;
+      at = ts;
+    }
+  return at === null ? null : { at, span: REFINE_SPAN_MS[t.resolution] };
+}
+
+/**
+ * One meter's peak is read from hourly buckets over a long period; this reads the peak bucket again at
+ * 1-minute resolution so the gadget and its Maximize view name the same minute as the device page.
+ */
+export function useRefinedPeak(ids: string[], measurement: string, trends: Trend[]): Trend | null {
+  const bucket = ids.length === 1 ? coarsePeakBucket(trends) : null;
+  const from = bucket ? toSiteIso(bucket.at) : null;
+  const to = bucket ? toSiteIso(bucket.at + bucket.span) : null;
+  const refine = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['gadget-peak-refine', id, measurement, from, to] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.trend(id, measurement, { from: from!, to: to!, maxPoints: 1500 }, signal),
+      enabled: from !== null,
+      retry: false,
+      refetchInterval: 60_000,
+    })),
+  });
+  const data = refine[0]?.data;
+  return ids.length === 1 && data && data.resolution === '1m' ? data : null;
+}
+
 /** Pure: the peak load over the period and how it compares with the contract MDI. */
 export function buildDemand(
   trends: Trend[],
@@ -58,6 +110,8 @@ export function buildDemand(
   sourceNote: string | null = null,
   /** Live total kW now; merged so the live load is never above a peak that covers now. */
   live: { kw: number | null; at: number } | null = null,
+  /** One meter only: the same peak hour read at 1-minute resolution; it gives the peak its exact minute. */
+  refined: Trend | null = null,
 ): DemandData {
   const single = trends.length === 1;
   let peakKw: number | null = null;
@@ -67,6 +121,9 @@ export function buildDemand(
       peakKw = v;
       peakAt = ts;
     }
+  // the hour's highest 1-minute reading is the hourly maximum: same value, exact minute
+  const exact = single ? refinePeakAt(peakKw, refined) : null;
+  if (exact !== null) peakAt = exact;
   let peakIsLive = false;
   if (live && live.kw !== null && trends.length > 0 && (peakKw === null || live.kw > peakKw)) {
     peakKw = live.kw;
@@ -84,7 +141,7 @@ export function buildDemand(
     meterCount: trends.length,
     sourceNote,
     basisLabel: peakBasisLabel(
-      trends[0]?.resolution ?? '1m',
+      exact !== null ? '1m' : (trends[0]?.resolution ?? '1m'),
       single ? 'max' : 'sum_of_averages',
       'kW',
     ),
@@ -111,7 +168,7 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
   const { period } = ctx;
   const from = toSiteIso(period.current.from);
   const to = toSiteIso(Math.min(period.now, period.current.to));
-  const overview = useOverview({ refetchMs: 30_000 });
+  const overview = useLiveOverview(30_000);
   const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: ['gadget-trend', id, ctx.measurement, from, to, ctx.options.maxPoints] as const,
@@ -120,6 +177,11 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
       refetchInterval: 60_000,
     })),
   });
+  const refined = useRefinedPeak(
+    ids,
+    ctx.measurement,
+    results.flatMap((r) => (r.data ? [r.data] : [])),
+  );
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, ...results, liveOptional(overview)]);
   if (state) return state;
@@ -137,6 +199,7 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
           at: period.now,
         }
       : null,
+    refined,
   );
   return { state: 'ready', data };
 }
