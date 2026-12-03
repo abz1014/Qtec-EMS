@@ -120,6 +120,14 @@ the `e_act_del` counter divided by 1000.
 | GET/PUT | `/settings/site/:id`               | Site settings (contract MDI, emission factor). PUT needs `settings.write` (engineer).                                                                                            |
 | GET     | `/data-health?nodeId=`             | With `nodeId`, only the devices at or below that hierarchy node are measured.                                                                                                    |
 
+### Library
+
+`GET /library?kind=` lists dashboards and other saved items grouped System / Shared / My (My is the
+caller's private items); `POST /library/items` saves one; `GET|PUT|PATCH|DELETE /library/items/:id`
+read, replace (`If-Match` revision), rename or move, and delete. Private items need
+`library.write.private` (operator), shared items `library.write.shared` (engineer); someone else's
+private item answers 404. Details are in `openapi.yaml`.
+
 ### Web app and CORS
 
 If `WEB_DIST` (default `apps/web/dist`) contains `index.html`, it is served at `/` and any other

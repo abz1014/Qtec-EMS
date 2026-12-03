@@ -389,6 +389,7 @@ apps/api/
     users/      controller, service                    /users, /audit (admin)
     hierarchy/  controller, service, balance           /sites, /hierarchy, /hierarchy/revisions, /nodes/:id/energy-balance
     settings/   controller, service                    /settings/site/:id
+    library/    controller, service, system/           /library (System / Shared / My items, e.g. dashboards)
     cli/        run.ts                                 users add|list|set-password|unlock, hierarchy import
   test/         e2e specs against a throwaway TimescaleDB
 ```
