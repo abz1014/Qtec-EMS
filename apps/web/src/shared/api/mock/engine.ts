@@ -46,8 +46,13 @@ export function lastOccurrence(hourPkt: number, at = now()): number {
 
 /** Workshop (unit 13) stopped answering at this fixed time of day (06:55 PKT). */
 const WORKSHOP_LOST_HOUR = 6 + 55 / 60;
-/** A short site-wide gateway outage that the online meters share: 08:20 to 09:00 PKT. */
-export const GATEWAY_OUTAGE = { startHour: 8 + 20 / 60, endHour: 9 } as const;
+/** A short site-wide gateway outage that the online meters share: 08:00 to 08:40 PKT, most recent finished one. */
+export function gatewayOutage(at = now()): { start: number; end: number } {
+  const dur = 40 * 60_000;
+  let start = pktMidnight(at) + 8 * HOUR_MS;
+  if (start + dur > at) start -= DAY_MS; // not finished yet: the previous day's, so it never moves under a reload
+  return { start, end: start + dur };
+}
 
 /** Time the meter last produced a good sample while it is offline; null when it is online. */
 export function offlineSinceOf(deviceId: string, at = now()): number | null {
@@ -89,10 +94,21 @@ const sims: Sim[] = [
   mk(13, 'Workshop', 36, 0.91, false),
 ];
 
+/**
+ * Daily load shape (0.5..1.0): one series for live readings and history, so a live value is never
+ * outside the stored min/max and every "peak" is computed from the same data the live value comes from.
+ */
+export function dayShape(at: number): number {
+  const p = new Date(at + 5 * 3600_000);
+  const hr = p.getUTCHours() + p.getUTCMinutes() / 60;
+  return 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
+}
+
 export function sample(s: Sim, at = now()): Record<string, number> {
   const t = at / 1000;
   const kw =
     s.baseKw *
+    dayShape(at) *
     (1 +
       0.07 * Math.sin(t / 23 + s.phase) +
       0.012 * Math.sin(t / 5 + s.phase * 2) +
@@ -270,6 +286,15 @@ export function tags(id: string): DeviceTag[] | null {
     .map((key) => ({ key, unit: UNIT[key] ?? null, is_counter: key.startsWith('e_') }));
 }
 
+/**
+ * A simulated 40 minute comm outage at a fixed site time (08:00-08:40 PKT, today or yesterday), so every
+ * page draws the "no data" band at the same place and it does not drift between reloads.
+ */
+export function inMockOutage(t: number, at = now()): boolean {
+  const g = gatewayOutage(at);
+  return t >= g.start && t < g.end;
+}
+
 /** Trend with the API's resolution rules (1m up to 2 d, 1h up to 60 d, else 1d) and an outage gap. */
 export function trend(id: string, key: string, from: number, to: number): Trend | null {
   const s = sims.find((x) => x.device.id === id);
@@ -286,21 +311,15 @@ export function trend(id: string, key: string, from: number, to: number): Trend 
   const points: TrendPoint[] = [];
   const stride = 1;
   for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
-    // the shared gateway outage (08:20 to 09:00 PKT, the Communication lost / Back online events) and a
-    // daily load shape for long ranges
-    const outageStart = lastOccurrence(GATEWAY_OUTAGE.startHour, now());
-    const outageEnd = outageStart + (GATEWAY_OUTAGE.endHour - GATEWAY_OUTAGE.startHour) * HOUR_MS;
-    const outage = t >= outageStart && t < outageEnd && t <= now();
+    const outage = inMockOutage(t);
     if (!s.online || outage) {
       points.push({ ts: new Date(t).toISOString(), avg: null, min: null, max: null, nGood: 0 });
       continue;
     }
-    const hr = new Date(t + 5 * 3600_000).getUTCHours();
-    const shape = 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
-    const v = sample(s, t)[key]!;
-    const scaled =
-      key === 'p_total' || key.startsWith('p_') || key.startsWith('i_') ? v * shape : v;
-    const jitter = Math.abs(scaled) * 0.03 * stride ** 0.5;
+    // load shape and jitter come from the same series as live readings (see sample/dayShape)
+    const scaled = sample(s, t)[key]!;
+    const rel = key.startsWith('p_') || key.startsWith('i_') ? 0.085 : 0.03;
+    const jitter = Math.abs(scaled) * rel * stride ** 0.5;
     points.push({
       ts: new Date(t).toISOString(),
       avg: scaled,

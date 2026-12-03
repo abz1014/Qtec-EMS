@@ -1,5 +1,7 @@
 import {
   buildLineOption,
+  niceAxis,
+  valueAxis,
   esc,
   formatValue,
   withAlpha,
@@ -59,12 +61,7 @@ export function buildBulletOption(i: BulletInput): EChartsCoreOption {
       formatter: (a: { name: string; value: number | null }) =>
         `${esc(a.name)}: ${esc(formatValue(a.value, unit))}`,
     },
-    xAxis: {
-      type: 'value',
-      min,
-      max,
-      axisLabel: { formatter: (v: number) => String(Math.round(v)) },
-    },
+    xAxis: { ...valueAxis(niceAxis(min, max)), type: 'value' as const },
     yAxis: { type: 'category', inverse: true, data: i.rows.map((r) => r.label) },
     series: [
       {
@@ -106,36 +103,22 @@ export interface TrendInput {
   /** Clamp the axis (e.g. PF to 1). */
   maxCap?: number;
   minFloor?: number;
+  /** Visible window; the axis ends at `to` (now), so nothing is drawn or implied beyond the latest data. */
+  xRange?: { from: number; to: number };
 }
 
-/** Line trend in site time with an auto-scaled axis that always contains the limit lines. */
+/** Line trend in site time with a rounded auto-scaled axis that always contains the limit lines. */
 export function buildDeviceTrendOption(i: TrendInput): EChartsCoreOption {
-  const vals = i.points.map((p) => p[1]).filter((v): v is number => v !== null);
-  const all = [...vals, ...i.limits.map((l) => l.value)];
-  let lo = all.length ? Math.min(...all) : 0;
-  let hi = all.length ? Math.max(...all) : 1;
-  if (hi === lo) {
-    hi += 1;
-    lo -= 1;
-  }
-  const pad = (hi - lo) * 0.08;
-  const opt = buildLineOption({
+  return buildLineOption({
     series: [{ name: i.name, points: i.points, area: true }],
     palette: i.palette,
     reducedMotion: i.reducedMotion,
     unit: i.unit,
     limits: i.limits,
-  }) as Record<string, unknown>;
-  const min = i.minFloor !== undefined ? Math.max(i.minFloor, lo - pad) : lo - pad;
-  const max = i.maxCap !== undefined ? Math.min(i.maxCap, hi + pad) : hi + pad;
-  return {
-    ...opt,
-    useUTC: true,
-    yAxis: {
-      type: 'value',
-      min,
-      max,
-      axisLabel: { formatter: (v: number) => String(+v.toFixed(2)) },
-    },
-  };
+    xRange: i.xRange,
+    // power starts at zero; voltage, frequency and PF fit the data so small swings stay visible
+    includeZero: i.minFloor === 0,
+    yMin: i.minFloor,
+    yMax: i.maxCap,
+  });
 }

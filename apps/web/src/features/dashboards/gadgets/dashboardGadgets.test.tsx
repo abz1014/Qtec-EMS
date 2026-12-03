@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnergyBalance, Trend } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { buildDemand } from './DemandMdi';
+import { buildLineProfile } from './LineProfile';
 import { toBalanceData } from './EnergyBalance';
 import { buildFleetHealth } from './FleetHealth';
 import { buildPowerFactor } from './PowerFactor';
@@ -32,6 +33,19 @@ describe('buildDemand', () => {
     ['2026-12-01T11:00:00Z', 500, 620, 60],
     ['2026-12-01T12:00:00Z', null, null, 0],
   ]);
+  it('merges the live load: the live value is never above a peak that covers now', () => {
+    const live = buildDemand([t], 800, null, { kw: 701, at: NOW });
+    expect(live).toMatchObject({ peakKw: 701, peakAt: NOW, peakIsLive: true });
+    const below = buildDemand([t], 800, null, { kw: 500, at: NOW });
+    expect(below).toMatchObject({ peakKw: 620, peakIsLive: false });
+    expect(below.basisLabel).toBe('Peak reading kW'); // hourly buckets: highest reading, not a 1-min value
+    expect(buildDemand([t], 800).peakIsLive).toBe(false); // a past period gets no live merge
+  });
+  it('states the basis of the peak', () => {
+    const one = trend('kW', [['2026-12-01T10:00:00Z', 400, 450, 60]]);
+    expect(buildDemand([{ ...one, resolution: '1m' }], null).basisLabel).toBe('Peak 1-min kW');
+    expect(buildDemand([one, one], null).basisLabel).toBe('Peak hourly average kW (sum of meters)');
+  });
   it('one meter: the highest sample, as a share of the MDI', () => {
     const d = buildDemand([t], 800);
     expect(d).toMatchObject({ peakKw: 620, mdiKw: 800, basis: 'max', exceeded: false });
@@ -335,5 +349,28 @@ describe('Plant Summary gadgets render with node sources', () => {
     stubApi({ ...routes, '/hierarchy': () => new Response('{}', { status: 500 }) });
     renderGadget(gadgetDoc({ type: 'kpi', title: 'Load', sources: [{ kind: 'node', id: 's' }] }));
     expect(await screen.findByText('Could not load the site hierarchy.')).toBeInTheDocument();
+  });
+});
+
+describe('buildLineProfile live merge', () => {
+  const t = trend('kW', [
+    ['2026-12-02T10:00:00Z', 350, 366.9, 60],
+    ['2026-12-02T11:00:00Z', 360, 366.9, 60],
+  ]);
+  it('ends at the live value and never shows a peak below it', () => {
+    const d = buildLineProfile([{ id: 's', name: 'Site', trend: t }], { limit: null }, 0, {
+      values: { s: 398.8 },
+      at: NOW,
+      from: NOW - 86_400_000,
+    });
+    expect(d.peak).toMatchObject({ value: 398.8, live: true });
+    expect(d.series[0]!.points.at(-1)).toEqual([NOW, 398.8]);
+    expect(d.xRange).toEqual({ from: NOW - 86_400_000, to: NOW });
+    expect(d.peakLabel).toBe('Peak reading kW');
+  });
+  it('without a live merge (past period) the peak is the stored one', () => {
+    const d = buildLineProfile([{ id: 's', name: 'Site', trend: t }], { limit: null });
+    expect(d.peak).toMatchObject({ value: 366.9, live: false });
+    expect(d.xRange).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import type { Energy, EnergyBucket, EnergyGrain, EventItem, EventsPage } from '../types';
-import { GATEWAY_OUTAGE, lastOccurrence, listDevices, offlineSinceOf } from './engine';
+import { gatewayOutage, listDevices, offlineSinceOf } from './engine';
 
 /** Simulated /energy and /events. Deterministic so screenshots and tests are stable. */
 
@@ -185,8 +185,7 @@ function statusEvents(now: number): RawEvent[] {
   const devs = listDevices();
   const out: RawEvent[] = [];
   // the shared gateway outage that the trends show as a gap (online meters only): most recent occurrence
-  const g0 = lastOccurrence(GATEWAY_OUTAGE.startHour, now);
-  const g1 = g0 + (GATEWAY_OUTAGE.endHour - GATEWAY_OUTAGE.startHour) * HOUR;
+  const { start: g0, end: g1 } = gatewayOutage(now);
   for (const d of devs) {
     const since = offlineSinceOf(d.id, now);
     if (since !== null) {
