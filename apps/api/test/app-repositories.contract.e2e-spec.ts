@@ -491,7 +491,7 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
       enabled: true,
       params: { nominalV: null, tolPct: 10 },
     });
-    const { id: _id, updatedAt: _u, ...ruleBody } = rule;
+    const ruleBody = { ...rule, id: undefined, updatedAt: undefined };
     await expect(alarms.createRule({ ...ruleBody, priority: 'low' })).rejects.toBeInstanceOf(
       DuplicateError,
     );
