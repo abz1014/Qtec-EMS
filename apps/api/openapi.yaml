@@ -88,6 +88,151 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Overview' }
         '503': { $ref: '#/components/responses/Error' }
+  /alarms/active:
+    get:
+      summary: Active alarms of a site with counts per priority
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200':
+          description: active alarms, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlarmsActive' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alarms/history:
+    get:
+      summary: Alarm history (active and cleared), newest start first
+      description: Keyset pagination; pass nextCursor back as cursor with the same filters.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - name: state
+          in: query
+          schema: { type: string, enum: [active, cleared] }
+        - name: priority
+          in: query
+          schema: { type: string, enum: [high, medium, low] }
+        - name: kind
+          in: query
+          schema:
+            { type: string, enum: [voltage_ln, frequency, power_factor, demand_mdi, comm_loss] }
+        - name: deviceId
+          in: query
+          schema: { type: string }
+        - name: acknowledged
+          in: query
+          schema: { type: string, enum: ['true', 'false'] }
+        - name: from
+          in: query
+          description: started at or after
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: started before
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: a page of alarms
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlarmHistory' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alarms/rules:
+    get:
+      summary: Alarm rules of a site (defaults are stored on first read)
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200':
+          description: rules
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlarmRules' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create a rule (engineer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201':
+          description: the rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlarmRule' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /alarms/rules/{id}:
+    put:
+      summary: Change a rule (engineer)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: the rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlarmRule' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a rule (engineer)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: deleted
+          content:
+            application/json:
+              schema: { type: object, properties: { ok: { type: boolean } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /alarms/{id}/ack:
+    post:
+      summary: Acknowledge an alarm (operator or above; audited)
+      description: The first acknowledgement wins; a repeat returns the stored one without a second audit entry.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: the alarm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alarm' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /live:
     get:
       summary: Server-sent events relay of the collector live stream
@@ -767,6 +912,75 @@ components:
               error: { type: string }
               message: { type: string }
   schemas:
+    Alarm:
+      type: object
+      required: [id, siteId, kind, priority, state, startedAt, direction, detail]
+      properties:
+        id: { type: string }
+        siteId: { type: string }
+        ruleId: { type: string, nullable: true }
+        kind: { type: string, enum: [voltage_ln, frequency, power_factor, demand_mdi, comm_loss] }
+        deviceId: { type: string, nullable: true }
+        priority: { type: string, enum: [high, medium, low] }
+        state: { type: string, enum: [active, cleared] }
+        startedAt: { type: string, format: date-time }
+        clearedAt: { type: string, format: date-time, nullable: true }
+        peakValue: { type: number, nullable: true }
+        lastValue: { type: number, nullable: true }
+        threshold: { type: number, nullable: true }
+        unit: { type: string }
+        tagKey: { type: string, nullable: true }
+        direction: { type: string, enum: [low, high, lost] }
+        detail: { type: object }
+        acknowledgedAt: { type: string, format: date-time, nullable: true }
+        acknowledgedBy: { type: string, nullable: true }
+        ackNote: { type: string, nullable: true }
+    AlarmsActive:
+      type: object
+      required: [siteId, items, counts]
+      properties:
+        siteId: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alarm' }
+        counts:
+          type: object
+          required: [high, medium, low, unacknowledged]
+          properties:
+            high: { type: integer }
+            medium: { type: integer }
+            low: { type: integer }
+            unacknowledged: { type: integer }
+    AlarmHistory:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alarm' }
+        nextCursor: { type: string, nullable: true }
+    AlarmRule:
+      type: object
+      required: [id, siteId, kind, scopeNodeId, enabled, priority, params, raiseDelayS, clearDelayS]
+      properties:
+        id: { type: string }
+        siteId: { type: string }
+        kind: { type: string, enum: [voltage_ln, frequency, power_factor, demand_mdi, comm_loss] }
+        scopeNodeId: { type: string, nullable: true }
+        enabled: { type: boolean }
+        priority: { type: string, enum: [high, medium, low] }
+        params: { type: object }
+        raiseDelayS: { type: integer }
+        clearDelayS: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    AlarmRules:
+      type: object
+      required: [siteId, rules]
+      properties:
+        siteId: { type: string }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/AlarmRule' }
     DataHealth:
       type: object
       required: [pct, goodSlots, expectedSlots, devices]

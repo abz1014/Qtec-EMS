@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import { useMeterRows } from '@/shared/live/useMeterState';
-import { useDataHealth } from '@/shared/api/queries';
+import { useActiveAlarms, useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { DataHealthPill, Pill, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { PRIORITY_META, PRIORITY_ORDER } from '@/features/alarms/model';
 
 /**
  * Site selector fed by GET /sites. With a single site it is a plain label (no chevron, nothing to
@@ -51,7 +53,7 @@ function useOfflineCount() {
   return useMemo(() => (rows ? rows.filter((r) => !r.state.online).length : null), [rows]);
 }
 
-/** Shows how many meters are offline. Priority counters (High/Medium/Low) replace this in Phase B. */
+/** Shows how many meters are offline. The High/Medium/Low alarm counters sit next to it. */
 export function OfflineCounter() {
   const count = useOfflineCount();
   const tone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
@@ -87,10 +89,22 @@ export function MobileStatusChip({
   const pct = useDataHealth().data?.pct;
   const healthTone = dataHealthTone(pct === null || pct === undefined ? null : pct / 100);
   const offlineTone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
-  const tone = WORST[offlineTone] >= WORST[healthTone] ? offlineTone : healthTone;
+  const alarms = useAlarmCounts();
+  const alarmTone = alarms ? (alarms.high > 0 ? 'bad' : alarms.medium > 0 ? 'warn' : 'ok') : 'nd';
+  const worstOf = (a: keyof typeof WORST, b: keyof typeof WORST) => (WORST[a] >= WORST[b] ? a : b);
+  const tone = worstOf(worstOf(offlineTone, healthTone), alarmTone);
+  const alarmText = alarms
+    ? [
+        alarms.high > 0 && `${alarms.high} High`,
+        alarms.medium > 0 && `${alarms.medium} Med`,
+        alarms.low > 0 && `${alarms.low} Low`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : '';
   const offlineText = count === null ? '— offline' : count > 0 ? `${count} offline` : 'All online';
   const pctText = pct === null || pct === undefined ? '—' : `${Math.round(pct)} %`;
-  const spoken = `${offlineText} · ${pctText}, show status details`;
+  const spoken = `${alarmText ? `${alarmText} · ` : ''}${offlineText} · ${pctText}, show status details`;
   return (
     <button
       type="button"
@@ -101,6 +115,7 @@ export function MobileStatusChip({
       className={`q-pill ${tone} min-w-0 shrink cursor-pointer whitespace-nowrap font-semibold`}
     >
       <span className="num truncate">
+        {alarmText && `${alarmText} · `}
         {offlineText} · {pctText}
       </span>
     </button>
@@ -112,4 +127,38 @@ export function DataHealthLive() {
   const q = useDataHealth();
   const pct = q.data?.pct;
   return <DataHealthPill ratio={pct === null || pct === undefined ? null : pct / 100} />;
+}
+
+function useAlarmCounts() {
+  const { siteId } = useActiveSite();
+  return useActiveAlarms(siteId).data?.counts ?? null;
+}
+
+const SHORT = { high: 'High', medium: 'Med', low: 'Low' } as const;
+
+/** Three always-visible counters of active alarms by priority (High, Medium, Low); they open Active alarms. */
+export function AlarmCounters() {
+  const counts = useAlarmCounts();
+  const total = counts ? counts.high + counts.medium + counts.low : null;
+  return (
+    <Link
+      to="/alarms/active"
+      title={total === 0 ? 'No active alarms' : 'Active alarms by priority'}
+      className="inline-flex items-center gap-1 whitespace-nowrap"
+    >
+      {PRIORITY_ORDER.map((p) => {
+        const n = counts?.[p] ?? null;
+        return (
+          <Pill
+            key={p}
+            tone={n === null ? 'nd' : n > 0 ? PRIORITY_META[p].tone : 'nd'}
+            shape
+            data-priority={p}
+          >
+            {SHORT[p]} <b className="num">{n ?? '—'}</b>
+          </Pill>
+        );
+      })}
+    </Link>
+  );
 }

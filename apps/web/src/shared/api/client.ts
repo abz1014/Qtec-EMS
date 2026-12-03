@@ -1,4 +1,11 @@
 import type {
+  AlarmDto,
+  AlarmHistoryPage,
+  AlarmRule,
+  AlarmRuleCreate,
+  AlarmRuleUpdate,
+  AlarmRulesResponse,
+  AlarmsActiveResponse,
   CreateLibraryItemRequest,
   HierarchyDoc,
   HierarchyResponse,
@@ -232,6 +239,37 @@ export const api = {
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
+  alarmsActive: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmsActiveResponse>('/alarms/active', { siteId }, { signal }),
+  alarmHistory: (
+    q: {
+      siteId?: string;
+      state?: string;
+      priority?: string;
+      kind?: string;
+      deviceId?: string;
+      acknowledged?: boolean;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    },
+    signal?: AbortSignal,
+  ) => request<AlarmHistoryPage>('/alarms/history', q, { signal }),
+  ackAlarm: (id: string, note?: string) =>
+    request<AlarmDto>(`/alarms/${enc(id)}/ack`, undefined, send('POST', note ? { note } : {})),
+  alarmRules: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmRulesResponse>('/alarms/rules', { siteId }, { signal }),
+  createAlarmRule: (body: AlarmRuleCreate) =>
+    request<AlarmRule>('/alarms/rules', undefined, send('POST', body)),
+  updateAlarmRule: (id: string, body: AlarmRuleUpdate) =>
+    request<AlarmRule>(`/alarms/rules/${enc(id)}`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  deleteAlarmRule: (id: string) =>
+    request<{ ok: boolean }>(`/alarms/rules/${enc(id)}`, undefined, send('DELETE')),
   events: (
     q: {
       deviceId?: string;

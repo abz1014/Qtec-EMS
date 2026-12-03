@@ -1,3 +1,4 @@
+export * from "./alarms";
 export * from "./balance";
 export * from "./common";
 export * from "./dashboard";

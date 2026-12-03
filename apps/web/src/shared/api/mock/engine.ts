@@ -85,6 +85,17 @@ export function dayShape(at: number): number {
   return 0.75 + 0.25 * Math.sin(((hr - 6) / 24) * 2 * Math.PI);
 }
 
+/** Demo faults pushed onto a meter's live voltage (?mockFault=undervoltage:mtr-10 or the Alarms demo panel). */
+export type MockFault = 'undervoltage' | 'overvoltage';
+const faults = new Map<string, MockFault>();
+export const FAULT_VOLTS: Record<MockFault, number> = { undervoltage: -36, overvoltage: 32 };
+
+export function setFault(deviceId: string, fault: MockFault | null): void {
+  if (fault === null) faults.delete(deviceId);
+  else faults.set(deviceId, fault);
+}
+export const getFaults = (): Record<string, MockFault> => Object.fromEntries(faults);
+
 export function sample(s: Sim, at = now()): Record<string, number> {
   const t = at / 1000;
   const kw =
@@ -94,7 +105,10 @@ export function sample(s: Sim, at = now()): Record<string, number> {
       0.07 * Math.sin(t / 23 + s.phase) +
       0.012 * Math.sin(t / 5 + s.phase * 2) +
       (Math.random() - 0.5) * 0.004);
-  const v = 230 + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.4;
+  const fault = faults.get(s.device.id);
+  // a fault only shapes the live readings and the last minute of history, never older stored data
+  const faultV = fault && at > now() - 60_000 ? FAULT_VOLTS[fault] : 0;
+  const v = 230 + faultV + 1.6 * Math.sin(t / 41 + s.phase) + (Math.random() - 0.5) * 0.4;
   const pf = Math.min(0.995, s.pf + 0.012 * Math.sin(t / 31 + s.phase));
   const iAvg = (kw * 1000) / (3 * v * pf);
   // slightly unbalanced phases so the balance graphics have something to show

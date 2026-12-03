@@ -1,4 +1,10 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -252,5 +258,58 @@ export function useEnergyBalance(p: BalanceParams | null) {
     },
     enabled: p !== null,
     refetchInterval: 60_000,
+  });
+}
+
+/** Alarm polling period. The API evaluates every 2 s; 5 s keeps the header counters well inside 15 s. */
+export const ALARM_REFETCH_MS = 5_000;
+
+/** Active alarms and the High/Medium/Low counts of the site. */
+export function useActiveAlarms(siteId: string | undefined) {
+  return useQuery({
+    queryKey: ['alarms', 'active', siteId ?? null] as const,
+    queryFn: ({ signal }) => api.alarmsActive(siteId, signal),
+    refetchInterval: ALARM_REFETCH_MS,
+    enabled: siteId !== undefined,
+  });
+}
+
+export interface AlarmHistoryFilters {
+  siteId?: string;
+  state?: string;
+  priority?: string;
+  kind?: string;
+  deviceId?: string;
+  acknowledged?: boolean;
+  from?: string;
+}
+
+/** Cursor-paged alarm history, newest first. */
+export function useAlarmHistory(f: AlarmHistoryFilters, opts: { refetchMs?: number | false } = {}) {
+  return useInfiniteQuery({
+    queryKey: ['alarms', 'history', f] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      api.alarmHistory({ ...f, limit: 50, cursor: pageParam }, signal),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: opts.refetchMs ?? false,
+    enabled: f.siteId !== undefined,
+  });
+}
+
+export function useAlarmRules(siteId: string | undefined) {
+  return useQuery({
+    queryKey: ['alarms', 'rules', siteId ?? null] as const,
+    queryFn: ({ signal }) => api.alarmRules(siteId, signal),
+    enabled: siteId !== undefined,
+  });
+}
+
+/** Acknowledge one alarm (operator or above); refreshes every alarm list afterwards. */
+export function useAckAlarm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; note?: string }) => api.ackAlarm(v.id, v.note),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
   });
 }

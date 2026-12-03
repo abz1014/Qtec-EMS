@@ -88,6 +88,35 @@ var appColumns = []appColumn{
 	{"site_setting", "key", "varchar", 64, true, false},
 	{"site_setting", "value", "nvarchar", -1, false, false},
 	{"site_setting", "updated_at", "datetime2", 0, false, false},
+	{"alarm_rule", "id", "char", 36, true, false},
+	{"alarm_rule", "site_id", "varchar", 64, true, false},
+	{"alarm_rule", "kind", "varchar", 32, true, false},
+	{"alarm_rule", "scope_node_id", "varchar", 64, true, false},
+	{"alarm_rule", "enabled", "bit", 0, false, false},
+	{"alarm_rule", "priority", "varchar", 16, true, false},
+	{"alarm_rule", "params", "nvarchar", -1, false, false},
+	{"alarm_rule", "raise_delay_s", "int", 0, false, false},
+	{"alarm_rule", "clear_delay_s", "int", 0, false, false},
+	{"alarm_rule", "updated_at", "datetime2", 0, false, false},
+	{"alarm", "id", "char", 36, true, false},
+	{"alarm", "site_id", "varchar", 64, true, false},
+	{"alarm", "rule_id", "char", 36, true, true},
+	{"alarm", "kind", "varchar", 32, true, false},
+	{"alarm", "device_id", "varchar", 64, true, false},
+	{"alarm", "priority", "varchar", 16, true, false},
+	{"alarm", "state", "varchar", 16, true, false},
+	{"alarm", "started_at", "datetime2", 0, false, false},
+	{"alarm", "cleared_at", "datetime2", 0, false, true},
+	{"alarm", "peak_value", "float", 0, false, true},
+	{"alarm", "last_value", "float", 0, false, true},
+	{"alarm", "threshold", "float", 0, false, true},
+	{"alarm", "unit", "varchar", 16, true, false},
+	{"alarm", "tag_key", "varchar", 64, true, true},
+	{"alarm", "direction", "varchar", 8, true, false},
+	{"alarm", "detail", "nvarchar", -1, false, false},
+	{"alarm", "acknowledged_at", "datetime2", 0, false, true},
+	{"alarm", "acknowledged_by", "nvarchar", 200, false, true},
+	{"alarm", "ack_note", "nvarchar", 500, false, true},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -266,8 +295,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 7 || len(msCols) != 7 {
-		t.Errorf("app tables: pg %d, mssql %d, want 7 each", len(pgCols), len(msCols))
+	if len(pgCols) != 9 || len(msCols) != 9 {
+		t.Errorf("app tables: pg %d, mssql %d, want 9 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]

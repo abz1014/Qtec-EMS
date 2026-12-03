@@ -1,5 +1,6 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { AlarmsModule } from './alarms/alarms.module';
 import { AppDbModule } from './app-db/app-db.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
@@ -33,6 +34,7 @@ export class AppModule {
         OverviewModule,
         LibraryModule,
         LiveModule,
+        AlarmsModule,
       ],
       controllers: [HealthController],
       providers: [
