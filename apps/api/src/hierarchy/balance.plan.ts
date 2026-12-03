@@ -1,4 +1,4 @@
-import type { BalanceSource, HierarchyNode } from '@qtech-ems/contracts';
+import { isNonMeteredKind, type BalanceSource, type HierarchyNode } from '@qtech-ems/contracts';
 
 export interface BalancePlan {
   incomer: BalanceSource | null;
@@ -14,6 +14,8 @@ export function planBalance(nodes: readonly HierarchyNode[], nodeId: string): Ba
   const byParent = new Map<string, HierarchyNode[]>();
   for (const n of nodes) {
     if (n.parentId === null) continue;
+    // Supply and transformer nodes are diagram-only: never a child, never "unmeasured".
+    if (isNonMeteredKind(n.kind)) continue;
     const list = byParent.get(n.parentId) ?? [];
     list.push(n);
     byParent.set(n.parentId, list);

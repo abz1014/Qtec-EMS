@@ -72,6 +72,13 @@ export const TAG_LABELS: Record<string, string> = {
   e_act_rec: "Active energy received",
   e_react_del: "Reactive energy delivered",
   e_react_rec: "Reactive energy received",
+  e_app_del: "Apparent energy delivered",
+  thd_i_a: "Current THD L1",
+  thd_i_b: "Current THD L2",
+  thd_i_c: "Current THD L3",
+  thd_v_an: "Voltage THD L1-N",
+  thd_v_bn: "Voltage THD L2-N",
+  thd_v_cn: "Voltage THD L3-N",
   "~v_unbalance": "Voltage unbalance",
   "~i_unbalance": "Current unbalance",
 };

@@ -1,4 +1,4 @@
-import type { HierarchyResponse } from '@qtech-ems/contracts';
+import { isNonMeteredKind, type HierarchyResponse } from '@qtech-ems/contracts';
 import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
 
 /**
@@ -56,7 +56,9 @@ function collect(
       out.push(node.deviceId);
     return 'device';
   }
-  const kids = idx.children.get(node.id) ?? [];
+  // Supply and transformer nodes are diagram-only: they measure nothing and never contribute a meter.
+  if (isNonMeteredKind(node.kind)) return 'sum';
+  const kids = (idx.children.get(node.id) ?? []).filter((k) => !isNonMeteredKind(k.kind));
   const total = kids.find(
     (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !idx.retiredDeviceIds.has(k.deviceId),
   );

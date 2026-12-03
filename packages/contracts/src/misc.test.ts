@@ -34,6 +34,8 @@ describe("metrics", () => {
     expect(tagLabel("e_act_del")).toBe("Active energy delivered");
     expect(tagLabel("~v_unbalance")).toBe("Voltage unbalance");
     expect(tagLabel("custom_tag")).toBe("custom_tag");
+    for (const k of ["thd_i_a", "thd_i_b", "thd_i_c", "thd_v_an", "thd_v_bn", "thd_v_cn", "e_app_del"])
+      expect(tagLabel(k)).not.toBe(k);
   });
 });
 

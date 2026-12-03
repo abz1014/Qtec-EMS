@@ -35,3 +35,30 @@ describe('HierarchyService.save: diagram-only kinds', () => {
     },
   );
 });
+
+describe('HierarchyService.save: unstored node fields', () => {
+  const calls: string[] = [];
+  const repo = {
+    siteExists: async () => {
+      calls.push('siteExists');
+      return true;
+    },
+  } as unknown as HierarchyRepository;
+  const svc = new HierarchyService(repo, {} as never);
+
+  it.each([
+    ['icon', 'pump'],
+    ['ratingKv', 11],
+    ['ratingKva', 500],
+  ])('rejects %s with a 400 before touching the DB', async (field, value) => {
+    calls.length = 0;
+    const body = {
+      siteId: 's1',
+      nodes: [...base, { id: 'x', parentId: 'site', kind: 'feeder', name: 'X', [field]: value }],
+    };
+    const err = await svc.save(body, 0, { id: 'u', username: 'u' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as BadRequestException).message).toMatch(new RegExp(`${field}.*not supported`));
+    expect(calls).toEqual([]);
+  });
+});

@@ -163,3 +163,17 @@ describe('BalanceService numbers', () => {
     await expect(svc.balance('zzz', q)).rejects.toThrow(/not found/);
   });
 });
+
+describe('planBalance: non-metered kinds', () => {
+  const withTx = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('inc', 'plant', 'meter', { deviceId: 'd-inc', isTotal: true }),
+    n('m', 'plant', 'meter', { deviceId: 'd-m' }),
+    n('sup', 'plant', 'supply'),
+    n('tx', 'sup', 'transformer'),
+  ]);
+  it('never lists a supply or transformer as a child (not even as unmeasured)', () => {
+    const p = planBalance(withTx, 'plant')!;
+    expect(p.children.map((c) => c.nodeId)).toEqual(['m']);
+  });
+});

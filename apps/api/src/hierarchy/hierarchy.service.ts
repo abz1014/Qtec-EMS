@@ -133,6 +133,17 @@ export class HierarchyService {
         `nodes[${doc.nodes.indexOf(unsupported)}].kind: "${unsupported.kind}" nodes are not supported by this server version yet`,
       );
     }
+    const unstored = doc.nodes.findIndex(
+      (n) => n.icon !== undefined || n.ratingKv !== undefined || n.ratingKva !== undefined,
+    );
+    if (unstored >= 0) {
+      const n = doc.nodes[unstored]!;
+      const field =
+        n.icon !== undefined ? 'icon' : n.ratingKv !== undefined ? 'ratingKv' : 'ratingKva';
+      throw new BadRequestException(
+        `nodes[${unstored}].${field}: "${field}" is not supported by this server version yet`,
+      );
+    }
     if (!(await this.repo.siteExists(doc.siteId))) {
       throw new NotFoundException(`site "${doc.siteId}" not found`);
     }

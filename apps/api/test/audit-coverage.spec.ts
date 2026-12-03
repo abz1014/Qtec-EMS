@@ -30,27 +30,98 @@ const joinPath = (...parts: string[]) =>
     .filter(Boolean)
     .join('/');
 
-function scan(): Handler[] {
+/** Index just past the bracket that closes the one at `open` (naive: no brackets inside strings here). */
+function matchClose(text: string, open: number): number {
+  const pairs: Record<string, string> = { '(': ')', '{': '}' };
+  const o = text[open]!;
+  const c = pairs[o]!;
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === o) depth++;
+    else if (text[i] === c && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** The method body that belongs to the verb decorator ending at `from`: up to the method's closing brace. */
+export function methodBody(cls: string, from: number): string {
+  const name = /\n\s*(?:(?:public|private|protected|async)\s+)*[A-Za-z_]\w*\s*\(/.exec(
+    cls.slice(from),
+  );
+  if (!name) return '';
+  const paren = from + name.index + name[0].length - 1;
+  const afterParams = matchClose(cls, paren);
+  // The body brace is the first `{` after the parameter list that does not open a return type.
+  let open = afterParams;
+  for (; open < cls.length; open++) {
+    if (cls[open] !== '{') continue;
+    const before = cls.slice(afterParams, open).trimEnd().slice(-1);
+    if (before !== ':' && before !== '<' && before !== ',' && before !== '|' && before !== '&')
+      break;
+  }
+  return cls.slice(open, matchClose(cls, open));
+}
+
+export function scanSource(text: string, file = ''): Handler[] {
   const out: Handler[] = [];
-  for (const file of controllerFiles(join(__dirname, '..', 'src'))) {
-    const text = readFileSync(file, 'utf8');
-    // One chunk per @Controller class.
-    const classes = text.split(/(?=@Controller\()/).slice(1);
-    for (const cls of classes) {
-      const prefix = /^@Controller\((?:'([^']*)')?\)/.exec(cls)?.[1] ?? '';
-      const verbs = [...cls.matchAll(/@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?\)/g)];
-      verbs.forEach((m, i) => {
-        const body = cls.slice(m.index!, verbs[i + 1]?.index ?? cls.length);
-        out.push({
-          route: `${m[1]!.toUpperCase()} ${joinPath(prefix, m[2] ?? '')}`,
-          file,
-          audited: /\baudit\.record\(/.test(body),
-        });
+  // One chunk per @Controller class.
+  const classes = text.split(/(?=@Controller\()/).filter((c) => c.startsWith('@Controller('));
+  for (const cls of classes) {
+    const prefix = /^@Controller\((?:'([^']*)')?\)/.exec(cls)?.[1] ?? '';
+    for (const m of cls.matchAll(/@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?\)/g)) {
+      out.push({
+        route: `${m[1]!.toUpperCase()} ${joinPath(prefix, m[2] ?? '')}`,
+        file,
+        audited: /audit\.record\(/.test(methodBody(cls, m.index! + m[0].length)),
       });
     }
   }
   return out;
 }
+
+function scan(): Handler[] {
+  return controllerFiles(join(__dirname, '..', 'src')).flatMap((file) =>
+    scanSource(readFileSync(file, 'utf8'), file),
+  );
+}
+
+describe('audit scanner', () => {
+  const src = `
+@Controller('things')
+export class ThingsController {
+  @Post()
+  @Requires('x.write')
+  async create(@Req() req: { user?: unknown }, @Body() b: unknown): Promise<{ ok: boolean }> {
+    await this.svc.create(b);
+    return { ok: true };
+  }
+
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    await this.audit.record(req, { action: 'thing_delete' });
+    return { ok: true };
+  }
+
+  /** Not a route, but it audits: must not count for the handler above. */
+  private async note(req: unknown) {
+    await this.audit.record(req, { action: 'unrelated' });
+  }
+}
+`;
+  it('slices each handler at its own closing brace', () => {
+    const h = scanSource(src);
+    expect(h.map((x) => [x.route, x.audited])).toEqual([
+      ['POST /things', false],
+      ['DELETE /things/:id', true],
+    ]);
+  });
+  it('does not credit a trailing private method to the last handler', () => {
+    const last = scanSource(
+      src.replace("    await this.audit.record(req, { action: 'thing_delete' });\n", ''),
+    );
+    expect(last.find((x) => x.route === 'DELETE /things/:id')?.audited).toBe(false);
+  });
+});
 
 describe('audited-writes guard (G4)', () => {
   const handlers = scan();
