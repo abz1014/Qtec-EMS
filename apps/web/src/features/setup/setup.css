@@ -17,6 +17,15 @@
   font-weight: 500;
   text-decoration: none;
 }
+@media (max-width: 639px) {
+  /* four tabs fit one row at 390 px; a lone wrapped tab looked broken */
+  .q-setup-nav {
+    gap: 2px;
+  }
+  .q-setup-nav a {
+    padding: 5px 10px;
+  }
+}
 .q-setup-nav a:hover {
   color: var(--ink);
 }
@@ -200,4 +209,26 @@ textarea.q-input {
     white-space: normal;
     max-width: calc(100vw - 48px);
   }
+}
+
+/* The native file picker button matches the app's buttons instead of the browser default. */
+.q-file {
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--muted);
+}
+.q-file::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-solid);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.q-file:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
