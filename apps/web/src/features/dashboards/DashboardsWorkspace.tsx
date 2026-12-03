@@ -6,6 +6,7 @@ import {
   type GadgetDoc,
   type GadgetType,
   type LibraryItem,
+  type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { PanelLeft } from 'lucide-react';
 import { Button, EmptyState, Panel, Skeleton } from '@/design';
@@ -23,17 +24,16 @@ import {
 } from '@/shared/library';
 import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
-import { GadgetDetailHost } from './gadgets/Gadget';
-import { GadgetEditForm } from './edit/GadgetEditForm';
+import { GadgetDetailHost, GadgetPeriodHost } from './gadgets/Gadget';
 import { GadgetList } from './edit/GadgetList';
+import type { ConflictAction, SaveAsValues } from './edit/dialogs';
 import {
   ConfirmDeleteDialog,
   ConflictDialog,
+  GadgetEditForm,
   RenameDialog,
   SaveAsDialog,
-  type ConflictAction,
-  type SaveAsValues,
-} from './edit/dialogs';
+} from './edit/lazy';
 import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
 import './dashboards.css';
 import './edit/edit.css';
@@ -60,6 +60,18 @@ interface Conflict {
   /** Repeat the action against the given revision (overwrite). */
   retry: (revision: number) => void;
 }
+
+/**
+ * Period choices made on a card that were not saved into a dashboard (System dashboards, or a role that
+ * cannot edit): they last for the browser session. Keyed by dashboard and gadget id.
+ */
+const sessionPeriods = new Map<string, PeriodPreset>();
+export const clearSessionPeriods = () => sessionPeriods.clear();
+
+const withPeriod = (doc: DashboardDoc, gadgetId: string, period: PeriodPreset): DashboardDoc => ({
+  ...doc,
+  gadgets: doc.gadgets.map((g) => (g.id === gadgetId ? { ...g, period } : g)),
+});
 
 const sameDoc = (a: DashboardDoc | null, b: DashboardDoc | null) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -129,7 +141,17 @@ export function DashboardsWorkspace({
         ? parsed.data
         : null;
   const editing = draft !== null;
-  const shown = draft ?? baseDoc;
+  const [sessionTick, setSessionTick] = useState(0);
+  // session choices sit on top of the stored document while it is only being viewed
+  const viewDoc = useMemo(() => {
+    if (!baseDoc || selectedId === null) return baseDoc;
+    return baseDoc.gadgets.reduce((doc, g) => {
+      const p = sessionPeriods.get(`${selectedId}|${g.id}`);
+      return p && p !== g.period ? withPeriod(doc, g.id, p) : doc;
+    }, baseDoc);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseDoc, selectedId, sessionPeriods.size, sessionTick]);
+  const shown = draft ?? viewDoc;
   const dirty = editing && !sameDoc(draft, isNew ? blankDashboard() : baseDoc);
   const title = item?.name ?? system?.name ?? (isNew ? 'New dashboard' : '');
 
@@ -179,6 +201,38 @@ export function DashboardsWorkspace({
           : undefined;
   // Until /auth/me answers nothing is denied; the API enforces the role either way.
   const saveAsDenied = !ready || canPrivate ? undefined : 'Your role cannot save dashboards.';
+
+  const setPeriod = useCallback(
+    (gadgetId: string, preset: PeriodPreset) => {
+      if (selectedId === null) return;
+      if (draft) {
+        setDraft(withPeriod(draft, gadgetId, preset));
+        return;
+      }
+      const key = `${selectedId}|${gadgetId}`;
+      const remember = () => {
+        sessionPeriods.set(key, preset);
+        setSessionTick((t) => t + 1);
+      };
+      remember();
+      // My and Shared dashboards keep the choice in the saved document, when the role may edit it
+      if (item && baseDoc && !isNew && !editDenied) {
+        update.mutate(
+          { id: item.id, doc: withPeriod(baseDoc, gadgetId, preset), revision: item.revision },
+          {
+            onSuccess: () => {
+              sessionPeriods.delete(key);
+              setSessionTick((t) => t + 1);
+            },
+            // a conflict or a refusal leaves the choice for this session instead of losing it
+          },
+        );
+      }
+    },
+    [selectedId, draft, item, baseDoc, isNew, update, editDenied],
+  );
+
+  const periodHost = useMemo(() => ({ setPeriod }), [setPeriod]);
 
   const leave = (): boolean => !dirty || window.confirm('Discard your unsaved changes?');
   const select = (id: string | null) => {
@@ -341,12 +395,14 @@ export function DashboardsWorkspace({
           </Panel>
         )}
         {shown.gadgets.length > 0 && (
-          <GadgetDetailHost.Provider value={isNew ? null : { open: openDetail }}>
-            <DashboardRenderer doc={{ ...shown, name: title }} />
-            {detailGadget && (
-              <GadgetDetail key={detailGadget.id} gadget={detailGadget} onClose={closeDetail} />
-            )}
-          </GadgetDetailHost.Provider>
+          <GadgetPeriodHost.Provider value={periodHost}>
+            <GadgetDetailHost.Provider value={isNew ? null : { open: openDetail }}>
+              <DashboardRenderer doc={{ ...shown, name: title }} />
+              {detailGadget && (
+                <GadgetDetail key={detailGadget.id} gadget={detailGadget} onClose={closeDetail} />
+              )}
+            </GadgetDetailHost.Provider>
+          </GadgetPeriodHost.Provider>
         )}
       </>
     );
@@ -399,12 +455,17 @@ export function DashboardsWorkspace({
             {!editing && (system || item) && (
               <Button
                 variant="primary"
-                onClick={() => setDraft(baseDoc)}
+                onClick={() => setDraft(viewDoc)}
                 disabledReason={editDenied}
                 disabled={!baseDoc}
               >
                 Edit
               </Button>
+            )}
+            {!editing && (system || item) && editDenied && (
+              <span className="ed-why" role="note">
+                {editDenied}
+              </span>
             )}
             {editing && !isNew && item && (
               <Button
