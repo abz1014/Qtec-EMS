@@ -50,8 +50,20 @@ export function installMock(): void {
     if (!url.pathname.startsWith('/api/v1/')) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 120));
     const path = url.pathname.slice('/api/v1'.length);
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    ).toUpperCase();
+    let body: unknown;
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        /* not JSON */
+      }
+    }
+    const headers = new Headers(init?.headers);
     for (const handler of mockHandlers) {
-      const res = handler({ path, url });
+      const res = handler({ path, url, method, body, headers });
       if (res) return res;
     }
     return realFetch(input, init); // other endpoints go to the real API via the dev proxy

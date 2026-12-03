@@ -4,6 +4,7 @@ import { eventsRoutes } from '@/features/events/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
 import { overviewRoutes } from '@/features/overview/routes';
 import { reportsRoutes } from '@/features/reports/routes';
+import { SourcesPreviewPage } from '@/shared/hierarchy/SourcesPreviewPage';
 import { Shell } from './Shell';
 
 function LegacyMeter() {
@@ -34,6 +35,9 @@ export const appRoutes: RouteObject[] = [
       ...eventsRoutes,
       ...reportsRoutes,
       ...legacyRedirects,
+      ...(import.meta.env.VITE_MOCK === '1'
+        ? [{ path: '/dev/sources', element: <SourcesPreviewPage /> }]
+        : []),
       { path: '*', element: <Navigate to="/dashboards" replace /> },
     ],
   },
