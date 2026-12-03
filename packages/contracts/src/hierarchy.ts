@@ -24,26 +24,26 @@ export const HIERARCHY_MAX_NODES = 1000;
 export const HIERARCHY_MAX_PATH_LENGTH = 850;
 export const HIERARCHY_NODE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-export const HierarchyNodeInputSchema = z.object({
-  id: z
+export const HierarchyNodeInputSchema = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ z
     .string()
     .regex(HIERARCHY_NODE_ID_RE, "id must be 1-64 chars of A-Z a-z 0-9 _ -"),
-  parentId: z.string().min(1).max(64).nullable(),
-  kind: z.enum(HIERARCHY_KINDS),
-  name: z.string().trim().min(1).max(200),
+  parentId: /* @__PURE__ */ z.string().min(1).max(64).nullable(),
+  kind: /* @__PURE__ */ z.enum(HIERARCHY_KINDS),
+  name: /* @__PURE__ */ z.string().trim().min(1).max(200),
   /** Required for `meter`, forbidden otherwise. */
-  deviceId: z.string().min(1).max(64).nullable().default(null),
+  deviceId: /* @__PURE__ */ z.string().min(1).max(64).nullable().default(null),
   /** This meter measures its parent's total (e.g. the main incomer under the site root). */
-  isTotal: z.boolean().default(false),
+  isTotal: /* @__PURE__ */ z.boolean().default(false),
   /** Position among siblings; defaults to the array index. */
-  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+  sortOrder: /* @__PURE__ */ z.number().int().min(0).max(1_000_000).optional(),
 });
 export type HierarchyNodeInput = z.input<typeof HierarchyNodeInputSchema>;
 
 /** PUT /hierarchy body. Unknown keys (path, depth from a previous GET) are ignored. */
-export const HierarchyDocSchema = z.object({
-  siteId: z.string().min(1).max(64),
-  nodes: z.array(HierarchyNodeInputSchema).max(HIERARCHY_MAX_NODES),
+export const HierarchyDocSchema = /* @__PURE__ */ z.object({
+  siteId: /* @__PURE__ */ z.string().min(1).max(64),
+  nodes: /* @__PURE__ */ z.array(HierarchyNodeInputSchema).max(HIERARCHY_MAX_NODES),
 });
 export type HierarchyDoc = z.infer<typeof HierarchyDocSchema>;
 

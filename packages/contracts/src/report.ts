@@ -14,59 +14,59 @@ export const REPORT_FLAG_PARTIAL = 1;
 export const REPORT_FLAG_GAP = 2;
 export const REPORT_FLAG_RESET = 4;
 
-const Iso = z.string().min(10).max(40);
+const Iso = /* @__PURE__ */ z.string().min(10).max(40);
 
-export const ReportSourceSchema = z.object({
+export const ReportSourceSchema = /* @__PURE__ */ z.object({
   /** Hierarchy node id, `unassigned:<deviceId>` or `retired:<nodeId>`. */
-  id: z.string().min(1).max(128),
-  label: z.string().max(200),
+  id: /* @__PURE__ */ z.string().min(1).max(128),
+  label: /* @__PURE__ */ z.string().max(200),
   /** How the source was measured: device, total meter, sum of children, nothing. */
-  mode: z.enum(["device", "total", "sum", "empty", "unknown"]),
-  meterCount: z.number().int().min(0).max(100000),
+  mode: /* @__PURE__ */ z.enum(["device", "total", "sum", "empty", "unknown"]),
+  meterCount: /* @__PURE__ */ z.number().int().min(0).max(100000),
   /** Total over the period from the energy service; null when there is no data. */
-  total: z.number().finite().nullable(),
-  complete: z.boolean(),
-  partialBuckets: z.number().int().min(0),
-  gapBuckets: z.number().int().min(0),
-  resetBuckets: z.number().int().min(0),
-  missingBuckets: z.number().int().min(0),
+  total: /* @__PURE__ */ z.number().finite().nullable(),
+  complete: /* @__PURE__ */ z.boolean(),
+  partialBuckets: /* @__PURE__ */ z.number().int().min(0),
+  gapBuckets: /* @__PURE__ */ z.number().int().min(0),
+  resetBuckets: /* @__PURE__ */ z.number().int().min(0),
+  missingBuckets: /* @__PURE__ */ z.number().int().min(0),
 });
 export type ReportSource = z.infer<typeof ReportSourceSchema>;
 
-export const ReportBucketSchema = z.object({
+export const ReportBucketSchema = /* @__PURE__ */ z.object({
   /** Bucket start, site ISO with +05:00. */
   ts: Iso,
   /** One value per source (same order as `sources`); null = no data, never 0. */
-  values: z.array(z.number().finite().nullable()).max(200),
+  values: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite().nullable()).max(200),
   /** OR of the REPORT_FLAG_* bits over the sources. */
-  flags: z.number().int().min(0).max(7),
+  flags: /* @__PURE__ */ z.number().int().min(0).max(7),
 });
 export type ReportBucket = z.infer<typeof ReportBucketSchema>;
 
-export const EnergyUsageReportDocSchema = z.object({
-  schemaVersion: z.literal(REPORT_SCHEMA_VERSION),
-  template: z.literal("energy_usage"),
-  siteId: z.string().max(64).nullable(),
-  siteName: z.string().max(200),
-  tz: z.literal("Asia/Karachi"),
+export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
+  schemaVersion: /* @__PURE__ */ z.literal(REPORT_SCHEMA_VERSION),
+  template: /* @__PURE__ */ z.literal("energy_usage"),
+  siteId: /* @__PURE__ */ z.string().max(64).nullable(),
+  siteName: /* @__PURE__ */ z.string().max(200),
+  tz: /* @__PURE__ */ z.literal("Asia/Karachi"),
   generatedAt: Iso,
-  generatedBy: z.string().max(200),
-  period: z.object({
-    preset: z.string().max(32),
-    label: z.string().max(100),
+  generatedBy: /* @__PURE__ */ z.string().max(200),
+  period: /* @__PURE__ */ z.object({
+    preset: /* @__PURE__ */ z.string().max(32),
+    label: /* @__PURE__ */ z.string().max(100),
     from: Iso,
     /** Exclusive. */
     to: Iso,
   }),
-  rollup: z.enum(["hour", "day", "month"]),
-  tagKey: z.string().max(64),
-  unit: z.string().max(16),
-  includeQuality: z.boolean(),
+  rollup: /* @__PURE__ */ z.enum(["hour", "day", "month"]),
+  tagKey: /* @__PURE__ */ z.string().max(64),
+  unit: /* @__PURE__ */ z.string().max(16),
+  includeQuality: /* @__PURE__ */ z.boolean(),
   /** Site emission factor (kgCO2e per kWh) when it was set at generation; the report then shows carbon. */
-  emissionFactorKgPerKwh: z.number().finite().positive().nullable().optional(),
-  sources: z.array(ReportSourceSchema).min(1).max(200),
-  buckets: z.array(ReportBucketSchema).max(2000),
+  emissionFactorKgPerKwh: /* @__PURE__ */ z.number().finite().positive().nullable().optional(),
+  sources: /* @__PURE__ */ z.array(ReportSourceSchema).min(1).max(200),
+  buckets: /* @__PURE__ */ z.array(ReportBucketSchema).max(2000),
   /** Plain-language data-quality notes (empty when not requested). */
-  notes: z.array(z.string().max(500)).max(500),
+  notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
 });
 export type EnergyUsageReportDoc = z.infer<typeof EnergyUsageReportDocSchema>;

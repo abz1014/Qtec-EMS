@@ -4,8 +4,6 @@
  * Site time is Asia/Karachi: UTC+5 all year, no DST, so fixed-offset arithmetic is exact. Weeks start on
  * Monday. All functions are pure (they take `now`), so they are safe to share with the API.
  */
-import { z } from "zod";
-
 export const SITE_TIMEZONE = "Asia/Karachi";
 export const SITE_OFFSET_MS = 5 * 3_600_000;
 const HOUR = 3_600_000;
@@ -23,12 +21,10 @@ export const PERIOD_PRESETS = [
   "this_week",
 ] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
-export const PeriodPresetSchema = /* @__PURE__ */ z.enum(PERIOD_PRESETS);
 
 /** none: current period only. previous: also fetch the immediately preceding period of the same shape. */
 export const COMPARE_MODES = ["none", "previous"] as const;
 export type CompareMode = (typeof COMPARE_MODES)[number];
-export const CompareModeSchema = /* @__PURE__ */ z.enum(COMPARE_MODES);
 
 export const PERIOD_LABELS: Record<PeriodPreset, string> = {
   today_over_yesterday: "Today over yesterday",

@@ -17,6 +17,7 @@ import {
   Panel,
   Pill,
   Select,
+  Skeleton,
   TextInput,
 } from '@/design';
 import { api } from '@/shared/api/client';
@@ -265,6 +266,7 @@ export function UsersPage() {
         </p>
       )}
       <Panel>
+        {q.isLoading && <Skeleton height={160} />}
         {q.isError && <p role="alert">Could not load users.</p>}
         {q.data && q.data.length === 0 && <EmptyState title="No users yet" />}
         {q.data && q.data.length > 0 && (

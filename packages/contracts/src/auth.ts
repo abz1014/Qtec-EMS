@@ -2,44 +2,44 @@
 import { z } from "zod";
 import { ROLES } from "./permissions";
 
-export const RoleSchema = z.enum(ROLES);
+export const RoleSchema = /* @__PURE__ */ z.enum(ROLES);
 
 /** POST /auth/login body. */
-export const LoginRequestSchema = z.object({
-  username: z.string().min(1).max(100),
-  password: z.string().min(1).max(1024),
+export const LoginRequestSchema = /* @__PURE__ */ z.object({
+  username: /* @__PURE__ */ z.string().min(1).max(100),
+  password: /* @__PURE__ */ z.string().min(1).max(1024),
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
 /** The signed-in user. */
-export const AuthUserSchema = z.object({
-  id: z.string(),
-  username: z.string(),
-  displayName: z.string(),
+export const AuthUserSchema = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ z.string(),
+  username: /* @__PURE__ */ z.string(),
+  displayName: /* @__PURE__ */ z.string(),
   role: RoleSchema,
 });
 export type AuthUserDto = z.infer<typeof AuthUserSchema>;
 
 /** Response of POST /auth/login and GET /auth/me. `permissions` are PERMISSIONS keys held by the role. */
-export const MeResponseSchema = z.object({
+export const MeResponseSchema = /* @__PURE__ */ z.object({
   user: AuthUserSchema,
-  permissions: z.array(z.string()),
+  permissions: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string()),
   /** False only for AUTH=off dev mode (every request acts as "dev"). */
-  authEnabled: z.boolean(),
+  authEnabled: /* @__PURE__ */ z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 /** One entry of GET /auth/sessions (the caller's own sessions). Timestamps are ISO UTC. */
-export const SessionInfoSchema = z.object({
-  id: z.string(),
-  createdAt: z.string(),
-  lastSeenAt: z.string(),
-  expiresAt: z.string(),
-  ip: z.string().nullable(),
-  userAgent: z.string().nullable(),
+export const SessionInfoSchema = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ z.string(),
+  createdAt: /* @__PURE__ */ z.string(),
+  lastSeenAt: /* @__PURE__ */ z.string(),
+  expiresAt: /* @__PURE__ */ z.string(),
+  ip: /* @__PURE__ */ z.string().nullable(),
+  userAgent: /* @__PURE__ */ z.string().nullable(),
   /** True for the session that made this request. */
-  current: z.boolean(),
+  current: /* @__PURE__ */ z.boolean(),
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
-export const SessionListSchema = z.array(SessionInfoSchema);
+export const SessionListSchema = /* @__PURE__ */ z.array(SessionInfoSchema);

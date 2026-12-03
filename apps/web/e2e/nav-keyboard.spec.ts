@@ -7,6 +7,17 @@ const focusedName = (page: Page) =>
     return el ? (el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.tagName) : null;
   });
 
+/**
+ * Open a route and wait until the shell (header nav, theme toggle) has rendered. The shell mounts only
+ * once /auth/me has answered; pressing Tab earlier walks the pre-shell DOM and the focus is lost when the
+ * shell replaces it, which under CPU load made tabUntil run out of presses.
+ */
+async function gotoShell(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.locator('main#main')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeAttached();
+}
+
 async function tabUntil(page: Page, label: string, max = 30) {
   for (let i = 0; i < max; i++) {
     await page.keyboard.press('Tab');
@@ -26,7 +37,7 @@ test('skip link is first in tab order and moves focus to main', async ({ page })
 });
 
 test('every activity is reachable and activatable by keyboard alone', async ({ page }) => {
-  await page.goto('/dashboards');
+  await gotoShell(page, '/dashboards');
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
   const expected: Record<string, string> = {
     Diagrams: '/diagrams',
@@ -47,7 +58,7 @@ test('every activity is reachable and activatable by keyboard alone', async ({ p
 });
 
 test('focused controls show a visible focus indicator', async ({ page }) => {
-  await page.goto('/dashboards');
+  await gotoShell(page, '/dashboards');
   await tabUntil(page, 'Dashboards');
   const style = await page.evaluate(() => {
     const cs = getComputedStyle(document.activeElement as Element);
@@ -63,7 +74,7 @@ test('focused controls show a visible focus indicator', async ({ page }) => {
 });
 
 test('theme toggle is keyboard operable', async ({ page }) => {
-  await page.goto('/dashboards');
+  await gotoShell(page, '/dashboards');
   await tabUntil(page, 'Switch to dark theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
