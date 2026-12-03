@@ -111,3 +111,30 @@
   --sh: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.4);
   --shs: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 8px rgb(0 0 0 / 0.35);
 }
+
+/* Paper is always light: a report printed from dark mode keeps the light palette. */
+@media print {
+  :root[data-theme='dark'] {
+    color-scheme: light;
+    --ground: #ffffff;
+    --surface: #ffffff;
+    --head: #f3f5fa;
+    --ink: #1a2230;
+    --muted: #5f6b7d;
+    --hairline: rgb(16 24 40 / 0.1);
+    --hairline-soft: rgb(16 24 40 / 0.06);
+    --line-solid: #d5dbe6;
+    --brand: #ee7a12;
+    --brand-bg: #fff0e0;
+    --ok-text: #1f7a49;
+    --ok-bg: #e6f5ec;
+    --warn-text: #8c5e00;
+    --warn-bg: #fff3d6;
+    --bad-text: #b03030;
+    --bad-bg: #fbe8e8;
+    --s1: #3e78c2;
+    --s2: #1f9e9a;
+    --s3: #8a63c9;
+    --s4: #6b7788;
+  }
+}
