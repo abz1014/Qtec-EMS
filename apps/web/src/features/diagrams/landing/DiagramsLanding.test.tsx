@@ -122,12 +122,12 @@ describe('DiagramsLanding', () => {
     renderLanding();
     const svg = await screen.findByRole('group', { name: 'Single-line diagram' });
     const one = within(svg).getByRole('link', {
-      name: /^Meter One, Online, power 12\.5 kW, energy today 100/,
+      name: /^Meter One\s*12\.5 kW · 100 kWh/,
     });
     expect(one).toHaveAttribute('href', '/diagrams/devices/d1');
     // offline: dash and the offline state, never a stale figure
     const two = within(svg).getByRole('link', {
-      name: /^Meter Two, Never connected, power —, energy today —/,
+      name: /^Meter Two\s*— · —/,
     });
     expect(two).toHaveAttribute('data-tone', 'bad');
     // retired hidden by default, unassigned in the side list
@@ -135,18 +135,18 @@ describe('DiagramsLanding', () => {
     const side = screen.getByRole('list', { name: 'Unassigned meters' });
     expect(within(side).getByRole('link', { name: 'Spare Meter' })).toBeVisible();
     fireEvent.click(screen.getByLabelText('Show retired meters'));
-    expect(within(svg).getByRole('link', { name: /^Old Meter, Retired/ })).toBeVisible();
+    expect(within(svg).getByRole('link', { name: /^Old Meter\s*— · —/ })).toBeVisible();
   });
 
   it('clicking an area highlights it and filters the cards', async () => {
     vi.stubGlobal('fetch', vi.fn(stub()));
     renderLanding();
     const svg = await screen.findByRole('group', { name: 'Single-line diagram' });
-    fireEvent.click(within(svg).getByRole('button', { name: /^Beta, area/ }));
+    fireEvent.click(within(svg).getByRole('button', { name: /^Beta\s*AREA/ }));
     const sub = await screen.findByRole('region', { name: 'Beta' });
     expect(within(sub).getByRole('link', { name: /^Beta One/ })).toBeVisible();
     expect(within(sub).queryByRole('link', { name: /^Meter One/ })).toBeNull();
-    expect(within(svg).getByRole('button', { name: /^Beta, area.*Selected/ })).toHaveAttribute(
+    expect(within(svg).getByRole('button', { name: /^Beta\s*AREA/ })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

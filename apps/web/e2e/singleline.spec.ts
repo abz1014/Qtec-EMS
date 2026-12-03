@@ -35,7 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
       // offline meter: dash and the offline tone
       const workshop = svg.getByRole('link', { name: /^Workshop/ });
       await expect(workshop).toHaveAttribute('data-tone', 'bad');
-      await expect(workshop).toHaveAccessibleName(/power —/);
+      await expect(workshop).toHaveAccessibleName(/— · \d/);
       await expect(main).toHaveAttribute('data-tone', 'ok');
 
       // page itself never overflows horizontally; the diagram scrolls inside its own region
@@ -78,7 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
 
       // area click: highlight and filter the cards
-      const area = svg.getByRole('button', { name: /^Production, area/ });
+      const area = svg.getByRole('button', { name: /^Production\s*AREA/ });
       await area.scrollIntoViewIfNeeded();
       await area.click();
       await expect(page).toHaveURL(/node=prod/);

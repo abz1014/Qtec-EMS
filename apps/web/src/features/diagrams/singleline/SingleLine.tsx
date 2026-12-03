@@ -8,7 +8,6 @@ import { layoutSingleLine, type SlNode } from './layout';
 import './singleline.css';
 
 const ZOOMS = [0.5, 0.65, 0.8, 1, 1.25, 1.5, 2];
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 type Tone = 'ok' | 'bad' | 'idle';
 const TONE: Record<Tone, { stroke: string; fill: string; text: string }> = {
@@ -83,13 +82,14 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
     const v = viewOf(row, n.retired);
     const t = TONE[v.tone];
     const href = `/diagrams/devices/${encodeURIComponent(n.deviceId ?? '')}`;
-    const label = `${n.name}${n.isTotal ? ' (incomer)' : ''}, ${v.stateLabel}, power ${v.kw}, energy today ${v.kwh}`;
+    // the name comes from the visible text (an aria-label that differs from it fails axe); state goes in the description
+    const label = v.stateLabel;
     const go = () => navigate(href);
     return (
       <a
         key={n.id}
         href={href}
-        aria-label={label}
+        aria-description={label}
         data-testid={`sl-meter-${n.deviceId}`}
         data-tone={v.tone}
         className="sl-node"
@@ -100,7 +100,6 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
           go();
         }}
       >
-        <title>{label}</title>
         <rect
           className="sl-box"
           x={n.x}
@@ -125,14 +124,18 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
           strokeWidth={1.5}
           fill="none"
         />
+        <clipPath id={`sl-c-${n.id}`}>
+          <rect x={n.x + 48} y={n.y} width={n.w - 56} height={n.h} />
+        </clipPath>
         <text
+          clipPath={`url(#sl-c-${n.id})`}
           x={n.x + 48}
           y={n.y + 20}
           fontSize={13}
           fontWeight={600}
           style={{ fill: 'var(--ink)' }}
         >
-          {clip(n.name, 22)}
+          {n.name}
         </text>
         <text
           x={n.x + 48}
@@ -166,14 +169,15 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
     const count = n.subtree.filter(
       (id) => layout.nodes.find((m) => m.id === id)?.kind === 'meter',
     ).length;
-    const label = `${n.name}, ${n.kind}, ${count} ${count === 1 ? 'meter' : 'meters'}. ${on ? 'Selected, press to clear' : 'Press to show its meters'}`;
+    const caption = `${n.kind === 'site' ? 'SITE BUS' : n.kind.toUpperCase()} · ${count} ${count === 1 ? 'meter' : 'meters'}`;
+    const label = on ? 'Selected, press to clear' : 'Press to show its meters';
     return (
       <g
         key={n.id}
         role="button"
         tabIndex={0}
         aria-pressed={on}
-        aria-label={label}
+        aria-description={label}
         data-testid={`sl-group-${n.id}`}
         className="sl-node"
         opacity={dim(n.id)}
@@ -185,7 +189,6 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
           }
         }}
       >
-        <title>{label}</title>
         <rect
           x={n.x}
           y={n.y}
@@ -198,18 +201,21 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
           }}
           strokeWidth={on ? 2 : 1}
         />
+        <clipPath id={`sl-c-${n.id}`}>
+          <rect x={n.x + 12} y={n.y} width={n.w - 20} height={n.h} />
+        </clipPath>
         <text
+          clipPath={`url(#sl-c-${n.id})`}
           x={n.x + 12}
           y={n.y + 17}
           fontSize={13}
           fontWeight={600}
           style={{ fill: 'var(--ink)' }}
         >
-          {clip(n.name, 24)}
+          {n.name}
         </text>
         <text x={n.x + 12} y={n.y + 32} fontSize={10.5} style={{ fill: 'var(--muted)' }}>
-          {n.kind === 'site' ? 'SITE BUS' : n.kind.toUpperCase()} · {count}{' '}
-          {count === 1 ? 'meter' : 'meters'}
+          {caption}
         </text>
       </g>
     );
@@ -246,66 +252,68 @@ export function SingleLine({ hierarchy, rows, showRetired, selected, onSelect }:
           100%
         </button>
       </div>
-      <div
-        ref={scroller}
-        tabIndex={0}
-        role="region"
-        aria-label="Single-line diagram. Scroll to pan; plus and minus keys zoom."
-        onKeyDown={onKey}
-        className="max-h-[70vh] overflow-auto rounded-lg border border-[var(--line-solid)] bg-[var(--surface)] focus-visible:outline focus-visible:outline-2"
-        data-testid="sl-scroller"
-      >
-        <svg
-          role="group"
-          aria-label="Single-line diagram"
-          width={layout.width * zoom}
-          height={layout.height * zoom}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          style={{ display: 'block' }}
-          data-testid="sl-svg"
+      <div className="rounded-lg border border-[var(--line-solid)] bg-[var(--surface)]">
+        <div
+          ref={scroller}
+          tabIndex={0}
+          role="region"
+          aria-label="Single-line diagram. Scroll to pan; plus and minus keys zoom."
+          onKeyDown={onKey}
+          className="max-h-[70vh] overflow-auto rounded-lg focus-visible:outline focus-visible:outline-2"
+          data-testid="sl-scroller"
         >
-          <g aria-hidden="true" fill="none" style={{ stroke: 'var(--muted)' }} strokeWidth={1.5}>
-            {layout.buses.map((b) => {
-              const parent = layout.nodes.find((n) => n.id === b.parentId)!;
-              const dimmed = lit && !lit.has(b.parentId);
-              const single = b.childIds.length === 1 && b.y1 === b.fromY;
-              return (
-                <g key={b.parentId} opacity={dimmed ? 0.5 : 1}>
-                  <path d={`M ${b.fromX} ${b.fromY} H ${b.x}`} />
-                  {/* the busbar (a lone aligned child needs none) */}
-                  {!single && (
-                    <path
-                      d={`M ${b.x} ${Math.min(b.y1, b.fromY)} V ${Math.max(b.y2, b.fromY)}`}
-                      strokeWidth={parent.kind === 'site' ? 6 : 4}
-                      strokeLinecap="round"
-                      style={{ stroke: 'var(--ink)' }}
-                    />
-                  )}
-                  {b.childIds.map((cid) => {
-                    const c = layout.nodes.find((n) => n.id === cid)!;
-                    const cy = c.y + c.h / 2;
-                    const mid = (b.x + c.x) / 2;
-                    return (
-                      <g key={cid}>
-                        <path d={`M ${b.x} ${cy} H ${c.x}`} />
-                        {/* breaker symbol */}
-                        <rect
-                          x={mid - 5}
-                          y={cy - 5}
-                          width={10}
-                          height={10}
-                          rx={1}
-                          style={{ fill: 'var(--surface)', stroke: 'var(--muted)' }}
-                        />
-                      </g>
-                    );
-                  })}
-                </g>
-              );
-            })}
-          </g>
-          {layout.nodes.map((n) => (n.kind === 'meter' ? meterNode(n) : groupNode(n)))}
-        </svg>
+          <svg
+            role="group"
+            aria-label="Single-line diagram"
+            width={layout.width * zoom}
+            height={layout.height * zoom}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            style={{ display: 'block' }}
+            data-testid="sl-svg"
+          >
+            <g aria-hidden="true" fill="none" style={{ stroke: 'var(--muted)' }} strokeWidth={1.5}>
+              {layout.buses.map((b) => {
+                const parent = layout.nodes.find((n) => n.id === b.parentId)!;
+                const dimmed = lit && !lit.has(b.parentId);
+                const single = b.childIds.length === 1 && b.y1 === b.fromY;
+                return (
+                  <g key={b.parentId} opacity={dimmed ? 0.5 : 1}>
+                    <path d={`M ${b.fromX} ${b.fromY} H ${b.x}`} />
+                    {/* the busbar (a lone aligned child needs none) */}
+                    {!single && (
+                      <path
+                        d={`M ${b.x} ${Math.min(b.y1, b.fromY)} V ${Math.max(b.y2, b.fromY)}`}
+                        strokeWidth={parent.kind === 'site' ? 6 : 4}
+                        strokeLinecap="round"
+                        style={{ stroke: 'var(--ink)' }}
+                      />
+                    )}
+                    {b.childIds.map((cid) => {
+                      const c = layout.nodes.find((n) => n.id === cid)!;
+                      const cy = c.y + c.h / 2;
+                      const mid = (b.x + c.x) / 2;
+                      return (
+                        <g key={cid}>
+                          <path d={`M ${b.x} ${cy} H ${c.x}`} />
+                          {/* breaker symbol */}
+                          <rect
+                            x={mid - 5}
+                            y={cy - 5}
+                            width={10}
+                            height={10}
+                            rx={1}
+                            style={{ fill: 'var(--surface)', stroke: 'var(--muted)' }}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })}
+            </g>
+            {layout.nodes.map((n) => (n.kind === 'meter' ? meterNode(n) : groupNode(n)))}
+          </svg>
+        </div>
       </div>
     </div>
   );
