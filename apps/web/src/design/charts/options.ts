@@ -82,6 +82,8 @@ export interface Limit {
   value: number;
   label: string;
   color?: string;
+  /** Decimals in the label (default 0; use 2 for a 50.50 Hz band edge). */
+  digits?: number;
 }
 
 /** Dashed limit line with a rounded label tag at the right end. */
@@ -94,7 +96,7 @@ export function limitMarkLine(limits: Limit[], p: ChartPalette, unit = '') {
       label: {
         show: true,
         position: 'insideEndTop' as const,
-        formatter: `${l.label} ${formatValue(l.value, unit, 0)}`,
+        formatter: `${l.label} ${formatValue(l.value, unit, l.digits ?? 0)}`,
         color: '#ffffff',
         backgroundColor: l.color ?? p.bad,
         borderRadius: 8,

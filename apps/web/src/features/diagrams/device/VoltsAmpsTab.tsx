@@ -177,7 +177,7 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                     {fmtNumber(lim.vll.value, 1)}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                    {lim.rated ? `rated ${fmtNumber(lim.rated.value, 1)}` : 'rating not set'}
+                    {lim.rated ? `rated ${fmtNumber(lim.rated.value, 1)}` : '—'}
                   </td>
                   <td colSpan={4} className="px-3 py-2 text-xs">
                     Limits: L-N {fmtNumber(lnLo, 1)}–{fmtNumber(lnHi, 1)} V · L-L{' '}
@@ -368,11 +368,11 @@ function TrendPanel({
         return lim.rated ? [{ value: lim.rated.value, label: 'Rated' }] : [];
       case 'freq':
         return [
-          { value: lim.freqNominal.value - lim.freqTol.value, label: 'Min' },
-          { value: lim.freqNominal.value + lim.freqTol.value, label: 'Max' },
+          { value: lim.freqNominal.value - lim.freqTol.value, label: 'Min', digits: 2 },
+          { value: lim.freqNominal.value + lim.freqTol.value, label: 'Max', digits: 2 },
         ];
       case 'pf_total':
-        return [{ value: lim.pfMin.value, label: 'Min' }];
+        return [{ value: lim.pfMin.value, label: 'Min', digits: 2 }];
       default:
         return [];
     }
