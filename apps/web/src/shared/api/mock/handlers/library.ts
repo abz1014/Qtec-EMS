@@ -1,6 +1,8 @@
 import {
   CreateLibraryItemRequestSchema,
   DashboardDocSchema,
+  EnergyUsageReportDocSchema,
+  REPORT_SCHEMA_VERSION,
   RenameLibraryItemRequestSchema,
   hasPermission,
   type LibraryItem,
@@ -120,6 +122,9 @@ function save(items: Stored[]): void {
 const err = (status: number, error: string, message: string, details?: unknown) =>
   json({ statusCode: status, error, message, ...(details ? { details } : {}) }, status);
 
+const docSchema = (kind: string) =>
+  kind === 'report' ? EnergyUsageReportDocSchema : DashboardDocSchema;
+
 const withEtag = (item: LibraryItem, status = 200) =>
   new Response(JSON.stringify(item), {
     status,
@@ -199,7 +204,7 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
     return new Response(null, { status: 204 });
   }
   if (method === 'PUT') {
-    const doc = DashboardDocSchema.safeParse((body as { doc?: unknown } | undefined)?.doc);
+    const doc = docSchema(cur.kind).safeParse((body as { doc?: unknown } | undefined)?.doc);
     if (!doc.success) return err(400, 'Bad Request', `doc: ${doc.error.message}`);
     items[idx] = { ...cur, doc: doc.data, revision: cur.revision + 1, updatedAt: now };
   } else {
@@ -223,7 +228,7 @@ function create(body: unknown): Response {
   const b = parsed.data;
   const denied = mayWrite({ scope: b.scope });
   if (denied) return denied;
-  const doc = DashboardDocSchema.safeParse(b.doc);
+  const doc = docSchema(b.kind).safeParse(b.doc);
   if (!doc.success) return err(400, 'Bad Request', `doc: ${doc.error.message}`);
   const now = new Date().toISOString();
   const item: Stored = {
@@ -235,7 +240,7 @@ function create(body: unknown): Response {
     ownerName: mockUser().displayName,
     name: b.name,
     folder: b.folder,
-    schemaVersion: 1,
+    schemaVersion: b.kind === 'report' ? REPORT_SCHEMA_VERSION : 1,
     revision: 1,
     createdAt: now,
     updatedAt: now,

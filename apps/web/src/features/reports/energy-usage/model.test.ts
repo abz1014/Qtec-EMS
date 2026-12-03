@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import { EnergyUsageReportDocSchema, type NodeEnergy } from '@qtech-ems/contracts';
+import { mockHandlers } from '@/shared/api/mock/handlers';
+import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
+import { resolveSources } from '@/shared/hierarchy';
+import { toSiteIso } from '@/features/energy/model';
+import {
+  REPORT_PRESETS,
+  buildEnergyUsageReport,
+  defaultRollup,
+  reportCsv,
+  reportRange,
+  type ReportPreset,
+} from './model';
+
+const ask = async (search: string): Promise<NodeEnergy> => {
+  const path = '/energy/nodes';
+  const url = new URL(`http://x/api/v1${path}${search}`);
+  for (const h of mockHandlers) {
+    const r = h({ path, url, method: 'GET', headers: new Headers() });
+    if (r) return r.json();
+  }
+  throw new Error('no handler');
+};
+
+// 15 Dec 2026, 12:00 PKT
+const NOW = Date.UTC(2026, 11, 15, 7, 0, 0);
+
+describe('report ranges', () => {
+  it('Last month is the previous calendar month in site time, end exclusive', () => {
+    const r = reportRange('last_month', NOW)!;
+    expect(toSiteIso(r.from)).toBe('2026-11-01T00:00:00+05:00');
+    expect(toSiteIso(r.to)).toBe('2026-12-01T00:00:00+05:00');
+    const jan = reportRange('last_month', Date.UTC(2027, 0, 3))!;
+    expect(toSiteIso(jan.from)).toBe('2026-12-01T00:00:00+05:00');
+    expect(toSiteIso(jan.to)).toBe('2027-01-01T00:00:00+05:00');
+  });
+
+  it('offers Today to Last month plus Custom; custom needs a valid range', () => {
+    expect(REPORT_PRESETS.map((p) => p.key)).toEqual([
+      'today',
+      'yesterday',
+      '7d',
+      'month',
+      '30d',
+      'last_month',
+      'custom',
+    ]);
+    expect(reportRange('custom', NOW, { from: '2026-12-05', to: '2026-12-01' })).toBeNull();
+    const c = reportRange('custom', NOW, { from: '2026-12-01', to: '2026-12-03' })!;
+    expect(toSiteIso(c.to)).toBe('2026-12-04T00:00:00+05:00');
+    expect(defaultRollup('today' as ReportPreset)).toBe('hour');
+    expect(defaultRollup('last_month')).toBe('day');
+  });
+});
+
+describe('Energy usage report', () => {
+  const h = mockHierarchy();
+  const range = reportRange('7d', Date.now())!;
+  const run = async () => {
+    const data = await ask(
+      `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
+    );
+    const ids = ['main', 'prod', 'air', 'util'];
+    const sources = resolveSources(ids, h);
+    return {
+      data,
+      sources,
+      doc: buildEnergyUsageReport({
+        data,
+        sources,
+        siteId: 'site1',
+        siteName: 'Demo Plant',
+        generatedBy: 'Tester',
+        now: Date.now(),
+        preset: '7d',
+        range,
+        rollup: 'day',
+        includeQuality: true,
+      }),
+    };
+  };
+
+  it('every source total equals the energy service total for that node', async () => {
+    const { data, doc } = await run();
+    expect(EnergyUsageReportDocSchema.safeParse(doc).success).toBe(true);
+    for (const s of doc.sources) {
+      const node = data.nodes.find((n) => n.nodeId === s.id)!;
+      expect(node.total).not.toBeNull();
+      expect(s.total).toBeCloseTo(node.total as number, 3);
+    }
+    const inc = doc.sources.find((s) => s.id === 'main')!;
+    const plant = data.nodes.find((n) => n.nodeId === 'main')!;
+    expect(inc.total).toBe(Math.round((plant.total as number) * 1000) / 1000);
+  });
+
+  it('per-day cells add up to the source total (nothing re-counted)', async () => {
+    const { doc } = await run();
+    doc.sources.forEach((s, k) => {
+      const sum = doc.buckets.reduce((a, b) => a + (b.values[k] ?? 0), 0);
+      expect(sum).toBeCloseTo(s.total as number, 1);
+    });
+  });
+
+  it('CSV has a header block, the table, a totals row and the quality notes', async () => {
+    const { doc } = await run();
+    const csv = reportCsv(doc);
+    expect(csv).toContain('Site,Demo Plant');
+    expect(csv).toContain('Time zone,Asia/Karachi');
+    expect(csv).toContain('period_start,Main Incomer (kWh)');
+    const totalLine = csv.split('\r\n').find((l) => l.startsWith('Total over the period'))!;
+    expect(totalLine).toContain((doc.sources[0]!.total as number).toFixed(3));
+    expect(csv).toContain('Data quality notes');
+  });
+
+  it('notes are empty when not requested', async () => {
+    const { data, sources } = await run();
+    const doc = buildEnergyUsageReport({
+      data,
+      sources,
+      siteId: 'site1',
+      siteName: 'S',
+      generatedBy: 'T',
+      now: Date.now(),
+      preset: '7d',
+      range,
+      rollup: 'day',
+      includeQuality: false,
+    });
+    expect(doc.notes).toEqual([]);
+    expect(reportCsv(doc)).not.toContain('Data quality notes');
+  });
+});
