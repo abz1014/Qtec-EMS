@@ -1,3 +1,5 @@
+import { fmtSiteDateTime } from '@/shared/lib/time';
+
 /** Tooltip/axis helpers: tabular numbers with units, period and timezone subtitle. */
 const nf = (v: number, digits = 1) =>
   v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: digits });
@@ -18,13 +20,18 @@ interface TipItem {
   value?: unknown;
   marker?: string;
   axisValueLabel?: string;
+  axisValue?: unknown;
 }
 
 /** Tooltip formatter: right-aligned tabular-nums values with units; nulls read "No data". */
 export function tooltipFormatter(unit = '', digits = 1) {
   return (params: unknown): string => {
     const items = (Array.isArray(params) ? params : [params]) as TipItem[];
-    const head = items[0]?.axisValueLabel ? `<div>${esc(items[0].axisValueLabel)}</div>` : '';
+    // time axes carry a real epoch: format it in site time, never in the browser's zone
+    const av = items[0]?.axisValue;
+    const label =
+      typeof av === 'number' && av > 1e11 ? fmtSiteDateTime(av) : items[0]?.axisValueLabel;
+    const head = label ? `<div>${esc(label)}</div>` : '';
     const rows = items
       .map((it) => {
         const raw = Array.isArray(it.value) ? it.value[it.value.length - 1] : it.value;

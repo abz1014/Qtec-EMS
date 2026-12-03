@@ -123,9 +123,6 @@ export function rangeWindow(range: TrendRangeKey, now = Date.now()): { from: str
   return { from: new Date(now - r.ms).toISOString(), to: new Date(now).toISOString() };
 }
 
-/** Pakistan has no DST: UTC+5 all year. Shifting timestamps lets ECharts' UTC axis show site time. */
-export const PKT_OFFSET_MS = 5 * 3_600_000;
-
 export type SeriesPoint = [x: number, y: number | null];
 
 export interface TrendSeries {
@@ -141,7 +138,8 @@ export interface TrendSeries {
 const STEP_MS = { '1m': 60_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
 
 /**
- * Turn API points (plus optional live-tail points) into chart series in site time.
+ * Turn API points (plus optional live-tail points) into chart series. x is the real epoch (ms); site-time
+ * formatting happens only at display (shared/lib/time).
  * Buckets without good samples (null avg) and holes longer than 1.5 steps become null,
  * so the line breaks instead of bridging a gap.
  */
@@ -159,7 +157,7 @@ export function buildTrendSeries(
   let hasData = false;
 
   const gap = (t: number) => {
-    const x = t + PKT_OFFSET_MS;
+    const x = t;
     avg.push([x, null]);
     bandLow.push([x, null]);
     bandSpan.push([x, null]);
@@ -170,7 +168,7 @@ export function buildTrendSeries(
     if (!Number.isFinite(t)) continue;
     if (prevT !== null && t - prevT > step * 1.5) gap(prevT + step);
     prevT = t;
-    const x = t + PKT_OFFSET_MS;
+    const x = t;
     if (p.avg === null || p.nGood === 0) {
       avg.push([x, null]);
       bandLow.push([x, null]);
@@ -197,22 +195,13 @@ export function buildTrendSeries(
     if (lastT !== null && s.t - lastT > Math.max(step * 1.5, 120_000)) gap(lastT + 1000);
     lastT = s.t;
     hasData = true;
-    const x = s.t + PKT_OFFSET_MS;
+    const x = s.t;
     avg.push([x, s.v]);
     bandLow.push([x, null]);
     bandSpan.push([x, null]);
   }
 
   return { avg, bandLow, bandSpan, hasBand, hasData };
-}
-
-/** Format a PKT-shifted x value (see PKT_OFFSET_MS) as "02 Dec, 14:32:05" or time only. */
-export function fmtShifted(x: number, withSeconds = false, withDate = true): string {
-  const d = new Date(x);
-  const p = (n: number) => String(n).padStart(2, '0');
-  const mon = d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  const time = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${withSeconds ? `:${p(d.getUTCSeconds())}` : ''}`;
-  return withDate ? `${p(d.getUTCDate())} ${mon}, ${time}` : time;
 }
 
 /* ---------------- Readings table ---------------- */
@@ -227,7 +216,7 @@ export const TAG_LABELS: Record<string, string> = {
   pf_total: 'Power factor total',
   pf_total_lead: 'Power factor lead flag',
   p_dmd_present: 'Demand present',
-  p_dmd_peak: 'Demand peak',
+  p_dmd_peak: 'Peak demand (meter register)',
   v_an: 'Voltage L1-N',
   v_bn: 'Voltage L2-N',
   v_cn: 'Voltage L3-N',

@@ -68,7 +68,7 @@ function Tile({
         <span className="q-val text-3xl font-semibold">{value}</span>
         {unit && <span className="text-xs font-medium text-muted">{unit}</span>}
       </div>
-      {note && <div className="mt-1 text-[11px] text-muted">{note}</div>}
+      {note && <div className="mt-1 truncate text-[11px] text-muted">{note}</div>}
     </div>
   );
 }
@@ -334,7 +334,7 @@ export function EnergyPage() {
                 )}
               </div>
               <Tile
-                label={`Peak ${effGrain}`}
+                label={`Highest ${effGrain} ${info.unit}`}
                 value={model.peak ? peak.text : 'No data'}
                 unit={model.peak ? peak.unit : undefined}
                 note={model.peak?.label}
@@ -383,7 +383,7 @@ export function EnergyPage() {
             <div
               className="overflow-x-auto"
               role="region"
-              aria-label="Per-meter ranking table"
+              aria-label="Ranking by meter table"
               tabIndex={0}
             >
               <table className="w-full min-w-[520px] text-sm">
@@ -399,7 +399,7 @@ export function EnergyPage() {
                       Share
                     </th>
                     <th scope="col" className="py-2 pr-3 text-right font-semibold">
-                      Peak {effGrain}
+                      Highest {effGrain} ({info.unit})
                     </th>
                     <th scope="col" className="py-2 text-right font-semibold">
                       Data quality
