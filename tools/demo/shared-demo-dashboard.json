@@ -1,0 +1,18 @@
+{
+  "kind": "dashboard",
+  "scope": "shared",
+  "name": "Operations overview",
+  "folder": "Demo",
+  "doc": {
+    "id": "operations-overview",
+    "name": "Operations overview",
+    "schemaVersion": 1,
+    "gadgets": [
+      { "id": "load", "type": "kpi", "title": "Plant load", "span": 3, "sources": [], "options": {}, "compare": "none", "period": "today", "measurement": "p_total" },
+      { "id": "energy", "type": "energy_kpi", "title": "Energy today", "span": 3, "sources": [], "options": {}, "compare": "previous", "period": "today_over_yesterday", "measurement": "e_act_del" },
+      { "id": "fleet", "type": "fleet_health", "title": "Meters online", "span": 3, "sources": [], "options": {}, "compare": "none", "period": "today" },
+      { "id": "events", "type": "recent_events", "title": "Recent events", "span": 3, "sources": [], "options": {}, "compare": "none", "period": "today" },
+      { "id": "profile", "type": "line_profile", "title": "Load profile", "span": 12, "sources": [], "options": {}, "compare": "none", "period": "last_24h", "measurement": "p_total" }
+    ]
+  }
+}

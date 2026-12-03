@@ -15,3 +15,9 @@ Prerequisites: `pnpm install && pnpm -r build`, a PostgreSQL database with migra
 The admin password comes from a hidden prompt or from the first line of the file named by
 `EMS_ADMIN_PASSWORD_FILE`; it is never accepted as an argument. Without a seed the UI shows every meter as
 "Unassigned" and the balance as "not configured".
+
+## Shared demo dashboard
+
+`shared-demo-dashboard.json` is a Shared "Operations overview" dashboard that reads every enabled meter (empty
+sources). Mock mode (`vite --mode mock`) seeds it on first load. On a real API import it once:
+`./import-shared-dashboard.ps1 -BaseUrl http://127.0.0.1:3118 [-Site <id>]` (POST `/api/v1/library/items`; engineer or admin).
