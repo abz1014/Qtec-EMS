@@ -6,7 +6,7 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
-import { json, type MockHandler } from './types';
+import { json, notFound, type MockHandler } from './types';
 
 /** Demo names are examples only: the product is meter-agnostic and users build their own tree. */
 const DEMO_SITE = 'site1';
@@ -74,6 +74,28 @@ const DEMO_NODES: HierarchyDoc['nodes'] = [
 
 let doc: HierarchyDoc = { siteId: DEMO_SITE, nodes: DEMO_NODES };
 let revision = 1;
+interface Rev {
+  revision: number;
+  doc: HierarchyDoc;
+  createdBy: string;
+  createdAt: string;
+}
+let history: Rev[] = [
+  { revision: 1, doc, createdBy: 'engineer', createdAt: '2026-01-05T09:30:00.000Z' },
+];
+
+/** Test helper: back to the seeded demo hierarchy at revision 1. */
+export function resetMockHierarchy(): void {
+  doc = { siteId: DEMO_SITE, nodes: DEMO_NODES };
+  revision = 1;
+  history = [{ revision: 1, doc, createdBy: 'engineer', createdAt: '2026-01-05T09:30:00.000Z' }];
+}
+
+/** Test helper: another engineer saves, so the next If-Match is stale. */
+export function bumpMockHierarchyRevision(by = 'other.engineer'): void {
+  revision += 1;
+  history = [{ revision, doc, createdBy: by, createdAt: new Date().toISOString() }, ...history];
+}
 
 /** `?hierarchy=empty` shows a site nobody has configured yet (revision 0). */
 const emptyRequested = () =>
@@ -105,6 +127,29 @@ function respond(): HierarchyResponse {
 }
 
 export const hierarchyHandler: MockHandler = ({ path, method, body, headers }) => {
+  if (path === '/hierarchy/revisions') {
+    return json(
+      history.map(({ revision: r, createdBy, createdAt }) => ({
+        revision: r,
+        sha256: `mock-${r}`,
+        createdBy,
+        createdAt,
+      })),
+    );
+  }
+  const rev = /^\/hierarchy\/revisions\/(\d+)$/.exec(path);
+  if (rev) {
+    const r = history.find((h) => h.revision === Number(rev[1]));
+    return r
+      ? json({
+          revision: r.revision,
+          sha256: `mock-${r.revision}`,
+          createdBy: r.createdBy,
+          createdAt: r.createdAt,
+          doc: r.doc,
+        })
+      : notFound(`revision ${rev[1]} not found`);
+  }
   if (path !== '/hierarchy') return undefined;
   if (method === 'PUT') return putHierarchy(body, headers.get('If-Match'));
   return json(mockHierarchy());
@@ -146,5 +191,9 @@ function putHierarchy(body: unknown, ifMatch: string | null): Response {
     );
   doc = parsed.data;
   revision += 1;
+  history = [
+    { revision, doc, createdBy: 'engineer', createdAt: new Date().toISOString() },
+    ...history,
+  ];
   return json(respond());
 }

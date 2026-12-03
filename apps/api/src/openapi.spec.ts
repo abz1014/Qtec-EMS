@@ -53,6 +53,7 @@ describe('openapi.yaml', () => {
       '/hierarchy': ['get', 'put'],
       '/library/items': ['post'],
       '/library/items/{id}': ['get', 'put', 'patch', 'delete'],
+      '/settings/site/{id}': ['get', 'put'],
     };
     for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
       expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);
