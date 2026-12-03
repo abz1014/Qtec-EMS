@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
       test(`landing ${theme} ${vp.name}`, async ({ page }) => {
         const seen = watchPage(page);
         await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
-        await page.goto('/diagrams');
+        await page.goto('/diagrams?view=tree');
         await expect(page.getByRole('heading', { level: 1, name: 'Diagrams' })).toBeVisible();
         await expect(page.getByRole('link', { name: /^Main Incomer/ })).toBeVisible();
         await expect(page.getByRole('region', { name: 'Retired' })).toBeVisible();
@@ -100,7 +100,7 @@ for (const theme of ['light', 'dark'] as const) {
 test('retired device page shows the Retired badge (mock)', async ({ page }) => {
   await page.goto('/diagrams/devices/mtr-9');
   // the mock has no device for the retired id: the page reports not found, the landing carries the badge
-  await page.goto('/diagrams');
+  await page.goto('/diagrams?view=tree');
   await expect(
     page.getByRole('region', { name: 'Retired' }).getByText('Retired').first(),
   ).toBeVisible();

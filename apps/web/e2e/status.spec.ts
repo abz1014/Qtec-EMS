@@ -44,7 +44,7 @@ async function observe(page: Page) {
   out.dashboards = await row.textContent();
   await page.screenshot({ path: `${SHOTS}/status-dashboards.png`, fullPage: true });
 
-  await go(page, '/diagrams');
+  await go(page, '/diagrams?view=tree');
   const card = page.getByRole('link', { name: /Workshop/ }).first();
   await card.waitFor();
   out.diagrams = await card.textContent();
