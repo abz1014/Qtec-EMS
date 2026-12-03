@@ -1,12 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { useLiveConnection } from '@/shared/live/useLive';
 import { ThemeProvider } from './theme';
-
-function LiveBoot() {
-  useLiveConnection();
-  return null;
-}
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(
@@ -17,10 +11,7 @@ export function Providers({ children }: { children: ReactNode }) {
   );
   return (
     <ThemeProvider>
-      <QueryClientProvider client={client}>
-        <LiveBoot />
-        {children}
-      </QueryClientProvider>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </ThemeProvider>
   );
 }

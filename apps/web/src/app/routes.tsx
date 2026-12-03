@@ -4,6 +4,9 @@ import { eventsRoutes } from '@/features/events/routes';
 import { diagramsRoutes } from '@/features/diagrams/routes';
 import { overviewRoutes } from '@/features/overview/routes';
 import { reportsRoutes } from '@/features/reports/routes';
+import { accountRoutes } from '@/features/account/routes';
+import { usersRoutes } from '@/features/setup/users/routes';
+import { AuthRoot, LoginPage, RequireAuth } from './auth';
 import { SourcesPreviewPage } from '@/shared/hierarchy/SourcesPreviewPage';
 import { Shell } from './Shell';
 
@@ -27,18 +30,31 @@ export const legacyRedirects: RouteObject[] = [
 /** Each feature exports its own route array; compose them here and add a nav entry in nav.ts. */
 export const appRoutes: RouteObject[] = [
   {
-    element: <Shell />,
+    element: <AuthRoot />,
     children: [
-      ...overviewRoutes,
-      ...diagramsRoutes,
-      ...energyRoutes,
-      ...eventsRoutes,
-      ...reportsRoutes,
-      ...legacyRedirects,
-      ...(import.meta.env.VITE_MOCK === '1'
-        ? [{ path: '/dev/sources', element: <SourcesPreviewPage /> }]
-        : []),
-      { path: '*', element: <Navigate to="/dashboards" replace /> },
+      { path: '/login', element: <LoginPage /> },
+      {
+        element: <RequireAuth />,
+        children: [
+          {
+            element: <Shell />,
+            children: [
+              ...overviewRoutes,
+              ...diagramsRoutes,
+              ...energyRoutes,
+              ...eventsRoutes,
+              ...reportsRoutes,
+              ...usersRoutes,
+              ...accountRoutes,
+              ...legacyRedirects,
+              ...(import.meta.env.VITE_MOCK === '1'
+                ? [{ path: '/dev/sources', element: <SourcesPreviewPage /> }]
+                : []),
+              { path: '*', element: <Navigate to="/dashboards" replace /> },
+            ],
+          },
+        ],
+      },
     ],
   },
 ];
