@@ -5,6 +5,8 @@ export interface ApiErrorBody {
   statusCode: number;
   error: string;
   message: string;
+  /** Structured extras: `{issues}` on 422 hierarchy validation, `{currentRevision}` on 409. */
+  details?: unknown;
 }
 
 /** GET /api/v1/health */

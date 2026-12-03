@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { HierarchyNode, HierarchyKind, layoutHierarchy } from '@qtech-ems/contracts';
 import { AppDbService } from './app-db.service';
 import {
   AuditEvent,
   AuditRecord,
   AuditRepository,
   DuplicateError,
+  HierarchyReplaceResult,
+  HierarchyRepository,
+  HierarchyRevisionRecord,
+  HierarchyState,
   NewSession,
   NewUser,
   Role,
@@ -13,6 +18,7 @@ import {
   SessionRepository,
   SettingRecord,
   SettingsRepository,
+  SiteDevice,
   UserRecord,
   UserRepository,
 } from './app.repositories';
@@ -334,6 +340,157 @@ export class PgAuditRepository implements AuditRepository {
   }
 }
 
+interface NodeRow {
+  id: string;
+  parent_id: string | null;
+  kind: HierarchyKind;
+  name: string;
+  device_id: string | null;
+  is_total: boolean;
+  sort_order: number;
+  path: string;
+  depth: number;
+}
+
+interface RevisionRow {
+  id: string;
+  sha256: string;
+  doc: unknown;
+  created_by: string;
+  created_at: Date;
+}
+
+const toRevision = (r: RevisionRow): HierarchyRevisionRecord => ({
+  revision: Number(r.id),
+  sha256: r.sha256,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+  doc: r.doc,
+});
+
+/**
+ * `site` and `device` belong to the collector and live in the history schema; the app pool's
+ * search_path is `app`, so they are schema-qualified (T-SQL equivalent: dbo.site, dbo.device).
+ */
+export class PgHierarchyRepository implements HierarchyRepository {
+  constructor(private readonly db: AppDbService) {}
+
+  async siteExists(siteId: string): Promise<boolean> {
+    const rows = await this.db.query('SELECT 1 FROM public.site WHERE id = $1', [siteId]);
+    return rows.length > 0;
+  }
+
+  async listSiteIds(): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>('SELECT id FROM public.site ORDER BY id');
+    return rows.map((r) => r.id);
+  }
+
+  async listSiteDevices(siteId: string): Promise<SiteDevice[]> {
+    return this.db.query<SiteDevice>(
+      'SELECT id, name, enabled FROM public.device WHERE site_id = $1 ORDER BY id',
+      [siteId],
+    );
+  }
+
+  async getCurrent(siteId: string): Promise<HierarchyState> {
+    const rev = await this.db.query<{ id: string }>(
+      'SELECT id FROM hierarchy_revision WHERE site_id = $1 ORDER BY id DESC LIMIT 1',
+      [siteId],
+    );
+    const rows = await this.db.query<NodeRow>(
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, path, depth
+         FROM hierarchy_node WHERE site_id = $1 ORDER BY depth, sort_order, id`,
+      [siteId],
+    );
+    const nodes = layoutHierarchy(
+      rows.map((r) => ({
+        id: r.id,
+        parentId: r.parent_id,
+        kind: r.kind,
+        name: r.name,
+        deviceId: r.device_id,
+        isTotal: r.is_total,
+        sortOrder: r.sort_order,
+      })),
+    );
+    return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
+  }
+
+  async replace(
+    siteId: string,
+    expectedRevision: number,
+    nodes: readonly HierarchyNode[],
+    doc: unknown,
+    sha256: string,
+    createdBy: string,
+  ): Promise<HierarchyReplaceResult> {
+    return this.db.transaction<HierarchyReplaceResult>(async (tx) => {
+      // Serialise concurrent saves of the same site (T-SQL: sp_getapplock).
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`hierarchy:${siteId}`]);
+      const cur = await tx.query<{ id: string; sha256: string }>(
+        'SELECT id, sha256 FROM hierarchy_revision WHERE site_id = $1 ORDER BY id DESC LIMIT 1',
+        [siteId],
+      );
+      const current = cur[0] ? Number(cur[0].id) : 0;
+      if (current !== expectedRevision) return { kind: 'conflict', currentRevision: current };
+      if (cur[0] && cur[0].sha256 === sha256) {
+        return { kind: 'ok', revision: current, changed: false };
+      }
+      await tx.execute('DELETE FROM hierarchy_node WHERE site_id = $1', [siteId]);
+      for (const n of nodes) {
+        // `nodes` is parents-first, so the self-FK is satisfied row by row.
+        await tx.execute(
+          `INSERT INTO hierarchy_node
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, path, depth)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            siteId,
+            n.id,
+            n.parentId,
+            n.kind,
+            n.name,
+            n.deviceId,
+            n.isTotal,
+            n.sortOrder,
+            n.path,
+            n.depth,
+          ],
+        );
+      }
+      const ins = await tx.query<{ id: string }>(
+        `INSERT INTO hierarchy_revision (site_id, sha256, doc, created_by)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [siteId, sha256, JSON.stringify(doc), createdBy],
+      );
+      return { kind: 'ok', revision: Number(ins[0].id), changed: true };
+    });
+  }
+
+  async listRevisions(siteId: string, limit: number, before?: number) {
+    const rows = await this.db.query<RevisionRow>(
+      `SELECT id::text AS id, sha256, created_by, created_at
+         FROM hierarchy_revision
+        WHERE site_id = $1 AND ($3::bigint IS NULL OR id < $3::bigint)
+        ORDER BY id DESC LIMIT $2`,
+      [siteId, limit, before ?? null],
+    );
+    return rows.map((r) => {
+      const { doc: _doc, ...rest } = toRevision(r);
+      void _doc;
+      return rest;
+    });
+  }
+
+  async getRevision(siteId: string, revision: number): Promise<HierarchyRevisionRecord | null> {
+    const rows = await this.db.query<RevisionRow>(
+      `SELECT id::text AS id, sha256, doc, created_by, created_at
+         FROM hierarchy_revision WHERE site_id = $1 AND id = $2`,
+      [siteId, revision],
+    );
+    return rows[0] ? toRevision(rows[0]) : null;
+  }
+}
+
 /** All app-schema repositories on one write pool; the module exposes each under its abstract token. */
 @Injectable()
 export class PgAppRepositories {
@@ -341,11 +498,13 @@ export class PgAppRepositories {
   readonly sessions: SessionRepository;
   readonly settings: SettingsRepository;
   readonly audit: AuditRepository;
+  readonly hierarchy: HierarchyRepository;
 
   constructor(db: AppDbService) {
     this.users = new PgUserRepository(db);
     this.sessions = new PgSessionRepository(db);
     this.settings = new PgSettingsRepository(db);
     this.audit = new PgAuditRepository(db);
+    this.hierarchy = new PgHierarchyRepository(db);
   }
 }

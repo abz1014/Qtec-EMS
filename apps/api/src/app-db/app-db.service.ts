@@ -1,7 +1,13 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { Pool, QueryResultRow } from 'pg';
+import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
+
+/** Statement executor bound to one transaction. */
+export interface AppTx {
+  query<T extends QueryResultRow>(text: string, params?: unknown[]): Promise<T[]>;
+  execute(text: string, params?: unknown[]): Promise<number>;
+}
 
 /**
  * Small write pool for the API-owned `app` schema (users, sessions, settings, audit, ...).
@@ -36,6 +42,30 @@ export class AppDbService implements OnModuleDestroy {
   async execute(text: string, params: unknown[] = []): Promise<number> {
     const res = await this.pool.query(text, params);
     return res.rowCount ?? 0;
+  }
+
+  /**
+   * Run `fn` inside one transaction on a dedicated connection (COMMIT on success, ROLLBACK when it
+   * throws). The callback gets a client-bound executor with the same query/execute shape.
+   */
+  async transaction<R>(fn: (tx: AppTx) => Promise<R>): Promise<R> {
+    const client: PoolClient = await this.pool.connect();
+    const tx: AppTx = {
+      query: async <T extends QueryResultRow>(text: string, params: unknown[] = []) =>
+        (await client.query<T>(text, params)).rows,
+      execute: async (text, params = []) => (await client.query(text, params)).rowCount ?? 0,
+    };
+    try {
+      await client.query('BEGIN');
+      const result = await fn(tx);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
