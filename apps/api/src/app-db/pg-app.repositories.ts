@@ -156,6 +156,15 @@ export class PgUserRepository implements UserRepository {
     return Number(rows[0].n);
   }
 
+  async setDisplayName(id: string, displayName: string): Promise<boolean> {
+    return (
+      (await this.db.execute('UPDATE app_user SET display_name = $2 WHERE id = $1', [
+        id,
+        displayName,
+      ])) > 0
+    );
+  }
+
   async setRole(id: string, role: Role): Promise<boolean> {
     return (await this.db.execute('UPDATE app_user SET role = $2 WHERE id = $1', [id, role])) > 0;
   }

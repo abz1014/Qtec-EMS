@@ -39,6 +39,7 @@ export abstract class UserRepository {
   abstract count(): Promise<number>;
   /** Number of enabled admins (the API refuses to start remote without one). */
   abstract countActiveAdmins(): Promise<number>;
+  abstract setDisplayName(id: string, displayName: string): Promise<boolean>;
   abstract setRole(id: string, role: Role): Promise<boolean>;
   abstract setDisabled(id: string, disabled: boolean): Promise<boolean>;
   abstract setPassword(id: string, passwordHash: string): Promise<boolean>;

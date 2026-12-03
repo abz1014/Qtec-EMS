@@ -24,12 +24,23 @@ describe('openapi.yaml', () => {
         '/auth/me',
         '/auth/sessions',
         '/auth/sessions/{id}',
+        '/auth/password',
+        '/users',
+        '/users/{id}',
+        '/users/{id}/password',
+        '/users/{id}/sessions',
+        '/audit',
       ].sort(),
     );
     const methods: Record<string, string[]> = {
       '/auth/login': ['post'],
       '/auth/logout': ['post'],
       '/auth/sessions/{id}': ['delete'],
+      '/auth/password': ['post'],
+      '/users': ['get', 'post'],
+      '/users/{id}': ['patch'],
+      '/users/{id}/password': ['post'],
+      '/users/{id}/sessions': ['delete'],
     };
     for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
       expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);
