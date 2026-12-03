@@ -1,44 +1,66 @@
 import { Global, Module } from '@nestjs/common';
+import { AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 import { AppDbService } from './app-db.service';
 import {
+  AppRepositorySet,
   AuditRepository,
   HierarchyRepository,
   SessionRepository,
   SettingsRepository,
   UserRepository,
 } from './app.repositories';
+import { MssqlAppDb } from './mssql-app-db';
+import { MssqlAppRepositories } from './mssql-app.repositories';
 import { PgAppRepositories } from './pg-app.repositories';
 
-/** Provides the app-schema repositories (PostgreSQL; the MSSQL set arrives with A15). */
+/** The repository set of the configured engine (config.dbEngine, default postgres). */
+export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
+type AppRepositories = AppRepositorySet;
+
+/**
+ * Provides the app-schema repositories. DB_ENGINE=mssql still fails config validation until F6, but
+ * the MSSQL set is wired here and proven by the shared contract tests.
+ */
 @Global()
 @Module({
   providers: [
     AppDbService,
-    PgAppRepositories,
+    {
+      provide: MssqlAppDb,
+      inject: [APP_CONFIG],
+      useFactory: (c: AppConfig) => (c.dbEngine === 'mssql' ? new MssqlAppDb(c.databaseUrl) : null),
+    },
+    {
+      provide: APP_REPOSITORIES,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null): AppRepositories =>
+        c.dbEngine === 'mssql' && ms ? new MssqlAppRepositories(ms) : new PgAppRepositories(pg),
+    },
     {
       provide: UserRepository,
-      inject: [PgAppRepositories],
-      useFactory: (r: PgAppRepositories) => r.users,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.users,
     },
     {
       provide: SessionRepository,
-      inject: [PgAppRepositories],
-      useFactory: (r: PgAppRepositories) => r.sessions,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.sessions,
     },
     {
       provide: SettingsRepository,
-      inject: [PgAppRepositories],
-      useFactory: (r: PgAppRepositories) => r.settings,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.settings,
     },
     {
       provide: HierarchyRepository,
-      inject: [PgAppRepositories],
-      useFactory: (r: PgAppRepositories) => r.hierarchy,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.hierarchy,
     },
     {
       provide: AuditRepository,
-      inject: [PgAppRepositories],
-      useFactory: (r: PgAppRepositories) => r.audit,
+      inject: [APP_REPOSITORIES],
+      useFactory: (r: AppRepositories) => r.audit,
     },
   ],
   exports: [
