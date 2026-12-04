@@ -8,6 +8,7 @@ import {
   type CostResponse,
   type GadgetDoc,
 } from '@qtech-ems/contracts';
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
 import { getV2Gadget } from '../registry';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 
@@ -81,18 +82,20 @@ function stub(configured: boolean) {
   return calls;
 }
 
-function mount(g: GadgetDoc) {
+function mount(g: GadgetDoc, register?: (k: string, c: unknown) => void) {
   const def = getV2Gadget(g.type)!;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <def.Body
-          doc={g}
-          period={g.period}
-          maximized={false}
-          sources={resolveGadgetSources(g.sources)}
-        />
+        <GadgetCsvContext.Provider value={(register as never) ?? null}>
+          <def.Body
+            doc={g}
+            period={g.period}
+            maximized={false}
+            sources={resolveGadgetSources(g.sources)}
+          />
+        </GadgetCsvContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -185,6 +188,24 @@ describe('cost gadgets', () => {
     mount(doc({ type: 'cost_total', period: 'last_7d', sources: [{ kind: 'device', id: 'x' }] }));
     expect(await screen.findByText(/no meters in the hierarchy/)).toBeTruthy();
     expect(calls).toHaveLength(0);
+  });
+
+  it('reports its table to the card with the published CSV name and a Preview marker while unconfigured', async () => {
+    stub(false);
+    const reported: Array<{ filename?: string; headers: string[] } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
+    await screen.findByTestId('chart-stackedBar');
+    const csv = reported.find((c) => c)!;
+    expect(csv.filename).toBe('energy-cost-by-day-preview-sample');
+    expect(csv.headers[0]).toContain('Preview — sample values');
+  });
+
+  it('a configured table keeps the plain published file name', async () => {
+    stub(true);
+    const reported: Array<{ filename?: string } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
+    await screen.findByTestId('chart-stackedBar');
+    expect(reported.find((c) => c)!.filename).toBe('energy-cost-by-day');
   });
 
   it('shows an error with Retry when GET /cost fails', async () => {

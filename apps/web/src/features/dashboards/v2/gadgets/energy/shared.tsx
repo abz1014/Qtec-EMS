@@ -6,7 +6,7 @@ import {
   type PeriodGrain,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
-import type { GadgetCsv } from '@/design/gadget';
+import { useGadgetCsv, type GadgetCsv } from '@/design/gadget';
 import './energy.css';
 
 /** Epoch ms that moves once a minute: period boundaries follow the clock without churn. */
@@ -30,33 +30,9 @@ export function useResolvedPeriod(
   return useMemo(() => resolvePeriod(preset, now), [preset, now]);
 }
 
-/**
- * CSV hand-over: the card asks for the CSV synchronously while the data lives in hooks of the body, so the
- * body publishes its table here and `lazyCsv` returns an object whose fields read the latest table when the
- * export (or the maximize table) uses them. Replaced by the shared `useGadgetCsv` hook once it lands.
- */
-const published = new Map<string, GadgetCsv>();
-const csvKey = (docId: string, period: PeriodPreset | null) => `${docId}|${period ?? ''}`;
-
-export function usePublishCsv(docId: string, period: PeriodPreset | null, csv: GadgetCsv | null) {
-  const key = csvKey(docId, period);
-  useEffect(() => {
-    if (csv) published.set(key, csv);
-    else published.delete(key);
-  }, [key, csv]);
-}
-
-export function lazyCsv(docId: string, period: PeriodPreset | null, filename: string): GadgetCsv {
-  const key = csvKey(docId, period);
-  return {
-    filename,
-    get headers() {
-      return published.get(key)?.headers ?? [];
-    },
-    get rows() {
-      return published.get(key)?.rows ?? [];
-    },
-  };
+/** Reports the body's table to the card (Export CSV, maximize table). `csv` must be memoised. */
+export function usePublishCsv(_docId: string, _period: PeriodPreset | null, csv: GadgetCsv | null) {
+  useGadgetCsv(csv);
 }
 
 /** Loading, error and empty states of the energy and cost bodies. */
