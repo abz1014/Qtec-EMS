@@ -44,7 +44,9 @@ test.describe('summary gadgets (D1)', () => {
     await expect(card.locator('canvas')).toBeVisible();
     // Open the maximize table first: it shows once the body has published its data.
     await card.getByRole('button', { name: 'Maximize' }).click();
-    await expect(page.getByRole('dialog').getByRole('cell', { name: /^Mon / }).first()).toBeVisible();
+    await expect(
+      page.getByRole('dialog').getByRole('cell', { name: /^Mon / }).first(),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await card.getByRole('button', { name: 'Gadget menu' }).click();
     const [download] = await Promise.all([
@@ -53,8 +55,7 @@ test.describe('summary gadgets (D1)', () => {
     ]);
     expect(download.suggestedFilename()).toBe('energy-usage.csv');
     const text = (await fs.readFile((await download.path())!, 'utf8')).replace(/^﻿/, '');
-    const lines = text.trim().split('
-');
+    const lines = text.trim().split(/\r?\n/);
     expect(lines[0]).toBe('Period,Last week (kWh),This week (kWh)');
     expect(lines).toHaveLength(8);
     expect(lines[1]).toMatch(/^Mon /);
