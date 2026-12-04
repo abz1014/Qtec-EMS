@@ -8,7 +8,7 @@ import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
-import { areaRow, buildBalance, type AreaRow } from './model';
+import { areaRow, buildBalance, chartText, type AreaRow } from './model';
 import { OpsState, foldState, usePublishCsv, useResolvedPeriod, useSiteHierarchy } from './shared';
 import './operations.css';
 
@@ -107,7 +107,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
             categories: model.labels,
             bars: [
               { name: 'Sum of areas', data: model.children },
-              { name: model.incomerName, data: model.incomer },
+              { name: chartText(model.incomerName), data: model.incomer },
             ],
             lines: [{ name: 'Loss (%)', data: model.lossPct, color: C.hi, dashed: true }],
             yName: 'Energy (kWh)',

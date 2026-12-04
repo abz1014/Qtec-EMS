@@ -115,15 +115,40 @@ export interface ProfileModel {
   top: number;
 }
 
+/**
+ * Hourly bins of the meters a gadget reads, added together per hour (power is additive). One meter: its own
+ * average and highest reading. Several (a node without a total meter, e.g. two transformers): the sum of the
+ * hourly averages, which is also the peak, since maxima of different meters are not simultaneous. An hour a
+ * meter has no good reading for is null for the whole sum (a partial sum would read as a real, lower load).
+ */
+export function sumHourBins(
+  perDevice: readonly (readonly TPoint[])[],
+  from: number,
+): { avg: (number | null)[]; max: (number | null)[] } {
+  const bins = perDevice.map((pts) => hourBins(pts, from, 24));
+  if (bins.length === 0) return { avg: new Array(24).fill(null), max: new Array(24).fill(null) };
+  if (bins.length === 1) return bins[0]!;
+  const avg = Array.from({ length: 24 }, (_, h) => {
+    let sum = 0;
+    for (const b of bins) {
+      const v = b.avg[h];
+      if (v === null || v === undefined) return null;
+      sum += v;
+    }
+    return sum;
+  });
+  return { avg, max: avg };
+}
+
 /** Hour bins of the day starting at `from` (current, hourly peak) and of the same hours a day earlier. */
 export function buildProfile(
-  current: readonly TPoint[],
-  previous: readonly TPoint[],
+  current: readonly (readonly TPoint[])[],
+  previous: readonly (readonly TPoint[])[],
   from: number,
   mdi: number | null,
 ): ProfileModel {
-  const c = hourBins(current, from, 24);
-  const p = hourBins(previous, from - DAY, 24);
+  const c = sumHourBins(current, from);
+  const p = sumHourBins(previous, from - DAY);
   const peaks = c.max.filter((v): v is number => v !== null);
   return {
     labels: Array.from({ length: 24 }, (_, i) => `${p2(siteParts(from + i * HOUR).h)}:00`),
@@ -427,10 +452,6 @@ export function commEvents(items: readonly AlarmDto[], now: number): CommEvent[]
     })
     .sort((a, b) => b.at - a.at);
 }
-
-/** AD-B3: an alarm counts while it is active or still unacknowledged. */
-export const countsAsAlarm = (a: Pick<AlarmDto, 'state' | 'acknowledgedAt'>): boolean =>
-  a.state === 'active' || a.acknowledgedAt === null;
 
 /* ---------- Site Now ---------- */
 

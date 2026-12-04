@@ -270,3 +270,12 @@
     gap: 2px;
   }
 }
+
+.op-note {
+  margin: 4px 14px;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+.op-thd .g-badge {
+  margin-bottom: 6px;
+}

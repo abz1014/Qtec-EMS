@@ -63,7 +63,8 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       return typeof v === 'number' && a !== null ? a + v : null;
     }, 0);
     const kvar = ids.reduce<number | null>((a, id) => {
-      const v = live.data?.devices.find((x) => x.id === id)?.values['q_total']?.value;
+      const d = live.data?.devices.find((x) => x.id === id);
+      const v = d?.online ? d.values['q_total']?.value : null;
       return typeof v === 'number' && a !== null ? a + v : null;
     }, 0);
     const pfOne =

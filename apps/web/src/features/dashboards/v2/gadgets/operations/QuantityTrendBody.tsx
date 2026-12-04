@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { QuantityTrendOptionsSchema } from '@qtech-ems/contracts';
 import { NO_SOURCES } from '@/features/dashboards/gadgets/data';
+import { PreviewBadge } from '@/design/gadget';
 import { readPresetColors, type PresetColors } from '@/design/charts/presets';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
@@ -43,6 +44,7 @@ function lineColour(q: string, i: number, C: PresetColors): string {
 export function ThdNotMeasured() {
   return (
     <div className="op-thd">
+      <PreviewBadge>Preview</PreviewBadge>
       <div className="op-thd-ico" aria-hidden="true">
         THD
       </div>
@@ -70,6 +72,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   const { names, query: devicesQ } = useDeviceNames();
   const live = useLiveOverview(5_000);
   const isThd = quantity === 'thd';
+  // THD reads the first resolved meter only: harmonic distortion is not additive across meters.
   const ids = useMemo(
     () => (sources.deviceIds ?? []).slice(0, isThd ? 1 : MAX_METERS),
     [sources.deviceIds, isThd],

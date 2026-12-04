@@ -115,9 +115,6 @@ export function foldState(
   return null;
 }
 
-/** HTML-escapes user text (meter names, alarm messages) before it goes into chart or tooltip HTML. */
-export const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
 /** The site hierarchy: bodies wait for it, because an empty selection resolves to the site total through it. */
 export function useSiteHierarchy() {
   const h = useHierarchy();

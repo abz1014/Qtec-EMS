@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import type { AlarmDto, EnergyBalance, TrendBatchResponse } from '@qtech-ems/contracts';
 import {
   HOUR,
@@ -10,7 +12,6 @@ import {
   buildThd,
   chartText,
   commEvents,
-  countsAsAlarm,
   fmtDuration,
   healthColour,
   healthRows,
@@ -54,10 +55,23 @@ describe('hourly bins and profile', () => {
     expect(b.avg[5]).toBeNull();
   });
 
+  it('adds the hourly bins of several meters (two transformer incomers) and never takes only the first', () => {
+    const m = buildProfile(
+      [[pt(DAY0, 300, 350)], [pt(DAY0, 200, 260), pt(DAY0 + HOUR, 100)]],
+      [[pt(DAY0 - DAY_MS, 100)], [pt(DAY0 - DAY_MS, 50)]],
+      DAY0,
+      null,
+    );
+    expect(m.load[0]).toBe(500);
+    expect(m.peak[0]).toBe(500);
+    expect(m.load[1]).toBeNull();
+    expect(m.previous[0]).toBe(150);
+  });
+
   it('builds a 24 hour profile with the previous day aligned hour by hour and the MDI in the axis', () => {
     const m = buildProfile(
-      [pt(DAY0 + HOUR, 300, 350)],
-      [pt(DAY0 - DAY_MS + HOUR, 280)],
+      [[pt(DAY0 + HOUR, 300, 350)]],
+      [[pt(DAY0 - DAY_MS + HOUR, 280)]],
       DAY0,
       1100,
     );
@@ -317,11 +331,6 @@ describe('data health and communication events', () => {
     expect(ev[0]).toMatchObject({ active: true, durationMs: 5 * HOUR });
     expect(ev[1]).toMatchObject({ active: false, durationMs: 2 * HOUR });
   });
-  it('counts an alarm while it is active or unacknowledged (AD-B3)', () => {
-    expect(countsAsAlarm({ state: 'active', acknowledgedAt: 'x' })).toBe(true);
-    expect(countsAsAlarm({ state: 'cleared', acknowledgedAt: null })).toBe(true);
-    expect(countsAsAlarm({ state: 'cleared', acknowledgedAt: 'x' })).toBe(false);
-  });
 });
 
 describe('text helpers', () => {
@@ -333,5 +342,54 @@ describe('text helpers', () => {
   });
   it('keeps HTML characters of user text out of chart text', () => {
     expect(chartText('A<img src=x onerror=1>&"\'')).not.toMatch(/[<>&"']/);
+  });
+});
+
+describe('two transformers (P1 shapes)', () => {
+  const node = (
+    id: string,
+    parentId: string | null,
+    kind: string,
+    deviceId: string | null = null,
+    isTotal = false,
+  ) => ({
+    id,
+    parentId,
+    kind,
+    name: id,
+    deviceId,
+    isTotal,
+    sortOrder: 0,
+    path: `/${id}/`,
+    depth: 0,
+  });
+  const h = {
+    ...testHierarchy(),
+    nodes: [
+      node('s', null, 'site'),
+      node('sup', 's', 'supply'),
+      node('t1', 'sup', 'transformer'),
+      node('t2', 'sup', 'transformer'),
+      node('i1', 't1', 'meter', 'd-i1', true),
+      node('i2', 't2', 'meter', 'd-i2', true),
+      node('f1', 't1', 'meter', 'd-f1'),
+      node('f2', 't2', 'meter', 'd-f2'),
+    ],
+    unassigned: [],
+    retired: [],
+  } as unknown as ReturnType<typeof testHierarchy>;
+
+  // Main's resolver still stops at the first transformer total (P1 fixes it per direct child). `fails` turns
+  // red when P1 lands: then change it to a plain `it`.
+  it.fails(
+    'an empty selection reads both transformer incomers, never a sub-meter below them',
+    () => {
+      expect(resolveGadgetSources([], h).deviceIds?.sort()).toEqual(['d-i1', 'd-i2']);
+    },
+  );
+  it('the load profile of that selection is the sum of the two incomers', () => {
+    const ids = ['d-i1', 'd-i2'];
+    const perDevice = ids.map((id) => [pt(DAY0, id === 'd-i1' ? 400 : 250)]);
+    expect(buildProfile(perDevice, perDevice, DAY0, null).load[0]).toBe(650);
   });
 });

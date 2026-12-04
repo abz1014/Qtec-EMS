@@ -17,6 +17,11 @@ import {
 } from './shared';
 import './operations.css';
 
+/** Points per meter; a meter the API could not read voids the sum (a partial sum would read as a lower load). */
+const pointsOf = (
+  series: { error?: string; points: Parameters<typeof buildProfile>[0][number][number][] }[],
+) => (series.some((x) => x.error) ? [] : series.map((x) => x.points));
+
 /**
  * 24 h load profile: hourly average load, hourly peak and the previous day, against the contract MDI.
  * Reads the active power of the meters the sources resolve to (empty selection = the site total).
@@ -26,7 +31,7 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
   const hier = useSiteHierarchy();
   const { siteId } = useActiveSite();
   const settings = useSiteSettings(siteId);
-  const ids = useMemo(() => (sources.deviceIds ?? []).slice(0, 1), [sources.deviceIds]);
+  const ids = useMemo(() => sources.deviceIds ?? [], [sources.deviceIds]);
   const from = period.current.from;
   const reqs = ids.map((deviceId) => ({ deviceId, tagKey: 'p_total' }));
   const to = Math.min(period.now, period.current.to);
@@ -41,12 +46,7 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
   const model = useMemo(
     () =>
       cur.data && prev.data
-        ? buildProfile(
-            cur.data.series[0]?.points ?? [],
-            prev.data.series[0]?.points ?? [],
-            from,
-            mdi,
-          )
+        ? buildProfile(pointsOf(cur.data.series), pointsOf(prev.data.series), from, mdi)
         : null,
     [cur.data, prev.data, from, mdi],
   );
@@ -85,9 +85,9 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
   if (hier.query.isPending) return <OpsState kind="loading" />;
   if (ids.length === 0) return <OpsState kind="empty" message={NO_SOURCES} />;
   const state = foldState([settings, cur, prev]);
-  if (state?.kind === 'loading' || !model) return <OpsState kind="loading" />;
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
+  if (state?.kind === 'loading' || !model) return <OpsState kind="loading" />;
   if (model.load.every((v) => v === null))
     return <OpsState kind="empty" message="No good readings for this period." />;
 
