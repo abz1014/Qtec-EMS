@@ -4,7 +4,8 @@ import {
   type AlarmDto,
   type AlarmExtremeFields,
   type AlarmKind,
-  type AlarmPriority,
+  type AlarmCategory,
+  type AlarmPriorityV2,
   type AlarmView,
 } from '@qtech-ems/contracts';
 import type { AlarmType, MockupAlarm } from '../types';
@@ -12,30 +13,16 @@ import { json, notFound, type MockHandler } from '../../../handlers/types';
 import { FX_SITE_ID, bad, data, isoOf, missing, toF1 } from './fxCommon';
 
 /**
- * Alarm categories of the database (`app.alarm.category`). The contracts of this branch still list the older
- * set, so the fixture keeps its own list until the contracts task lands.
+ * Priorities are the mockup's H/M/L (high/medium/low). The demo data has no info alarms, so the `info` level of
+ * the v2 contract (`ALARM_PRIORITIES_V2`) is supported by the counts and filters but never produced.
  */
-export const FX_ALARM_CATEGORIES = [
-  'power_quality',
-  'energy',
-  'asset',
-  'diagnostics',
-  'system_health',
-  'general',
-] as const;
-export type FxAlarmCategory = (typeof FX_ALARM_CATEGORIES)[number];
-
-/**
- * Priorities are the mockup's H/M/L (high/medium/low). The `info` level of the v2 alarm contract is not
- * produced: the demo data has no info alarms (counts report `info: 0`).
- */
-const PRIORITY: Record<MockupAlarm['priority'], AlarmPriority> = {
+const PRIORITY: Record<MockupAlarm['priority'], AlarmPriorityV2> = {
   H: 'high',
   M: 'medium',
   L: 'low',
 };
 
-export const categoryOf = (type: AlarmType): FxAlarmCategory =>
+export const categoryOf = (type: AlarmType): AlarmCategory =>
   type === 'voltage_ln' || type === 'frequency' || type === 'power_factor'
     ? 'power_quality'
     : type === 'demand_mdi'
@@ -51,7 +38,7 @@ const TAG_OF: Record<AlarmType, string | null> = {
   system: null,
 };
 
-export type FxAlarmDto = AlarmDto & AlarmExtremeFields & { category: FxAlarmCategory };
+export type FxAlarmDto = AlarmDto & AlarmExtremeFields & { category: AlarmCategory };
 
 /** The mockup alarm (or event) as the contract's alarm instance with the redesign's extra fields. */
 export function toAlarmDto(a: MockupAlarm): FxAlarmDto {
@@ -66,7 +53,7 @@ export function toAlarmDto(a: MockupAlarm): FxAlarmDto {
     // Events are not a W5 alarm kind; kept so the "system health" and "all" views can list them.
     kind: a.type as AlarmKind,
     deviceId: a.meterId,
-    priority: PRIORITY[a.priority],
+    priority: PRIORITY[a.priority] as AlarmDto['priority'],
     state: a.active ? 'active' : 'cleared',
     startedAt: isoOf(a.time),
     clearedAt: a.clearedAt ? isoOf(a.clearedAt) : null,
@@ -113,7 +100,9 @@ export function fxCounts(): AlarmCountsDto {
     high: c.H,
     medium: c.M,
     low: c.L,
-    info: 0,
+    info: d
+      .alarms({ kind: 'alarm', active: true })
+      .filter((a) => (PRIORITY[a.priority] as string) === 'info').length,
     unacked: d.alarms({ kind: 'alarm', active: true, acked: false }).length,
     shelved: 0,
   };

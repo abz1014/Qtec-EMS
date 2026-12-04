@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AlarmListQuerySchema } from '@qtech-ems/contracts';
+import { ALARM_CATEGORIES, AlarmListQuerySchema } from '@qtech-ems/contracts';
 import { getMockupData } from '../demo-data';
 import { ask } from './testUtil';
-import { FX_ALARM_CATEGORIES, alarmsHandler } from './alarms';
+import { alarmsHandler } from './alarms';
 import { eventsHandler, fxEvents } from './events';
 import { isoOf } from './fxCommon';
 
@@ -61,7 +61,7 @@ describe('fixture alarms', () => {
   it('priorities, categories (database list) and filters', async () => {
     const all = (await list('?view=all&limit=100')).items;
     expect(new Set(all.map((a) => a.priority))).toEqual(new Set(['high', 'medium', 'low']));
-    expect(all.every((a) => (FX_ALARM_CATEGORIES as readonly string[]).includes(a.category))).toBe(
+    expect(all.every((a) => (ALARM_CATEGORIES as readonly string[]).includes(a.category))).toBe(
       true,
     );
     const high = await list('?view=all&limit=100&priority=high');
