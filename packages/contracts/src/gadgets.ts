@@ -22,8 +22,6 @@ export interface GadgetMeta {
   source: string;
   /** Needs a tariff (`tariff_doc`): shows the Preview badge and sample values until rates are set. */
   needsTariff?: boolean;
-  /** Needs the weather feed. */
-  needsWeather?: boolean;
   /** Preview badge text while the data is absent (THD, unfinished reports). */
   previewBadge?: string;
 }
@@ -98,8 +96,7 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
     label: "Weather",
     periods: [],
     source: "GET /weather (Open-Meteo, site location)",
-    needsWeather: true,
-    previewBadge: "Preview - needs weather feed",
+    // Live (DEV-008): no Preview badge. The not-configured state comes from GET /weather at runtime.
   },
   itic_scatter: {
     label: "Recent voltage events (ITIC)",
