@@ -41,6 +41,14 @@ describe('correlator W/Q (AD-B5)', () => {
     expect(e.openIncidents()).toHaveLength(1);
   });
 
+  it('takes incident ids from the host (stored incidents are keyed by uuid, never inc-N)', () => {
+    let n = 0;
+    const e = new AlarmEngineCore({}, { newIncidentId: () => `id-${++n}` });
+    e.setRules([lowV(['m1'])], T0);
+    const open = incidents(e.ingest([d('m1', 'v_an', 200)], T0))[0]!;
+    expect(open.incident.id).toBe('id-1');
+  });
+
   it('a pick-up later than W after the latest member opens a new incident', () => {
     const ids = meters(2);
     const e = new AlarmEngineCore();

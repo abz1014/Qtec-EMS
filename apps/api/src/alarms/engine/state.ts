@@ -101,6 +101,7 @@ export type SystemCheck =
   | 'collector_stop'
   | 'write_failures'
   | 'chattering'
+  | 'rule_unresolved'
   | 'demand_peak_reset';
 export interface SystemRule extends RuleBase {
   type: 'system';

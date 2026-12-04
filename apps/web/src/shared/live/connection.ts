@@ -127,7 +127,12 @@ export function connectLive(opts: ConnectionOptions): () => void {
     s.addEventListener('alarm', (ev) => {
       const d = parse<AlarmFrame>(ev);
       if (d) {
-        alarmStore.getState().noteAlarm(d.transition, d.alarm?.priority ?? '');
+        alarmStore.getState().noteAlarm(
+          d.transition,
+          d.alarm?.priority ?? '',
+          // The engine snapshot carries these; the contract type does not declare them yet.
+          d.alarm as { shelvedUntil?: number | null; suppressed?: boolean },
+        );
         onAlarmFrame?.('alarm', d);
       }
       arm();

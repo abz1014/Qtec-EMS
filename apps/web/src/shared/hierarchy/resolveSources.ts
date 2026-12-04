@@ -40,30 +40,23 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
 }
 
 /**
- * Children of a node with supply/transformer levels looked through: a node under them belongs to the
- * nearest metered ancestor, so site -> supply -> transformer -> incomer resolves like site -> incomer.
- */
-function meteredChildren(idx: HierarchyIndex, nodeId: string): HierarchyNode[] {
-  const out: HierarchyNode[] = [];
-  const walk = (id: string, depth: number) => {
-    for (const k of idx.children.get(id) ?? []) {
-      if (!isNonMeteredKind(k.kind)) out.push(k);
-      else if (depth < 8) walk(k.id, depth + 1);
-    }
-  };
-  walk(nodeId, 0);
-  return out;
-}
-
-/**
  * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
  * node's total or sum never includes one.
+ *
+ * Supply and transformer nodes measure nothing themselves and are looked through **per direct child**:
+ * each child contributes its own measure (a meter itself, an area's total meter or sum, a transformer's
+ * incomer or sum) and the measures are added. So a supply with two transformers is the sum of both
+ * incomers; flattening the children and taking the first total would drop the second transformer.
+ * A node's own total meter is only ever a direct child (ancestor wins). Mirrors the API energy plan
+ * (`makeNodeLayout` in contracts); `/energy-balance` refuses supply/transformer nodes (400), so balance
+ * pickers must not offer them (see `isBalanceable`).
  */
 function collect(
   idx: HierarchyIndex,
   nodeId: string,
   out: string[],
   direct = true,
+  depth = 0,
 ): 'total' | 'sum' | 'device' {
   const node = idx.byId.get(nodeId);
   if (!node) return 'sum';
@@ -72,9 +65,7 @@ function collect(
       out.push(node.deviceId);
     return 'device';
   }
-  // Supply and transformer nodes measure nothing themselves; selecting one resolves to its metered
-  // descendants (the incomer or the sum below it), exactly like the API look-through.
-  const kids = meteredChildren(idx, node.id);
+  const kids = idx.children.get(node.id) ?? [];
   const total = kids.find(
     (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !idx.retiredDeviceIds.has(k.deviceId),
   );
@@ -82,8 +73,17 @@ function collect(
     out.push(total.deviceId as string);
     return 'total';
   }
-  for (const k of kids) collect(idx, k.id, out, false);
+  if (depth > 8) return 'sum';
+  // site -> supply -> transformer -> incomer reads as "total meter", like site -> incomer.
+  if (kids.length === 1 && isNonMeteredKind(kids[0]!.kind))
+    return collect(idx, kids[0]!.id, out, false, depth + 1);
+  for (const k of kids) collect(idx, k.id, out, false, depth + 1);
   return 'sum';
+}
+
+/** Whether `GET /nodes/:id/energy-balance` accepts the node: not a meter and not a supply/transformer. */
+export function isBalanceable(kind: HierarchyNode['kind']): boolean {
+  return kind !== 'meter' && !isNonMeteredKind(kind);
 }
 
 /**
