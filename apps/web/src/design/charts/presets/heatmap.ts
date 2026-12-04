@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { baseOption } from './base';
-import { nf, readPresetColors, type PresetColors } from './colors';
+import { esc, nf, readPresetColors, type PresetColors } from './colors';
 import type { HeatmapOpts, Opt } from './types';
 
 export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors()): Opt {
@@ -10,9 +10,9 @@ export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors
   opt.tooltip = {
     confine: true,
     formatter: (p: any) =>
-      o.xLabels[p.value[0]] +
+      esc(o.xLabels[p.value[0]]) +
       ' / ' +
-      o.yLabels[p.value[1]] +
+      esc(o.yLabels[p.value[1]]) +
       ': <b>' +
       nf(p.value[2]) +
       '</b> ' +

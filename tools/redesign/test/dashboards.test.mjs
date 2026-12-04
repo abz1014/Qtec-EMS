@@ -73,7 +73,7 @@ test('periods, badges and subtitles are copied from the mockup', async () => {
   const summary = byFile['plant-energy__summary'].gadgets;
   assert.deepEqual(summary[1].periods, ['this_week_over_last', 'last_12m_over_prev', 'last_7d', 'last_30d', 'this_month']);
   assert.equal(summary[2].badge, 'Preview — needs tariff setup');
-  assert.equal(summary[3].badge, 'Preview — needs weather feed');
+  assert.equal(summary[3].badge, undefined); // weather is live (DEV-008): no Preview badge
   assert.equal(summary[3].periods, undefined);
   assert.equal(byFile['operations__live'].gadgets[0].subtitle, 'Live, refreshed every 5 s - {range} (Pakistan Time)');
   assert.equal(byFile['plant-energy__status'].gadgets[0].period, 'today');
