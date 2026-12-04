@@ -43,4 +43,17 @@ describe('siteTotal', () => {
     expect(siteTotal(two, 's')).toBeNull();
     expect(siteTotal([n('s', null, 'site'), n('m', 's', 'meter', 'd1')], 's')).toBeNull();
   });
+  it('never draws a retired Total or incomer', () => {
+    const own = [n('s', null, 'site'), n('m', 's', 'meter', 'd1', true)];
+    expect(siteTotal(own, 's', new Set(['d1']))).toBeNull();
+    const nested = [
+      n('s', null, 'site'),
+      n('sup', 's', 'supply'),
+      n('tx', 'sup', 'transformer'),
+      n('m', 'tx', 'meter', 'd1', true),
+      n('a', 'tx', 'meter', 'd2'),
+    ];
+    expect(siteTotal(nested, 's')?.nodeId).toBe('m');
+    expect(siteTotal(nested, 's', new Set(['d1']))).toBeNull();
+  });
 });
