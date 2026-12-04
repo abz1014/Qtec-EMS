@@ -44,13 +44,14 @@ export const HIERARCHY_RATING_MAX = 10_000_000;
 export const ALLOWED_CHILD_KINDS: Readonly<
   Record<HierarchyKind, readonly HierarchyKind[]>
 > = {
-  site: ["area", "feeder", "meter", "supply", "transformer"],
+  site: ["area", "feeder", "meter", "supply"],
   area: ["area", "feeder", "meter"],
   feeder: ["feeder", "meter"],
   meter: [],
-  /** supply -> transformer -> (site incomer) */
+  /** site -> supply -> transformer -> (incomer, areas, feeders) */
   supply: ["transformer"],
-  transformer: [],
+  /** Metered nodes hang under the transformer: site -> supply -> transformer -> incomer, areas, feeders. */
+  transformer: ["area", "feeder", "meter"],
 };
 
 export const HIERARCHY_MAX_NODES = 1000;
@@ -271,12 +272,19 @@ export function validateHierarchy(
       if (n.kind !== "meter")
         add("total_not_meter", "Only a meter can be marked as total", n.id);
       else if (n.parentId !== null) {
-        const count = (totals.get(n.parentId) ?? 0) + 1;
-        totals.set(n.parentId, count);
+        // Supply and transformer levels are transparent: a total under them measures the nearest metered ancestor.
+        let owner: string = n.parentId;
+        for (let hops = 0; hops <= nodes.length; hops++) {
+          const p = byId.get(owner);
+          if (!p || !isNonMeteredKind(p.kind) || p.parentId === null) break;
+          owner = p.parentId;
+        }
+        const count = (totals.get(owner) ?? 0) + 1;
+        totals.set(owner, count);
         if (count === 2)
           add(
             "multiple_totals",
-            `Parent "${n.parentId}" has more than one total meter`,
+            `Parent "${owner}" has more than one total meter`,
             n.id,
           );
       }

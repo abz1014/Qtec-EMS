@@ -230,7 +230,7 @@ inside the JSON columns. Test: `TestAppSchemaColumnTypes`, `TestAppSchemaConstra
 | `app_user`: `id uuid PK`, `username text UNIQUE`, `display_name text`, `role text CHECK IN (viewer, operator, engineer, admin)`, `password_hash text`, `disabled boolean`, `failed_count integer`, `locked_until`, `password_changed_at`, `created_at timestamptz` | `id char(36) BIN2` + lowercase-hex CHECK, `username varchar(64) BIN2 UNIQUE`, `display_name nvarchar(200)`, `role varchar(16) BIN2` + same CHECK, `password_hash varchar(255)`, `disabled bit`, `failed_count int`, the three times `datetime2(6)` |
 | `user_session`: `id uuid PK`, `user_id uuid FK app_user ON DELETE CASCADE`, `token_hash char(64) UNIQUE` (lowercase hex sha256), `created_at`, `last_seen_at`, `expires_at timestamptz`, `ip`, `user_agent text` | `id`, `user_id char(36) BIN2`, `token_hash char(64) BIN2 UNIQUE` + hex CHECK, `datetime2(6)`, `ip varchar(64)`, `user_agent nvarchar(400)` |
 | `audit_event`: `id bigserial`, `time timestamptz`, `actor_id uuid` (no FK), `actor_name`, `action`, `target_type`, `target_id`, `ip text`, `detail jsonb`; index `(time DESC)` | `id bigint DEFAULT NEXT VALUE FOR app.audit_event_id_seq`, `[time] datetime2(6)`, `actor_id char(36)`, `varchar BIN2` / `nvarchar(200)` text columns, `detail nvarchar(max)` + ISJSON |
-| `hierarchy_node`: `PK (site_id, id)`, `parent_id` (composite self FK), `kind CHECK IN (site, area, feeder, meter)`, `device_id FK device`, `CHECK ((kind='meter') = (device_id IS NOT NULL))`, `CHECK ((kind='site') = (parent_id IS NULL))`, `is_total boolean` (meters only), `sort_order`, `path` (<= 850), `depth`; `UNIQUE (site_id, path)`, `UNIQUE (device_id) WHERE device_id IS NOT NULL`, index `(site_id, path)` | same names; `varchar(n) BIN2` identifiers, `path varchar(850) BIN2`, `is_total bit`; the two boolean-equality CHECKs rewritten as OR forms (R9); filtered unique index on `device_id` |
+| `hierarchy_node`: `PK (site_id, id)`, `parent_id` (composite self FK), `kind CHECK IN (site, area, feeder, meter)` (widened by `supply`, `transformer` in 3.7), `device_id FK device`, `CHECK ((kind='meter') = (device_id IS NOT NULL))`, `CHECK ((kind='site') = (parent_id IS NULL))`, `is_total boolean` (meters only), `sort_order`, `path` (<= 850), `depth`; `UNIQUE (site_id, path)`, `UNIQUE (device_id) WHERE device_id IS NOT NULL`, index `(site_id, path)` | same names; `varchar(n) BIN2` identifiers, `path varchar(850) BIN2`, `is_total bit`; the two boolean-equality CHECKs rewritten as OR forms (R9); filtered unique index on `device_id` |
 | `hierarchy_revision`: `id bigserial`, `site_id FK`, `sha256 text`, `doc jsonb`, `created_by text`, `created_at`; index `(site_id, id DESC)` | `id bigint` sequence default (`app.hierarchy_revision_id_seq`), `sha256 char(64) BIN2`, `doc nvarchar(max)` + ISJSON, `created_by nvarchar(200)` |
 | `library_item`: `id uuid PK`, `kind CHECK IN (dashboard, trend, report, alarm_view)`, `scope CHECK IN (shared, private)`, `owner_id uuid FK app_user`, `site_id FK`, `name`, `folder`, `doc jsonb`, `schema_version smallint`, `revision integer >= 1`, `created_at`, `updated_at`, `deleted_at`; index `(kind, site_id, scope, owner_id)` | `id`, `owner_id char(36) BIN2`, `kind varchar(32)`, `scope varchar(16)`, `name`/`folder nvarchar(200)`, `doc nvarchar(max)` + ISJSON, `smallint`, `int`, `datetime2(6)` |
 | `site_setting`: `PK (site_id, key)`, `value jsonb CHECK object or array`, `updated_at` (`contract_mdi_kw`, `emission_factor_kg_per_kwh`) | `[key] varchar(64) BIN2`, `value nvarchar(max)` + ISJSON (a bare scalar such as `1500` is not valid for ISJSON, so values are objects like `{"v": 1500}`) |
@@ -256,6 +256,25 @@ mapping (3.5). Test: `TestAppSchemaColumnTypes`, `TestAppSchemaConstraints`, `Te
 
 Checklist: every new column and table above has a type test (MSSQL) and a CHECK or unique test; the PG and MSSQL column names match
 (`TestAppSchemaParity`, now 12 app tables); `ems_app_rw` / `ems_app_role` cover the new tables and the new sequence.
+
+### 3.7 Hierarchy diagram nodes (migrations PG 0010 / MSSQL 0011, task A2a)
+
+Stores the one-line-diagram additions of the hierarchy document (contracts `hierarchy.ts`). Additive; `up` is safe on existing data.
+Mirrors apply to both dialects with the usual type mapping (3.5). Tests: `TestAppSchemaColumnTypes`, `TestAppSchemaConstraints`,
+`TestAppSchemaParity`; API e2e `apps/api/test/hierarchy.e2e-spec.ts`.
+
+| Object | Change |
+|---|---|
+| `hierarchy_node.kind` | CHECK widened by `supply` and `transformer` (non-metered: `device_id` stays NULL through the existing meter/device CHECK; energy, balance and counting code ignores them) |
+| `hierarchy_node.icon` | new, nullable (`text` / `varchar(16) BIN2`), CHECK in `motor, process, fan, pump, lighting, building, generic`; any kind |
+| `hierarchy_node.rating_kv` | new, nullable `double precision` / `float`; CHECK `> 0` and kind in `supply, transformer` (`hierarchy_node_rating_kv_check`) |
+| `hierarchy_node.rating_kva` | new, nullable `double precision` / `float`; CHECK `> 0` and kind = `transformer` (`hierarchy_node_rating_kva_check`) |
+
+Nesting (contracts `ALLOWED_CHILD_KINDS`, validator): `supply` only under the site, `transformer` only under a `supply`, and areas, feeders and meters may hang under a transformer (site -> supply -> transformer -> incomer, areas). The storage needs no extra constraint (self FK + the validator). Aggregation looks through supply and transformer levels: a node under them belongs to its nearest metered ancestor and is counted once.
+
+`hierarchy_revision.doc` stores the new fields only when present, so the sha256 of documents without them is unchanged.
+Down: refuses (clear error, nothing changed) while any `supply` or `transformer` node exists; otherwise it drops the three columns
+(documented data loss: every icon and rating) and restores the old kind CHECK. Plan B migration numbers shift by one (db/README.md).
 
 ## 4. Retention defaults
 
@@ -283,5 +302,6 @@ than the smallest retention. Test: `TestRetentionBatchesBelowEscalation` (H6).
 
 | PG 0008 / MSSQL 0009 | `app.alarm_rule`, `app.alarm`; 6 CHECK groups; 2 indexes plus the unique ones | yes (3.5) |
 | PG 0009 / MSSQL 0010 | alarm v2: 8 + 14 new columns, `alarm_transition`, `incident`, `system_setting`, 11 new indexes | yes (3.6) |
+| PG 0010 / MSSQL 0011 | hierarchy diagram: kind CHECK widened, `icon`, `rating_kv`, `rating_kva` with 3 CHECKs | yes, refuses while supply/transformer nodes exist (3.7) |
 
 Down-migrations drop the same objects and add none.

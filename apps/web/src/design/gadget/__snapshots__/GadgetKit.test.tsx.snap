@@ -1,0 +1,126 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`GadgetCard > renders the mockup chrome with the default period and short labels 1`] = `
+<div
+  class="gadget"
+>
+  <div
+    class="g-head"
+  >
+    <div
+      class="g-titles"
+    >
+      <div
+        class="g-titlerow"
+      >
+        <h2
+          class="g-title"
+        >
+          Energy Usage (kWh)
+        </h2>
+        <span
+          class="g-badge"
+        >
+          Preview - needs tariff setup
+        </span>
+      </div>
+      <div
+        class="g-sub"
+      >
+        23 Nov 2026 – 03 Dec 2026 (Pakistan Time)
+      </div>
+    </div>
+    <div
+      class="g-tools"
+    >
+      <select
+        aria-label="Period"
+        class="g-select"
+        title="This Week over Last Week"
+      >
+        <option
+          value="this_week_over_last"
+        >
+          Week over Week
+        </option>
+        <option
+          value="last_12m_over_prev"
+        >
+          Last 12 Months
+        </option>
+        <option
+          value="last_7d"
+        >
+          Last 7 Days
+        </option>
+      </select>
+      <button
+        aria-haspopup="dialog"
+        aria-label="Maximize"
+        class="g-ico"
+        title="Maximize"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="ico"
+          fill="none"
+          height="18"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="18"
+        >
+          <rect
+            height="16"
+            rx="1.5"
+            width="18"
+            x="3"
+            y="4"
+          />
+          <path
+            d="M3 9h18"
+          />
+        </svg>
+      </button>
+      <button
+        aria-expanded="false"
+        aria-haspopup="menu"
+        aria-label="Gadget menu"
+        class="g-ico"
+        title="Gadget menu"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="ico"
+          fill="none"
+          height="18"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="18"
+        >
+          <path
+            d="M4 6h16M4 12h16M4 18h16"
+          />
+        </svg>
+      </button>
+    </div>
+  </div>
+  <div
+    class="g-body"
+  >
+    <div
+      class="chart"
+      data-fidelity="chart"
+    >
+      this_week_over_last|false
+    </div>
+  </div>
+</div>
+`;

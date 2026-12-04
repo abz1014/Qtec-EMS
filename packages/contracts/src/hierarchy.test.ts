@@ -20,13 +20,15 @@ const codes = (nodes: HierarchyNodeInput[]) =>
   validateHierarchy({ siteId: "s", nodes }).map((i) => i.code);
 
 describe("supply and transformer kinds", () => {
-  it("are known, non-metered and take no children of their own except supply -> transformer", () => {
+  it("are known, non-metered; supply only under site, transformer only under supply, metered nodes under a transformer", () => {
     expect(HIERARCHY_KINDS).toContain("supply");
     expect(HIERARCHY_KINDS).toContain("transformer");
     expect(isNonMeteredKind("supply")).toBe(true);
     expect(isNonMeteredKind("meter")).toBe(false);
     expect(ALLOWED_CHILD_KINDS.supply).toEqual(["transformer"]);
-    expect(ALLOWED_CHILD_KINDS.transformer).toEqual([]);
+    expect(ALLOWED_CHILD_KINDS.transformer).toEqual(["area", "feeder", "meter"]);
+    expect(ALLOWED_CHILD_KINDS.site).toContain("supply");
+    expect(ALLOWED_CHILD_KINDS.site).not.toContain("transformer");
   });
   it("validate a supply -> transformer chain with ratings", () => {
     const nodes: HierarchyNodeInput[] = [
@@ -35,6 +37,39 @@ describe("supply and transformer kinds", () => {
       { id: "tr", parentId: "sup", kind: "transformer", name: "TX1", deviceId: null, isTotal: false, ratingKv: 0.4, ratingKva: 1000 },
     ];
     expect(codes(nodes)).toEqual([]);
+  });
+  it("validate the mockup layout site -> supply -> transformer -> incomer, areas", () => {
+    const nodes: HierarchyNodeInput[] = [
+      { id: "site", parentId: null, kind: "site", name: "Site", deviceId: null, isTotal: false },
+      { id: "sup", parentId: "site", kind: "supply", name: "Utility 11 kV", deviceId: null, isTotal: false, ratingKv: 11 },
+      { id: "tr", parentId: "sup", kind: "transformer", name: "TX", deviceId: null, isTotal: false, ratingKv: 0.4, ratingKva: 1000 },
+      { id: "inc", parentId: "tr", kind: "meter", name: "Incomer", deviceId: "d1", isTotal: true },
+      { id: "a1", parentId: "tr", kind: "area", name: "Area", deviceId: null, isTotal: false },
+      { id: "m2", parentId: "a1", kind: "meter", name: "M2", deviceId: "d2", isTotal: false },
+    ];
+    expect(codes(nodes)).toEqual([]);
+  });
+  it("reject a transformer under the site or an area, and a supply under a supply or transformer", () => {
+    const under = (kind: "transformer" | "supply", parentId: string, parentKind: "supply" | "transformer") => {
+      const nodes: HierarchyNodeInput[] = [
+        ...base,
+        { id: "p", parentId: "site", kind: parentKind, name: "P", deviceId: null, isTotal: false },
+        { id: "x", parentId, kind, name: "X", deviceId: null, isTotal: false },
+      ];
+      return codes(nodes);
+    };
+    expect(under("transformer", "site", "supply")).toContain("bad_nesting");
+    expect(under("transformer", "a1", "supply")).toContain("bad_nesting");
+    expect(under("supply", "p", "supply")).toContain("bad_nesting");
+  });
+  it("count a total meter under a transformer against the nearest metered ancestor", () => {
+    const nodes: HierarchyNodeInput[] = [
+      ...base,
+      { id: "sup", parentId: "site", kind: "supply", name: "U", deviceId: null, isTotal: false },
+      { id: "tr", parentId: "sup", kind: "transformer", name: "T", deviceId: null, isTotal: false },
+      { id: "inc2", parentId: "tr", kind: "meter", name: "Incomer 2", deviceId: "d9", isTotal: true },
+    ];
+    expect(codes(nodes)).toContain("multiple_totals"); // base already has a total directly under the site
   });
   it("reject a meter under a supply and a device on a supply", () => {
     const nodes: HierarchyNodeInput[] = [

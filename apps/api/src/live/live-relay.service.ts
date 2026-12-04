@@ -6,6 +6,7 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
+import type { AlarmCountsDto } from '@qtech-ems/contracts';
 import { AuthService } from '../auth/auth.service';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -28,6 +29,24 @@ export interface LiveClient {
 /** Open streams are re-checked against the session store this often (revoked/expired -> closed). */
 export const SESSION_REVALIDATE_MS = 60_000;
 
+/** In-process observer of the relay (the alarm engine, B1.10). Every callback is optional. */
+export interface RelayListener {
+  /** One tag value from an upstream delta. */
+  onValue?(deviceId: string, key: string, value: LiveValue): void;
+  /** A device went online/offline (also fired for every device when the upstream drops). */
+  onDevice?(deviceId: string, online: boolean): void;
+  /** A full upstream snapshot was applied. */
+  onSnapshot?(snapshot: LiveSnapshot): void;
+  /** The upstream connection came up or went down. */
+  onUpstream?(status: 'up' | 'down'): void;
+}
+
+/** Supplies the current alarm counts; null when unknown. Set by the engine host (B1.10). */
+export type AlarmCountsProvider = () => AlarmCountsDto | null;
+
+/** `alarm_counts` frames are sent at most once per this many ms (the newest value wins). */
+export const ALARM_COUNTS_DEBOUNCE_MS = 1000;
+
 interface DeviceState {
   online: boolean;
   values: Map<string, LiveValue>;
@@ -48,6 +67,11 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   private revalidateTimer: NodeJS.Timeout | undefined;
   private stopped = false;
   private connected = false;
+  private readonly listeners = new Set<RelayListener>();
+  private countsProvider: AlarmCountsProvider | undefined;
+  private countsTimer: NodeJS.Timeout | undefined;
+  private countsPending: unknown;
+  private countsLastSentAt = 0;
 
   // Tunables (overridden by tests).
   maxClients = 50;
@@ -56,6 +80,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   backoffMinMs = 1_000;
   backoffMaxMs = 15_000;
   revalidateIntervalMs = SESSION_REVALIDATE_MS;
+  alarmCountsDebounceMs = ALARM_COUNTS_DEBOUNCE_MS;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -85,8 +110,80 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.pingTimer);
     clearInterval(this.revalidateTimer);
     clearTimeout(this.retryTimer);
+    clearTimeout(this.countsTimer);
+    this.countsTimer = undefined;
+    this.countsPending = undefined;
     this.abort?.abort();
     this.clients.clear();
+    this.listeners.clear();
+  }
+
+  /** Registers an in-process observer; returns its unsubscribe function. */
+  addListener(listener: RelayListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Plugs in the alarm counts source: a snapshot is then followed by an `alarm_counts` frame. */
+  setAlarmCountsProvider(provider: AlarmCountsProvider | undefined): void {
+    this.countsProvider = provider;
+  }
+
+  /**
+   * Sends one SSE frame to every client. `alarm_counts` frames are debounced to one per second (the
+   * first goes out at once, later ones coalesce and the newest is sent when the window ends).
+   */
+  publish(event: string, data: unknown): void {
+    if (event !== 'alarm_counts') {
+      this.broadcast(frame(event, data));
+      return;
+    }
+    const wait = this.countsLastSentAt + this.alarmCountsDebounceMs - Date.now();
+    if (wait <= 0 && this.countsTimer === undefined) {
+      this.sendCounts(data);
+      return;
+    }
+    this.countsPending = data;
+    if (this.countsTimer !== undefined) return;
+    this.countsTimer = setTimeout(
+      () => {
+        this.countsTimer = undefined;
+        const pending = this.countsPending;
+        this.countsPending = undefined;
+        if (pending !== undefined) this.sendCounts(pending);
+      },
+      Math.max(wait, 0),
+    );
+    this.countsTimer.unref();
+  }
+
+  private sendCounts(data: unknown): void {
+    this.countsLastSentAt = Date.now();
+    this.broadcast(frame('alarm_counts', data));
+  }
+
+  /** The current `alarm_counts` frame body, or undefined without a provider (or when it throws). */
+  private countsFrame(): { type: 'alarm_counts'; counts: AlarmCountsDto } | undefined {
+    if (!this.countsProvider) return undefined;
+    try {
+      const counts = this.countsProvider();
+      return counts ? { type: 'alarm_counts', counts } : undefined;
+    } catch (err) {
+      this.log.warn(`alarm counts provider failed: ${(err as Error).message}`);
+      return undefined;
+    }
+  }
+
+  private notify(fn: (l: RelayListener) => void): void {
+    for (const l of [...this.listeners]) {
+      try {
+        fn(l);
+      } catch (err) {
+        this.log.warn(`relay listener failed: ${(err as Error).message}`);
+      }
+    }
   }
 
   /** 'up' while the upstream connection is established. */
@@ -112,7 +209,12 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   subscribe(client: LiveClient): boolean {
     if (this.clients.size >= this.maxClients) return false;
     this.clients.add(client);
-    if (!client.send(frame('snapshot', this.snapshot()))) this.clients.delete(client);
+    if (!client.send(frame('snapshot', this.snapshot()))) {
+      this.clients.delete(client);
+      return true;
+    }
+    const counts = this.countsFrame();
+    if (counts && !client.send(frame('alarm_counts', counts))) this.clients.delete(client);
     return true;
   }
 
@@ -186,6 +288,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       this.connected = true;
       this.log.log(`upstream connected (${url})`);
+      this.notify((l) => l.onUpstream?.('up'));
       const parser = new SseParser();
       const decoder = new TextDecoder();
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -208,8 +311,10 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
       if (d.online) {
         d.online = false;
         this.broadcast(frame('device', { device_id: id, online: false }));
+        this.notify((l) => l.onDevice?.(id, false));
       }
     }
+    this.notify((l) => l.onUpstream?.('down'));
   }
 
   /** Exposed for tests: handle one upstream message. */
@@ -234,7 +339,11 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
       for (const [key, t] of Object.entries(d.tags ?? {})) values.set(key, mapTag(t));
       this.cache.set(id, { online: d.online === true, values });
     }
-    this.broadcast(frame('snapshot', this.snapshot()));
+    const snap = this.snapshot();
+    this.broadcast(frame('snapshot', snap));
+    const counts = this.countsFrame();
+    if (counts) this.broadcast(frame('alarm_counts', counts));
+    this.notify((l) => l.onSnapshot?.(snap));
   }
 
   private applyDelta(body: UpstreamBody): void {
@@ -249,11 +358,13 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
       if (isNew || state.online !== online) {
         state.online = online;
         this.broadcast(frame('device', { device_id: id, online }));
+        this.notify((l) => l.onDevice?.(id, online));
       }
       for (const [key, t] of Object.entries(d.tags ?? {})) {
         const v = mapTag(t);
         state.values.set(key, v);
         this.broadcast(frame('update', { device_id: id, key, ...v }));
+        this.notify((l) => l.onValue?.(id, key, v));
       }
     }
   }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   HierarchyDocSchema,
   HierarchyIssueCode,
@@ -184,5 +186,22 @@ describe('parseIfMatch', () => {
     expect(parseIfMatch('W/"0"')).toBe(0);
     expect(parseIfMatch('abc')).toBeNull();
     expect(parseIfMatch(undefined)).toBeNull();
+  });
+});
+
+describe('demo hierarchy file', () => {
+  it('tools/demo/hierarchy.emssim.json is valid: site -> Utility -> Transformer -> incomer and areas', () => {
+    const raw = JSON.parse(
+      readFileSync(resolve(__dirname, '../../../../tools/demo/hierarchy.emssim.json'), 'utf8'),
+    );
+    const doc = HierarchyDocSchema.parse({ ...raw, siteId: 's1' });
+    const devices = new Map(
+      doc.nodes.filter((x) => x.deviceId).map((x) => [x.deviceId as string, { siteId: 's1' }]),
+    );
+    expect(validateHierarchy(doc, { devices })).toEqual([]);
+    const byId = new Map(doc.nodes.map((x) => [x.id, x]));
+    expect(byId.get('utility')).toMatchObject({ kind: 'supply', parentId: 'site', ratingKv: 11 });
+    expect(byId.get('xfmr')).toMatchObject({ kind: 'transformer', parentId: 'utility' });
+    expect(byId.get('incomer')).toMatchObject({ parentId: 'xfmr', isTotal: true });
   });
 });
