@@ -18,6 +18,10 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
   service_stop: ['Service', 'svc', 'Collector service stopped'],
   config_changed: ['Configuration', 'cfg', 'Configuration changed'],
   block_split: ['Data', 'ok', 'Read block split'],
+  data_gap: ['Data', 'ok', 'Data gap repaired'],
+  user_session: ['User session', '', 'User session'],
+  report_generated: ['Report', '', 'Report generated'],
+  backup: ['Backup', 'ok', 'Backup completed'],
 };
 
 /** Events of the device-event feed. Communication events are left out: the communication alarms carry them. */
