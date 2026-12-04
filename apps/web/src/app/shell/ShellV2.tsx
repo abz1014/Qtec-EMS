@@ -68,7 +68,7 @@ function UserButton() {
   ];
   return (
     <PopMenu
-      label={`User menu, ${me.user.displayName}, ${initials(me.user.displayName)}`}
+      label={`${initials(me.user.displayName)}, user menu, ${me.user.displayName}`}
       triggerClass="tb-user"
       trigger={initials(me.user.displayName)}
       items={items}
@@ -178,7 +178,7 @@ export function ShellV2() {
               to="/diagrams/comms"
               className="tb-health"
               title="Data health: share of active meters reporting"
-              aria-label={`Data health ${healthText.replace('%', '')} percent`}
+              aria-label={`${healthText}, data health`}
             >
               <Ico name="heart" size={16} />
               <span>{healthText}</span>

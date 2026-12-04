@@ -13,9 +13,10 @@ import {
   soundFor,
   soundStore,
   startAlarmSound,
+  unlockAudio,
   type AudioLike,
 } from './AlarmSound';
-import { useHeaderAlarmCounts, useReconnectInvalidation } from './headerCounts';
+import { useHeaderAlarmCounts } from './headerCounts';
 import { highlightedIndexes, levelRank } from './highlight';
 import { countsSentence, worstPriority } from './priorities';
 import { alarmStore, createAlarmStore } from './store';
@@ -49,11 +50,29 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('useHeaderAlarmCounts', () => {
+  const item = (priority: string, state: string, extra: object = {}) => ({
+    id: Math.random().toString(),
+    priority,
+    state,
+    acknowledgedAt: null,
+    ...extra,
+  });
+  // AD-B3: active or returned-to-normal-unacked count; acked normal, shelved, suppressed and info do not.
   const polled = {
     siteId: 's1',
-    items: [],
-    counts: { high: 4, medium: 5, low: 6, unacknowledged: 1 },
-  };
+    counts: { high: 99, medium: 99, low: 99, unacknowledged: 0 },
+    items: [
+      item('high', 'active'),
+      item('high', 'active', { acknowledgedAt: 'x' }),
+      item('high', 'active', { suppressed: true }),
+      item('medium', 'cleared'),
+      item('medium', 'cleared', { acknowledgedAt: 'x' }),
+      item('low', 'active', { shelvedUntil: '2999-01-01T00:00:00Z' }),
+      item('info', 'active'),
+      item('low', 'active'),
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.alarmsActive>>;
+  const POLLED = { high: 2, medium: 1, low: 1 };
 
   it('uses the SSE counts and does not request while the stream is up', async () => {
     const spy = vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
@@ -71,7 +90,7 @@ describe('useHeaderAlarmCounts', () => {
     vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
     const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
     expect(result.current).toBeNull();
-    await waitFor(() => expect(result.current).toEqual({ high: 4, medium: 5, low: 6 }));
+    await waitFor(() => expect(result.current).toEqual(POLLED));
   });
 
   it('ignores stale pushed counts when the stream is down', async () => {
@@ -79,54 +98,56 @@ describe('useHeaderAlarmCounts', () => {
     act(() => void alarmStore.getState().setCounts(c(9, 9, 9)));
     const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
     await waitFor(() => expect(result.current).not.toBeNull());
-    expect(result.current).toEqual({ high: 4, medium: 5, low: 6 });
+    expect(result.current).toEqual(POLLED);
   });
 
-  it('refetches alarm and incident lists when the stream reconnects', async () => {
+  it('polls every 15 s while down and stops once SSE counts are back', async () => {
+    const spy = vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14_000);
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    act(() => {
+      alarmStore.getState().setSseUp(true);
+      alarmStore.getState().setCounts(c(0, 0, 0));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it('does not count info, shelved, suppressed or acknowledged-normal alarms (AD-B3)', async () => {
     vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
-    const qc = newQc();
-    const inv = vi.spyOn(qc, 'invalidateQueries');
-    act(() => alarmStore.getState().setSseUp(true)); // first connect: no refetch
-    renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(qc) });
-    act(() => alarmStore.getState().setSseUp(false));
-    expect(inv).not.toHaveBeenCalled();
-    act(() => alarmStore.getState().setSseUp(true));
-    expect(inv.mock.calls.map((x) => (x[0] as { queryKey: string[] }).queryKey[0])).toEqual([
-      'alarms',
-      'incidents',
-    ]);
-  });
-});
-
-describe('useReconnectInvalidation', () => {
-  it('does not fire on the first connect, fires on each later reconnect', () => {
-    const store = createAlarmStore();
-    const fn = vi.fn();
-    renderHook(() => useReconnectInvalidation(fn, store));
-    act(() => store.getState().setSseUp(true));
-    expect(fn).not.toHaveBeenCalled();
-    act(() => store.getState().setSseUp(false));
-    act(() => store.getState().setSseUp(true));
-    act(() => store.getState().setSseUp(false));
-    act(() => store.getState().setSseUp(true));
-    expect(fn).toHaveBeenCalledTimes(2);
+    const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
+    await waitFor(() => expect(result.current).toEqual(POLLED));
   });
 });
 
 describe('useThrottledText', () => {
-  it('shows a change at most once per 5 s', () => {
+  it('shows the first change at once, then at most one change per 5 s', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const { result, rerender } = renderHook(({ t }) => useThrottledText(t), {
       initialProps: { t: 'a' },
     });
-    vi.advanceTimersByTime(1000);
     rerender({ t: 'b' });
-    expect(result.current).toBe('a');
-    act(() => void vi.advanceTimersByTime(ANNOUNCE_THROTTLE_MS - 1000));
+    act(() => void vi.advanceTimersByTime(0));
     expect(result.current).toBe('b');
+    vi.advanceTimersByTime(1000);
     rerender({ t: 'c' });
-    act(() => void vi.advanceTimersByTime(ANNOUNCE_THROTTLE_MS - 1));
+    act(() => void vi.advanceTimersByTime(ANNOUNCE_THROTTLE_MS - 1001));
     expect(result.current).toBe('b');
     act(() => void vi.advanceTimersByTime(1));
     expect(result.current).toBe('c');
@@ -143,11 +164,18 @@ describe('alarm sound', () => {
     expect(soundFor(c(2, 0, 0), c(1, 0, 0), true)).toBeNull();
   });
 
-  it('plays only when enabled and not muted, and never for the first frame', () => {
+  const rig = () => {
     const alarms = createAlarmStore();
     const sound = createSoundStore();
     const play = vi.fn();
-    const stop = startAlarmSound(alarms, sound, play);
+    const unlock = vi.fn();
+    const stop = startAlarmSound(alarms, sound, play, unlock, document);
+    alarms.getState().setSseUp(true);
+    return { alarms, sound, play, unlock, stop };
+  };
+
+  it('count fallback: plays only when enabled and not muted, never for the first counts', () => {
+    const { alarms, sound, play, stop } = rig();
     alarms.getState().setCounts(c(1, 0, 0));
     sound.getState().enable();
     alarms.getState().setCounts(c(1, 0, 0)); // same value, new object
@@ -162,6 +190,75 @@ describe('alarm sound', () => {
     alarms.getState().setCounts(c(4, 0, 0));
     expect(play).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it('does not beep for counts that rose while the stream was down (reconnect)', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    alarms.getState().setCounts(c(1, 0, 0));
+    alarms.getState().setSseUp(false); // dropped
+    alarms.getState().setCounts(c(5, 0, 0)); // stale push while down
+    alarms.getState().setSseUp(true); // reconnected
+    alarms.getState().setCounts(c(6, 0, 0)); // first counts after reconnect
+    expect(play).not.toHaveBeenCalled();
+    alarms.getState().setCounts(c(7, 0, 0)); // a genuinely new High afterwards
+    expect(play).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('alarm frames: a High pickup beeps; ack, unshelve, dropout and Low do not; counts then stand down', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    alarms.getState().setCounts(c(0, 0, 0));
+    alarms.getState().noteAlarm('pickup', 'high');
+    expect(play).toHaveBeenCalledTimes(1);
+    for (const t of ['ack', 'unshelve', 'dropout', 'shelve'])
+      alarms.getState().noteAlarm(t, 'high');
+    alarms.getState().noteAlarm('pickup', 'low');
+    alarms.getState().noteAlarm('pickup', 'medium'); // Medium is opt-in
+    expect(play).toHaveBeenCalledTimes(1);
+    // frames are flowing, so a count rise (e.g. an unshelve) must not beep on its own
+    alarms.getState().setCounts(c(1, 0, 0));
+    alarms.getState().setCounts(c(2, 0, 0));
+    expect(play).toHaveBeenCalledTimes(1);
+    sound.getState().setMedium(true);
+    alarms.getState().noteAlarm('pickup', 'medium');
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenLastCalledWith('medium');
+    stop();
+  });
+
+  it('info alarms never beep, by frame or by count', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    sound.getState().setMedium(true);
+    alarms.getState().setCounts(c(0, 0, 0));
+    alarms.getState().setCounts({ ...c(0, 0, 0), info: 4 });
+    alarms.getState().noteAlarm('pickup', 'info');
+    expect(play).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('unlocks audio in the first pointer or key gesture only while enabled', () => {
+    const { sound, unlock, stop } = rig();
+    document.dispatchEvent(new Event('pointerdown')); // not enabled: nothing
+    expect(unlock).not.toHaveBeenCalled();
+    stop();
+    const alarms = createAlarmStore();
+    const again = createSoundStore();
+    again.getState().enable(); // as restored from localStorage after a reload
+    const u2 = vi.fn();
+    const stop2 = startAlarmSound(alarms, again, vi.fn(), u2, document);
+    document.dispatchEvent(new Event('keydown'));
+    expect(u2).toHaveBeenCalledTimes(1);
+    stop2();
+    void sound;
+  });
+
+  it('unlockAudio resumes a suspended context', () => {
+    const resume = vi.fn().mockResolvedValue(undefined);
+    unlockAudio(() => ({ state: 'suspended', resume }) as unknown as AudioLike);
+    expect(resume).toHaveBeenCalled();
   });
 
   it('is off by default and persists enable and mute in localStorage', () => {
@@ -221,18 +318,13 @@ describe('priorities and highlight rank', () => {
       { ruleId: 'r', deviceId: 'd', level: 'hihi', priority: 'high', active: true },
       { ruleId: 'r', deviceId: 'd', level: 'hi', priority: 'high', active: true },
     ];
-    // a string compare would pick 'hi' (longer string is larger only when the prefix matches: 'hihi' > 'hi')
     expect([...highlightedIndexes(items)]).toEqual([0]);
     const swapped = [items[1]!, items[0]!];
     expect([...highlightedIndexes(swapped)]).toEqual([1]);
-    const lo = [
-      { ruleId: 'r', deviceId: 'd', level: 'lolo', priority: 'high', active: true },
-      { ruleId: 'r', deviceId: 'd', level: 'lo', priority: 'high', active: true },
-    ];
-    // string compare would pick 'lo' ('lo' < 'lolo' is true, so lolo wins) but 'on' vs 'lolo' would pick 'on'
+    // A string compare would rank 'on' above 'lolo' ('o' > 'l'); the numeric rank puts lolo first.
     const withOn = [
       { ruleId: 'r', deviceId: 'd', level: 'on', priority: 'high', active: true },
-      lo[0]!,
+      { ruleId: 'r', deviceId: 'd', level: 'lolo', priority: 'high', active: true },
     ];
     expect([...highlightedIndexes(withOn)]).toEqual([1]);
   });

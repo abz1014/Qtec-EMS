@@ -64,6 +64,7 @@ export function createSoundStore() {
     muted: read(SOUND_MUTED_KEY),
     medium: read(SOUND_MEDIUM_KEY),
     enable: () => {
+      unlockAudio(); // inside the user's click
       write(SOUND_ENABLED_KEY, true);
       set({ enabled: true });
     },
@@ -144,21 +145,78 @@ export function soundFor(
 }
 
 /**
- * Starts the listener: sounds on a new High (or Medium if enabled) while sound is enabled and not muted.
+ * Creates (if needed) and resumes the AudioContext. Browsers only allow that inside a user gesture, so it
+ * runs in the "Enable alarm sound" click and on the first pointer or key event after a reload.
+ */
+export function unlockAudio(getAudio: () => AudioLike | null = audio): void {
+  const a = getAudio();
+  if (a && a.state === 'suspended') void a.resume?.().catch(() => undefined);
+}
+
+/**
+ * Starts the listener. A new alarm is a `pickup` `alarm` frame with priority High (Medium if enabled);
+ * ack, shelve, unshelve, dropout and the like never sound. Only while no `alarm` frame has arrived on
+ * this connection does a rise in the pushed High (Medium) count stand in for it. Nothing sounds for the
+ * first counts after a (re)connect: the state is forgotten whenever the stream drops, so counts that
+ * changed while it was down never beep. Sound must be enabled and not muted.
  * Returns the unsubscribe function.
  */
 export function startAlarmSound(
   alarms: StoreApi<AlarmState> = appAlarmStore,
   sound: StoreApi<SoundState> = soundStore,
   play: (p: 'high' | 'medium') => unknown = playBeep,
+  unlock: () => void = unlockAudio,
+  target: Pick<Document, 'addEventListener' | 'removeEventListener'> | null = typeof document ===
+  'undefined'
+    ? null
+    : document,
 ): () => void {
-  let prev = alarms.getState().counts;
-  return alarms.subscribe((s) => {
-    const next = s.counts;
-    if (next === prev) return;
+  let prev = alarms.getState().sseUp ? alarms.getState().counts : null;
+  let seq = alarms.getState().lastAlarm?.seq ?? 0;
+  let sawFrame = false;
+  let down = !alarms.getState().sseUp;
+  // Counts held in the store from before a reconnect are stale; only a newer frame counts.
+  let stale = down ? alarms.getState().counts : null;
+  const gesture = () => {
+    if (sound.getState().enabled) unlock();
+  };
+  target?.addEventListener('pointerdown', gesture, { once: true });
+  target?.addEventListener('keydown', gesture, { once: true });
+
+  const unsub = alarms.subscribe((s) => {
+    if (!s.sseUp) {
+      down = true;
+      prev = null;
+      sawFrame = false;
+      seq = 0;
+      return;
+    }
+    if (down) {
+      down = false;
+      stale = s.counts;
+      prev = null;
+    }
     const st = sound.getState();
-    const which = st.enabled && !st.muted ? soundFor(prev, next, st.medium) : null;
+    const on = st.enabled && !st.muted;
+    const la = s.lastAlarm;
+    if (la && la.seq !== seq) {
+      seq = la.seq;
+      sawFrame = true;
+      if (on && la.transition === 'pickup') {
+        if (la.priority === 'high') play('high');
+        else if (la.priority === 'medium' && st.medium) play('medium');
+      }
+    }
+    const next = s.counts;
+    if (next === prev || next === stale) return;
+    stale = null;
+    const which = on && !sawFrame ? soundFor(prev, next, st.medium) : null;
     prev = next;
     if (which) play(which);
   });
+  return () => {
+    unsub();
+    target?.removeEventListener('pointerdown', gesture);
+    target?.removeEventListener('keydown', gesture);
+  };
 }

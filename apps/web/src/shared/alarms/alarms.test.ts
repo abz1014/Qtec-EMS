@@ -79,6 +79,26 @@ describe('alarm store fed by SSE', () => {
     stop();
   });
 
+  it('calls onReconnect once per recovery, not on the first connect', () => {
+    const store = createLiveStore();
+    const onReconnect = vi.fn();
+    const stop = connectLive({
+      store,
+      alarmStore: createAlarmStore(),
+      onReconnect,
+      url: '/x',
+      createSource: (u) => new FakeSource(u),
+    });
+    const src = () => FakeSource.all[FakeSource.all.length - 1]!;
+    src().onopen?.(new Event('open'));
+    expect(onReconnect).not.toHaveBeenCalled();
+    src().onerror?.(new Event('error'));
+    vi.advanceTimersByTime(1000);
+    src().onopen?.(new Event('open'));
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('tracks SSE up and down for the poll interval', () => {
     const { alarmStore, src, stop } = setup();
     expect(alarmStore.getState().sseUp).toBe(false);

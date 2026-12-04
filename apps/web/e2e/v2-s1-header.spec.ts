@@ -13,12 +13,10 @@ test.describe('v2 header alarms', () => {
       await page.setViewportSize({ width: w, height: h });
       await page.goto(PAGE);
       await expect(page.locator('#topbar .tb-alarm-chip')).toHaveCount(1);
-      // The alarm counters, phone chip and user button. Tab, health-pill and clock contrast belong to
-      // shell.css (X2.0/P2 follow-up, see the PR).
+      // Whole top bar, every rule but colour contrast (tab and health-pill contrast: P2, DEV-019).
       const res = await new AxeBuilder({ page })
-        .include('#topbar .tb-alarms')
-        .include('#topbar .tb-alarm-chip')
-        .include('#topbar .tb-user')
+        .include('#topbar')
+        .disableRules(['color-contrast'])
         .analyze();
       expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
     });
@@ -63,7 +61,7 @@ test.describe('v2 header alarms', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(PAGE);
     await expect(page.getByRole('button', { name: 'Mute alarm sound' })).toHaveCount(0);
-    await page.getByRole('button', { name: /^User menu/ }).click();
+    await page.getByRole('button', { name: /user menu/i }).click();
     await page.getByRole('menuitem', { name: 'Enable alarm sound' }).click();
     const mute = page.getByRole('button', { name: 'Mute alarm sound' });
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
