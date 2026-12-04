@@ -23,11 +23,13 @@ blocks:
   # energy 3204-3251: active, reactive and apparent INT64 counters (register list sheet rows 255-266).
   - {name: energy, function: 3, start: 3204, count: 48,  rate: slow}
   - {name: demand, function: 3, start: 3764, count: 8,   rate: slow}
-  # Power Quality (1 to 3 s): THD block 21300-21357. Registers 21336, 21354 and
-  # 21357 are unmapped gaps (read as part of the block; no tag uses them).
+  # Power Quality (1 to 3 s): THD block 21300-21339 (40 registers). The real
+  # gaps are 21336-21337 (inside the block: the collector splits the read and
+  # raises one block_split event). 21354-21355 is a gap beyond the block, and
+  # 21357 is the second word of 21356, so neither is read.
   # Register list: demo-run/pm556x-registers.md (addresses verified against the
   # public register list sheet; hardware soak still pending, hence verify: true).
-  - {name: thd,    function: 3, start: 21300, count: 58,  rate: slow}
+  - {name: thd,    function: 3, start: 21300, count: 40,  rate: slow}
 
 tags:
   # Currents

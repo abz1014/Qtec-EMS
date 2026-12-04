@@ -147,6 +147,13 @@ describe("THD and kVAh quantity keys (M1)", () => {
     expect(thdVoltage({ thd_v_an: 2, thd_v_bn: 3, thd_v_cn: 4 })).toBe(3);
     expect(thdVoltage({ thd_v_ln: null, thd_v_an: 2, thd_v_bn: 3, thd_v_cn: 4 })).toBe(3);
     expect(thdVoltage({ thd_v_an: 2, thd_v_bn: 3 })).toBeNull();
+    // delta / 3-wire meter: L-N values are NaN, so L-L is used and the gadget must not show "Not measured"
+    const nan = Number.NaN;
+    expect(thdVoltage({ thd_v_ln: nan, thd_v_an: nan, thd_v_bn: nan, thd_v_cn: nan, thd_v_ll: 2.6 })).toBe(2.6);
+    expect(
+      thdVoltage({ thd_v_ln: nan, thd_v_an: nan, thd_v_bn: nan, thd_v_cn: nan, thd_v_ab: 2, thd_v_bc: 3, thd_v_ca: 4 }),
+    ).toBe(3);
+    expect(thdVoltage({ thd_v_ln: nan, thd_v_ll: nan, thd_v_ab: 2, thd_v_bc: 3 })).toBeNull();
     expect(thdVoltage({})).toBeNull();
   });
   it("current THD is the mean of the three phases, never partial", () => {

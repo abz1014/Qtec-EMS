@@ -377,7 +377,7 @@ func (s *Sim) thdCurrent(m *meter, ph int) float64 {
 }
 
 // publishThd writes the voltage and current THD registers (percent). Caller
-// holds s.mu. Registers 21336 and 21354 are left unmapped like the meter.
+// holds s.mu. Register 21336-21337 is left unmapped like the meter.
 func (s *Sim) publishThd(m *meter) {
 	f := func(reg uint16, v float64) { s.srv.SetFloat32(m.id, reg, float32(v)) }
 	for ph, r := range []uint16{regThdIA, regThdIB, regThdIC} {
@@ -479,7 +479,7 @@ func (s *Sim) Apply(cmd string) (Result, error) {
 			}
 			return Result{Msg: fmt.Sprintf("unit %d gap %s", m.id, fields[2])}, nil
 		}
-		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec, m.eAppDel = 0, 0, 0, 0, 0
+		m.eActDel, m.eActRec, m.eReactDel, m.eReactRec, m.eAppDel, m.eAppRec = 0, 0, 0, 0, 0, 0
 		m.remActDel, m.remReactDel, m.remAppDel = 0, 0, 0
 		s.publish(m)
 		return Result{Msg: fmt.Sprintf("unit %d energy counters reset to 0", m.id)}, nil

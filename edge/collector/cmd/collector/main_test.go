@@ -83,7 +83,7 @@ func TestValidateDevConfig(t *testing.T) {
 	assert.Equal(t, 4, strings.Count(s, "4 blocks"))
 	for _, want := range []string{"device mtr-10: unit 10", "device mtr-13: unit 13", "44 tags",
 		"block basic", "fc3 wire start 2999 count 112 rate fast",
-		"block energy", "wire start 3203 count 48 rate slow", "block demand", "block thd", "wire start 21299 count 58 rate slow",
+		"block energy", "wire start 3203 count 48 rate slow", "block demand", "block thd", "wire start 21299 count 40 rate slow",
 		"4 requests per fast cycle", "12 per slow cycle", "[REDACTED]"} {
 		assert.Contains(t, s, want)
 	}

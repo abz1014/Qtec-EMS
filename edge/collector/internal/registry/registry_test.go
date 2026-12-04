@@ -209,7 +209,7 @@ func TestPM5500ThdAndApparentAddresses(t *testing.T) {
 	}
 	d := r.Connections[0].Devices[0]
 	energy, thd := block(t, d, "energy"), block(t, d, "thd")
-	if energy.WireStart != 3203 || energy.Count != 48 || thd.WireStart != 21299 || thd.Count != 58 {
+	if energy.WireStart != 3203 || energy.Count != 48 || thd.WireStart != 21299 || thd.Count != 40 {
 		t.Fatalf("blocks energy %+v thd %+v", energy, thd)
 	}
 	for _, b := range d.Blocks {
