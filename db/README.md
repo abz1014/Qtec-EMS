@@ -27,6 +27,8 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0005 | `0005_config_revision` | `config_revision` table (written by the collector on sync) |
 | 0006 | `0006_energy_compute_hardening` | advisory lock, bucket ownership, modulus validation in `ems_compute_energy()` |
 | 0007 | `0007_app_schema` | schema `app` for the API (users, sessions, audit, hierarchy, library items, site settings) and NOLOGIN role `ems_app_rw`; SQL Server equivalent is `0008_app_schema` (see ../docs/db-contract.md 3.5) |
+| 0008 | `0008_alarms` | `app.alarm_rule`, `app.alarm` (alarms-lite); SQL Server `0009_alarms` |
+| 0009 | `0009_alarms_v2` | alarm model v2: extends the alarm tables (levels, shelving, `extreme_value`, `extreme_phase`), adds `alarm_transition`, `incident`, `system_setting` and two `audit_event` indexes; SQL Server `0010_alarms_v2` (docs/db-contract.md 3.6) |
 
 Design reasons and known limitations: [../docs/phase3-design.md](../docs/phase3-design.md). Roles used by other components: the collector needs write access to
 `sample`, `sample_1m`, `counter_reading`, `event` and the config tables; the API (`apps/api`) should use a read-only role with `SELECT` on the history tables and `EXECUTE` on `ems_trend` and `ems_energy`.
