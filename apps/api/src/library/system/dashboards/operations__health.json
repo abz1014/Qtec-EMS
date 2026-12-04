@@ -26,7 +26,7 @@
       "period": "last_30d",
       "periods": ["last_30d", "last_7d", "today", "yesterday", "this_month"],
       "trendId": "site-load",
-      "options": {}
+      "options": { "scope": "comm" }
     }
   ]
 }

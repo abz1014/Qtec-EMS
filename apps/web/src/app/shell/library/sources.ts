@@ -1,69 +1,43 @@
 import { useQuery } from '@tanstack/react-query';
-import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { api } from '@/shared/api/client';
 import { libraryKey } from '@/shared/library/useLibrary';
-import {
-  LIBRARY_SPECS,
-  MY_FOLDER,
-  type LibFolder,
-  type LibItem,
-  type LibrarySpec,
-} from '../librarySpec';
 import type { UiTab } from '../../uiFlags';
+import { buildAlarmsSource } from './sources/alarms';
+import { buildDashboardsSource } from './sources/dashboards';
+import { buildDiagramsSource } from './sources/diagrams';
+import { buildReportsSource } from './sources/reports';
+import { buildSavedReportsSource } from './sources/saved-reports';
+import { buildTrendsSource } from './sources/trends';
+import { buildWhatsNewSource } from './sources/whats-new';
+import type { LibrarySource, StoredLibrary } from './sources/types';
+
+export type { LibrarySource, StoredLibrary } from './sources/types';
 
 /**
- * Where a tab's rows come from. System items are the static spec (later SD1's API list); user items
- * are stored library items. `folders()` returns the merged, ready-to-render folders.
+ * Library source dispatcher (scaffold X2.0 keeps this file and `sources/diagrams.ts`). One module per tab,
+ * owned by the task that builds the tab:
+ *   sources/dashboards.ts: D5     sources/trends.ts: T1     sources/alarms.ts: L1
+ *   sources/{reports,saved-reports,whats-new}.ts: R1a        sources/diagrams.ts: X2.0
  */
-export interface LibrarySource {
-  spec: LibrarySpec;
-  folders: () => LibFolder[];
-}
-
-const toItem = (i: LibraryItemSummary, badge?: string) => ({
-  id: i.id,
-  name: i.name,
-  apiId: i.id,
-  revision: i.revision,
-  ...(badge ? { badge } : {}),
-});
-
-/**
- * Merges stored dashboards into the "My Dashboards" folder. `stored` null means not loaded: the folder is
- * then empty (the mockup's sample "Copy of ..." row is routing sample data, never shown as a real item).
- */
-export function buildSource(
-  tab: UiTab,
-  stored: {
-    mine: LibraryItemSummary[];
-    shared: LibraryItemSummary[];
-    system?: LibraryItemSummary[];
-  } | null,
-): LibrarySource | null {
-  const base = LIBRARY_SPECS[tab];
-  if (!base) return null;
-  // System dashboards served by the API have stable ids `sys-<folder>-<item>` (SD1). A spec row gets the id
-  // only when the API lists it, which enables "Copy to My Dashboards" (it reads the document by that id).
-  const systemIds = new Set((stored?.system ?? []).map((i) => i.id));
-  const withApiId = (folderId: string, i: LibItem): LibItem => {
-    const id = `sys-${folderId}-${i.id}`;
-    return { ...i, system: true, ...(systemIds.has(id) ? { apiId: id, revision: 0 } : {}) };
-  };
-  const folders = (): LibFolder[] =>
-    tab !== 'dashboards'
-      ? base.folders.map((f) => ({ ...f, items: f.items.map((i) => ({ ...i, system: true })) }))
-      : base.folders.map((f) =>
-          f.id === MY_FOLDER
-            ? {
-                ...f,
-                items: [
-                  ...(stored?.mine ?? []).map((i) => toItem(i)),
-                  ...(stored?.shared ?? []).map((i) => toItem(i, 'Shared')),
-                ],
-              }
-            : { ...f, items: f.items.map((i) => withApiId(f.id, i)) },
-        );
-  return { spec: base, folders };
+export function buildSource(tab: UiTab, stored: StoredLibrary): LibrarySource | null {
+  switch (tab) {
+    case 'dashboards':
+      return buildDashboardsSource(stored);
+    case 'diagrams':
+      return buildDiagramsSource();
+    case 'trends':
+      return buildTrendsSource();
+    case 'alarms':
+      return buildAlarmsSource();
+    case 'reports':
+      return buildReportsSource();
+    case 'saved-reports':
+      return buildSavedReportsSource();
+    case 'whats-new':
+      return buildWhatsNewSource();
+    default:
+      return null;
+  }
 }
 
 /** Library source for a tab. Only the dashboards tab reads stored items today. */

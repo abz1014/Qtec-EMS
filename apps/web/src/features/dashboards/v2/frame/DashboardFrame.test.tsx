@@ -1,0 +1,111 @@
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  GADGET_META,
+  safeParseDashboardDoc,
+  siteMidnight,
+  type DashboardDoc,
+} from '@qtech-ems/contracts';
+import { GADGET_PERIOD_LABELS } from '@/design/gadget/periodText';
+import { DashboardGrid, dashboardDocId, fillSubtitle } from './DashboardFrame';
+import { getV2Gadget, registerV2Gadget } from '../gadgets/registry';
+
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+
+const FILES = import.meta.glob('../../../../shared/api/mock/fixtures/system-dashboards/*.json', {
+  eager: true,
+  import: 'default',
+}) as Record<string, unknown>;
+const DOCS: DashboardDoc[] = Object.entries(FILES)
+  .filter(([f]) => !f.endsWith('/index.json'))
+  .map(([, d]) => safeParseDashboardDoc(d).data!)
+  .filter(Boolean);
+
+// Pakistan Thursday 03 Dec 2026, 21:16.
+const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
+
+describe('system dashboard documents', () => {
+  it('are the 12 mockup dashboards and parse', () => {
+    expect(Object.keys(FILES).length).toBe(13); // 12 + index.json
+    expect(DOCS).toHaveLength(12);
+  });
+
+  it('only list periods their gadget type allows (GADGET_META)', () => {
+    const bad = DOCS.flatMap((d) =>
+      d.gadgets.flatMap((g) =>
+        (g.periods ?? [])
+          .filter((p) => !GADGET_META[g.type].periods.includes(p))
+          .map((p) => `${d.id} ${g.type} "${g.title}": ${p}`),
+      ),
+    );
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('DashboardGrid', () => {
+  it.each(DOCS.map((d) => [d.id, d] as const))(
+    '%s renders every gadget card with its title and periods, bodies as placeholders',
+    (_id, doc) => {
+      const { container } = render(
+        <MemoryRouter>
+          <DashboardGrid doc={doc} now={NOW} />
+        </MemoryRouter>,
+      );
+      const cards = [...container.querySelectorAll('.gadget')];
+      expect(cards).toHaveLength(doc.gadgets.length);
+      doc.gadgets.forEach((g, i) => {
+        const card = within(cards[i] as HTMLElement);
+        expect(card.getByRole('heading', { name: g.title })).toBeTruthy();
+        if (g.badge) expect(card.getByText(g.badge)).toBeTruthy();
+        if (g.periods?.length) {
+          const sel = card.getByRole('combobox', { name: 'Period' }) as HTMLSelectElement;
+          expect([...sel.options].map((o) => o.text)).toEqual(
+            g.periods.map((p) => GADGET_PERIOD_LABELS[p]),
+          );
+          expect(sel.value).toBe(g.period);
+        }
+        expect(cards[i]!.querySelector('[data-fidelity="chart"]')).not.toBeNull();
+      });
+    },
+  );
+
+  it('substitutes the subtitle tokens', () => {
+    const live = DOCS.find((d) => d.id === 'sys-operations-live')!;
+    const status = DOCS.find((d) => d.id === 'sys-plant-energy-status')!;
+    render(
+      <MemoryRouter>
+        <DashboardGrid doc={live} now={NOW} />
+        <DashboardGrid doc={status} now={NOW} />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(/Live, refreshed every 5 s - 03 Dec 2026 \(Pakistan Time\)/),
+    ).toBeTruthy();
+    expect(screen.getByText(/kWh today since 00:00 \(Pakistan Time\)/)).toBeTruthy();
+    expect(screen.queryByText(/\{(range|start|end)\}/)).toBeNull();
+  });
+
+  it('renders a registered v2 body instead of the placeholder', () => {
+    registerV2Gadget({ type: 'carbon', Body: () => <div>carbon body</div> });
+    expect(getV2Gadget('carbon')).toBeDefined();
+    const summary = DOCS.find((d) => d.id === 'sys-plant-energy-summary')!;
+    render(
+      <MemoryRouter>
+        <DashboardGrid doc={summary} now={NOW} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('carbon body')).toBeTruthy();
+  });
+});
+
+describe('helpers', () => {
+  it('maps a route to a library id', () => {
+    expect(dashboardDocId('plant-energy', 'summary')).toBe('sys-plant-energy-summary');
+    expect(dashboardDocId('my', 'abc-123')).toBe('abc-123');
+  });
+  it('fillSubtitle leaves text without tokens alone', () => {
+    expect(fillSubtitle('plain', 'today', '03 Dec 2026', NOW)).toBe('plain');
+    expect(fillSubtitle('{range}', null, 'r', NOW)).toBe('r');
+  });
+});

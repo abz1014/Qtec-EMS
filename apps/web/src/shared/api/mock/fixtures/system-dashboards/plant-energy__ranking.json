@@ -1,0 +1,32 @@
+{
+  "id": "sys-plant-energy-ranking",
+  "name": "Plant - Consumption Ranking",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 2, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "ranking",
+      "title": "Area Energy Ranking",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "today", "yesterday", "last_30d", "this_month", "last_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "ranking_by_day",
+      "title": "Meter Energy Ranking by Day",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "last_30d", "this_month", "last_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    }
+  ]
+}
