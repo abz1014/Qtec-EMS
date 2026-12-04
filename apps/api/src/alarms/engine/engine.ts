@@ -1,0 +1,988 @@
+/**
+ * Alarm engine core (B1.7): the pure ISA-18.2-lite state machine of Plan B rev 3 (AD-B2 to AD-B5, M6).
+ * No Nest, DB or I/O. The host (B1.10) feeds it value deltas, device status, clock ticks, scheduled
+ * data-health results and collector events, and applies the returned commands and frames.
+ *
+ * One alarm instance per (rule, device, level). Every method takes `now` in epoch milliseconds.
+ * (Named `AlarmEngineCore`; W5 keeps `alarms/engine.ts` until B1.10 retires it. Import explicit files.)
+ */
+import type { AlarmTransitionKind } from '@qtech-ems/contracts';
+import { Correlator } from './correlator';
+import { tagFamily } from './derived';
+import { evaluateComm, evaluateHealth } from './evaluate-comm';
+import { evaluateMdi } from './evaluate-mdi';
+import { evaluatePf } from './evaluate-pf';
+import { evaluateRoc } from './evaluate-roc';
+import { evaluateStale } from './evaluate-stale';
+import { evaluateDerived, evaluateThreshold } from './evaluate-threshold';
+import {
+  DEFAULT_ENGINE_SETTINGS,
+  PRIORITY_ORDER,
+  SHELVE_MAX_MS,
+  emptyOutput,
+  isActiveState,
+  tagsOf,
+  type AlarmCounts,
+  type AlarmStateName,
+  type Condition,
+  type DeviceCache,
+  type DeviceInfo,
+  type EngineEvent,
+  type EngineOutput,
+  type EnginePriority,
+  type EngineRule,
+  type EngineSettings,
+  type EvalCtx,
+  type IncidentSnapshot,
+  type InstanceSnapshot,
+  type SystemCheck,
+  type TransitionInfo,
+  type ValueDelta,
+} from './state';
+
+interface Inst {
+  key: string;
+  unit: Unit;
+  level: string;
+  state: AlarmStateName;
+  episode: number;
+  occurrences: number;
+  startedAt: number | null;
+  lastPickupAt: number | null;
+  clearedAt: number | null;
+  priority: EnginePriority;
+  setpoint: number | null;
+  lastValue: number | null;
+  tagKey: string | null;
+  direction: 'high' | 'low' | 'none';
+  extremeValue: number | null;
+  extremePhase: string | null;
+  extremeAt: number | null;
+  lastExtremeEmit: number;
+  shelvedUntil: number | null;
+  suppressed: boolean;
+  onSince: number | null;
+  offSince: number | null;
+  incidentId: string | null;
+  family: string;
+  /** Current counted contribution (for incremental header counters). */
+  cPrio: EnginePriority | null;
+  cUnacked: boolean;
+  cShelved: boolean;
+}
+
+interface Unit {
+  id: string;
+  rule: EngineRule;
+  deviceId: string;
+  /** Created on demand (system checks), not from a scope list. */
+  lazy: boolean;
+  /** In the current rule scope. */
+  live: boolean;
+  insts: Map<string, Inst>;
+  /** State of a state-type system check (upstream down, paused, write failures, chattering). */
+  sys: { active: boolean; value: number | null } | null;
+}
+
+const EXTREME_EMIT_MS = 5000;
+const CHATTER_WINDOW_MS = 60_000;
+const NO_INFO: DeviceInfo = {};
+const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
+  'upstream_down',
+  'engine_paused',
+  'write_failures',
+  'chattering',
+]);
+
+const levelDir = (level: string): 'lo' | 'hi' | '' =>
+  level === 'lo' || level === 'lolo' ? 'lo' : level === 'hi' || level === 'hihi' ? 'hi' : '';
+
+export class AlarmEngineCore {
+  private settings: EngineSettings;
+  private readonly correlator: Correlator;
+
+  private readonly rules = new Map<string, EngineRule>();
+  private readonly units = new Map<string, Unit>();
+  private readonly insts = new Map<string, Inst>();
+  /** device -> tag -> evaluable units. Pseudo tags: `@online`, `@health`, `@counter_reset`, `@demand_peak_reset`. */
+  private idx = new Map<string, Map<string, Unit[]>>();
+  private timeUnits: Unit[] = [];
+  private commUnits: Unit[] = [];
+  private readonly attention = new Set<Unit>();
+  private readonly shelved = new Set<Inst>();
+  private rocMax = new Map<string, number>();
+  private readonly roc = new Map<string, { t: number[]; v: number[] }>();
+
+  private readonly live = new Map<string, DeviceCache>();
+  private readonly info = new Map<string, DeviceInfo>();
+  private readonly health = new Map<string, number | null>();
+  private disabledDevices = new Set<string>();
+  private upstreamUp = true;
+
+  private readonly totals = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
+  private lastCountsKey = '';
+  private readonly rulePickups = new Map<string, number[]>();
+  private readonly chattering = new Set<string>();
+  private readonly seenEvents = new Set<string>();
+  private readonly seenOrder: string[] = [];
+
+  private curDevice = '';
+  private readonly ctx: EvalCtx;
+
+  constructor(settings: Partial<EngineSettings> = {}) {
+    this.settings = { ...DEFAULT_ENGINE_SETTINGS, ...settings };
+    this.correlator = new Correlator(this.settings.incidentWindowS, this.settings.incidentQuietS);
+    this.ctx = {
+      now: 0,
+      device: undefined,
+      info: NO_INFO,
+      upstreamUp: true,
+      samples: (tag) => this.roc.get(`${this.curDevice}|${tag}`),
+      health: (id) => this.health.get(id),
+    };
+  }
+
+  // ---------------------------------------------------------------- configuration
+
+  configure(settings: Partial<EngineSettings>): void {
+    this.settings = { ...this.settings, ...settings };
+    this.correlator.configure(this.settings.incidentWindowS, this.settings.incidentQuietS);
+  }
+
+  setDeviceInfo(info: Readonly<Record<string, DeviceInfo>>): void {
+    this.info.clear();
+    for (const [k, v] of Object.entries(info)) this.info.set(k, v);
+  }
+
+  /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
+  setDisabledDevices(ids: Iterable<string>, now: number): EngineOutput {
+    this.disabledDevices = new Set(ids);
+    return this.reindexAndReconcile(now);
+  }
+
+  /** Replace the rule set (user rules plus `buildSystemRules`). Existing instances are kept. */
+  setRules(rules: readonly EngineRule[], now: number): EngineOutput {
+    const out = emptyOutput();
+    this.rules.clear();
+    for (const r of rules) this.rules.set(r.id, r);
+    const seen = new Set<string>();
+    for (const r of rules) {
+      for (const dev of r.deviceIds) {
+        const id = `${r.id}|${dev}`;
+        seen.add(id);
+        let u = this.units.get(id);
+        if (!u) {
+          u = this.newUnit(id, r, dev, false);
+          this.units.set(id, u);
+        }
+        u.rule = r;
+        u.live = true;
+      }
+    }
+    const rev = new Set<Unit>();
+    for (const [id, u] of [...this.units]) {
+      const rule = this.rules.get(u.rule.id);
+      if (!rule) {
+        this.removeUnit(u, now, out);
+        continue;
+      }
+      u.rule = rule;
+      if (u.lazy) u.live = true;
+      else if (!seen.has(id)) u.live = false;
+    }
+    this.reindexAndReconcile(now, out);
+    // re-evaluate alarms that are active so rule edits (priority, setpoints) apply without waiting
+    for (const inst of this.insts.values()) if (inst.state !== 'normal') rev.add(inst.unit);
+    for (const u of rev) this.evalUnit(u, now, out);
+    return this.finish(out);
+  }
+
+  /** Hydrate alarms read from the database at startup (call after `setRules`). */
+  restore(snaps: readonly Partial<InstanceSnapshot>[], now: number): EngineOutput {
+    const out = emptyOutput();
+    for (const s of snaps) {
+      if (!s.ruleId || s.deviceId === undefined || !s.level) continue;
+      let u = this.units.get(`${s.ruleId}|${s.deviceId}`);
+      if (!u) {
+        const rule = this.rules.get(s.ruleId);
+        if (!rule || rule.type !== 'system') continue;
+        u = this.lazyUnit(rule, s.deviceId);
+      }
+      const inst = this.getInst(u, s.level);
+      inst.state = s.state ?? 'normal';
+      inst.episode = s.episode ?? inst.episode;
+      inst.occurrences = s.occurrences ?? inst.occurrences;
+      inst.startedAt = s.startedAt ?? null;
+      inst.lastPickupAt = s.lastPickupAt ?? null;
+      inst.clearedAt = s.clearedAt ?? null;
+      inst.priority = s.priority ?? u.rule.priority;
+      inst.setpoint = s.setpoint ?? null;
+      inst.lastValue = s.lastValue ?? null;
+      inst.tagKey = s.tagKey ?? null;
+      inst.direction = s.direction ?? 'none';
+      inst.extremeValue = s.extremeValue ?? null;
+      inst.extremePhase = s.extremePhase ?? null;
+      inst.extremeAt = s.extremeAt ?? null;
+      inst.shelvedUntil = s.shelvedUntil ?? null;
+      if (inst.shelvedUntil !== null) this.shelved.add(inst);
+      inst.suppressed = this.isSuppressed(u);
+      this.recount(inst);
+      this.touchAttention(u);
+    }
+    void now;
+    return this.finish(out);
+  }
+
+  // ---------------------------------------------------------------- inputs
+
+  /** Value deltas from the relay (AD-B2 ingest path). */
+  ingest(deltas: readonly ValueDelta[], now: number): EngineOutput {
+    const out = emptyOutput();
+    const touched = new Set<Unit>();
+    for (const d of deltas) {
+      let dev = this.live.get(d.deviceId);
+      if (!dev) {
+        dev = { online: null, values: new Map(), newestT: 0 };
+        this.live.set(d.deviceId, dev);
+      }
+      const t = d.t ?? now;
+      const prev = dev.values.get(d.tagKey);
+      const prevGood = prev && prev.q === 0 && prev.v !== null ? prev.v : null;
+      if (prev) {
+        prev.v = d.v;
+        prev.q = d.q;
+        prev.t = t;
+      } else dev.values.set(d.tagKey, { v: d.v, q: d.q, t });
+      if (t > dev.newestT) dev.newestT = t;
+      const tags = this.idx.get(d.deviceId);
+      if (!tags) continue;
+      if (d.q === 0 && d.v !== null && Number.isFinite(d.v)) {
+        const rk = `${d.deviceId}|${d.tagKey}`;
+        if (this.rocMax.has(rk)) this.pushRoc(rk, t, d.v, now);
+        if (
+          d.tagKey === 'p_dmd_peak' &&
+          prevGood !== null &&
+          prevGood > 0 &&
+          d.v < prevGood * 0.5
+        ) {
+          for (const u of tags.get('@demand_peak_reset') ?? []) this.raiseEvent(u, t, d.v, out);
+        }
+      }
+      const list = tags.get(d.tagKey);
+      if (list) for (const u of list) touched.add(u);
+      const any = tags.get('@any');
+      if (any) for (const u of any) touched.add(u);
+    }
+    for (const u of touched) this.evalUnit(u, now, out);
+    return this.finish(out);
+  }
+
+  /** Device online/offline from the relay. */
+  deviceStatus(deviceId: string, online: boolean, now: number): EngineOutput {
+    const out = emptyOutput();
+    let dev = this.live.get(deviceId);
+    if (!dev) {
+      dev = { online, values: new Map(), newestT: 0 };
+      this.live.set(deviceId, dev);
+    } else dev.online = online;
+    for (const u of this.idx.get(deviceId)?.get('@online') ?? []) this.evalUnit(u, now, out);
+    return this.finish(out);
+  }
+
+  /** The live data source (relay upstream) went down or came back. */
+  setUpstream(up: boolean, now: number): EngineOutput {
+    const out = emptyOutput();
+    this.upstreamUp = up;
+    this.setSystemState('upstream_down', '', !up, now, out);
+    for (const u of this.commUnits) this.evalUnit(u, now, out);
+    return this.finish(out);
+  }
+
+  setEnginePaused(paused: boolean, now: number): EngineOutput {
+    const out = emptyOutput();
+    this.setSystemState('engine_paused', '', paused, now, out);
+    return this.finish(out);
+  }
+
+  setWriteFailures(failing: boolean, now: number, count: number | null = null): EngineOutput {
+    const out = emptyOutput();
+    this.setSystemState('write_failures', '', failing, now, out, count);
+    return this.finish(out);
+  }
+
+  /** 1 s tick: delays, stale, rate-of-change windows, shelve expiry, incident close, chatter reset. */
+  tick(now: number): EngineOutput {
+    const out = emptyOutput();
+    const todo = new Set<Unit>(this.timeUnits);
+    for (const u of this.attention) todo.add(u);
+    for (const u of todo) this.evalUnit(u, now, out);
+    for (const inst of [...this.shelved]) {
+      if (inst.shelvedUntil !== null && inst.shelvedUntil <= now) {
+        inst.shelvedUntil = null;
+        this.shelved.delete(inst);
+        this.recount(inst);
+        this.emit(out, inst, 'unshelve', now, inst.lastValue);
+      }
+    }
+    for (const ruleId of [...this.chattering]) {
+      const arr = this.prunePickups(ruleId, now);
+      if (arr.length <= this.settings.chatterMaxPerMin) {
+        this.chattering.delete(ruleId);
+        this.setSystemState('chattering', ruleId, false, now, out);
+      }
+    }
+    for (const inc of this.correlator.tick(now))
+      out.commands.push({ kind: 'incident', op: 'close', incident: inc });
+    return this.finish(out);
+  }
+
+  /** 5 min scheduled data-health results (percentage of expected samples). */
+  dataHealth(
+    results: readonly { deviceId: string; pct: number | null }[],
+    now: number,
+  ): EngineOutput {
+    const out = emptyOutput();
+    for (const r of results) {
+      this.health.set(r.deviceId, r.pct);
+      for (const u of this.idx.get(r.deviceId)?.get('@health') ?? []) this.evalUnit(u, now, out);
+    }
+    return this.finish(out);
+  }
+
+  /** 30 s event poll: collector events (`counter_reset`, `watchdog_restart`, `service_stop`). */
+  events(records: readonly EngineEvent[], now: number): EngineOutput {
+    const out = emptyOutput();
+    for (const e of records) {
+      const dk = `${e.kind}:${e.id}`;
+      if (this.seenEvents.has(dk)) continue;
+      this.seenEvents.add(dk);
+      this.seenOrder.push(dk);
+      if (this.seenOrder.length > 5000) this.seenEvents.delete(this.seenOrder.shift()!);
+      if (e.kind === 'counter_reset' && e.deviceId) {
+        for (const u of this.idx.get(e.deviceId)?.get('@counter_reset') ?? [])
+          this.raiseEvent(u, e.time, null, out);
+      } else if (e.kind === 'watchdog_restart') {
+        this.eventSystem('collector_restart', e.time, out);
+      } else if (e.kind === 'service_stop') {
+        this.eventSystem('collector_stop', e.time, out);
+      }
+    }
+    void now;
+    return this.finish(out);
+  }
+
+  // ---------------------------------------------------------------- operator actions
+
+  /** Ack: `active_unacked` -> `active_acked`; `rtn_unacked` -> `normal`. Returns false when nothing to ack. */
+  ack(
+    key: string,
+    now: number,
+    actorId: string | null = null,
+    note: string | null = null,
+  ): EngineOutput & { ok: boolean } {
+    const out = emptyOutput();
+    const inst = this.insts.get(key);
+    let ok = false;
+    if (inst && (inst.state === 'active_unacked' || inst.state === 'rtn_unacked')) {
+      inst.state = inst.state === 'active_unacked' ? 'active_acked' : 'normal';
+      this.recount(inst);
+      this.emit(out, inst, 'ack', now, inst.lastValue, actorId, note);
+      this.gc(inst);
+      ok = true;
+    }
+    return { ...this.finish(out), ok };
+  }
+
+  /** Shelve an active or unacknowledged alarm, up to 24 h. */
+  shelve(
+    key: string,
+    minutes: number,
+    now: number,
+    actorId: string | null = null,
+    note: string | null = null,
+  ): EngineOutput & { ok: boolean } {
+    const out = emptyOutput();
+    const inst = this.insts.get(key);
+    let ok = false;
+    if (inst && inst.state !== 'normal' && !inst.suppressed) {
+      inst.shelvedUntil = now + Math.min(Math.max(minutes, 0) * 60_000, SHELVE_MAX_MS);
+      this.shelved.add(inst);
+      this.recount(inst);
+      this.emit(out, inst, 'shelve', now, inst.lastValue, actorId, note);
+      ok = true;
+    }
+    return { ...this.finish(out), ok };
+  }
+
+  unshelve(
+    key: string,
+    now: number,
+    actorId: string | null = null,
+  ): EngineOutput & { ok: boolean } {
+    const out = emptyOutput();
+    const inst = this.insts.get(key);
+    let ok = false;
+    if (inst && inst.shelvedUntil !== null) {
+      inst.shelvedUntil = null;
+      this.shelved.delete(inst);
+      this.recount(inst);
+      this.emit(out, inst, 'unshelve', now, inst.lastValue, actorId);
+      ok = true;
+    }
+    return { ...this.finish(out), ok };
+  }
+
+  // ---------------------------------------------------------------- queries
+
+  counts(): AlarmCounts {
+    return { ...this.totals };
+  }
+  snapshot(key: string): InstanceSnapshot | undefined {
+    const i = this.insts.get(key);
+    return i ? this.snap(i) : undefined;
+  }
+  snapshots(): InstanceSnapshot[] {
+    return [...this.insts.values()].map((i) => this.snap(i));
+  }
+  openIncidents(): IncidentSnapshot[] {
+    return this.correlator.openIncidents();
+  }
+
+  // ---------------------------------------------------------------- units and indexes
+
+  private newUnit(id: string, rule: EngineRule, deviceId: string, lazy: boolean): Unit {
+    return { id, rule, deviceId, lazy, live: true, insts: new Map(), sys: null };
+  }
+
+  private lazyUnit(rule: EngineRule, source: string): Unit {
+    const id = `${rule.id}|${source}`;
+    let u = this.units.get(id);
+    if (!u) {
+      u = this.newUnit(id, rule, source, true);
+      this.units.set(id, u);
+    }
+    return u;
+  }
+
+  private removeUnit(u: Unit, now: number, out: EngineOutput): void {
+    for (const inst of [...u.insts.values()]) {
+      if (inst.state !== 'normal') {
+        inst.state = 'normal';
+        inst.clearedAt = now;
+        this.correlator.inactive(`${inst.key}#${inst.episode}`, now);
+        inst.shelvedUntil = null;
+        this.shelved.delete(inst);
+        this.recount(inst);
+        this.emit(out, inst, 'dropout', now, inst.lastValue, null, 'rule removed');
+      }
+      this.recountGone(inst);
+      this.insts.delete(inst.key);
+    }
+    this.attention.delete(u);
+    this.units.delete(u.id);
+  }
+
+  private isSuppressed(u: Unit): boolean {
+    return !u.live || !u.rule.enabled || this.disabledDevices.has(u.deviceId);
+  }
+
+  private reindexAndReconcile(now: number, outIn?: EngineOutput): EngineOutput {
+    const out = outIn ?? emptyOutput();
+    const idx = new Map<string, Map<string, Unit[]>>();
+    const timeUnits: Unit[] = [];
+    const commUnits: Unit[] = [];
+    const rocMax = new Map<string, number>();
+    for (const u of this.units.values()) {
+      if (this.isSuppressed(u) || u.lazy) continue;
+      let m = idx.get(u.deviceId);
+      if (!m) {
+        m = new Map();
+        idx.set(u.deviceId, m);
+      }
+      for (const tag of tagsOf(u.rule)) {
+        const l = m.get(tag);
+        if (l) l.push(u);
+        else m.set(tag, [u]);
+      }
+      if (u.rule.type === 'stale') timeUnits.push(u);
+      if (u.rule.type === 'comm_loss') commUnits.push(u);
+      if (u.rule.type === 'rate_of_change') {
+        const k = `${u.deviceId}|${u.rule.tagKey}`;
+        rocMax.set(k, Math.max(rocMax.get(k) ?? 0, u.rule.windowS * 1000));
+      }
+    }
+    this.idx = idx;
+    this.timeUnits = timeUnits;
+    this.commUnits = commUnits;
+    this.rocMax = rocMax;
+    for (const k of [...this.roc.keys()]) if (!rocMax.has(k)) this.roc.delete(k);
+    for (const inst of this.insts.values()) {
+      const want = this.isSuppressed(inst.unit);
+      if (inst.suppressed === want) continue;
+      inst.suppressed = want;
+      if (want) {
+        inst.onSince = null;
+        inst.offSince = null;
+      }
+      this.recount(inst);
+      if (inst.state !== 'normal')
+        this.emit(out, inst, want ? 'suppress' : 'unsuppress', now, inst.lastValue);
+      this.touchAttention(inst.unit);
+    }
+    return outIn ? out : this.finish(out);
+  }
+
+  // ---------------------------------------------------------------- evaluation
+
+  private evalUnit(u: Unit, now: number, out: EngineOutput): void {
+    if (this.isSuppressed(u)) return;
+    const ctx = this.ctx;
+    ctx.now = now;
+    ctx.device = this.live.get(u.deviceId);
+    ctx.info = this.info.get(u.deviceId) ?? NO_INFO;
+    ctx.upstreamUp = this.upstreamUp;
+    this.curDevice = u.deviceId;
+    const r = u.rule;
+    let conds: Condition[];
+    switch (r.type) {
+      case 'threshold':
+        conds = evaluateThreshold(r, ctx);
+        break;
+      case 'derived_threshold':
+        conds = evaluateDerived(r, ctx);
+        break;
+      case 'rate_of_change':
+        conds = evaluateRoc(r, ctx);
+        break;
+      case 'stale':
+        conds = evaluateStale(r, ctx);
+        break;
+      case 'comm_loss':
+        conds = evaluateComm(r, ctx);
+        break;
+      case 'data_health':
+        conds = evaluateHealth(r, u.deviceId, ctx);
+        break;
+      case 'pf_min':
+        conds = evaluatePf(r, ctx);
+        break;
+      case 'demand_mdi':
+        conds = evaluateMdi(r, ctx);
+        break;
+      case 'system':
+        conds = u.sys ? [this.sysCond(u, u.sys.active, u.sys.value)] : [];
+        break;
+      default:
+        conds = [];
+    }
+    for (const c of conds) this.step(u, c, now, out);
+    this.touchAttention(u);
+  }
+
+  private sysCond(u: Unit, active: boolean, value: number | null): Condition {
+    return {
+      level: 'on',
+      status: active ? 'violating' : 'ok',
+      value,
+      setpoint: null,
+      priority: u.rule.priority,
+      direction: 'none',
+      tagKey: null,
+      phase: null,
+    };
+  }
+
+  private getInst(u: Unit, level: string): Inst {
+    let inst = u.insts.get(level);
+    if (!inst) {
+      inst = {
+        key: `${u.id}|${level}`,
+        unit: u,
+        level,
+        state: 'normal',
+        episode: 0,
+        occurrences: 0,
+        startedAt: null,
+        lastPickupAt: null,
+        clearedAt: null,
+        priority: u.rule.priority,
+        setpoint: null,
+        lastValue: null,
+        tagKey: null,
+        direction: 'none',
+        extremeValue: null,
+        extremePhase: null,
+        extremeAt: null,
+        lastExtremeEmit: 0,
+        shelvedUntil: null,
+        suppressed: this.isSuppressed(u),
+        onSince: null,
+        offSince: null,
+        incidentId: null,
+        family: '',
+        cPrio: null,
+        cUnacked: false,
+        cShelved: false,
+      };
+      u.insts.set(level, inst);
+      this.insts.set(inst.key, inst);
+    }
+    return inst;
+  }
+
+  private touchAttention(u: Unit): void {
+    let need = false;
+    for (const i of u.insts.values()) {
+      if (i.onSince !== null || i.offSince !== null) {
+        need = true;
+        break;
+      }
+      if (i.state !== 'normal' && u.rule.type === 'rate_of_change') {
+        need = true;
+        break;
+      }
+    }
+    if (need) this.attention.add(u);
+    else this.attention.delete(u);
+  }
+
+  /** The per-instance state machine: delays, deadband hold, quality hold, extremes. */
+  private step(u: Unit, c: Condition, now: number, out: EngineOutput): void {
+    let inst = u.insts.get(c.level);
+    if (!inst) {
+      if (c.status !== 'violating') return;
+      inst = this.getInst(u, c.level);
+    }
+    if (inst.suppressed) return;
+    const rule = u.rule;
+    if (c.value !== null) inst.lastValue = c.value;
+    if (c.status !== 'unknown' && isActiveState(inst.state) && inst.priority !== c.priority) {
+      // a priority edit on the rule is followed by the active alarm
+      inst.priority = c.priority;
+      this.recount(inst);
+      out.commands.push({ kind: 'upsert', instance: this.snap(inst), transition: null });
+    }
+    switch (c.status) {
+      case 'unknown':
+        return; // quality hold: bad data never raises or clears, and is never shown as 0
+      case 'hold':
+        inst.onSince = null;
+        inst.offSince = null;
+        this.gc(inst);
+        return;
+      case 'violating': {
+        inst.offSince = null;
+        if (isActiveState(inst.state)) {
+          this.onViolatingActive(inst, c, now, out);
+          return;
+        }
+        inst.onSince ??= now;
+        if (now - inst.onSince >= rule.delayOnS * 1000) this.pickup(inst, c, now, out);
+        return;
+      }
+      case 'ok': {
+        inst.onSince = null;
+        if (!isActiveState(inst.state)) {
+          this.gc(inst);
+          return;
+        }
+        inst.offSince ??= now;
+        if (now - inst.offSince >= rule.delayOffS * 1000) this.dropout(inst, now, out);
+        return;
+      }
+    }
+  }
+
+  private onViolatingActive(inst: Inst, c: Condition, now: number, out: EngineOutput): void {
+    let changed = false;
+    if (c.direction !== 'none' && c.value !== null) {
+      const better =
+        inst.extremeValue === null ||
+        (c.direction === 'high' ? c.value > inst.extremeValue : c.value < inst.extremeValue);
+      if (better) {
+        inst.extremeValue = c.value;
+        inst.extremePhase = c.phase;
+        inst.extremeAt = now;
+        this.correlator.extreme(`${inst.key}#${inst.episode}`, c.value);
+        if (now - inst.lastExtremeEmit >= EXTREME_EMIT_MS) {
+          inst.lastExtremeEmit = now;
+          this.emit(out, inst, 'extreme', now, c.value);
+          changed = false;
+        } else changed = true;
+      }
+    }
+    if (changed) out.commands.push({ kind: 'upsert', instance: this.snap(inst), transition: null });
+  }
+
+  private pickup(inst: Inst, c: Condition, now: number, out: EngineOutput): void {
+    const u = inst.unit;
+    inst.state = 'active_unacked';
+    inst.episode += 1;
+    inst.occurrences += 1;
+    inst.startedAt = now;
+    inst.lastPickupAt = now;
+    inst.clearedAt = null;
+    inst.onSince = null;
+    inst.offSince = null;
+    inst.priority = c.priority;
+    inst.setpoint = c.setpoint;
+    inst.tagKey = c.tagKey;
+    inst.direction = c.direction;
+    inst.lastValue = c.value;
+    inst.extremeValue = c.direction === 'none' ? null : c.value;
+    inst.extremePhase = c.phase;
+    inst.extremeAt = c.direction === 'none' ? null : now;
+    inst.lastExtremeEmit = now;
+    inst.family = c.family ?? (c.tagKey ? tagFamily(c.tagKey) : '');
+    this.recount(inst);
+    const inc = this.correlate(inst, now);
+    this.emit(out, inst, 'pickup', now, c.value);
+    if (inc) {
+      out.commands.push({
+        kind: 'incident',
+        op: inc.opened ? 'open' : 'attach',
+        incident: inc.incident,
+        alarmKey: inst.key,
+      });
+    }
+    this.noteChatter(u, now, out);
+  }
+
+  private dropout(inst: Inst, now: number, out: EngineOutput): void {
+    inst.state = inst.state === 'active_unacked' ? 'rtn_unacked' : 'normal';
+    inst.clearedAt = now;
+    inst.offSince = null;
+    inst.onSince = null;
+    this.correlator.inactive(`${inst.key}#${inst.episode}`, now);
+    this.recount(inst);
+    this.emit(out, inst, 'dropout', now, inst.lastValue);
+    this.gc(inst);
+  }
+
+  /** Event-type alarm (counter reset, collector restart, demand peak reset): pick-up and immediate return. */
+  private raiseEvent(u: Unit, at: number, value: number | null, out: EngineOutput): void {
+    if (this.isSuppressed(u)) return;
+    const inst = this.getInst(u, 'on');
+    if (inst.suppressed) return;
+    const c: Condition = {
+      level: 'on',
+      status: 'violating',
+      value,
+      setpoint: null,
+      priority: u.rule.priority,
+      direction: 'none',
+      tagKey: null,
+      phase: null,
+    };
+    this.pickup(inst, c, at, out);
+    this.dropout(inst, at, out);
+  }
+
+  private eventSystem(check: SystemCheck, at: number, out: EngineOutput): void {
+    const rule = this.sysRule(check);
+    if (rule) this.raiseEvent(this.lazyUnit(rule, ''), at, null, out);
+  }
+
+  private sysRule(check: SystemCheck): EngineRule | undefined {
+    for (const r of this.rules.values()) if (r.type === 'system' && r.check === check) return r;
+    return undefined;
+  }
+
+  private setSystemState(
+    check: SystemCheck,
+    source: string,
+    active: boolean,
+    now: number,
+    out: EngineOutput,
+    value: number | null = null,
+  ): void {
+    if (!STATE_CHECKS.has(check)) return;
+    const rule = this.sysRule(check);
+    if (!rule) return;
+    const u = this.lazyUnit(rule, source);
+    u.sys = { active, value };
+    this.evalUnit(u, now, out);
+  }
+
+  // ---------------------------------------------------------------- chatter, incidents, counts
+
+  private prunePickups(ruleId: string, now: number): number[] {
+    const arr = this.rulePickups.get(ruleId) ?? [];
+    while (arr.length && now - arr[0]! > CHATTER_WINDOW_MS) arr.shift();
+    this.rulePickups.set(ruleId, arr);
+    return arr;
+  }
+
+  private noteChatter(u: Unit, now: number, out: EngineOutput): void {
+    if (u.rule.type === 'system') return;
+    const arr = this.prunePickups(u.rule.id, now);
+    arr.push(now);
+    if (arr.length > this.settings.chatterMaxPerMin && !this.chattering.has(u.rule.id)) {
+      this.chattering.add(u.rule.id);
+      this.setSystemState('chattering', u.rule.id, true, now, out, arr.length);
+    }
+  }
+
+  private correlate(inst: Inst, now: number) {
+    const r = inst.unit.rule;
+    if (r.type === 'system') {
+      inst.incidentId = null;
+      return null;
+    }
+    const nominal = r.type === 'threshold' ? r.nominal : undefined;
+    const unit =
+      r.type === 'threshold' || r.type === 'derived_threshold' || r.type === 'rate_of_change'
+        ? r.unit
+        : undefined;
+    const res = this.correlator.pickup({
+      memberId: `${inst.key}#${inst.episode}`,
+      alarmKey: inst.key,
+      siteId: r.siteId,
+      deviceId: inst.unit.deviceId,
+      category: r.category,
+      ruleType: r.type,
+      ruleName: r.name,
+      family: inst.family,
+      dir: levelDir(inst.level),
+      priority: inst.priority,
+      extreme: inst.extremeValue,
+      ...(nominal !== undefined ? { nominal } : {}),
+      ...(unit !== undefined ? { unit } : {}),
+      now,
+    });
+    inst.incidentId = res.incident.id;
+    return res;
+  }
+
+  private contrib(inst: Inst): { prio: EnginePriority | null; unacked: boolean; shelved: boolean } {
+    const counted = !inst.suppressed && inst.state !== 'normal';
+    const shelved = counted && inst.shelvedUntil !== null;
+    return {
+      prio: counted && !shelved ? inst.priority : null,
+      unacked:
+        counted && !shelved && (inst.state === 'active_unacked' || inst.state === 'rtn_unacked'),
+      shelved,
+    };
+  }
+
+  private recount(inst: Inst): void {
+    const n = this.contrib(inst);
+    if (inst.cPrio !== null) this.totals[inst.cPrio] -= 1;
+    if (inst.cUnacked) this.totals.unacked -= 1;
+    if (inst.cShelved) this.totals.shelved -= 1;
+    if (n.prio !== null) this.totals[n.prio] += 1;
+    if (n.unacked) this.totals.unacked += 1;
+    if (n.shelved) this.totals.shelved += 1;
+    inst.cPrio = n.prio;
+    inst.cUnacked = n.unacked;
+    inst.cShelved = n.shelved;
+  }
+
+  private recountGone(inst: Inst): void {
+    inst.state = 'normal';
+    this.recount(inst);
+  }
+
+  /** Drop instances that never fired and hold nothing (keeps the map small). */
+  private gc(inst: Inst): void {
+    if (
+      inst.state === 'normal' &&
+      inst.occurrences === 0 &&
+      inst.onSince === null &&
+      inst.offSince === null
+    ) {
+      inst.unit.insts.delete(inst.level);
+      this.insts.delete(inst.key);
+    }
+  }
+
+  private emit(
+    out: EngineOutput,
+    inst: Inst,
+    kind: AlarmTransitionKind,
+    at: number,
+    value: number | null,
+    actorId: string | null = null,
+    note: string | null = null,
+  ): void {
+    const alarm = this.snap(inst);
+    const transition: TransitionInfo = { kind, at, value, actorId, note };
+    out.commands.push({ kind: 'upsert', instance: alarm, transition });
+    out.frames.push({ type: 'alarm', transition: kind, alarm });
+  }
+
+  private finish(out: EngineOutput): EngineOutput {
+    const t = this.totals;
+    const key = `${t.high},${t.medium},${t.low},${t.info},${t.unacked},${t.shelved}`;
+    if (key !== this.lastCountsKey) {
+      this.lastCountsKey = key;
+      out.frames.push({ type: 'alarm_counts', counts: { ...t } });
+    }
+    return out;
+  }
+
+  private snap(inst: Inst): InstanceSnapshot {
+    const u = inst.unit;
+    const r = u.rule;
+    let highlighted = false;
+    if (isActiveState(inst.state)) {
+      highlighted = true;
+      for (const o of u.insts.values()) {
+        if (
+          o !== inst &&
+          isActiveState(o.state) &&
+          PRIORITY_ORDER[o.priority] > PRIORITY_ORDER[inst.priority]
+        ) {
+          highlighted = false;
+          break;
+        }
+      }
+    }
+    return {
+      key: inst.key,
+      episode: inst.episode,
+      ruleId: r.id,
+      ruleType: r.type,
+      ruleName: r.name,
+      siteId: r.siteId,
+      deviceId: u.deviceId,
+      level: inst.level,
+      category: r.category,
+      priority: inst.priority,
+      state: inst.state,
+      occurrences: inst.occurrences,
+      startedAt: inst.startedAt,
+      lastPickupAt: inst.lastPickupAt,
+      clearedAt: inst.clearedAt,
+      setpoint: inst.setpoint,
+      lastValue: inst.lastValue,
+      tagKey: inst.tagKey,
+      direction: inst.direction,
+      extremeValue: inst.extremeValue,
+      extremePhase: inst.extremePhase,
+      extremeAt: inst.extremeAt,
+      shelvedUntil: inst.shelvedUntil,
+      suppressed: inst.suppressed,
+      chattering: this.chattering.has(r.id),
+      highlighted,
+      incidentId: inst.incidentId,
+    };
+  }
+
+  private pushRoc(key: string, t: number, v: number, now: number): void {
+    let b = this.roc.get(key);
+    if (!b) {
+      b = { t: [], v: [] };
+      this.roc.set(key, b);
+    }
+    b.t.push(t);
+    b.v.push(v);
+    const keep = now - (this.rocMax.get(key) ?? 0);
+    let n = 0;
+    while (n < b.t.length - 1 && b.t[n]! < keep) n++;
+    if (n > 0) {
+      b.t.splice(0, n);
+      b.v.splice(0, n);
+    }
+  }
+}
