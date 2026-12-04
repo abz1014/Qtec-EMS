@@ -122,7 +122,9 @@ const rowOf = (id: string) => document.querySelector<HTMLElement>(`tr[data-id="$
 describe('views', () => {
   it('Active lists active alarms with the AD-B3 summary line', async () => {
     boot('operator', '/alarms/active');
-    expect(await screen.findByRole('heading', { name: 'Active Alarms' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Active Alarms' }),
+    ).toBeInTheDocument();
     await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(3));
     expect(rowOf('c1')).toBeNull();
     expect(screen.getByText('3 alarms')).toBeInTheDocument();
@@ -139,7 +141,7 @@ describe('views', () => {
   it('Unacknowledged includes cleared alarms nobody acknowledged', async () => {
     boot('operator', '/alarms/unacked');
     expect(
-      await screen.findByRole('heading', { name: 'Unacknowledged Alarms' }),
+      await screen.findByRole('heading', { level: 2, name: 'Unacknowledged Alarms' }),
     ).toBeInTheDocument();
     await waitFor(() => expect(rowOf('c1')).not.toBeNull());
     expect(rowOf('a3')).toBeNull();
@@ -148,7 +150,7 @@ describe('views', () => {
 
   it('History offers Monday-based periods and sends no "from" for All available', async () => {
     boot('operator', '/alarms/history');
-    await screen.findByRole('heading', { name: 'Alarm History' });
+    await screen.findByRole('heading', { level: 2, name: 'Alarm History' });
     const sel = await screen.findByLabelText('Period');
     expect([...(sel as HTMLSelectElement).options].map((o) => o.text)).toEqual([
       'Last 24 hours',
@@ -170,7 +172,7 @@ describe('views', () => {
 
   it('By Priority shows 30-day tiles and groups the table by priority', async () => {
     boot('operator', '/alarms/priority');
-    await screen.findByRole('heading', { name: 'Alarms by Priority' });
+    await screen.findByRole('heading', { level: 2, name: 'Alarms by Priority' });
     expect(await screen.findByText('High priority - 2')).toBeInTheDocument();
     expect(screen.getByText('Medium priority - 1')).toBeInTheDocument();
     expect(screen.getByText('High priority', { selector: 'div' })).toBeInTheDocument();
@@ -307,7 +309,7 @@ describe('system events', () => {
       }),
     );
     boot('operator', '/alarms/events');
-    await screen.findByRole('heading', { name: 'System Events' });
+    await screen.findByRole('heading', { level: 2, name: 'System Events' });
     expect(await screen.findByText('Communication failed: Cooling Fan B3')).toBeInTheDocument();
     expect(screen.getByText('Collector service started')).toBeInTheDocument();
     expect(screen.getByText('Meter counter reset detected (m06)')).toBeInTheDocument();

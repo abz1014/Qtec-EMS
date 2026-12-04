@@ -261,21 +261,23 @@ function PriorityExtras({ items, now }: { items: readonly AlarmV2Dto[]; now: num
         ))}
       </div>
       <div className="alarms-chartbox">
-        <PresetChart
-          preset="stackedBar"
-          height="100%"
-          ariaLabel="Alarms per day by priority, last 30 days"
-          data={{
-            categories: daily.categories,
-            yName: 'Alarms',
-            unit: '',
-            series: (['high', 'medium', 'low'] as const).map((p) => ({
-              name: PRIORITY_LABEL[p],
-              data: daily.series[p],
-              color: color[p],
-            })),
-          }}
-        />
+        <div className="chart" data-fidelity="chart">
+          <PresetChart
+            preset="stackedBar"
+            height="100%"
+            ariaLabel="Alarms per day by priority, last 30 days"
+            data={{
+              categories: daily.categories,
+              yName: 'Alarms',
+              unit: '',
+              series: (['high', 'medium', 'low'] as const).map((p) => ({
+                name: PRIORITY_LABEL[p],
+                data: daily.series[p],
+                color: color[p],
+              })),
+            }}
+          />
+        </div>
       </div>
     </>
   );
