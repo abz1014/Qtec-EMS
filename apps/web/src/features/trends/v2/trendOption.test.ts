@@ -167,8 +167,15 @@ describe('alignBatch', () => {
     expect(a.values[1]).toEqual([null, 7, null]);
     expect(a.values[2]).toEqual([null, null, null]);
     expect(a.failed).toEqual([false, false, true]);
+    expect(a.errors).toEqual([null, null, 'not_found']);
   });
   it('handles no response', () => {
-    expect(alignBatch(undefined)).toEqual({ times: [], values: [], units: [], failed: [] });
+    expect(alignBatch(undefined)).toEqual({
+      times: [],
+      values: [],
+      units: [],
+      failed: [],
+      errors: [],
+    });
   });
 });

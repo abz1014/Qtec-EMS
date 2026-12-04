@@ -3,8 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { api } from '@/shared/api/client';
-import { bucketKwh } from '@/features/energy/model';
-import { LIVE_MS, useNow } from './batch';
+import { useNow } from './batch';
 import {
   axisLabel,
   fmtDateShort,
@@ -17,23 +16,25 @@ import {
   type TrendPeriodId,
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
-import { useMeters } from './TrendBuilder';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { energyGrid, stackSources } from './stack';
 import { trendStackedOption } from './trendOption';
 
 type Grain = 'hour' | 'day';
 
 /** Energy by Meter: stacked kWh per meter, per hour or per site day. Retired meters are not in the hierarchy, so never counted. */
 export function EnergyByMeter() {
-  const meters = useMeters().filter((m) => !m.isTotal);
+  const h = useHierarchy();
+  const sources = useMemo(() => stackSources(h.data), [h.data]);
   const [period, setPeriod] = useState<Exclude<TrendPeriodId, 'window'>>('last_7d');
   const [grain, setGrain] = useState<Grain>('day');
-  const now = useNow(period === 'today' || period === 'last_24h' ? LIVE_MS * 12 : null);
+  const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
   const range = useMemo(
     () => trendRange(period, now),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [period, Math.floor(now / 3_600_000)],
   );
-  const ids = meters.map((m) => m.deviceId);
+  const ids = useMemo(() => [...new Set(sources.flatMap((x) => x.deviceIds))], [sources]);
   const q = useQuery({
     queryKey: ['trends-v2-energy', ids.join(','), range.from, range.to, grain] as const,
     enabled: ids.length > 0,
@@ -52,23 +53,15 @@ export function EnergyByMeter() {
   });
 
   const view = useMemo(() => {
-    const devs = q.data?.devices ?? [];
-    const times = [...new Set(devs.flatMap((d) => d.series.map((b) => Date.parse(b.ts))))].sort(
-      (a, b) => a - b,
-    );
-    const at = new Map(times.map((t, i) => [t, i]));
-    const rows = meters.map((m, i) => {
-      const dev = devs.find((d) => d.deviceId === m.deviceId);
-      const data: Array<number | null> = times.map(() => null);
-      for (const b of dev?.series ?? []) {
-        const v = bucketKwh(b, dev?.unit ?? null);
-        data[at.get(Date.parse(b.ts))!] = v === null ? null : Math.round(v);
-      }
-      return { id: m.deviceId, name: m.name, color: PAL12[i % PAL12.length]!, data };
-    });
-    return { times, rows };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.data, ids.join(',')]);
+    const g = energyGrid(q.data, sources);
+    const rows = sources.map((src, i) => ({
+      id: src.selectionId,
+      name: src.label,
+      color: PAL12[i % PAL12.length]!,
+      data: (g.values[i] ?? []).map((v) => (v === null ? null : Math.round(v))),
+    }));
+    return { times: g.times, rows };
+  }, [q.data, sources]);
 
   const cats = view.times.map((t) =>
     grain === 'hour'
@@ -125,7 +118,7 @@ export function EnergyByMeter() {
         <div className="g-error" role="alert">
           Energy data could not be loaded.
         </div>
-      ) : q.isLoading || (ids.length === 0 && meters.length === 0) ? (
+      ) : q.isLoading || (ids.length === 0 && h.isLoading) ? (
         <div className="trends-empty" role="status">
           Loading energy...
         </div>

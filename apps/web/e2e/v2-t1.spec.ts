@@ -63,6 +63,15 @@ test.describe('trends v2', () => {
     await page.locator('.trends-acts').getByRole('button', { name: 'Export CSV' }).click();
     expect((await dl).suggestedFilename()).toBe('new-trend.csv');
 
+    // kWh comes from the energy counters (per hour, per day on long ranges), not from average kW.
+    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('kwh');
+    await page.getByLabel('Stacked tiles (one chart per series)').uncheck();
+    await page.getByRole('combobox', { name: 'Period' }).last().selectOption('last_7d');
+    await page.getByRole('button', { name: 'Plot', exact: true }).click();
+    await expect(page.locator('.g-sub')).toContainText('kWh - ');
+    await expect(page.locator('.trends-chip b').first()).toContainText('kWh');
+    await expect(canvas(page)).toBeVisible();
+
     // Seven meters selected: only six are plotted, and the page says so.
     const boxes = page.locator('.trends-meters input[type=checkbox]');
     const n = await boxes.count();

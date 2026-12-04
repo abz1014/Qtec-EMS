@@ -4,7 +4,7 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { alignBatch, LIVE_MS, useNow, useTrendBatch } from './batch';
+import { alignBatch, emptyMessage, LIVE_MS, useNow, useTrendBatch } from './batch';
 import {
   axisLabel,
   fmtDateTime,
@@ -163,7 +163,7 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         </div>
       ) : !hasData ? (
         <div className="trends-empty" role="status">
-          No data in this period.
+          {emptyMessage(aligned)}
         </div>
       ) : (
         <div className="trends-chart">

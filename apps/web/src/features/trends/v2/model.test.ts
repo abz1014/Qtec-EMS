@@ -101,17 +101,26 @@ describe('parseAlarmLink (from, to, mark)', () => {
   it('a ISO date is not an epoch and is ignored', () => {
     expect(parseAlarmLink('?from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z').window).toBeNull();
   });
-  it('shades the alarm between the padding; a short window is shaded whole', () => {
+  it('shades the alarm between the padding; a window of 2 x padding or less has no band', () => {
     const wide = parseAlarmLink(`?from=${from}&to=${to}`);
     expect(wide.band).toEqual({ from: from + ALARM_TREND_PAD_MS, to: to - ALARM_TREND_PAD_MS });
     const short = parseAlarmLink(`?from=${to - H}&to=${to}`);
-    expect(short.band).toEqual({ from: to - H, to });
+    expect(short.band).toBeNull();
+    const edge = parseAlarmLink(`?from=${to - 2 * ALARM_TREND_PAD_MS}&to=${to}`);
+    expect(edge.band).toBeNull();
   });
   it('named start/end override the padding band when inside the window', () => {
     const l = parseAlarmLink(`?from=${from}&to=${to}&start=${from + H}&end=${from + 90 * 60_000}`);
     expect(l.band).toEqual({ from: from + H, to: from + 90 * 60_000 });
     const out = parseAlarmLink(`?from=${from}&to=${to}&start=${from - H}&end=${to}`);
     expect(out.band).not.toEqual({ from: from - H, to });
+  });
+  it('parses mark with Number and a bound', () => {
+    expect(parseAlarmLink('?mark=1e3').mark).toBe(1000);
+    expect(parseAlarmLink('?mark=').mark).toBeNull();
+    expect(parseAlarmLink('?mark=%20').mark).toBeNull();
+    expect(parseAlarmLink('?mark=1e10').mark).toBeNull();
+    expect(parseAlarmLink('?mark=253.4').mark).toBe(253.4);
   });
   it('accepts URLSearchParams', () => {
     expect(parseAlarmLink(new URLSearchParams({ mark: '1' })).mark).toBe(1);

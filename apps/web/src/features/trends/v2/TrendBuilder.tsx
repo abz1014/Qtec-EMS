@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/shared/api/client';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { alignBatch, LIVE_MS, useNow, useTrendBatch } from './batch';
 import {
   axisLabel,
   BUILDER_MAX_SERIES,
+  fmtDateShort,
   fmtDateTime,
   lastIdx,
   PAL12,
@@ -15,6 +18,7 @@ import {
   type TrendPeriodId,
 } from './model';
 import { csvNum, Legend, saveCsv, type CsvData } from './parts';
+import { builderMeters, energyGrid, type MeterRow } from './stack';
 import { trendLineOption } from './trendOption';
 
 interface Qty {
@@ -22,35 +26,23 @@ interface Qty {
   tag: string;
   unit: string;
   dp: number;
-  /** Follows the live reading (kWh is an hourly total, so it does not). */
+  /** Follows the live reading (kWh comes from the energy counters, so it does not). */
   live: boolean;
 }
-/** Quantities of the builder (mockup `QTY`). kWh is the energy of each hour (the hour's mean kW times one hour). */
+/** Quantities of the builder (mockup `QTY`). kWh is read from the energy counters per hour (or per day on long ranges). */
 export const QTY: Record<string, Qty> = {
   kw: { label: 'kW', tag: 'p_total', unit: 'kW', dp: 0, live: true },
   vln: { label: 'V L-N avg', tag: 'v_ln_avg', unit: 'V', dp: 1, live: true },
   i: { label: 'I avg', tag: 'i_avg', unit: 'A', dp: 0, live: true },
   pf: { label: 'PF', tag: 'pf_total', unit: '', dp: 2, live: true },
   hz: { label: 'Hz', tag: 'freq', unit: 'Hz', dp: 2, live: true },
-  kwh: { label: 'kWh', tag: 'p_total', unit: 'kWh', dp: 0, live: false },
+  kwh: { label: 'kWh', tag: 'e_act_del', unit: 'kWh', dp: 0, live: false },
 };
 
-interface MeterRow {
-  deviceId: string;
-  name: string;
-  isTotal: boolean;
-}
-
-/** Meters of the hierarchy (retired ones are not part of it), in tree order. */
+/** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
   const h = useHierarchy();
-  return useMemo(
-    () =>
-      (h.data?.nodes ?? [])
-        .filter((n) => n.kind === 'meter' && n.deviceId)
-        .map((n) => ({ deviceId: n.deviceId!, name: n.name, isTotal: n.isTotal })),
-    [h.data],
-  );
+  return useMemo(() => builderMeters(h.data), [h.data]);
 }
 
 /** The first selection: the total meter plus the next two (mockup). */
@@ -94,12 +86,38 @@ export function TrendBuilder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [period, Math.floor(now / 3_600_000)],
   );
+  const isKwh = q.label === 'kWh';
   const res = useTrendBatch(ids.map((d) => `dev:${d}:${q.tag}`).join(','), range.from, range.to, {
     live: range.live && q.live,
-    enabled: ids.length > 0,
-    ...(q.label === 'kWh' ? { maxPoints: 100 } : {}),
+    enabled: ids.length > 0 && !isKwh,
   });
-  const aligned = useMemo(() => alignBatch(res.data), [res.data]);
+  const grain = range.to - range.from > 48 * 3_600_000 ? 'day' : 'hour';
+  const energy = useQuery({
+    queryKey: ['trends-v2-builder-energy', ids.join(','), range.from, range.to, grain] as const,
+    enabled: ids.length > 0 && isKwh,
+    refetchInterval: range.live ? 60_000 : false,
+    queryFn: ({ signal }) =>
+      api.nodeEnergy(
+        {
+          deviceId: ids,
+          tagKey: 'e_act_del',
+          from: new Date(range.from).toISOString(),
+          to: new Date(range.to).toISOString(),
+          grain,
+        },
+        signal,
+      ),
+  });
+  const aligned = useMemo(() => {
+    if (!isKwh) return alignBatch(res.data);
+    const g = energyGrid(
+      energy.data,
+      ids.map((d) => ({ deviceIds: [d] })),
+    );
+    return { times: g.times, values: g.values, units: [], failed: [], errors: [] };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKwh, res.data, energy.data, ids.join(',')]);
+  const active = isKwh ? energy : res;
   const C = useMemo(() => readPresetColors(), []);
   const rows = ids.map((d, i) => ({
     id: d,
@@ -107,7 +125,11 @@ export function TrendBuilder() {
     color: PAL12[i % PAL12.length]!,
     data: aligned.values[i] ?? aligned.times.map(() => null),
   }));
-  const cats = useMemo(() => aligned.times.map((t) => axisLabel(t, range)), [aligned.times, range]);
+  const cats = useMemo(
+    () =>
+      aligned.times.map((t) => (isKwh && grain === 'day' ? fmtDateShort(t) : axisLabel(t, range))),
+    [aligned.times, range, isKwh, grain],
+  );
   const hasData = rows.some((r) => lastIdx(r.data) >= 0);
 
   const csv = (): CsvData => ({
@@ -228,11 +250,11 @@ export function TrendBuilder() {
         <div className="trends-empty" role="status">
           Select at least one meter and press Plot.
         </div>
-      ) : res.isError ? (
+      ) : active.isError ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>
-      ) : res.isLoading ? (
+      ) : active.isLoading ? (
         <div className="trends-empty" role="status">
           Loading trend...
         </div>

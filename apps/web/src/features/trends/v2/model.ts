@@ -98,18 +98,19 @@ export interface AlarmLink {
   window: { from: number; to: number } | null;
   /** Setpoint to draw as a line; null when absent or unusable. */
   mark: number | null;
-  /** Shaded alarm band (pickup to clear); null when there is no window. */
+  /** Shaded alarm band (pickup to clear); null without start/end and without a window longer than 2 x padding. */
   band: { from: number; to: number } | null;
 }
 
 const EPOCH_MS = /^\d{1,15}$/;
-const DECIMAL = /^-?\d{1,12}(\.\d{1,6})?$/;
+/** Largest setpoint magnitude accepted from a link. */
+const MARK_MAX = 1e9;
 
 /**
  * Reads `from`, `to` (epoch ms) and `mark` (setpoint) from a query string. Every value is validated on its
  * own: junk, a reversed or empty window, or a window over 60 days drops that part only, never throws.
  * The band is the window without its +/- 30 min padding (the alarm itself), or `start`/`end` when the link
- * names them; a window too short to have padding is shaded whole.
+ * names them; a window of 2 x padding or less has no band.
  */
 export function parseAlarmLink(search: string | URLSearchParams): AlarmLink {
   const q = typeof search === 'string' ? new URLSearchParams(search) : search;
@@ -124,16 +125,16 @@ export function parseAlarmLink(search: string | URLSearchParams): AlarmLink {
   const window =
     from !== null && to !== null && to > from && to - from <= MAX_WINDOW_MS ? { from, to } : null;
   const m = q.get('mark');
-  const markN = m !== null && DECIMAL.test(m) ? Number(m) : null;
+  const markNum = m !== null && m.trim() !== '' ? Number(m) : NaN;
+  const markN = Number.isFinite(markNum) && Math.abs(markNum) <= MARK_MAX ? markNum : null;
   let band: AlarmLink['band'] = null;
   if (window) {
     const s = ms('start');
     const e = ms('end');
     if (s !== null && e !== null && e > s && s >= window.from && e <= window.to)
       band = { from: s, to: e };
-    else if (window.to - window.from > 2 * ALARM_TREND_PAD_MS + 5 * 60_000)
+    else if (window.to - window.from > 2 * ALARM_TREND_PAD_MS)
       band = { from: window.from + ALARM_TREND_PAD_MS, to: window.to - ALARM_TREND_PAD_MS };
-    else band = { ...window };
   }
   return { window, mark: markN, band };
 }
