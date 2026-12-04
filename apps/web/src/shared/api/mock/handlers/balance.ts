@@ -30,7 +30,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     return badRequest(`"${node.kind}" nodes are not metered and cannot be balanced`);
   // The same planner as the API: supply/transformer levels looked through per direct child.
   const known = new Set(engine.listDevices().map((d) => d.id));
-  const plan = planBalance(h.nodes, node.id, { retired: new Set(h.retired.map((d) => d.id)) })!;
+  const plan = planBalance(h.nodes, node.id)!;
   const onlyKnown = (s: BalanceSource): BalanceSource => ({
     ...s,
     deviceIds: s.deviceIds.filter((d) => known.has(d)),
