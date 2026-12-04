@@ -67,14 +67,14 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   demand_mdi: {
     label: "Demand vs MDI",
     // Daily peak lists the 30-day windows, monthly peak the year ones (two gadgets of one type).
-    periods: ["last_30d", "last_7d", "this_month", "last_12m_over_prev", "this_year"],
+    periods: ["last_30d", "last_7d", "this_month", "last_month", "last_12m_over_prev", "this_year"],
     source: "GET /devices/:id/stats (peak demand) + contract MDI",
   },
   power_factor: { label: "Power factor", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
   fleet_health: {
     label: "Data health",
     // The mockup's Data Health by Meter gadget lists these five (SD1 follow-up).
-    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month"],
     source: "GET /data-health",
   },
   energy_balance: { label: "Incomer vs sum of children", periods: P30, source: "GET /nodes/:id/energy-balance" },
