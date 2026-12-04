@@ -500,6 +500,77 @@
   height: 20px;
 }
 
+/* library: inline rename, status line, delete confirm, disabled menu entries */
+.ems-v2 .lib-rename {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--brand);
+  border-radius: var(--r-sm);
+  padding: 0 6px;
+  font-size: 13px;
+}
+.ems-v2 .lib-msg {
+  font-size: 11px;
+  padding: 5px 10px 0;
+}
+.ems-v2 .lib-msg.error {
+  color: var(--bad-text);
+}
+.ems-v2 .lib-msg.ok {
+  color: var(--brand-dark);
+}
+.ems-v2 .ctxmenu button:disabled {
+  color: var(--muted-2);
+  cursor: not-allowed;
+}
+.ems-v2 .ctxmenu button:disabled:hover {
+  background: none;
+}
+.ems-v2 .lib-dlg-back {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgb(0 0 0 / 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ems-v2 .lib-dlg {
+  background: #fff;
+  border-radius: var(--r-md);
+  box-shadow: var(--sh);
+  padding: 18px 20px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+}
+.ems-v2 .lib-dlg h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.ems-v2 .lib-dlg p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ems-v2 .lib-dlg-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ems-v2 .lib-dlg-btns button {
+  background: #fff;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 7px 14px;
+  font-size: 13px;
+}
+.ems-v2 .lib-dlg-btns button.danger {
+  background: var(--bad-text);
+  border-color: var(--bad-text);
+  color: #fff;
+}
+
 @media (max-width: 1500px) {
   .ems-v2 {
     --lib-w: 250px;
