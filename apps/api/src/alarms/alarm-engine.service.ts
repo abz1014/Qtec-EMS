@@ -141,7 +141,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 @Injectable()
 export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('AlarmEngine');
-  readonly engine = new AlarmEngineCore();
+  readonly engine = new AlarmEngineCore({}, { newIncidentId: randomUUID });
   /** Resolves when the first load (rules, restore) finished (or failed and was scheduled for retry). */
   ready: Promise<void> = Promise.resolve();
   /** Overridable clock for tests. */

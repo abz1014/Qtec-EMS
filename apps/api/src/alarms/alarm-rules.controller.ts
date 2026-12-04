@@ -41,6 +41,14 @@ export class AlarmRulesController {
     private readonly audit: AuditService,
   ) {}
 
+  /** Optional `siteId` query: a built-in rule (`sys.*`) belongs to one site; needed once there are several. */
+  private siteOf(q: Record<string, unknown>): string | undefined {
+    const r = new QueryReader(q);
+    const siteId = r.id('siteId', false);
+    r.done();
+    return siteId;
+  }
+
   @Get()
   list(@Query() q: Record<string, unknown>) {
     const r = new QueryReader(q);
@@ -84,8 +92,8 @@ export class AlarmRulesController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.rules.get(ruleIdParam(id));
+  get(@Param('id') id: string, @Query() q: Record<string, unknown>) {
+    return this.rules.get(ruleIdParam(id), this.siteOf(q));
   }
 
   /** W5 body: parameters of a W5 rule. Rule document: replaces the document of a document rule. */
@@ -128,6 +136,7 @@ export class AlarmRulesController {
   async patch(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Query() q: Record<string, unknown>,
     @Headers('if-match') ifMatch: string | undefined,
     @Req() req: AuthedRequest,
   ) {
@@ -139,6 +148,7 @@ export class AlarmRulesController {
       parsed.data,
       optionalIfMatch(ifMatch),
       actor,
+      this.siteOf(q),
     );
     const onlyEnabled = parsed.data.priority === undefined;
     const action = onlyEnabled

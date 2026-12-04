@@ -906,8 +906,18 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     const a = await instances.pickup(pick({ ruleId: NO_ID, deviceId: 'cnt-dev', level: 'hi' }));
     expect(a.kind).toBe('opened');
     const id = a.alarm.id;
-    // two re-arm pick-ups on the active row: three pick-ups in all, still one row
+    // a re-arm pick-up counts only when it clears an acknowledgement (an unacknowledged row just stays active), so
+    // acknowledge, then re-arm, twice: three pick-ups in all, still one row
     for (let i = 0; i < 2; i++) {
+      expect(
+        (
+          await instances.ack(
+            id,
+            { by: 'Bob', actorId: null, note: null, at: ago(H - 500 - i * 1000) },
+            null,
+          )
+        ).kind,
+      ).toBe('ok');
       await instances.pickup(
         pick({
           ruleId: NO_ID,

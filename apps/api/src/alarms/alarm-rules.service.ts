@@ -174,9 +174,10 @@ export class AlarmRulesService {
     };
   }
 
-  async get(id: string): Promise<AlarmRuleV2Dto> {
+  /** `siteId` only matters for a built-in rule, which exists once per site (optional while there is one site). */
+  async get(id: string, siteId?: string): Promise<AlarmRuleV2Dto> {
     if (isSystemRuleId(id)) {
-      const site = await this.hierarchy.resolveSite(undefined);
+      const site = await this.hierarchy.resolveSite(siteId);
       const found = builtInRules(site, await this.rules.listSystemOverrides(site)).find(
         (r) => r.id === id,
       );
@@ -326,8 +327,9 @@ export class AlarmRulesService {
     body: AlarmRulePatch,
     expected: number | null,
     actor: RuleActor,
+    siteId?: string,
   ): Promise<{ rule: AlarmRuleV2Dto; before: AlarmRuleV2Dto }> {
-    const before = await this.get(id);
+    const before = await this.get(id, siteId);
     if (before.builtIn) {
       if (!isBuiltInKey(id)) throw new NotFoundException(`rule "${id}" not found`);
       if (expected !== null && expected !== before.revision) {
@@ -343,7 +345,7 @@ export class AlarmRulesService {
         at: new Date(),
       });
       await this.host.requestRebuild();
-      return { rule: await this.get(id), before };
+      return { rule: await this.get(id, siteId), before };
     }
     const cur = await this.existing(id);
     const doc = cur.legacy

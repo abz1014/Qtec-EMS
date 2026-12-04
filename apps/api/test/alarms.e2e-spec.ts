@@ -83,7 +83,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
         siteId: 's2',
         ruleId: null,
         ruleRevision: 1,
-        kind: 'threshold',
+        kind: 'voltage_ln',
         level: 'hi',
         category: 'power_quality',
         tagKey: 'v_an',
@@ -152,12 +152,12 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
     expect((await call(null, 'GET', '/alarms')).status).toBe(401);
     expect((await call(null, 'GET', '/incidents')).status).toBe(401);
     for (const url of [
-      '/alarms',
-      '/alarms/counts',
-      '/alarms/active',
-      '/alarms/history',
-      '/incidents',
-      '/alarms/rules',
+      '/alarms?siteId=s2',
+      '/alarms/counts?siteId=s2',
+      '/alarms/active?siteId=s2',
+      '/alarms/history?siteId=s2',
+      '/incidents?siteId=s2',
+      '/alarms/rules?siteId=s2',
     ]) {
       expect((await viewer.get(url)).status).toBe(200);
     }
@@ -168,7 +168,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
     expect((await op.post(`/alarms/${UNKNOWN}/ack`)).status).toBe(404);
     const doc = { type: 'comm_loss', name: 'Role test', priority: 'low' };
     for (const who of [viewer, op]) {
-      expect((await who.post('/alarms/rules', doc)).status).toBe(403);
+      expect((await who.post('/alarms/rules?siteId=s2', doc)).status).toBe(403);
       expect((await who.patch('/alarms/rules/sys.comm_lost', { enabled: false })).status).toBe(403);
       expect((await who.put(`/alarms/rules/${UNKNOWN}`, doc)).status).toBe(403);
       expect((await who.del(`/alarms/rules/${UNKNOWN}`)).status).toBe(403);
@@ -279,7 +279,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
     it('shows the v2 alarm shape', async () => {
       const items = (await list('view=active')).items;
       expect(items.find((i) => i.id === ids['h1'])).toMatchObject({
-        kind: 'threshold',
+        kind: 'voltage_ln',
         ruleType: 'threshold',
         level: 'hi',
         category: 'power_quality',
@@ -563,13 +563,26 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       expect(audit.rows).toHaveLength(1);
 
       expect((await eng.post('/alarms/rules', { ...doc, levels: {} })).status).toBe(400);
-      expect((await eng.post('/alarms/rules', { ...doc, extra: 1 })).status).toBe(400);
+      expect((await eng.post('/alarms/rules', { ...doc, siteId: 's1', extra: 1 })).status).toBe(
+        400,
+      );
       expect(
-        (await eng.post('/alarms/rules', { ...doc, scope: { kind: 'node', id: 'ghost' } })).status,
+        (
+          await eng.post('/alarms/rules', {
+            ...doc,
+            siteId: 's1',
+            scope: { kind: 'node', id: 'ghost' },
+          })
+        ).status,
       ).toBe(422);
       expect(
-        (await eng.post('/alarms/rules', { ...doc, scope: { kind: 'devices', ids: ['ghost'] } }))
-          .status,
+        (
+          await eng.post('/alarms/rules', {
+            ...doc,
+            siteId: 's1',
+            scope: { kind: 'devices', ids: ['ghost'] },
+          })
+        ).status,
       ).toBe(422);
     });
 
@@ -591,7 +604,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       expect((await eng.patch(`/alarms/rules/${docRuleId}`, { name: 'x' })).status).toBe(400);
       expect((await eng.patch(`/alarms/rules/${UNKNOWN}`, { enabled: true })).status).toBe(404);
 
-      const sys = await eng.patch('/alarms/rules/sys.comm_lost', { priority: 'medium' });
+      const sys = await eng.patch('/alarms/rules/sys.comm_lost?siteId=s1', { priority: 'medium' });
       expect(sys.status).toBe(200);
       expect(sys.body).toMatchObject({ id: 'sys.comm_lost', builtIn: true, priority: 'medium' });
       expect(sys.body.revision).toBeGreaterThanOrEqual(1);
@@ -599,7 +612,9 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
         (r: Body) => r.id === 'sys.comm_lost',
       );
       expect(listed.priority).toBe('medium');
-      expect((await eng.patch('/alarms/rules/sys.nope', { enabled: false })).status).toBe(404);
+      expect((await eng.patch('/alarms/rules/sys.nope?siteId=s1', { enabled: false })).status).toBe(
+        404,
+      );
 
       const actions = await pg.query(
         `SELECT action FROM app.audit_event WHERE action IN ('alarm_rule_enable','alarm_rule_disable','alarm_rule_update')`,

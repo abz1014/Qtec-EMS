@@ -194,6 +194,11 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: siteId
+          in: query
+          required: false
+          description: Needed for a built-in rule (sys.*) when more than one site exists.
+          schema: { type: string }
       responses:
         '200': { description: AlarmRuleV2Dto }
         '401': { $ref: '#/components/responses/Error' }
@@ -207,6 +212,11 @@ paths:
         - name: id
           in: path
           required: true
+          schema: { type: string }
+        - name: siteId
+          in: query
+          required: false
+          description: Needed for a built-in rule (sys.*) when more than one site exists.
           schema: { type: string }
       requestBody:
         required: true

@@ -130,9 +130,14 @@ export class AlarmEngineCore {
   private curDevice = '';
   private readonly ctx: EvalCtx;
 
-  constructor(settings: Partial<EngineSettings> = {}) {
+  /** `newIncidentId`: the host passes uuids (stored incidents have uuid keys); the default is for tests. */
+  constructor(settings: Partial<EngineSettings> = {}, opts: { newIncidentId?: () => string } = {}) {
     this.settings = { ...DEFAULT_ENGINE_SETTINGS, ...settings };
-    this.correlator = new Correlator(this.settings.incidentWindowS, this.settings.incidentQuietS);
+    this.correlator = new Correlator(
+      this.settings.incidentWindowS,
+      this.settings.incidentQuietS,
+      opts.newIncidentId,
+    );
     this.ctx = {
       now: 0,
       device: undefined,
