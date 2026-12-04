@@ -54,7 +54,8 @@ test.describe('summary gadgets (D1)', () => {
       page.getByRole('menuitem', { name: 'Export CSV' }).click(),
     ]);
     expect(download.suggestedFilename()).toBe('energy-usage.csv');
-    const text = (await fs.readFile((await download.path())!, 'utf8')).replace(/^﻿/, '');
+    const raw = await fs.readFile((await download.path())!, 'utf8');
+    const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
     const lines = text.trim().split(/\r?\n/);
     expect(lines[0]).toBe('Period,Last week (kWh),This week (kWh)');
     expect(lines).toHaveLength(8);
