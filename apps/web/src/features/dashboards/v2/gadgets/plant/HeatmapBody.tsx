@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useGadgetCsv } from '@/design/gadget';
 import { toSiteIso, type GadgetDoc, type ResolvedPeriod } from '@qtech-ems/contracts';
 import { PresetChart, readPresetColors, type HeatmapOpts } from '@/design/charts/presets';
 import { useTrend } from '@/shared/api/queries';
@@ -16,7 +17,7 @@ import {
   HOUR_LABELS,
   type HeatModel,
 } from './model';
-import { PlantState, mixHex, usePublishCsv, useResolvedPeriod } from './shared';
+import { PlantState, mixHex, useResolvedPeriod } from './shared';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -120,30 +121,31 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
     }));
   }, [node, h.data, view, picks, sources, energy, days, pFrom, to, now]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    cells
-      ? view === 'by_area'
-        ? {
-            headers: ['Area', 'Date', 'Hour', 'kWh'],
-            rows: cells.flatMap((c) =>
-              c.model.data.map((d) => [
-                c.name,
-                c.model.xLabels[d[0]] ?? '',
-                c.model.yLabels[d[1]] ?? '',
-                Math.round(d[2] * 10) / 10,
-              ]),
-            ),
-            filename: 'area-energy-heatmap',
-          }
-        : {
-            headers: ['Date', ...HOUR_LABELS.map((l) => `${l} (kWh)`)],
-            rows: heatCsvRows(cells[0]!.model),
-            filename: 'site-energy-heatmap',
-          }
-      : null,
+  const csv = useMemo(
+    () =>
+      cells
+        ? view === 'by_area'
+          ? {
+              headers: ['Area', 'Date', 'Hour', 'kWh'],
+              rows: cells.flatMap((c) =>
+                c.model.data.map((d) => [
+                  c.name,
+                  c.model.xLabels[d[0]] ?? '',
+                  c.model.yLabels[d[1]] ?? '',
+                  Math.round(d[2] * 10) / 10,
+                ]),
+              ),
+              filename: 'area-energy-heatmap',
+            }
+          : {
+              headers: ['Date', ...HOUR_LABELS.map((l) => `${l} (kWh)`)],
+              rows: heatCsvRows(cells[0]!.model),
+              filename: 'site-energy-heatmap',
+            }
+        : null,
+    [cells, view],
   );
+  useGadgetCsv(csv);
 
   if (waiting || query.isPending || h.isPending) return <PlantState kind="loading" />;
   if (query.isError)
@@ -202,7 +204,7 @@ function PeakHeatInner({
   deviceId: string;
   period: ResolvedPeriod;
 }) {
-  const { doc, period: preset } = props;
+  const { doc } = props;
   const HOURS = 3_600_000;
   const { from, to: pTo } = period.current;
   const now = period.now;
@@ -220,17 +222,18 @@ function PeakHeatInner({
       q.data && q.data.resolution === '1h' ? peakHeat(q.data.points, q.data.unit, days) : null,
     [q.data, days],
   );
-  usePublishCsv(
-    doc.id,
-    preset,
-    model
-      ? {
-          headers: ['Date', ...HOUR_LABELS.map((l) => `${l} (kW)`)],
-          rows: heatCsvRows(model),
-          filename: 'peak-demand-heatmap',
-        }
-      : null,
+  const csv1 = useMemo(
+    () =>
+      model
+        ? {
+            headers: ['Date', ...HOUR_LABELS.map((l) => `${l} (kW)`)],
+            rows: heatCsvRows(model),
+            filename: 'peak-demand-heatmap',
+          }
+        : null,
+    [model],
   );
+  useGadgetCsv(csv1);
   if (q.isPending) return <PlantState kind="loading" />;
   if (q.isError)
     return (

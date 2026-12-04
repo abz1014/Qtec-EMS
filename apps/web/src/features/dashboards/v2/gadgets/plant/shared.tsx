@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { resolvePeriod, type GadgetDoc, type PeriodPreset } from '@qtech-ems/contracts';
-import type { GadgetCsv } from '@/design/gadget';
 import { readPresetColors } from '@/design/charts/presets';
 
 /** Epoch ms that moves once a minute: period boundaries follow the clock without churn. */
@@ -22,36 +21,6 @@ export function useResolvedPeriod(
   const now = useNow();
   const preset = period ?? doc.period ?? fallback;
   return useMemo(() => resolvePeriod(preset, now), [preset, now]);
-}
-
-/**
- * CSV hand-over. The card asks for the CSV synchronously while the data lives in hooks of the body, so the
- * body publishes its table here and `lazyCsv` returns an object whose fields read the latest table when the
- * export (or the maximize table) uses them. (The scaffold's shared `useGadgetCsv` hook replaces this when it
- * lands; the two have the same shape.)
- */
-const published = new Map<string, GadgetCsv>();
-const csvKey = (docId: string, period: PeriodPreset | null) => `${docId}|${period ?? ''}`;
-
-export function usePublishCsv(docId: string, period: PeriodPreset | null, csv: GadgetCsv | null) {
-  const key = csvKey(docId, period);
-  useEffect(() => {
-    if (csv) published.set(key, csv);
-    else published.delete(key);
-  }, [key, csv]);
-}
-
-export function lazyCsv(docId: string, period: PeriodPreset | null, filename: string): GadgetCsv {
-  const key = csvKey(docId, period);
-  return {
-    filename,
-    get headers() {
-      return published.get(key)?.headers ?? [];
-    },
-    get rows() {
-      return published.get(key)?.rows ?? [];
-    },
-  };
 }
 
 /** Loading, error and empty states of the plant bodies. */

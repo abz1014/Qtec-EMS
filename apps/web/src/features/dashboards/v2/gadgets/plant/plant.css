@@ -90,13 +90,17 @@
 /* sankey */
 .pl-sk {
   height: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .pl-sk-chart {
   position: relative;
   flex: 1;
-  min-height: 0;
+  min-height: 220px;
+  /* The kit sankey keeps 8 px left and 90 px right for labels: a box of 98 px or less gives it a zero layout
+     width and ECharts throws. The shell's 390 px grid hands the gadget 116 px, so keep a floor (clipped). */
+  min-width: 140px;
 }
 
 /* status table / shared tables */

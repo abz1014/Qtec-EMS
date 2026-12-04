@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
+import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, type BarOpts, type PieOpts } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { rankAreas } from './model';
-import { PlantState, csvNum, num, palette, usePublishCsv, useResolvedPeriod } from './shared';
+import { PlantState, csvNum, num, palette, useResolvedPeriod } from './shared';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -40,22 +41,23 @@ export function RankingBody(props: V2GadgetProps) {
     return { bar, donut };
   }, [model]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    model
-      ? {
-          headers: ['Rank (ascending)', 'Area', 'kWh', 'Share %'],
-          rows: model.rows.map((r, i) => [
-            i + 1,
-            r.name,
-            csvNum(r.value),
-            csvNum(model.total > 0 ? (100 * r.value) / model.total : null),
-          ]),
-          filename: 'area-energy-ranking',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      model
+        ? {
+            headers: ['Rank (ascending)', 'Area', 'kWh', 'Share %'],
+            rows: model.rows.map((r, i) => [
+              i + 1,
+              r.name,
+              csvNum(r.value),
+              csvNum(model.total > 0 ? (100 * r.value) / model.total : null),
+            ]),
+            filename: 'area-energy-ranking',
+          }
+        : null,
+    [model],
   );
+  useGadgetCsv(csv);
 
   if (waiting || query.isPending) return <PlantState kind="loading" />;
   if (query.isError)

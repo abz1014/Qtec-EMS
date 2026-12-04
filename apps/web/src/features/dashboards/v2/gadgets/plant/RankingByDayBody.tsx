@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
+import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { byDayCharts } from './charts';
 import { buildByDay, indexNodes, leafMeters, type DayUnit } from './model';
-import { PlantState, csvNum, num, usePublishCsv, useResolvedPeriod } from './shared';
+import { PlantState, csvNum, num, useResolvedPeriod } from './shared';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -34,21 +35,22 @@ export function RankingByDayBody(props: V2GadgetProps) {
 
   const charts = useMemo(() => (model ? byDayCharts(model, readPresetColors()) : null), [model]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    model
-      ? {
-          headers: ['Day', ...model.units.map((u) => u.name), 'Day total kWh'],
-          rows: model.days.map((d, di) => [
-            d.label,
-            ...model.per.map((s) => csvNum(s[di] ?? null)),
-            csvNum(d.total),
-          ]),
-          filename: 'meter-energy-ranking-by-day',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      model
+        ? {
+            headers: ['Day', ...model.units.map((u) => u.name), 'Day total kWh'],
+            rows: model.days.map((d, di) => [
+              d.label,
+              ...model.per.map((s) => csvNum(s[di] ?? null)),
+              csvNum(d.total),
+            ]),
+            filename: 'meter-energy-ranking-by-day',
+          }
+        : null,
+    [model],
   );
+  useGadgetCsv(csv);
 
   if (waiting || query.isPending) return <PlantState kind="loading" />;
   if (query.isError)

@@ -25,7 +25,7 @@ import {
 import { mixHex, palette } from './shared';
 import { PRESET_BUILDERS, readPresetColors } from '@/design/charts/presets';
 import { byDayCharts } from './charts';
-import { TREE, node, nodeEnergy, type N } from './testData';
+import { MIXED, TREE, node, nodeEnergy, type N } from './testData';
 
 const HOUR = 3_600_000;
 // Thursday 03 Dec 2026, 21:16 in Pakistan.
@@ -75,12 +75,11 @@ describe('two transformers', () => {
     const f = buildFlow(nodeEnergy(TWO, T2), null);
     expect(f.rootName).toBe('Main Incomer + Second Incomer');
     expect(f.nodes.map((n) => n.name)).not.toContain('Second Incomer');
-    // NOTE: the site total (1450) and the residual leg depend on P1 (#140): until the planner sums every
-    // transformer's incomer, the root takes the first one only. Only the P1-independent parts are asserted.
+    // NOTE: site total and residual leg follow the planner (P1 merged); only the structure is asserted.
   });
   it('mixed: TX1 with an incomer and TX2 without still lists every area and meter once', () => {
-    // depends on P1 (#140) for the site total; the rows below do not
-    const e = nodeEnergy(TREE, TOTALS);
+    // the planner now sums per transformer (P1, #140 merged); only the structure is asserted here
+    const e = nodeEnergy(MIXED, TOTALS);
     const ix = indexNodes(e.nodes);
     expect(leafMeters(ix).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
     const f = buildFlow(e, null);

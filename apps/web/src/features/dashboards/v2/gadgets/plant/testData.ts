@@ -18,7 +18,7 @@ export const node = (
   isTotal = false,
 ): N => ({ id, parentId, kind, name, deviceId, isTotal });
 
-/** site > supply > tx1 > (incomer inc1, Area A (a1, a2)); tx2 > (Area B (b1)). */
+/** One transformer: site > supply > tx1 > (incomer inc, Area A (a1, a2), Area B (b1)). */
 export const TREE: N[] = [
   node('site', null, 'site', 'Plant'),
   node('sup', 'site', 'supply', 'Utility'),
@@ -27,6 +27,13 @@ export const TREE: N[] = [
   node('areaA', 'tx1', 'area', 'Area A'),
   node('a1', 'areaA', 'meter', 'A <b>one</b>', 'a1'),
   node('a2', 'areaA', 'meter', 'A two', 'a2'),
+  node('areaB', 'tx1', 'area', 'Area B'),
+  node('b1', 'areaB', 'meter', 'B one', 'b1'),
+];
+
+/** Mixed: TX1 has an incomer, TX2 has none (its areas hang straight under the transformer). */
+export const MIXED: N[] = [
+  ...TREE.filter((n) => n.id !== 'areaB' && n.id !== 'b1'),
   node('tx2', 'sup', 'transformer', 'TX2'),
   node('areaB', 'tx2', 'area', 'Area B'),
   node('b1', 'areaB', 'meter', 'B one', 'b1'),

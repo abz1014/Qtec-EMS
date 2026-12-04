@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useGadgetCsv } from '@/design/gadget';
 import { Link, useNavigate } from 'react-router-dom';
 import { useActiveAlarms, useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
 import { countAlarmsAd3 } from '@/shared/alarms/counts';
@@ -14,7 +15,7 @@ import {
   type StatusKey,
   type StatusRow,
 } from './model';
-import { PlantState, csvNum, num, usePublishCsv } from './shared';
+import { PlantState, csvNum, num } from './shared';
 import './plant.css';
 
 interface Col {
@@ -68,7 +69,7 @@ const COLS: Col[] = [
 ];
 
 /** Live meter status table: state, last seen, live values, kWh since PKT midnight, data quality, alarms. */
-export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
+export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
   const navigate = useNavigate();
   const [sort, setSort] = useState<{ key: StatusKey; dir: 1 | -1 }>({ key: 'name', dir: 1 });
   const devices = useDevices();
@@ -125,43 +126,44 @@ export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
 
   const sorted = useMemo(() => (rows ? sortStatus(rows, sort.key, sort.dir) : []), [rows, sort]);
 
-  usePublishCsv(
-    doc.id,
-    period ?? doc.period ?? null,
-    rows
-      ? {
-          headers: [
-            'State',
-            'Meter',
-            'Parent',
-            'Last seen',
-            'kW',
-            'V L-L',
-            'A avg',
-            'PF',
-            'Hz',
-            'kWh today',
-            'Data quality %',
-            'Active alarms',
-          ],
-          rows: sorted.map((r) => [
-            r.state,
-            r.name,
-            r.parent,
-            r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : '',
-            csvNum(r.kW, 1),
-            csvNum(r.V, 1),
-            csvNum(r.A, 1),
-            csvNum(r.PF, 2),
-            csvNum(r.Hz, 2),
-            csvNum(r.kWh, 0),
-            csvNum(r.dq, 1),
-            r.alarms,
-          ]),
-          filename: 'meter-status',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      rows
+        ? {
+            headers: [
+              'State',
+              'Meter',
+              'Parent',
+              'Last seen',
+              'kW',
+              'V L-L',
+              'A avg',
+              'PF',
+              'Hz',
+              'kWh today',
+              'Data quality %',
+              'Active alarms',
+            ],
+            rows: sorted.map((r) => [
+              r.state,
+              r.name,
+              r.parent,
+              r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : '',
+              csvNum(r.kW, 1),
+              csvNum(r.V, 1),
+              csvNum(r.A, 1),
+              csvNum(r.PF, 2),
+              csvNum(r.Hz, 2),
+              csvNum(r.kWh, 0),
+              csvNum(r.dq, 1),
+              r.alarms,
+            ]),
+            filename: 'meter-status',
+          }
+        : null,
+    [rows, sorted],
   );
+  useGadgetCsv(csv);
 
   if (devices.isError || overview.isError)
     return (

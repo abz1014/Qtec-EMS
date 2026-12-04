@@ -1,16 +1,9 @@
 import { useMemo } from 'react';
+import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors, type SankeyOpts } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
-import {
-  PlantState,
-  csvNum,
-  mixHex,
-  num,
-  palette,
-  usePublishCsv,
-  useResolvedPeriod,
-} from './shared';
+import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -46,17 +39,18 @@ export function SankeyBody(props: V2GadgetProps) {
     };
   }, [flow]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    flow
-      ? {
-          headers: ['From', 'To', 'kWh'],
-          rows: flow.rows.map((r) => [r[0], r[1], csvNum(r[2])]),
-          filename: 'plant-energy-sankey',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      flow
+        ? {
+            headers: ['From', 'To', 'kWh'],
+            rows: flow.rows.map((r) => [r[0], r[1], csvNum(r[2])]),
+            filename: 'plant-energy-sankey',
+          }
+        : null,
+    [flow],
   );
+  useGadgetCsv(csv);
 
   if (waiting || query.isPending) return <PlantState kind="loading" />;
   if (query.isError)
