@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { AuditPage } from '@qtech-ems/contracts';
-import { buildUrl, request } from '@/shared/api/client';
+import { ApiError, buildUrl, notifyUnauthorized, request } from '@/shared/api/client';
 import type { AuditQueryParams } from './auditQuery';
 
 export const AUDIT_PAGE_SIZE = 100;
@@ -37,7 +37,9 @@ export async function downloadAuditCsv(params: AuditQueryParams, fileName: strin
     } catch {
       /* not JSON */
     }
-    throw new Error(msg);
+    const err = new ApiError(res.status, null, msg);
+    if (res.status === 401) notifyUnauthorized(err);
+    throw err;
   }
   const blob = await res.blob();
   const a = document.createElement('a');

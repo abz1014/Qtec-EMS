@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_AUDIT_FILTERS, auditRange, buildAuditQuery } from './auditQuery';
+import { EMPTY_AUDIT_FILTERS, auditRange, auditRangeError, buildAuditQuery } from './auditQuery';
 
 // Fri 04 Dec 2026 21:16 PKT.
 const NOW = Date.parse('2026-12-04T16:16:00Z');
@@ -73,5 +73,17 @@ describe('audit filters to query parameters', () => {
     expect(
       buildAuditQuery(f({ preset: 'all', group: 'users', action: 'user_create' }), NOW).action,
     ).toEqual(['user_create']);
+  });
+});
+
+describe('custom range check', () => {
+  it('flags an end date before the start date only', () => {
+    expect(
+      auditRangeError(f({ preset: 'custom', fromDate: '2026-12-05', toDate: '2026-12-01' })),
+    ).toMatch(/end date/);
+    expect(
+      auditRangeError(f({ preset: 'custom', fromDate: '2026-12-01', toDate: '2026-12-01' })),
+    ).toBeNull();
+    expect(auditRangeError(f({ preset: 'this_week' }))).toBeNull();
   });
 });

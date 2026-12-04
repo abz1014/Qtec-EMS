@@ -36,7 +36,7 @@ export const ROUTES: AppRoute[] = [
   { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
   { name: 'setup-alarms', path: '/setup/alarms', heading: 'Alarm rules' },
   // Wave-2 setup pages: scaffold stubs until R1b (audit) and K2 (tariff, weather) replace them.
-  { name: 'setup-audit', path: '/setup/audit', heading: 'Setup', minRole: 'admin' },
+  { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },
   { name: 'setup-tariff', path: '/setup/tariff', heading: 'Setup' },
   { name: 'setup-weather', path: '/setup/weather', heading: 'Setup' },
   { name: 'setup-users', path: '/setup/users', heading: 'Users', minRole: 'admin' },

@@ -49,3 +49,12 @@
   font-size: 13px;
   margin: 6px 0;
 }
+.aud-hint {
+  font-size: 12px;
+  color: var(--muted);
+  align-self: center;
+  margin-right: 8px;
+}
+.ems-v2 .rep-primary {
+  color: #fff;
+}

@@ -117,3 +117,14 @@ export function buildAuditQuery(f: AuditFilters, now: number): AuditQueryParams 
   if (f.targetId.trim()) q.targetId = f.targetId.trim();
   return q;
 }
+
+/** Problem with a custom range (end before start), or null. Other presets are always valid. */
+export function auditRangeError(
+  f: Pick<AuditFilters, 'preset' | 'fromDate' | 'toDate'>,
+): string | null {
+  if (f.preset !== 'custom') return null;
+  const { from, to } = auditRange(f, 0);
+  return from !== null && to !== null && from >= to
+    ? 'The end date must not be before the start date.'
+    : null;
+}

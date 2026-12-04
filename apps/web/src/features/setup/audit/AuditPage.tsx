@@ -3,6 +3,7 @@ import { AUDIT_ACTION_GROUPS, AUDIT_ACTION_LABELS, type AuditAction } from '@qte
 import {
   AUDIT_PRESETS,
   EMPTY_AUDIT_FILTERS,
+  auditRangeError,
   buildAuditQuery,
   type AuditFilters,
   type AuditPresetId,
@@ -47,6 +48,7 @@ export function AuditPage() {
     setDraft((d) => ({ ...d, [k]: v }));
   const apply = (e?: FormEvent) => {
     e?.preventDefault();
+    if (auditRangeError(draft)) return;
     setApplied(draft);
     setAppliedAt(Date.now());
     setOpen(new Set());
@@ -59,7 +61,9 @@ export function AuditPage() {
   };
 
   const needle = applied.text.trim().toLowerCase();
-  const rows = (q.data?.pages.flatMap((p) => p.events) ?? []).filter(
+  const loaded = q.data?.pages.flatMap((p) => p.events) ?? [];
+  const loadedCount = loaded.length;
+  const rows = loaded.filter(
     (e) =>
       !needle ||
       [
@@ -75,6 +79,7 @@ export function AuditPage() {
         .toLowerCase()
         .includes(needle),
   );
+  const rangeError = auditRangeError(draft);
   const group = AUDIT_ACTION_GROUPS.find((g) => g.id === draft.group);
 
   const toggle = (id: string) =>
@@ -112,6 +117,9 @@ export function AuditPage() {
                 </div>
               </div>
               <div className="g-tools">
+                <span className="aud-hint">
+                  Export uses the filters above; text search is not applied.
+                </span>
                 <button
                   type="button"
                   className="btn-ghost"
@@ -235,6 +243,11 @@ export function AuditPage() {
                   </button>
                 </div>
               </form>
+              {rangeError && (
+                <p role="alert" className="aud-err">
+                  {rangeError}
+                </p>
+              )}
               {exportError && (
                 <p role="alert" className="aud-err">
                   {exportError}
@@ -249,7 +262,11 @@ export function AuditPage() {
                   Loading the audit log...
                 </p>
               ) : rows.length === 0 ? (
-                <p className="rep-empty">No events match these filters.</p>
+                <p className="rep-empty">
+                  {loadedCount > 0 && q.hasNextPage
+                    ? 'No loaded events match � load more to search further.'
+                    : 'No events match these filters.'}
+                </p>
               ) : (
                 <div className="rep-tblwrap">
                   <table className="rep-tbl aud-tbl">
@@ -310,7 +327,11 @@ export function AuditPage() {
                 </div>
               )}
               <div className="aud-foot">
-                <span className="rep-hint">{rows.length} events shown</span>
+                <span className="rep-hint">
+                  {needle
+                    ? `${rows.length} of ${loadedCount} loaded events shown`
+                    : `${rows.length} events shown`}
+                </span>
                 {q.hasNextPage && (
                   <button
                     type="button"

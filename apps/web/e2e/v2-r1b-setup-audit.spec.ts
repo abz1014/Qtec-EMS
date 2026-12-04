@@ -13,12 +13,12 @@ for (const [w, h] of [
     await page.goto(HOME);
     await expect(page.getByRole('heading', { name: 'Hierarchy' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'More setup' })).toBeVisible();
-    // Colour contrast of the shared v2 chrome is tracked in P2 (DEV-019).
-    const res = await new AxeBuilder({ page })
-      .include('.rep-view')
-      .disableRules(['color-contrast'])
-      .analyze();
-    expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+    const res = await new AxeBuilder({ page }).include('.rep-view').analyze();
+    expect(
+      res.violations.flatMap((v) =>
+        v.nodes.map((n) => `${v.id}: ${n.html.slice(0, 120)} ${n.any[0]?.message}`),
+      ),
+    ).toEqual([]);
   });
 
   test(`audit viewer has no axe violations at ${w}px`, async ({ page }) => {
@@ -26,11 +26,12 @@ for (const [w, h] of [
     await page.goto('/setup/audit?ui=v2&mockRole=admin');
     await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
     await expect(page.getByRole('table')).toBeVisible();
-    const res = await new AxeBuilder({ page })
-      .include('.rep-view')
-      .disableRules(['color-contrast'])
-      .analyze();
-    expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+    const res = await new AxeBuilder({ page }).include('.rep-view').analyze();
+    expect(
+      res.violations.flatMap((v) =>
+        v.nodes.map((n) => `${v.id}: ${n.html.slice(0, 120)} ${n.any[0]?.message}`),
+      ),
+    ).toEqual([]);
   });
 }
 
