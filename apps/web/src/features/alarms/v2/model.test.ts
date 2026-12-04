@@ -41,6 +41,13 @@ describe('pages', () => {
     expect(q('unacked').view).toBe('unacked');
     expect(q('history').view).toBe('recent');
     expect(q('active').from).toBeUndefined();
+    expect(
+      buildListQuery(
+        ALARMS_PAGES.find((p) => p.id === 'priority')!,
+        { ...DEFAULT_TOOLBAR, pageSize: 10 },
+        NOW,
+      ).limit,
+    ).toBe(100);
     expect(q('priority').from).toBe(new Date(NOW - 30 * 86_400_000).toISOString());
   });
 });
@@ -163,6 +170,12 @@ describe('trend window link (drawer)', () => {
     expect(Number(u.searchParams.get('from'))).toBe(Date.parse('2026-12-03T07:30:00Z'));
     expect(Number(u.searchParams.get('to'))).toBe(Date.parse('2026-12-03T08:50:00Z'));
     expect(u.searchParams.get('mark')).toBe('218.5');
+    expect(Number(u.searchParams.get('start'))).toBe(Date.parse('2026-12-03T08:00:00Z'));
+    expect(Number(u.searchParams.get('end'))).toBe(Date.parse('2026-12-03T08:20:00Z'));
+  });
+  it('rounds the setpoint', () => {
+    const u = new URL(trendWindowHref(alarm({ id: '1', threshold: 0.1 + 0.2 })), 'http://x');
+    expect(u.searchParams.get('mark')).toBe('0.3');
   });
   it('an active alarm ends at now; the row button is +/- 1 h around the pick-up; no setpoint, no mark', () => {
     const a = alarm({
@@ -177,6 +190,8 @@ describe('trend window link (drawer)', () => {
     expect(Number(d.searchParams.get('to'))).toBe(NOW + 30 * 60_000);
     expect(d.searchParams.has('mark')).toBe(false);
     const r = new URL(trendWindowHref(a, 'row', NOW), 'http://x');
+    expect(Number(r.searchParams.get('start'))).toBe(Date.parse('2026-12-03T08:00:00Z'));
+    expect(Number(r.searchParams.get('end'))).toBe(NOW);
     expect(Number(r.searchParams.get('from'))).toBe(Date.parse('2026-12-03T07:00:00Z'));
     expect(Number(r.searchParams.get('to'))).toBe(Date.parse('2026-12-03T09:00:00Z'));
   });

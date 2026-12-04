@@ -218,20 +218,36 @@ describe('acknowledge', () => {
     );
   });
 
-  it('a 409 keeps the dialog open with a message and refreshes the list', async () => {
+  it('a 409 keeps the dialog open on the fresh revision, and the retry succeeds', async () => {
     boot('operator', '/alarms/active');
     await screen.findByText('3 alarms');
-    // Someone else acknowledged it after this page loaded: its revision moved on.
-    store.find((a) => a.id === 'a2')!.acknowledgedAt = '2026-12-03T15:00:00Z';
-    store.find((a) => a.id === 'a2')!.ackState = 'active_acked';
+    // Someone else changed the alarm (not acknowledged) after this page loaded: its revision moved on.
     bumpMockAlarmRevision('a2');
     fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed this alarm/);
-    await waitFor(() =>
-      expect(within(rowOf('a2')).queryByRole('button', { name: /^Acknowledge/ })).toBeNull(),
+    expect(calls.filter((c) => c.path === '/alarms/a2/ack')[0]!.headers.get('If-Match')).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(calls.filter((c) => c.path === '/alarms/a2/ack')).toHaveLength(2));
+    expect(calls.filter((c) => c.path === '/alarms/a2/ack')[1]!.headers.get('If-Match')).toBe('2');
+    expect(await screen.findByRole('status')).toHaveTextContent('Acknowledged');
+    expect(screen.queryByRole('dialog', { name: 'Acknowledge alarm' })).toBeNull();
+  });
+
+  it('a 409 because someone else acknowledged it closes the dialog with a message', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const a = store.find((x) => x.id === 'a2')!;
+    a.acknowledgedAt = '2026-12-03T15:00:00Z';
+    a.acknowledgedBy = 'shift lead';
+    a.ackState = 'active_acked';
+    bumpMockAlarmRevision('a2');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'already acknowledged by shift lead',
     );
-    expect(screen.getByRole('dialog', { name: 'Acknowledge alarm' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Acknowledge alarm' })).toBeNull();
   });
 
   it('"Acknowledge all shown" acknowledges every unacknowledged row in one call', async () => {

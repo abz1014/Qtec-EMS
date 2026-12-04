@@ -86,7 +86,9 @@ test.describe('alarms v2', () => {
       '/diagrams/device/m01',
     );
     await dlg.getByRole('link', { name: 'Open trend' }).click();
-    await expect(page).toHaveURL(/\/trends\/demand-mdi\?from=\d+&to=\d+&mark=990/);
+    await expect(page).toHaveURL(
+      /\/trends\/demand-mdi\?start=\d+&end=\d+&from=\d+&to=\d+&mark=990/,
+    );
   });
 
   for (const [w, h] of [

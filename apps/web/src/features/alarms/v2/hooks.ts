@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
-import { useAlarmPollInterval, useAlarmStore } from '@/shared/alarms';
+import { useAlarmListPoll } from '@/shared/api/queries';
 import { alarmsV2Api } from './api';
 import type { AlarmV2Dto } from './contract';
 import { buildListQuery, type AlarmsPageDef, type ToolbarState } from './model';
@@ -12,7 +12,7 @@ export function useAlarmList(
   now: number,
   enabled = true,
 ) {
-  const refetchInterval = useAlarmPollInterval();
+  const refetchInterval = useAlarmListPoll();
   const q = buildListQuery(page, toolbar, now);
   // `from` moves every render; round it to the minute so the key (and the cache) is stable.
   const key = { ...q, ...(q.from ? { from: String(q.from).slice(0, 16) } : {}) };
@@ -83,12 +83,12 @@ export function useBulkAck() {
 
 /** True while the live stream is up (alarm frames refresh the lists); false = polling every 15 s. */
 export function useLiveIndicator(): boolean {
-  return useAlarmStore((s) => s.sseUp);
+  return useAlarmListPoll() === false;
 }
 
 /** System events: device events plus the communication alarms (System Events page). */
 export function useSystemEvents() {
-  const refetchInterval = useAlarmPollInterval();
+  const refetchInterval = useAlarmListPoll();
   const events = useQuery({
     queryKey: ['alarms', 'v2', 'events'] as const,
     queryFn: ({ signal }) => alarmsV2Api.events({ limit: 200 }, signal),

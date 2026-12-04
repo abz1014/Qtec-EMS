@@ -81,6 +81,8 @@ function Row({
           </span>
         )}
       </td>
+      {/* Time is the first pick-up (startedAt), as the mockup's single time; a re-armed alarm shows its
+          count and last pick-up beside it (lastPickupAt), so neither is lost and the sort key stays stable. */}
       <td className="alarms-nw">
         {fmtDateTime(startMs)}
         {a.occurrences > 1 && (

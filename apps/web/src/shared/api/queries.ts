@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useAlarmPollInterval } from '@/shared/alarms';
+import { ALARM_POLL_FALLBACK_MS, useAlarmStore } from '@/shared/alarms';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -280,11 +280,17 @@ export function useEnergyBalance(p: BalanceParams | null) {
 }
 
 /**
- * Active alarms and the High/Medium/Low counts of the site. Polls only while the SSE stream is down
- * (`useAlarmPollInterval`: off while it is up, 15 s fallback), because alarm frames refresh the lists.
+ * Poll interval of alarm lists: 15 s until the live stream is up AND has delivered at least one `alarm`
+ * frame on this connection (`lastAlarm` is cleared when the stream drops), then off. A stream that is up
+ * but silent (an API that publishes no alarm frames yet) must not stop the lists from refreshing.
  */
+export function useAlarmListPoll(): number | false {
+  return useAlarmStore((s) => (s.sseUp && s.lastAlarm !== null ? false : ALARM_POLL_FALLBACK_MS));
+}
+
+/** Active alarms and the High/Medium/Low counts of the site; polling per `useAlarmListPoll`. */
 export function useActiveAlarms(siteId: string | undefined) {
-  const refetchInterval = useAlarmPollInterval();
+  const refetchInterval = useAlarmListPoll();
   return useQuery({
     queryKey: ['alarms', 'active', siteId ?? null] as const,
     queryFn: ({ signal }) => api.alarmsActive(siteId, signal),

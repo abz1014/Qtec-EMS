@@ -10,6 +10,7 @@ import { AckDialog } from './AckDialog';
 import { AlarmDrawer } from './AlarmDrawer';
 import { AlarmTable } from './AlarmTable';
 import { AlarmToolbar } from './AlarmToolbar';
+import { alarmsV2Api } from './api';
 import type { AlarmV2Dto } from './contract';
 import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } from './hooks';
 import {
@@ -29,6 +30,8 @@ import type { RowsSink } from './EventsView';
 import './alarmsV2.css';
 
 const MAX_BULK = 500;
+/** By Priority reads at most this many pages of 100 (the API caps a list at 1000). */
+const MAX_PAGES = 10;
 /** Device filter for a source selection that has no meters: matches nothing. */
 const NO_DEVICE = '__none__';
 
@@ -52,7 +55,7 @@ export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: R
   // The By Priority page charts the whole 30 days: read every page (the API caps a list at 1000).
   const { hasNextPage, isFetchingNextPage, fetchNextPage, data } = q;
   useEffect(() => {
-    if (priorityPage && hasNextPage && !isFetchingNextPage && (data?.pages.length ?? 0) < 10)
+    if (priorityPage && hasNextPage && !isFetchingNextPage && (data?.pages.length ?? 0) < MAX_PAGES)
       void fetchNextPage();
   }, [priorityPage, hasNextPage, isFetchingNextPage, fetchNextPage, data]);
 
@@ -104,12 +107,24 @@ export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: R
       setToast(`Acknowledged ${alarmMessage(ackTarget)}`);
       setOpen(null);
       closeAck();
-    } else
-      setAckError(
-        r.kind === 'conflict'
-          ? ackProblem([{ id: ackTarget.id, outcome: 'conflict' }])!
-          : r.message,
-      );
+    } else if (r.kind === 'conflict') {
+      // Someone changed the alarm after this page loaded. Read it again: if it is acknowledged now, say so and
+      // close; otherwise keep the dialog open on the fresh revision so the retry sends If-Match correctly.
+      try {
+        const fresh = (await alarmsV2Api.detail(ackTarget.id)).alarm;
+        if (isAcked(fresh)) {
+          setToast(
+            `${alarmMessage(fresh)} was already acknowledged by ${fresh.acknowledgedBy ?? 'someone else'}`,
+          );
+          closeAck();
+        } else {
+          setAckTarget(fresh);
+          setAckError(ackProblem([{ id: fresh.id, outcome: 'conflict' }])!);
+        }
+      } catch {
+        setAckError(ackProblem([{ id: ackTarget.id, outcome: 'conflict' }])!);
+      }
+    } else setAckError(r.message);
   };
 
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
@@ -195,7 +210,13 @@ export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: R
           <span className="alarms-pri L">L {hc.L}</span>
         </div>
       )}
-      {priorityPage ? <PriorityExtras items={items} now={now} /> : null}
+      {priorityPage ? (
+        <PriorityExtras
+          items={items}
+          now={now}
+          truncated={Boolean(q.hasNextPage) && (q.data?.pages.length ?? 0) >= MAX_PAGES}
+        />
+      ) : null}
       {priorityPage ? (
         <div
           style={{ display: 'flex', flexDirection: 'column', flex: '1 0 380px', minHeight: 380 }}
@@ -238,7 +259,15 @@ export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: R
 }
 
 /** Tiles (30-day totals by priority) and the stacked daily chart of the By Priority page. */
-function PriorityExtras({ items, now }: { items: readonly AlarmV2Dto[]; now: number }) {
+function PriorityExtras({
+  items,
+  now,
+  truncated,
+}: {
+  items: readonly AlarmV2Dto[];
+  now: number;
+  truncated: boolean;
+}) {
   const daily = useMemo(() => dailyCounts(items, now), [items, now]);
   const tiles = (['high', 'medium', 'low'] as const).map((p) => ({
     p,
@@ -249,6 +278,12 @@ function PriorityExtras({ items, now }: { items: readonly AlarmV2Dto[]; now: num
   const color = { high: '#da5a5a', medium: '#e6a423', low: '#4f86d9' } as const;
   return (
     <>
+      {truncated && (
+        <div className="alarms-count" role="status">
+          Showing the newest {items.length} alarms of the last 30 days; older ones are not counted
+          here.
+        </div>
+      )}
       <div className="alarms-tiles">
         {tiles.map((t) => (
           <div key={t.p} className={`alarms-tile ${letter[t.p]}`}>

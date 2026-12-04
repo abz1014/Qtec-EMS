@@ -149,8 +149,9 @@ const HALF_HOUR = 30 * 60_000;
 const HOUR = 3_600_000;
 
 /**
- * Link to the alarm trend window (shot 22). `from` and `to` are epoch ms (as the mockup), `mark` is the
- * setpoint that draws the limit line. `half` = 30 min for the drawer, 1 h for the table button.
+ * Link to the alarm trend window (shot 22). `start` is the pick-up and `end` the clear time (or now while it
+ * is active), both epoch ms: T1 reads these. `from` and `to` are the padded window the mockup links with
+ * (drawer: -30 min / +30 min; table button: pick-up +/- 1 h). `mark` is the setpoint for the limit line.
  */
 export function trendWindowHref(
   a: Pick<AlarmV2Dto, 'ruleType' | 'kind' | 'tagKey' | 'startedAt' | 'clearedAt' | 'threshold'>,
@@ -161,10 +162,13 @@ export function trendWindowHref(
   const start = Date.parse(a.startedAt);
   const end = a.clearedAt ? Date.parse(a.clearedAt) : now;
   const q = new URLSearchParams({
+    start: String(Math.round(start)),
+    end: String(Math.round(end)),
     from: String(Math.round(start - pad)),
     to: String(Math.round(half === 'drawer' ? end + pad : start + pad)),
   });
-  if (a.threshold !== null && Number.isFinite(a.threshold)) q.set('mark', String(a.threshold));
+  if (a.threshold !== null && Number.isFinite(a.threshold))
+    q.set('mark', String(+a.threshold.toFixed(6)));
   return `/trends/${trendIdFor(a)}?${q.toString()}`;
 }
 
@@ -312,7 +316,8 @@ export function buildListQuery(
 ): Partial<Record<keyof AlarmListQuery, string | number>> {
   const q: Partial<Record<keyof AlarmListQuery, string | number>> = {
     view: page.apiView ?? 'recent',
-    limit: t.pageSize,
+    // By Priority charts the whole window: fixed 100 per page, the page walks the cursors.
+    limit: page.id === 'priority' ? 100 : t.pageSize,
   };
   if (t.priority.length) q.priority = t.priority.join(',');
   if (t.kind) q.kind = t.kind;
