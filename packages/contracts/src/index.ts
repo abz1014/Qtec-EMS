@@ -3,6 +3,7 @@ export * from "./balance";
 export * from "./common";
 export * from "./dashboard";
 export * from "./devices";
+export * from "./deviceSettings";
 export * from "./energy";
 export * from "./events";
 export * from "./hierarchy";
