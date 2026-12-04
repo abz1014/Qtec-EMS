@@ -200,6 +200,28 @@ describe('non-metered kinds', () => {
       expect(pruneNested(['t1', 'm1'], multi)).toEqual(['t1']);
       expect(pruneNested(['f1', 'i1'], multi)).toEqual(['i1']);
     });
+    it('three totals under one parent are duplicates of one node: ticking two keeps one (the first)', () => {
+      const three = {
+        ...multi,
+        nodes: [
+          ...multi.nodes,
+          { ...node('ia', 'tx2', 'meter', 'd-ia', '/s/sup/tx2/ia/'), isTotal: true },
+          { ...node('ib', 'tx2', 'meter', 'd-ib', '/s/sup/tx2/ib/'), isTotal: true },
+        ],
+      } as typeof h;
+      // tx2 children in order: i2, f3, ia, ib; the first live total is i2 (what resolveSources reads)
+      expect(pruneNested(['ia', 'ib'], three)).toEqual(['ia']);
+      expect(pruneNested(['ib', 'i2', 'ia'], three)).toEqual(['i2']);
+      expect(selectionOverlaps(['ia', 'ib'], three)).toBe(true);
+      // totals of different transformers still never cover each other
+      expect(pruneNested(['i1', 'ia'], three)).toEqual(['i1', 'ia']);
+      // a retired first total is not live: the next one becomes the reading
+      const retiredFirst = {
+        ...three,
+        retired: [{ id: 'd-i2', name: 'Old', enabled: false, nodeId: 'i2' }],
+      } as typeof h;
+      expect(pruneNested(['ia', 'ib'], retiredFirst)).toEqual(['ia']);
+    });
     it('a retired total covers nothing', () => {
       const retired = {
         ...multi,

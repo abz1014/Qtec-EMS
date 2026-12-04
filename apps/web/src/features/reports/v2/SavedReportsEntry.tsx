@@ -13,7 +13,14 @@ import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/use
 import { useActiveSite } from '@/shared/site';
 import { ReportDocument } from './ReportDocument';
 import { rangeText } from './periods';
-import { memoryRun, parseRunDoc, useMemoryRuns, type RunDoc } from './savedRuns';
+import {
+  loadDocs,
+  memoryRun,
+  parseRunDoc,
+  periodCell,
+  useMemoryRuns,
+  type RunDoc,
+} from './savedRuns';
 import { sampleView } from './sample';
 import { templateById, templateByTitle } from './templates';
 import { useStoredRunCost } from './useEnergyReport';
@@ -77,15 +84,6 @@ function templateOf(r: Row): { template: string; preview: boolean } {
   return { template: t?.title ?? r.summary?.folder ?? '', preview: t?.preview ?? false };
 }
 
-function periodOf(doc: unknown): string | null {
-  const run = parseRunDoc(doc);
-  if (!run) return null;
-  return rangeText(
-    Date.parse(run.kind === 'energy' ? run.doc.period.from : run.doc.from),
-    Date.parse(run.kind === 'energy' ? run.doc.period.to : run.doc.to),
-  );
-}
-
 /** True once the element has scrolled into view (always true where IntersectionObserver is missing). */
 function useSeen<T extends Element>() {
   const ref = useRef<T>(null);
@@ -105,7 +103,7 @@ function PeriodCell({ row }: { row: Row }) {
   const [ref, seen] = useSeen<HTMLTableCellElement>();
   const q = useLibraryItem(seen && row.doc === undefined && row.summary ? row.id : null);
   const doc = row.doc ?? q.data?.doc;
-  return <td ref={ref}>{(doc !== undefined ? periodOf(doc) : null) ?? '—'}</td>;
+  return <td ref={ref}>{periodCell(doc)}</td>;
 }
 
 function List() {
@@ -116,22 +114,27 @@ function List() {
   const [, refresh] = useState(0);
   const cachedDoc = (r: Row) =>
     r.doc ?? qc.getQueryData<{ doc: unknown }>(libraryItemKey(r.id))?.doc;
-  const missing = rows.filter((r) => r.doc === undefined && cachedDoc(r) === undefined);
+  // Rows whose document could not be loaded stay in the export with "—" as their Period.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const missing = rows.filter(
+    (r) => r.doc === undefined && cachedDoc(r) === undefined && !failed.has(r.id),
+  );
   // The period needs each document. Hovering or focusing the card loads the missing ones, and Export CSV
-  // stays disabled until they are all here, so the file never has an empty Period.
+  // is off until they have all answered.
   const warm = () => {
     if (missing.length === 0) return;
-    void Promise.all(
-      missing.map((r) =>
+    void loadDocs(
+      missing.map((r) => r.id),
+      (id) =>
         qc.fetchQuery({
-          queryKey: libraryItemKey(r.id),
-          queryFn: ({ signal }) => api.libraryItem(r.id, signal),
+          queryKey: libraryItemKey(id),
+          queryFn: ({ signal }) => api.libraryItem(id, signal),
           staleTime: 30_000,
         }),
-      ),
-    )
-      .then(() => refresh((n) => n + 1))
-      .catch(() => undefined);
+    ).then((bad) => {
+      if (bad.length > 0) setFailed((prev) => new Set([...prev, ...bad]));
+      refresh((n) => n + 1);
+    });
   };
   return (
     <div className="rep-card rep-card-wide" onPointerOver={warm} onFocusCapture={warm}>
@@ -148,7 +151,7 @@ function List() {
                   return [
                     r.name,
                     templateOf(r).template,
-                    periodOf(cachedDoc(r)) ?? '',
+                    periodCell(cachedDoc(r)),
                     r.by,
                     r.createdAt ? dateTimeText(Date.parse(r.createdAt)) : '',
                   ];

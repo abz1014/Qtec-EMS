@@ -132,7 +132,8 @@ export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] 
  * The total meters that already measure `nodeId` without being its ancestor. A total meter under node N
  * measures N only, so it covers N's other direct children and everything below them; ticking it together
  * with one of those would count that energy twice. Every ancestor of `nodeId` is checked (not just the
- * nearest) and a retired total covers nothing. A total does not cover a sibling total, but does cover
+ * nearest) and a retired total covers nothing. A later total under the same parent is a duplicate of the first live one (the one `collect` reads) and is
+ * covered by it; otherwise a total does not cover a sibling total, but does cover
  * totals nested deeper below N (f1's own total under the incomer's transformer). Uses only direct
  * children and parent links (no look-through), so it holds however supply/transformer nodes are resolved.
  */
@@ -141,6 +142,16 @@ export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] 
   if (!node) return [];
   const isTotal = node.kind === 'meter' && node.isTotal;
   const out: string[] = [];
+  const live = (k: HierarchyNode) =>
+    k.kind === 'meter' && k.isTotal && !!k.deviceId && !idx.retiredDeviceIds.has(k.deviceId);
+  if (isTotal) {
+    // Two live totals under one parent are duplicate meters of that node: resolveSources reads the first
+    // one, so a later sibling total is covered by an earlier one (parallel feeds are separate nodes).
+    for (const k of idx.children.get(node.parentId ?? '') ?? []) {
+      if (k.id === nodeId) break;
+      if (live(k)) out.push(k.id);
+    }
+  }
   let p = node.parentId;
   while (p !== null) {
     for (const k of idx.children.get(p) ?? []) {

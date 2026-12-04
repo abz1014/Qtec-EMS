@@ -4,7 +4,9 @@ import {
   addMemoryRun,
   memoryRun,
   memoryRuns,
+  loadDocs,
   parseRunDoc,
+  periodCell,
   resetMemoryRuns,
 } from './savedRuns';
 
@@ -50,5 +52,17 @@ describe('saved runs', () => {
     expect(a.id).toBe('preview-1');
     expect(memoryRun(b.id)?.name).toBe('B');
     expect(memoryRun('preview-99')).toBeUndefined();
+  });
+});
+
+describe('Saved Reports CSV period', () => {
+  it('a run whose document failed to load is exported with a dash, the others with their period', async () => {
+    const failed = await loadDocs(['run-1', 'run-2', 'run-3'], (id) =>
+      id === 'run-2' ? Promise.reject(new Error('503')) : Promise.resolve({ doc: preview }),
+    );
+    expect(failed).toEqual(['run-2']);
+    expect(periodCell(undefined)).toBe('—');
+    expect(periodCell({ not: 'a run' })).toBe('—');
+    expect(periodCell(preview)).toMatch(/Nov 2026/);
   });
 });

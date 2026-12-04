@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import { rangeText } from './periods';
 import {
   REPORT_TEMPLATE_IDS,
   EnergyUsageReportDocSchema,
@@ -69,3 +70,22 @@ const subscribe = (cb: () => void) => {
 };
 export const useMemoryRuns = (): readonly MemoryRun[] =>
   useSyncExternalStore(subscribe, memoryRuns);
+
+/** The Period column of a stored or in-memory run; "—" when its document is not (or cannot be) read. */
+export function periodCell(doc: unknown): string {
+  const run = doc === undefined ? null : parseRunDoc(doc);
+  if (!run) return '—';
+  return rangeText(
+    Date.parse(run.kind === 'energy' ? run.doc.period.from : run.doc.from),
+    Date.parse(run.kind === 'energy' ? run.doc.period.to : run.doc.to),
+  );
+}
+
+/** Loads every id with `load`; resolves with the ids that failed (never rejects). */
+export async function loadDocs(
+  ids: readonly string[],
+  load: (id: string) => Promise<unknown>,
+): Promise<string[]> {
+  const done = await Promise.allSettled(ids.map((id) => load(id)));
+  return ids.filter((_, i) => done[i]!.status === 'rejected');
+}
