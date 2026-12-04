@@ -504,3 +504,30 @@ export function peakDemand(
 
 export const mdiGauge = (pct: number): 'ok' | 'warn' | 'crit' =>
   pct >= 100 * LIMITS.mdiCrit ? 'crit' : pct >= 100 * LIMITS.mdiWarn ? 'warn' : 'ok';
+
+/** An alarm counts toward the AD-B3 totals: active or returned-to-normal-unacknowledged, not suppressed, not shelved. */
+export function isCountedAd3(
+  a: Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
+    shelvedUntil?: string | null;
+    suppressed?: boolean;
+  },
+  now = Date.now(),
+): boolean {
+  const live = a.state === 'active' || (a.state === 'cleared' && !a.acknowledgedAt);
+  if (!live || a.suppressed) return false;
+  return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
+}
+
+/** Alarms per kind, counting only the AD-B3 set (same predicate as the counts the server and header use). */
+export function countedByKind(
+  items: readonly (Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
+    kind: string;
+    shelvedUntil?: string | null;
+    suppressed?: boolean;
+  })[],
+  now = Date.now(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of items) if (isCountedAd3(a, now)) out.set(a.kind, (out.get(a.kind) ?? 0) + 1);
+  return out;
+}

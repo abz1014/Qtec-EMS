@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { countAlarmsAd3 } from '@/shared/alarms/counts';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import type { AlarmDto, EnergyBalance, TrendBatchResponse } from '@qtech-ems/contracts';
@@ -11,6 +12,8 @@ import {
   buildQuantity,
   buildThd,
   commEvents,
+  countedByKind,
+  isCountedAd3,
   fmtDuration,
   healthColour,
   healthRows,
@@ -382,5 +385,51 @@ describe('two transformers (P1 shapes)', () => {
     const ids = ['d-i1', 'd-i2'];
     const perDevice = ids.map((id) => [pt(DAY0, id === 'd-i1' ? 400 : 250)]);
     expect(buildProfile(perDevice, perDevice, DAY0, null).load[0]).toBe(650);
+  });
+});
+
+describe('alarm summary counting (AD-B3)', () => {
+  const NOW = DAY0 + 10 * HOUR;
+  const a = (over: Record<string, unknown>) => ({
+    kind: 'voltage_ln',
+    priority: 'high',
+    state: 'active',
+    acknowledgedAt: null,
+    shelvedUntil: null,
+    suppressed: false,
+    ...over,
+  });
+  const items = [
+    a({}),
+    a({ kind: 'frequency', priority: 'medium', state: 'cleared' }), // cleared, never acknowledged: counted
+    a({ kind: 'frequency', state: 'cleared', acknowledgedAt: 'x' }), // cleared and acknowledged: not counted
+    a({ kind: 'power_factor', priority: 'low', shelvedUntil: new Date(NOW + HOUR).toISOString() }), // shelved
+    a({ kind: 'power_factor', priority: 'low', suppressed: true }), // suppressed
+    a({ kind: 'comm_loss', priority: 'low', state: 'cleared' }),
+  ];
+  it('counts a cleared-unacknowledged alarm and leaves out shelved, suppressed and acknowledged-cleared ones', () => {
+    expect(items.map((x) => isCountedAd3(x as never, NOW))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ]);
+    expect([...countedByKind(items as never, NOW)]).toEqual([
+      ['voltage_ln', 1],
+      ['frequency', 1],
+      ['comm_loss', 1],
+    ]);
+  });
+  it('an expired shelf counts again', () => {
+    expect(
+      isCountedAd3(a({ shelvedUntil: new Date(NOW - HOUR).toISOString() }) as never, NOW),
+    ).toBe(true);
+  });
+  it('the by-kind total equals the priority total of the shared AD-B3 counter', () => {
+    const c = countAlarmsAd3(items as never, NOW);
+    const total = [...countedByKind(items as never, NOW).values()].reduce((x, y) => x + y, 0);
+    expect(total).toBe(c.high + c.medium + c.low + c.info);
   });
 });

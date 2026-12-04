@@ -1,15 +1,26 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ALARM_KIND_INFO, toSiteIso, type AlarmPriority } from '@qtech-ems/contracts';
+import {
+  ALARM_KIND_INFO,
+  toSiteIso,
+  type AlarmCountsDto,
+  type AlarmListResponse,
+} from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
-import { api } from '@/shared/api/client';
-import { useActiveAlarms } from '@/shared/api/queries';
+import { api, request } from '@/shared/api/client';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
-import { commEvents, fmtDuration, healthColour, healthRows, pointLabel } from './model';
+import {
+  countedByKind,
+  commEvents,
+  fmtDuration,
+  healthColour,
+  healthRows,
+  pointLabel,
+} from './model';
 import { OpsState, foldState, useDeviceNames, useBodyCsv, useResolvedPeriod } from './shared';
 import './operations.css';
 
@@ -69,20 +80,27 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
   );
 }
 
-const PRIORITY_LABEL: Record<AlarmPriority, string> = {
+const PRIORITY_LABEL: Record<string, string> = {
+  info: 'Info',
   high: 'High',
   medium: 'Medium',
   low: 'Low',
 };
 
+const kindLabel = (k: string): string =>
+  (ALARM_KIND_INFO as Record<string, { label: string } | undefined>)[k]?.label ?? k;
+
 /** Newest alarms read for the communication timeline; the card says so when there are more. */
 const COMM_HISTORY_CAP = 200;
+/** Page size of each alarm view read for the by-kind summary. */
+const ALARM_LIST_CAP = 100;
 
 /**
  * `scope: 'comm'` lists communication-loss events of the period only (mockup "Communication Events"), newest
- * first, from the latest {@link COMM_HISTORY_CAP} records. `all` is the current state from `GET /alarms/active`
- * (counts follow AD-B3: active, or cleared but unacknowledged; shelved and suppressed alarms are excluded once
- * the B1.10 records exist), so it does not depend on the period.
+ * first, from the latest {@link COMM_HISTORY_CAP} records. `all` is the current state, not the period, counted
+ * per AD-B3 (active, or cleared but unacknowledged; shelved and suppressed excluded): priority tiles come from
+ * `GET /alarms/counts`; by kind, from the union of the `active` and `unacked` views of `GET /alarms`
+ * (cleared-unacknowledged alarms are only in the latter), kept to the AD-B3 set by `countedByKind`.
  */
 export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
   const scope = doc.options?.['scope'] === 'comm' ? 'comm' : 'all';
@@ -106,8 +124,30 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
     enabled: !!siteId && scope === 'comm',
     refetchInterval: 30_000,
   });
-  const active = useActiveAlarms(scope === 'all' ? siteId : undefined);
-  const q = scope === 'comm' ? hist : active;
+  const counts = useQuery({
+    queryKey: ['d3-alarm-counts', siteId ?? null] as const,
+    queryFn: ({ signal }) =>
+      request<AlarmCountsDto>('/alarms/counts', siteId ? { siteId } : undefined, { signal }),
+    enabled: scope === 'all' && groupBy === 'priority',
+    refetchInterval: 5_000,
+  });
+  const listed = useQuery({
+    queryKey: ['d3-alarm-list', siteId ?? null] as const,
+    queryFn: async ({ signal }) => {
+      const get = (view: 'active' | 'unacked') =>
+        request<AlarmListResponse>(
+          '/alarms',
+          { view, shelved: 'exclude', limit: ALARM_LIST_CAP, ...(siteId ? { siteId } : {}) },
+          { signal },
+        );
+      const [a, u] = await Promise.all([get('active'), get('unacked')]);
+      const byId = new Map([...a.items, ...u.items].map((x) => [x.id, x]));
+      return { items: [...byId.values()], truncated: !!a.nextCursor || !!u.nextCursor };
+    },
+    enabled: scope === 'all' && groupBy === 'kind',
+    refetchInterval: 5_000,
+  });
+  const q = scope === 'comm' ? hist : groupBy === 'kind' ? listed : counts;
   const events = useMemo(
     () =>
       commEvents(
@@ -122,7 +162,7 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
   const truncated = scope === 'comm' && !!hist.data?.nextCursor;
   const nameOf = (a: { deviceId: string | null }) =>
     a.deviceId ? (names.get(a.deviceId) ?? a.deviceId) : 'Site';
-  const items = active.data?.items ?? [];
+  const items = listed.data?.items ?? [];
 
   useBodyCsv(
     q.data
@@ -142,7 +182,7 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
             headers: ['Time', 'Kind', 'Priority', 'Meter', 'State', 'Acknowledged'],
             rows: items.map((a) => [
               pointLabel(Date.parse(a.startedAt), '1m'),
-              ALARM_KIND_INFO[a.kind]?.label ?? a.kind,
+              kindLabel(a.kind),
               PRIORITY_LABEL[a.priority],
               nameOf(a),
               a.state,
@@ -196,24 +236,25 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
     );
   }
 
-  const c = active.data!.counts;
-  const total = c.high + c.medium + c.low;
+  const kinds = countedByKind(items);
+  const c = counts.data;
   const groups = new Map<string, number>();
   if (groupBy === 'priority') {
-    groups.set('High', c.high);
-    groups.set('Medium', c.medium);
-    groups.set('Low', c.low);
+    groups.set('High', c?.high ?? 0);
+    groups.set('Medium', c?.medium ?? 0);
+    groups.set('Low', c?.low ?? 0);
   } else {
-    for (const a of items) {
-      const k = ALARM_KIND_INFO[a.kind]?.label ?? a.kind;
-      groups.set(k, (groups.get(k) ?? 0) + 1);
-    }
+    for (const [k, n] of kinds) groups.set(kindLabel(k), n);
   }
+  const total =
+    groupBy === 'priority'
+      ? (c?.high ?? 0) + (c?.medium ?? 0) + (c?.low ?? 0)
+      : [...groups.values()].reduce((x, y) => x + y, 0);
   const order = groupBy === 'priority' ? ['High', 'Medium', 'Low'] : [...groups.keys()].sort();
   return (
     <div className="op-hl">
       <div className="op-total">
-        <b>{groupBy === 'priority' ? total : items.length}</b> alarms active or unacknowledged
+        <b>{total}</b> alarms active or unacknowledged
       </div>
       <div className="op-tiles op-tiles-3">
         {order.map((k) => (
@@ -223,6 +264,11 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
           </div>
         ))}
       </div>
+      {groupBy === 'kind' && listed.data?.truncated && (
+        <p className="op-note">
+          Showing the latest {ALARM_LIST_CAP} per view; older alarms are not counted.
+        </p>
+      )}
     </div>
   );
 }
