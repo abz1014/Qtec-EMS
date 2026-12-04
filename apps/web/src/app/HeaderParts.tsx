@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { useMeterRows } from '@/shared/live/useMeterState';
-import { useActiveAlarms, useDataHealth } from '@/shared/api/queries';
+import { useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { DataHealthPill, Pill, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useHeaderAlarmCounts } from '@/shared/alarms/headerCounts';
 import { PRIORITY_META, PRIORITY_ORDER } from '@/features/alarms/model';
 
 /**
@@ -131,7 +132,7 @@ export function DataHealthLive() {
 
 function useAlarmCounts() {
   const { siteId } = useActiveSite();
-  return useActiveAlarms(siteId).data?.counts ?? null;
+  return useHeaderAlarmCounts(siteId);
 }
 
 const SHORT = { high: 'High', medium: 'Med', low: 'Low' } as const;

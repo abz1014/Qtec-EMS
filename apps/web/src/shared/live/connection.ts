@@ -28,6 +28,8 @@ export interface ConnectionOptions {
   alarmStore?: ReturnType<typeof createAlarmStore>;
   /** Called for each `alarm` / `incident` frame (the app invalidates its alarm queries here). */
   onAlarmFrame?: AlarmFrameHandler;
+  /** Called when the stream is open again after it dropped (not on the first connect). */
+  onReconnect?: () => void;
 }
 
 /** One shared SSE connection with exponential-backoff reconnect and a silence watchdog. */
@@ -42,6 +44,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     onFail,
     alarmStore = defaultAlarmStore,
     onAlarmFrame,
+    onReconnect,
   } = opts;
 
   let src: SourceLike | null = null;
@@ -49,6 +52,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let closed = false;
+  let dropped = false;
   let pending: LiveUpdate[] = [];
   let scheduled = false;
 
@@ -84,6 +88,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     clearTimeout(watchdog);
     store.getState().setStatus('down');
     alarmStore.getState().setSseUp(false);
+    dropped = true;
     onFail?.();
     const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
     attempt += 1;
@@ -100,6 +105,10 @@ export function connectLive(opts: ConnectionOptions): () => void {
       store.getState().setStatus('live');
       alarmStore.getState().setSseUp(true);
       arm();
+      if (dropped) {
+        dropped = false;
+        onReconnect?.();
+      }
     };
     s.onerror = () => fail();
     s.addEventListener('snapshot', (ev) => {
@@ -118,7 +127,12 @@ export function connectLive(opts: ConnectionOptions): () => void {
     s.addEventListener('alarm', (ev) => {
       const d = parse<AlarmFrame>(ev);
       if (d) {
-        alarmStore.getState().touch();
+        alarmStore.getState().noteAlarm(
+          d.transition,
+          d.alarm?.priority ?? '',
+          // The engine snapshot carries these; the contract type does not declare them yet.
+          d.alarm as { shelvedUntil?: number | null; suppressed?: boolean },
+        );
         onAlarmFrame?.('alarm', d);
       }
       arm();

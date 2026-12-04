@@ -1,3 +1,4 @@
+import type { Permission } from '@qtech-ems/contracts';
 import {
   Activity,
   BellRing,
@@ -24,4 +25,11 @@ export const NAV: NavItem[] = [
   { to: '/reports', label: 'Reports', icon: FileText },
   { to: '/saved-reports', label: 'Saved Reports', icon: Bookmark },
   { to: '/setup', label: 'Setup', icon: Settings },
+];
+
+/** Setup sub-pages added in wave 2 (audit, tariff, weather), shown in the v1 Setup sub-nav; gated like their routes. */
+export const SETUP_NAV: { to: string; label: string; permission: Permission }[] = [
+  { to: '/setup/audit', label: 'Audit', permission: 'audit.read' },
+  { to: '/setup/tariff', label: 'Tariff', permission: 'data.read' },
+  { to: '/setup/weather', label: 'Weather', permission: 'data.read' },
 ];

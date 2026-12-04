@@ -37,6 +37,7 @@ export function judge({ m, a, job, thresholds = DEFAULT_THRESHOLDS, deviations }
   const verdict = evaluate({ boxes, masked, unmasked, maskShares }, job.route.maskCap ? { ...limits, maxMaskedSharePct: job.route.maskCap } : limits);
   const waived = boxes.filter((b) => b.waived).map((b) => ({ row: b.waived, what: `${b.name}[${b.index}]` }));
   for (const e of job.allow ?? []) if (e.maxMaskedPct !== undefined || e.maxUnmaskedPct !== undefined) waived.push({ row: e.row, what: `pixel limits ${e.maxMaskedPct ?? '-'} / ${e.maxUnmaskedPct ?? '-'} %` });
+  if (job.route.maskCap && (job.allow ?? []).some((e) => e.maskCap === true)) waived.push({ row: job.allow.find((e) => e.maskCap === true).row, what: `mask share cap ${job.route.maskCap} %` });
   return { verdict, boxes, maskShares, masked, unmasked, waived, unusedAllow: unused };
 }
 

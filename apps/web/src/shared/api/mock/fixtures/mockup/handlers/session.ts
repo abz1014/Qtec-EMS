@@ -11,6 +11,13 @@ import { isFixtureMode } from '../../../fixtureMode';
  * a page reload, like the rest of fixture mode.
  */
 function defaultAdminRole(): void {
+  // `?fixture=off` also drops the role the fixture defaulted, so leaving fixture mode restores the normal sign-in role.
+  try {
+    if (new URLSearchParams(location.search).get('fixture') === 'off')
+      sessionStorage.removeItem('ems.mock.role');
+  } catch {
+    /* storage unavailable */
+  }
   if (!isFixtureMode()) return;
   try {
     if (new URLSearchParams(location.search).get('mockRole')) return;

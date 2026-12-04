@@ -30,8 +30,9 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0008 | `0008_alarms` | `app.alarm_rule`, `app.alarm` (alarms-lite); SQL Server `0009_alarms` |
 | 0009 | `0009_alarms_v2` | alarm model v2: extends the alarm tables (levels, shelving, `extreme_value`, `extreme_phase`), adds `alarm_transition`, `incident`, `system_setting` and two `audit_event` indexes; SQL Server `0010_alarms_v2` (docs/db-contract.md 3.6) |
 | 0010 | `0010_hierarchy_diagram` | hierarchy kinds `supply` and `transformer` (non-metered, one-line diagram only) plus `hierarchy_node.icon`, `rating_kv`, `rating_kva`; the down file refuses to run while such nodes exist; SQL Server `0011_hierarchy_diagram` (docs/db-contract.md 3.7) |
+| 0011 | `0011_app_device_setting` | `app.device_setting(device_id, key, value, updated_by, updated_at)`, PK `(device_id, key)`, keys `rated_current_a`, `nominal_voltage_v`, `rated_kva`, value `{"v": n}` with n > 0 (device page % load); SQL Server `0012_app_device_setting` |
 
-**Migration numbering.** `0010_hierarchy_diagram` (PG) / `0011_hierarchy_diagram` (SQL Server) took the next numbers, so the later Plan B migrations shift by one: B3.2 becomes PG 0011 / MSSQL 0012, B4.4 becomes 0012 / 0013 and B5.2 becomes 0013 / 0014. Do not reuse the old numbers.
+**Migration numbering.** `0010_hierarchy_diagram` (PG) / `0011_hierarchy_diagram` (SQL Server) took the next numbers, so the later Plan B migrations shift by one: B3.2 took PG 0011 / MSSQL 0012 (`0011_app_device_setting` / `0012_app_device_setting`), B4.4 becomes 0012 / 0013 and B5.2 becomes 0013 / 0014. Do not reuse the old numbers.
 
 Design reasons and known limitations: [../docs/phase3-design.md](../docs/phase3-design.md). Roles used by other components: the collector needs write access to
 `sample`, `sample_1m`, `counter_reading`, `event` and the config tables; the API (`apps/api`) should use a read-only role with `SELECT` on the history tables and `EXECUTE` on `ems_trend` and `ems_energy`.

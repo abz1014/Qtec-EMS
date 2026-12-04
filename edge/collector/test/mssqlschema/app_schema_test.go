@@ -167,6 +167,12 @@ var appColumns = []appColumn{
 	{"system_setting", "value", "nvarchar", -1, false, false},
 	{"system_setting", "updated_by", "nvarchar", 200, false, true},
 	{"system_setting", "updated_at", "datetime2", 0, false, false},
+	// 0012_app_device_setting (task B3.2)
+	{"device_setting", "device_id", "varchar", 64, true, false},
+	{"device_setting", "key", "varchar", 32, true, false},
+	{"device_setting", "value", "nvarchar", -1, false, false},
+	{"device_setting", "updated_by", "nvarchar", 200, false, true},
+	{"device_setting", "updated_at", "datetime2", 0, false, false},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -322,6 +328,15 @@ func TestAppSchemaConstraints(t *testing.T) {
 	mustFail(t, db, "incident_priority_check", `INSERT INTO app.incident (id, site_id, signature, title, started_at, max_priority) VALUES ('`+uid2+`', 's1', 'sig', N'T', SYSUTCDATETIME(), 'urgent')`)
 	exec(t, db, `INSERT INTO app.system_setting ([key], value) VALUES ('alarm_retention_days', N'{"v": 730}')`)
 	mustFail(t, db, "ck_system_setting_value_json", `INSERT INTO app.system_setting ([key], value) VALUES ('k', N'730')`)
+
+	// 0012_app_device_setting: one row per (device, key), three allowed keys, JSON value with v > 0, device FK
+	exec(t, db, `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_current_a', N'{"v": 400}')`)
+	mustFail(t, db, "pk_device_setting", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_current_a', N'{"v": 500}')`)
+	mustFail(t, db, "ck_device_setting_key", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'bogus', N'{"v": 1}')`)
+	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{bad')`)
+	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{"v": 0}')`)
+	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{"v": "x"}')`)
+	mustFail(t, db, "fk_device_setting_device", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('no-such', 'rated_kva', N'{"v": 1}')`)
 }
 
 func TestAppRolePermissions(t *testing.T) {
@@ -342,7 +357,7 @@ func TestAppRolePermissions(t *testing.T) {
 	for _, c := range []struct{ perm, obj string }{
 		{"INSERT", "app.app_user"}, {"UPDATE", "app.library_item"}, {"DELETE", "app.user_session"},
 		{"SELECT", "app.audit_event"}, {"UPDATE", "app.audit_event_id_seq"},
-		{"INSERT", "app.alarm_transition"}, {"UPDATE", "app.alarm_transition_id_seq"},
+		{"INSERT", "app.alarm_transition"}, {"UPDATE", "app.alarm_transition_id_seq"}, {"UPDATE", "app.device_setting"},
 		{"SELECT", "dbo.sample_1m"}, {"SELECT", "dbo.energy_daily_v"}, {"SELECT", "dbo.device"},
 	} {
 		if !has(c.perm, c.obj) {
@@ -396,8 +411,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 12 || len(msCols) != 12 {
-		t.Errorf("app tables: pg %d, mssql %d, want 12 each", len(pgCols), len(msCols))
+	if len(pgCols) != 13 || len(msCols) != 13 {
+		t.Errorf("app tables: pg %d, mssql %d, want 13 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]

@@ -1,0 +1,41 @@
+/* S1: header alarm counters. Chip colours live in shell.css (.ems-v2 .chip.p-H/M/L). */
+.ems-v2 .tb-alarms .chip {
+  text-decoration: none;
+}
+.ems-v2 .tb-alarm-chip {
+  display: none;
+  text-decoration: none;
+}
+.ems-v2 .chip.p-0 {
+  background: rgb(255 255 255 / 0.2);
+}
+.ems-v2 .tb-mute {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.5);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+}
+.ems-v2 .tb-mute[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.25);
+}
+.ems-v2 .tb-mute:focus-visible,
+.ems-v2 .tb-alarms .chip:focus-visible,
+.ems-v2 .tb-alarm-chip:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (max-width: 719px) {
+  .ems-v2 .tb-alarms {
+    display: none;
+  }
+  .ems-v2 .tb-alarm-chip {
+    display: inline-block;
+  }
+}

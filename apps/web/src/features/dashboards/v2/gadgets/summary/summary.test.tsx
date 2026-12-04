@@ -17,7 +17,7 @@ import { lazyCsv, usePublishCsv } from './shared';
 import { WeatherBody } from './weather/WeatherBody';
 import { CarbonBody } from './carbon/CarbonBody';
 import { IticBody } from './itic/IticBody';
-import { escapeHtml } from './itic/model';
+import { scatterIticOption } from '@/design/charts/presets/scatterItic';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { register } from './index';
@@ -363,19 +363,20 @@ describe('registration', () => {
   });
 });
 
-describe('itic: names are escaped for the tooltip', () => {
-  it('escapes & < > " \'', () => {
-    expect(escapeHtml(`<img src=x onerror=alert(1)>&"'`)).toBe(
-      '&lt;img src=x onerror=alert(1)&gt;&amp;&quot;&#39;',
-    );
-    const pts = toIticPoints(
-      [ev({ magnitudePct: 70 })],
-      NOW - 30 * DAY,
-      NOW,
-      () => '<img src=x onerror=alert(1)>',
-    );
-    expect(pts[0]!.name).not.toContain('<');
-    expect(pts[0]!.name.startsWith('&lt;img src=x onerror=alert(1)&gt; - ')).toBe(true);
+describe('itic: names are escaped once, by the preset tooltip', () => {
+  it('keeps the raw name in the point and the scatterItic formatter escapes it exactly once', () => {
+    const name = '<img src=x onerror=alert(1)>';
+    const pts = toIticPoints([ev({ magnitudePct: 70 })], NOW - 30 * DAY, NOW, () => name);
+    expect(pts[0]!.name.startsWith(`${name} - `)).toBe(true);
+    const opt = scatterIticOption({ points: pts });
+    const html: string = opt.tooltip.formatter({
+      seriesName: 'Events',
+      data: { name: pts[0]!.name },
+      value: [pts[0]!.durationS, pts[0]!.pct],
+    });
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img');
+    expect(html).not.toContain('&amp;lt;');
   });
 });
 

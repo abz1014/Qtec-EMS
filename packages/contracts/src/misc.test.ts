@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadPct, phaseUnbalancePct, tagLabel } from "./metrics";
+import { QUANTITY_KEYS, kvahFromVah, loadPct, phaseUnbalancePct, tagLabel, thdCurrent, thdVoltage } from "./metrics";
 import { KpiDenominatorsPutSchema, normalisedKpi } from "./kpi";
 import {
   AckRequestSchema,
@@ -10,7 +10,7 @@ import {
 } from "./alarmApi";
 import { ReportParamsSchema, ReportRunRequestSchema, REPORT_PREVIEW_TEMPLATES, REPORT_TEMPLATE_IDS } from "./reports";
 import { PERMISSIONS, ROUTE_ACCESS, hasPermission, permissionsForRole } from "./permissions";
-import { CORE_ROUTES, alarmsRoutes, auditRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, trendsRoutes, weatherRoutes } from "./routes";
+import { CORE_ROUTES, alarmRulesRoutes, alarmsRoutes, auditRoutes, incidentsRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, trendsRoutes, weatherRoutes } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
 
@@ -34,7 +34,11 @@ describe("metrics", () => {
     expect(tagLabel("e_act_del")).toBe("Active energy delivered");
     expect(tagLabel("~v_unbalance")).toBe("Voltage unbalance");
     expect(tagLabel("custom_tag")).toBe("custom_tag");
-    for (const k of ["thd_i_a", "thd_i_b", "thd_i_c", "thd_v_an", "thd_v_bn", "thd_v_cn", "e_app_del"])
+    for (const k of [
+      "thd_i_a", "thd_i_b", "thd_i_c", "thd_i_n", "thd_v_an", "thd_v_bn", "thd_v_cn",
+      "thd_v_ab", "thd_v_bc", "thd_v_ca", "thd_v_ll", "thd_v_ln",
+      "e_app_del", "e_app_rec", "e_app_sum", "e_app_net",
+    ])
       expect(tagLabel(k)).not.toBe(k);
   });
 });
@@ -120,7 +124,7 @@ describe("permissions and route registry", () => {
   });
   it("composes ROUTE_ACCESS from the per-feature files", () => {
     expect(Object.keys(ROUTE_ACCESS).sort()).toEqual(
-      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes)].sort(),
+      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(alarmRulesRoutes), ...Object.keys(incidentsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes)].sort(),
     );
     expect(ROUTE_ACCESS["GET /health"]).toBe("public");
     expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
@@ -134,5 +138,32 @@ describe("permissions and route registry", () => {
     expect(new Set(AUDIT_ACTIONS).size).toBe(AUDIT_ACTIONS.length);
     for (const a of ["login_ok", "alarm_ack", "alarm_rule_delete", "report_run", "kpi_denominator_update", "alarm_shelve"])
       expect(AUDIT_ACTIONS).toContain(a);
+  });
+});
+
+describe("THD and kVAh quantity keys (M1)", () => {
+  it("voltage THD prefers thd_v_ln and falls back to the mean of the L-N values", () => {
+    expect(thdVoltage({ thd_v_ln: 2.4, thd_v_an: 9, thd_v_bn: 9, thd_v_cn: 9 })).toBe(2.4);
+    expect(thdVoltage({ thd_v_an: 2, thd_v_bn: 3, thd_v_cn: 4 })).toBe(3);
+    expect(thdVoltage({ thd_v_ln: null, thd_v_an: 2, thd_v_bn: 3, thd_v_cn: 4 })).toBe(3);
+    expect(thdVoltage({ thd_v_an: 2, thd_v_bn: 3 })).toBeNull();
+    // delta / 3-wire meter: L-N values are NaN, so L-L is used and the gadget must not show "Not measured"
+    const nan = Number.NaN;
+    expect(thdVoltage({ thd_v_ln: nan, thd_v_an: nan, thd_v_bn: nan, thd_v_cn: nan, thd_v_ll: 2.6 })).toBe(2.6);
+    expect(
+      thdVoltage({ thd_v_ln: nan, thd_v_an: nan, thd_v_bn: nan, thd_v_cn: nan, thd_v_ab: 2, thd_v_bc: 3, thd_v_ca: 4 }),
+    ).toBe(3);
+    expect(thdVoltage({ thd_v_ln: nan, thd_v_ll: nan, thd_v_ab: 2, thd_v_bc: 3 })).toBeNull();
+    expect(thdVoltage({})).toBeNull();
+  });
+  it("current THD is the mean of the three phases, never partial", () => {
+    expect(thdCurrent({ thd_i_a: 6, thd_i_b: 9, thd_i_c: 12 })).toBe(9);
+    expect(thdCurrent({ thd_i_a: 6, thd_i_b: 9 })).toBeNull();
+    expect(thdCurrent({ thd_i_a: 6, thd_i_b: Number.NaN, thd_i_c: 12 })).toBeNull();
+  });
+  it("kVAh comes from the VAh counter", () => {
+    expect(QUANTITY_KEYS.kvah).toEqual(["e_app_del"]);
+    expect(kvahFromVah(1_500_000)).toBe(1500);
+    expect(kvahFromVah(null)).toBeNull();
   });
 });

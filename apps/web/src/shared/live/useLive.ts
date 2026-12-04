@@ -30,6 +30,11 @@ export function useLiveConnection(): void {
         store: liveStore,
         onFail: () => void api.me().catch(() => undefined),
         // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
+        // The stream missed frames while it was down: refetch the lists once it is back.
+        onReconnect: () => {
+          void qc.invalidateQueries({ queryKey: ALARM_QUERY_PREFIX });
+          void qc.invalidateQueries({ queryKey: INCIDENT_QUERY_PREFIX });
+        },
         onAlarmFrame: (kind) =>
           void qc.invalidateQueries({
             queryKey: kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX,

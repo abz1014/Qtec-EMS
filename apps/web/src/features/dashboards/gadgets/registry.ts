@@ -61,7 +61,9 @@ export function resolveGadgetSources(
     const root = hierarchy ? indexHierarchy(hierarchy).root : null;
     if (opts?.allMeters || !hierarchy || !root) return { deviceIds: null, groups: null };
     const r = resolveSources([root.id], hierarchy)[0]!;
-    return r.mode === 'total'
+    // 'total': the total meter. 'sum': a site with no total meter reads the look-through of its direct children
+    // (never "all enabled meters", which would add a parent meter and its sub-meters together).
+    return r.mode === 'total' || r.mode === 'sum'
       ? { deviceIds: r.deviceIds, groups: [r] }
       : { deviceIds: null, groups: null };
   }

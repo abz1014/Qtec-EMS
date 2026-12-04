@@ -24,7 +24,9 @@ var counterRegs = []struct {
 	{"e_act_rec", 3208, 1000, 10},
 	{"e_react_del", 3220, 345678, 500},
 	{"e_react_rec", 3224, 2000, 20},
-	{"e_app_del", 3236, 1500000, 800}, // address UNVERIFIED
+	{"e_app_del", 3236, 1500000, 800},
+	{"e_app_rec", 3240, 1100, 10},
+	{"e_app_sum", 3244, 1501100, 810},
 }
 
 type energyRow struct {

@@ -1,7 +1,7 @@
 import type { RouteAccess } from "../permissions";
 
-/**
- * Routes of the `incidents` feature. Empty until the feature's controller task adds its entries here (and the
- * matching fragment in apps/api/openapi/incidents.yaml). A route that is not listed cannot ship.
- */
-export const incidentsRoutes: Record<string, RouteAccess> = {};
+/** Routes of the `incidents` feature (read API; the incident UI is B2.3). */
+export const incidentsRoutes: Record<string, RouteAccess> = {
+  "GET /incidents": "data.read",
+  "GET /incidents/:id": "data.read",
+};

@@ -38,15 +38,25 @@ func LoadPM5500Defaults(s *Server, unit uint8) {
 	s.SetInt64(unit, 3208, 1000)
 	s.SetInt64(unit, 3220, 345678)
 	s.SetInt64(unit, 3224, 2000)
-	s.SetInt64(unit, 3236, 1500000) // apparent energy import (VAh), UNVERIFIED address
+	s.SetInt64(unit, 3236, 1500000) // apparent energy delivered (VAh)
+	s.SetInt64(unit, 3240, 1100)    // apparent energy received
+	s.SetInt64(unit, 3244, 1501100) // delivered + received
+	s.SetInt64(unit, 3248, 1498900) // delivered - received
 	// Demand (kW): present, peak
 	f(3766, 6)
 	f(3770, 12)
-	// THD (%), UNVERIFIED addresses: current L1-L3, voltage L-N L1-L3
+	// THD (%): current A/B/C/N, voltage L-L A-B/B-C/C-A and average, voltage
+	// L-N A-N/B-N/C-N and average (register list 21300-21338)
 	f(21300, 8)
 	f(21302, 8)
 	f(21304, 8)
-	f(21320, 2)
-	f(21322, 2)
-	f(21324, 2)
+	f(21306, 3)
+	f(21322, 2.5)
+	f(21324, 2.5)
+	f(21326, 2.5)
+	f(21328, 2.5)
+	f(21330, 2)
+	f(21332, 2)
+	f(21334, 2)
+	f(21338, 2)
 }

@@ -144,8 +144,19 @@ func TestSyncFromRealConfig(t *testing.T) {
 	if err := s.Sync(context.Background(), storage.SpecFromRegistry(cfg, reg)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, conn, `SELECT count(*) FROM tag`); n != 4*35 {
-		t.Fatalf("tags = %d, want %d", n, 4*35)
+	// Expected rows = per meter (template tags + derived lead tags), derived from
+	// the loaded templates so a template change does not need a magic number here.
+	// schneider_pm5500 is 43 tags + 1 lead tag = 44 (was 35 before the M1 THD and
+	// kVAh registers: +3 apparent energy, +6 THD); 4 meters in site.dev.yaml.
+	want := 0
+	for _, d := range cfg.Devices {
+		want += len(reg.AllTags(d.ID))
+	}
+	if want != 4*44 {
+		t.Fatalf("registry tags = %d, want %d (4 meters x 44)", want, 4*44)
+	}
+	if n := count(t, conn, `SELECT count(*) FROM tag`); n != want {
+		t.Fatalf("tags = %d, want %d", n, want)
 	}
 }
 
