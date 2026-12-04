@@ -13,7 +13,6 @@ import {
   THD_TAGS,
   buildQuantity,
   buildThd,
-  chartText,
   liveUnbalance,
   type QuantityModel,
 } from './model';
@@ -21,7 +20,7 @@ import {
   OpsState,
   foldState,
   useDeviceNames,
-  usePublishCsv,
+  useBodyCsv,
   useResolvedPeriod,
   useSiteHierarchy,
   useTrendBatch,
@@ -98,7 +97,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
       const t = buildThd(q.data, opts?.limit);
       return { q: t.quantity, measured: t.measured };
     }
-    const label = ids.map((id) => chartText(names.get(id) ?? id));
+    const label = ids.map((id) => names.get(id) ?? id);
     const single = ids.length === 1;
     const title =
       quantity === 'pf'
@@ -119,9 +118,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
     };
   }, [q.data, isThd, quantity, opts?.limit, ids, names]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     model?.q
       ? {
           headers: ['Time', ...model.q.lines.map((l) => l.name)],

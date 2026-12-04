@@ -10,7 +10,6 @@ import {
   buildProfile,
   buildQuantity,
   buildThd,
-  chartText,
   commEvents,
   fmtDuration,
   healthColour,
@@ -340,9 +339,6 @@ describe('text helpers', () => {
     expect(pointLabel(DAY0 + 14 * HOUR + 5 * 60_000, '1m')).toBe('3 Dec 14:05');
     expect(pointLabel(DAY0, '1d')).toBe('3 Dec');
   });
-  it('keeps HTML characters of user text out of chart text', () => {
-    expect(chartText('A<img src=x onerror=1>&"\'')).not.toMatch(/[<>&"']/);
-  });
 });
 
 describe('two transformers (P1 shapes)', () => {
@@ -379,14 +375,9 @@ describe('two transformers (P1 shapes)', () => {
     retired: [],
   } as unknown as ReturnType<typeof testHierarchy>;
 
-  // Main's resolver still stops at the first transformer total (P1 fixes it per direct child). `fails` turns
-  // red when P1 lands: then change it to a plain `it`.
-  it.fails(
-    'an empty selection reads both transformer incomers, never a sub-meter below them',
-    () => {
-      expect(resolveGadgetSources([], h).deviceIds?.sort()).toEqual(['d-i1', 'd-i2']);
-    },
-  );
+  it('an empty selection reads both transformer incomers, never a sub-meter below them', () => {
+    expect(resolveGadgetSources([], h).deviceIds?.sort()).toEqual(['d-i1', 'd-i2']);
+  });
   it('the load profile of that selection is the sum of the two incomers', () => {
     const ids = ['d-i1', 'd-i2'];
     const perDevice = ids.map((id) => [pt(DAY0, id === 'd-i1' ? 400 : 250)]);

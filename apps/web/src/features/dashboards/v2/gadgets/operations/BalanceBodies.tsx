@@ -8,8 +8,8 @@ import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
-import { areaRow, buildBalance, chartText, type AreaRow } from './model';
-import { OpsState, foldState, usePublishCsv, useResolvedPeriod, useSiteHierarchy } from './shared';
+import { areaRow, buildBalance, type AreaRow } from './model';
+import { OpsState, foldState, useBodyCsv, useResolvedPeriod, useSiteHierarchy } from './shared';
 import './operations.css';
 
 const TAG = 'e_act_del';
@@ -43,9 +43,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
       : null,
   );
   const model = useMemo(() => (q.data?.incomer ? buildBalance(q.data) : null), [q.data]);
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     model
       ? {
           headers: ['Day', `${model.incomerName} kWh`, 'Sum of children kWh', 'Loss kWh', 'Loss %'],
@@ -107,7 +105,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
             categories: model.labels,
             bars: [
               { name: 'Sum of areas', data: model.children },
-              { name: chartText(model.incomerName), data: model.incomer },
+              { name: model.incomerName, data: model.incomer },
             ],
             lines: [{ name: 'Loss (%)', data: model.lossPct, color: C.hi, dashed: true }],
             yName: 'Energy (kWh)',
@@ -161,9 +159,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       name: top.data.incomer?.name ?? 'Incomer',
     };
   }, [top.data, kids, subs]);
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     table
       ? {
           headers: [

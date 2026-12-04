@@ -9,8 +9,8 @@ import { useLiveOverview } from '@/shared/live/useMeterState';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
-import { chartText, commEvents, fmtDuration, healthColour, healthRows, pointLabel } from './model';
-import { OpsState, foldState, useDeviceNames, usePublishCsv, useResolvedPeriod } from './shared';
+import { commEvents, fmtDuration, healthColour, healthRows, pointLabel } from './model';
+import { OpsState, foldState, useDeviceNames, useBodyCsv, useResolvedPeriod } from './shared';
 import './operations.css';
 
 /** Data health of every active meter over the period, worst first (mockup "Data Health by Meter"). */
@@ -27,9 +27,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     refetchInterval: 60_000,
   });
   const rows = useMemo(() => healthRows(q.data?.devices ?? [], names), [q.data, names]);
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     q.data
       ? {
           headers: ['Meter', 'Data health %'],
@@ -60,7 +58,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           preset="hbar"
           ariaLabel="Data health by meter"
           data={{
-            categories: rows.map((r) => chartText(r.name)),
+            categories: rows.map((r) => r.name),
             values: rows.map((r) => +r.pct.toFixed(1)),
             unit: '%',
             colors: rows.map((r) => tone[healthColour(r.pct)]),
@@ -126,9 +124,7 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
     a.deviceId ? (names.get(a.deviceId) ?? a.deviceId) : 'Site';
   const items = active.data?.items ?? [];
 
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     q.data
       ? scope === 'comm'
         ? {

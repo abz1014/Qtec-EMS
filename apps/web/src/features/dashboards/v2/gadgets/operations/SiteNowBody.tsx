@@ -12,7 +12,7 @@ import {
   OpsState,
   foldState,
   useResolvedPeriod,
-  usePublishCsv,
+  useBodyCsv,
   useSiteHierarchy,
   useTrendBatch,
 } from './shared';
@@ -84,9 +84,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
   const peakPct = model.peak && mdi ? (100 * model.peak.v) / mdi : null;
   const delta = model.kwh !== null && model.ey ? (100 * (model.kwh - model.ey)) / model.ey : null;
 
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     ids.length
       ? {
           headers: ['Measure', 'Value', 'Unit'],

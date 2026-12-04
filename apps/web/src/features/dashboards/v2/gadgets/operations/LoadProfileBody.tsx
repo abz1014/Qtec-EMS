@@ -10,7 +10,7 @@ import { DAY, buildProfile, profileAxisMax } from './model';
 import {
   OpsState,
   foldState,
-  usePublishCsv,
+  useBodyCsv,
   useResolvedPeriod,
   useSiteHierarchy,
   useTrendBatch,
@@ -50,9 +50,7 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
         : null,
     [cur.data, prev.data, from, mdi],
   );
-  usePublishCsv(
-    doc.id,
-    preset,
+  useBodyCsv(
     model
       ? {
           headers: [

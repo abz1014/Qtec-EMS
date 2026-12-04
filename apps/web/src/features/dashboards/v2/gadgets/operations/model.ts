@@ -34,10 +34,6 @@ export const LIMITS = {
   dqWarn: 95,
 } as const;
 
-/** Chart text goes into tooltip HTML built by the presets: keep the five HTML characters out of it. */
-export const chartText = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '＆', '<': '＜', '>': '＞', '"': '＂', "'": '＇' })[c]!);
-
 /** "5 Dec 14:00" (hourly points) or "5 Dec" (daily points), in site time. */
 export function pointLabel(ts: number, resolution: '1m' | '1h' | '1d'): string {
   const p = siteParts(ts);

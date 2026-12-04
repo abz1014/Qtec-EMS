@@ -7,7 +7,7 @@ import {
   type PeriodPreset,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
-import type { GadgetCsv } from '@/design/gadget';
+import { useGadgetCsv, type GadgetCsv } from '@/design/gadget';
 import { request } from '@/shared/api/client';
 import { useDevices } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
@@ -33,33 +33,12 @@ export function useResolvedPeriod(
   return useMemo(() => resolvePeriod(preset, now), [preset, now]);
 }
 
-/**
- * CSV hand-over. The card asks for the CSV synchronously while the data lives in hooks of the body, so the
- * body publishes its table here and `lazyCsv` returns an object whose fields read the latest table when the
- * export (or the maximize table) uses them. (Replace with the shared `useGadgetCsv` once X2.0 ships it.)
- */
-const published = new Map<string, GadgetCsv>();
-const csvKey = (docId: string, period: PeriodPreset | null) => `${docId}|${period ?? ''}`;
-
-export function usePublishCsv(docId: string, period: PeriodPreset | null, csv: GadgetCsv | null) {
-  const key = csvKey(docId, period);
-  useEffect(() => {
-    if (csv) published.set(key, csv);
-    else published.delete(key);
-  }, [key, csv]);
-}
-
-export function lazyCsv(docId: string, period: PeriodPreset | null, filename: string): GadgetCsv {
-  const key = csvKey(docId, period);
-  return {
-    filename,
-    get headers() {
-      return published.get(key)?.headers ?? [];
-    },
-    get rows() {
-      return published.get(key)?.rows ?? [];
-    },
-  };
+/** Reports the body's table to the card (`useGadgetCsv`); the value is kept stable while its content is equal. */
+export function useBodyCsv(csv: GadgetCsv | null): void {
+  const key = csv ? JSON.stringify(csv) : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the content of `csv`
+  const stable = useMemo(() => csv, [key]);
+  useGadgetCsv(stable);
 }
 
 /** Loading, error and empty states of the operations bodies. */
