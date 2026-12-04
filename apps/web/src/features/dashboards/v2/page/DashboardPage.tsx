@@ -28,7 +28,16 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const { can, status } = useAuth();
   const [params, setParams] = useSearchParams();
   const update = useUpdateLibraryItem();
-  const [draft, setDraft] = useState<DashboardDoc | null>(null);
+  // The draft keeps the document and revision it started from: Save sends that revision (If-Match), so a
+  // refetch while editing can never make a stale draft overwrite someone else's change.
+  const [session, setSession] = useState<{
+    doc: DashboardDoc;
+    base: DashboardDoc;
+    revision: number;
+  } | null>(null);
+  const draft = session?.doc ?? null;
+  const setDraft = (d: DashboardDoc) => setSession((s) => (s ? { ...s, doc: d } : s));
+  const [conflictRev, setConflictRev] = useState<number | null | undefined>(undefined);
   const [form, setForm] = useState<{ gadget: GadgetDoc; isNew: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,7 +56,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   });
   const wantsEdit = params.get('edit') === '1' && !denied && doc !== null;
   const editing = wantsEdit && draft !== null;
-  if (wantsEdit && draft === null && doc) setDraft(doc);
+  if (wantsEdit && session === null && doc && item)
+    setSession({ doc, base: doc, revision: item.revision });
 
   if (q.isError || (item && !doc))
     return (
@@ -59,23 +69,26 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   if (!doc || !item) return null;
 
   const leave = () => {
-    setDraft(null);
+    setSession(null);
     setForm(null);
     setError(null);
+    setConflictRev(undefined);
     const next = new URLSearchParams(params);
     next.delete('edit');
     setParams(next, { replace: true });
   };
-  const dirty = editing && !sameDoc(draft!, doc);
+  const dirty = editing && !sameDoc(session!.doc, session!.base);
   const save = () => {
-    if (!draft) return;
+    if (!session) return;
     setError(null);
+    setConflictRev(undefined);
     update.mutate(
-      { id: item.id, doc: draft, revision: item.revision },
+      { id: item.id, doc: session.doc, revision: session.revision },
       {
         onSuccess: leave,
         onError: (e) => {
           const c = conflictOf(e);
+          if (c) setConflictRev(c.currentRevision);
           setError(
             c
               ? c.currentRevision === null
@@ -86,6 +99,15 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
         },
       },
     );
+  };
+  // Conflict: load the current version and keep editing from it (the stale draft is dropped).
+  const reload = async () => {
+    const r = await q.refetch();
+    const parsed = r.data ? safeParseDashboardDoc(r.data.doc) : null;
+    if (r.data && parsed?.success)
+      setSession({ doc: parsed.data, base: parsed.data, revision: r.data.revision });
+    setError(null);
+    setConflictRev(undefined);
   };
   const startEdit = () => {
     const next = new URLSearchParams(params);
@@ -100,10 +122,15 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     <>
       {!system && (
         <div className="pl-private">
-          <span className="pl-chip" title="Only visible to you">
+          <span
+            className="pl-chip"
+            title={
+              item.scope === 'shared' ? 'Visible to everyone on this site' : 'Only visible to you'
+            }
+          >
             {item.scope === 'shared' ? 'Shared' : 'Private'}
           </span>
-          <span>{privateLine(item.name)}</span>
+          <span>{privateLine(item.name, item.scope === 'shared')}</span>
         </div>
       )}
       {editing && (
@@ -125,7 +152,12 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
           </p>
           {error && (
             <p role="alert" className="q-err">
-              {error}
+              {error}{' '}
+              {typeof conflictRev === 'number' && (
+                <Button size="sm" onClick={() => void reload()}>
+                  Reload
+                </Button>
+              )}
             </p>
           )}
           <Panel title="Gadgets">

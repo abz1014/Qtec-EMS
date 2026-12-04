@@ -21,14 +21,15 @@ const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =
 
 /**
  * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
- * of any folder, else the dashboards root (which redirects to the default dashboard).
+ * of any folder, else the tab root.
  */
 export function afterDeletePath(
   folders: readonly LibFolder[],
   folderId: string | null,
   deletedId: string,
+  spec: { tab: string; flat: boolean } = { tab: 'dashboards', flat: false },
 ): string {
-  const href = (f: LibFolder, i: LibItem) => `/dashboards/${f.id}/${i.id}`;
+  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i);
   const own = folders.find((f) => f.id === folderId);
   const sibling = own?.items.find((i) => i.id !== deletedId);
   if (own && sibling) return href(own, sibling);
@@ -36,7 +37,7 @@ export function afterDeletePath(
     const first = f.items.find((i) => i.id !== deletedId);
     if (first) return href(f, first);
   }
-  return '/dashboards';
+  return `/${spec.tab}`;
 }
 
 /**
@@ -397,7 +398,8 @@ export function LibraryV2({
             setConfirmDel(null);
             void run('delete', 'Deleted.', async () => {
               await writes.deleteItem(item);
-              if (route.item === item.id) nav(afterDeletePath(folders, route.folder, item.id));
+              if (route.item === item.id)
+                nav(afterDeletePath(folders, route.folder, item.id, spec));
             });
           }}
         />

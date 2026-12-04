@@ -22,6 +22,20 @@ describe('afterDeletePath', () => {
     const one = [folders[0]!, { ...folders[1]!, items: [folders[1]!.items[0]!] }];
     expect(afterDeletePath(one, 'my', 'u-1')).toBe('/dashboards/plant-energy/summary');
   });
+  it('uses the tab and flat layout of the spec', () => {
+    const flat = [
+      {
+        id: 'all',
+        name: 'All',
+        items: [
+          { id: 'a', name: 'A' },
+          { id: 'b', name: 'B' },
+        ],
+      },
+    ];
+    expect(afterDeletePath(flat, 'all', 'a', { tab: 'trends', flat: true })).toBe('/trends/b');
+    expect(afterDeletePath([], null, 'a', { tab: 'trends', flat: true })).toBe('/trends');
+  });
   it('ends at the dashboards root when nothing is left', () => {
     expect(afterDeletePath([], 'my', 'u-1')).toBe('/dashboards');
   });

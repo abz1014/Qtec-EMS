@@ -35,6 +35,6 @@ export const myDashboardPath = (id: string): string => `/dashboards/my/${encodeU
 export const copyName = (name: string): string => `Copy of ${name}`;
 
 /** Text of the Private line under a stored dashboard (mockup `.pl-private`). */
-export function privateLine(name: string): string {
-  return `${name} - your own editable copy`;
+export function privateLine(name: string, shared = false): string {
+  return shared ? `${name} - shared dashboard` : `${name} - your own editable copy`;
 }

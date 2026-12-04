@@ -23,7 +23,7 @@ const h = (nodes: HierarchyNode[]): HierarchyResponse => ({
 });
 
 describe('balance picker tree', () => {
-  it('hides supply and transformer nodes and lifts their children', () => {
+  it('hides supply, transformer and meter nodes and lifts their children', () => {
     const tree = balanceablePickerTree(
       h([
         node('site', null, 'site'),
@@ -33,7 +33,7 @@ describe('balance picker tree', () => {
         node('direct', 'site', 'meter'),
       ]),
     );
-    expect(tree.nodes.map((n) => n.id)).toEqual(['site', 'area', 'direct']);
+    expect(tree.nodes.map((n) => n.id)).toEqual(['site', 'area']);
     expect(tree.nodes.find((n) => n.id === 'area')!.parentId).toBe('site');
   });
 

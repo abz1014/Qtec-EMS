@@ -6,15 +6,15 @@ export const BALANCE_TYPES: readonly GadgetType[] = ['energy_balance', 'balance_
 export const isBalanceType = (type: GadgetType): boolean => BALANCE_TYPES.includes(type);
 
 /**
- * Node can be the subject of a balance: it needs a metered total, so supply and transformer nodes (no meter,
- * no energy) are out.
- * TODO: replace with `isBalanceable` from the P1 PR (#140) once it is on main.
+ * Node can be the subject of a balance: it needs children to compare with, so supply and transformer nodes
+ * (no meter) and meter nodes (the API answers 400) are out.
+ * TODO: use `isBalanceable` if #140 adds it.
  */
 export const isBalanceableKind = (kind: HierarchyResponse['nodes'][number]['kind']): boolean =>
-  !isNonMeteredKind(kind);
+  !isNonMeteredKind(kind) && kind !== 'meter';
 
 /**
- * The hierarchy as a balance picker should show it: supply and transformer nodes are hidden and their
+ * The hierarchy as a balance picker should show it: supply, transformer and meter nodes are hidden and their
  * children move up to the nearest remaining ancestor, so the tree below them stays reachable.
  */
 export function balanceablePickerTree(h: HierarchyResponse): HierarchyResponse {
