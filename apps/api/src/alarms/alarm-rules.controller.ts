@@ -1,0 +1,183 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
+import {
+  AlarmRuleCreateSchema,
+  AlarmRuleDocSchema,
+  AlarmRulePatchSchema,
+  AlarmRuleUpdateSchema,
+} from '@qtech-ems/contracts';
+import { AuditService } from '../auth/audit.service';
+import { Requires } from '../auth/auth.decorators';
+import { DEV_USER, type AuthedRequest } from '../auth/auth.guard';
+import { QueryReader } from '../common/query-reader';
+import { formatIssues } from '../common/zod';
+import { optionalIfMatch, ruleIdParam } from './alarm-http';
+import { AlarmRulesService } from './alarm-rules.service';
+
+const isDocBody = (b: unknown): boolean =>
+  typeof b === 'object' && b !== null && 'type' in (b as Record<string, unknown>);
+
+/**
+ * Alarm rules. W5 bodies (`kind`, `params`) keep working for the five built-in W5 kinds; a body with `type` is a
+ * rule document (`AlarmRuleDocSchema`). Reads: data.read. Writes: alarms.rules.write (engineer and above), audited.
+ * Every write rebuilds the engine's rules before it answers.
+ */
+@Controller('alarms/rules')
+export class AlarmRulesController {
+  constructor(
+    private readonly rules: AlarmRulesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  list(@Query() q: Record<string, unknown>) {
+    const r = new QueryReader(q);
+    const siteId = r.id('siteId', false);
+    const include = r.oneOf('include', ['all'] as const, false);
+    r.done();
+    return include === 'all' ? this.rules.listAll(siteId) : this.rules.listW5(siteId);
+  }
+
+  @Post()
+  @Requires('alarms.rules.write')
+  async create(@Body() body: unknown, @Req() req: AuthedRequest) {
+    const actor = { username: (req.user ?? DEV_USER).username };
+    if (isDocBody(body)) {
+      const parsed = AlarmRuleDocSchema.safeParse(body);
+      if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+      const rule = await this.rules.createDoc(parsed.data, actor);
+      await this.audit.record(req, {
+        action: 'alarm_rule_create',
+        targetType: 'alarm_rule',
+        targetId: rule.id,
+        detail: {
+          siteId: rule.siteId,
+          type: rule.type,
+          name: rule.name,
+          scopeNodeId: rule.scopeNodeId,
+        },
+      });
+      return rule;
+    }
+    const parsed = AlarmRuleCreateSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const rule = await this.rules.createW5(parsed.data, actor);
+    await this.audit.record(req, {
+      action: 'alarm_rule_create',
+      targetType: 'alarm_rule',
+      targetId: rule.id,
+      detail: { siteId: rule.siteId, kind: rule.kind, scopeNodeId: rule.scopeNodeId },
+    });
+    return rule;
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.rules.get(ruleIdParam(id));
+  }
+
+  /** W5 body: parameters of a W5 rule. Rule document: replaces the document of a document rule. */
+  @Put(':id')
+  @Requires('alarms.rules.write')
+  async update(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Req() req: AuthedRequest,
+  ) {
+    const expected = optionalIfMatch(ifMatch);
+    if (isDocBody(body)) {
+      const parsed = AlarmRuleDocSchema.safeParse(body);
+      if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+      const rule = await this.rules.replaceDoc(ruleIdParam(id), parsed.data, expected);
+      await this.audit.record(req, {
+        action: 'alarm_rule_update',
+        targetType: 'alarm_rule',
+        targetId: rule.id,
+        detail: { type: rule.type, name: rule.name, revision: rule.revision },
+      });
+      return rule;
+    }
+    const parsed = AlarmRuleUpdateSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const rule = await this.rules.updateW5(ruleIdParam(id), parsed.data, expected);
+    await this.audit.record(req, {
+      action: 'alarm_rule_update',
+      targetType: 'alarm_rule',
+      targetId: rule.id,
+      detail: { kind: rule.kind, ...parsed.data },
+    });
+    return rule;
+  }
+
+  /** `enabled` and `priority` of any rule, built-in ones included. */
+  @Patch(':id')
+  @Requires('alarms.rules.write')
+  async patch(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Req() req: AuthedRequest,
+  ) {
+    const parsed = AlarmRulePatchSchema.safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const actor = { username: (req.user ?? DEV_USER).username };
+    const { rule, before } = await this.rules.patch(
+      ruleIdParam(id),
+      parsed.data,
+      optionalIfMatch(ifMatch),
+      actor,
+    );
+    const onlyEnabled = parsed.data.priority === undefined;
+    const action = onlyEnabled
+      ? parsed.data.enabled
+        ? 'alarm_rule_enable'
+        : 'alarm_rule_disable'
+      : 'alarm_rule_update';
+    await this.audit.record(req, {
+      action,
+      targetType: 'alarm_rule',
+      targetId: rule.id,
+      detail: {
+        type: rule.type,
+        builtIn: rule.builtIn,
+        ...(parsed.data.enabled !== undefined
+          ? { enabled: { from: before.enabled, to: rule.enabled } }
+          : {}),
+        ...(parsed.data.priority !== undefined
+          ? { priority: { from: before.priority, to: rule.priority } }
+          : {}),
+      },
+    });
+    return rule;
+  }
+
+  @Delete(':id')
+  @Requires('alarms.rules.write')
+  async remove(
+    @Param('id') id: string,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Req() req: AuthedRequest,
+  ) {
+    const rule = await this.rules.remove(ruleIdParam(id), optionalIfMatch(ifMatch));
+    await this.audit.record(req, {
+      action: 'alarm_rule_delete',
+      targetType: 'alarm_rule',
+      targetId: rule.id,
+      detail: { type: rule.type, scopeNodeId: rule.scopeNodeId },
+    });
+    return { ok: true };
+  }
+}

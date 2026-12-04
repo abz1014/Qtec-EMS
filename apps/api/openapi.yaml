@@ -104,9 +104,16 @@ paths:
   /alarms/history:
     get:
       summary: Alarm history (active and cleared), newest start first
-      description: Keyset pagination; pass nextCursor back as cursor with the same filters.
+      description: |
+        Keyset pagination; pass nextCursor back as cursor with the same filters. W5 shape: only the five W5 rule kinds
+        are listed (the v2 alarms are in `GET /alarms`). With `format=transitions` the response is instead the
+        transition log (`AlarmTransitionPage`: pick-up, drop-out, ack, ...), newest first, keyset (time, id);
+        that form takes `alarmId`, `transition` (comma list of kinds), `from`, `to`, `cursor`, `limit` (1 to 200).
       parameters:
         - $ref: '#/components/parameters/SiteId'
+        - name: format
+          in: query
+          schema: { type: string, enum: [alarms, transitions] }
         - name: state
           in: query
           schema: { type: string, enum: [active, cleared] }
@@ -148,8 +155,14 @@ paths:
   /alarms/rules:
     get:
       summary: Alarm rules of a site (defaults are stored on first read)
+      description: |
+        Default: the W5 rules (`AlarmRules`). With `include=all` the response is `AlarmRulesV2Response`: user
+        rules of every type and the built-in system rules (with their stored enabled/priority override).
       parameters:
         - $ref: '#/components/parameters/SiteId'
+        - name: include
+          in: query
+          schema: { type: string, enum: [legacy, all] }
       responses:
         '200':
           description: rules
@@ -174,6 +187,38 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
   /alarms/rules/{id}:
+    get:
+      summary: One rule, user or built-in (`AlarmRuleV2Dto`)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: AlarmRuleV2Dto }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Enable or disable a rule and change its priority (engineer; audited; also built-in rules)
+      description: |
+        Body `{enabled?, priority?}`. A built-in rule (id like `sys.comm_lost`) is stored as an override row.
+        Optional `If-Match` revision (412-style conflict is a 409).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: AlarmRuleV2Dto }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
     put:
       summary: Change a rule (engineer)
       parameters:
@@ -212,7 +257,10 @@ paths:
   /alarms/{id}/ack:
     post:
       summary: Acknowledge an alarm (operator or above; audited)
-      description: The first acknowledgement wins; a repeat returns the stored one without a second audit entry.
+      description: |
+        The first acknowledgement wins; a repeat returns the stored one without a second audit entry. An optional
+        `If-Match` header carries the alarm revision from a read; a stale one is a 409 (the alarm changed since).
+        The body is the alarm (W5 fields plus the v2 fields of `AlarmV2Dto`).
       parameters:
         - name: id
           in: path
