@@ -27,6 +27,18 @@ test.describe('alarms v2', () => {
     await expect(first).toContainText('Area B');
   });
 
+  test('the AD-B3 summary survives the live stream opening (fixture counts, not engine counts)', async ({
+    page,
+  }) => {
+    await page.goto(`/alarms/active?${Q}`);
+    await expect(rows(page)).toHaveCount(6);
+    // The mock stream opens after ~250 ms and its first frames used to replace the fixture counts.
+    await page.waitForTimeout(3500);
+    await expect(page.getByText('H 3', { exact: true })).toBeVisible();
+    await expect(page.getByText('M 2', { exact: true })).toBeVisible();
+    await expect(page.getByText('L 3', { exact: true })).toBeVisible();
+  });
+
   test('acknowledge one alarm with a note, then everything shown at once', async ({ page }) => {
     await page.goto(`/alarms/active?${Q}`);
     await expect(rows(page)).toHaveCount(6);
