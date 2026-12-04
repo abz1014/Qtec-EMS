@@ -80,7 +80,7 @@ export function TrendBuilder() {
     .slice(0, BUILDER_MAX_SERIES);
   const period = (shown?.period ?? 'last_24h') as Exclude<TrendPeriodId, 'window'>;
   const ticking = period === 'last_24h' || period === 'today';
-  const now = useNow(ticking && q.live ? LIVE_MS : null);
+  const now = useNow(ticking ? LIVE_MS : null);
   const range = useMemo(
     () => trendRange(period, now, null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
