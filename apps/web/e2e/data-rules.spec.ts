@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { E2E_NOW, expect, test, type Page } from './support/test';
 
 /** Data rules: an empty meter list is the site total, nothing is added twice, retired meters never count. */
 test.use({ reducedMotion: 'reduce' });
@@ -14,7 +14,7 @@ async function headline(page: Page, title: RegExp, unit: string) {
 test('Operations overview shows the same load and Energy today as Plant Summary', async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date());
+  await page.clock.setFixedTime(E2E_NOW);
   await page.goto('/dashboards');
   const load = await headline(page, /^Site load/, 'kW');
   const energy = await headline(page, /^Energy today/, 'kWh');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/test';
 import { NAV_LABELS } from './support/routes';
 
 const focusedName = (page: Page) =>
