@@ -141,4 +141,4 @@ jobs:
 
       # Creates and drops its own throwaway database on each engine.
       - name: Repository contract tests (postgres and mssql)
-        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand app-repositories.contract
+        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand repositories.contract

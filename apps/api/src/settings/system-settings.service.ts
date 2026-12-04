@@ -1,0 +1,81 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  readSystemSetting,
+  SYSTEM_SETTING_KEYS,
+  SYSTEM_SETTING_SCHEMAS,
+  SystemSettingKey,
+  SystemSettingValue,
+} from '@qtech-ems/contracts';
+import type { AuditAction } from '@qtech-ems/contracts';
+import { SystemSettingRepository } from '../app-db/system-setting.repositories';
+import { AuditService } from '../auth/audit.service';
+import type { AuthedRequest } from '../auth/auth.guard';
+import { formatIssues } from '../common/zod';
+
+export const SYSTEM_SETTING_CACHE_MS = 60_000;
+
+/** Who performed a write: the request (preferred) or an explicit actor for non-HTTP callers. */
+export type SystemSettingActor = AuthedRequest | { id: string; username: string } | null;
+
+const isRequest = (a: SystemSettingActor): a is AuthedRequest =>
+  a !== null && ('headers' in a || 'user' in a);
+
+/**
+ * Global system settings (AD-B12). Stored rows hold `{ "v": value }` (the table rejects bare scalars
+ * and null); reads validate with the key's schema and fall back to the code default. 60 s per-key cache,
+ * invalidated on set (single API process per install).
+ */
+@Injectable()
+export class SystemSettingsService {
+  private readonly cache = new Map<string, { at: number; value: unknown }>();
+
+  constructor(
+    private readonly repo: SystemSettingRepository,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Stored value validated by readSystemSetting, else the default (also when the stored value is invalid). */
+  async get<K extends SystemSettingKey>(key: K): Promise<SystemSettingValue<K>> {
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < SYSTEM_SETTING_CACHE_MS) {
+      return hit.value as SystemSettingValue<K>;
+    }
+    const row = await this.repo.get(key);
+    const stored =
+      row && typeof row.value === 'object' && row.value !== null && 'v' in row.value
+        ? (row.value as { v: unknown }).v
+        : undefined;
+    const value = readSystemSetting(key, stored);
+    this.cache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  /**
+   * Validate, store, invalidate the cache and record `auditAction` once. Throws 400 with the zod
+   * path on a bad value or unknown key.
+   */
+  async set<K extends SystemSettingKey>(
+    key: K,
+    value: SystemSettingValue<K>,
+    actor: SystemSettingActor,
+    auditAction: AuditAction,
+  ): Promise<SystemSettingValue<K>> {
+    if (!(SYSTEM_SETTING_KEYS as readonly string[]).includes(key)) {
+      throw new BadRequestException(`unknown system setting "${String(key)}"`);
+    }
+    const parsed = SYSTEM_SETTING_SCHEMAS[key].safeParse(value);
+    if (!parsed.success) {
+      throw new BadRequestException(`${key}: ${formatIssues(parsed.error)}`);
+    }
+    const user = isRequest(actor) ? (actor.user ?? null) : actor;
+    await this.repo.put(key, { v: parsed.data }, user?.id ?? null);
+    this.cache.delete(key);
+    await this.audit.record(isRequest(actor) ? actor : null, {
+      action: auditAction,
+      actor: user,
+      targetType: 'system_setting',
+      targetId: key,
+    });
+    return parsed.data as SystemSettingValue<K>;
+  }
+}
