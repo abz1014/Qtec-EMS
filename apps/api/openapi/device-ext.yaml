@@ -47,3 +47,60 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '501': { $ref: '#/components/responses/Error' }
+  /devices/{id}/settings:
+    get:
+      summary: Nameplate settings of a device (rated current, nominal voltage, rated kVA)
+      description: |
+        Used for the % load figures on the device page. A device that never had a setting saved answers
+        200 with every value null (not 404); an unknown device is 404.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: settings
+          content:
+            application/json:
+              schema: &DeviceSettings
+                type: object
+                required: [deviceId, ratedCurrentA, nominalVoltageV, ratedKva, updatedAt, updatedBy]
+                properties:
+                  deviceId: { type: string }
+                  ratedCurrentA:
+                    { type: number, nullable: true, description: Rated current per phase, A }
+                  nominalVoltageV: { type: number, nullable: true, description: Nominal voltage, V }
+                  ratedKva: { type: number, nullable: true, description: Rated apparent power, kVA }
+                  updatedAt: { type: string, format: date-time, nullable: true }
+                  updatedBy: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Change device settings (engineer)
+      description: |
+        Omitted keys stay as they are, `null` clears one, a positive number sets it (max 1 000 000 A,
+        1 000 000 V, 100 000 kVA). At least one key is required and unknown keys are rejected with 400.
+        Audited as `device_settings_update` (the audit detail lists only the changed keys and their new values).
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                ratedCurrentA:
+                  { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
+                nominalVoltageV:
+                  { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
+                ratedKva: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
+      responses:
+        '200':
+          description: the settings after the change
+          content:
+            application/json:
+              schema: *DeviceSettings
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
