@@ -24,7 +24,13 @@ export function Kit01() {
         <GadgetCard
           key="energy"
           title="Energy Usage (kWh)"
-          periods={['this_week_over_last', 'last_12m_over_prev', 'last_7d', 'last_30d', 'this_month']}
+          periods={[
+            'this_week_over_last',
+            'last_12m_over_prev',
+            'last_7d',
+            'last_30d',
+            'this_month',
+          ]}
           trendId="energy-meter"
         >
           {() => <Body label="Energy Usage" />}
@@ -38,7 +44,12 @@ export function Kit01() {
         >
           {() => <Body label="Energy Cost Breakdown" />}
         </GadgetCard>,
-        <GadgetCard key="wx" title="Weather" badge="Preview — needs weather feed" trendId="site-load">
+        <GadgetCard
+          key="wx"
+          title="Weather"
+          badge="Preview — needs weather feed"
+          trendId="site-load"
+        >
           {() => <Body label="Weather" />}
         </GadgetCard>,
         <GadgetCard
