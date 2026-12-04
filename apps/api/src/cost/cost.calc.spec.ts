@@ -34,6 +34,23 @@ describe('computeCost', () => {
     expect(r.buckets).toEqual([]);
   });
 
+  it('peak windows set but no peak rate: not configured, no amounts', () => {
+    const t: TariffDoc = { ...tariff, peakRatePerKwh: null };
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff: t,
+      from: day,
+      to: day + D,
+      grain: 'day',
+      hours: hoursOf(day, day + D, 1),
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.configured).toBe(false);
+    expect(r.totals.total).toBeNull();
+    expect(r.buckets).toEqual([]);
+  });
+
   it('peak window edges: 18:00 is peak, 22:00 is off-peak (site time)', () => {
     const day = siteMidnight(2026, 10, 10);
     const hours = hoursOf(day, day + D, 1);

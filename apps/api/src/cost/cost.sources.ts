@@ -11,6 +11,8 @@ export interface CostSelection {
   unknownIds: string[];
   /** Selected ids dropped because an ancestor is also selected. */
   droppedIds: string[];
+  /** Notes for the response, e.g. a retired total meter replaced by its children. */
+  warnings: string[];
 }
 
 /** The part of a node the resolver reads. */
@@ -68,6 +70,7 @@ export function resolveCostDevices(
     }
     return out;
   };
+  const warnings: string[] = [];
   const collect = (id: string, out: string[]): void => {
     const n = byId.get(id);
     if (!n) return;
@@ -83,10 +86,16 @@ export function resolveCostDevices(
       out.push(total.deviceId as string);
       return;
     }
+    const retiredTotal = kids.find(
+      (k) => k.kind === 'meter' && k.isTotal && k.deviceId && retiredIds.has(k.deviceId),
+    );
+    if (retiredTotal) {
+      warnings.push(`total meter ${retiredTotal.deviceId} is retired; using sum of children`);
+    }
     for (const k of kids) collect(k.id, out);
   };
 
   const deviceIds: string[] = [];
   for (const id of roots) collect(id, deviceIds);
-  return { deviceIds: [...new Set(deviceIds)], unknownIds, droppedIds };
+  return { deviceIds: [...new Set(deviceIds)], unknownIds, droppedIds, warnings };
 }

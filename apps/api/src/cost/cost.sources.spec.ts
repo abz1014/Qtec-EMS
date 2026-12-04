@@ -56,4 +56,9 @@ describe('resolveCostDevices', () => {
   it('reports unknown ids', () => {
     expect(resolveCostDevices(tree, [], ['nope']).unknownIds).toEqual(['nope']);
   });
+  it('retired total meter falls back to the children sum with a warning', () => {
+    const r = resolveCostDevices(tree, [{ id: 'd-hall' }], ['hall']);
+    expect(r.deviceIds).toEqual(['d-1', 'd-2']);
+    expect(r.warnings).toEqual(['total meter d-hall is retired; using sum of children']);
+  });
 });
