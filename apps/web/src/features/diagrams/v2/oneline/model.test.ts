@@ -1,0 +1,162 @@
+import type { AlarmDto } from '@qtech-ems/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  busTitle,
+  busVoltage,
+  liveMapOf,
+  meterBadgesAd3,
+  sinceText,
+  sortVoltageAlarms,
+  sumKw,
+  voltageAlarmLine,
+  type LiveMap,
+  type MeterLive,
+} from './model';
+
+const on = (kw: number, vll: number): MeterLive => ({
+  online: true,
+  lastSeen: null,
+  kw,
+  vll,
+  iAvg: 1,
+  pf: 0.9,
+});
+const off: MeterLive = {
+  online: false,
+  lastSeen: '2026-12-01T00:00:00Z',
+  kw: null,
+  vll: null,
+  iAvg: null,
+  pf: null,
+};
+const live = (o: Record<string, MeterLive>): LiveMap => new Map(Object.entries(o));
+
+describe('sumKw / busVoltage', () => {
+  it('sums online meters only and counts a meter once', () => {
+    const l = live({ a: on(10, 400), b: on(5, 398), c: off });
+    expect(sumKw(['a', 'b', 'c'], l)).toBe(15);
+    expect(sumKw(['a', 'a', 'b'], l)).toBe(15);
+    expect(sumKw(['c'], l)).toBeNull();
+    expect(sumKw([], l)).toBeNull();
+    expect(sumKw(['missing'], l)).toBeNull();
+  });
+
+  it('bus voltage is the average of the online meters (DEV-003), a dash with none', () => {
+    const l = live({ a: on(1, 400), b: on(1, 398), c: off });
+    expect(busVoltage(['a', 'b', 'c'], l)).toEqual({ value: 399, n: 2 });
+    expect(busTitle(busVoltage(['a', 'b', 'c'], l))).toBe('Bus voltage: avg of 2 meters');
+    expect(busTitle(busVoltage(['a'], l))).toBe('Bus voltage: avg of 1 meter');
+    expect(busVoltage(['c'], l)).toEqual({ value: null, n: 0 });
+    expect(busTitle(busVoltage(['c'], l))).toBe('Bus voltage: no meter online');
+  });
+});
+
+describe('liveMapOf', () => {
+  it('reads the keys and drops values that are not displayable', () => {
+    const m = liveMapOf({
+      generated_at: '',
+      devices: [
+        {
+          id: 'x',
+          name: 'X',
+          online: true,
+          last_seen: null,
+          today_kwh: null,
+          today_complete: false,
+          values: {
+            p_total: { value: 12.5, quality: 0, time: '', unit: 'kW' },
+            v_ll_avg: { value: 400, quality: 3, time: '', unit: 'V' },
+          },
+        },
+        {
+          id: 'y',
+          name: 'Y',
+          online: false,
+          last_seen: 't',
+          today_kwh: null,
+          today_complete: false,
+          values: { p_total: { value: 9, quality: 0, time: '', unit: 'kW' } },
+        },
+      ],
+    });
+    expect(m.get('x')).toMatchObject({ online: true, kw: 12.5, vll: null });
+    expect(m.get('y')).toMatchObject({ online: false, kw: null });
+  });
+});
+
+const alarm = (o: Partial<AlarmDto>): AlarmDto => ({
+  id: 'a',
+  siteId: 's',
+  ruleId: null,
+  kind: 'voltage_ln',
+  deviceId: 'd1',
+  priority: 'high',
+  state: 'active',
+  startedAt: '2026-12-03T10:00:00Z',
+  clearedAt: null,
+  peakValue: 216,
+  lastValue: 216,
+  threshold: 207,
+  unit: 'V',
+  tagKey: 'v_ln_avg',
+  direction: 'low',
+  detail: {},
+  acknowledgedAt: null,
+  acknowledgedBy: null,
+  ackNote: null,
+  ...o,
+});
+
+describe('meterBadgesAd3', () => {
+  it('counts active (acked or not) and cleared-unacknowledged alarms, nothing else', () => {
+    const b = meterBadgesAd3([
+      alarm({ id: '1', deviceId: 'm1', priority: 'low', state: 'active' }),
+      alarm({ id: '2', deviceId: 'm1', priority: 'high', state: 'active', acknowledgedAt: 't' }),
+      alarm({ id: '3', deviceId: 'm2', priority: 'medium', state: 'cleared' }),
+      alarm({ id: '4', deviceId: 'm3', priority: 'high', state: 'cleared', acknowledgedAt: 't' }),
+      alarm({ id: '5', deviceId: null, priority: 'high' }),
+    ]);
+    expect(b.get('m1')).toMatchObject({ letter: 'H', count: 2 });
+    expect(b.get('m2')).toMatchObject({ letter: 'M', count: 1 });
+    expect(b.has('m3')).toBe(false);
+    expect(b.size).toBe(2);
+  });
+
+  it('skips shelved alarms and info, and an alarm listed twice counts once', () => {
+    const now = Date.parse('2026-12-04T00:00:00Z');
+    const b = meterBadgesAd3(
+      [
+        { ...alarm({ id: '1', deviceId: 'm1' }), shelvedUntil: '2026-12-05T00:00:00Z' } as AlarmDto,
+        { ...alarm({ id: '2', deviceId: 'm2' }), priority: 'info' } as unknown as AlarmDto,
+        alarm({ id: '3', deviceId: 'm3' }),
+        alarm({ id: '3', deviceId: 'm3' }),
+      ],
+      now,
+    );
+    expect([...b.keys()]).toEqual(['m3']);
+    expect(b.get('m3')!.count).toBe(1);
+  });
+});
+
+describe('voltage alarms', () => {
+  it('sorts newest first and keeps voltage alarms only', () => {
+    const s = sortVoltageAlarms([
+      alarm({ id: 'old', startedAt: '2026-12-01T00:00:00Z' }),
+      alarm({ id: 'other', kind: 'frequency' }),
+      alarm({ id: 'new', startedAt: '2026-12-03T00:00:00Z' }),
+    ]);
+    expect(s.map((a) => a.id)).toEqual(['new', 'old']);
+  });
+
+  it('formats the time since and the who line', () => {
+    expect(sinceText(7 * 3_600_000 + 39 * 60_000)).toBe('7h 39m');
+    expect(sinceText(2 * 86_400_000 + 3 * 3_600_000 + 5 * 60_000)).toBe('2d 3h 5m');
+    expect(sinceText(-5)).toBe('0h 0m');
+    expect(
+      voltageAlarmLine(alarm({ detail: { message: 'Voltage L-N low (phase B)' } }), 'Extruder B2'),
+    ).toBe('Extruder B2 · Voltage L-N low (phase B)');
+    expect(
+      voltageAlarmLine(alarm({ detail: { phase: 'L2', nominal: 230 }, peakValue: 216.2 }), 'M1'),
+    ).toBe('M1 · Voltage low (phase L2) · 94 %');
+  });
+});

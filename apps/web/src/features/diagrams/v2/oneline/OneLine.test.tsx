@@ -1,0 +1,229 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { AlarmDto } from '@qtech-ems/contracts';
+import { layoutOneLine } from './layout';
+import type { LiveMap, MeterBadge, MeterLive } from './model';
+import { OneLine } from './OneLine';
+import { tree, twoBranch } from './testTree';
+
+const on = (kw: number, vll = 400): MeterLive => ({
+  online: true,
+  lastSeen: null,
+  kw,
+  vll,
+  iAvg: 12.3,
+  pf: 0.91,
+});
+const off: MeterLive = {
+  online: false,
+  lastSeen: '2026-12-02T08:30:00Z',
+  kw: null,
+  vll: null,
+  iAvg: null,
+  pf: null,
+};
+
+function setup(over: Partial<Parameters<typeof OneLine>[0]> = {}) {
+  const model = over.model ?? layoutOneLine(twoBranch(1, 3));
+  const live: LiveMap =
+    over.live ??
+    new Map<string, MeterLive>([
+      ['d-inc1', on(60, 400)],
+      ['d-m1-1', on(10, 399)],
+      ['d-m1-2', on(20, 401)],
+      ['d-m1-3', off],
+    ]);
+  const onOpen = vi.fn();
+  const utils = render(
+    <OneLine
+      model={model}
+      live={live}
+      badges={over.badges ?? new Map<string, MeterBadge>()}
+      tempC={over.tempC === undefined ? 19 : over.tempC}
+      names={
+        over.names ??
+        new Map([
+          ['d-m1-1', 'Load 1.1'],
+          ['d-m1-3', 'Load 1.3'],
+        ])
+      }
+      voltageAlarms={over.voltageAlarms ?? []}
+      now={Date.parse('2026-12-04T00:00:00Z')}
+      onOpen={onOpen}
+    />,
+  );
+  return { ...utils, onOpen };
+}
+
+describe('OneLine', () => {
+  it('shows live kW, the area sum and the bus voltage averaged over online meters', () => {
+    setup();
+    expect(screen.getByTestId('dg-kw-d-m1-1').textContent).toBe('10.0 kW');
+    expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
+    expect(screen.getByTestId('dg-kw-d-inc1').textContent).toBe('60.0 kW');
+    // area: 10 + 20 (the offline meter adds nothing); bus V = (399 + 401) / 2 over the 2 online meters
+    expect(screen.getByTestId('dg-gkw-a1').textContent).toBe('30.0 kW');
+    const gv = screen.getByTestId('dg-gv-a1');
+    expect(gv.textContent).toBe('400.0 V');
+    expect(gv.parentElement!.querySelector('title')?.textContent).toBe(
+      'Bus voltage: avg of 2 meters',
+    );
+    expect(screen.getByTestId('dg-bus-sup/x1').textContent).toContain('400.0 V');
+    expect(screen.getByTestId('dg-bus-sup/x1').textContent).toContain('60.0 kW');
+  });
+
+  it('shows a dash for an area with no online meter and omits the temperature when unknown', () => {
+    setup({
+      live: new Map([
+        ['d-inc1', on(60)],
+        ['d-m1-1', off],
+        ['d-m1-2', off],
+        ['d-m1-3', off],
+      ]),
+      tempC: null,
+    });
+    expect(screen.getByTestId('dg-gkw-a1').textContent).toBe('—');
+    expect(screen.getByTestId('dg-gv-a1').textContent).toBe('—');
+    expect(screen.queryByTestId('dg-temp')).toBeNull();
+  });
+
+  it('shows the utility temperature and the transformer', () => {
+    setup();
+    expect(screen.getByTestId('dg-temp').textContent).toBe('19 °C');
+    expect(screen.getByTestId('dg-transformer-x1').textContent).toContain('Transformer 1');
+    expect(screen.getByTestId('dg-supply-sup').textContent).toContain('Utility 11 kV');
+  });
+
+  it('draws two transformers as two branches', () => {
+    setup({ model: layoutOneLine(twoBranch(2, 2)), live: new Map() });
+    expect(screen.getByTestId('dg-transformer-x1')).toBeTruthy();
+    expect(screen.getByTestId('dg-transformer-x2')).toBeTruthy();
+    expect(screen.getAllByTestId(/^dg-supply-/)).toHaveLength(1);
+  });
+
+  it('draws no utility or transformer on a site without them', () => {
+    setup({
+      model: layoutOneLine(
+        tree([
+          { id: 'site', parent: null, kind: 'site' },
+          { id: 'm1', parent: 'site', kind: 'meter', name: 'Only meter' },
+        ]),
+      ),
+      live: new Map([['d-m1', on(5)]]),
+    });
+    expect(screen.queryByTestId(/^dg-supply-/)).toBeNull();
+    expect(screen.queryByTestId(/^dg-transformer-/)).toBeNull();
+  });
+
+  it('marks offline meters (grey and hatched) and renders the alarm badge', () => {
+    const { container } = setup({
+      badges: new Map([['d-m1-1', { priority: 'high', letter: 'H', count: 2 }]]),
+    });
+    expect(container.querySelector('.dg-meter.off[data-device="d-m1-3"] .dg-hatch')).toBeTruthy();
+    expect(
+      container.querySelector('.dg-meter[data-device="d-m1-1"]:not(.off) .dg-hatch'),
+    ).toBeNull();
+    expect(screen.getByTestId('dg-badge-d-m1-1').textContent).toContain('H');
+    expect(screen.getByTestId('dg-badge-d-m1-1').getAttribute('class')).toContain('p-H');
+  });
+
+  it('opens the device page on click and on Enter', () => {
+    const { container, onOpen } = setup();
+    fireEvent.click(container.querySelector('.dg-meter[data-device="d-m1-2"] .dg-hit')!);
+    expect(onOpen).toHaveBeenCalledWith('d-m1-2');
+    fireEvent.keyDown(container.querySelector('.dg-meter[data-device="d-inc1"]')!, {
+      key: 'Enter',
+    });
+    expect(onOpen).toHaveBeenLastCalledWith('d-inc1');
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    // the utility's own symbol is not a link
+    expect(container.querySelector('.dg-static[data-device]')).toBeNull();
+  });
+
+  it('tooltip: live readings for an online meter, last seen for an offline one', () => {
+    const { container } = setup();
+    fireEvent.mouseOver(container.querySelector('.dg-meter[data-device="d-m1-1"] .dg-hit')!);
+    let tip = screen.getByRole('tooltip', { hidden: true });
+    expect(within(tip).getByText('Load 1.1')).toBeTruthy();
+    expect(tip.textContent).toContain('Power 10.0 kW');
+    expect(tip.textContent).toContain('Voltage L-L 399.0 V');
+    expect(tip.textContent).toContain('Current 12.3 A');
+    expect(tip.textContent).toContain('Power factor 0.91');
+    fireEvent.mouseOut(container.querySelector('.dg-meter[data-device="d-m1-1"] .dg-hit')!);
+    fireEvent.mouseOver(container.querySelector('.dg-meter[data-device="d-m1-3"] .dg-hit')!);
+    tip = screen.getByRole('tooltip', { hidden: true });
+    expect(tip.textContent).toContain('Offline - last seen');
+  });
+
+  it('escapes user text: a hostile meter name stays text', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area', name: evil },
+      { id: 'm1', parent: 'a', kind: 'meter', name: evil },
+    ]);
+    const { container } = setup({
+      model: layoutOneLine(h),
+      live: new Map([['d-m1', on(1)]]),
+      names: new Map([['d-m1', evil]]),
+    });
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain(evil.split(/\s+/)[0]!.slice(0, 4));
+    fireEvent.mouseOver(container.querySelector('.dg-meter[data-device="d-m1"] .dg-hit')!);
+    expect(container.querySelector('.dg-tip img')).toBeNull();
+    expect(container.querySelector('.dg-tip b')?.textContent).toBe(evil);
+  });
+
+  it('voltage alarm navigator: newest first, steps older and newer, flags an alarm not on the diagram', () => {
+    const mk = (id: string, device: string | null, startedAt: string): AlarmDto => ({
+      id,
+      siteId: 's',
+      ruleId: null,
+      kind: 'voltage_ln',
+      deviceId: device,
+      priority: 'high',
+      state: 'active',
+      startedAt,
+      clearedAt: null,
+      peakValue: 200,
+      lastValue: 200,
+      threshold: 207,
+      unit: 'V',
+      tagKey: 'v_ln_avg',
+      direction: 'low',
+      detail: { message: 'Voltage L-N low (phase B)' },
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      ackNote: null,
+    });
+    const { container } = setup({
+      voltageAlarms: [
+        mk('n', 'd-m1-1', '2026-12-03T16:21:00Z'),
+        mk('o', 'd-gone', '2026-12-02T00:00:00Z'),
+      ],
+    });
+    const nav = screen.getByTestId('dg-nav');
+    expect(nav.textContent).toContain('Time Since : 7h 39m');
+    expect(nav.textContent).toContain('Alarm 1 of 2 (Most Recent)');
+    expect(nav.textContent).toContain('Load 1.1 · Voltage L-N low (phase B)');
+    expect(container.querySelector('.dg-meter.hl[data-device="d-m1-1"]')).toBeTruthy();
+    const newer = screen.getByRole('button', { name: 'Newer voltage alarm' }) as HTMLButtonElement;
+    const older = screen.getByRole('button', { name: 'Older voltage alarm' }) as HTMLButtonElement;
+    expect(newer.disabled).toBe(true);
+    fireEvent.click(older);
+    expect(nav.textContent).toContain('Alarm 2 of 2');
+    expect(nav.textContent).toContain('(not on diagram)');
+    expect(container.querySelector('.dg-meter.hl')).toBeNull();
+    expect(older.disabled).toBe(true);
+    fireEvent.click(newer);
+    expect(nav.textContent).toContain('Most Recent');
+  });
+
+  it('navigator with no voltage alarms', () => {
+    setup();
+    expect(screen.getByTestId('dg-nav').textContent).toContain('No voltage alarms');
+    expect(
+      (screen.getByRole('button', { name: 'Older voltage alarm' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});

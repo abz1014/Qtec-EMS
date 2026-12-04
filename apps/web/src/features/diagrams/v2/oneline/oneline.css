@@ -1,0 +1,292 @@
+/* One-line diagram (port of the mockup's css/views/diagrams.css, .dg- prefix). Light theme only. */
+.dg-ref {
+  display: contents;
+}
+.dg-ref .g-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.dg-sld-body {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding: 0 8px 4px;
+  flex: 1;
+  min-height: 0;
+}
+.dg-area {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #fff;
+}
+.dg-svg {
+  display: block;
+}
+.dg-svg svg {
+  display: block;
+}
+.dg-foot {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted-2);
+  padding: 2px 6px;
+}
+.dg-empty {
+  padding: 24px;
+  color: var(--muted);
+}
+
+/* one-line card: large light grey title, grey rule under the header */
+.dg-ref .g-head {
+  border-bottom: 3px solid #b9bcc0;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+}
+.dg-ref .g-title {
+  font-size: 28px;
+  font-weight: 300;
+  color: #8c9095;
+  letter-spacing: 0.1px;
+}
+@media (max-width: 1500px) {
+  .dg-ref .g-title {
+    font-size: 24px;
+  }
+}
+
+/* svg text and lines (thin black like the reference) */
+.dg-t {
+  font:
+    13px 'Segoe UI',
+    Arial,
+    sans-serif;
+  fill: #111;
+}
+.dg-pre {
+  white-space: pre;
+}
+.dg-sub {
+  font-size: 11.5px;
+  fill: #5f6b7d;
+}
+.dg-kw {
+  fill: #1c46d6;
+  font-weight: 700;
+  font-size: 13px;
+}
+.dg-kw.off {
+  fill: #8a929c;
+}
+.dg-gn {
+  font-weight: 700;
+  font-size: 13px;
+}
+.dg-w {
+  stroke: #111;
+  stroke-width: 1.6;
+  fill: none;
+}
+.dg-bus {
+  stroke: #111;
+  stroke-width: 2;
+  fill: none;
+}
+.dg-zig {
+  stroke: #e0262d;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dg-meter {
+  cursor: pointer;
+  outline: none;
+}
+.dg-meter.dg-static {
+  cursor: default;
+}
+.dg-meter.off svg,
+.dg-load.off svg {
+  filter: grayscale(1) opacity(0.45);
+}
+/* offline: hatched as well as grey, so state is never colour alone */
+.dg-hatch {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.dg-ring {
+  stroke: transparent;
+  stroke-width: 3;
+}
+.dg-meter:hover .dg-ring,
+.dg-meter:focus-visible .dg-ring {
+  stroke: var(--info);
+  stroke-width: 1.6;
+}
+.dg-meter.dg-static:hover .dg-ring {
+  stroke: transparent;
+}
+.dg-meter.hl .dg-ring {
+  stroke: var(--bad);
+  stroke-width: 3;
+  animation: dgpulse 1.1s ease-in-out infinite;
+}
+@keyframes dgpulse {
+  50% {
+    stroke-opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dg-meter.hl .dg-ring {
+    animation: none;
+  }
+}
+.dg-badge circle {
+  fill: var(--p-lo);
+  stroke: #fff;
+  stroke-width: 1;
+}
+.dg-badge.p-H circle {
+  fill: var(--p-hi);
+}
+.dg-badge.p-M circle {
+  fill: var(--p-med);
+}
+.dg-bt {
+  font:
+    700 9.5px 'Segoe UI',
+    Arial,
+    sans-serif;
+  fill: #fff;
+  pointer-events: none;
+}
+.dg-trend .dg-arr {
+  stroke: #f08a24;
+}
+.dg-trend.down .dg-arr {
+  stroke: #3b9be0;
+}
+
+/* Recent Voltage Alarms navigator */
+.dg-nav {
+  position: absolute;
+  top: 4px;
+  right: 14px;
+  width: 270px;
+  text-align: center;
+  background: rgb(255 255 255 / 0.96);
+  z-index: 3;
+}
+.dg-nav.flow {
+  position: static;
+  order: -1;
+  margin: 0 14px 2px auto;
+}
+.dg-nav-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a2230;
+}
+.dg-nav-row {
+  display: flex;
+  gap: 2px;
+  margin-top: 3px;
+}
+.dg-nav-btn {
+  width: 34px;
+  height: 28px;
+  border: 1px solid #aeb6bf;
+  background: #fff;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #222;
+  padding: 0;
+}
+.dg-nav-btn:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  background: var(--brand-bg);
+}
+.dg-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.dg-nav-time {
+  flex: 1;
+  border: 1px solid #d5dbe2;
+  background: #f3f4f6;
+  font-size: 12px;
+  color: #555;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dg-nav-cnt {
+  font-size: 12px;
+  color: #6b7480;
+  margin-top: 3px;
+}
+.dg-nav-who {
+  font-size: 11px;
+  color: #5f6b7d;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* tooltip */
+.dg-tip {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  background: #263238;
+  color: #fff;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  pointer-events: none;
+  box-shadow: var(--sh);
+  min-width: 170px;
+}
+.dg-tip b {
+  display: block;
+  margin-bottom: 3px;
+}
+.dg-tip div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+}
+.dg-tip span {
+  font-weight: 600;
+}
+.dg-tip .bad {
+  color: #ffb4b4;
+}
+.dg-tip-h {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: #aab6bd;
+}
+
+/* the card sits inside a display:contents wrapper, so it needs the grid cell's flex rule itself */
+.dg-ref > .gadget {
+  flex: 1;
+}
+
+/* visually hidden page heading (the card title is an h2) */
+.dg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
