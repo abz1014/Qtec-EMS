@@ -43,6 +43,13 @@ describe('uiFlags', () => {
 });
 
 describe('tab memory', () => {
+  it('keeps the setup audit, tariff and weather pages (they render in v1 too)', () => {
+    for (const p of ['/setup/audit', '/setup/tariff', '/setup/weather']) {
+      rememberTabPath('setup', p);
+      expect(rememberedTabPath('setup', '')).toBe(p);
+    }
+  });
+
   it('forgets redesign-only pages once v2 is off, and on ?ui=v1 / ?ui=reset', () => {
     uiOverride('?ui=v2');
     rememberTabPath('trends', '/trends/site-load?ui=v2');

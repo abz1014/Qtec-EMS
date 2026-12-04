@@ -109,9 +109,10 @@ export function fixtureHierarchyDoc(): HierarchyDoc {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The live value map of one meter at tick `tickN` (null for retired/unknown). Offline meters: all null. */
+/** Line-to-line voltage of two phase voltages 120 degrees apart (G2: the mockup derives L-L this way). */
 const ll = (a: number, b: number) => Math.sqrt(a * a + b * b + a * b);
 
+/** The live value map of one meter at tick `tickN` (null for retired/unknown). Offline meters: all null. */
 export function liveValues(
   meterId: string,
   tickN: number,

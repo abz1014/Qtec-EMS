@@ -1,8 +1,8 @@
 import { alarmsHandler } from './alarms';
 import { auditHandler } from './audit';
+import { deviceExtHandler } from './devices-ext';
 import { authHandler } from './auth';
 import { devicesHandler } from './devices';
-import { deviceExtHandler } from './devices-ext';
 import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { hierarchyHandler } from './hierarchy';
@@ -26,7 +26,7 @@ import type { MockHandler } from './types';
  *   fixtures/mockup/handlers/{session,hierarchy,devices,overview,sites,settings,live}.ts: FX1
  *   fixtures/mockup/handlers/{energy,balance,health,events,alarms,cost,weather,trends}.ts: FX2
  * Stub owners, wave 2 (scaffold X2.0 keeps this file):
- *   handlers/devices-ext.ts: B3.2 (file and registration come with PR #139, no stub here)
+ *   handlers/devices-ext.ts: B3.2
  *   handlers/audit.ts: R1b    handlers/library.ts: D5 (X2.0 wrote the system items)
  *   handlers/alarms.ts: L1
  *   fixtures/mockup/handlers/w2/{d1,d2,d3,d4,g1,g2,t1,l1,r1a}.ts: the task of the same name
@@ -35,7 +35,7 @@ import type { MockHandler } from './types';
 export const mockHandlers: readonly MockHandler[] = [
   authHandler, // first: answers /auth and /users, and 401s everything else while signed out
   ...(isFixtureMode() ? mockupFixtureHandlers : []),
-  deviceExtHandler, // B3.2: /devices/:id/settings (registered by G2, which reads it)
+  deviceExtHandler, // before devicesHandler: /devices/:id/settings
   auditHandler,
   overviewHandler,
   devicesHandler,

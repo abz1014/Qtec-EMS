@@ -89,6 +89,7 @@ describe('BalanceService numbers', () => {
             is_counter: true,
           })),
       energy: async () => rows,
+      listDevices: async () => [],
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,
@@ -201,5 +202,59 @@ describe('planBalance: non-metered kinds', () => {
   it('never lists a supply or transformer as a child (not even as unmeasured)', () => {
     const p = planBalance(withTx, 'plant')!;
     expect(p.children.map((c) => c.nodeId)).toEqual(['m']);
+  });
+});
+
+describe('planBalance: a supply with more than one transformer', () => {
+  const two = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('sup', 'plant', 'supply'),
+    n('tx1', 'sup', 'transformer'),
+    n('i1', 'tx1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    n('A', 'tx1', 'area'),
+    n('a', 'A', 'meter', { deviceId: 'd-a' }),
+    n('tx2', 'sup', 'transformer'),
+    n('i2', 'tx2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+    n('B', 'tx2', 'area'),
+    n('b', 'B', 'meter', { deviceId: 'd-b' }),
+  ]);
+  it('the incomer is the sum of both incomers and the children are everything below both', () => {
+    const p = planBalance(two, 'plant')!;
+    expect(p.incomer).toMatchObject({
+      nodeId: 'plant',
+      kind: 'children_sum',
+      deviceIds: ['d-i1', 'd-i2'],
+    });
+    expect(p.children.map((c) => [c.nodeId, c.deviceIds])).toEqual([
+      ['A', ['d-a']],
+      ['B', ['d-b']],
+    ]);
+  });
+  it('one transformer keeps its incomer as the single meter', () => {
+    const one = two.filter((x) => !['tx2', 'i2', 'B', 'b'].includes(x.id));
+    expect(planBalance(one, 'plant')!.incomer).toMatchObject({ nodeId: 'i1', kind: 'meter' });
+  });
+});
+
+describe('planBalance: own Total plus transformer incomers', () => {
+  const nodes = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('t', 'plant', 'meter', { deviceId: 'd-t', isTotal: true }),
+    n('sup', 'plant', 'supply'),
+    n('tx1', 'sup', 'transformer'),
+    n('i1', 'tx1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    n('a', 'tx1', 'meter', { deviceId: 'd-a' }),
+    n('tx2', 'sup', 'transformer'),
+    n('i2', 'tx2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+    n('b', 'tx2', 'meter', { deviceId: 'd-b' }),
+  ]);
+  it('the site Total is the incomer and the children are the feeders only', () => {
+    const p = planBalance(nodes, 'plant')!;
+    expect(p.incomer).toMatchObject({ nodeId: 't', deviceIds: ['d-t'] });
+    expect(p.children.map((c) => c.nodeId)).toEqual(['a', 'b']);
+  });
+  it('a retired Total falls back to the sum of both incomers', () => {
+    const p = planBalance(nodes, 'plant', { retired: new Set(['d-t']) })!;
+    expect(p.incomer).toMatchObject({ kind: 'children_sum', deviceIds: ['d-i1', 'd-i2'] });
   });
 });
