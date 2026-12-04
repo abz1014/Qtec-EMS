@@ -135,7 +135,7 @@ export class Correlator {
   constructor(
     private windowS: number,
     private quietS: number,
-    private readonly idPrefix = 'inc',
+    private readonly newId?: () => string,
   ) {}
 
   configure(windowS: number, quietS: number): void {
@@ -158,7 +158,7 @@ export class Correlator {
     if (!inc) {
       opened = true;
       inc = {
-        id: `${this.idPrefix}-${++this.seq}`,
+        id: this.newId ? this.newId() : `inc-${++this.seq}`,
         siteId: p.siteId,
         signature: sig,
         category: p.category,

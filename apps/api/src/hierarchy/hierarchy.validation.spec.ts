@@ -80,6 +80,19 @@ describe('validateHierarchy', () => {
     expect(codes([...valid, ok])).not.toContain('multiple_totals');
   });
 
+  it('a transformer incomer counts against its own transformer, so each transformer may have one', () => {
+    const two = [
+      n('sup', 's1', 'supply'),
+      n('tx1', 'sup', 'transformer'),
+      n('i1', 'tx1', 'meter', { deviceId: 'x1', isTotal: true }),
+      n('tx2', 'sup', 'transformer'),
+      n('i2', 'tx2', 'meter', { deviceId: 'x2', isTotal: true }),
+    ];
+    expect(codes([...valid, ...two])).not.toContain('multiple_totals');
+    const dup = n('i3', 'tx2', 'meter', { deviceId: 'x3', isTotal: true });
+    expect(codes([...valid, ...two, dup])).toContain('multiple_totals');
+  });
+
   it('is_total only on a meter', () => {
     expect(codes([...valid, n('a9', 's1', 'area', { isTotal: true })])).toContain(
       'total_not_meter',

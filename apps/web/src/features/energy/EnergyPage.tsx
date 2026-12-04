@@ -1,3 +1,4 @@
+import { makeNodeLayout, type HierarchyKind } from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
@@ -76,6 +77,33 @@ function Tile({
   );
 }
 
+/**
+ * The site Total meter: the root's own Total, or the incomer of its only supply -> transformer branch
+ * (supply and transformer levels are looked through per direct child, as in the API). With several
+ * transformers there is no single Total line, so none is drawn.
+ */
+export function siteTotal<
+  T extends {
+    nodeId: string;
+    parentId: string | null;
+    kind: string;
+    isTotal: boolean;
+    deviceId: string | null;
+  },
+>(nodes: readonly T[], rootId: string): T | null {
+  const layout = makeNodeLayout(
+    nodes.map((n) => ({
+      id: n.nodeId,
+      parentId: n.parentId,
+      kind: n.kind as HierarchyKind,
+      deviceId: n.deviceId,
+      isTotal: n.isTotal,
+    })),
+  )(rootId);
+  const pick = layout.ownTotal ?? (layout.parts.length === 1 ? layout.parts[0]!.inc : null);
+  return pick ? (nodes.find((n) => n.nodeId === pick.id) ?? null) : null;
+}
+
 export function EnergyPage() {
   const palette = useChartPalette();
   const reduced = useReducedMotion();
@@ -127,9 +155,7 @@ export function EnergyPage() {
     const nodes = node.data?.nodes ?? [];
     const root = nodes.find((n) => n.parentId === null);
     if (!root) return null;
-    const total = nodes.find(
-      (n) => n.parentId === root.nodeId && n.kind === 'meter' && n.isTotal && n.deviceId,
-    );
+    const total = siteTotal(nodes, root.nodeId);
     // Meters that are not a Total meter at any level: the children whose shares make 100 %.
     const placed = new Set(
       nodes.filter((n) => n.kind === 'meter' && n.deviceId && !n.isTotal).map((n) => n.deviceId!),

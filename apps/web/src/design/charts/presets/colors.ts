@@ -46,3 +46,10 @@ export function nf(n: number | null | undefined): string {
     ? '-'
     : Number(n).toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0 });
 }
+
+/** HTML-escapes a string put into an ECharts tooltip formatter (names come from user data: meters, areas, events). */
+export function esc(v: unknown): string {
+  return String(v).replace(/[&<>"']/g, (c) =>
+    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
+  );
+}

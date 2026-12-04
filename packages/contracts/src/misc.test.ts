@@ -10,7 +10,7 @@ import {
 } from "./alarmApi";
 import { ReportParamsSchema, ReportRunRequestSchema, REPORT_PREVIEW_TEMPLATES, REPORT_TEMPLATE_IDS } from "./reports";
 import { PERMISSIONS, ROUTE_ACCESS, hasPermission, permissionsForRole } from "./permissions";
-import { CORE_ROUTES, alarmsRoutes, auditRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, trendsRoutes, weatherRoutes } from "./routes";
+import { CORE_ROUTES, alarmRulesRoutes, alarmsRoutes, auditRoutes, incidentsRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, trendsRoutes, weatherRoutes } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
 
@@ -124,7 +124,7 @@ describe("permissions and route registry", () => {
   });
   it("composes ROUTE_ACCESS from the per-feature files", () => {
     expect(Object.keys(ROUTE_ACCESS).sort()).toEqual(
-      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes)].sort(),
+      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(alarmRulesRoutes), ...Object.keys(incidentsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes)].sort(),
     );
     expect(ROUTE_ACCESS["GET /health"]).toBe("public");
     expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
