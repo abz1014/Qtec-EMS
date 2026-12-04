@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+import { layoutOneLine, M, overlappingLeaves, wrap } from './layout';
+import { flat, tree, twoBranch } from './testTree';
+
+const leaves = (m: ReturnType<typeof layoutOneLine>) => m.items.filter((i) => i.kind === 'leaf');
+
+describe('layoutOneLine', () => {
+  it('is empty for a hierarchy with only the site', () => {
+    expect(layoutOneLine(tree([{ id: 'site', parent: null, kind: 'site' }])).empty).toBe(true);
+    expect(
+      layoutOneLine({ siteId: 's', revision: 0, nodes: [], unassigned: [], retired: [] }).empty,
+    ).toBe(true);
+  });
+
+  it('lays out one transformer: utility column, incomer, bus and one drop per leaf', () => {
+    const m = layoutOneLine(twoBranch(1, 3));
+    expect(m.branches).toHaveLength(1);
+    const b = m.branches[0]!;
+    expect(b.supply?.name).toBe('Utility 11 kV');
+    expect(b.transformer?.id).toBe('x1');
+    expect(b.drawsUtility).toBe(true);
+    expect(b.cxU).toBe(M.cxU);
+    expect(b.incomerDeviceId).toBe('d-inc1');
+    expect(b.cxI - b.cxU!).toBeGreaterThanOrEqual(M.minGap);
+    expect(leaves(m)).toHaveLength(3);
+    expect(m.items.filter((i) => i.kind === 'group').map((i) => i.id)).toEqual(['a1']);
+    expect(m.meterDeviceIds).toEqual(['d-inc1', 'd-m1-1', 'd-m1-2', 'd-m1-3']);
+  });
+
+  it('draws one branch per transformer and never overlaps them', () => {
+    const m = layoutOneLine(twoBranch(2, 4));
+    expect(m.branches.map((b) => b.transformer?.id)).toEqual(['x1', 'x2']);
+    expect(m.branches.map((b) => b.drawsUtility)).toEqual([true, false]);
+    const [a, b] = m.branches as [(typeof m.branches)[number], (typeof m.branches)[number]];
+    expect(b.x0).toBeGreaterThanOrEqual(a.x1);
+    expect(b.cxI).toBeGreaterThan(a.cxI);
+    expect(overlappingLeaves(m)).toEqual([]);
+    expect(leaves(m)).toHaveLength(8);
+    // each branch's bus stays inside its own x range
+    for (const br of m.branches) {
+      expect(br.busX1).toBeGreaterThanOrEqual(br.x0);
+      expect(br.busX2).toBeLessThanOrEqual(br.x1);
+    }
+    expect(m.width).toBeGreaterThanOrEqual(b.x1);
+  });
+
+  it('draws no supply or transformer when none is configured (DEV-010)', () => {
+    const m = layoutOneLine(flat(3));
+    expect(m.branches).toHaveLength(1);
+    expect(m.branches[0]!.supply).toBeNull();
+    expect(m.branches[0]!.transformer).toBeNull();
+    expect(m.branches[0]!.cxU).toBeNull();
+    expect(leaves(m)).toHaveLength(3);
+  });
+
+  it('hides retired meters and groups left empty by it, and never counts them', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area', name: 'Area A' },
+      { id: 'm1', parent: 'a', kind: 'meter' },
+      { id: 'm2', parent: 'a', kind: 'meter', retired: true },
+      { id: 'b', parent: 'site', kind: 'area', name: 'Area B' },
+      { id: 'm3', parent: 'b', kind: 'meter', retired: true },
+    ]);
+    const m = layoutOneLine(h);
+    expect(m.meterDeviceIds).toEqual(['d-m1']);
+    expect(m.items.map((i) => i.id)).toEqual(['a', 'm1']);
+    const a = m.items.find((i) => i.id === 'a')!;
+    expect(a.sumDeviceIds).toEqual(['d-m1']);
+    expect(a.busDeviceIds).toEqual(['d-m1']);
+  });
+
+  it('a retired incomer leaves no incomer meter', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'inc', parent: 'site', kind: 'meter', total: true, retired: true },
+      { id: 'm1', parent: 'site', kind: 'meter' },
+    ]);
+    const b = layoutOneLine(h).branches[0]!;
+    expect(b.incomerDeviceId).toBeNull();
+    expect(b.totalDeviceIds).toEqual(['d-m1']);
+  });
+
+  it('an area with its own total meter sums that meter only (the ancestor wins)', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area' },
+      { id: 'at', parent: 'a', kind: 'meter', total: true },
+      { id: 'm1', parent: 'a', kind: 'meter' },
+      { id: 'm2', parent: 'a', kind: 'meter' },
+    ]);
+    const a = layoutOneLine(h).items.find((i) => i.id === 'a')!;
+    expect(a.node.deviceId).toBe('d-at');
+    expect(a.sumDeviceIds).toEqual(['d-at']);
+    expect(a.busDeviceIds).toEqual(['d-m1', 'd-m2']);
+  });
+
+  it('an area holding only its total meter is drawn as one metered leaf', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area', name: 'Pumps' },
+      { id: 'at', parent: 'a', kind: 'meter', total: true },
+    ]);
+    const m = layoutOneLine(h);
+    expect(m.items).toHaveLength(1);
+    expect(m.items[0]!.kind).toBe('leaf');
+    expect(m.items[0]!.node.name).toBe('Pumps');
+  });
+
+  it('gives every leaf its own slot at any shape, centres groups on their children', () => {
+    for (const [areas, per] of [
+      [1, 1],
+      [2, 6],
+      [6, 2],
+      [4, 9],
+    ] as const) {
+      const s: Parameters<typeof tree>[0] = [{ id: 'site', parent: null, kind: 'site' }];
+      for (let a = 0; a < areas; a += 1) {
+        s.push({
+          id: `a${a}`,
+          parent: 'site',
+          kind: 'area',
+          name: `A very long area name number ${a}`,
+        });
+        for (let i = 0; i < per; i += 1)
+          s.push({
+            id: `m${a}-${i}`,
+            parent: `a${a}`,
+            kind: 'meter',
+            name: `Press line ${a}-${i} long name`,
+          });
+      }
+      const m = layoutOneLine(tree(s));
+      expect(overlappingLeaves(m)).toEqual([]);
+      for (const g of m.items.filter((i) => i.kind === 'group')) {
+        const first = g.children[0]!;
+        const last = g.children[g.children.length - 1]!;
+        expect(g.cx).toBeCloseTo((first.cx + last.cx) / 2);
+      }
+      for (const it of m.items) {
+        expect(it.x0).toBeGreaterThanOrEqual(0);
+        expect(it.x0 + it.w).toBeLessThanOrEqual(m.width);
+      }
+      expect(m.height).toBeGreaterThan(M.busY);
+    }
+  });
+
+  it('nests areas inside areas', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area' },
+      { id: 'f', parent: 'a', kind: 'feeder' },
+      { id: 'm1', parent: 'f', kind: 'meter' },
+      { id: 'm2', parent: 'a', kind: 'meter' },
+    ]);
+    const m = layoutOneLine(h);
+    const a = m.items.find((i) => i.id === 'a')!;
+    expect(a.children.map((c) => c.id)).toEqual(['f', 'm2']);
+    expect(a.sumDeviceIds).toEqual(['d-m1', 'd-m2']);
+    expect(m.height).toBeGreaterThan(M.busY + 2 * M.busRel);
+  });
+
+  it('wraps load names on two lines', () => {
+    expect(wrap('Warehouse Lighting', 15)).toEqual(['Warehouse', 'Lighting']);
+    expect(wrap('Press', 15)).toEqual(['Press']);
+  });
+
+  it('a supply with no transformer feeds the site children directly', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'sup', parent: 'site', kind: 'supply', name: 'Utility' },
+      { id: 'm1', parent: 'site', kind: 'meter' },
+    ]);
+    const m = layoutOneLine(h);
+    expect(m.branches).toHaveLength(1);
+    expect(m.branches[0]!.supply?.id).toBe('sup');
+    expect(m.branches[0]!.transformer).toBeNull();
+    expect(leaves(m)).toHaveLength(1);
+  });
+
+  it('lays out 1, 10 and 200 meters, 200 in under 500 ms', () => {
+    for (const n of [1, 10, 200]) {
+      const h = twoBranch(2, Math.ceil(n / 2));
+      const t0 = performance.now();
+      const m = layoutOneLine(h);
+      const ms = performance.now() - t0;
+      expect(leaves(m).length).toBe(2 * Math.ceil(n / 2));
+      expect(overlappingLeaves(m)).toEqual([]);
+      if (n === 200) expect(ms).toBeLessThan(500);
+    }
+    const flat200 = layoutOneLine(flat(200));
+    expect(leaves(flat200)).toHaveLength(200);
+  });
+});

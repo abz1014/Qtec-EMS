@@ -1,6 +1,6 @@
-import { V2Placeholder } from '@/app/shell/V2Page';
+import { AuditPage } from '../audit/AuditPage';
 
-/** Scaffold stub (X2.0). Owner: R1b. Replace the body; never re-create this file. */
+/** Setup > Audit (R1b). The route is gated `audit.read` (administrators). */
 export function AuditEntry() {
-  return <V2Placeholder />;
+  return <AuditPage />;
 }
