@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Ico } from './icons';
-import { type LibFolder, type LibItem, type V2Route } from './librarySpec';
+import { MY_FOLDER, type LibFolder, type LibItem, type V2Route } from './librarySpec';
 import { PopMenu, type PopItem } from './PopMenu';
 import { ConfirmDialog } from './library/ConfirmDialog';
 import {
@@ -20,9 +20,31 @@ const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =
   flat ? `/${tab}/${item.id}` : `/${tab}/${folder.id}/${item.id}`;
 
 /**
+ * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
+ * of any folder, else the tab root.
+ */
+export function afterDeletePath(
+  folders: readonly LibFolder[],
+  folderId: string | null,
+  deletedId: string,
+  spec: { tab: string; flat: boolean } = { tab: 'dashboards', flat: false },
+): string {
+  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i);
+  const own = folders.find((f) => f.id === folderId);
+  const sibling = own?.items.find((i) => i.id !== deletedId);
+  if (own && sibling) return href(own, sibling);
+  for (const f of folders) {
+    const first = f.items.find((i) => i.id !== deletedId);
+    if (first) return href(f, first);
+  }
+  return `/${spec.tab}`;
+}
+
+/**
  * The sliding left library panel (mockup `#library`): header with options and collapse, search, Back row,
  * numbered rows with a kebab menu, footer actions, and a 44 px rail when collapsed. Collapse is a user
- * action only, never automatic. Row actions are inert until the library task (C3) wires them.
+ * action only, never automatic. Row actions write through `library/actions.ts` (rename, duplicate, delete,
+ * copy); a missing callback disables its entry.
  */
 export function LibraryV2({
   route,
@@ -85,9 +107,11 @@ export function LibraryV2({
   const copyToMy = (item: LibItem) =>
     actions.onCopyToMy
       ? void actions.onCopyToMy(item)
-      : void run('copy', 'Copied to My Dashboards.', () =>
-          writes.copyItem(item, `Copy of ${item.name}`),
-        );
+      : void run('copy', 'Copied to My Dashboards.', async () => {
+          const created = await writes.copyItem(item, `Copy of ${item.name}`);
+          // The private copy opens straight away (mockup: it lands in My Dashboards).
+          nav(`/dashboards/${MY_FOLDER}/${encodeURIComponent(created.id)}`);
+        });
 
   const menuFor = (key: string, item: LibItem): PopItem[] => {
     if (item.system) {
@@ -104,12 +128,25 @@ export function LibraryV2({
               { label: '', sep: true },
             ]
           : []),
+        ...(spec?.tab === 'dashboards'
+          ? [{ label: 'Edit', disabled: true, title: 'Built-in dashboard: copy it to edit' }]
+          : []),
         { label: 'Rename', disabled: true, title: SYSTEM_REASON },
         { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
       ];
     }
     const noId = !item.apiId;
     return [
+      ...(spec?.tab === 'dashboards'
+        ? [
+            {
+              label: 'Edit',
+              disabled: noId,
+              title: noId ? NO_ID_REASON : undefined,
+              onClick: () => nav(`/dashboards/${key}?edit=1`),
+            },
+          ]
+        : []),
       {
         label: 'Rename',
         disabled: noId,
@@ -361,7 +398,8 @@ export function LibraryV2({
             setConfirmDel(null);
             void run('delete', 'Deleted.', async () => {
               await writes.deleteItem(item);
-              if (route.item === item.id) nav('/dashboards/plant-energy/summary');
+              if (route.item === item.id)
+                nav(afterDeletePath(folders, route.folder, item.id, spec));
             });
           }}
         />
