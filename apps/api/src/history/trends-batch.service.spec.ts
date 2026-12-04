@@ -170,7 +170,9 @@ describe('TrendsBatchService', () => {
     const r = await svc.batch(q('d-a1:~v_unbalance'));
     const s = r.series[0]!;
     expect(s.unit).toBe('%');
-    expect(s.note).toBe('computed from 1-min averages');
+    expect(s.note).toBe(
+      `computed from ${{ '1m': '1-min', '1h': '1-hour', '1d': '1-day' }[r.resolution]} averages`,
+    );
     expect(s.points[0]!.avg).toBeCloseTo(phaseUnbalancePct([230, 225, 235])!, 10);
     expect(s.points[1]!.avg).toBe(0);
     expect(s.points).toHaveLength(3);

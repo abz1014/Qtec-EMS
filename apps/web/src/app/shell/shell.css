@@ -212,8 +212,8 @@
   align-items: center;
   gap: 4px;
   text-decoration: none;
-  /* DEV-019: white text on a 0.16 white wash was 3.71:1; 0.05 gives 4.57:1 (WCAG AA). */
-  background: rgb(255 255 255 / 0.05);
+  /* DEV-019: white text on the 0.16 white wash was 3.71:1; a dark wash keeps the pill visible and passes AA. */
+  background: rgb(0 0 0 / 0.14);
   padding: 3px 9px;
   border-radius: var(--r-pill);
   font-weight: 600;

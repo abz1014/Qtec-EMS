@@ -90,7 +90,11 @@ function batch(q: URLSearchParams): Response {
       deviceId: r.deviceId,
       unit: isVirtual(s.tagKey) ? '%' : ts[0]!.unit,
       points: isVirtual(s.tagKey) ? unbalance(ts) : ts[0]!.points,
-      ...(isVirtual(s.tagKey) ? { note: 'computed from 1-min averages' } : {}),
+      ...(isVirtual(s.tagKey)
+        ? {
+            note: `computed from ${ts[0]!.resolution === '1m' ? '1-min' : ts[0]!.resolution === '1h' ? '1-hour' : '1-day'} averages`,
+          }
+        : {}),
     } as TrendSeriesResult;
   });
   return json({

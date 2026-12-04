@@ -46,11 +46,11 @@ test('deviation register parsing: ids, decisions, waiving rule', () => {
   assert.equal(normalizeRowId('x'), null);
 });
 
-test('the real register parses and DEV-001..020 are all present', async () => {
+test('the real register parses and DEV-001..021 are all present', async () => {
   const real = parseDeviations(await readFile(path.join(repo, 'docs', 'redesign', 'deviations.md'), 'utf8'));
-  for (let i = 1; i <= 20; i++) assert.ok(real.has(`DEV-${String(i).padStart(3, '0')}`), `DEV-${i}`);
+  for (let i = 1; i <= 21; i++) assert.ok(real.has(`DEV-${String(i).padStart(3, '0')}`), `DEV-${i}`);
   assert.equal(real.get('DEV-000').waives, false);
-  for (const id of ['DEV-017', 'DEV-018', 'DEV-019', 'DEV-020']) assert.equal(real.get(id).waives, true, `${id} is Approved`);
+  for (const id of ['DEV-017', 'DEV-018', 'DEV-019', 'DEV-020', 'DEV-021']) assert.equal(real.get(id).waives, true, `${id} is Approved`);
 });
 
 test('validateAllow: unapproved, unknown and malformed rows fail with a clear message', () => {
