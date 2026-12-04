@@ -544,7 +544,8 @@ export function buildAlarmWhere(
     return d.ph(params.length);
   };
   const where: string[] = [`a.site_id = ${add(siteId)}`];
-  const nowPh = add(now);
+  let nowPh = '';
+  const nowRef = (): string => (nowPh ||= add(now));
   const active = `a.state = 'active'`;
   const unacked = `a.acknowledged_at IS NULL`;
 
@@ -565,8 +566,9 @@ export function buildAlarmWhere(
   if (f.view !== 'all') where.push(`a.suppressed = ${d.falseLit}`);
 
   const shelved = f.shelved ?? 'exclude';
-  if (shelved === 'exclude') where.push(`(a.shelved_until IS NULL OR a.shelved_until <= ${nowPh})`);
-  else if (shelved === 'only') where.push(`a.shelved_until > ${nowPh}`);
+  if (shelved === 'exclude')
+    where.push(`(a.shelved_until IS NULL OR a.shelved_until <= ${nowRef()})`);
+  else if (shelved === 'only') where.push(`a.shelved_until > ${nowRef()}`);
 
   if (f.priority?.length) where.push(d.inList('a.priority', f.priority, add));
   if (f.category?.length) where.push(d.inList('a.category', f.category, add));
