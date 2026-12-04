@@ -107,7 +107,7 @@ export function energyView(
   doc: EnergyUsageReportDoc,
   cost: CostTile,
   factorKgPerKwh: number | null | undefined,
-  /** True when two sources measure the same thing: no grand total is shown then. */
+  /** True when the ticked sources overlapped; they were pruned (ancestor wins), so the total is right and a note says so. */
   overlap = false,
 ): ReportView {
   const grain = doc.rollup;
@@ -121,7 +121,7 @@ export function energyView(
   }));
   while (bins.length > 0 && bins[bins.length - 1]!.v === null) bins = bins.slice(0, -1);
 
-  const total = overlap ? null : sumOrNull(doc.sources.map((s) => s.total));
+  const total = sumOrNull(doc.sources.map((s) => s.total));
   const peak = bins.reduce<{ label: string; v: number } | null>(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
@@ -175,7 +175,10 @@ export function energyView(
     ]),
     totalRow: ['Total', Math.round(total ?? 0), 100],
     notes: overlap
-      ? [...doc.notes, 'Some selected sources measure the same energy, so no grand total is shown.']
+      ? [
+          ...doc.notes,
+          'Some selected meters are already included in a parent total and were counted once.',
+        ]
       : doc.notes,
   };
   if (doc.sources.length > 1)

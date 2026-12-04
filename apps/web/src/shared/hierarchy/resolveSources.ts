@@ -132,12 +132,14 @@ export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] 
  * The total meters that already measure `nodeId` without being its ancestor. A total meter under node N
  * measures N only, so it covers N's other direct children and everything below them; ticking it together
  * with one of those would count that energy twice. Every ancestor of `nodeId` is checked (not just the
- * nearest), a retired total covers nothing and a total is never covered by another total. Uses only direct
+ * nearest) and a retired total covers nothing. A total does not cover a sibling total, but does cover
+ * totals nested deeper below N (f1's own total under the incomer's transformer). Uses only direct
  * children and parent links (no look-through), so it holds however supply/transformer nodes are resolved.
  */
 export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] {
   const node = idx.byId.get(nodeId);
-  if (!node || (node.kind === 'meter' && node.isTotal)) return [];
+  if (!node) return [];
+  const isTotal = node.kind === 'meter' && node.isTotal;
   const out: string[] = [];
   let p = node.parentId;
   while (p !== null) {
@@ -146,6 +148,8 @@ export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] 
         k.kind === 'meter' &&
         k.isTotal &&
         k.id !== nodeId &&
+        // a total never covers a sibling total (two incomers of one transformer, say)
+        !(isTotal && k.parentId === node.parentId) &&
         k.deviceId &&
         !idx.retiredDeviceIds.has(k.deviceId)
       )

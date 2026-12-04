@@ -105,7 +105,7 @@ export type EnergyReportState =
       doc: EnergyUsageReportDoc;
       factor: number | null;
       cost: CostTile;
-      /** Two sources measure the same energy: no grand total may be shown. */
+      /** The ticked meters overlapped and were counted once. */
       overlap: boolean;
     };
 

@@ -111,14 +111,6 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(view.rows[0]![0]).toBe('04 Nov');
   });
 
-  it('overlapping sources get no grand total', async () => {
-    const { doc } = await build(['area-a', 'area-b']);
-    const v = energyView(doc, { state: 'unset' }, null, true);
-    expect(v.totalRow).toEqual(['Total', 0, 100]);
-    expect(v.kpis[0]!.v).toBe('—');
-    expect(v.notes.join(' ')).toMatch(/no grand total/);
-  });
-
   it('cost query: empty selection asks for the site total, unassigned-only has no cost', () => {
     expect(costQuery([], ['site1'], 1, 2)).toEqual({ nodeIds: [], from: 1, to: 2 });
     expect(costQuery(['unassigned:x'], ['unassigned:x'], 1, 2)).toBe('na');
@@ -140,14 +132,23 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     ).toBe('na');
   });
 
-  it('a ticked selection that overlaps is detected and the report shows no grand total', async () => {
+  it('a ticked selection that overlaps keeps its (pruned) grand total and says so in a note', async () => {
     const h = (await ask(hierarchyHandler, '/hierarchy'))!.body as HierarchyResponse;
     const ticked = ['area-a', 'm02'];
     expect(selectionOverlaps(ticked, h)).toBe(true);
-    const { doc } = await build(['area-a']);
+    const { doc, node } = await build(ticked);
+    const plain = energyView(doc, { state: 'unset' }, null, false);
     const v = energyView(doc, { state: 'unset' }, null, selectionOverlaps(ticked, h));
-    expect(v.kpis[0]!.v).toBe('—');
-    expect(v.notes.join(' ')).toMatch(/no grand total/);
-    expect(energyView(doc, { state: 'unset' }, null, false).kpis[0]!.v).not.toBe('—');
+    // counted once: the group's own figure, with m02 not added on top
+    expect(doc.sources.map((x) => x.id)).toEqual(['area-a']);
+    expect(v.kpis[0]!.v).toBe(plain.kpis[0]!.v);
+    expect(v.kpis[0]!.v).not.toBe('—');
+    expect(node('area-a')).toBeDefined();
+    expect(v.notes).toContain(
+      'Some selected meters are already included in a parent total and were counted once.',
+    );
+    expect(plain.notes).not.toContain(
+      'Some selected meters are already included in a parent total and were counted once.',
+    );
   });
 });

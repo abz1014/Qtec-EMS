@@ -181,10 +181,12 @@ describe('non-metered kinds', () => {
       unassigned: [],
       retired: [],
     } as typeof h;
-    it('totals never cover each other: two incomers both stay', () => {
+    it('sibling totals never cover each other; a total covers totals nested below its node', () => {
       expect(pruneNested(['i1', 'i2'], multi)).toEqual(['i1', 'i2']);
-      expect(pruneNested(['i1', 't1'], multi)).toEqual(['i1', 't1']);
+      expect(pruneNested(['i1', 't1'], multi)).toEqual(['i1']);
       expect(selectionOverlaps(['i1', 'i2'], multi)).toBe(false);
+      expect(selectionOverlaps(['i1', 't1'], multi)).toBe(true);
+      expect(pruneNested(['t1', 'm1'], multi)).toEqual(['t1']);
     });
     it('a total covers only the node it measures: i1 does not cover the other transformer', () => {
       expect(pruneNested(['i1', 'f3'], multi)).toEqual(['i1', 'f3']);
