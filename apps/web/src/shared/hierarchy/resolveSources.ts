@@ -21,12 +21,22 @@ export interface ResolvedSource {
   deviceIds: string[];
   /** Number of meters behind the value (`deviceIds.length`). */
   meterCount: number;
-  /** Always empty now: retired meters are never counted. Kept so callers need no change. */
+  /**
+   * Retired meters among `deviceIds`. Only a selection that is exactly one retired meter reads it (its own
+   * history); in any other selection or total retired meters are never counted, so this is empty.
+   */
   retiredDeviceIds: string[];
+  /** A retired meter was picked but not read: it never counts inside a multi-source selection or a total. */
+  retiredExcluded?: boolean;
 }
 
 /** "sum of 3 meters", "total meter", "meter", "no meters". */
-export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): string {
+export const RETIRED_NOT_COUNTED = 'Retired meter: not counted in totals';
+
+export function describeSource(
+  s: Pick<ResolvedSource, 'mode' | 'meterCount'> & { retiredExcluded?: boolean },
+): string {
+  if (s.retiredExcluded) return RETIRED_NOT_COUNTED;
   switch (s.mode) {
     case 'device':
       return 'meter';
@@ -92,11 +102,13 @@ export function isBalanceable(kind: HierarchyNode['kind']): boolean {
 export function resolveSources(
   selection: readonly string[],
   hierarchy: HierarchyResponse | HierarchyIndex,
-  extra?: { unassigned?: HierarchyResponse['unassigned'] },
+  extra?: { unassigned?: HierarchyResponse['unassigned']; aloneRetired?: boolean },
 ): ResolvedSource[] {
   const idx = 'byId' in hierarchy ? hierarchy : indexHierarchy(hierarchy);
   const unassigned = 'byId' in hierarchy ? extra?.unassigned : hierarchy.unassigned;
   const names = new Map((unassigned ?? []).map((d) => [d.id, d.name]));
+  // a selection that is exactly one retired meter reads that meter's own history; anywhere else it is excluded
+  const alone = extra?.aloneRetired ?? selection.length === 1;
   return selection.map((raw): ResolvedSource => {
     const make = (id: string, label: string, mode: ResolvedMode, ids: string[]): ResolvedSource => {
       const deviceIds = [...new Set(ids)];
@@ -116,6 +128,10 @@ export function resolveSources(
     const id = raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
     const node = idx.byId.get(id);
     if (!node) return make(raw, raw, 'unknown', []);
+    if (node.kind === 'meter' && node.deviceId && idx.retiredDeviceIds.has(node.deviceId)) {
+      if (alone) return make(raw, node.name, 'device', [node.deviceId]);
+      return { ...make(raw, node.name, 'empty', []), retiredExcluded: true };
+    }
     const ids: string[] = [];
     const mode = collect(idx, id, ids);
     return make(raw, node.name, mode, ids);

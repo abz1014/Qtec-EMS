@@ -86,7 +86,10 @@ export function resolveGadgetSources(
         meterCount: 1,
         retiredDeviceIds: [],
       };
-    const r = hierarchy ? resolveSources([s.id], hierarchy)[0] : undefined;
+    // a gadget whose only source is one retired meter reads that meter's own history
+    const r = hierarchy
+      ? resolveSources([s.id], hierarchy, { aloneRetired: kept.length === 1 })[0]
+      : undefined;
     return (
       r ?? {
         selectionId: s.id,

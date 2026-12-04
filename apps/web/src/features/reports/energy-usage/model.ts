@@ -23,7 +23,7 @@ import {
 } from '@/features/energy/model';
 import { toEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
-import { RETIRED_PREFIX, type ResolvedSource } from '@/shared/hierarchy';
+import { RETIRED_NOT_COUNTED, RETIRED_PREFIX, type ResolvedSource } from '@/shared/hierarchy';
 
 const DAY = 86_400_000;
 export const REPORT_TAG = 'e_act_del';
@@ -199,10 +199,15 @@ export function qualityNotes(
 ): string[] {
   const unit = doc.rollup === 'hour' ? 'hour' : doc.rollup === 'day' ? 'day' : 'month';
   const out: string[] = [];
-  doc.sources.forEach((s) => {
+  doc.sources.forEach((s, k) => {
     if (s.mode === 'unknown')
       out.push(`${s.label}: no longer in the hierarchy, so it has no data.`);
-    else if (s.mode === 'empty') out.push(`${s.label}: no meters below it, so it has no data.`);
+    else if (s.mode === 'empty')
+      out.push(
+        sources[k]?.retiredExcluded
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: no meters below it, so it has no data.`,
+      );
     else if (s.total === null) out.push(`${s.label}: no readings in this period.`);
     const bits: string[] = [];
     if (s.resetBuckets > 0)
@@ -217,6 +222,8 @@ export function qualityNotes(
     if (onlyPartial > 0) bits.push(`${plural(onlyPartial, unit)} only partly reported`);
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
+    if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
+      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
   });
   if (overlaps(doc, sources))
     out.push(
