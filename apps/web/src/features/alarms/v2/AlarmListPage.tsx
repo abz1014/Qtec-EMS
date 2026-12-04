@@ -1,0 +1,282 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { pruneNested, resolveSources, resolvedDeviceIds, useHierarchy } from '@/shared/hierarchy';
+import { useAuth } from '@/app/auth';
+import { useAlarmCounts } from '@/shared/alarms';
+import { PresetChart } from '@/design/charts/presets';
+import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
+import { useNow } from '../useNow';
+import { AckDialog } from './AckDialog';
+import { AlarmDrawer } from './AlarmDrawer';
+import { AlarmTable } from './AlarmTable';
+import { AlarmToolbar } from './AlarmToolbar';
+import type { AlarmV2Dto } from './contract';
+import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } from './hooks';
+import {
+  CSV_HEAD,
+  DEFAULT_TOOLBAR,
+  PRIORITY_LABEL,
+  ackProblem,
+  alarmMessage,
+  csvRows,
+  dailyCounts,
+  headerCounts,
+  isAcked,
+  type AlarmsPageDef,
+  type ToolbarState,
+} from './model';
+import type { RowsSink } from './EventsView';
+import './alarmsV2.css';
+
+const MAX_BULK = 500;
+/** Device filter for a source selection that has no meters: matches nothing. */
+const NO_DEVICE = '__none__';
+
+/** Active, Unacknowledged, History and By Priority: toolbar, table, acknowledge and the detail drawer. */
+export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: RowsSink }) {
+  const navigate = useNavigate();
+  const { can } = useAuth();
+  const canAck = can('alarms.ack');
+  const now = useNow(30_000);
+  const live = useLiveIndicator();
+  const headerStore = useAlarmCounts();
+  const [toolbar, setToolbar] = useState<ToolbarState>(DEFAULT_TOOLBAR);
+  const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const hierarchy = useHierarchy();
+  const priorityPage = page.id === 'priority';
+
+  const q = useAlarmList(page, toolbar, now);
+  const items = useMemo(() => flattenAlarms(q.data), [q.data]);
+  const counts = headerStore ?? q.data?.pages[0]?.counts ?? null;
+
+  // The By Priority page charts the whole 30 days: read every page (the API caps a list at 1000).
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, data } = q;
+  useEffect(() => {
+    if (priorityPage && hasNextPage && !isFetchingNextPage && (data?.pages.length ?? 0) < 10)
+      void fetchNextPage();
+  }, [priorityPage, hasNextPage, isFetchingNextPage, fetchNextPage, data]);
+
+  useEffect(() => {
+    onRows(CSV_HEAD, csvRows(items, now));
+  }, [items, now, onRows]);
+
+  const [open, setOpen] = useState<AlarmV2Dto | null>(null);
+  const [ackTarget, setAckTarget] = useState<AlarmV2Dto | 'all' | null>(null);
+  const [ackError, setAckError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const ackOne = useAckOne();
+  const bulk = useBulkAck();
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const unacked = useMemo(() => items.filter((a) => !isAcked(a)), [items]);
+  const closeAck = () => {
+    setAckTarget(null);
+    setAckError(null);
+  };
+
+  const submitAck = async (note: string) => {
+    if (ackTarget === null) return;
+    setAckError(null);
+    if (ackTarget === 'all') {
+      const ids = unacked.slice(0, MAX_BULK).map((a) => a.id);
+      try {
+        const r = await bulk.mutateAsync({ ids, ...(note ? { note } : {}) });
+        const problem = ackProblem(r.results);
+        if (problem) return setAckError(problem);
+        setToast(`${r.acked} alarm${r.acked === 1 ? '' : 's'} acknowledged`);
+        closeAck();
+      } catch (e) {
+        setAckError(e instanceof Error ? e.message : 'Could not acknowledge');
+      }
+      return;
+    }
+    const r = await ackOne.mutateAsync({
+      id: ackTarget.id,
+      revision: ackTarget.revision,
+      ...(note ? { note } : {}),
+    });
+    if (r.kind === 'ok') {
+      setToast(`Acknowledged ${alarmMessage(ackTarget)}`);
+      setOpen(null);
+      closeAck();
+    } else
+      setAckError(
+        r.kind === 'conflict'
+          ? ackProblem([{ id: ackTarget.id, outcome: 'conflict' }])!
+          : r.message,
+      );
+  };
+
+  // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
+  const onSources = (nodeIds: string[]) => {
+    setSourceIds(nodeIds);
+    const ids = hierarchy.data
+      ? resolvedDeviceIds(resolveSources(pruneNested(nodeIds, hierarchy.data), hierarchy.data))
+      : [];
+    setToolbar((t) => ({
+      ...t,
+      deviceIds: nodeIds.length === 0 ? [] : ids.length ? ids : [NO_DEVICE],
+    }));
+  };
+
+  const countText = `${items.length}${q.hasNextPage ? '+' : ''} alarm${items.length === 1 ? '' : 's'}`;
+  const csv = () =>
+    downloadCsv(`${page.csvId}-alarms.csv`, toCsv({ header: CSV_HEAD, rows: csvRows(items, now) }));
+  const hc = headerCounts(counts);
+
+  const table = (
+    <>
+      <AlarmToolbar
+        value={toolbar}
+        onChange={setToolbar}
+        history={page.id === 'history'}
+        countText={countText}
+        live={live}
+        unackedShown={unacked.length}
+        canAck={canAck}
+        onAckAll={() => setAckTarget('all')}
+        onCsv={csv}
+        onSources={onSources}
+        sourceIds={sourceIds}
+      />
+      <div className="alarms-scroll">
+        {q.isPending ? (
+          <div className="alarms-empty" aria-busy="true">
+            Loading alarms...
+          </div>
+        ) : q.isError ? (
+          <div className="alarms-empty" role="alert">
+            Could not load alarms.{' '}
+            <button type="button" className="alarms-mini" onClick={() => void q.refetch()}>
+              Retry
+            </button>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="alarms-empty">No alarms match the current filters.</div>
+        ) : (
+          <AlarmTable
+            items={items}
+            now={now}
+            grouped={priorityPage}
+            canAck={canAck}
+            onAck={(a) => setAckTarget(a)}
+            onOpen={setOpen}
+            onTrend={(href) => navigate(href)}
+          />
+        )}
+        {q.hasNextPage && !priorityPage && (
+          <div className="alarms-foot">
+            <button
+              type="button"
+              className="alarms-btn"
+              disabled={q.isFetchingNextPage}
+              onClick={() => void q.fetchNextPage()}
+            >
+              {q.isFetchingNextPage ? 'Loading...' : 'Load more'}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className={`alarms-wrap${priorityPage ? ' alarms-flow' : ''}`}>
+      {page.id === 'active' && (
+        <div className="alarms-bar" style={{ paddingTop: 4 }}>
+          <span className="alarms-count">Active now (same as top-bar counters):</span>
+          <span className="alarms-pri H">H {hc.H}</span>
+          <span className="alarms-pri M">M {hc.M}</span>
+          <span className="alarms-pri L">L {hc.L}</span>
+        </div>
+      )}
+      {priorityPage ? <PriorityExtras items={items} now={now} /> : null}
+      {priorityPage ? (
+        <div
+          style={{ display: 'flex', flexDirection: 'column', flex: '1 0 380px', minHeight: 380 }}
+        >
+          {table}
+        </div>
+      ) : (
+        table
+      )}
+      {open && (
+        <AlarmDrawer
+          alarm={open}
+          now={now}
+          canAck={canAck}
+          onAck={(a) => setAckTarget(a)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {ackTarget !== null && (
+        <AckDialog
+          count={ackTarget === 'all' ? Math.min(unacked.length, MAX_BULK) : 1}
+          label={
+            ackTarget === 'all'
+              ? undefined
+              : `${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`
+          }
+          busy={ackOne.isPending || bulk.isPending}
+          error={ackError}
+          onSubmit={(n) => void submitAck(n)}
+          onClose={closeAck}
+        />
+      )}
+      {toast && (
+        <div className="alarms-toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Tiles (30-day totals by priority) and the stacked daily chart of the By Priority page. */
+function PriorityExtras({ items, now }: { items: readonly AlarmV2Dto[]; now: number }) {
+  const daily = useMemo(() => dailyCounts(items, now), [items, now]);
+  const tiles = (['high', 'medium', 'low'] as const).map((p) => ({
+    p,
+    total: items.filter((a) => a.priority === p).length,
+    active: items.filter((a) => a.priority === p && a.state === 'active').length,
+  }));
+  const letter = { high: 'H', medium: 'M', low: 'L' } as const;
+  const color = { high: '#da5a5a', medium: '#e6a423', low: '#4f86d9' } as const;
+  return (
+    <>
+      <div className="alarms-tiles">
+        {tiles.map((t) => (
+          <div key={t.p} className={`alarms-tile ${letter[t.p]}`}>
+            <b>{t.total}</b>
+            <div>
+              <div>{PRIORITY_LABEL[t.p]} priority</div>
+              <span>last 30 days, {t.active} active now</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="alarms-chartbox">
+        <PresetChart
+          preset="stackedBar"
+          height="100%"
+          ariaLabel="Alarms per day by priority, last 30 days"
+          data={{
+            categories: daily.categories,
+            yName: 'Alarms',
+            unit: '',
+            series: (['high', 'medium', 'low'] as const).map((p) => ({
+              name: PRIORITY_LABEL[p],
+              data: daily.series[p],
+              color: color[p],
+            })),
+          }}
+        />
+      </div>
+    </>
+  );
+}

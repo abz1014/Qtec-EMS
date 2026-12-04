@@ -1,0 +1,497 @@
+/* Alarms v2: literal port of the mockup's alarms.js style block (class names unchanged), scoped under
+   .alarms-wrap so the shell reset `.ems-v2 button { color: inherit }` does not win. */
+.alarms-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+.alarms-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.alarms-wrap.alarms-flow {
+  overflow: auto;
+}
+.alarms-wrap .alarms-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+  padding-top: 6px;
+}
+.alarms-wrap .alarms-bar .alarms-grow {
+  flex: 1 1 20px;
+}
+.alarms-wrap .alarms-chip {
+  border: 1px solid var(--line-solid);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-pill);
+  padding: 3px 11px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.alarms-wrap .alarms-chip:hover {
+  background: var(--head);
+}
+.alarms-wrap .alarms-chip.on {
+  background: var(--brand-bg);
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  font-weight: 600;
+}
+.alarms-wrap .alarms-sel,
+.alarms-wrap .alarms-search {
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  background: var(--surface);
+  color: var(--ink);
+  height: 27px;
+}
+.alarms-wrap .alarms-search {
+  width: 190px;
+}
+.alarms-wrap .alarms-btn {
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 0 10px;
+  height: 27px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.alarms-wrap .alarms-btn:hover {
+  background: var(--head);
+}
+.alarms-wrap .alarms-btn.pri {
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
+  color: #fff;
+}
+.alarms-wrap .alarms-btn.pri:hover {
+  background: var(--brand-dark);
+}
+.alarms-wrap .alarms-btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+.alarms-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.alarms-tbl th {
+  position: sticky;
+  top: 0;
+  background: var(--head);
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line-solid);
+  white-space: nowrap;
+  z-index: 1;
+}
+.alarms-tbl td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+  vertical-align: middle;
+}
+.alarms-tbl tr:hover td {
+  background: #f7f9fc;
+}
+.alarms-tbl td.alarms-msg {
+  min-width: 190px;
+}
+.alarms-tbl td.alarms-nw {
+  white-space: nowrap;
+}
+.alarms-tbl td.alarms-act {
+  white-space: nowrap;
+  text-align: right;
+}
+.alarms-tbl a {
+  color: #2a62b8;
+  text-decoration: none;
+}
+.alarms-tbl a:hover {
+  text-decoration: underline;
+}
+.alarms-pri {
+  display: inline-block;
+  min-width: 22px;
+  text-align: center;
+  border-radius: var(--r-sm);
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.alarms-pri.H {
+  background: #b83a3a;
+}
+.alarms-pri.M {
+  background: #8c5e00;
+}
+.alarms-pri.L {
+  background: #2f67bd;
+}
+.alarms-pri.I {
+  background: #5c6670;
+}
+.alarms-st {
+  display: inline-block;
+  border-radius: var(--r-pill);
+  padding: 1px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.alarms-st.active {
+  background: var(--bad-bg);
+  color: var(--bad-text);
+}
+.alarms-st.cleared {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+.alarms-ack {
+  color: var(--ok-text);
+  font-weight: 700;
+}
+.alarms-noack {
+  color: var(--muted-2);
+}
+.alarms-wrap .alarms-mini {
+  font: inherit;
+  font-size: 11.5px;
+  border: 1px solid var(--line-solid);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  padding: 2px 8px;
+  cursor: pointer;
+  margin-left: 4px;
+  color: var(--ink);
+}
+.alarms-wrap .alarms-mini:hover {
+  background: var(--head);
+}
+.alarms-wrap .alarms-mini.pri {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  font-weight: 600;
+}
+.alarms-empty {
+  padding: 30px;
+  text-align: center;
+  color: var(--muted);
+}
+.alarms-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+.alarms-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.alarms-tile {
+  border: 1px solid var(--hairline);
+  border-left: 5px solid var(--muted);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
+  background: var(--surface);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.alarms-tile.H {
+  border-left-color: var(--p-hi);
+}
+.alarms-tile.M {
+  border-left-color: var(--p-med);
+}
+.alarms-tile.L {
+  border-left-color: var(--p-lo);
+}
+.alarms-tile b {
+  font-size: 26px;
+  line-height: 1;
+}
+.alarms-tile span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.alarms-chartbox {
+  height: 210px;
+  flex: none;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  padding: 4px;
+  background: var(--surface);
+  position: relative;
+}
+.alarms-chartbox .chart {
+  width: 100%;
+  height: 100%;
+}
+.alarms-grp td {
+  background: var(--head);
+  font-weight: 700;
+  color: var(--ink);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-solid);
+}
+.alarms-tl {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px;
+}
+.alarms-tl li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--hairline-soft);
+  position: relative;
+}
+.alarms-tl .alarms-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 4px;
+  background: var(--nd);
+}
+.alarms-tl .alarms-dot.fail {
+  background: var(--bad);
+}
+.alarms-tl .alarms-dot.ok {
+  background: var(--ok);
+}
+.alarms-tl .alarms-dot.cfg {
+  background: var(--warn);
+}
+.alarms-tl .alarms-dot.svc {
+  background: var(--info);
+}
+.alarms-tl .alarms-tm {
+  flex: none;
+  width: 150px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.alarms-tl .alarms-cat {
+  flex: none;
+  width: 130px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.alarms-tl .alarms-tx {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- additions of the redesign (nothing here changes a mockup box) ---- */
+.alarms-wrap .alarms-msgbtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.alarms-wrap .alarms-msgbtn:hover {
+  text-decoration: underline;
+}
+.alarms-wrap .alarms-msgbtn:focus-visible,
+.alarms-wrap .alarms-btn:focus-visible,
+.alarms-wrap .alarms-mini:focus-visible,
+.alarms-wrap .alarms-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.alarms-wrap .alarms-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.alarms-wrap .alarms-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-2);
+  display: inline-block;
+}
+.alarms-wrap .alarms-live.on {
+  color: var(--ok-text);
+}
+.alarms-wrap .alarms-live.on i {
+  background: var(--ok);
+}
+.alarms-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--hairline-soft);
+}
+.alarms-wrap .alarms-occ {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: 4px;
+}
+.alarms-ackdlg textarea {
+  width: 100%;
+  min-height: 64px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 6px 8px;
+  box-sizing: border-box;
+}
+.alarms-ackdlg .alarms-err {
+  color: var(--bad-text);
+  font-size: 12.5px;
+  margin: 6px 0 0;
+}
+.alarms-ackdlg .alarms-dlg-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.alarms-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  background: #2b343b;
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  z-index: 60;
+  box-shadow: var(--sh);
+}
+.alarms-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100vw);
+  background: #fff;
+  border-left: 1px solid var(--line-solid);
+  box-shadow: -6px 0 20px rgb(0 0 0 / 0.12);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.alarms-drawer header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.alarms-drawer header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+}
+.alarms-drawer .alarms-dbody {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 14px;
+}
+.alarms-drawer dl {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 5px 10px;
+  margin: 0 0 12px;
+}
+.alarms-drawer dt {
+  color: var(--muted);
+}
+.alarms-drawer dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.alarms-drawer h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+.alarms-drawer ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.alarms-drawer ol li {
+  display: flex;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.alarms-drawer .alarms-tt {
+  flex: none;
+  width: 132px;
+  color: var(--muted);
+}
+.alarms-drawer footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--hairline);
+}
+.alarms-drawer .alarms-btn,
+.alarms-drawer .alarms-lnk {
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 0 10px;
+  height: 27px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  text-decoration: none;
+}
+.alarms-drawer .alarms-btn.pri {
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
+  color: #fff;
+}

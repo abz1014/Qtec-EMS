@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useAlarmPollInterval } from '@/shared/alarms';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -278,15 +279,16 @@ export function useEnergyBalance(p: BalanceParams | null) {
   });
 }
 
-/** Alarm polling period. The API evaluates every 2 s; 5 s keeps the header counters well inside 15 s. */
-export const ALARM_REFETCH_MS = 5_000;
-
-/** Active alarms and the High/Medium/Low counts of the site. */
+/**
+ * Active alarms and the High/Medium/Low counts of the site. Polls only while the SSE stream is down
+ * (`useAlarmPollInterval`: off while it is up, 15 s fallback), because alarm frames refresh the lists.
+ */
 export function useActiveAlarms(siteId: string | undefined) {
+  const refetchInterval = useAlarmPollInterval();
   return useQuery({
     queryKey: ['alarms', 'active', siteId ?? null] as const,
     queryFn: ({ signal }) => api.alarmsActive(siteId, signal),
-    refetchInterval: ALARM_REFETCH_MS,
+    refetchInterval,
     enabled: siteId !== undefined,
   });
 }

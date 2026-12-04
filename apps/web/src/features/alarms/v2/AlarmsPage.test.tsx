@@ -1,0 +1,318 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '@/app/auth';
+import { backend } from '@/features/setup/testBackend';
+import {
+  createAlarmsV2Handler,
+  bumpMockAlarmRevision,
+  mockAlarmRevision,
+  resetMockAlarmRevisions,
+} from '@/shared/api/mock/handlers/alarms';
+import { mockHandlers } from '@/shared/api/mock/handlers';
+import type { AlarmV2Dto } from './contract';
+import { AlarmsPage } from './AlarmsPage';
+import { alarm } from './testData';
+
+const NOW = Date.parse('2026-12-03T16:16:29Z');
+let store: AlarmV2Dto[] = [];
+let calls: {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  body: unknown;
+  headers: Headers;
+}[] = [];
+let events: unknown[] = [];
+
+const server = createAlarmsV2Handler({
+  alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
+  ack: (id, note) => {
+    const a = store.find((x) => x.id === id);
+    if (!a) return false;
+    a.acknowledgedAt = '2026-12-03T16:00:00.000Z';
+    a.acknowledgedBy = 'operator';
+    a.ackNote = note;
+    a.ackState = a.state === 'active' ? 'active_acked' : 'normal';
+    return true;
+  },
+  now: () => NOW,
+});
+
+function boot(role: 'operator' | 'viewer', path: string) {
+  const { qc } = backend(role);
+  calls = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    const p = url.pathname.replace('/api/v1', '');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    const headers = new Headers(init?.headers);
+    calls.push({ method, path: p, query: url.searchParams, body, headers });
+    if (p === '/events')
+      return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
+    const ctx = { path: p, url, method, body, headers };
+    const r = server(ctx) ?? mockHandlers.map((h) => h(ctx)).find(Boolean);
+    return r ?? new Response('{}', { status: 404 });
+  });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider>
+          <AlarmsPage />
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+  resetMockAlarmRevisions();
+  events = [];
+  store = [
+    alarm({
+      id: 'a1',
+      priority: 'high',
+      deviceName: 'Main Incomer',
+      deviceId: 'm01',
+      nodePath: 'Demo Plant / Transformer 11/0.4 kV / Main Incomer',
+      startedAt: '2026-12-03T06:00:00Z',
+      detail: { message: 'Demand above 90 % of contract MDI' },
+      ruleType: 'demand_mdi',
+      kind: 'demand_mdi',
+      unit: 'kW',
+      peakValue: 1035,
+      lastValue: 1035,
+      threshold: 990,
+    }),
+    alarm({ id: 'a2', priority: 'medium' }),
+    alarm({
+      id: 'a3',
+      priority: 'low',
+      acknowledgedAt: '2026-12-03T09:00:00Z',
+      acknowledgedBy: 'operator',
+      ackState: 'active_acked',
+      deviceName: 'Compressor B1',
+      detail: { message: 'Power factor below 0.90' },
+      ruleType: 'power_factor',
+      kind: 'power_factor',
+    }),
+    alarm({
+      id: 'c1',
+      priority: 'high',
+      state: 'cleared',
+      clearedAt: '2026-12-03T07:20:00Z',
+      startedAt: '2026-12-03T07:00:00Z',
+      ackState: 'rtn_unacked',
+      detail: { message: 'Frequency low' },
+      ruleType: 'frequency',
+      kind: 'frequency',
+    }),
+  ];
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const rowOf = (id: string) => document.querySelector<HTMLElement>(`tr[data-id="${id}"]`)!;
+
+describe('views', () => {
+  it('Active lists active alarms with the AD-B3 summary line', async () => {
+    boot('operator', '/alarms/active');
+    expect(await screen.findByRole('heading', { name: 'Active Alarms' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(3));
+    expect(rowOf('c1')).toBeNull();
+    expect(screen.getByText('3 alarms')).toBeInTheDocument();
+    // active or returned-unacknowledged: H 2 (a1, c1), M 1, L 1 (acknowledged but still active)
+    expect(screen.getByText('H 2')).toBeInTheDocument();
+    expect(screen.getByText('M 1')).toBeInTheDocument();
+    expect(screen.getByText('L 1')).toBeInTheDocument();
+    expect(within(rowOf('a1')).getByText('1,035 kW vs 990 kW')).toBeInTheDocument();
+    expect(within(rowOf('a1')).getByText('Transformer 11/0.4 kV')).toBeInTheDocument();
+    expect(within(rowOf('a1')).getByText('ongoing 10.3 h')).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/alarms')!.query.get('view')).toBe('active');
+  });
+
+  it('Unacknowledged includes cleared alarms nobody acknowledged', async () => {
+    boot('operator', '/alarms/unacked');
+    expect(
+      await screen.findByRole('heading', { name: 'Unacknowledged Alarms' }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(rowOf('c1')).not.toBeNull());
+    expect(rowOf('a3')).toBeNull();
+    expect(within(rowOf('c1')).getByText('Cleared')).toBeInTheDocument();
+  });
+
+  it('History offers Monday-based periods and sends no "from" for All available', async () => {
+    boot('operator', '/alarms/history');
+    await screen.findByRole('heading', { name: 'Alarm History' });
+    const sel = await screen.findByLabelText('Period');
+    expect([...(sel as HTMLSelectElement).options].map((o) => o.text)).toEqual([
+      'Last 24 hours',
+      'Last 7 days',
+      'This week',
+      'Last 30 days',
+      'This month',
+      'All available',
+    ]);
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/alarms')!.query.get('view')).toBe('recent'),
+    );
+    expect(calls.find((c) => c.path === '/alarms')!.query.get('from')).not.toBeNull();
+    calls = [];
+    fireEvent.change(sel, { target: { value: 'all' } });
+    await waitFor(() => expect(calls.some((c) => c.path === '/alarms')).toBe(true));
+    expect(calls.find((c) => c.path === '/alarms')!.query.has('from')).toBe(false);
+  });
+
+  it('By Priority shows 30-day tiles and groups the table by priority', async () => {
+    boot('operator', '/alarms/priority');
+    await screen.findByRole('heading', { name: 'Alarms by Priority' });
+    expect(await screen.findByText('High priority - 2')).toBeInTheDocument();
+    expect(screen.getByText('Medium priority - 1')).toBeInTheDocument();
+    expect(screen.getByText('High priority', { selector: 'div' })).toBeInTheDocument();
+    expect(screen.getAllByText('last 30 days, 1 active now', { exact: false })).toHaveLength(3);
+    expect(document.querySelectorAll('.alarms-tile b')).toHaveLength(3);
+    expect([...document.querySelectorAll('.alarms-tile b')].map((b) => b.textContent)).toEqual([
+      '2',
+      '1',
+      '1',
+    ]);
+  });
+
+  it('toolbar filters go to the API: priority chip, kind, search (after a pause)', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    calls = [];
+    fireEvent.click(screen.getByRole('button', { name: /High/ }));
+    await waitFor(() => expect(calls.at(-1)?.query.get('priority')).toBe('high'));
+    fireEvent.change(screen.getByLabelText('Kind filter'), { target: { value: 'demand_mdi' } });
+    await waitFor(() => expect(calls.at(-1)?.query.get('kind')).toBe('demand_mdi'));
+    fireEvent.change(screen.getByLabelText('Search alarms'), { target: { value: 'incomer' } });
+    await waitFor(() => expect(calls.at(-1)?.query.get('q')).toBe('incomer'));
+    await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(1));
+  });
+});
+
+describe('acknowledge', () => {
+  it('sends If-Match and the note, then shows the alarm acknowledged', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
+    fireEvent.change(screen.getByLabelText(/Note/), { target: { value: 'Checked on site' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/alarms/a2/ack')).toBe(true),
+    );
+    const c = calls.find((x) => x.path === '/alarms/a2/ack')!;
+    expect(c.headers.get('If-Match')).toBe('1');
+    expect(c.body).toEqual({ note: 'Checked on site' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Acknowledged');
+    await waitFor(() =>
+      expect(within(rowOf('a2')).queryByRole('button', { name: /^Acknowledge/ })).toBeNull(),
+    );
+  });
+
+  it('a 409 keeps the dialog open with a message and refreshes the list', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    // Someone else acknowledged it after this page loaded: its revision moved on.
+    store.find((a) => a.id === 'a2')!.acknowledgedAt = '2026-12-03T15:00:00Z';
+    store.find((a) => a.id === 'a2')!.ackState = 'active_acked';
+    bumpMockAlarmRevision('a2');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/changed this alarm/);
+    await waitFor(() =>
+      expect(within(rowOf('a2')).queryByRole('button', { name: /^Acknowledge/ })).toBeNull(),
+    );
+    expect(screen.getByRole('dialog', { name: 'Acknowledge alarm' })).toBeInTheDocument();
+  });
+
+  it('"Acknowledge all shown" acknowledges every unacknowledged row in one call', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge all shown' }));
+    expect(screen.getByRole('dialog', { name: 'Acknowledge 2 alarms' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/alarms/ack')).toBe(true));
+    expect(
+      (calls.find((c) => c.path === '/alarms/ack')!.body as { ids: string[] }).ids.sort(),
+    ).toEqual(['a1', 'a2']);
+    expect(await screen.findByRole('status')).toHaveTextContent('2 alarms acknowledged');
+  });
+
+  it('a viewer cannot acknowledge', async () => {
+    boot('viewer', '/alarms/active');
+    await screen.findByText('3 alarms');
+    expect(screen.queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+  });
+});
+
+describe('detail drawer', () => {
+  it('opens from the message with transitions and links to the trend window and the device', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(
+      within(rowOf('a1')).getByRole('button', { name: 'Demand above 90 % of contract MDI' }),
+    );
+    const dlg = await screen.findByRole('dialog', { name: /Alarm Demand above 90/ });
+    expect(await within(dlg).findByText('Picked up')).toBeInTheDocument();
+    const trend = within(dlg).getByRole('link', { name: 'Open trend' });
+    const u = new URL(trend.getAttribute('href')!, 'http://x');
+    expect(u.pathname).toBe('/trends/demand-mdi');
+    expect(Number(u.searchParams.get('from'))).toBe(Date.parse('2026-12-03T05:30:00Z'));
+    expect(u.searchParams.get('mark')).toBe('990');
+    expect(within(dlg).getByRole('link', { name: 'Open device' })).toHaveAttribute(
+      'href',
+      '/diagrams/device/m01',
+    );
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Alarm Demand/ })).toBeNull());
+  });
+});
+
+describe('system events', () => {
+  it('merges the event feed with communication alarms and filters by category', async () => {
+    events = [
+      {
+        id: 'e1',
+        time: '2026-12-03T05:00:00Z',
+        deviceId: 'm06',
+        kind: 'counter_reset',
+        detail: {},
+      },
+      {
+        id: 'e2',
+        time: '2026-12-03T04:00:00Z',
+        deviceId: null,
+        kind: 'service_start',
+        detail: { message: 'Collector service started' },
+      },
+      { id: 'e3', time: '2026-12-03T03:00:00Z', deviceId: 'm06', kind: 'comm_fail', detail: {} },
+    ];
+    store.push(
+      alarm({
+        id: 'h1',
+        category: 'system_health',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        deviceName: 'Cooling Fan B3',
+        priority: 'high',
+        startedAt: '2026-12-03T02:12:00Z',
+      }),
+    );
+    boot('operator', '/alarms/events');
+    await screen.findByRole('heading', { name: 'System Events' });
+    expect(await screen.findByText('Communication failed: Cooling Fan B3')).toBeInTheDocument();
+    expect(screen.getByText('Collector service started')).toBeInTheDocument();
+    expect(screen.getByText('Meter counter reset detected (m06)')).toBeInTheDocument();
+    expect(screen.getByText('3 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
+    fireEvent.change(screen.getByLabelText('Event category'), { target: { value: 'Service' } });
+    expect(screen.getByText('1 events')).toBeInTheDocument();
+  });
+});

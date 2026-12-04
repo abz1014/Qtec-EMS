@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react';
+import { Dialog } from '@/design';
+import { SourcesPicker } from '@/shared/hierarchy';
+import { ALARM_PAGE_SIZES, type AlarmCategory, type AlarmPriorityV2 } from '@qtech-ems/contracts';
+import {
+  CATEGORY_LABELS,
+  CHIP_PRIORITIES,
+  HISTORY_PERIODS,
+  KIND_FILTER_KEYS,
+  KIND_LABELS,
+  PRIORITY_LABEL,
+  PRIORITY_LETTER,
+  type HistoryPeriodId,
+  type ToolbarState,
+} from './model';
+
+export interface AlarmToolbarProps {
+  value: ToolbarState;
+  onChange: (next: ToolbarState) => void;
+  history: boolean;
+  /** "6 alarms" text. */
+  countText: string;
+  live: boolean;
+  unackedShown: number;
+  canAck: boolean;
+  onAckAll: () => void;
+  onCsv: () => void;
+  /** Hide the filters the By Priority page does not use (it groups by priority itself). */
+  hidePriority?: boolean;
+  /** Resolve picked node ids to device ids (the hierarchy lives in the picker's query). */
+  onSources: (nodeIds: string[]) => void;
+  sourceIds: readonly string[];
+}
+
+/** Toolbar of the mockup (chips, kind, [period], search, count, spacer, ack-all, CSV) plus category, sources, page size, live. */
+export function AlarmToolbar(p: AlarmToolbarProps) {
+  const { value: v, onChange } = p;
+  const [q, setQ] = useState(v.q);
+  const [pick, setPick] = useState(false);
+  const [draft, setDraft] = useState<string[]>([]);
+
+  // Search is applied after a short pause so the API is not called per keystroke.
+  useEffect(() => {
+    if (q === v.q) return;
+    const t = setTimeout(() => onChange({ ...v, q }), 250);
+    return () => clearTimeout(t);
+  }, [q, v, onChange]);
+
+  const toggle = (pri: AlarmPriorityV2) =>
+    onChange({
+      ...v,
+      priority: v.priority.includes(pri)
+        ? v.priority.filter((x) => x !== pri)
+        : [...v.priority, pri],
+    });
+
+  return (
+    <div className="alarms-bar">
+      {CHIP_PRIORITIES.map((pri) => {
+        const on = v.priority.includes(pri);
+        return (
+          <button
+            key={pri}
+            type="button"
+            className={`alarms-chip${on ? ' on' : ''}`}
+            aria-pressed={on}
+            onClick={() => toggle(pri)}
+          >
+            <span className={`alarms-pri ${PRIORITY_LETTER[pri]}`}>{PRIORITY_LETTER[pri]}</span>
+            {PRIORITY_LABEL[pri]}
+          </button>
+        );
+      })}
+      <select
+        className="alarms-sel"
+        aria-label="Kind filter"
+        value={v.kind}
+        onChange={(e) => onChange({ ...v, kind: e.target.value })}
+      >
+        <option value="">All kinds</option>
+        {KIND_FILTER_KEYS.map((k) => (
+          <option key={k} value={k}>
+            {KIND_LABELS[k]}
+          </option>
+        ))}
+      </select>
+      {p.history && (
+        <select
+          className="alarms-sel"
+          aria-label="Period"
+          value={v.period}
+          onChange={(e) => onChange({ ...v, period: e.target.value as HistoryPeriodId })}
+        >
+          {HISTORY_PERIODS.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      )}
+      <input
+        className="alarms-search"
+        type="search"
+        placeholder="Search meter, message..."
+        aria-label="Search alarms"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <span className="alarms-count" aria-live="polite">
+        {p.countText}
+      </span>
+      <span className="alarms-grow" />
+      <span
+        className={`alarms-live${p.live ? ' on' : ''}`}
+        title={p.live ? 'Updates arrive live' : 'Refreshing every 15 s'}
+      >
+        <i aria-hidden="true" />
+        {p.live ? 'Live' : 'Polling'}
+      </span>
+      <select
+        className="alarms-sel"
+        aria-label="Category filter"
+        value={v.category}
+        onChange={(e) => onChange({ ...v, category: e.target.value })}
+      >
+        <option value="">All categories</option>
+        {(Object.keys(CATEGORY_LABELS) as AlarmCategory[]).map((c) => (
+          <option key={c} value={c}>
+            {CATEGORY_LABELS[c]}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className={`alarms-chip${p.sourceIds.length ? ' on' : ''}`}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setDraft([...p.sourceIds]);
+          setPick(true);
+        }}
+      >
+        {p.sourceIds.length ? `Sources (${p.sourceIds.length})` : 'Sources'}
+      </button>
+      <select
+        className="alarms-sel"
+        aria-label="Rows per page"
+        value={v.pageSize}
+        onChange={(e) =>
+          onChange({ ...v, pageSize: Number(e.target.value) as ToolbarState['pageSize'] })
+        }
+      >
+        {ALARM_PAGE_SIZES.map((n) => (
+          <option key={n} value={n}>
+            {n} rows
+          </option>
+        ))}
+      </select>
+      {p.canAck && (
+        <button
+          type="button"
+          className="alarms-btn"
+          disabled={p.unackedShown === 0}
+          onClick={p.onAckAll}
+        >
+          Acknowledge all shown
+        </button>
+      )}
+      <button type="button" className="alarms-btn" onClick={p.onCsv}>
+        Export CSV
+      </button>
+      <Dialog open={pick} onClose={() => setPick(false)} title="Filter by sources">
+        <SourcesPicker value={draft} onChange={setDraft} />
+        <div
+          className="alarms-dlg-btns"
+          style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}
+        >
+          <button type="button" className="q-btn ghost" onClick={() => setPick(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="q-btn primary"
+            onClick={() => {
+              p.onSources(draft);
+              setPick(false);
+            }}
+          >
+            Apply
+          </button>
+        </div>
+      </Dialog>
+    </div>
+  );
+}

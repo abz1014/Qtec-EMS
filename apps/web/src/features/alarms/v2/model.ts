@@ -1,0 +1,409 @@
+import {
+  resolvePeriod,
+  siteParts,
+  startOfSiteDay,
+  type AlarmListQuery,
+  type AlarmView,
+  type PeriodPreset,
+} from '@qtech-ems/contracts';
+import { fmtNumber } from '@/shared/lib/format';
+import type { AlarmAckResult, AlarmCountsDto, AlarmPriorityV2, AlarmV2Dto } from './contract';
+
+/** The five pages of the Alarms tab (mockup `alarms.js`). `path` is the real route, `slug` the library id. */
+export type AlarmsPageId = 'active' | 'unacked' | 'history' | 'priority' | 'events';
+
+export interface AlarmsPageDef {
+  id: AlarmsPageId;
+  title: string;
+  path: string;
+  /** `GET /alarms?view=`; null for System Events (events feed plus communication alarms). */
+  apiView: AlarmView | null;
+  /** Base of the CSV file name. */
+  csvId: string;
+}
+
+export const ALARMS_PAGES: readonly AlarmsPageDef[] = [
+  {
+    id: 'active',
+    title: 'Active Alarms',
+    path: '/alarms/active',
+    apiView: 'active',
+    csvId: 'active',
+  },
+  {
+    id: 'unacked',
+    title: 'Unacknowledged Alarms',
+    path: '/alarms/unacked',
+    apiView: 'unacked',
+    csvId: 'unacknowledged',
+  },
+  {
+    id: 'history',
+    title: 'Alarm History',
+    path: '/alarms/history',
+    apiView: 'recent',
+    csvId: 'history',
+  },
+  {
+    id: 'priority',
+    title: 'Alarms by Priority',
+    path: '/alarms/priority',
+    apiView: 'recent',
+    csvId: 'by-priority',
+  },
+  {
+    id: 'events',
+    title: 'System Events',
+    path: '/alarms/events',
+    apiView: null,
+    csvId: 'system-events',
+  },
+];
+
+/** Page of a pathname. `/alarms/unacknowledged` (plan rev 3 path) is accepted as an alias of `unacked`. */
+export function pageFromPath(pathname: string): AlarmsPageDef {
+  const seg = /^\/alarms\/([^/?#]+)/.exec(pathname)?.[1] ?? 'active';
+  const id: string = seg === 'unacknowledged' ? 'unacked' : seg;
+  return ALARMS_PAGES.find((p) => p.id === id) ?? ALARMS_PAGES[0]!;
+}
+
+// ---------------------------------------------------------------------------------------------- labels
+
+export const PRIORITY_LETTER: Record<AlarmPriorityV2, string> = {
+  high: 'H',
+  medium: 'M',
+  low: 'L',
+  info: 'I',
+};
+export const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  info: 'Info',
+};
+/** Priorities offered as chips (the mockup's three; `info` alarms are reachable through the kind filter). */
+export const CHIP_PRIORITIES: readonly AlarmPriorityV2[] = ['high', 'medium', 'low'];
+
+/** Kind filter options, in the mockup's order; the v2 rule types follow. */
+export const KIND_LABELS: Record<string, string> = {
+  voltage_ln: 'Voltage (L-N)',
+  frequency: 'Frequency',
+  power_factor: 'Power factor',
+  demand_mdi: 'Demand / MDI',
+  comm_loss: 'Communication loss',
+  threshold: 'Threshold',
+  rate_of_change: 'Rate of change',
+  stale: 'Stale data',
+  data_health: 'Data health',
+  counter_reset: 'Counter reset',
+  pf_min: 'Power factor',
+  derived_threshold: 'Derived value',
+  system: 'System',
+};
+export const KIND_FILTER_KEYS = [
+  'voltage_ln',
+  'frequency',
+  'power_factor',
+  'demand_mdi',
+  'comm_loss',
+  'threshold',
+  'rate_of_change',
+  'stale',
+  'data_health',
+  'counter_reset',
+  'derived_threshold',
+] as const;
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  power_quality: 'Power quality',
+  energy: 'Energy',
+  asset: 'Asset',
+  diagnostics: 'Diagnostics',
+  system_health: 'System health',
+  general: 'General',
+};
+
+export const kindLabel = (a: Pick<AlarmV2Dto, 'ruleType' | 'kind'>): string =>
+  KIND_LABELS[a.ruleType] ?? KIND_LABELS[a.kind] ?? a.ruleType ?? a.kind;
+
+/** Trend page of the kind (mockup `TREND`). */
+export function trendIdFor(a: Pick<AlarmV2Dto, 'ruleType' | 'kind' | 'tagKey'>): string {
+  switch (a.ruleType || a.kind) {
+    case 'voltage_ln':
+      return 'site-voltage';
+    case 'power_factor':
+    case 'pf_min':
+      return 'pf-reactive';
+    case 'demand_mdi':
+      return 'demand-mdi';
+    case 'threshold':
+      return a.tagKey?.startsWith('v_') ? 'site-voltage' : 'site-load';
+    case 'derived_threshold':
+      return 'site-voltage';
+    default:
+      return 'site-load';
+  }
+}
+
+const HALF_HOUR = 30 * 60_000;
+const HOUR = 3_600_000;
+
+/**
+ * Link to the alarm trend window (shot 22). `from` and `to` are epoch ms (as the mockup), `mark` is the
+ * setpoint that draws the limit line. `half` = 30 min for the drawer, 1 h for the table button.
+ */
+export function trendWindowHref(
+  a: Pick<AlarmV2Dto, 'ruleType' | 'kind' | 'tagKey' | 'startedAt' | 'clearedAt' | 'threshold'>,
+  half: 'drawer' | 'row' = 'drawer',
+  now = Date.now(),
+): string {
+  const pad = half === 'drawer' ? HALF_HOUR : HOUR;
+  const start = Date.parse(a.startedAt);
+  const end = a.clearedAt ? Date.parse(a.clearedAt) : now;
+  const q = new URLSearchParams({
+    from: String(Math.round(start - pad)),
+    to: String(Math.round(half === 'drawer' ? end + pad : start + pad)),
+  });
+  if (a.threshold !== null && Number.isFinite(a.threshold)) q.set('mark', String(a.threshold));
+  return `/trends/${trendIdFor(a)}?${q.toString()}`;
+}
+
+// ------------------------------------------------------------------------------------------ cell text
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+
+/** "03 Dec 2026 13:36" in site time (mockup `F.dateTime`). */
+export function fmtDateTime(ms: number): string {
+  const p = siteParts(ms);
+  const min = Math.floor((((ms % 3_600_000) + 3_600_000) % 3_600_000) / 60_000);
+  return `${p2(p.d)} ${MON[p.m]} ${p.y} ${p2(p.h)}:${p2(min)}`;
+}
+export const fmtIsoDateTime = (iso: string | null): string =>
+  iso && Number.isFinite(Date.parse(iso)) ? fmtDateTime(Date.parse(iso)) : '-';
+
+/** "ongoing 7.7 h" / "45 s" / "12 min" (mockup `dur`). */
+export function fmtDuration(
+  a: Pick<AlarmV2Dto, 'state' | 'startedAt' | 'clearedAt' | 'durationS'>,
+  now: number,
+): string {
+  const active = a.state === 'active';
+  let s: number | null | undefined;
+  if (active) s = Math.round((now - Date.parse(a.startedAt)) / 1000);
+  else if (a.durationS !== undefined && a.durationS !== null) s = a.durationS;
+  else if (a.clearedAt) s = Math.round((Date.parse(a.clearedAt) - Date.parse(a.startedAt)) / 1000);
+  if (s === null || s === undefined || !Number.isFinite(s)) return '-';
+  const pre = active ? 'ongoing ' : '';
+  if (s < 60) return `${pre}${+s.toFixed(1)} s`;
+  if (s < 3600) return `${pre}${Math.round(s / 60)} min`;
+  return `${pre}${(s / 3600).toFixed(1)} h`;
+}
+
+const dpFor = (unit: string) => (unit === 'Hz' ? 2 : unit === 'kW' ? 0 : unit === 'V' ? 1 : 2);
+
+/** "216.2 V vs 218.5 V" (mockup `valLimit`); "-" when there is no reading. */
+export function fmtValueVsLimit(
+  a: Pick<AlarmV2Dto, 'extremeValue' | 'peakValue' | 'lastValue' | 'threshold' | 'unit'>,
+): string {
+  const v = a.extremeValue ?? a.peakValue ?? a.lastValue;
+  if (v === null || v === undefined) return '-';
+  const u = a.unit ? ` ${a.unit}` : '';
+  const dp = dpFor(a.unit);
+  const lim = a.threshold === null ? '-' : `${fmtNumber(a.threshold, dp)}${u}`;
+  return `${fmtNumber(v, dp)}${u} vs ${lim}`;
+}
+
+/** Message: the API's `detail.message` when it sends one, else built from the rule and direction. */
+export function alarmMessage(a: AlarmV2Dto): string {
+  const m = a.detail?.['message'];
+  if (typeof m === 'string' && m) return m;
+  const low = a.direction === 'low';
+  const phase = typeof a.detail?.['phase'] === 'string' ? ` (phase ${a.detail['phase']})` : '';
+  switch (a.ruleType || a.kind) {
+    case 'comm_loss':
+      return 'No response from meter (timeout)';
+    case 'voltage_ln':
+      return `Voltage L-N ${low ? 'low' : 'high'}${phase}`;
+    case 'frequency':
+      return `Frequency ${low ? 'low' : 'high'}`;
+    case 'power_factor':
+    case 'pf_min':
+      return a.threshold !== null
+        ? `Power factor below ${fmtNumber(a.threshold, 2)}`
+        : 'Power factor low';
+    case 'demand_mdi':
+      return 'Demand above limit';
+    default:
+      return `${a.ruleName || kindLabel(a)} ${low ? 'low' : 'high'}`;
+  }
+}
+
+/** Area = the hierarchy node above the meter (mockup `areaOf`); "-" when the meter is not placed. */
+export function areaOf(a: Pick<AlarmV2Dto, 'nodePath' | 'deviceName'>): string {
+  if (!a.nodePath) return '-';
+  const parts = a.nodePath.split(' / ').map((s) => s.trim());
+  if (a.deviceName && parts[parts.length - 1] === a.deviceName) parts.pop();
+  return parts.length > 0 ? parts[parts.length - 1]! : '-';
+}
+
+export const isAcked = (a: Pick<AlarmV2Dto, 'acknowledgedAt'>) => a.acknowledgedAt !== null;
+
+// ------------------------------------------------------------------------------------------- periods
+
+export type HistoryPeriodId =
+  'last_24h' | 'last_7d' | 'this_week' | 'last_30d' | 'this_month' | 'all';
+export const HISTORY_PERIODS: readonly { id: HistoryPeriodId; label: string }[] = [
+  { id: 'last_24h', label: 'Last 24 hours' },
+  { id: 'last_7d', label: 'Last 7 days' },
+  { id: 'this_week', label: 'This week' },
+  { id: 'last_30d', label: 'Last 30 days' },
+  { id: 'this_month', label: 'This month' },
+  { id: 'all', label: 'All available' },
+];
+const DAY = 86_400_000;
+
+/**
+ * Start of a history period in epoch ms (null = all). The rolling ones count back from `now` like the
+ * mockup; the calendar ones use `periods.ts` (weeks start Monday, site time).
+ */
+export function historyFrom(id: HistoryPeriodId, now: number): number | null {
+  switch (id) {
+    case 'last_24h':
+      return now - DAY;
+    case 'last_7d':
+      return now - 7 * DAY;
+    case 'last_30d':
+      return now - 30 * DAY;
+    case 'this_week':
+    case 'this_month':
+      return resolvePeriod(id satisfies PeriodPreset, now).current.from;
+    case 'all':
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------- list query
+
+export interface ToolbarState {
+  priority: readonly AlarmPriorityV2[];
+  kind: string;
+  category: string;
+  q: string;
+  period: HistoryPeriodId;
+  pageSize: 10 | 25 | 50 | 100;
+  deviceIds: readonly string[];
+}
+export const DEFAULT_TOOLBAR: ToolbarState = {
+  priority: [],
+  kind: '',
+  category: '',
+  q: '',
+  period: 'last_30d',
+  pageSize: 100,
+  deviceIds: [],
+};
+
+/** `GET /alarms` query of a page and its toolbar. `now` only matters for the history periods. */
+export function buildListQuery(
+  page: AlarmsPageDef,
+  t: ToolbarState,
+  now: number,
+  cursor?: string,
+): Partial<Record<keyof AlarmListQuery, string | number>> {
+  const q: Partial<Record<keyof AlarmListQuery, string | number>> = {
+    view: page.apiView ?? 'recent',
+    limit: t.pageSize,
+  };
+  if (t.priority.length) q.priority = t.priority.join(',');
+  if (t.kind) q.kind = t.kind;
+  if (t.category) q.category = t.category;
+  if (t.q.trim()) q.q = t.q.trim();
+  if (t.deviceIds.length) q.deviceId = t.deviceIds.join(',');
+  if (page.id === 'history') {
+    const from = historyFrom(t.period, now);
+    if (from !== null) q.from = new Date(from).toISOString();
+  }
+  if (page.id === 'priority') q.from = new Date(now - 30 * DAY).toISOString();
+  if (cursor) q.cursor = cursor;
+  return q;
+}
+
+// ------------------------------------------------------------------------------------------- counts
+
+/** Priority tiles of the Active page's summary line ("same as top-bar counters"). */
+export function headerCounts(c: AlarmCountsDto | null): { H: number; M: number; L: number } {
+  return { H: c?.high ?? 0, M: c?.medium ?? 0, L: c?.low ?? 0 };
+}
+
+/** Group alarms by priority, most severe first (By Priority page). Empty groups are dropped. */
+export function groupByPriority(items: readonly AlarmV2Dto[]) {
+  return (['high', 'medium', 'low', 'info'] as const)
+    .map((p) => ({ priority: p, items: items.filter((a) => a.priority === p) }))
+    .filter((g) => g.items.length > 0);
+}
+
+/** Alarms per site day over the last `days` days, per priority (stacked chart of the By Priority page). */
+export function dailyCounts(items: readonly AlarmV2Dto[], now: number, days = 30) {
+  const d0 = startOfSiteDay(now);
+  const cats: string[] = [];
+  const series: Record<'high' | 'medium' | 'low', number[]> = { high: [], medium: [], low: [] };
+  for (let i = days - 1; i >= 0; i--) {
+    const t0 = d0 - i * DAY;
+    const p = siteParts(t0);
+    cats.push(`${p2(p.d)} ${MON[p.m]}`);
+    for (const k of ['high', 'medium', 'low'] as const)
+      series[k].push(
+        items.filter((a) => {
+          const t = Date.parse(a.startedAt);
+          return a.priority === k && t >= t0 && t < t0 + DAY;
+        }).length,
+      );
+  }
+  return { categories: cats, series };
+}
+
+// ----------------------------------------------------------------------------------------------- ack
+
+/** Message for the first failed result of an acknowledge call; null when everything went through. */
+export function ackProblem(results: readonly AlarmAckResult[]): string | null {
+  const conflicts = results.filter((r) => r.outcome === 'conflict').length;
+  if (conflicts > 0)
+    return conflicts === 1
+      ? 'Someone else changed this alarm. It has been refreshed: check it and acknowledge again.'
+      : `${conflicts} alarms were changed by someone else. They have been refreshed: check them and acknowledge again.`;
+  const missing = results.filter((r) => r.outcome === 'not_found').length;
+  if (missing > 0) return `${missing} alarm${missing === 1 ? ' was' : 's were'} not found.`;
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------------ CSV
+
+export const CSV_HEAD = [
+  'ID',
+  'Priority',
+  'State',
+  'Acknowledged',
+  'Time (Pakistan Time)',
+  'Meter',
+  'Area',
+  'Kind',
+  'Message',
+  'Value vs limit',
+  'Duration',
+];
+
+export function csvRows(list: readonly AlarmV2Dto[], now: number): string[][] {
+  return list.map((a) => [
+    a.id,
+    PRIORITY_LETTER[a.priority],
+    a.state === 'active' ? 'Active' : 'Cleared',
+    isAcked(a) ? 'Yes' : 'No',
+    fmtIsoDateTime(a.startedAt),
+    a.deviceName ?? 'System',
+    areaOf(a),
+    kindLabel(a),
+    alarmMessage(a),
+    fmtValueVsLimit(a),
+    fmtDuration(a, now),
+  ]);
+}
