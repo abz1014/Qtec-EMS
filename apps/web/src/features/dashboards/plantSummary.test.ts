@@ -54,6 +54,34 @@ describe('buildPlantSummary', () => {
     ]);
   });
 
+  it('looks through supply -> transformer: the ranking lists what is below, not the supply', () => {
+    const h = testHierarchy();
+    const re = (id: string) => ({ ...h.nodes.find((n) => n.id === id)!, parentId: 'tx' });
+    const raw = {
+      ...h,
+      nodes: [
+        ...h.nodes.filter((n) => !['main', 'a', 'b'].includes(n.id)),
+        { ...h.nodes[0]!, id: 'sup', parentId: 's', kind: 'supply', name: 'Sup', path: '/s/sup/' },
+        {
+          ...h.nodes[0]!,
+          id: 'tx',
+          parentId: 'sup',
+          kind: 'transformer',
+          name: 'TX',
+          path: '/s/sup/tx/',
+        },
+        re('main'),
+        re('a'),
+        re('b'),
+      ],
+    } as HierarchyResponse;
+    const doc = buildPlantSummary({ hierarchy: raw, contractMdiKw: 1200 });
+    expect(find(doc, 'ranking').sources).toEqual([
+      { kind: 'node', id: 'a' },
+      { kind: 'node', id: 'b' },
+    ]);
+  });
+
   it('puts the contract MDI into the gauge and the load-profile limit line', () => {
     const doc = buildPlantSummary({ hierarchy: testHierarchy(), contractMdiKw: 1200 });
     expect(find(doc, 'peak-demand').options).toEqual({ contractMdiKw: 1200 });

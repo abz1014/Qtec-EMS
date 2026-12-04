@@ -3,7 +3,13 @@
  * user's own hierarchy. Nothing here names a load: sources are the site root and its direct children,
  * whatever the engineer called them.
  */
-import { parseDashboardDoc, type DashboardDoc, type GadgetDoc } from '@qtech-ems/contracts';
+import {
+  isNonMeteredKind,
+  parseDashboardDoc,
+  type DashboardDoc,
+  type GadgetDoc,
+  type HierarchyNode,
+} from '@qtech-ems/contracts';
 import { indexHierarchy, resolveSources } from '@/shared/hierarchy';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
 
@@ -62,7 +68,12 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
   const idx = indexHierarchy(hierarchy!);
   const root = idx.root!;
   const site = [{ kind: 'node' as const, id: root.id }];
-  const below = (idx.children.get(root.id) ?? [])
+  // supply and transformer levels are looked through: what hangs below them is below the site
+  const lookThrough = (id: string, depth = 0): HierarchyNode[] =>
+    (idx.children.get(id) ?? []).flatMap((n) =>
+      isNonMeteredKind(n.kind) && depth < 8 ? lookThrough(n.id, depth + 1) : [n],
+    );
+  const below = lookThrough(root.id)
     .filter((n) => !(n.kind === 'meter' && n.isTotal))
     .slice(0, 200)
     .map((n) => ({ kind: 'node' as const, id: n.id }));
