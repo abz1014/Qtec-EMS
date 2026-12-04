@@ -329,6 +329,109 @@ describe('import and export', () => {
   });
 });
 
+describe('supply, transformer, ratings and icons', () => {
+  it('adds supply then transformer, sets ratings, saves, and keeps them', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    // demo tree already has Utility Supply -> Transformer 1; add another chain under the root
+    expect(isOff(btn('Add transformer'))).toBe(true); // a transformer cannot go inside a site
+    fireEvent.click(btn('Add supply'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Standby supply' } });
+    fireEvent.change(screen.getByLabelText('Rating (kV)'), { target: { value: '33' } });
+    expect(screen.queryByLabelText('Rating (kVA)')).toBeNull(); // supply has no kVA
+    fireEvent.click(btn('Add transformer'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Standby TX' } });
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '2000' } });
+    expect(isOff(btn('Add area'))).toBe(false); // metered nodes hang under a transformer
+    expect(isOff(btn('Add supply'))).toBe(true);
+    fireEvent.click(btn('Save'));
+    expect(await screen.findByText('Saved as revision 2.')).toBeInTheDocument();
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/hierarchy')!;
+    const sent = (put.body as { nodes: Record<string, unknown>[] }).nodes;
+    expect(sent.find((x) => x.name === 'Standby supply')).toMatchObject({ ratingKv: 33 });
+    expect(sent.find((x) => x.name === 'Standby TX')).toMatchObject({ ratingKva: 2000 });
+    clickNode('Standby TX');
+    expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('2000');
+    expect(within(block('Standby TX')).getByText('2000 kVA')).toBeInTheDocument();
+  });
+
+  it('shows a clear problem for a rating of zero and blocks saving', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '0' } });
+    expect(screen.getAllByText('Rating (kVA) must be greater than 0').length).toBeGreaterThan(0);
+    expect(isOff(btn('Save'))).toBe(true);
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: 'abc' } });
+    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+  });
+
+  it('icon select round trips through save for area, feeder and meter only', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    expect(screen.queryByLabelText('Icon')).toBeNull();
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'fan' } });
+    fireEvent.click(btn('Save'));
+    await screen.findByText('Saved as revision 2.');
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/hierarchy')!;
+    expect(
+      (put.body as { nodes: { name: string; icon?: string }[] }).nodes.find(
+        (x) => x.name === 'Production',
+      )!.icon,
+    ).toBe('fan');
+    clickNode('Production');
+    expect(screen.getByLabelText('Icon')).toHaveValue('fan');
+  });
+
+  it('shows the server message for a 422 rating_not_allowed and a 400 schema error', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'pump' } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json(
+          {
+            statusCode: 422,
+            error: 'Unprocessable Entity',
+            message: 'Invalid hierarchy',
+            details: {
+              issues: [
+                {
+                  code: 'rating_not_allowed',
+                  nodeId: 'prod',
+                  message: 'ratingKv is not allowed on a area',
+                },
+              ],
+            },
+          },
+          422,
+        ),
+      ),
+    );
+    fireEvent.click(btn('Save'));
+    expect(await screen.findByText(/server rejected the hierarchy/)).toBeInTheDocument();
+    expect(screen.getByText('ratingKv is not allowed on a area')).toBeInTheDocument();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({ statusCode: 400, error: 'Bad Request', message: 'nodes.3.ratingKv: too big' }, 400),
+      ),
+    );
+    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'motor' } }); // edit clears the marks
+    fireEvent.click(btn('Save'));
+    expect(
+      await screen.findByText(/could not read the hierarchy: nodes.3.ratingKv/),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('history', () => {
   it('views an old revision and restores it as a new one', async () => {
     const { qc, calls } = backend('engineer');

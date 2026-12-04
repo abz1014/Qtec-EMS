@@ -86,8 +86,55 @@ describe('non-metered kinds', () => {
     expect([...ids].sort()).toEqual(['d-tx', 'd1', 'd2']);
     expect(new Set(ids).size).toBe(ids.length);
   });
-  it('selecting a transformer itself reads nothing', () => {
-    expect(resolveSources(['tx'], withTx)[0]).toMatchObject({ mode: 'empty', deviceIds: [] });
+  it('selecting a transformer resolves to its metered descendants', () => {
+    expect(resolveSources(['tx'], withTx)[0]).toMatchObject({ mode: 'sum', deviceIds: ['d-tx'] });
+  });
+  it('selecting a supply looks through its transformer: the incomer total wins', () => {
+    const supply = {
+      ...h,
+      nodes: [
+        ...h.nodes,
+        node('sup', 's', 'supply', null, '/s/sup/'),
+        node('tx2', 'sup', 'transformer', null, '/s/sup/tx2/'),
+        { ...node('inc', 'tx2', 'meter', 'd-inc', '/s/sup/tx2/inc/'), isTotal: true },
+        node('ret', 'tx2', 'meter', 'd3', '/s/sup/tx2/ret/'),
+        node('feed', 'tx2', 'feeder', null, '/s/sup/tx2/feed/'),
+        node('fm', 'feed', 'meter', 'd-fm', '/s/sup/tx2/feed/fm/'),
+      ],
+    } as typeof h;
+    expect(resolveSources(['sup'], supply)[0]).toMatchObject({
+      mode: 'total',
+      deviceIds: ['d-inc'],
+    });
+    expect(resolveSources(['tx2'], supply)[0]).toMatchObject({
+      mode: 'total',
+      deviceIds: ['d-inc'],
+    });
+  });
+  it('supply without a total sums the nearest metered nodes once each and skips retired meters', () => {
+    const supply = {
+      ...h,
+      nodes: [
+        ...h.nodes,
+        node('sup', 's', 'supply', null, '/s/sup/'),
+        node('tx2', 'sup', 'transformer', null, '/s/sup/tx2/'),
+        node('ret', 'tx2', 'meter', 'd3', '/s/sup/tx2/ret/'),
+        node('feed', 'tx2', 'feeder', null, '/s/sup/tx2/feed/'),
+        node('fm', 'feed', 'meter', 'd-fm', '/s/sup/tx2/feed/fm/'),
+        node('fm2', 'feed', 'meter', 'd-fm', '/s/sup/tx2/feed/fm2/'),
+      ],
+    } as typeof h;
+    const r = resolveSources(['sup'], supply)[0]!;
+    expect(r.mode).toBe('sum');
+    expect(r.deviceIds).toEqual(['d-fm']);
+    expect(r.retiredDeviceIds).toEqual([]);
+  });
+  it('a supply with nothing metered below it is empty', () => {
+    const lone = {
+      ...h,
+      nodes: [...h.nodes, node('sup', 's', 'supply', null, '/s/sup/')],
+    } as typeof h;
+    expect(resolveSources(['sup'], lone)[0]).toMatchObject({ mode: 'empty', deviceIds: [] });
   });
   it('ancestor wins: a node and a meter below the transformer are never summed together', () => {
     expect(pruneNested(['a', 'txm'], withTx)).toEqual(['a']);

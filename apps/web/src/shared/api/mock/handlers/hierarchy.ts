@@ -15,6 +15,25 @@ const RETIRED = { id: 'mtr-9', name: 'Old Chiller' };
 const DEMO_NODES: HierarchyDoc['nodes'] = [
   { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant', deviceId: null, isTotal: false },
   {
+    id: 'grid',
+    parentId: 'site1',
+    kind: 'supply',
+    name: 'Utility Supply',
+    deviceId: null,
+    isTotal: false,
+    ratingKv: 11,
+  },
+  {
+    id: 'tx1',
+    parentId: 'grid',
+    kind: 'transformer',
+    name: 'Transformer 1',
+    deviceId: null,
+    isTotal: false,
+    ratingKv: 0.4,
+    ratingKva: 1600,
+  },
+  {
     id: 'main',
     parentId: 'site1',
     kind: 'meter',
