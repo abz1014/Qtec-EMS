@@ -27,7 +27,7 @@ test.describe('G2 meter list and device page', () => {
 
     await page.getByRole('tab', { name: 'Energy & Demand' }).click();
     await expect(page.getByText('Peak demand this month')).toBeVisible();
-    await expect(page.getByText('Net active energy (import - export)')).toBeVisible();
+    await expect(page.getByText('Net active energy, meter total (import - export)')).toBeVisible();
     await page.getByRole('tab', { name: 'Logs' }).click();
     await page.getByRole('tab', { name: 'Setup' }).click();
     await expect(page.getByText('Not set').first()).toBeVisible();
