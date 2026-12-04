@@ -8,6 +8,7 @@ import { AppConfig } from './config';
 import { UsersModule } from './users/users.module';
 import { DbModule } from './db/db.module';
 import { APP_CONFIG } from './db/db.service';
+import { CostModule } from './cost/cost.module';
 import { DevicesModule } from './devices/devices.module';
 import { HealthController } from './health/health.controller';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
@@ -16,6 +17,7 @@ import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
 import { SettingsModule } from './settings/settings.module';
+import { WeatherModule } from './weather/weather.module';
 
 @Module({})
 export class AppModule {
@@ -35,6 +37,8 @@ export class AppModule {
         LibraryModule,
         LiveModule,
         AlarmsModule,
+        CostModule,
+        WeatherModule,
       ],
       controllers: [HealthController],
       providers: [

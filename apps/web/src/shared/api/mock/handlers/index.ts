@@ -10,11 +10,24 @@ import { sitesHandler } from './sites';
 import { overviewHandler } from './overview';
 import { balanceHandler } from './balance';
 import { settingsHandler } from './settings';
+import { costHandler } from './cost';
+import { trendsHandler } from './trends';
+import { weatherHandler } from './weather';
+import { isFixtureMode } from '../fixtureMode';
+import { mockupFixtureHandlers } from '../fixtures/mockup/handlers';
 import type { MockHandler } from './types';
 
-/** Single registration list: add a domain handler file and list it here. First non-undefined answer wins. */
+/**
+ * Single registration list (scaffold X1.0 owns this file; request additions under "Follow-ups for the
+ * scaffold owner"). First non-undefined answer wins. Stub owners, wave 1:
+ *   handlers/trends.ts: A1    handlers/cost.ts: K1    handlers/weather.ts: W1
+ *   fixtures/mockup/handlers/{session,hierarchy,devices,overview,sites,settings,live}.ts: FX1
+ *   fixtures/mockup/handlers/{energy,balance,health,events,alarms,cost,weather,trends}.ts: FX2
+ * In fixture mode (?fixture=mockup, mock builds only) the fixture handlers answer first, after auth.
+ */
 export const mockHandlers: readonly MockHandler[] = [
   authHandler, // first: answers /auth and /users, and 401s everything else while signed out
+  ...(isFixtureMode() ? mockupFixtureHandlers : []),
   overviewHandler,
   devicesHandler,
   healthHandler,
@@ -26,4 +39,7 @@ export const mockHandlers: readonly MockHandler[] = [
   balanceHandler,
   settingsHandler,
   sitesHandler,
+  trendsHandler,
+  costHandler,
+  weatherHandler,
 ];
