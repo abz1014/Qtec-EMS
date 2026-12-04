@@ -127,12 +127,25 @@ export function LibraryV2({
               { label: '', sep: true },
             ]
           : []),
+        ...(spec?.tab === 'dashboards'
+          ? [{ label: 'Edit', disabled: true, title: 'Built-in dashboard: copy it to edit' }]
+          : []),
         { label: 'Rename', disabled: true, title: SYSTEM_REASON },
         { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
       ];
     }
     const noId = !item.apiId;
     return [
+      ...(spec?.tab === 'dashboards'
+        ? [
+            {
+              label: 'Edit',
+              disabled: noId,
+              title: noId ? NO_ID_REASON : undefined,
+              onClick: () => nav(`/dashboards/${key}?edit=1`),
+            },
+          ]
+        : []),
       {
         label: 'Rename',
         disabled: noId,

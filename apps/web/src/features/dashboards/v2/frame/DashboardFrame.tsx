@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   resolvePeriod,
   safeParseDashboardDoc,
@@ -52,8 +52,71 @@ type BodyArgs = {
   hierarchy: ReturnType<typeof useHierarchy>['data'];
 };
 
+/**
+ * One card. The selected period is kept here (view state, never saved) and drives the subtitle tokens, the
+ * CSV, the maximize detail and the body, so `{start}`/`{end}` follow a period change.
+ */
+function GadgetCell({
+  g,
+  now,
+  hierarchy,
+  onEdit,
+  editDisabledReason,
+}: {
+  g: GadgetDoc;
+  now?: number;
+  hierarchy: BodyArgs['hierarchy'];
+  onEdit?: (g: GadgetDoc) => void;
+  editDisabledReason?: string;
+}) {
+  const [period, setPeriod] = useState<PeriodPreset | null>(g.period);
+  // A saved change of the document's default period (after an edit) resets the view choice.
+  useEffect(() => setPeriod(g.period), [g.period]);
+  const def = getV2Gadget(g.type);
+  const sub = g.subtitle;
+  const sources = () => resolveGadgetSources(g.sources, hierarchy);
+  return (
+    <GadgetCard
+      title={g.title}
+      {...(g.badge ? { badge: g.badge } : {})}
+      {...(sub
+        ? {
+            subtitle: (range: string) => fillSubtitle(sub, period, range, now ?? Date.now()),
+          }
+        : {})}
+      periods={g.periods ?? []}
+      {...(period ? { period } : {})}
+      onPeriodChange={setPeriod}
+      {...(g.trendId ? { trendId: g.trendId } : {})}
+      {...(now != null ? { now } : {})}
+      {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
+      {...(editDisabledReason ? { editDisabledReason } : {})}
+      {...(def?.toCsv
+        ? {
+            toCsv: (p: PeriodPreset | null) =>
+              def.toCsv!({ doc: g, period: p, sources: sources() }),
+          }
+        : {})}
+      {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
+    >
+      {(p, info) => <Body g={g} period={p} maximized={info.maximized} hierarchy={hierarchy} />}
+    </GadgetCard>
+  );
+}
+
 /** The gadget grid of a dashboard document (mockup `EMS.grid` + `EMS.gadget`). */
-export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number }) {
+export function DashboardGrid({
+  doc,
+  now,
+  onEdit,
+  editDisabledReason,
+}: {
+  doc: DashboardDoc;
+  now?: number;
+  /** Card menu "Edit"; with `editDisabledReason` it is shown disabled with that reason. */
+  onEdit?: (g: GadgetDoc) => void;
+  editDisabledReason?: string;
+}) {
   const h = useHierarchy();
   const layout = doc.layout;
   const cells = doc.gadgets.map((g) => g.cell ?? {});
@@ -68,50 +131,16 @@ export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number })
         {...(layout?.minRow ? { minRow: layout.minRow } : {})}
         cells={cells}
       >
-        {doc.gadgets.map((g) => {
-          const def = getV2Gadget(g.type);
-          const sub = g.subtitle;
-          return (
-            <GadgetCard
-              key={g.id}
-              title={g.title}
-              {...(g.badge ? { badge: g.badge } : {})}
-              {...(sub
-                ? {
-                    subtitle: (range: string) =>
-                      fillSubtitle(sub, g.period, range, now ?? Date.now()),
-                  }
-                : {})}
-              periods={g.periods ?? []}
-              defaultPeriod={g.period}
-              {...(g.trendId ? { trendId: g.trendId } : {})}
-              {...(now != null ? { now } : {})}
-              {...(def?.toCsv
-                ? {
-                    toCsv: (period: PeriodPreset | null) =>
-                      def.toCsv!({
-                        doc: g,
-                        period,
-                        sources: resolveGadgetSources(g.sources, h.data),
-                      }),
-                  }
-                : {})}
-              {...(def?.detail
-                ? {
-                    detail: def.detail({
-                      doc: g,
-                      period: g.period,
-                      sources: resolveGadgetSources(g.sources, h.data),
-                    }),
-                  }
-                : {})}
-            >
-              {(period, info) => (
-                <Body g={g} period={period} maximized={info.maximized} hierarchy={h.data} />
-              )}
-            </GadgetCard>
-          );
-        })}
+        {doc.gadgets.map((g) => (
+          <GadgetCell
+            key={g.id}
+            g={g}
+            hierarchy={h.data}
+            {...(now != null ? { now } : {})}
+            {...(onEdit ? { onEdit } : {})}
+            {...(editDisabledReason ? { editDisabledReason } : {})}
+          />
+        ))}
       </GadgetGrid>
     </>
   );
