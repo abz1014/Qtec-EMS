@@ -1,0 +1,185 @@
+/**
+ * Per-gadget metadata for the redesign: default period list, the data source each gadget reads and the
+ * options of the new gadget types. The mockup (`js/views/dash-*.js`) is the spec for periods and titles.
+ *
+ * Data rules for every gadget that reads meters (the shared resolver, mockup `EMS.data.resolve`):
+ *  1. An empty `sources` list means the SITE TOTAL meter (the root's `isTotal` meter), never "sum of all
+ *     meters".
+ *  2. Never add a meter together with its own ancestor or descendant: if a selection holds both, the ancestor
+ *     wins and its descendants are not added again.
+ *  3. Retired (disabled) meters never count in any total or meter count.
+ */
+import { z } from "zod";
+import { REDESIGN_GADGET_TYPES, type GadgetType } from "./dashboard";
+import type { PeriodPreset } from "./periods";
+import { PeriodPresetSchema } from "./periodSchemas";
+
+export interface GadgetMeta {
+  label: string;
+  /** Periods offered in the dropdown, first = default. Empty = no period control (live or fixed). */
+  periods: readonly PeriodPreset[];
+  /** Where the numbers come from (API route or live store). */
+  source: string;
+  /** Needs a tariff (`tariff_doc`): shows the Preview badge and sample values until rates are set. */
+  needsTariff?: boolean;
+  /** Needs the weather feed. */
+  needsWeather?: boolean;
+  /** Preview badge text while the data is absent (THD, unfinished reports). */
+  previewBadge?: string;
+}
+
+const P30 = ["last_30d", "last_7d", "this_month", "last_month"] as const;
+const P12 = ["last_12m_over_prev", "this_year"] as const;
+
+/** Every gadget type has an entry (enforced by the type, and by a unit test). */
+export const GADGET_META: Record<GadgetType, GadgetMeta> = {
+  kpi: { label: "KPI tile", periods: ["today"], source: "GET /overview" },
+  period_compare: {
+    label: "Energy usage",
+    periods: [
+      "this_week_over_last",
+      "last_12m_over_prev",
+      "last_7d",
+      "last_30d",
+      "this_month",
+    ],
+    source: "GET /energy/nodes (resolver), compare = previous range",
+  },
+  ranking: {
+    label: "Area energy ranking",
+    periods: ["last_7d", "today", "yesterday", "last_30d", "this_month", "last_month"],
+    source: "GET /energy/nodes per child of the node",
+  },
+  heatmap: { label: "Heat map", periods: P30, source: "GET /energy/nodes, hour x day" },
+  line_profile: {
+    label: "24 h load profile",
+    periods: ["today", "yesterday"],
+    source: "GET /trends (batch) p_total",
+  },
+  recent_events: {
+    label: "Recent voltage events",
+    periods: ["last_30d", "last_7d"],
+    source: "GET /alarms (history) and GET /events",
+  },
+  device_status: { label: "Meter status", periods: ["today"], source: "GET /devices + live store" },
+  energy_kpi: { label: "Energy KPI", periods: ["today_over_yesterday"], source: "GET /energy/nodes" },
+  demand_mdi: { label: "Demand vs MDI", periods: P30, source: "GET /devices/:id/stats (peak demand) + contract MDI" },
+  power_factor: { label: "Power factor", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
+  fleet_health: { label: "Data health", periods: P30, source: "GET /data-health" },
+  energy_balance: { label: "Incomer vs sum of children", periods: P30, source: "GET /nodes/:id/energy-balance" },
+  carbon: { label: "Green KPIs", periods: ["this_year", "this_month", "last_30d"], source: "GET /energy/nodes x site emission factor" },
+
+  cost_breakdown: {
+    label: "Energy cost breakdown",
+    periods: ["last_30d", "this_month", "last_month", "this_year"],
+    source: "GET /cost",
+    needsTariff: true,
+    previewBadge: "Preview - needs tariff setup",
+  },
+  cost_total: {
+    label: "Total energy cost",
+    periods: ["last_7d", "last_30d", "this_month", "last_month"],
+    source: "GET /cost (grain day) or by area",
+    needsTariff: true,
+    previewBadge: "Preview - needs tariff setup",
+  },
+  weather: {
+    label: "Weather",
+    periods: [],
+    source: "GET /weather (Open-Meteo, site location)",
+    needsWeather: true,
+    previewBadge: "Preview - needs weather feed",
+  },
+  itic_scatter: {
+    label: "Recent voltage events (ITIC)",
+    periods: ["last_30d", "last_7d"],
+    source: "GET /alarms (voltage_ln with extremeValue and duration)",
+  },
+  energy_pf_combo: { label: "Daily energy with power factor", periods: ["last_30d", "last_7d", "this_month"], source: "GET /energy/nodes (kWh, kvarh) per day" },
+  ranking_by_day: { label: "Meter energy ranking by day", periods: ["last_7d", "last_30d", "this_month", "last_month"], source: "GET /energy/nodes per meter, grain day" },
+  quantity_trend: {
+    label: "Quantity trend",
+    periods: ["last_7d", "today", "yesterday", "last_30d"],
+    source: "GET /trends (batch), virtual ~v_unbalance / ~i_unbalance",
+  },
+  balance_by_area: { label: "Balance by area", periods: P30, source: "GET /nodes/:id/energy-balance per area" },
+  sankey: {
+    label: "Plant energy flow",
+    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month", "this_year"],
+    source: "GET /energy/nodes (node, children, residual)",
+  },
+  alarm_summary: { label: "Alarm summary", periods: ["last_30d", "last_7d", "today"], source: "GET /alarms and GET /alarms/counts" },
+  pf_gauge: { label: "Power factor gauge", periods: ["today", "last_7d", "last_30d"], source: "GET /energy/nodes (kWh, kvarh)" },
+  co2_trend: { label: "CO2 trend", periods: P12, source: "GET /energy/nodes x emission factor; target co2_target_kg_per_month" },
+  normalised_kpi: { label: "Normalised KPI", periods: ["this_month", "last_month", "this_year"], source: "GET /energy/nodes / GET /kpi-denominators" },
+};
+
+
+/** True for the gadget types added in the redesign (no web renderer until their task lands). */
+export const isRedesignGadgetType = (t: string): boolean =>
+  (REDESIGN_GADGET_TYPES as readonly string[]).includes(t);
+
+/* ---------- options of the new gadget types (`GadgetDoc.options`) ---------- */
+
+export const QUANTITY_TREND_QUANTITIES = ["v_unbalance", "i_unbalance", "pf", "freq", "thd"] as const;
+export const QuantityTrendOptionsSchema = /* @__PURE__ */ z
+  .object({
+    quantity: /* @__PURE__ */ z.enum(QUANTITY_TREND_QUANTITIES).default("v_unbalance"),
+    /** Limit line value in the quantity's unit (percent, Hz, ...). */
+    limit: /* @__PURE__ */ z.number().finite().positive().optional(),
+  })
+  .strict();
+export type QuantityTrendOptions = z.infer<typeof QuantityTrendOptionsSchema>;
+
+export const COST_TOTAL_VIEWS = ["by_day_stacked", "by_day_grouped", "by_component", "by_area"] as const;
+export const CostTotalOptionsSchema = /* @__PURE__ */ z
+  .object({ view: /* @__PURE__ */ z.enum(COST_TOTAL_VIEWS).default("by_day_stacked") })
+  .strict();
+export type CostTotalOptions = z.infer<typeof CostTotalOptionsSchema>;
+
+export const AlarmSummaryOptionsSchema = /* @__PURE__ */ z
+  .object({ groupBy: /* @__PURE__ */ z.enum(["priority", "kind"]).default("priority") })
+  .strict();
+export type AlarmSummaryOptions = z.infer<typeof AlarmSummaryOptionsSchema>;
+
+export const Co2TrendOptionsSchema = /* @__PURE__ */ z
+  .object({
+    /** Overrides the site setting `co2_target_kg_per_month` for this gadget only. */
+    targetKgPerMonth: /* @__PURE__ */ z.number().finite().positive().optional(),
+  })
+  .strict();
+export type Co2TrendOptions = z.infer<typeof Co2TrendOptionsSchema>;
+
+export const NormalisedKpiOptionsSchema = /* @__PURE__ */ z
+  .object({
+    /** `KpiDenominator.id` the energy is divided by. */
+    denominatorId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
+  })
+  .strict();
+export type NormalisedKpiOptions = z.infer<typeof NormalisedKpiOptionsSchema>;
+
+export const EmptyGadgetOptionsSchema = /* @__PURE__ */ z.object({}).strict();
+
+/** Options schema per redesign gadget type. Existing types keep their registry-owned schemas. */
+export const REDESIGN_GADGET_OPTIONS: Partial<Record<GadgetType, z.ZodType>> = {
+  cost_breakdown: EmptyGadgetOptionsSchema,
+  cost_total: CostTotalOptionsSchema,
+  weather: EmptyGadgetOptionsSchema,
+  itic_scatter: EmptyGadgetOptionsSchema,
+  energy_pf_combo: EmptyGadgetOptionsSchema,
+  ranking_by_day: EmptyGadgetOptionsSchema,
+  quantity_trend: QuantityTrendOptionsSchema,
+  balance_by_area: EmptyGadgetOptionsSchema,
+  sankey: EmptyGadgetOptionsSchema,
+  alarm_summary: AlarmSummaryOptionsSchema,
+  pf_gauge: EmptyGadgetOptionsSchema,
+  co2_trend: Co2TrendOptionsSchema,
+  normalised_kpi: NormalisedKpiOptionsSchema,
+};
+
+/** Default period of a gadget type: the first entry of its list. */
+export function defaultPeriodFor(type: GadgetType): PeriodPreset | null {
+  return GADGET_META[type].periods[0] ?? null;
+}
+
+export const GadgetPeriodListSchema = /* @__PURE__ */ z.array(PeriodPresetSchema).max(12);

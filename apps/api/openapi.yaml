@@ -816,7 +816,7 @@ paths:
       description: |
         The node's total (incomer) meter against the sum of each child's total meter (or the child
         meter itself; a child without a total meter counts as the sum of what is metered below it).
-        Computed from the counter tag `tagKey` (default `e_import`, Wh or kWh) with the same buckets
+        Computed from the counter tag `tagKey` (default `e_act_del`, Wh or kWh) with the same buckets
         as /energy. `residualPct` is (incomer - children) / incomer * 100. `quality` is `good`,
         `partial` (a contributor missing or incomplete) or `missing` (no residual). Retired
         (disabled) devices still count. Type: `EnergyBalance` in `@qtech-ems/contracts`.
@@ -828,7 +828,7 @@ paths:
         - $ref: '#/components/parameters/SiteId'
         - name: tagKey
           in: query
-          schema: { type: string, default: e_import }
+          schema: { type: string, default: e_act_del }
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - name: grain

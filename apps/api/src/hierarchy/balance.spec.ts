@@ -56,7 +56,7 @@ describe('parseBalanceQuery', () => {
       to: '2025-03-11T19:00:00Z',
       grain: 'day',
     });
-    expect(q).toMatchObject({ tagKey: 'e_import', grain: 'day' });
+    expect(q).toMatchObject({ tagKey: 'e_act_del', grain: 'day' });
   });
 });
 
@@ -161,5 +161,19 @@ describe('BalanceService numbers', () => {
     await expect(svc.balance('inc', q)).rejects.toThrow(/meter has no child/);
     await expect(svc.balance('empty', q)).rejects.toThrow(/no child nodes/);
     await expect(svc.balance('zzz', q)).rejects.toThrow(/not found/);
+  });
+});
+
+describe('planBalance: non-metered kinds', () => {
+  const withTx = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('inc', 'plant', 'meter', { deviceId: 'd-inc', isTotal: true }),
+    n('m', 'plant', 'meter', { deviceId: 'd-m' }),
+    n('sup', 'plant', 'supply'),
+    n('tx', 'sup', 'transformer'),
+  ]);
+  it('never lists a supply or transformer as a child (not even as unmeasured)', () => {
+    const p = planBalance(withTx, 'plant')!;
+    expect(p.children.map((c) => c.nodeId)).toEqual(['m']);
   });
 });

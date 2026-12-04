@@ -6,15 +6,13 @@ import type {
   BalanceSummary,
   EnergyBalance,
 } from '@qtech-ems/contracts';
-import { HIERARCHY_NODE_ID_RE } from '@qtech-ems/contracts';
+import { DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
 import { HierarchyService } from './hierarchy.service';
-
-export const DEFAULT_BALANCE_TAG = 'e_import';
 
 export interface BalanceQuery {
   siteId?: string;

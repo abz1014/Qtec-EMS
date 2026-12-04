@@ -1,72 +1,45 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { ROUTE_ACCESS } from '@qtech-ems/contracts';
+
+/** Base file plus one fragment per feature (`openapi/<feature>.yaml`, each with a `paths` map). */
+function loadMerged(): { paths: Record<string, Record<string, unknown>>; dup: string[] } {
+  const base = parse(readFileSync(join(__dirname, '..', 'openapi.yaml'), 'utf8'));
+  const paths: Record<string, Record<string, unknown>> = { ...base.paths };
+  const dup: string[] = [];
+  const dir = join(__dirname, '..', 'openapi');
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.yaml'))) {
+    const frag = parse(readFileSync(join(dir, f), 'utf8')) as {
+      paths?: Record<string, Record<string, unknown>>;
+    };
+    for (const [p, item] of Object.entries(frag.paths ?? {})) {
+      if (paths[p]) dup.push(`${f}: ${p}`);
+      paths[p] = { ...(paths[p] ?? {}), ...item };
+    }
+  }
+  return { paths, dup };
+}
+
+const HTTP = ['get', 'put', 'post', 'delete', 'patch'];
 
 describe('openapi.yaml', () => {
   const doc = parse(readFileSync(join(__dirname, '..', 'openapi.yaml'), 'utf8'));
 
-  it('documents exactly the routes the API serves', () => {
-    expect(Object.keys(doc.paths).sort()).toEqual(
-      [
-        '/data-health',
-        '/devices',
-        '/devices/{id}',
-        '/devices/{id}/tags',
-        '/devices/{id}/tags/{key}/trend',
-        '/energy',
-        '/energy/nodes',
-        '/events',
-        '/health',
-        '/hierarchy',
-        '/hierarchy/revisions',
-        '/nodes/{id}/energy-balance',
-        '/settings/site/{id}',
-        '/hierarchy/revisions/{revision}',
-        '/devices/{id}/latest',
-        '/live',
-        '/overview',
-        '/sites',
-        '/auth/login',
-        '/auth/logout',
-        '/auth/me',
-        '/auth/sessions',
-        '/auth/sessions/{id}',
-        '/auth/password',
-        '/users',
-        '/users/{id}',
-        '/users/{id}/password',
-        '/users/{id}/sessions',
-        '/audit',
-        '/library',
-        '/library/items',
-        '/library/items/{id}',
-        '/alarms/active',
-        '/alarms/history',
-        '/alarms/rules',
-        '/alarms/rules/{id}',
-        '/alarms/{id}/ack',
-      ].sort(),
-    );
-    const methods: Record<string, string[]> = {
-      '/auth/login': ['post'],
-      '/auth/logout': ['post'],
-      '/auth/sessions/{id}': ['delete'],
-      '/auth/password': ['post'],
-      '/users': ['get', 'post'],
-      '/users/{id}': ['patch'],
-      '/users/{id}/password': ['post'],
-      '/users/{id}/sessions': ['delete'],
-      '/hierarchy': ['get', 'put'],
-      '/library/items': ['post'],
-      '/library/items/{id}': ['get', 'put', 'patch', 'delete'],
-      '/settings/site/{id}': ['get', 'put'],
-      '/alarms/rules': ['get', 'post'],
-      '/alarms/rules/{id}': ['put', 'delete'],
-      '/alarms/{id}/ack': ['post'],
-    };
-    for (const [path, item] of Object.entries(doc.paths) as [string, Record<string, unknown>][]) {
-      expect(Object.keys(item)).toEqual(methods[path] ?? ['get']);
-    }
+  it('documents exactly the routes in ROUTE_ACCESS (paths and methods, :p mapped to {p})', () => {
+    const { paths, dup } = loadMerged();
+    expect(dup).toEqual([]);
+    const documented = Object.entries(paths)
+      .flatMap(([p, item]) =>
+        Object.keys(item)
+          .filter((m) => HTTP.includes(m))
+          .map((m) => `${m.toUpperCase()} ${p}`),
+      )
+      .sort();
+    const registered = Object.keys(ROUTE_ACCESS)
+      .map((k) => k.replace(/:([A-Za-z]+)/g, '{$1}'))
+      .sort();
+    expect(documented).toEqual(registered);
   });
 
   it('resolves every $ref', () => {

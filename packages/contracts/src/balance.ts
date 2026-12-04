@@ -4,6 +4,9 @@
  */
 import type { EnergyGrain } from "./energy";
 
+/** Default counter for the energy balance: active energy delivered (never `e_import`, which no template has). */
+export const DEFAULT_BALANCE_TAG = "e_act_del";
+
 /** good: every contributor present and complete; partial: something missing or incomplete; missing: no residual can be computed. */
 export type BalanceQuality = "good" | "partial" | "missing";
 
@@ -56,7 +59,7 @@ export interface BalanceSummary {
 export interface EnergyBalance {
   siteId: string;
   nodeId: string;
-  /** The counter tag the balance is computed on, e.g. e_import. */
+  /** The counter tag the balance is computed on; the default is `DEFAULT_BALANCE_TAG` (e_act_del). */
   tagKey: string;
   grain: EnergyGrain;
   from: string;

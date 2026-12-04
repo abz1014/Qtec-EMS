@@ -53,3 +53,41 @@ describe('resolveSources', () => {
     expect(describeSource({ mode: 'sum', meterCount: 1 })).toBe('sum of 1 meter');
   });
 });
+
+describe('non-metered kinds', () => {
+  // Defensive: even a (invalid) meter below a transformer must never be counted in its ancestor.
+  const withTx = {
+    ...h,
+    nodes: [
+      ...h.nodes,
+      {
+        id: 'tx',
+        parentId: 'a',
+        kind: 'transformer',
+        name: 'TX',
+        deviceId: null,
+        isTotal: false,
+        sortOrder: 99,
+        path: '/s/a/tx/',
+        depth: 2,
+      },
+      {
+        id: 'txm',
+        parentId: 'tx',
+        kind: 'meter',
+        name: 'TXM',
+        deviceId: 'd-tx',
+        isTotal: false,
+        sortOrder: 0,
+        path: '/s/a/tx/txm/',
+        depth: 3,
+      },
+    ],
+  } as typeof h;
+  it('a supply or transformer never contributes a meter to its ancestor', () => {
+    expect(resolveSources(['a'], withTx)[0]!.deviceIds).toEqual(['d1', 'd2']);
+  });
+  it('selecting a transformer itself reads nothing', () => {
+    expect(resolveSources(['tx'], withTx)[0]).toMatchObject({ mode: 'empty', deviceIds: [] });
+  });
+});

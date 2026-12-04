@@ -18,7 +18,16 @@ export interface DetailSpec {
   trends: boolean;
 }
 
-const SPECS: Record<GadgetType, DetailSpec> = {
+/** Redesign gadget types have no detail view until their task registers one: an explicit empty state. */
+export const DETAIL_NOT_AVAILABLE = 'The detail view for this gadget is not available yet.';
+const useUnavailableDetail: DetailHook = () => ({
+  state: 'empty',
+  title: 'Not available yet',
+  reason: DETAIL_NOT_AVAILABLE,
+});
+const UNAVAILABLE_SPEC: DetailSpec = { hook: useUnavailableDetail, compare: false, trends: false };
+
+const SPECS: Partial<Record<GadgetType, DetailSpec>> = {
   kpi: { hook: useKpiDetail, compare: true, trends: true },
   line_profile: { hook: useLineProfileDetail, compare: true, trends: true },
   demand_mdi: { hook: useDemandDetail, compare: true, trends: true },
@@ -38,7 +47,9 @@ const SPECS: Record<GadgetType, DetailSpec> = {
 const isEnergyKpi = (g: GadgetDoc) => g.type === 'kpi' && g.measurement === 'today_kwh';
 
 export function detailSpecFor(g: GadgetDoc): DetailSpec {
-  return isEnergyKpi(g) ? { hook: useEnergyDetail, compare: true, trends: true } : SPECS[g.type];
+  return isEnergyKpi(g)
+    ? { hook: useEnergyDetail, compare: true, trends: true }
+    : (SPECS[g.type] ?? UNAVAILABLE_SPEC);
 }
 
 /** The measurement the detail reads: the energy counter for a today's-energy tile. */

@@ -34,6 +34,9 @@ export function planNodeEnergy(
   const byParent = new Map<string, NodeLike[]>();
   for (const n of nodes) {
     if (n.parentId === null) continue;
+    // Supply and transformer nodes are diagram-only: never a contributor, never "unmeasured".
+    // (Kept as a literal check so this module stays free of zod imports.)
+    if (n.kind === "supply" || n.kind === "transformer") continue;
     const list = byParent.get(n.parentId) ?? [];
     list.push(n);
     byParent.set(n.parentId, list);

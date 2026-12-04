@@ -103,6 +103,15 @@ describe('detail periods (Asia/Karachi)', () => {
     expect(fromPreset('week_over_week', 'none')).toEqual({ key: 'this_week', compare: 'previous' });
     expect(fromPreset('last_7d', 'previous')).toEqual({ key: 'last_7d', compare: 'previous' });
     expect(fromPreset('this_month', 'none')).toEqual({ key: 'this_month', compare: 'none' });
+    expect(fromPreset('this_week_over_last', 'none')).toEqual({
+      key: 'this_week',
+      compare: 'previous',
+    });
+  });
+
+  it('has no silent mapping for presets the detail window does not know yet', () => {
+    for (const p of ['last_month', 'this_year', 'last_12m_over_prev'] as const)
+      expect(fromPreset(p, 'none')).toBeNull();
   });
 });
 

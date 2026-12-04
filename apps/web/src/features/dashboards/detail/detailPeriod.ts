@@ -56,11 +56,12 @@ export interface DetailPeriod extends ResolvedPeriod {
 export function fromPreset(
   preset: PeriodPreset,
   compare: CompareMode,
-): { key: DetailPeriodKey; compare: DetailCompare } {
+): { key: DetailPeriodKey; compare: DetailCompare } | null {
   switch (preset) {
     case 'today_over_yesterday':
       return { key: 'today', compare: 'previous' };
     case 'week_over_week':
+    case 'this_week_over_last':
       return { key: 'this_week', compare: 'previous' };
     case 'today':
       return { key: 'today', compare: compare === 'previous' ? 'previous' : 'none' };
@@ -76,6 +77,11 @@ export function fromPreset(
       return { key: 'last_30d', compare: compare === 'previous' ? 'previous' : 'none' };
     case 'this_month':
       return { key: 'this_month', compare: compare === 'previous' ? 'previous' : 'none' };
+    // Redesign presets have no detail window yet: no silent mapping to another period.
+    case 'last_month':
+    case 'this_year':
+    case 'last_12m_over_prev':
+      return null;
   }
 }
 

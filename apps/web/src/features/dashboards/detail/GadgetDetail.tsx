@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { SITE_TIMEZONE, type GadgetDoc } from '@qtech-ems/contracts';
+import { PERIOD_LABELS, SITE_TIMEZONE, type GadgetDoc } from '@qtech-ems/contracts';
 import { Button, Dialog, EmptyState, Select, Skeleton } from '@/design';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
@@ -45,6 +45,8 @@ interface Controls {
   setCompare: (c: DetailCompare) => void;
   custom: CustomRange;
   setCustom: (c: CustomRange) => void;
+  /** The gadget's dashboard period has no detail window yet (until the user picks one). */
+  unsupportedPeriod: boolean;
 }
 
 function csvOf(model: DetailModel) {
@@ -231,7 +233,15 @@ function Resolved({
     size: 'large',
   };
   const d: DetailCtx = { gadget, ctx, period };
-  const result: DetailResult = spec.hook(d);
+  // The hook always runs (hook order); an unsupported starting period replaces its result.
+  const hookResult: DetailResult = spec.hook(d);
+  const result: DetailResult = controls.unsupportedPeriod
+    ? {
+        state: 'empty',
+        title: 'Not available yet',
+        reason: `The detail view has no window for "${PERIOD_LABELS[gadget.period]}" yet. Pick a period above.`,
+      }
+    : hookResult;
   const { devices } = useSourceDevices(ctx);
   const units = sourceUnits(ctx, devices);
   const model = result.state === 'ready' ? result.data : null;
@@ -325,10 +335,15 @@ function Resolved({
 
 function useControls(gadget: GadgetDoc, now: number): Controls {
   const start = fromPreset(gadget.period, gadget.compare);
-  const [key, setKey] = useState<DetailPeriodKey>(start.key);
-  const [compare, setCompare] = useState<DetailCompare>(start.compare);
+  const [key, setKeyState] = useState<DetailPeriodKey>(start?.key ?? 'today');
+  const [compare, setCompare] = useState<DetailCompare>(start?.compare ?? 'none');
   const [custom, setCustom] = useState<CustomRange>(() => defaultCustom(now));
-  return { key, setKey, compare, setCompare, custom, setCustom };
+  const [unsupportedPeriod, setUnsupported] = useState(start === null);
+  const setKey = (k: DetailPeriodKey) => {
+    setUnsupported(false);
+    setKeyState(k);
+  };
+  return { key, setKey, compare, setCompare, custom, setCustom, unsupportedPeriod };
 }
 
 /** Node sources resolve through the hierarchy, which must load first. */

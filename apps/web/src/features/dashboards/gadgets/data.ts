@@ -44,7 +44,7 @@ export function useGadgetEnergy(
   ids: string[],
   tagKey: string,
   range: { from: string; to: string } | null,
-  grain: 'hour' | 'day',
+  grain: 'hour' | 'day' | 'month',
 ) {
   return useEnergy({
     deviceIds: range ? ids : [],

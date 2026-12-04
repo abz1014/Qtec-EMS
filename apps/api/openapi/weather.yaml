@@ -1,0 +1,3 @@
+# Paths of the weather feature (merged with ../openapi.yaml by src/openapi.spec.ts).
+# Add entries here together with routes/weather.ts in packages/contracts.
+paths: {}

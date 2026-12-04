@@ -19,6 +19,14 @@ export const PERIOD_PRESETS = [
   "today",
   "yesterday",
   "this_week",
+  /** Mockup id `this_week_over_last`: alias of `week_over_week` (same ranges, same comparison). */
+  "this_week_over_last",
+  /** Previous calendar month (a full, closed period). */
+  "last_month",
+  /** Calendar year to date: January to December, monthly buckets. */
+  "this_year",
+  /** Rolling 12 calendar months ending with the current month, over the 12 months before. */
+  "last_12m_over_prev",
 ] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
 
@@ -36,15 +44,21 @@ export const PERIOD_LABELS: Record<PeriodPreset, string> = {
   today: "Today",
   yesterday: "Yesterday",
   this_week: "This week",
+  this_week_over_last: "This week over last week",
+  last_month: "Last month",
+  this_year: "This year",
+  last_12m_over_prev: "Last 12 months over previous",
 };
 
 /** Presets that are a comparison by definition. */
 export const COMPARE_PRESETS: readonly PeriodPreset[] = [
   "today_over_yesterday",
   "week_over_week",
+  "this_week_over_last",
+  "last_12m_over_prev",
 ];
 
-export type PeriodGrain = "hour" | "day";
+export type PeriodGrain = "hour" | "day" | "month";
 
 export interface PeriodRange {
   /** Epoch ms, inclusive. */
@@ -113,8 +127,18 @@ export function bucketStarts(
   to: number,
   grain: PeriodGrain,
 ): number[] {
-  const step = grain === "hour" ? HOUR : DAY;
   const out: number[] = [];
+  if (grain === "month") {
+    // Calendar months: site time has no DST, so month starts are exact midnights.
+    const p = siteParts(from);
+    for (let i = 0; ; i++) {
+      const t = siteMidnight(p.y, p.m + i, 1);
+      if (t >= to) break;
+      if (t >= from) out.push(t);
+    }
+    return out;
+  }
+  const step = grain === "hour" ? HOUR : DAY;
   for (let t = from; t < to; t += step) out.push(t);
   return out;
 }
@@ -158,6 +182,7 @@ export function resolvePeriod(
       prev = { from: wk - 7 * DAY, to: wk, label: "Last week" };
       break;
     }
+    case "this_week_over_last":
     case "week_over_week": {
       const wk = startOfSiteWeek(t);
       grain = "day";
@@ -210,12 +235,60 @@ export function resolvePeriod(
       };
       break;
     }
+    case "last_month": {
+      const p = siteParts(t);
+      grain = "day";
+      cur = {
+        from: siteMidnight(p.y, p.m - 1, 1),
+        to: siteMidnight(p.y, p.m, 1),
+        label: "Last month",
+      };
+      prev = {
+        from: siteMidnight(p.y, p.m - 2, 1),
+        to: siteMidnight(p.y, p.m - 1, 1),
+        label: "Month before",
+      };
+      break;
+    }
+    case "this_year": {
+      const p = siteParts(t);
+      grain = "month";
+      cur = {
+        from: siteMidnight(p.y, 0, 1),
+        to: siteMidnight(p.y + 1, 0, 1),
+        label: "This year",
+      };
+      prev = {
+        from: siteMidnight(p.y - 1, 0, 1),
+        to: siteMidnight(p.y, 0, 1),
+        label: "Last year",
+      };
+      break;
+    }
+    case "last_12m_over_prev": {
+      const p = siteParts(t);
+      grain = "month";
+      cur = {
+        from: siteMidnight(p.y, p.m - 11, 1),
+        to: siteMidnight(p.y, p.m + 1, 1),
+        label: "Last 12 months",
+      };
+      prev = {
+        from: siteMidnight(p.y, p.m - 23, 1),
+        to: siteMidnight(p.y, p.m - 11, 1),
+        label: "Previous 12 months",
+      };
+      break;
+    }
   }
 
   const buckets = bucketStarts(cur.from, cur.to, grain);
-  const step = grain === "hour" ? HOUR : DAY;
-  const inProgressIndex =
-    t >= cur.from && t < cur.to ? Math.floor((t - cur.from) / step) : -1;
+  let inProgressIndex = -1;
+  if (t >= cur.from && t < cur.to) {
+    // The last bucket that starts at or before `now` (months have unequal lengths).
+    inProgressIndex = 0;
+    for (let i = 0; i < buckets.length; i++) if (buckets[i]! <= t) inProgressIndex = i;
+  }
   const withPrev = compare === "previous" || COMPARE_PRESETS.includes(preset);
 
   return {
