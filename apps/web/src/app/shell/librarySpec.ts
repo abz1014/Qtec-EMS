@@ -157,6 +157,9 @@ export interface V2Route {
  */
 export function parseV2Route(pathname: string): V2Route | null {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  // Dev-only fidelity pages (/__fidelity/<id>, mock builds) render in the Dashboards activity with its library.
+  if (parts[0] === '__fidelity')
+    return { tab: 'dashboards', folder: null, item: null, id: '__fidelity', meterId: null };
   const tab = parts[0] as UiTab | undefined;
   if (!tab) return null;
   const spec = LIBRARY_SPECS[tab];

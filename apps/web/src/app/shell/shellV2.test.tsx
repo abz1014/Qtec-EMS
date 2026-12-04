@@ -52,6 +52,23 @@ beforeEach(() => {
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
       if (p.endsWith('/data-health'))
         return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });
+      if (p.includes('/library/items/sys-plant-energy-annual'))
+        return json({
+          id: 'sys-plant-energy-annual',
+          kind: 'dashboard',
+          scope: 'system',
+          name: 'Energy - Annual',
+          revision: 0,
+          doc: {
+            id: 'sys-plant-energy-annual',
+            name: 'Energy - Annual',
+            schemaVersion: 1,
+            layout: { cols: 1, rows: 1 },
+            gadgets: [
+              { id: 'g1', type: 'period_compare', title: 'Total Active Energy (kWh)', span: 12 },
+            ],
+          },
+        });
       if (p.endsWith('/alarms/active'))
         return json({
           counts: { high: 2, medium: 3, low: 4 },
@@ -181,7 +198,10 @@ describe('redesign shell (?ui=v2)', () => {
     const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
     fireEvent.click(await screen.findByText('2 - Energy - Annual'));
     expect(router.state.location.pathname).toBe('/dashboards/plant-energy/annual');
-    expect(await screen.findByRole('heading', { name: 'Energy - Annual' })).toBeInTheDocument();
+    // The dashboard frame renders the stored document's gadget cards (bodies are placeholders until D1-D4).
+    expect(
+      await screen.findByRole('heading', { name: 'Total Active Energy (kWh)' }),
+    ).toBeInTheDocument();
   });
 
   it('hosts legacy pages without the library until their tab is ported', async () => {

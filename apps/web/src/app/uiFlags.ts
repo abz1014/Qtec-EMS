@@ -48,7 +48,7 @@ export function rememberedTabPath(tab: UiTab, search?: string): string | null {
 }
 // Paths that only exist in the redesign (no legacy screen of the same name).
 const isRedesignOnlyPath = (pathname: string) =>
-  /^\/(whats-new|dashboards\/[^/]+\/[^/]+|diagrams\/(device|one-line|comms|meter-list)|trends\/(?!energy$|power$)[^/]+|alarms\/(?!active$|history$|events$)[^/]+|reports\/(?!energy-usage$)[^/]+)/.test(
+  /^\/(whats-new|setup\/(audit|tariff|weather)|dashboards\/[^/]+\/[^/]+|diagrams\/(device|one-line|comms|meter-list)|trends\/(?!energy$|power$)[^/]+|alarms\/(?!active$|history$|events$)[^/]+|reports\/(?!energy-usage$)[^/]+)/.test(
     pathname,
   );
 export type UiOverride = 'v1' | 'v2' | null;
