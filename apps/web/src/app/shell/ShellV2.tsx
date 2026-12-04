@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
 import logo from '@/assets/logo-qtech-mark.png';
@@ -10,7 +10,10 @@ import { useTheme } from '../theme';
 import { isV2Tab, rememberTabPath, rememberedTabPath, tabOfPath } from '../uiFlags';
 import { barClock } from './clock';
 import { Ico } from './icons';
-import { LibraryV2, readCollapsed, writeCollapsed } from './LibraryV2';
+import { readCollapsed, writeCollapsed } from './library/collapsed';
+
+// Loaded on demand to keep the entry chunk inside its size budget.
+const LibraryV2 = lazy(() => import('./LibraryV2').then((m) => ({ default: m.LibraryV2 })));
 import { LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
@@ -209,7 +212,11 @@ export function ShellV2() {
         </header>
         <div id="body" data-bg={route ? 'sky' : 'plain'}>
           <aside id="library" aria-label="Library">
-            {showLib && route && <LibraryV2 route={route} onCollapsed={setLib} />}
+            {showLib && route && (
+              <Suspense fallback={null}>
+                <LibraryV2 route={route} onCollapsed={setLib} />
+              </Suspense>
+            )}
           </aside>
           <main id="content" tabIndex={-1}>
             <div className={route ? 'view' : 'ems-legacy'}>

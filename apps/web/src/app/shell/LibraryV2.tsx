@@ -11,24 +11,10 @@ import {
   writeError,
   type LibraryCallbacks,
 } from './library/actions';
+import { readCollapsed, writeCollapsed } from './library/collapsed';
 import { useLibrarySource, type LibrarySource } from './library/sources';
 
-const KEY = 'ems.lib.collapsed';
-
-export const readCollapsed = (): boolean => {
-  try {
-    return localStorage.getItem(KEY) === '1';
-  } catch {
-    return false;
-  }
-};
-export const writeCollapsed = (c: boolean) => {
-  try {
-    localStorage.setItem(KEY, c ? '1' : '0');
-  } catch {
-    /* storage unavailable */
-  }
-};
+export { readCollapsed, writeCollapsed };
 
 const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =>
   flat ? `/${tab}/${item.id}` : `/${tab}/${folder.id}/${item.id}`;
