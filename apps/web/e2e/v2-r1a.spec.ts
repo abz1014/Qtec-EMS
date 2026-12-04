@@ -106,8 +106,11 @@ test('an hourly rollup over more than 7 days falls back to daily', async ({ page
   await page.getByRole('radio', { name: 'Hour' }).click();
   await page.getByRole('button', { name: 'Generate report' }).click();
   await expect(page.getByRole('article')).toContainText('Daily');
+  await expect(
+    page.getByText('Hourly rollup is limited to 7 days, so this report uses Daily.'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Back to parameters' }).click();
-  await expect(page.getByText('Hourly rollup is limited to 7 days - using Daily')).toBeVisible();
+  await expect(page.getByText(/Hourly rollup is limited/)).toHaveCount(0);
 });
 
 test('a group and its meter are never counted twice: the meter shows "via parent"', async ({

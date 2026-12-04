@@ -3,6 +3,7 @@ import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { hierarchyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/hierarchy';
 import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
 import { indexHierarchy } from '@/shared/hierarchy';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { coveredBy, toggleSource } from './SourceTree';
 
 async function idx() {
@@ -23,5 +24,15 @@ describe('meter selection', () => {
     expect(toggleSource(i, ['area-a', 'm04'], 'area-a', false)).toEqual(['m04']);
     // picking the site root (an ancestor of everything) leaves only the root
     expect(toggleSource(i, ['area-a', 'area-b'], 'site1', true)).toEqual(['site1']);
+  });
+
+  it('a total meter and an area beside it never both count: Main covers Alpha', () => {
+    const i = indexHierarchy(testHierarchy());
+    expect(coveredBy(i, ['main'], 'a')).toBe(true);
+    expect(coveredBy(i, ['main'], 'm1')).toBe(true);
+    expect(coveredBy(i, ['a'], 'main')).toBe(false);
+    // ticking the total drops the areas already picked; an area cannot be added next to it
+    expect(toggleSource(i, ['a', 'b'], 'main', true)).toEqual(['main']);
+    expect(toggleSource(i, ['main'], 'a', true)).toEqual(['main']);
   });
 });

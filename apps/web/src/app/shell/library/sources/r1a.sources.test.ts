@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { addMemoryRun, parseRunDoc, resetMemoryRuns } from '@/features/reports/v2/savedRuns';
 import { buildSavedReportsSource } from './saved-reports';
@@ -42,12 +42,8 @@ describe('R1a library sources', () => {
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
     expect(rows[0]).toMatchObject({ badge: 'Preview', apiId: 'b', revision: 2 });
     expect(rows[1]!.badge).toBeUndefined();
-    // not loaded (scaffold default): the static spec rows, read-only
-    expect(
-      buildSavedReportsSource(null)!
-        .folders()[0]!
-        .items.map((i) => i.id),
-    ).toEqual(['run-001', 'run-002', 'run-003', 'run-004']);
+    // not loaded against a real API: nothing (the mockup sample runs exist only in the mock build)
+    expect(buildSavedReportsSource(null)!.folders()[0]!.items).toEqual([]);
   });
 
   it('a Preview run saved in this session heads the list and cannot be renamed or deleted (no stored id)', () => {
@@ -76,5 +72,18 @@ describe('R1a library sources', () => {
     })!.folders()[0]!.items;
     expect(rows.map((r) => r.id)).toEqual(['preview-1', 'a']);
     expect(rows[0]!.apiId).toBeUndefined();
+  });
+
+  it('in the mock build the four sample runs are listed until the stored runs arrive', () => {
+    vi.stubEnv('VITE_MOCK', '1');
+    try {
+      expect(
+        buildSavedReportsSource(null)!
+          .folders()[0]!
+          .items.map((i) => i.id),
+      ).toEqual(['run-001', 'run-002', 'run-003', 'run-004']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

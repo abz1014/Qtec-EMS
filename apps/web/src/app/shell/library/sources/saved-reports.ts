@@ -1,8 +1,12 @@
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { LIBRARY_SPECS, type LibFolder, type LibItem } from '../../librarySpec';
+import { isFixtureMode } from '@/shared/api/mock/fixtureMode';
 import { memoryRuns } from '@/features/reports/v2/savedRuns';
 import { templateByTitle } from '@/features/reports/v2/templates';
 import type { LibrarySource, StoredLibrary } from './types';
+
+/** The four sample runs of the mockup exist only in the mock build (VITE_MOCK) or fixture mode, never against a real API. */
+const isSampleMode = () => import.meta.env.VITE_MOCK === '1' || isFixtureMode();
 
 const stamp = (i: { createdAt: string | null; updatedAt: string | null }) =>
   i.updatedAt ?? i.createdAt ?? '';
@@ -18,7 +22,9 @@ export function buildSavedReportsSource(stored: StoredLibrary = null): LibrarySo
   if (!base) return null;
   const folders = (): LibFolder[] => {
     const sample: LibItem[] =
-      stored === null ? base.folders[0]!.items.map((item) => ({ ...item, system: true })) : [];
+      stored === null && isSampleMode()
+        ? base.folders[0]!.items.map((item) => ({ ...item, system: true }))
+        : [];
     const rows: { at: string; item: LibItem }[] = [
       ...memoryRuns().map((m) => ({
         at: m.createdAt,

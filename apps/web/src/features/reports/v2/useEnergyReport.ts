@@ -10,7 +10,14 @@ import {
 import { request } from '@/shared/api/client';
 import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
-import { RETIRED_PREFIX, pruneNested, resolveSources, useHierarchy } from '@/shared/hierarchy';
+import {
+  RETIRED_PREFIX,
+  UNASSIGNED_PREFIX,
+  pruneNested,
+  resolveSources,
+  selectionOverlaps,
+  useHierarchy,
+} from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { presetText } from './periods';
 import type { CostTile } from './view';
@@ -32,28 +39,34 @@ export interface RunParams {
 /** Fixture-mode extension of the cost answer (amounts that ride along while no tariff is set). */
 type CostAnswer = CostResponse & { sample?: Pick<CostResponse, 'totals'> };
 
+type CostQuery = { nodeIds: string[]; from: number; to: number };
+
 /** The cost tile of a period for the given nodes: real cost once a tariff is set, the example amount only where the API sends one. */
-export function useReportCost(q: { nodeIds: string[]; from: number; to: number } | null): CostTile {
+export function useReportCost(
+  q: { nodeIds: string[]; from: number; to: number } | 'na' | null,
+): CostTile {
   const res = useQuery({
     queryKey: ['report-cost', q] as const,
     queryFn: ({ signal }) =>
       request<CostAnswer>(
         '/cost',
         {
-          nodeIds: q!.nodeIds.join(','),
-          from: toSiteIso(q!.from),
-          to: toSiteIso(q!.to),
+          nodeIds: (q as CostQuery).nodeIds.join(','),
+          from: toSiteIso((q as CostQuery).from),
+          to: toSiteIso((q as CostQuery).to),
           grain: 'total',
         },
         { signal },
       ),
-    enabled: q !== null,
+    enabled: q !== null && q !== 'na',
     staleTime: 30_000,
     retry: false,
   });
   const data = res.data;
-  const pending = q === null || res.isPending;
+  const na = q === 'na';
+  const pending = !na && (q === null || res.isPending);
   return useMemo((): CostTile => {
+    if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
     if (!data) return { state: 'unset' };
     if (data.configured && data.totals.total !== null)
@@ -62,13 +75,37 @@ export function useReportCost(q: { nodeIds: string[]; from: number; to: number }
     if (!data.configured && sample != null)
       return { state: 'value', total: sample, note: 'example tariff' };
     return { state: 'unset' };
-  }, [pending, data]);
+  }, [na, pending, data]);
+}
+
+/**
+ * The /cost query of a selection: empty selection = the site total (no node ids), otherwise the selected
+ * nodes. A selection of only unassigned meters has no cost at all (never the site cost).
+ */
+export function costQuery(
+  requested: readonly string[],
+  selection: readonly string[],
+  from: number,
+  to: number,
+): CostQuery | 'na' {
+  if (requested.length === 0) return { nodeIds: [], from, to };
+  const nodeIds = selection
+    .filter((s) => !s.startsWith(UNASSIGNED_PREFIX))
+    .map((s) => (s.startsWith(RETIRED_PREFIX) ? s.slice(RETIRED_PREFIX.length) : s));
+  return nodeIds.length === 0 ? 'na' : { nodeIds, from, to };
 }
 
 export type EnergyReportState =
   | { state: 'loading' }
   | { state: 'error'; retry: () => void }
-  | { state: 'ready'; doc: EnergyUsageReportDoc; factor: number | null; cost: CostTile };
+  | {
+      state: 'ready';
+      doc: EnergyUsageReportDoc;
+      factor: number | null;
+      cost: CostTile;
+      /** Two sources measure the same energy: no grand total may be shown. */
+      overlap: boolean;
+    };
 
 /**
  * Generates the Energy Usage report of a run: node energy from `GET /energy/nodes` (the one source of every
@@ -105,18 +142,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [run, hier.index]);
 
   const cost = useReportCost(
-    ready && run && selection
-      ? {
-          nodeIds:
-            run.selection.length === 0
-              ? []
-              : selection!
-                  .filter((s) => !s.startsWith('unassigned:'))
-                  .map((s) => (s.startsWith(RETIRED_PREFIX) ? s.slice(RETIRED_PREFIX.length) : s)),
-          from: run.from,
-          to: run.to,
-        }
-      : null,
+    ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
   );
 
   const doc = useMemo(() => {
@@ -148,28 +174,43 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [ready, run, q.data, hier.index, hier.data, selection, siteId, site, settings.data]);
 
   const factor = settings.data?.emissionFactorKgPerKwh ?? null;
+  const overlap = useMemo(
+    () => !!selection && !!hier.index && selectionOverlaps(selection, hier.index),
+    [selection, hier.index],
+  );
   const failed = !!run && q.isError && !doc;
   const refetch = q.refetch;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
   return useMemo((): EnergyReportState => {
     if (failed) return { state: 'error', retry: () => void refetch() };
     if (!run || !doc) return { state: 'loading' };
-    return { state: 'ready', doc, factor, cost };
-  }, [run, doc, factor, cost, failed, refetch]);
+    return { state: 'ready', doc, factor, cost, overlap };
+  }, [run, doc, factor, cost, overlap, failed, refetch]);
 }
 
-/** Cost of a stored run, recomputed for its period (the document carries no cost). */
+/**
+ * Cost of a stored run, recomputed at the current tariff rates (the document carries no cost snapshot,
+ * B5.6). A run saved with an empty selection (one "Site total" source) asks for the site total exactly
+ * like live generation does.
+ */
 export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
-  return useReportCost(
-    doc
-      ? {
-          nodeIds: doc.sources
-            .map((s) => s.id)
-            .filter((id) => !id.startsWith('unassigned:'))
-            .map((id) => (id.startsWith(RETIRED_PREFIX) ? id.slice(RETIRED_PREFIX.length) : id)),
-          from: Date.parse(doc.period.from),
-          to: Date.parse(doc.period.to),
-        }
-      : null,
+  const query = useMemo(() => {
+    if (!doc) return null;
+    const ids = doc.sources.map((s) => s.id);
+    const siteTotal = doc.sources.length === 1 && doc.sources[0]!.label.startsWith('Site total');
+    return costQuery(
+      siteTotal ? [] : ids,
+      ids,
+      Date.parse(doc.period.from),
+      Date.parse(doc.period.to),
+    );
+  }, [doc]);
+  const tile = useReportCost(query);
+  return useMemo(
+    (): CostTile =>
+      tile.state === 'value'
+        ? { ...tile, note: tile.note ? `${tile.note}, current rates` : 'at current tariff rates' }
+        : tile,
+    [tile],
   );
 }

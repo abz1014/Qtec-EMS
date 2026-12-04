@@ -129,6 +129,42 @@ export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] 
 }
 
 /**
+ * The total meter that already measures `nodeId` without being its ancestor: an is_total meter is a
+ * sibling of the areas under the same (metered or look-through) parent, and it measures all of them, so
+ * ticking it together with one of them would count that area twice. Null when no such meter exists.
+ */
+export function coveringTotalId(idx: HierarchyIndex, nodeId: string): string | null {
+  const chain = new Set<string>([nodeId]);
+  let p = idx.byId.get(nodeId)?.parentId ?? null;
+  while (p !== null) {
+    chain.add(p);
+    p = idx.byId.get(p)?.parentId ?? null;
+  }
+  p = idx.byId.get(nodeId)?.parentId ?? null;
+  while (p !== null) {
+    const t = meteredChildren(idx, p).find(
+      (k) =>
+        k.kind === 'meter' &&
+        k.isTotal &&
+        k.deviceId &&
+        !idx.retiredDeviceIds.has(k.deviceId) &&
+        !chain.has(k.id),
+    );
+    if (t) return t.id;
+    p = idx.byId.get(p)?.parentId ?? null;
+  }
+  return null;
+}
+
+/** True when two selected sources measure the same thing (nested, or a total meter plus what it covers). */
+export function selectionOverlaps(
+  selection: readonly string[],
+  hierarchy: HierarchyResponse | HierarchyIndex,
+): boolean {
+  return pruneNested(selection, hierarchy).length < new Set(selection).size;
+}
+
+/**
  * Selection ids with nesting removed: a selected node whose ancestor is also selected is dropped, so a meter
  * is never added together with its own ancestors or descendants (the ancestor wins). A total meter is a
  * child of the node it measures, so it is dropped when that node is selected too. Order is preserved;
@@ -143,12 +179,14 @@ export function pruneNested(
     raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
   const chosen = new Set(selection.map(nodeOf));
   const covered = (raw: string): boolean => {
-    let p = idx.byId.get(nodeOf(raw))?.parentId ?? null;
+    const id = nodeOf(raw);
+    let p = idx.byId.get(id)?.parentId ?? null;
     while (p !== null) {
       if (chosen.has(p)) return true;
       p = idx.byId.get(p)?.parentId ?? null;
     }
-    return false;
+    const t = coveringTotalId(idx, id);
+    return t !== null && chosen.has(t);
   };
   return [...new Set(selection)].filter(
     (raw) => raw.startsWith(UNASSIGNED_PREFIX) || !covered(raw),

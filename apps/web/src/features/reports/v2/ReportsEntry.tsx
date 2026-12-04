@@ -32,7 +32,12 @@ const memory = new Map<string, FormState>();
 
 interface Run extends RunParams {
   saveAfter: boolean;
+  /** Shown with the report, e.g. the hourly fallback. */
+  notice: string | null;
 }
+
+const withNotice = (v: ReportView, notice: string | null): ReportView =>
+  notice ? { ...v, notes: [notice, ...v.notes] } : v;
 
 const saveName = (tpl: ReportTemplate, preset: string, from: number, to: number) =>
   `${tpl.title} - ${periodName(preset, { from, to })}`;
@@ -77,8 +82,11 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   }, [doc, run.saveAfter, run.id, mayStore, siteId]);
 
   const view: ReportView | null = useMemo(
-    () => (rep.state === 'ready' ? energyView(rep.doc, rep.cost, rep.factor) : null),
-    [rep],
+    () =>
+      rep.state === 'ready'
+        ? withNotice(energyView(rep.doc, rep.cost, rep.factor, rep.overlap), run.notice)
+        : null,
+    [rep, run.notice],
   );
   if (rep.state === 'error')
     return (
@@ -153,14 +161,17 @@ function PreviewRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBac
   );
   const view = useMemo(
     () =>
-      sampleView({
-        template: tpl.id as Exclude<typeof tpl.id, 'energy_usage'>,
-        from: run.from,
-        to: run.to,
-        grain: run.rollup,
-        meters,
-        now: run.now,
-      }),
+      withNotice(
+        sampleView({
+          template: tpl.id as Exclude<typeof tpl.id, 'energy_usage'>,
+          from: run.from,
+          to: run.to,
+          grain: run.rollup,
+          meters,
+          now: run.now,
+        }),
+        run.notice,
+      ),
     [tpl, run, meters],
   );
   const [saved, setSaved] = useState(false);
@@ -268,7 +279,7 @@ export function ReportsEntry() {
     const r = clampToToday(base, t);
     const rollup = effectiveRollup(r, form.rollup);
     if (rollup !== form.rollup) memory.set(tpl.id, { ...form, rollup });
-    setMessage(rollup !== form.rollup ? 'Hourly rollup is limited to 7 days - using Daily' : null);
+    setMessage(null);
     setRun({
       id: ++counter.current,
       now: t,
@@ -279,6 +290,10 @@ export function ReportsEntry() {
       rollup,
       generatedBy: me?.user.displayName ?? 'Unknown',
       saveAfter,
+      notice:
+        rollup !== form.rollup
+          ? 'Hourly rollup is limited to 7 days, so this report uses Daily.'
+          : null,
     });
   };
 

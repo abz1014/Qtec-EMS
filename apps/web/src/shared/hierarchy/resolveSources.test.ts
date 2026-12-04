@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { describeSource, pruneNested, resolvedDeviceIds, resolveSources } from './resolveSources';
+import {
+  coveringTotalId,
+  describeSource,
+  pruneNested,
+  resolvedDeviceIds,
+  resolveSources,
+  selectionOverlaps,
+} from './resolveSources';
+import { indexHierarchy } from './model';
 import { testHierarchy } from './fixtures';
 
 const h = testHierarchy();
@@ -138,5 +146,17 @@ describe('non-metered kinds', () => {
   });
   it('ancestor wins: a node and a meter below the transformer are never summed together', () => {
     expect(pruneNested(['a', 'txm'], withTx)).toEqual(['a']);
+  });
+  it('a total meter covers its siblings: main + an area is never counted twice', () => {
+    expect(pruneNested(['a', 'main'], h)).toEqual(['main']);
+    expect(pruneNested(['m1', 'main', 'b'], h)).toEqual(['main']);
+    expect(selectionOverlaps(['a', 'main'], h)).toBe(true);
+    expect(selectionOverlaps(['a', 'b'], h)).toBe(false);
+    const idx = indexHierarchy(h);
+    expect(coveringTotalId(idx, 'a')).toBe('main');
+    expect(coveringTotalId(idx, 'm1')).toBe('main');
+    // the total itself, the site and a node whose own total is an ancestor are not covered by it
+    expect(coveringTotalId(idx, 'main')).toBeNull();
+    expect(coveringTotalId(idx, 's')).toBeNull();
   });
 });

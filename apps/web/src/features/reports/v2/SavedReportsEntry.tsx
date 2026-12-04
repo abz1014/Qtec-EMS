@@ -1,13 +1,12 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useQueries } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
 import { downloadText } from '@/features/reports/energy-usage/ReportView';
-import { api } from '@/shared/api/client';
 import { useHierarchy } from '@/shared/hierarchy';
 import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
@@ -15,7 +14,7 @@ import { ReportDocument } from './ReportDocument';
 import { rangeText } from './periods';
 import { memoryRun, parseRunDoc, useMemoryRuns, type RunDoc } from './savedRuns';
 import { sampleView } from './sample';
-import { templateById } from './templates';
+import { templateById, templateByTitle } from './templates';
 import { useStoredRunCost } from './useEnergyReport';
 import { csvRows, dateTimeText, energyView, rollupText, type ReportMeta } from './view';
 import './reports-v2.css';
@@ -45,13 +44,6 @@ function useRows(): { rows: Row[]; loading: boolean; error: boolean } {
       ),
     [lib.data],
   );
-  const docs = useQueries({
-    queries: summaries.map((s) => ({
-      queryKey: libraryItemKey(s.id),
-      queryFn: ({ signal }: { signal: AbortSignal }) => api.libraryItem(s.id, signal),
-      staleTime: 30_000,
-    })),
-  });
   const rows: Row[] = [
     ...mem.map((m) => ({
       id: m.id,
@@ -61,35 +53,66 @@ function useRows(): { rows: Row[]; loading: boolean; error: boolean } {
       savedAt: m.createdAt,
       doc: m.doc,
     })),
-    ...summaries.map((s, i) => ({
+    ...summaries.map((s) => ({
       id: s.id,
       name: s.name,
       by: s.ownerName ?? '',
       createdAt: s.createdAt,
       savedAt: s.updatedAt ?? s.createdAt,
       summary: s,
-      doc: docs[i]?.data?.doc,
     })),
   ].sort((a, b) => (iso(b.savedAt) || 0) - (iso(a.savedAt) || 0));
   return { rows, loading: lib.isPending, error: lib.isError };
 }
 
-function describe(doc: unknown): { template: string; preview: boolean; period: string } | null {
+/** Template and badge come from the list summary (its folder is the template title); no document is read. */
+function templateOf(r: Row): { template: string; preview: boolean } {
+  if (r.doc !== undefined) {
+    const run = parseRunDoc(r.doc);
+    const t = run ? templateById(run.doc.template) : undefined;
+    if (t) return { template: t.title, preview: t.preview };
+  }
+  const t = r.summary ? templateByTitle(r.summary.folder) : undefined;
+  return { template: t?.title ?? r.summary?.folder ?? '', preview: t?.preview ?? false };
+}
+
+function periodOf(doc: unknown): string | null {
   const run = parseRunDoc(doc);
   if (!run) return null;
-  const from = Date.parse(run.kind === 'energy' ? run.doc.period.from : run.doc.from);
-  const to = Date.parse(run.kind === 'energy' ? run.doc.period.to : run.doc.to);
-  const tpl = templateById(run.doc.template);
-  return {
-    template: tpl?.title ?? run.doc.template,
-    preview: tpl?.preview ?? false,
-    period: rangeText(from, to),
-  };
+  return rangeText(
+    Date.parse(run.kind === 'energy' ? run.doc.period.from : run.doc.from),
+    Date.parse(run.kind === 'energy' ? run.doc.period.to : run.doc.to),
+  );
+}
+
+/** True once the element has scrolled into view (always true where IntersectionObserver is missing). */
+function useSeen<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const el = ref.current;
+    if (seen || !el) return;
+    const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setSeen(true));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  return [ref, seen] as const;
+}
+
+/** The period needs the document, so it is fetched only for a row that is on screen. */
+function PeriodCell({ row }: { row: Row }) {
+  const [ref, seen] = useSeen<HTMLTableCellElement>();
+  const q = useLibraryItem(seen && row.doc === undefined && row.summary ? row.id : null);
+  const doc = row.doc ?? q.data?.doc;
+  return <td ref={ref}>{(doc !== undefined ? periodOf(doc) : null) ?? '—'}</td>;
 }
 
 function List() {
   const nav = useNavigate();
   const { rows, loading, error } = useRows();
+  const qc = useQueryClient();
+  const cachedDoc = (r: Row) =>
+    r.doc ?? qc.getQueryData<{ doc: unknown }>(libraryItemKey(r.id))?.doc;
   const go = (id: string) => nav(`/saved-reports/${id}`);
   return (
     <div className="rep-card rep-card-wide">
@@ -100,11 +123,10 @@ function List() {
         toCsv={() => ({
           headers: ['Name', 'Template', 'Period', 'Created by', 'Created at (PKT)'],
           rows: rows.map((r) => {
-            const d = describe(r.doc);
             return [
               r.name,
-              d?.template ?? '',
-              d?.period ?? '',
+              templateOf(r).template,
+              periodOf(cachedDoc(r)) ?? '',
               r.by,
               r.createdAt ? dateTimeText(Date.parse(r.createdAt)) : '',
             ];
@@ -136,7 +158,7 @@ function List() {
                 </thead>
                 <tbody>
                   {rows.map((r) => {
-                    const d = describe(r.doc);
+                    const d = templateOf(r);
                     return (
                       <tr
                         key={r.id}
@@ -152,13 +174,13 @@ function List() {
                         </td>
                         <td>
                           {d?.template ?? '—'}
-                          {d?.preview && (
+                          {d.preview && (
                             <span className="rep-gb">
                               <PreviewBadge>Preview</PreviewBadge>
                             </span>
                           )}
                         </td>
-                        <td>{d?.period ?? '—'}</td>
+                        <PeriodCell row={r} />
                         <td>{r.by}</td>
                         <td>{r.createdAt ? dateTimeText(Date.parse(r.createdAt)) : '—'}</td>
                       </tr>

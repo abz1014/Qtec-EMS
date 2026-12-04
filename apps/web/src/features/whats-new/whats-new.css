@@ -1,3 +1,4 @@
+@import '../reports/v2/r1a-tokens.css';
 /* What's New (R1a): literal port of the what's-new rules of the mockup css/views/reports.css. Prefix .wn- */
 .ems-v2 .wn-grid {
   display: grid;
@@ -76,7 +77,7 @@
 .ems-v2 .wn-link {
   text-decoration: none;
   background: var(--brand-bg);
-  color: #2f6b36;
+  color: var(--brand-text-on-tint);
   border: 1px solid var(--brand-light);
   border-radius: var(--r-pill);
   padding: 5px 14px;

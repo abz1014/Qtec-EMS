@@ -87,7 +87,11 @@ export const kwhText = (v: number | null, dp = 0): string =>
 
 /** What the Energy cost tile shows. */
 export type CostTile =
-  { state: 'value'; total: number; note: string } | { state: 'unset' } | { state: 'loading' };
+  | { state: 'value'; total: number; note: string }
+  | { state: 'unset' }
+  /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
+  | { state: 'na' }
+  | { state: 'loading' };
 
 const sumOrNull = (xs: (number | null)[]): number | null => {
   const some = xs.filter((x): x is number => x !== null);
@@ -103,6 +107,8 @@ export function energyView(
   doc: EnergyUsageReportDoc,
   cost: CostTile,
   factorKgPerKwh: number | null | undefined,
+  /** True when two sources measure the same thing: no grand total is shown then. */
+  overlap = false,
 ): ReportView {
   const grain = doc.rollup;
   const from = Date.parse(doc.period.from);
@@ -115,7 +121,7 @@ export function energyView(
   }));
   while (bins.length > 0 && bins[bins.length - 1]!.v === null) bins = bins.slice(0, -1);
 
-  const total = sumOrNull(doc.sources.map((s) => s.total));
+  const total = overlap ? null : sumOrNull(doc.sources.map((s) => s.total));
   const peak = bins.reduce<{ label: string; v: number } | null>(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
@@ -136,7 +142,12 @@ export function energyView(
           l: 'Energy cost',
           v: cost.state === 'loading' ? '…' : '—',
           u: 'PKR',
-          n: cost.state === 'unset' ? 'Set tariff in Setup' : '',
+          n:
+            cost.state === 'unset'
+              ? 'Set tariff in Setup'
+              : cost.state === 'na'
+                ? 'Not available for unassigned meters'
+                : '',
         },
     {
       l: 'Carbon',
@@ -163,7 +174,9 @@ export function energyView(
       total ? +((100 * (b.v ?? 0)) / total).toFixed(1) : 0,
     ]),
     totalRow: ['Total', Math.round(total ?? 0), 100],
-    notes: doc.notes,
+    notes: overlap
+      ? [...doc.notes, 'Some selected sources measure the same energy, so no grand total is shown.']
+      : doc.notes,
   };
   if (doc.sources.length > 1)
     view.sub = {

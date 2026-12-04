@@ -1,3 +1,4 @@
+@import './r1a-tokens.css';
 /* Reports v2 and Saved Reports (R1a): literal port of the mockup css/views/reports.css. Prefix .rep- */
 .ems-v2 .rep-view {
   min-height: 0;
@@ -54,7 +55,7 @@
 }
 .ems-v2 .rep-srcsum {
   font-size: 12.5px;
-  color: #2f6b36;
+  color: var(--brand-text-on-tint);
   background: var(--brand-bg);
   border-radius: var(--r-sm);
   padding: 5px 8px;

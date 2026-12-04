@@ -8,6 +8,7 @@ import { MOCKUP_NOW } from '@/shared/api/mock/fixtures/mockup/demo-data';
 import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
 import { indexHierarchy, pruneNested, resolveSources } from '@/shared/hierarchy';
 import { reportRange } from './periods';
+import { costQuery } from './useEnergyReport';
 import { cellText, csvRows, energyView } from './view';
 
 // The frozen mockup clock; every figure below is the energy service's (fixture) answer for the same query.
@@ -108,5 +109,23 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(csvRows(view).at(-1)).toEqual(view.totalRow);
     expect(view.headers).toEqual(['Period', 'Energy (kWh)', 'Share of total (%)']);
     expect(view.rows[0]![0]).toBe('04 Nov');
+  });
+
+  it('overlapping sources get no grand total', async () => {
+    const { doc } = await build(['area-a', 'area-b']);
+    const v = energyView(doc, { state: 'unset' }, null, true);
+    expect(v.totalRow).toEqual(['Total', 0, 100]);
+    expect(v.kpis[0]!.v).toBe('—');
+    expect(v.notes.join(' ')).toMatch(/no grand total/);
+  });
+
+  it('cost query: empty selection asks for the site total, unassigned-only has no cost', () => {
+    expect(costQuery([], ['site1'], 1, 2)).toEqual({ nodeIds: [], from: 1, to: 2 });
+    expect(costQuery(['unassigned:x'], ['unassigned:x'], 1, 2)).toBe('na');
+    expect(costQuery(['a', 'unassigned:x'], ['a', 'unassigned:x'], 1, 2)).toEqual({
+      nodeIds: ['a'],
+      from: 1,
+      to: 2,
+    });
   });
 });
