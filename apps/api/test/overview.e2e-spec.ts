@@ -78,10 +78,12 @@ describe('overview / latest / static web e2e', () => {
         `SELECT ems_compute_energy($1::timestamptz - INTERVAL '1 day', $2::timestamptz)`,
         [dayStart.toISOString(), dayEnd.toISOString()],
       );
-      await c.query(`CALL refresh_continuous_aggregate('energy_1d', $1, $2)`, [
-        new Date(dayStart.getTime() - 86_400_000).toISOString(),
-        new Date(dayEnd.getTime() + 86_400_000).toISOString(),
-      ]);
+      // CALL cannot take bind parameters; the values are ISO instants we generate ourselves.
+      const from = new Date(dayStart.getTime() - 86_400_000).toISOString();
+      const to = new Date(dayEnd.getTime() + 86_400_000).toISOString();
+      await c.query(
+        `CALL refresh_continuous_aggregate('energy_1d', '${from}'::timestamptz, '${to}'::timestamptz)`,
+      );
       expectedKwh = k >= 2 ? k - 1 : null; // 1 kWh between consecutive readings
     } finally {
       await c.end();
