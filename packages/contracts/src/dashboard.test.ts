@@ -47,10 +47,10 @@ describe("gadget types", () => {
       expect(r.success, t).toBe(true);
     }
   });
-  it("cost gadgets need a tariff and the weather gadget needs the feed", () => {
+  it("cost gadgets need a tariff; the weather gadget has no period list and no preview badge", () => {
     expect(GADGET_META.cost_breakdown.needsTariff).toBe(true);
     expect(GADGET_META.cost_total.needsTariff).toBe(true);
-    expect(GADGET_META.weather.needsWeather).toBe(true);
+    expect(GADGET_META.weather.previewBadge).toBeUndefined();
     expect(GADGET_META.weather.periods).toEqual([]);
   });
 });

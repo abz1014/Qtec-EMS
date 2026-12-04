@@ -8,6 +8,7 @@ export { MaximizeOverlay, csvCellText } from './MaximizeOverlay';
 export type { GadgetCsv, CsvCell, MaximizeOverlayProps } from './MaximizeOverlay';
 export { PeriodSelect } from './PeriodSelect';
 export type { PeriodSelectProps } from './PeriodSelect';
+export { useGadgetCsv } from './useGadgetCsv';
 export { PreviewBadge } from './PreviewBadge';
 export {
   GADGET_PERIOD_LABELS,

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { baseOption } from './base';
-import { nf, readPresetColors, type PresetColors } from './colors';
+import { esc, nf, readPresetColors, type PresetColors } from './colors';
 import type { Opt, ScatterIticOpts } from './types';
 
 export const ITIC_UPPER: [number, number][] = [
@@ -29,7 +29,7 @@ export function scatterIticOption(o: ScatterIticOpts, C: PresetColors = readPres
     confine: true,
     formatter: (p: any) =>
       p.seriesName === 'Events'
-        ? (p.data.name || 'Voltage event') +
+        ? esc(p.data.name || 'Voltage event') +
           '<br/>Duration: <b>' +
           nf(p.value[0]) +
           ' s</b><br/>Magnitude: <b>' +

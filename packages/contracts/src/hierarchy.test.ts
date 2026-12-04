@@ -62,14 +62,50 @@ describe("supply and transformer kinds", () => {
     expect(under("transformer", "a1", "supply")).toContain("bad_nesting");
     expect(under("supply", "p", "supply")).toContain("bad_nesting");
   });
-  it("count a total meter under a transformer against the nearest metered ancestor", () => {
-    const nodes: HierarchyNodeInput[] = [
-      ...base,
-      { id: "sup", parentId: "site", kind: "supply", name: "U", deviceId: null, isTotal: false },
-      { id: "tr", parentId: "sup", kind: "transformer", name: "T", deviceId: null, isTotal: false },
-      { id: "inc2", parentId: "tr", kind: "meter", name: "Incomer 2", deviceId: "d9", isTotal: true },
-    ];
-    expect(codes(nodes)).toContain("multiple_totals"); // base already has a total directly under the site
+  it("count a total meter against its direct parent: one incomer per transformer is fine", () => {
+    const tx = (id: string, parentId: string): HierarchyNodeInput => ({
+      id,
+      parentId,
+      kind: "transformer",
+      name: id,
+      deviceId: null,
+      isTotal: false,
+    });
+    const inc = (id: string, parentId: string, deviceId: string): HierarchyNodeInput => ({
+      id,
+      parentId,
+      kind: "meter",
+      name: id,
+      deviceId,
+      isTotal: true,
+    });
+    const sup: HierarchyNodeInput = {
+      id: "sup",
+      parentId: "site",
+      kind: "supply",
+      name: "U",
+      deviceId: null,
+      isTotal: false,
+    };
+    // base already has a total directly under the site: the transformer incomer is a different parent
+    expect(codes([...base, sup, tx("tr", "sup"), inc("inc2", "tr", "d9")])).not.toContain(
+      "multiple_totals",
+    );
+    // two transformers under one supply, an incomer each
+    expect(
+      codes([
+        ...base,
+        sup,
+        tx("t1", "sup"),
+        inc("i1", "t1", "d8"),
+        tx("t2", "sup"),
+        inc("i2", "t2", "d9"),
+      ]),
+    ).not.toContain("multiple_totals");
+    // two totals under the same transformer are still one too many
+    expect(
+      codes([...base, sup, tx("t1", "sup"), inc("i1", "t1", "d8"), inc("i2", "t1", "d9")]),
+    ).toContain("multiple_totals");
   });
   it("reject a meter under a supply and a device on a supply", () => {
     const nodes: HierarchyNodeInput[] = [

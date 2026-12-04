@@ -176,6 +176,7 @@ export class NodeEnergyService {
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
 
+    // Historical energy: retired (disabled) meters still count for the period they were live (DOC-003).
     const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;

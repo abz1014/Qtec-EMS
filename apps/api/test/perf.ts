@@ -4,10 +4,12 @@
  * 3 days of per-minute energy counters. Reports p50/p95 per endpoint (inject, no network) and the
  * login time (argon2).
  * Run from apps/api: DATABASE_URL=<admin dsn> npx ts-node --transpile-only test/perf.ts
+ * `--alarm-host` runs only the alarm engine host bench (no database): npx ts-node --transpile-only test/perf.ts --alarm-host
  */
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { PasswordService } from '../src/auth/password.service';
+import { alarmHostBench } from './alarm-host.perf';
 import { createFixture } from './db-fixture';
 
 const node = (
@@ -24,6 +26,7 @@ const stats = (times: number[]) => {
 };
 
 async function main(): Promise<void> {
+  if (process.argv.includes('--alarm-host')) return alarmHostBench();
   const fixture = await createFixture(process.env.DATABASE_URL!);
   try {
     const c = new Client({ connectionString: fixture.dsn });
