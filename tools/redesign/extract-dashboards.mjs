@@ -56,7 +56,7 @@ export const TYPE_BY_TITLE = {
 
 /** Type overrides where the title alone is not enough: `<dashboard id>#<gadget index>` -> type. */
 export const TYPE_BY_POSITION = {};
-/** The heat map view builds its titles from variables (three heat maps), so it is matched by route. */
+/** The heat map view builds its titles from variables (three heat maps), so the gadget TYPE is matched by route; their options are keyed by the resulting titles (`OPTIONS_BY_TITLE`). */
 const HEATMAP_ROUTE = 'plant-energy/heatmaps';
 
 /** Per-gadget options by route and index (the chart variant the mockup draws). */

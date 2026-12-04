@@ -252,3 +252,35 @@ describe('preset options (kit additions)', () => {
     expect((inst.setOption.mock.calls.at(-1)![0] as { grid: { top: number } }).grid.top).toBe(1);
   });
 });
+
+describe('option overrides: safety and stability', () => {
+  it('ignores override items beyond the base length', () => {
+    const m = mergeOption(
+      { series: [{ type: 'bar' }] },
+      { series: [{ barMaxWidth: 5 }, { type: 'line' }] },
+    );
+    expect(m.series).toEqual([{ type: 'bar', barMaxWidth: 5 }]);
+  });
+  it('skips __proto__, constructor and prototype keys', () => {
+    const evil = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":1},"ok":1}',
+    );
+    const m = mergeOption({ a: 1 }, evil);
+    expect(m.ok).toBe(1);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.keys(m).sort()).toEqual(['a', 'ok']);
+    expect(Object.getPrototypeOf(m)).toBe(Object.prototype);
+  });
+  it('an inline option literal does not re-apply the option on every render', async () => {
+    const { rerender } = render(
+      <PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />,
+    );
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    const n = inst.setOption.mock.calls.length;
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />);
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />);
+    expect(inst.setOption.mock.calls.length).toBe(n);
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 4 } }} />);
+    await waitFor(() => expect(inst.setOption.mock.calls.length).toBe(n + 1));
+  });
+});

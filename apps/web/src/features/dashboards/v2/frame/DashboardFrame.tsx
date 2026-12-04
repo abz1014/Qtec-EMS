@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   resolvePeriod,
   safeParseDashboardDoc,
@@ -68,27 +68,9 @@ type BodyArgs = {
   hierarchyState: 'pending' | 'error' | 'ready';
 };
 
-/** Dashboards drawn on the night plant backdrop instead of the sky (mockup `ctx.bg('night')`, page 05). */
-export const DOC_BACKGROUND: Record<string, 'night'> = { 'sys-plant-energy-ranking': 'night' };
-
-/** Sets the shell body backdrop (`#body[data-bg]`) while the dashboard is shown, then restores it. */
-function useBodyBackground(bg: 'night' | undefined) {
-  useEffect(() => {
-    const el = document.getElementById('body');
-    if (!bg || !el) return;
-    const prev = el.dataset.bg;
-    el.dataset.bg = bg;
-    return () => {
-      if (prev === undefined) delete el.dataset.bg;
-      else el.dataset.bg = prev;
-    };
-  }, [bg]);
-}
-
 /** The gadget grid of a dashboard document (mockup `EMS.grid` + `EMS.gadget`). */
 export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number }) {
   const h = useHierarchy();
-  useBodyBackground(DOC_BACKGROUND[doc.id]);
   const layout = doc.layout;
   const cells = doc.gadgets.map((g) => g.cell ?? {});
   return (

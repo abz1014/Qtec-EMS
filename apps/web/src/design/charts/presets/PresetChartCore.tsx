@@ -4,7 +4,7 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { LegacyGridContainLabel } from 'echarts/features';
-import { mergeOption } from './mergeOption';
+import { mergeOption, optionEqual } from './mergeOption';
 import { PRESET_BUILDERS, PRESET_MODULES, type EchartsModule, type PresetName } from './registry';
 import type { PresetChartProps } from './PresetChart';
 
@@ -57,7 +57,11 @@ async function ensureModules(preset: PresetName): Promise<void> {
 }
 
 export default function PresetChartCore(props: PresetChartProps) {
-  const { preset, data, height = 260, className, ariaLabel, option } = props;
+  const { preset, data, height = 260, className, ariaLabel } = props;
+  // option overrides compare by value: an inline literal must not re-run setOption on every render
+  const optRef = useRef(props.option);
+  if (!optionEqual(optRef.current, props.option)) optRef.current = props.option;
+  const option = optRef.current;
   const host = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
 

@@ -78,27 +78,3 @@ describe('subtitle time zone', () => {
     expect(sub).toContain('03 Dec 2026');
   });
 });
-
-describe('page backdrop', () => {
-  const body = () => {
-    const el = document.createElement('div');
-    el.id = 'body';
-    el.dataset.bg = 'sky';
-    document.body.appendChild(el);
-    return el;
-  };
-  it('sets the night backdrop for the ranking dashboard and restores it', () => {
-    const el = body();
-    const { unmount } = wrap(doc('sys-plant-energy-ranking'));
-    expect(el.dataset.bg).toBe('night');
-    unmount();
-    expect(el.dataset.bg).toBe('sky');
-    el.remove();
-  });
-  it('leaves other dashboards alone', () => {
-    const el = body();
-    wrap(doc('sys-plant-energy-summary'));
-    expect(el.dataset.bg).toBe('sky');
-    el.remove();
-  });
-});
