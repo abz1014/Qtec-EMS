@@ -1,0 +1,6 @@
+{
+  "ref": "11",
+  "boxes": ["content", "grid-cell", "gadget", "gadget-header", "gadget-title"],
+  "mask": [".dg-nav-time"],
+  "note": "G1 one-line diagram. The voltage alarm clock text differs by clock, so it is masked on both sides."
+}
