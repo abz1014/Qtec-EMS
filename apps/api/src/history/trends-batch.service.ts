@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  coveringTotalIds,
+  incomerDeviceIds,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   TREND_MAX_SERIES,
@@ -201,7 +201,7 @@ export class TrendsBatchService {
   /**
    * A node measured by several incomers (a supply with two transformers, a site with more than one incomer) reads
    * the SUM of them for the additive tags (kW, kvar, kVA, A): an ancestor and its descendants once, retired meters
-   * left out (`coveringTotalIds`). A node with a single direct Total keeps the plain read, and V, PF and Hz are not
+   * left out (`incomerDeviceIds`). A node with a single direct Total keeps the plain read, and V, PF and Hz are not
    * additive: they keep the Total-meter read of `resolve`.
    */
   private async sumIncomers(
@@ -213,7 +213,7 @@ export class TrendsBatchService {
     const node = ctx.nodes.get(s.source.id);
     if (!node || node.kind === 'meter') return null;
     const retired = new Set([...ctx.devices].filter(([, d]) => !d.enabled).map(([id]) => id));
-    const ids = coveringTotalIds([...ctx.nodes.values()], node.id, retired).filter((id) =>
+    const ids = incomerDeviceIds([...ctx.nodes.values()], node.id, retired).filter((id) =>
       ctx.devices.has(id),
     );
     if (ids.length === 0) return null;

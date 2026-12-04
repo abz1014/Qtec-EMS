@@ -82,6 +82,8 @@ interface Unit {
   insts: Map<string, Inst>;
   /** State of a state-type system check (upstream down, paused, write failures, chattering). */
   sys: { active: boolean; value: number | null } | null;
+  /** Alarm text instead of the rule name (the reason of a rule_unresolved notice). */
+  label?: string;
 }
 
 const EXTREME_EMIT_MS = 5000;
@@ -310,9 +312,21 @@ export class AlarmEngineCore {
     return this.finish(out);
   }
 
-  /** A rule that needs meters (demand) resolved none: raises or clears one info alarm per rule id. */
-  setRuleUnresolved(ruleId: string, unresolved: boolean, now: number): EngineOutput {
+  /**
+   * A rule that needs meters (demand) resolved none: raises or clears one info alarm per rule id. `reason` becomes the
+   * text of the alarm (for example `Pinned meter "m2" is retired`); without it the alarm keeps the generic name.
+   */
+  setRuleUnresolved(
+    ruleId: string,
+    unresolved: boolean,
+    now: number,
+    reason?: string,
+  ): EngineOutput {
     const out = emptyOutput();
+    const rule = this.sysRule('rule_unresolved');
+    if (rule && reason !== undefined) {
+      this.lazyUnit(rule, ruleId).label = reason.charAt(0).toUpperCase() + reason.slice(1);
+    }
     this.setSystemState('rule_unresolved', ruleId, unresolved, now, out);
     return this.finish(out);
   }
@@ -970,7 +984,7 @@ export class AlarmEngineCore {
       episode: inst.episode,
       ruleId: r.id,
       ruleType: r.type,
-      ruleName: r.name,
+      ruleName: u.label ?? r.name,
       siteId: r.siteId,
       deviceId: u.deviceId,
       level: inst.level,

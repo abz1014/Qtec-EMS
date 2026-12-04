@@ -279,3 +279,40 @@ describe('demand rule source (sum or one pinned meter)', () => {
     );
   });
 });
+
+describe('unresolvedReason on the rule DTO', () => {
+  const rec = {
+    id: RULE,
+    siteId: 's1',
+    name: 'D',
+    kind: 'demand_mdi',
+    category: 'energy',
+    enabled: true,
+    priority: 'high',
+    scopeNodeId: null,
+    doc: {},
+    revision: 1,
+    legacy: false,
+    updatedAt: new Date(0),
+  };
+  const svc = (reason: string | null) =>
+    new AlarmRulesService(
+      {} as Any,
+      {} as Any,
+      {} as Any,
+      {} as Any,
+      {
+        unresolvedReason: () => reason,
+      } as Any,
+    );
+
+  it('carries the reason while the rule resolves no meter', () => {
+    expect((svc('pinned meter "m2" is retired') as Any).v2(rec)).toMatchObject({
+      id: RULE,
+      unresolvedReason: 'pinned meter "m2" is retired',
+    });
+  });
+  it('leaves the field out otherwise', () => {
+    expect((svc(null) as Any).v2(rec)).not.toHaveProperty('unresolvedReason');
+  });
+});

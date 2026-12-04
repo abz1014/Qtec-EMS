@@ -182,7 +182,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private droppedState = 0;
   private deadLetters = 0;
   /** Rules that need meters (demand) and found none, as engine rule ids (info alarm each). */
-  private unresolved = new Set<string>();
+  private unresolved = new Map<string, string | undefined>();
   private draining: Promise<void> | undefined;
   private writeFailing = false;
   private rebuildP: Promise<void> | undefined;
@@ -544,19 +544,19 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.handle(this.engine.setRules(all, now));
     this.handle(this.engine.setDisabledDevices(retired, now));
     // a demand rule without a total meter is not silent: one info alarm per such rule
-    const nowUnresolved = new Set(
+    const nowUnresolved = new Map<string, string | undefined>(
       all
         .filter((r) => r.type === 'demand_mdi' && r.enabled && r.deviceIds.length === 0)
-        .map((r) => r.id),
+        .map((r) => [r.id, why.get(r.id)] as const),
     );
-    for (const id of nowUnresolved) {
+    for (const [id, reason] of nowUnresolved) {
       if (this.unresolved.has(id)) continue;
       this.log.warn(
-        `demand rule "${id}" is not evaluated: ${why.get(id) ?? 'no incomer (Total meter) found in the hierarchy'}`,
+        `demand rule "${id}" is not evaluated: ${reason ?? 'no incomer (Total meter) found in the hierarchy'}`,
       );
-      this.handle(this.engine.setRuleUnresolved(id, true, now));
+      this.handle(this.engine.setRuleUnresolved(id, true, now, reason));
     }
-    for (const id of this.unresolved) {
+    for (const id of this.unresolved.keys()) {
       if (!nowUnresolved.has(id)) this.handle(this.engine.setRuleUnresolved(id, false, now));
     }
     this.unresolved = nowUnresolved;
@@ -1249,6 +1249,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const waits = ids.flatMap((i) => this.pendingCreates.get(i)?.done ?? []);
     if (waits.length === 0) return;
     await Promise.race([Promise.all(waits), sleep(timeoutMs)]);
+  }
+
+  /** Why a rule is not evaluated (no meter resolved), or null while it is. For the rule DTO (`unresolvedReason`). */
+  unresolvedReason(ruleId: string): string | null {
+    if (!this.unresolved.has(ruleId)) return null;
+    return this.unresolved.get(ruleId) ?? 'no incomer (Total meter) found in the hierarchy';
   }
 
   /** Writes waiting in the queue (tests, health). */

@@ -159,6 +159,13 @@ export class AlarmRulesService {
     if (why) throw new BadRequestException(why);
   }
 
+  /** The rule DTO with `unresolvedReason` while the engine cannot evaluate the rule (no meter resolved). */
+  private v2(rec: AlarmRuleRecord): AlarmRuleV2Dto {
+    const dto = toV2Rule(rec);
+    const reason = this.host.unresolvedReason(dto.id);
+    return reason === null ? dto : { ...dto, unresolvedReason: reason };
+  }
+
   // ---------------------------------------------------------------------------------------------- reads
 
   /** W5 shape: the legacy rules only (the v1 screens cannot show document rules). */
@@ -180,7 +187,7 @@ export class AlarmRulesService {
     return {
       siteId: site,
       rules: [
-        ...all.filter((r) => !r.isSystemOverride).map(toV2Rule),
+        ...all.filter((r) => !r.isSystemOverride).map((r) => this.v2(r)),
         ...builtInRules(
           site,
           all.filter((r) => r.isSystemOverride),
@@ -201,7 +208,7 @@ export class AlarmRulesService {
     }
     const r = await this.rules.get(id);
     if (!r || r.isSystemOverride) throw new NotFoundException(`rule "${id}" not found`);
-    return toV2Rule(r);
+    return this.v2(r);
   }
 
   // --------------------------------------------------------------------------------------------- writes
@@ -262,7 +269,7 @@ export class AlarmRulesService {
       at: new Date(),
     });
     await this.host.requestRebuild();
-    return toV2Rule(rec);
+    return this.v2(rec);
   }
 
   private async existing(id: string): Promise<AlarmRuleRecord> {
@@ -333,7 +340,7 @@ export class AlarmRulesService {
     );
     const rec = this.written(res, id);
     await this.host.requestRebuild();
-    return toV2Rule(rec);
+    return this.v2(rec);
   }
 
   /** `PATCH`: enabled and priority of a user rule or a built-in rule. */
@@ -408,7 +415,7 @@ export class AlarmRulesService {
     );
     const rec = this.written(res, id);
     await this.host.requestRebuild();
-    return { rule: toV2Rule(rec), before };
+    return { rule: this.v2(rec), before };
   }
 
   async remove(id: string, expected: number | null): Promise<AlarmRuleV2Dto> {
@@ -419,7 +426,7 @@ export class AlarmRulesService {
     const res = await this.rules.softDelete(id, expected, new Date());
     this.written(res, id);
     await this.host.requestRebuild();
-    return toV2Rule(cur);
+    return this.v2(cur);
   }
 
   private written(

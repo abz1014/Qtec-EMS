@@ -7,7 +7,7 @@
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { coveringTotalIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
+import { incomerDeviceIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -121,7 +121,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The incomers that measure a node (or the site when null) for demand: see `coveringTotalIds`. Every one of them is
+   * The incomers that measure a node (or the site when null) for demand: see `incomerDeviceIds`. Every one of them is
    * summed by the rule (supply with two transformers, several incomers on the site), an ancestor and its descendants
    * count once, retired meters are left out. Empty when nothing measures the node.
    */
@@ -130,7 +130,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       ? dir.nodeById.get(nodeId)
       : (dir.nodes.find((n) => n.kind === 'site' && n.parentId === null) ?? dir.nodes[0]);
     if (!node) return [];
-    return coveringTotalIds(dir.nodes, node.id, new Set(dir.retiredIds)).filter((id) =>
+    return incomerDeviceIds(dir.nodes, node.id, new Set(dir.retiredIds)).filter((id) =>
       isEnabled(dir, id),
     );
   }

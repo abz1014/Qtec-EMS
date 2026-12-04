@@ -848,6 +848,11 @@ describe('AlarmEngineService', () => {
       expect(engineRule(f).sumDeviceIds).toBeUndefined();
       expect(unresolved(f)).toBe(true);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('pinned meter "m2" is retired'));
+      // the reason is the text of the alarm and is exposed for the rule DTO
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m2" is retired');
+      expect(
+        alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Pinned meter "m2" is retired'),
+      ).toBe(true);
     });
 
     it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
@@ -857,6 +862,12 @@ describe('AlarmEngineService', () => {
         nodes: tree,
       });
       expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toMatch(/does not exist in the site/);
+    });
+
+    it('has no reason while the rule resolves', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(f.host.unresolvedReason(RULE_ID)).toBeNull();
     });
   });
 

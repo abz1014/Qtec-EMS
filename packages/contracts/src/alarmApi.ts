@@ -330,6 +330,11 @@ export interface AlarmRuleV2Dto {
   /** A W5 rule (no stored document). */
   legacy: boolean;
   updatedAt: string | null;
+  /**
+   * Present while the engine cannot evaluate the rule because no meter resolves (a demand rule with no incomer, or a
+   * pinned meter that is retired, moved or gone). The same text is the message of the rule_unresolved alarm.
+   */
+  unresolvedReason?: string;
 }
 export interface AlarmRulesV2Response {
   siteId: string;

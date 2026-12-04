@@ -120,7 +120,7 @@ export function makeNodeLayout(
  * Plain meters without a Total are not incomers. Retired devices are never returned (a retired Total or incomer
  * is skipped). Unique, sorted. Empty when nothing measures the node as a whole.
  */
-export function coveringTotalIds(
+export function incomerDeviceIds(
   nodes: readonly NodeLike[],
   nodeId: string,
   retired: ReadonlySet<string> = new Set(),
@@ -149,6 +149,59 @@ export function coveringTotalIds(
   };
   visit(nodeId, new Set());
   return [...out].sort();
+}
+
+/**
+ * The Total meter NODES that already measure `nodeId` without being its ancestor (the inverse question of
+ * `incomerDeviceIds`): a Total under node N measures N as a whole, so it covers every other direct child of N and
+ * everything below them, deeper Totals included; selecting it together with one of those would count that energy
+ * twice. Every ancestor of `nodeId` is checked, not just the nearest. Rules settled in review:
+ * - a retired Total covers nothing;
+ * - two live Totals under one parent are duplicates of that node: the first live one counts and covers the later
+ *   one (parallel feeds are separate nodes);
+ * - otherwise a Total does not cover a sibling Total (two incomers of one transformer), and different
+ *   transformers never cover each other.
+ * Uses direct children and parent links only. Children keep the order of `nodes`.
+ */
+export function totalNodeIdsCovering(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const children = new Map<string, NodeLike[]>();
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const list = children.get(n.parentId) ?? [];
+    list.push(n);
+    children.set(n.parentId, list);
+  }
+  const node = byId.get(nodeId);
+  if (!node) return [];
+  const isTotal = node.kind === "meter" && node.isTotal;
+  const live = (k: NodeLike) =>
+    k.kind === "meter" && k.isTotal && !!k.deviceId && !retired.has(k.deviceId);
+  const out: string[] = [];
+  if (isTotal) {
+    for (const k of children.get(node.parentId ?? "") ?? []) {
+      if (k.id === nodeId) break;
+      if (live(k)) out.push(k.id);
+    }
+  }
+  let p = node.parentId;
+  while (p !== null) {
+    for (const k of children.get(p) ?? []) {
+      if (
+        k.id !== nodeId &&
+        live(k) &&
+        // a total never covers a sibling total (two incomers of one transformer, say)
+        !(isTotal && k.parentId === node.parentId)
+      )
+        out.push(k.id);
+    }
+    p = byId.get(p)?.parentId ?? null;
+  }
+  return out;
 }
 
 /**
