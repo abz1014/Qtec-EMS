@@ -8,7 +8,8 @@ paths:
         Same filters as `GET /audit` (`limit` is ignored). Newest first, at most 100 000 rows. Columns:
         id, time_utc, time_pkt, actor, action, action_label, target_type, target_id, ip, detail (flattened
         `path=value; ...`). UTF-8 with BOM. Cells starting with `=`, `+`, `-` or `@` are prefixed with `'`
-        (spreadsheet formula injection).
+        (spreadsheet formula injection). If more rows matched than the cap, the last line is the comment row
+        `# truncated at 100000 rows` (a header cannot be sent before streaming). Filename uses the PKT date.
       parameters:
         - { $ref: '#/components/parameters/AuditFrom' }
         - { $ref: '#/components/parameters/AuditTo' }

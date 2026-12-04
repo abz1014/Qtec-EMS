@@ -75,6 +75,9 @@ export async function* auditCsvChunks(
     yield batch.map(auditCsvRow).join('');
     sent += batch.length;
     before = batch[batch.length - 1].id;
-    if (batch.length < pageSize) return;
+    if (batch.length < pageSize && sent < maxRows) return;
   }
+  // Cap reached: say so when more rows exist (a trailing comment row; the header cannot be set before streaming).
+  const more = await repo.list(filter(before, 1));
+  if (more.length > 0) yield `# truncated at ${maxRows} rows\r\n`;
 }

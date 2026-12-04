@@ -54,7 +54,23 @@ describe('audit csv', () => {
       chunks.push(c);
     const text = chunks.join('');
     expect(text.startsWith('﻿id,time_utc,time_pkt,actor,')).toBe(true);
-    expect(text.trimEnd().split('\r\n')).toHaveLength(1 + 12);
-    expect(list).toHaveBeenCalledTimes(3);
+    expect(text.trimEnd().split('\r\n')).toHaveLength(1 + 12 + 1);
+    expect(text.trimEnd().split('\r\n').pop()).toBe('# truncated at 12 rows');
+    expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not flag truncation when the cap equals the row count', async () => {
+    const all = Array.from({ length: 10 }, (_, i) => rec(100 - i));
+    const list = async (f: { beforeId?: string; limit: number }) =>
+      (f.beforeId ? all.filter((r) => Number(r.id) < Number(f.beforeId)) : all).slice(0, f.limit);
+    let text = '';
+    for await (const c of auditCsvChunks(
+      { list },
+      (before, limit) => ({ beforeId: before, limit }),
+      10,
+      5,
+    ))
+      text += c;
+    expect(text).not.toContain('# truncated');
   });
 });

@@ -365,11 +365,12 @@ export class MssqlAuditRepository implements AuditRepository {
         WHERE (@p2 IS NULL OR id < @p2)
           AND (@p3 IS NULL OR [time] >= @p3)
           AND (@p4 IS NULL OR [time] < @p4)
-          AND (@p5 IS NULL OR action IN (SELECT [value] COLLATE Latin1_General_100_BIN2 FROM OPENJSON(@p5)))
+          AND (@p5 IS NULL OR action IN (SELECT a COLLATE Latin1_General_100_BIN2 FROM OPENJSON(@p5) WITH (a varchar(64) '$')))
           AND (@p6 IS NULL OR actor_name = @p6)
           AND (@p7 IS NULL OR target_type = @p7)
           AND (@p8 IS NULL OR target_id = @p8)
-        ORDER BY id DESC`,
+        ORDER BY id DESC
+        OPTION (RECOMPILE)`,
       [
         f.limit,
         big(f.beforeId ?? null),

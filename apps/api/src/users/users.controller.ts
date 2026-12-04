@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import {
   AUDIT_EXPORT_MAX_ROWS,
+  toSiteIso,
   AuditListQuery,
   AuditListQuerySchema,
   AuditPage,
@@ -166,7 +167,7 @@ export class UsersController {
       (before, limit) => this.toFilter({ ...q, before: before ?? q.before }, limit),
       AUDIT_EXPORT_MAX_ROWS,
     );
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const stamp = toSiteIso(Date.now()).slice(0, 10).replace(/-/g, '');
     reply.header('Cache-Control', 'no-store');
     return new StreamableFile(Readable.from(csv), {
       type: 'text/csv; charset=utf-8',
