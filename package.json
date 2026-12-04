@@ -12,6 +12,7 @@
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "fidelity": "node tools/redesign/fidelity.mjs",
+    "fidelity:ci": "pnpm --filter @qtech-ems/web exec playwright test -c playwright.fidelity.config.ts --workers=1",
     "test:redesign": "node --test \"tools/redesign/test/*.test.mjs\""
   },
   "devDependencies": {

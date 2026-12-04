@@ -7,7 +7,7 @@ a row in this register is the only way to waive a failure.
 ## Rules
 
 1. **Every deviation needs a row** and the owner's sign-off (status `Approved`). No row, or a row that is not `Approved`, means the harness failure stands and the PR does not merge.
-2. A PR that differs from the mockup links its row ids in the PR description and, once the app fidelity specs exist, lists them as allowlist keys (key = row id; the harness has no allowlist yet, so until then a waived failure is explained in the PR and the row is linked).
+2. A PR that differs from the mockup links its row ids in the PR description and lists them as `allow` entries in its route config file (see "Referencing a row from a route config" below). The harness rejects an entry whose row is missing or not waiving.
 3. Nothing ships "default on" until its row is `Approved`. Rows go to the owner at the end of each wave.
 4. Ids are `DEV-NNN`, never reused. A row is closed (status `Closed`), never deleted.
 5. Status values: `Proposed` (worker wrote it), `Approved` (owner signed off, date and initials in Decision), `Rejected` (fix the code), `Match` (planned difference that renders identically), `Record only` (no visual effect), `Closed` (fixed or removed).
@@ -40,3 +40,22 @@ a row in this register is the only way to waive a failure.
 | DEV-014 | Status Table (08), Communications (12) | Separate | B2.4 System Health merged into them | Avoids a duplicate build | B2.4 | Approved |
 | DEV-015 | Routes | `#/` hash routes | History routes, same paths plus redirects | SPA routing | none | Record only |
 | DEV-016 | Kiosk mode | None | `?kiosk=1` hides top bar and library | B5.3 | B5.3 | Approved |
+| DEV-017 | Date ranges: "This week" | Week starts on Sunday | Week starts on Monday (contracts `periods.ts`, PKT) | Contracts and the mockup disagree; owner picks one | Owner decision | Pending owner sign-off |
+
+## Referencing a row from a route config
+
+Every fidelity check is one file, `apps/web/e2e/fidelity/routes/<name>.json` (format in `apps/web/e2e/fidelity/README.md`). A check that cannot match the mockup exactly waives the difference with an `allow` entry that cites a row of this register:
+
+```json
+"allow": [
+  { "row": "DEV-016", "box": "tabs#2", "note": "kiosk hides the third tab" },
+  { "row": "DEV-007", "maxMaskedPct": 5, "maxUnmaskedPct": 10, "note": "cost tiles show real values" }
+]
+```
+
+- `row` is the register id (`DEV-016`; `16` also works).
+- `box` waives the failing element boxes with that name (`tabs`) or one index (`tabs#2`). `maxMaskedPct` / `maxUnmaskedPct` raise the pixel limits for this route only, never above what the row justifies.
+- `note` is required and says in one line why the difference is accepted.
+- The harness reads this file at run time. A row is usable only when its Decision starts with `Match`, `Approved` or `Record only`. A row that is `Proposed`, `Pending owner sign-off`, `Rejected` or `Closed`, a missing row, or an entry that waives nothing fails the run with a message naming the entry.
+- An entry that waived nothing in the last run is listed as stale in the report; remove it.
+- Adding or changing a row is still the owner's call (rule 7); a worker adds `Proposed` rows and links them in the PR.

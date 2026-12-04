@@ -1,0 +1,8 @@
+{
+  "ref": "19",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs"],
+  "clip": "#topbar",
+  "mask": [".tb-clock"],
+  "note": "FCI proving check: the shell top bar (brand, tabs, tools) on the What's New route; the clock is masked."
+}
