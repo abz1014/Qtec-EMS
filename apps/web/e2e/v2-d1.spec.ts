@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { promises as fs } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 // D1: the Summary gadgets (carbon, period_compare, weather, itic_scatter) on Plant Summary in fixture mode.
@@ -34,16 +35,29 @@ test.describe('summary gadgets (D1)', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test('Energy Usage exports the week over week table as CSV with Monday first', async ({
+  test('Energy Usage: Export CSV downloads the week over week table, Monday first', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(PAGE);
     const card = page.locator('.gadget', { hasText: 'Energy Usage (kWh)' });
     await expect(card.locator('canvas')).toBeVisible();
-    // The table is published once the data has arrived.
+    // Open the maximize table first: it shows once the body has published its data.
     await card.getByRole('button', { name: 'Maximize' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('cell', { name: /^Mon / }).first()).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('cell', { name: /^Mon / }).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await card.getByRole('button', { name: 'Gadget menu' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('menuitem', { name: 'Export CSV' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('energy-usage.csv');
+    const text = (await fs.readFile((await download.path())!, 'utf8')).replace(/^﻿/, '');
+    const lines = text.trim().split('
+');
+    expect(lines[0]).toBe('Period,Last week (kWh),This week (kWh)');
+    expect(lines).toHaveLength(8);
+    expect(lines[1]).toMatch(/^Mon /);
+    expect(lines[7]).toMatch(/^Sun /);
   });
 });

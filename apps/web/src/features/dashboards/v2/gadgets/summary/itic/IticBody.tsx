@@ -14,13 +14,17 @@ const MAX_PAGES = 20;
 /** Recent voltage events on the ITIC / CBEMA envelope. */
 export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
   const period = useResolvedPeriod(doc, preset, 'last_30d');
-  const { siteId } = useActiveSite();
+  const { siteId, isLoading: siteLoading } = useActiveSite();
   const devices = useDevices();
-  const history = useAlarmHistory({
-    ...(siteId ? { siteId } : {}),
-    kind: 'voltage_ln',
-    from: toSiteIso(period.current.from),
-  });
+  const history = useAlarmHistory(
+    {
+      ...(siteId ? { siteId } : {}),
+      kind: 'voltage_ln',
+      from: toSiteIso(period.current.from),
+      to: toSiteIso(period.current.to),
+    },
+    { staleTime: 5 * 60_000 },
+  );
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = history;
   const pages = history.data?.pages.length ?? 0;
   useEffect(() => {
@@ -31,17 +35,24 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
     () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
     [devices.data],
   );
+  const enabledIds = useMemo(
+    () => new Set((devices.data ?? []).filter((d) => d.enabled).map((d) => d.id)),
+    [devices.data],
+  );
   const events = useMemo<VoltageEvent[]>(() => {
     const all = (history.data?.pages ?? []).flatMap((p) => p.items) as VoltageEvent[];
     // No sources in the document = every meter's events (the mockup lists them all); otherwise the chosen meters.
-    const scope = doc.sources.length > 0 && sources.deviceIds ? new Set(sources.deviceIds) : null;
+    // Retired (disabled) meters never count, so with no sources only the enabled ones are kept.
+    const scope =
+      doc.sources.length > 0 && sources.deviceIds ? new Set(sources.deviceIds) : enabledIds;
     return all.filter(
       (a) =>
         Date.parse(a.startedAt) >= period.current.from &&
         Date.parse(a.startedAt) < period.current.to &&
-        (scope === null || (a.deviceId !== null && scope.has(a.deviceId))),
+        (a.deviceId === null || scope.has(a.deviceId)) &&
+        (a.deviceId === null || enabledIds.has(a.deviceId)),
     );
-  }, [history.data, doc.sources.length, sources.deviceIds, period]);
+  }, [history.data, doc.sources.length, sources.deviceIds, enabledIds, period]);
   const nameOf = (id: string | null) => (id ? (names.get(id) ?? id) : 'Site');
   const points = useMemo(
     () => toIticPoints(events, period.current.from, period.current.to, nameOf),
@@ -73,7 +84,9 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
         onRetry={() => void history.refetch()}
       />
     );
-  if (history.isPending) return <SumState kind="loading" />;
+  if (!siteId && !siteLoading) return <SumState kind="empty" message="No site selected." />;
+  if (siteLoading || devices.isPending || history.isPending) return <SumState kind="loading" />;
+  const truncated = history.hasNextPage && pages >= MAX_PAGES;
   return (
     <>
       <div className="chart" data-fidelity="chart" style={{ height: 'calc(100% - 16px)' }}>
@@ -84,6 +97,11 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
           data={chartData}
         />
       </div>
+      {truncated && (
+        <div className="sum-itic-note" style={{ bottom: 14 }}>
+          Showing latest {MAX_PAGES * 50} events
+        </div>
+      )}
       <div className="sum-itic-note">
         ITIC / CBEMA envelope. Events shorter than the 5 s poll need a PQ-capable meter.
       </div>

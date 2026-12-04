@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolvePeriod, siteMidnight, type GadgetDoc, type WeatherDto } from '@qtech-ems/contracts';
 import { buildCarbon, toTonnes } from './carbon/model';
 import { QUANTITY_TAG, axisLabel, buildCompare, quantityOf } from './periodCompare/model';
@@ -15,6 +15,11 @@ import {
 } from './itic/model';
 import { lazyCsv, usePublishCsv } from './shared';
 import { WeatherBody } from './weather/WeatherBody';
+import { CarbonBody } from './carbon/CarbonBody';
+import { IticBody } from './itic/IticBody';
+import { escapeHtml } from './itic/model';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { register } from './index';
 import { getV2Gadget } from '../registry';
 
@@ -23,6 +28,52 @@ vi.mock('@/shared/api/client', async (orig) => ({
   ...(await orig<typeof import('@/shared/api/client')>()),
   request: (...a: unknown[]) => request(...a),
 }));
+
+const q = {
+  settings: {
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: undefined as unknown,
+  },
+  devices: {
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: [] as unknown[],
+  },
+  energy: {
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: undefined as unknown,
+  },
+  history: {
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: { pages: [] as Array<{ items: unknown[] }> },
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+  },
+  site: { siteId: 's1' as string | undefined, isLoading: false },
+};
+vi.mock('@/shared/api/queries', async (orig) => ({
+  ...(await orig<typeof import('@/shared/api/queries')>()),
+  useSiteSettings: () => q.settings,
+  useDevices: () => q.devices,
+  useEnergy: () => q.energy,
+  useAlarmHistory: () => q.history,
+}));
+vi.mock('@/design/charts/presets', () => ({
+  PresetChart: ({ ariaLabel }: { ariaLabel?: string }) => <div role="img" aria-label={ariaLabel} />,
+}));
+vi.mock('@/shared/site', () => ({ useActiveSite: () => q.site }));
 
 // Thursday 03 Dec 2026, 21:16 in Pakistan.
 const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
@@ -175,8 +226,10 @@ const DOC = {
 } as unknown as GadgetDoc;
 const SOURCES = { deviceIds: null, groups: null };
 
-function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function wrap(
+  ui: React.ReactElement,
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <MemoryRouter>
       <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
@@ -206,6 +259,19 @@ describe('WeatherBody', () => {
     expect(screen.getByRole('link', { name: /Weather settings/ }).getAttribute('href')).toBe(
       '/setup/weather',
     );
+  });
+  it('after a failed refresh it greys out the last good reading and says it is offline', async () => {
+    request.mockResolvedValueOnce(dto());
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = wrap(body(), qc);
+    await screen.findByText(/Location : Lahore/);
+    request.mockResolvedValue(dto({ online: false, tempC: null, icon: null, condition: null }));
+    await qc.refetchQueries({ queryKey: ['weather'] });
+    await waitFor(() =>
+      expect(container.querySelector('.sum-wx')!.getAttribute('data-offline')).toBe('true'),
+    );
+    expect(container.querySelector('.sum-wx-big')!.textContent).toBe('21°C');
+    expect(screen.getByText(/Offline\. Last updated/)).toBeTruthy();
   });
   it('offline with no earlier reading shows no numbers', async () => {
     request.mockResolvedValue(dto({ online: false, tempC: null, icon: null, condition: null }));
@@ -294,5 +360,158 @@ describe('registration', () => {
     register();
     for (const t of ['carbon', 'period_compare', 'weather', 'itic_scatter'])
       expect(getV2Gadget(t)?.Body).toBeTruthy();
+  });
+});
+
+describe('itic: names are escaped for the tooltip', () => {
+  it('escapes & < > " \'', () => {
+    expect(escapeHtml(`<img src=x onerror=alert(1)>&"'`)).toBe(
+      '&lt;img src=x onerror=alert(1)&gt;&amp;&quot;&#39;',
+    );
+    const pts = toIticPoints(
+      [ev({ magnitudePct: 70 })],
+      NOW - 30 * DAY,
+      NOW,
+      () => '<img src=x onerror=alert(1)>',
+    );
+    expect(pts[0]!.name).not.toContain('<');
+    expect(pts[0]!.name.startsWith('&lt;img src=x onerror=alert(1)&gt; - ')).toBe(true);
+  });
+});
+
+const node = (o: Record<string, unknown>) => ({
+  deviceId: null,
+  isTotal: false,
+  sortOrder: 0,
+  path: '',
+  ...o,
+});
+const H = {
+  siteId: 's1',
+  revision: 1,
+  nodes: [
+    node({ id: 'site', parentId: null, kind: 'site', name: 'Site' }),
+    node({
+      id: 'tot',
+      parentId: 'site',
+      kind: 'meter',
+      name: 'Total',
+      deviceId: 'dTot',
+      isTotal: true,
+    }),
+    node({ id: 'area', parentId: 'site', kind: 'area', name: 'Area' }),
+    node({ id: 'f1', parentId: 'area', kind: 'meter', name: 'F1', deviceId: 'd1' }),
+    node({ id: 'f2', parentId: 'area', kind: 'meter', name: 'F2', deviceId: 'd2' }),
+  ],
+  unassigned: [],
+  retired: [],
+} as unknown as HierarchyResponse;
+
+describe('sources the summary bodies read (shared resolver)', () => {
+  it('empty sources are the site total meter', () => {
+    expect(resolveGadgetSources([], H).deviceIds).toEqual(['dTot']);
+  });
+  it('never adds an ancestor to its descendant: the ancestor wins', () => {
+    const r = resolveGadgetSources(
+      [
+        { kind: 'node', id: 'area' },
+        { kind: 'node', id: 'f1' },
+      ],
+      H,
+    );
+    expect(r.deviceIds).toEqual(['d1', 'd2']);
+    const withTotal = resolveGadgetSources(
+      [
+        { kind: 'node', id: 'site' },
+        { kind: 'node', id: 'area' },
+      ],
+      H,
+    );
+    expect(withTotal.deviceIds).toEqual(['dTot']);
+  });
+});
+
+const docOf = (o: Partial<GadgetDoc>) =>
+  ({ ...DOC, id: 'g', title: 'T', ...o }) as unknown as GadgetDoc;
+
+describe('CarbonBody', () => {
+  it('asks for the emission factor when it is not set', () => {
+    q.settings.data = { emissionFactorKgPerKwh: null };
+    q.devices.data = [{ id: 'dTot', name: 'Total', enabled: true }];
+    q.energy.data = undefined;
+    wrap(
+      <CarbonBody
+        doc={docOf({ type: 'carbon' })}
+        period="this_year"
+        maximized={false}
+        sources={{ deviceIds: ['dTot'], groups: null }}
+      />,
+    );
+    expect(screen.getByText('Emission factor not set')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open Site settings' }).getAttribute('href')).toBe(
+      '/setup/settings',
+    );
+  });
+});
+
+describe('IticBody', () => {
+  const start = (d: number) => new Date(NOW - d * DAY).toISOString();
+  const event = (id: string, deviceId: string | null, extra: Partial<VoltageEvent> = {}) =>
+    ev({
+      id,
+      deviceId,
+      magnitudePct: 70,
+      startedAt: start(1),
+      clearedAt: new Date(NOW - DAY + 2000).toISOString(),
+      ...extra,
+    });
+  const body = (sourcesInDoc: GadgetDoc['sources'], deviceIds: string[] | null) => (
+    <IticBody
+      doc={docOf({ type: 'itic_scatter', sources: sourcesInDoc })}
+      period="last_30d"
+      maximized={false}
+      sources={{ deviceIds, groups: null }}
+    />
+  );
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    q.site.siteId = 's1';
+    q.site.isLoading = false;
+    q.devices.data = [
+      { id: 'd1', name: 'Feeder 1', enabled: true },
+      { id: 'd2', name: 'Feeder 2', enabled: true },
+      { id: 'old', name: 'Retired', enabled: false },
+    ];
+    q.history.data = {
+      pages: [{ items: [event('1', 'd1'), event('2', 'd2'), event('3', 'old')] }],
+    };
+    q.history.hasNextPage = false;
+  });
+  afterEach(() => vi.useRealTimers());
+  const label = () =>
+    screen
+      .getByRole('img', { name: /voltage events on the ITIC envelope/ })
+      .getAttribute('aria-label');
+
+  it('with no sources keeps the events of enabled meters only', async () => {
+    wrap(body([], null));
+    expect(await screen.findByRole('img', { name: /2 voltage events/ })).toBeTruthy();
+  });
+  it('with chosen sources keeps only those meters', async () => {
+    wrap(body([{ kind: 'device', id: 'd1' }], ['d1']));
+    expect(await screen.findByRole('img', { name: /1 voltage events/ })).toBeTruthy();
+    expect(label()).toContain('1 voltage events');
+  });
+  it('shows a message instead of loading for ever when there is no site', () => {
+    q.site.siteId = undefined;
+    wrap(body([], null));
+    expect(screen.getByText('No site selected.')).toBeTruthy();
+  });
+  it('says so when it stopped at the page limit', async () => {
+    q.history.hasNextPage = true;
+    q.history.data = { pages: Array.from({ length: 20 }, () => ({ items: [] })) };
+    wrap(body([], null));
+    expect(await screen.findByText('Showing latest 1000 events')).toBeTruthy();
   });
 });

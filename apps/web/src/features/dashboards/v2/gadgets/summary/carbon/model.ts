@@ -1,4 +1,4 @@
-import type { ResolvedPeriod } from '@qtech-ems/contracts';
+import { siteParts, type ResolvedPeriod } from '@qtech-ems/contracts';
 import { alignEnergy, dayLabel, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
 import type { Energy } from '@/shared/api/types';
 
@@ -35,8 +35,7 @@ export function buildCarbon(
     kwh,
     tonnes: toTonnes(kwh, factor),
     rows: period.buckets.map((ts, i) => ({
-      label:
-        period.grain === 'month' ? MON[new Date(ts + 5 * 3_600_000).getUTCMonth()]! : dayLabel(ts),
+      label: period.grain === 'month' ? MON[siteParts(ts).m]! : dayLabel(ts),
       kwh: kwhByBucket[i] ?? null,
       t: toTonnes(kwhByBucket[i] ?? null, factor),
     })),

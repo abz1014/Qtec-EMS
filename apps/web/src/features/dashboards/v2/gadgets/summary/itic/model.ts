@@ -21,6 +21,13 @@ export function eventMagnitudePct(a: VoltageEvent): number | null {
     : null;
 }
 
+/** Escapes text for the chart tooltip, which the preset renders as HTML. */
+export const escapeHtml = (s: string): string =>
+  s.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
+  );
+
 /** Outside the ITIC (CBEMA) envelope: the mockup's step limits. */
 export function outsideEnvelope(durationS: number, pct: number): boolean {
   const lo = durationS < 0.5 ? 70 : durationS < 10 ? 80 : 90;
@@ -51,7 +58,7 @@ export function toIticPoints(
       {
         durationS: d,
         pct: +pct.toFixed(1),
-        name: `${meterName(a.deviceId)} - ${dayTime(t)}`,
+        name: escapeHtml(`${meterName(a.deviceId)} - ${dayTime(t)}`),
         outside: outsideEnvelope(d, pct),
       },
     ];
