@@ -3,6 +3,7 @@ import {
   TARIFF_CURRENCY,
   TARIFF_RATE_MAX,
   TARIFF_SCHEMA_VERSION,
+  TariffDocSchema,
   type TariffDoc,
 } from '@qtech-ems/contracts';
 
@@ -49,9 +50,12 @@ export function toForm(doc: TariffDoc): TariffForm {
 
 /** Blank = null (not set); otherwise a number from 0 (a free rate is real) up to the contract maximum. */
 export function parseRate(text: string): { value: number | null; error?: string } {
-  const t = text.trim().replace(/,/g, '');
-  if (t === '') return { value: null };
-  const n = Number(t);
+  const raw = text.trim();
+  if (raw === '') return { value: null };
+  // Digits, optional thousands grouping (1,250) and at most one decimal point. "3,2", "0x1F" and "1e3" are rejected.
+  if (!/^(\d{1,3}(,\d{3})+|\d*)(\.\d+)?$/.test(raw) || raw === '.')
+    return { value: null, error: 'Enter a number, 0 or more' };
+  const n = Number(raw.replace(/,/g, ''));
   if (!Number.isFinite(n) || n < 0) return { value: null, error: 'Enter a number, 0 or more' };
   if (n > TARIFF_RATE_MAX)
     return { value: null, error: `Must be at most ${TARIFF_RATE_MAX.toLocaleString('en-PK')}` };
@@ -119,7 +123,7 @@ export function validateTariff(f: TariffForm): TariffValidation {
     });
 
   const ok = windowErrors.every((e) => !e) && !overlap && Object.keys(rateErrors).length === 0;
-  const doc: TariffDoc | null = ok
+  const candidate: TariffDoc | null = ok
     ? {
         schemaVersion: TARIFF_SCHEMA_VERSION,
         currency: TARIFF_CURRENCY,
@@ -130,6 +134,9 @@ export function validateTariff(f: TariffForm): TariffValidation {
         fixedChargePerMonth: rates.fixed,
       }
     : null;
+  // The contract schema has the last word before anything is saved.
+  const parsed = candidate ? TariffDocSchema.safeParse(candidate) : null;
+  const doc: TariffDoc | null = parsed?.success ? parsed.data : null;
   return {
     doc,
     windowErrors,
