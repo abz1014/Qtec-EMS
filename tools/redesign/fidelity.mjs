@@ -6,6 +6,7 @@
 //   pnpm fidelity --self                                 mockup vs mockup (harness self-test, expects 0 %)
 //   pnpm fidelity --shoot                                only capture mockup baselines
 // Options: --routes 01,05  --sizes 1920x1080,1366x768  --out <dir>  --mockup-dir <dir>  --mockup-port 5305
+//          --route-config <dir>  run the per-route config files (apps/web/e2e/fidelity/routes) instead of the plain route list
 //          --full-page  --clock <ISO>  --app-query "fixture=mockup"  --ref-shots <dir of NN-*.png>  --settle <ms>
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,9 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 import { capture, DEFAULT_CLOCK } from './lib/capture.mjs';
-import { compareBoxes, DEFAULT_THRESHOLDS, diffImages, evaluate, maskShare, REQUIRED_SPECS } from './lib/compare.mjs';
+import { DEFAULT_THRESHOLDS, diffImages } from './lib/compare.mjs';
+import { loadRouteConfigs, plainJob } from './lib/config.mjs';
+import { parseDeviations } from './lib/deviations.mjs';
 import { buildHtml, buildMarkdown } from './lib/report.mjs';
-import { parseSize, routeUrl, selectRoutes, SIZES } from './lib/routes.mjs';
+import { parseSize, routeUrl, selectRoutes } from './lib/routes.mjs';
+import { checkJob, sizeName, stemOf } from './lib/run.mjs';
 import { startStaticServer } from './lib/server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +40,7 @@ const { values: o } = parseArgs({
     'ref-shots': { type: 'string' },
     settle: { type: 'string', default: '1500' },
     'full-page': { type: 'boolean', default: false },
+    'route-config': { type: 'string' },
   },
 });
 
@@ -44,16 +49,29 @@ if (!o.app && !o.self && !o.shoot) {
   process.exit(2);
 }
 
-const routes = selectRoutes(o.routes?.split(',').filter(Boolean));
-const sizes = o.sizes ? o.sizes.split(',').map(parseSize) : SIZES;
 const settleMs = Number(o.settle);
 const thresholds = DEFAULT_THRESHOLDS;
 const out = path.resolve(o.out);
-const sizeName = (s) => `${s.width}x${s.height}`;
 const write = async (rel, buf) => {
   await mkdir(path.dirname(path.join(out, rel)), { recursive: true });
   await writeFile(path.join(out, rel), buf);
 };
+
+// Jobs: one per route config file (--route-config), else one per ROUTES entry (--routes).
+const wanted = o.routes?.split(',').filter(Boolean);
+let jobs;
+if (o['route-config']) {
+  jobs = await loadRouteConfigs(path.resolve(o['route-config']));
+  if (wanted) jobs = jobs.filter((j) => wanted.includes(j.id) || wanted.includes(j.route.id));
+  if (jobs.length === 0) {
+    console.error(`no route configs selected from ${o['route-config']}`);
+    process.exit(2);
+  }
+} else {
+  jobs = selectRoutes(wanted).map((r) => plainJob(r, o['app-query']));
+}
+if (o.sizes) for (const j of jobs) j.sizes = o.sizes.split(',').map(parseSize);
+const deviations = parseDeviations(await readFile(path.join(repoRoot, 'docs', 'redesign', 'deviations.md'), 'utf8'));
 
 const mockup = await startStaticServer(o['mockup-dir'], Number(o['mockup-port']));
 const browser = await chromium.launch();
@@ -61,54 +79,39 @@ let exitCode = 0;
 try {
   const results = [];
   const refResults = [];
-  for (const route of routes) {
-    for (const size of sizes) {
-      const common = { size, steps: route.steps, clock: o.clock, settleMs, fullPage: o['full-page'] };
-      const m = await capture(browser, { ...common, kind: 'mockup', url: routeUrl(route, mockup.url, 'mockup') });
-      const mFile = `mockup/${route.id}-${route.name}@${sizeName(size)}.png`;
-      await write(mFile, m.png);
-      console.log(`shot mockup ${route.id} ${sizeName(size)}`);
-
-      if (o.shoot) continue;
-      const a = o.self
-        ? await capture(browser, { ...common, kind: 'mockup', url: routeUrl(route, mockup.url, 'mockup') })
-        : await capture(browser, { ...common, kind: 'app', url: routeUrl(route, o.app, 'app', o['app-query']) });
-      const aFile = `${o.self ? 'self' : 'app'}/${route.id}-${route.name}@${sizeName(size)}.png`;
-      await write(aFile, a.png);
-
-      const volatile = [...m.volatileRects, ...a.volatileRects];
-      const chartMasks = [...volatile, ...m.chartRects, ...a.chartRects];
-      const masked = diffImages(m.png, a.png, { masks: chartMasks, threshold: thresholds.pixelmatchThreshold });
-      const unmasked = diffImages(m.png, a.png, { masks: volatile, threshold: thresholds.pixelmatchThreshold });
-      const boxes = compareBoxes(m.boxes, a.boxes, thresholds.boxTolerancePx, route.noLibrary ? REQUIRED_SPECS.filter((n) => n !== 'library') : REQUIRED_SPECS);
-      const pngSize = (await import('pngjs')).PNG.sync.read(m.png);
-      const maskShares = {
-        mockup: maskShare([...volatile, ...m.chartRects], pngSize.width, pngSize.height),
-        app: maskShare([...volatile, ...a.chartRects], pngSize.width, pngSize.height),
-      };
-      const verdict = evaluate({ boxes, masked, unmasked, maskShares }, route.maskCap ? { ...thresholds, maxMaskedSharePct: route.maskCap } : thresholds);
-      const dFile = `diff/${route.id}-${route.name}@${sizeName(size)}.png`;
-      if (masked.diffPng) await write(dFile, masked.diffPng);
-      results.push({
-        id: route.id,
-        name: route.name,
-        size: sizeName(size),
-        verdict,
-        boxes,
-        maskShares,
-        masked: { pct: masked.pct, diffPixels: masked.diffPixels },
-        unmasked: { pct: unmasked.pct, diffPixels: unmasked.diffPixels },
-        files: { mockup: mFile, app: aFile, diff: masked.diffPng ? dFile : null },
+  for (const job of jobs) {
+    for (const size of job.sizes) {
+      if (o.shoot) {
+        const m = await capture(browser, { size, steps: job.route.steps, clock: o.clock, settleMs, fullPage: o['full-page'], kind: 'mockup', url: routeUrl(job.route, mockup.url, 'mockup') });
+        await write(`mockup/${stemOf(job, size)}.png`, m.png);
+        console.log(`shot mockup ${job.id} ${sizeName(size)}`);
+        continue;
+      }
+      const { result, pngs } = await checkJob(browser, {
+        job,
+        size,
+        mockupBase: mockup.url,
+        app: o.self ? null : { base: o.app, query: job.query },
+        clock: o.clock,
+        settleMs,
+        fullPage: o['full-page'],
+        thresholds,
+        deviations,
       });
-      console.log(`${verdict.ok ? 'pass' : 'FAIL'} ${route.id} ${sizeName(size)} boxes-failing=${verdict.boxFailures} masked=${masked.pct.toFixed(2)}% unmasked=${unmasked.pct.toFixed(2)}%`);
+      await write(result.files.mockup, pngs.mockup);
+      await write(result.files.app, pngs.app);
+      if (pngs.diff) await write(result.files.diff, pngs.diff);
+      results.push(result);
+      const v = result.verdict;
+      console.log(`${v.ok ? 'pass' : 'FAIL'} ${job.id} ${result.size} boxes-failing=${v.boxFailures} masked=${result.masked.pct.toFixed(2)}% unmasked=${result.unmasked.pct.toFixed(2)}%${result.waived.length ? ` waived=${result.waived.map((w) => w.row).join('+')}` : ''}`);
 
-      if (o['ref-shots'] && route.ref && size.width === 1920) {
+      if (o['ref-shots'] && job.route.ref && size.width === 1920 && !job.clip) {
         try {
-          const ref = await readFile(path.join(o['ref-shots'], route.ref));
-          const r = diffImages(ref, m.png, { masks: m.volatileRects, threshold: thresholds.pixelmatchThreshold });
-          refResults.push({ id: route.id, name: route.name, pct: r.pct, note: r.sizeMismatch ? 'size mismatch' : undefined });
+          const ref = await readFile(path.join(o['ref-shots'], job.route.ref));
+          const r = diffImages(ref, pngs.mockup, { masks: [], threshold: thresholds.pixelmatchThreshold });
+          refResults.push({ id: job.id, name: job.name, pct: r.pct, note: r.sizeMismatch ? 'size mismatch' : undefined });
         } catch (e) {
-          refResults.push({ id: route.id, name: route.name, pct: 100, note: `unreadable: ${e.message}` });
+          refResults.push({ id: job.id, name: job.name, pct: 100, note: `unreadable: ${e.message}` });
         }
       }
     }

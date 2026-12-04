@@ -6,6 +6,8 @@ export function boxLine(b) {
   if (b.reason || typeof b.delta !== 'number') return `${b.name}: ${b.reason ?? 'no comparison'}`;
   return `${b.name}[${b.index}]: max edge delta ${b.delta.toFixed(1)} px`;
 }
+/** " (waived DEV-016 tabs[2])" for results that passed through an allowlist entry. */
+export const waivedText = (r) => (r.waived?.length ? ` (waived: ${r.waived.map((w) => `${w.row} ${w.what}`).join(', ')})` : '');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /** results: [{id,name,size:'1920x1080',verdict,boxes,masked,unmasked,files:{mockup,app,diff}}] */
@@ -26,11 +28,14 @@ export function buildMarkdown({ meta, results, thresholds }) {
   ];
   for (const r of results) {
     lines.push(
-      `| ${r.id} ${r.name} | ${r.size} | ${r.verdict.boxFailures} / ${r.boxes.length} | ${pct(r.masked.pct)} | ${pct(r.unmasked.pct)} | ${r.maskShares ? `${r.maskShares.mockup.toFixed(1)} % / ${r.maskShares.app.toFixed(1)} %` : '-'} | ${r.verdict.ok ? 'pass' : 'FAIL'} |`,
+      `| ${r.id} ${r.name} | ${r.size} | ${r.verdict.boxFailures} / ${r.boxes.length} | ${pct(r.masked.pct)} | ${pct(r.unmasked.pct)} | ${r.maskShares ? `${r.maskShares.mockup.toFixed(1)} % / ${r.maskShares.app.toFixed(1)} %` : '-'} | ${r.verdict.ok ? 'pass' : 'FAIL'}${waivedText(r)} |`,
     );
   }
+  for (const r of results) {
+    for (const e of r.unusedAllow ?? []) lines.push('', `- stale allowlist entry in ${r.id}: ${e.row} box "${e.box}" waived nothing (remove it)`);
+  }
   for (const r of failed) {
-    const bad = r.boxes.filter((b) => !b.ok).slice(0, 12);
+    const bad = r.boxes.filter((b) => !b.ok && !b.waived).slice(0, 12);
     const extra = r.verdict.maskReasons ?? [];
     if (bad.length === 0 && extra.length === 0) continue;
     lines.push('', `## ${r.id} ${r.name} @ ${r.size}: failures`, '');
@@ -54,12 +59,12 @@ export function buildHtml({ meta, results, thresholds }) {
           '</div>'
         : '';
       const bad = r.boxes
-        .filter((b) => !b.ok)
+        .filter((b) => !b.ok && !b.waived)
         .slice(0, 12)
         .map((b) => `<li>${esc(boxLine(b))}</li>`)
         .join('');
       const maskNotes = (r.verdict.maskReasons ?? []).map((x) => `<li>${esc(x)}</li>`).join('');
-      return `<details ${r.verdict.ok ? '' : 'open'}><summary class="${r.verdict.ok ? 'ok' : 'bad'}">${esc(r.id)} ${esc(r.name)} @ ${esc(r.size)} - ${r.verdict.ok ? 'pass' : 'FAIL'}
+      return `<details ${r.verdict.ok ? '' : 'open'}><summary class="${r.verdict.ok ? 'ok' : 'bad'}">${esc(r.id)} ${esc(r.name)} @ ${esc(r.size)} - ${r.verdict.ok ? 'pass' : 'FAIL'}${esc(waivedText(r))}
  (boxes ${r.verdict.boxFailures}/${r.boxes.length} failing, masked ${pct(r.masked.pct)}, unmasked ${pct(r.unmasked.pct)})</summary>${bad || maskNotes ? `<ul>${bad}${maskNotes}</ul>` : ''}${imgs}</details>`;
     })
     .join('\n');

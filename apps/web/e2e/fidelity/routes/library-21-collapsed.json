@@ -1,0 +1,8 @@
+{
+  "ref": "21",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["library"],
+  "clip": "#library",
+  "limits": { "maskedMaxPct": 3, "unmaskedMaxPct": 3 },
+  "note": "C3 library panel collapsed to the rail (route 21 clicks the collapse button in both pages)."
+}

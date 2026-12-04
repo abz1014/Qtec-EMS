@@ -1,0 +1,8 @@
+{
+  "ref": "17",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["library"],
+  "clip": "#library",
+  "limits": { "maskedMaxPct": 3, "unmaskedMaxPct": 3 },
+  "note": "C3 library panel, open, on route 17 (3 % pixel limit, no allowlist)."
+}
