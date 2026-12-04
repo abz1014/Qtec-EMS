@@ -183,3 +183,166 @@ describe('LiveRelayService', () => {
     expect(relay.snapshot()).toEqual({ devices: [] });
   });
 });
+
+describe('LiveRelayService alarm publishing and listeners', () => {
+  const delta = (online: boolean, v: number) =>
+    JSON.stringify({
+      devices: {
+        'mtr-10': {
+          online,
+          tags: { p_total: { value: v, quality: 'good', time: 'T1', age_ms: 1 } },
+        },
+      },
+    });
+  const counts = (high: number) => ({
+    high,
+    medium: 0,
+    low: 0,
+    info: 0,
+    unacked: high,
+    shelved: 0,
+  });
+  const names = (frames: string[]) => frames.map((f) => f.split('\n')[0]);
+  const countFrames = (frames: string[]) =>
+    frames.filter((f) => f.startsWith('event: alarm_counts'));
+  const mk = () => {
+    const relay = new LiveRelayService({} as never);
+    const frames: string[] = [];
+    const client: LiveClient = { send: (c) => (frames.push(c), true) };
+    return { relay, frames, client };
+  };
+
+  afterEach(() => jest.useRealTimers());
+
+  it('notifies listeners of values, devices and snapshots', () => {
+    const { relay } = mk();
+    const events: string[] = [];
+    relay.addListener({
+      onValue: (id, key, v) => events.push(`value ${id} ${key} ${v.v}`),
+      onDevice: (id, on) => events.push(`device ${id} ${on}`),
+      onSnapshot: (s) => events.push(`snapshot ${s.devices.length}`),
+    });
+    relay.onMessage(
+      'snapshot',
+      JSON.stringify({ devices: { 'mtr-10': { online: true, tags: {} } } }),
+    );
+    relay.onMessage('delta', delta(false, 7));
+    expect(events).toEqual(['snapshot 1', 'device mtr-10 false', 'value mtr-10 p_total 7']);
+  });
+
+  it('reports upstream up and down and marks devices offline', async () => {
+    const body = JSON.stringify({ devices: { a: { online: true, tags: {} } } });
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`event: snapshot\ndata: ${body}\n\n`);
+      setTimeout(() => res.destroy(), 50);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const relay = new LiveRelayService({
+      liveUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/s`,
+    } as never);
+    Object.assign(relay, { backoffMinMs: 5000, backoffMaxMs: 5000 });
+    const events: string[] = [];
+    relay.addListener({
+      onUpstream: (s) => events.push(`upstream ${s}`),
+      onDevice: (id, on) => events.push(`device ${id} ${on}`),
+    });
+    relay.onModuleInit();
+    await until(() => events.includes('upstream down'));
+    relay.onModuleDestroy();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    expect(events).toEqual(['upstream up', 'device a false', 'upstream down']);
+  });
+
+  it('stops notifying after unsubscribe and survives a throwing listener', () => {
+    const { relay } = mk();
+    const seen: string[] = [];
+    relay.addListener({
+      onDevice: () => {
+        throw new Error('boom');
+      },
+    });
+    const off = relay.addListener({ onDevice: (id) => seen.push(id) });
+    relay.onMessage('delta', delta(true, 1));
+    off();
+    relay.onMessage('delta', delta(false, 1));
+    expect(seen).toEqual(['mtr-10']);
+  });
+
+  it('publish reaches every client', () => {
+    const { relay, client, frames } = mk();
+    const other = mk();
+    relay.subscribe(client);
+    relay.subscribe(other.client);
+    relay.publish('alarm', { type: 'alarm', transition: 'pickup' });
+    relay.publish('incident', { type: 'incident' });
+    for (const f of [frames, other.frames]) {
+      expect(f.slice(-2)).toEqual([
+        'event: alarm\ndata: {"type":"alarm","transition":"pickup"}\n\n',
+        'event: incident\ndata: {"type":"incident"}\n\n',
+      ]);
+    }
+  });
+
+  it('sends no alarm_counts after a snapshot without a provider', () => {
+    const { relay, client, frames } = mk();
+    relay.subscribe(client);
+    relay.onMessage('snapshot', JSON.stringify({ devices: {} }));
+    expect(names(frames)).toEqual(['event: snapshot', 'event: snapshot']);
+  });
+
+  it('follows a snapshot with an alarm_counts frame when a provider is set', () => {
+    const { relay, client, frames } = mk();
+    relay.setAlarmCountsProvider(() => counts(2));
+    relay.subscribe(client);
+    expect(names(frames)).toEqual(['event: snapshot', 'event: alarm_counts']);
+    expect(frames[1]).toBe(
+      `event: alarm_counts\ndata: ${JSON.stringify({ type: 'alarm_counts', counts: counts(2) })}\n\n`,
+    );
+    frames.length = 0;
+    relay.onMessage('snapshot', JSON.stringify({ devices: {} }));
+    expect(names(frames)).toEqual(['event: snapshot', 'event: alarm_counts']);
+  });
+
+  it('survives a throwing or null counts provider', () => {
+    const { relay, client, frames } = mk();
+    relay.setAlarmCountsProvider(() => {
+      throw new Error('x');
+    });
+    relay.subscribe(client);
+    relay.setAlarmCountsProvider(() => null);
+    relay.onMessage('snapshot', JSON.stringify({ devices: {} }));
+    expect(countFrames(frames)).toHaveLength(0);
+  });
+
+  it('debounces alarm_counts to one frame per second with the newest value', () => {
+    jest.useFakeTimers();
+    const { relay, client, frames } = mk();
+    relay.subscribe(client);
+    const f = (n: number) => ({ type: 'alarm_counts', counts: counts(n) });
+    relay.publish('alarm_counts', f(1));
+    relay.publish('alarm_counts', f(2));
+    relay.publish('alarm_counts', f(3));
+    expect(countFrames(frames)).toHaveLength(1);
+    jest.advanceTimersByTime(999);
+    expect(countFrames(frames)).toHaveLength(1);
+    jest.advanceTimersByTime(2);
+    const sent = countFrames(frames);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('"high":3');
+    // a quiet second later, the next one goes out at once
+    jest.advanceTimersByTime(1500);
+    relay.publish('alarm_counts', f(4));
+    expect(countFrames(frames)).toHaveLength(3);
+    relay.onModuleDestroy();
+  });
+
+  it('does not delay alarm and incident frames', () => {
+    jest.useFakeTimers();
+    const { relay, client, frames } = mk();
+    relay.subscribe(client);
+    for (let i = 0; i < 3; i++) relay.publish('alarm', { i });
+    expect(frames.filter((x) => x.startsWith('event: alarm\n'))).toHaveLength(3);
+  });
+});
