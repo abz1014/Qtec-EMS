@@ -42,6 +42,8 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
 /**
  * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
  * node's total or sum never includes one.
+ * Known divergence (documented, not changed): a retired meter selected directly IS counted here, but never by
+ * the cost service (`resolveCostDevices` drops retired devices even when selected directly).
  *
  * Supply and transformer nodes measure nothing themselves and are looked through **per direct child**:
  * each child contributes its own measure (a meter itself, an area's total meter or sum, a transformer's

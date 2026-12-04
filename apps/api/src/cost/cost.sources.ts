@@ -26,7 +26,8 @@ type N = Pick<HierarchyNode, 'id' | 'parentId' | 'kind' | 'deviceId' | 'isTotal'
  * - an ancestor wins: a selected node with a selected ancestor is dropped, so nothing is counted twice;
  * - a node with a total meter is that meter; otherwise the sum of its children, looking through
  *   supply/transformer/non-metered levels;
- * - retired (disabled) devices are never counted, not even when selected directly.
+ * - retired (disabled) devices are never counted, not even when selected directly. (Divergence from web
+ *   `resolveSources`, which counts a retired meter that is selected directly; documented, not changed.)
  * Pure.
  */
 export function resolveCostDevices(
