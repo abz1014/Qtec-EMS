@@ -15,6 +15,7 @@ import {
   ALARM_KINDS,
   ALARM_PRIORITIES,
   ALARM_STATES,
+  ALARM_TRANSITION_KINDS,
   AckRequestSchema,
   AlarmListQuerySchema,
   BulkAckRequestSchema,
@@ -79,6 +80,7 @@ export class AlarmsController {
     const deviceId = r.id('deviceId', false);
     const ack = r.oneOf('acknowledged', ['true', 'false'] as const, false);
     const alarmId = r.id('alarmId', false);
+    const transition = r.oneOf('transition', ALARM_TRANSITION_KINDS, false);
     const from = r.instant('from', false);
     const to = r.instant('to', false);
     const limit = r.int('limit', { min: 1, max: 200, default: 50 }) ?? 50;
@@ -87,6 +89,7 @@ export class AlarmsController {
     if (format === 'transitions') {
       return this.alarms.transitions(siteId, {
         ...(alarmId ? { alarmId } : {}),
+        ...(transition ? { kinds: [transition] } : {}),
         ...(from ? { from } : {}),
         ...(to ? { to } : {}),
         limit,

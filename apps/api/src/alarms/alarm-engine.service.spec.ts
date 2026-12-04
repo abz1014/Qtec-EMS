@@ -65,6 +65,7 @@ async function make(
     openIncidents?: unknown[];
     devices?: string[];
     nodes?: unknown[];
+    noWait?: boolean;
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -151,7 +152,7 @@ async function make(
   host.retryBaseMs = 10;
   resolver.onModuleInit();
   host.onModuleInit();
-  await host.ready;
+  if (!opts.noWait) await host.ready;
   return {
     host,
     resolver,
@@ -523,6 +524,50 @@ describe('AlarmEngineService', () => {
       expect(f.incidents['close']).toHaveBeenCalledWith('inc-1', expect.any(Date));
     });
 
+    it('closes a W5 row without a level on a levelled rule and opens exactly one fresh row', async () => {
+      const f = await make({ activeRows: [row({ level: '' })] });
+      const oldId = '22222222-2222-4222-8222-222222222222';
+      expect(f.host.liveOf(oldId)).toBeUndefined();
+      expect(f.instances['dropout']).toHaveBeenCalledWith(oldId, expect.any(Date), 130);
+      expect(f.instances['ack']).toHaveBeenCalledWith(
+        oldId,
+        expect.objectContaining({ by: 'system', note: expect.stringContaining('migrated') }),
+        null,
+      );
+      await step(f, 'm1', 'v_an', 150);
+      await f.host.flush();
+      const pickups = f.instances['pickup']!.mock.calls.map((c) => c[0]).filter(
+        (i) => i.ruleId === RULE_ID,
+      );
+      expect(pickups).toHaveLength(1);
+      expect(pickups[0].id).not.toBe(oldId);
+      expect(pickups[0].level).toBe('hi');
+    });
+
+    it('keeps one row per key (the active one) and closes the duplicates', async () => {
+      const dupId = '33333333-3333-4333-8333-333333333333';
+      const f = await make({
+        activeRows: [
+          row({
+            id: dupId,
+            state: 'cleared',
+            ackState: 'rtn_unacked',
+            clearedAt: new Date(T0 - 1000),
+            lastPickupAt: new Date(T0 - 120_000),
+          }),
+          row(),
+        ],
+      });
+      expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toBeDefined();
+      expect(f.host.liveOf(dupId)).toBeUndefined();
+      expect(f.instances['dropout']).not.toHaveBeenCalled(); // the duplicate was already cleared
+      expect(f.instances['ack']).toHaveBeenCalledWith(
+        dupId,
+        expect.objectContaining({ by: 'system' }),
+        null,
+      );
+    });
+
     it('announces that evaluation was paused, then clears the notice after the grace period', async () => {
       const f = await make();
       const sysId = systemRuleUuid('sys.engine_paused');
@@ -536,6 +581,98 @@ describe('AlarmEngineService', () => {
       await f.host.tick(f.now.t + 10_000);
       expect(paused()?.state).toBe('rtn_unacked');
     });
+  });
+
+  it('acknowledges the earlier unacknowledged occurrence when a key picks up again', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    const first = userFrames(f)[0]!.alarm.id;
+    await step(f, 'm1', 'v_an', 80); // cleared, never acknowledged: rtn_unacked
+    await step(f, 'm1', 'v_an', 160);
+    await f.host.flush();
+    const second = userFrames(f)
+      .filter((x) => x.transition === 'pickup')
+      .pop()!.alarm.id;
+    expect(second).not.toBe(first);
+    expect(f.instances['ack']).toHaveBeenCalledWith(
+      first,
+      expect.objectContaining({ by: 'system', note: expect.stringContaining('superseded') }),
+      null,
+    );
+    // frame counts count one high alarm, as the stored rows now do
+    expect(f.provider().high).toBe(1);
+  });
+
+  it('gives no counts until the stored alarms are restored', async () => {
+    const f = await make({ noWait: true });
+    expect(f.provider()).toBeNull();
+    await f.host.ready;
+    expect(f.provider()).not.toBeNull();
+  });
+
+  it('coalesces value refreshes per alarm', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    f.instances['touch']!.mockClear();
+    f.feed('m1', 'v_an', 160);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    f.feed('m1', 'v_an', 170);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    await f.host.flush();
+    const calls = f.instances['touch']!.mock.calls;
+    expect(calls.length).toBeLessThanOrEqual(1);
+    expect(calls[calls.length - 1]![1]).toBe(170);
+  });
+
+  it('dead-letters a write that never succeeds instead of blocking the queue', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const f = await make();
+    f.instances['setChattering']!.mockRejectedValue(new Error('never'));
+    (f.host as any).enqueue('poison', () => f.instances['setChattering']!());
+    let ran = false;
+    (f.host as any).enqueue('after', async () => {
+      ran = true;
+    });
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(ran).toBe(true);
+    expect(f.host.queued()).toBe(0);
+    expect(f.host.deadLettered()).toBe(1);
+  });
+
+  it('lets an ack wait for the pick-up write of the same alarm', async () => {
+    const f = await make();
+    let release!: () => void;
+    f.instances['pickup']!.mockImplementation(
+      (i: { id: string }) =>
+        new Promise((r) => {
+          release = () => r({ kind: 'opened', alarm: { id: i.id } });
+        }),
+    );
+    await step(f, 'm1', 'v_an', 150);
+    const id = userFrames(f)[0]!.alarm.id;
+    let settled = false;
+    const p = f.host.settle([id]).then(() => (settled = true));
+    await new Promise((r) => setImmediate(r));
+    expect(settled).toBe(false);
+    release();
+    await p;
+    expect(settled).toBe(true);
+  });
+
+  it('raises an info alarm for a demand rule that finds no total meter', async () => {
+    const f = await make({
+      rules: [
+        ruleRec({ kind: 'demand_mdi', legacy: true, doc: {}, params: { pct: 90 }, name: 'Demand' }),
+      ],
+    });
+    const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.rule_unresolved');
+    expect(s).toMatchObject({ priority: 'info', state: 'active_unacked' });
+    expect(
+      alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Rule has no meters to evaluate'),
+    ).toBe(true);
   });
 
   it('polls collector events with a cursor and feeds the engine', async () => {

@@ -92,6 +92,7 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'engine_paused',
   'write_failures',
   'chattering',
+  'rule_unresolved',
 ]);
 
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
@@ -301,6 +302,13 @@ export class AlarmEngineCore {
   setEnginePaused(paused: boolean, now: number): EngineOutput {
     const out = emptyOutput();
     this.setSystemState('engine_paused', '', paused, now, out);
+    return this.finish(out);
+  }
+
+  /** A rule that needs meters (demand) resolved none: raises or clears one info alarm per rule id. */
+  setRuleUnresolved(ruleId: string, unresolved: boolean, now: number): EngineOutput {
+    const out = emptyOutput();
+    this.setSystemState('rule_unresolved', ruleId, unresolved, now, out);
     return this.finish(out);
   }
 

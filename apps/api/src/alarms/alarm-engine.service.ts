@@ -79,9 +79,15 @@ export const EVENTS_MS = 30_000;
 export const REBUILD_MS = 5 * 60_000;
 /** The "evaluation paused" notice stays up this long after a start. */
 export const STARTUP_GRACE_MS = 5000;
+/** Rule types whose alarms have levels (the engine keys them lo/hi/...), unlike `on` rules. */
+const LEVELLED_RULES: ReadonlySet<string> = new Set([
+  'threshold',
+  'derived_threshold',
+  'demand_mdi',
+]);
 const REFS_TTL_MS = 5 * 60_000;
 const QUEUE_CAP = 50_000;
-const MAX_ATTEMPTS = 8;
+const MAX_ATTEMPTS = 6;
 const FAILING_AFTER_ATTEMPTS = 3;
 const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
@@ -96,6 +102,8 @@ interface Meta {
   ruleRevision: number;
   nominal?: number;
   ack: LiveMeta['ack'];
+  /** Row of the previous, cleared-and-unacknowledged occurrence of this key: closed once this pick-up is stored. */
+  supersedes?: string;
   /** What the database already holds (decides which writes a change needs). */
   persisted: {
     extreme: number | null;
@@ -115,6 +123,10 @@ interface RuleEntry {
 
 interface Job {
   label: string;
+  /** touch = live value refresh (coalesced, droppable); write = everything else. */
+  type: 'touch' | 'write';
+  /** Alarm row a pick-up job creates (acks wait for it). */
+  creates?: string;
   run: () => Promise<void>;
   attempts: number;
 }
@@ -160,6 +172,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private eventCursor = { time: new Date(0).toISOString(), id: NIL_UUID };
 
   private queue: Job[] = [];
+  private touchJobs = new Map<
+    string,
+    { job: Job; value: { v: number | null }; running: boolean }
+  >();
+  private pendingCreates = new Set<string>();
+  private deadLetters = 0;
+  /** Rules that need meters (demand) and found none, as engine rule ids (info alarm each). */
+  private unresolved = new Set<string>();
   private draining: Promise<void> | undefined;
   private writeFailing = false;
   private rebuildP: Promise<void> | undefined;
@@ -191,7 +211,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }),
       this.resolver.onInvalidated(() => void this.requestRebuild()),
     );
-    this.live.setAlarmCountsProvider(() => this.engine.counts());
+    // no counts until the stored alarms are restored: a partial value would flash on every client
+    this.live.setAlarmCountsProvider(() => (this.started ? this.engine.counts() : null));
     this.ready = this.start();
   }
 
@@ -332,9 +353,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const m = this.meta.get(s.key);
       if (!m || m.persisted.lastValue === s.lastValue) continue;
       m.persisted.lastValue = s.lastValue;
-      const id = m.id;
-      const v = s.lastValue;
-      this.enqueue(`touch ${s.key}`, () => this.instances.touch(id, v));
+      this.enqueueTouch(s.key, m.id, s.lastValue);
     }
   }
 
@@ -507,6 +526,23 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.engine.setDeviceInfo(info);
     this.handle(this.engine.setRules(all, now));
     this.handle(this.engine.setDisabledDevices(retired, now));
+    // a demand rule without a total meter is not silent: one info alarm per such rule
+    const nowUnresolved = new Set(
+      all
+        .filter((r) => r.type === 'demand_mdi' && r.enabled && r.deviceIds.length === 0)
+        .map((r) => r.id),
+    );
+    for (const id of nowUnresolved) {
+      if (this.unresolved.has(id)) continue;
+      this.log.warn(
+        `demand rule "${id}" found no total meter in the hierarchy and is not evaluated`,
+      );
+      this.handle(this.engine.setRuleUnresolved(id, true, now));
+    }
+    for (const id of this.unresolved) {
+      if (!nowUnresolved.has(id)) this.handle(this.engine.setRuleUnresolved(id, false, now));
+    }
+    this.unresolved = nowUnresolved;
     this.cleanMeta();
     if (first) await this.restore(siteIds, now);
   }
@@ -515,12 +551,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private cleanMeta(): void {
     for (const key of [...this.meta.keys()]) {
       if (this.engine.snapshot(key)) continue;
-      const m = this.meta.get(key)!;
-      this.meta.delete(key);
-      this.idToKey.delete(m.id);
-      this.published.delete(key);
-      const g = key.slice(0, key.lastIndexOf('|'));
-      this.groups.get(g)?.delete(key);
+      this.dropMeta(key, this.meta.get(key)!.id);
     }
   }
 
@@ -546,6 +577,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private async restore(siteIds: readonly string[], now: number): Promise<void> {
     const snaps: Partial<InstanceSnapshot>[] = [];
     const rows: { row: AlarmInstanceRecord; key: string | null }[] = [];
+    const toClose: { row: AlarmInstanceRecord; reason: string }[] = [];
     for (const siteId of siteIds) {
       const counts = await this.instances.occurrenceCounts(siteId);
       const byId = new Map<string, AlarmInstanceRecord>();
@@ -556,16 +588,42 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         limit: 1000,
       });
       for (const r of unacked.items) byId.set(r.id, r);
+      // one row per key: the active one, else the newest; the others are closed
+      const chosen = new Map<
+        string,
+        { row: AlarmInstanceRecord; engineId: string; level: string }
+      >();
+      const better = (a: AlarmInstanceRecord, b: AlarmInstanceRecord): boolean =>
+        a.state !== b.state
+          ? a.state === 'active'
+          : a.lastPickupAt.getTime() > b.lastPickupAt.getTime();
       for (const r of byId.values()) {
         if (r.ackState === 'normal') continue;
         const engineId = this.engineIdOfRow(r);
         const rule = engineId ? this.engineRules.get(engineId) : undefined;
         if (!engineId || !rule) {
-          rows.push({ row: r, key: null });
+          toClose.push({
+            row: r,
+            reason: 'closed at start-up: its rule or meter no longer exists',
+          });
+          continue;
+        }
+        if (r.level === '' && LEVELLED_RULES.has(rule.type)) {
+          // a W5 row written before levels existed: the engine tracks this rule per level, so the row cannot be
+          // continued; it is closed and the engine raises a fresh row if the condition still holds
+          toClose.push({ row: r, reason: 'closed at start-up: W5 alarm migrated to levels' });
           continue;
         }
         const level = engineLevel(rule.type, r.level);
         const key = `${engineId}|${r.deviceId}|${level}`;
+        const have = chosen.get(key);
+        if (!have) chosen.set(key, { row: r, engineId, level });
+        else if (better(r, have.row)) {
+          toClose.push({ row: have.row, reason: 'closed at start-up: duplicate occurrence' });
+          chosen.set(key, { row: r, engineId, level });
+        } else toClose.push({ row: r, reason: 'closed at start-up: duplicate occurrence' });
+      }
+      for (const [key, { row: r, engineId, level }] of chosen) {
         rows.push({ row: r, key });
         const shelved =
           r.shelvedUntil && r.shelvedUntil.getTime() > now ? r.shelvedUntil.getTime() : null;
@@ -614,14 +672,22 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     for (const { row, key } of rows) {
       if (key !== null && this.engine.snapshot(key)) continue;
       if (key !== null) this.dropMeta(key, row.id);
-      if (row.state === 'active') {
-        await this.instances.dropout(row.id, new Date(now), row.lastValue);
-      }
+      toClose.push({ row, reason: 'closed at start-up: the engine did not take it over' });
     }
+    for (const { row, reason } of toClose) await this.closeRow(row, reason, now);
     for (const siteId of siteIds) {
       for (const inc of await this.incidents.listOpen(siteId)) {
         await this.incidents.close(inc.id, new Date(now));
       }
+    }
+  }
+
+  /** Ends a stored row nothing evaluates: drop-out when active, then a system acknowledgement with the reason. */
+  private async closeRow(row: AlarmInstanceRecord, reason: string, now: number): Promise<void> {
+    const at = new Date(now);
+    if (row.state === 'active') await this.instances.dropout(row.id, at, row.lastValue);
+    if (row.acknowledgedAt === null) {
+      await this.instances.ack(row.id, { by: 'system', actorId: null, note: reason, at }, null);
     }
   }
 
@@ -640,6 +706,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.meta.delete(key);
     this.idToKey.delete(id);
     this.published.delete(key);
+    const g = key.slice(0, key.lastIndexOf('|'));
+    const set = this.groups.get(g);
+    if (set) {
+      set.delete(key);
+      if (set.size === 0) this.groups.delete(g);
+    }
   }
 
   private newMeta(s: InstanceSnapshot): Meta {
@@ -655,6 +727,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       ruleRevision: entry?.revision ?? old?.ruleRevision ?? 1,
       ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
       ack: null,
+      ...(old && old.id !== undefined ? { supersedes: old.id } : {}),
       persisted: { extreme: null, priority: s.priority, lastValue: null, chattering: false },
     };
     this.setMeta(s.key, s.ruleId, s.deviceId, m);
@@ -814,10 +887,29 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           priority: s.priority,
           lastValue: s.lastValue,
         };
-        this.enqueue(`pickup ${key}`, async () => {
-          const res = await this.instances.pickup(input);
-          if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
-        });
+        const prev = m.supersedes;
+        m.supersedes = undefined;
+        this.enqueue(
+          `pickup ${key}`,
+          async () => {
+            const res = await this.instances.pickup(input);
+            if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
+            if (prev && prev !== res.alarm.id) {
+              // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
+              await this.instances.ack(
+                prev,
+                {
+                  by: 'system',
+                  actorId: null,
+                  note: 'superseded by a new pick-up',
+                  at: new Date(t.at),
+                },
+                null,
+              );
+            }
+          },
+          { creates: id },
+        );
         break;
       }
       case 'dropout': {
@@ -975,13 +1067,59 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------------------------------------ write-behind queue
 
-  private enqueue(label: string, run: () => Promise<unknown>): void {
-    if (this.queue.length >= QUEUE_CAP) {
-      const dropped = this.queue.shift();
-      this.log.error(`alarm write queue is full, dropped "${dropped?.label ?? '?'}"`);
-    }
-    this.queue.push({ label, run: async () => void (await run()), attempts: 0 });
+  private enqueue(
+    label: string,
+    run: () => Promise<unknown>,
+    opts: { creates?: string } = {},
+  ): void {
+    this.makeRoom();
+    if (opts.creates) this.pendingCreates.add(opts.creates);
+    this.queue.push({
+      label,
+      type: 'write',
+      ...(opts.creates ? { creates: opts.creates } : {}),
+      run: async () => void (await run()),
+      attempts: 0,
+    });
     this.kick();
+  }
+
+  /** One refresh per alarm waits in the queue; a newer value replaces the waiting one. */
+  private enqueueTouch(key: string, id: string, v: number | null): void {
+    const hit = this.touchJobs.get(key);
+    if (hit && !hit.running && this.queue.includes(hit.job)) {
+      hit.value.v = v;
+      return;
+    }
+    this.makeRoom();
+    const value = { v };
+    const entry = { job: undefined as unknown as Job, value, running: false };
+    entry.job = {
+      label: `touch ${key}`,
+      type: 'touch',
+      attempts: 0,
+      run: async () => {
+        entry.running = true;
+        await this.instances.touch(id, value.v);
+        if (this.touchJobs.get(key) === entry) this.touchJobs.delete(key);
+      },
+    };
+    this.touchJobs.set(key, entry);
+    this.queue.push(entry.job);
+    this.kick();
+  }
+
+  /** At the cap, value refreshes go first; pick-ups, drop-outs and acks are never dropped. */
+  private makeRoom(): void {
+    if (this.queue.length < QUEUE_CAP) return;
+    const i = this.queue.findIndex((j, n) => j.type === 'touch' && !(n === 0 && this.draining));
+    if (i >= 0) {
+      const [dropped] = this.queue.splice(i, 1);
+      for (const [k, e] of this.touchJobs) if (e.job === dropped) this.touchJobs.delete(k);
+      this.log.warn('alarm write queue is full, dropped a value refresh');
+    } else {
+      this.log.error('alarm write queue is full of state changes: growing past the cap');
+    }
   }
 
   private kick(): void {
@@ -1001,6 +1139,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       try {
         await job.run();
         this.queue.shift();
+        if (job.creates) this.pendingCreates.delete(job.creates);
         if (this.writeFailing && this.queue.length === 0) {
           this.writeFailing = false;
           this.handle(this.engine.setWriteFailures(false, this.now()));
@@ -1011,8 +1150,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           `alarm write "${job.label}" failed (${job.attempts}): ${(e as Error).message}`,
         );
         if (job.attempts >= MAX_ATTEMPTS) {
-          this.log.error(`alarm write "${job.label}" dropped after ${job.attempts} attempts`);
+          // dead letter: a write that can never succeed must not hold up everything behind it
+          this.log.error(`alarm write "${job.label}" dead-lettered after ${job.attempts} attempts`);
           this.queue.shift();
+          this.deadLetters += 1;
+          if (job.creates) this.pendingCreates.delete(job.creates);
+          for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
+          continue;
         }
         if (job.attempts >= FAILING_AFTER_ATTEMPTS && !this.writeFailing) {
           this.writeFailing = true;
@@ -1031,6 +1175,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (this.draining) await Promise.race([this.draining, sleep(25)]);
       else this.kick();
     }
+  }
+
+  /** Writes given up after repeated failures since start (the write-failure alarm covers them while they happen). */
+  deadLettered(): number {
+    return this.deadLetters;
+  }
+
+  /** Waits (bounded) until the rows with these ids exist when their pick-up is still queued (ack right after a pick-up). */
+  async settle(ids: readonly string[], timeoutMs = 5000): Promise<void> {
+    if (!ids.some((i) => this.pendingCreates.has(i))) return;
+    await this.flush(timeoutMs);
   }
 
   /** Writes waiting in the queue (tests, health). */

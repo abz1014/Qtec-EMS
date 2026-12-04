@@ -45,7 +45,7 @@ export class AlarmRulesController {
   list(@Query() q: Record<string, unknown>) {
     const r = new QueryReader(q);
     const siteId = r.id('siteId', false);
-    const include = r.oneOf('include', ['all'] as const, false);
+    const include = r.oneOf('include', ['legacy', 'all'] as const, false);
     r.done();
     return include === 'all' ? this.rules.listAll(siteId) : this.rules.listW5(siteId);
   }

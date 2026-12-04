@@ -8,10 +8,12 @@ import {
   type AlarmListQuery,
   type AlarmListResponse,
   type AlarmRuleSummaryDto,
+  type AlarmTransitionKind,
   type AlarmTransitionPage,
   type AlarmsActiveResponse,
   type BulkAckResponse,
   type AlarmV2Dto,
+  ALARM_KINDS,
   countAlarms,
 } from '@qtech-ems/contracts';
 import {
@@ -32,6 +34,9 @@ import { incidentToDto, recordToDto, recordToW5, transitionToDto } from './alarm
 import { SYSTEM_RULE_IDS } from './engine/system-rules';
 import { systemRuleUuid } from './engine-map';
 import { ScopeResolver } from './scope-resolver';
+
+/** The v1 screens know the five W5 kinds only; v2 kinds never reach the W5 endpoints. */
+const isW5Kind = (k: string): boolean => (ALARM_KINDS as readonly string[]).includes(k);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -97,13 +102,22 @@ export class AlarmsService {
     rows: readonly AlarmInstanceRecord[],
   ): Promise<AlarmV2Dto[]> {
     const names = this.host.names(siteId);
-    const stored = await this.instances.pickupCounts(
-      rows.filter((r) => !this.host.liveOf(r.id)).map((r) => r.id),
-    );
+    const cold = rows.filter((r) => !this.host.liveOf(r.id));
+    // stored rows report the per-key count (the engine's number after a restart), like live alarms do
+    const perKey = cold.length
+      ? await this.instances.occurrenceCounts(siteId)
+      : new Map<string, number>();
+    const picks = cold.length
+      ? await this.instances.pickupCounts(cold.map((r) => r.id))
+      : new Map<string, number>();
     return rows.map((r) => {
       const live = this.host.liveOf(r.id);
       return recordToDto(r, names, {
-        occurrences: live?.occurrences ?? stored.get(r.id) ?? 1,
+        occurrences:
+          live?.occurrences ??
+          perKey.get(`${r.ruleId ?? ''}|${r.deviceId}|${r.level}`) ??
+          picks.get(r.id) ??
+          1,
         highlighted: live?.highlighted ?? false,
       });
     });
@@ -115,7 +129,7 @@ export class AlarmsService {
   async activeW5(siteId: string | undefined): Promise<AlarmsActiveResponse> {
     const site = await this.hierarchy.resolveSite(siteId);
     const items: AlarmDto[] = (await this.instances.listActive(site))
-      .filter((r) => r.priority !== 'info')
+      .filter((r) => r.priority !== 'info' && isW5Kind(r.kind))
       .map(recordToW5);
     return { siteId: site, items, counts: countAlarms(items) };
   }
@@ -133,7 +147,7 @@ export class AlarmsService {
       ...(f.state ? { state: f.state } : {}),
       ...(f.acknowledged !== undefined ? { acknowledged: f.acknowledged } : {}),
       priority: f.priority ? [f.priority] : ['high', 'medium', 'low'],
-      ...(f.kind ? { kind: [f.kind as AlarmDbKind] } : {}),
+      kind: f.kind ? [f.kind as AlarmDbKind] : [...ALARM_KINDS],
       ...(f.deviceId ? { deviceIds: [f.deviceId] } : {}),
       ...(f.from ? { from: f.from } : {}),
       ...(f.to ? { to: f.to } : {}),
@@ -149,12 +163,20 @@ export class AlarmsService {
   /** `GET /alarms/history?format=transitions`: transition feed, newest first. */
   async transitions(
     siteId: string | undefined,
-    q: { alarmId?: string; from?: Date; to?: Date; limit: number; cursor?: string },
+    q: {
+      alarmId?: string;
+      kinds?: AlarmTransitionKind[];
+      from?: Date;
+      to?: Date;
+      limit: number;
+      cursor?: string;
+    },
   ): Promise<AlarmTransitionPage> {
     const site = await this.hierarchy.resolveSite(siteId);
     const page = await this.instances.history({
       siteId: site,
       ...(q.alarmId ? { alarmId: q.alarmId } : {}),
+      ...(q.kinds ? { kinds: q.kinds } : {}),
       ...(q.from ? { from: q.from } : {}),
       ...(q.to ? { to: q.to } : {}),
       ...(q.cursor ? { after: decodeTimeCursor(q.cursor) } : {}),
@@ -236,6 +258,7 @@ export class AlarmsService {
   }
 
   async detail(id: string): Promise<AlarmDetailDto> {
+    await this.host.settle([id]);
     const r = await this.get(id);
     const [alarm] = await this.toDtos(r.siteId, [r]);
     const history = await this.instances.history({ siteId: r.siteId, alarmId: r.id, limit: 100 });
@@ -282,6 +305,7 @@ export class AlarmsService {
     note: string | null,
     expected: number | null,
   ): Promise<{ result: AlarmAckResult; record: AlarmInstanceRecord | null }> {
+    await this.host.settle([id]);
     await this.get(id);
     const o = await this.instances.ack(id, this.actor(who, note), expected);
     this.told(o, who, note);
@@ -298,6 +322,7 @@ export class AlarmsService {
     note: string | null,
   ): Promise<{ response: BulkAckResponse; acked: AlarmInstanceRecord[] }> {
     const unique = [...new Set(ids)];
+    await this.host.settle(unique);
     const valid = unique.filter((i) => UUID.test(i));
     const outcomes = valid.length
       ? await this.instances.ackMany(

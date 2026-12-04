@@ -248,3 +248,45 @@ describe('alarm-mapper', () => {
     });
   });
 });
+
+describe('shelved and suppressed pick-ups', () => {
+  it('carry shelvedUntil and suppressed so the UI can gate sound', () => {
+    const T = Date.UTC(2026, 11, 4, 8, 0, 0);
+    const d = snapshotToDto(
+      {
+        key: 'r|m|hi',
+        ruleId: 'r',
+        ruleName: 'R',
+        ruleType: 'threshold',
+        siteId: 's1',
+        deviceId: 'm',
+        level: 'hi',
+        category: 'power_quality',
+        state: 'active_unacked',
+        episode: 1,
+        occurrences: 1,
+        startedAt: T,
+        lastPickupAt: T,
+        clearedAt: null,
+        priority: 'high',
+        setpoint: 1,
+        lastValue: 2,
+        tagKey: 'v',
+        direction: 'high',
+        extremeValue: 2,
+        extremePhase: null,
+        extremeAt: T,
+        shelvedUntil: T + 3_600_000,
+        suppressed: true,
+        chattering: false,
+        incidentId: null,
+        highlighted: false,
+      } as never,
+      { id: 'a', dbRuleId: null, kind: 'threshold', unit: '', ack: null },
+      { deviceName: () => null, nodePath: () => null, knownDevice: () => true },
+      true,
+    );
+    expect(d.shelvedUntil).toBe('2026-12-04T09:00:00.000Z');
+    expect(d.suppressed).toBe(true);
+  });
+});

@@ -6,7 +6,7 @@
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type { HierarchyNode } from '@qtech-ems/contracts';
+import { isNonMeteredKind, type HierarchyNode } from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -129,15 +129,28 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     return [...new Set(ids)].filter((id) => isEnabled(dir, id));
   }
 
-  /** The total meter of a node (or of the site when null): its own meter, else the `isTotal` meter child. */
+  /**
+   * The total meter of a node (or of the site when null): its own meter, else the single `isTotal` meter below it,
+   * looking through supply and transformer nodes (site -> supply -> transformer -> incomer). null when there is none
+   * or when it is ambiguous (several totals).
+   * TODO(P1): replace with the contracts node layout helper (makeNodeLayout, #140) once it is on main.
+   */
   totalMeter(dir: SiteDir, nodeId: string | null): string | null {
     const node = nodeId
       ? dir.nodeById.get(nodeId)
       : (dir.nodes.find((n) => n.kind === 'site' && n.parentId === null) ?? dir.nodes[0]);
     if (!node) return null;
     if (node.deviceId) return isEnabled(dir, node.deviceId) ? node.deviceId : null;
-    const total = dir.nodes.find((n) => n.parentId === node.id && n.isTotal && n.deviceId);
-    return total?.deviceId && isEnabled(dir, total.deviceId) ? total.deviceId : null;
+    const found = new Set<string>();
+    const visit = (parentId: string, depth: number): void => {
+      for (const c of dir.nodes) {
+        if (c.parentId !== parentId) continue;
+        if (c.isTotal && c.deviceId && isEnabled(dir, c.deviceId)) found.add(c.deviceId);
+        else if (!c.deviceId && isNonMeteredKind(c.kind) && depth < 8) visit(c.id, depth + 1);
+      }
+    };
+    visit(node.id, 0);
+    return found.size === 1 ? [...found][0]! : null;
   }
 
   /** Meters of a rule document scope. `total` = the rule reads a node total (demand): its total meter. */

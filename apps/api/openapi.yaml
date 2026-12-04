@@ -108,7 +108,7 @@ paths:
         Keyset pagination; pass nextCursor back as cursor with the same filters. W5 shape: only the five W5 rule kinds
         are listed (the v2 alarms are in `GET /alarms`). With `format=transitions` the response is instead the
         transition log (`AlarmTransitionPage`: pick-up, drop-out, ack, ...), newest first, keyset (time, id);
-        that form takes `alarmId`, `transition` (comma list of kinds), `from`, `to`, `cursor`, `limit` (1 to 200).
+        that form takes `alarmId`, `transition` (one kind), `from`, `to`, `cursor`, `limit` (1 to 200).
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - name: format
