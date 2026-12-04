@@ -36,8 +36,6 @@ export function useSaveTariff() {
       qc.setQueryData(tariffKey, doc);
       // Cost gadgets and the preview line recompute with the new rates.
       void qc.invalidateQueries({ queryKey: ['cost'] });
-      // D4's cost gadgets key their queries 'v2-cost' (drop this line if D4 renames it).
-      void qc.invalidateQueries({ queryKey: ['v2-cost'] });
     },
   });
 }
