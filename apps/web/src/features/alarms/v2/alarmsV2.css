@@ -495,3 +495,10 @@
   border-color: var(--brand-dark);
   color: #fff;
 }
+/* The card is the page: it fills the view like the mockup's single gadget (no grid around it). */
+.view > .gadget {
+  flex: 1;
+}
+.g-body:has(> .alarms-wrap) {
+  overflow: hidden;
+}

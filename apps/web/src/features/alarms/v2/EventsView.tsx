@@ -74,7 +74,7 @@ export function EventsView({ onRows }: { onRows: RowsSink }) {
           Export CSV
         </button>
       </div>
-      <div className="alarms-scroll">
+      <div className="alarms-scroll" tabIndex={0} role="region" aria-label="System events">
         {loading ? (
           <div className="alarms-empty" aria-busy="true">
             Loading events...

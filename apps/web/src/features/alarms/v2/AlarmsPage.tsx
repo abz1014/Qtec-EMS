@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { parseV2Route, titleOfRoute } from '@/app/shell/librarySpec';
-import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { GadgetCard } from '@/design/gadget';
 import { AlarmListPage } from './AlarmListPage';
 import { EventsView } from './EventsView';
 import { pageFromPath } from './model';
@@ -24,27 +24,25 @@ export function AlarmsPage() {
     <>
       {/* The visible title is the card's; this heading names the page like the library item does. */}
       <h1 className="sr-only">{pageName}</h1>
-      <GadgetGrid cols={1} rows={1} cells={[{}]}>
-        <GadgetCard
-          key={page.id}
-          title={page.title}
-          subtitle="Alarm log"
-          trendId="site-voltage"
-          toCsv={() => ({
-            filename: `${page.csvId}-alarms`,
-            headers: rows.current.headers,
-            rows: rows.current.rows,
-          })}
-        >
-          {() =>
-            page.id === 'events' ? (
-              <EventsView onRows={onRows} />
-            ) : (
-              <AlarmListPage page={page} onRows={onRows} />
-            )
-          }
-        </GadgetCard>
-      </GadgetGrid>
+      <GadgetCard
+        key={page.id}
+        title={page.title}
+        subtitle="Alarm log"
+        trendId="site-voltage"
+        toCsv={() => ({
+          filename: `${page.csvId}-alarms`,
+          headers: rows.current.headers,
+          rows: rows.current.rows,
+        })}
+      >
+        {() =>
+          page.id === 'events' ? (
+            <EventsView onRows={onRows} />
+          ) : (
+            <AlarmListPage page={page} onRows={onRows} />
+          )
+        }
+      </GadgetCard>
     </>
   );
 }

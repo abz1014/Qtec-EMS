@@ -5,6 +5,7 @@ import { ALARM_PAGE_SIZES, type AlarmCategory, type AlarmPriorityV2 } from '@qte
 import {
   CATEGORY_LABELS,
   CHIP_PRIORITIES,
+  DEFAULT_TOOLBAR,
   HISTORY_PERIODS,
   KIND_FILTER_KEYS,
   KIND_LABELS,
@@ -36,7 +37,7 @@ export interface AlarmToolbarProps {
 export function AlarmToolbar(p: AlarmToolbarProps) {
   const { value: v, onChange } = p;
   const [q, setQ] = useState(v.q);
-  const [pick, setPick] = useState(false);
+  const [more, setMore] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
 
   // Search is applied after a short pause so the API is not called per keystroke.
@@ -109,52 +110,26 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
       <span className="alarms-count" aria-live="polite">
         {p.countText}
       </span>
-      <span className="alarms-grow" />
       <span
         className={`alarms-live${p.live ? ' on' : ''}`}
         title={p.live ? 'Updates arrive live' : 'Refreshing every 15 s'}
+        role="img"
+        aria-label={p.live ? 'Live updates' : 'Refreshing every 15 seconds'}
       >
         <i aria-hidden="true" />
-        {p.live ? 'Live' : 'Polling'}
       </span>
-      <select
-        className="alarms-sel"
-        aria-label="Category filter"
-        value={v.category}
-        onChange={(e) => onChange({ ...v, category: e.target.value })}
-      >
-        <option value="">All categories</option>
-        {(Object.keys(CATEGORY_LABELS) as AlarmCategory[]).map((c) => (
-          <option key={c} value={c}>
-            {CATEGORY_LABELS[c]}
-          </option>
-        ))}
-      </select>
+      <span className="alarms-grow" />
       <button
         type="button"
-        className={`alarms-chip${p.sourceIds.length ? ' on' : ''}`}
+        className={`alarms-btn${v.category || p.sourceIds.length || v.pageSize !== DEFAULT_TOOLBAR.pageSize ? ' pri' : ''}`}
         aria-haspopup="dialog"
         onClick={() => {
           setDraft([...p.sourceIds]);
-          setPick(true);
+          setMore(true);
         }}
       >
-        {p.sourceIds.length ? `Sources (${p.sourceIds.length})` : 'Sources'}
+        More filters
       </button>
-      <select
-        className="alarms-sel"
-        aria-label="Rows per page"
-        value={v.pageSize}
-        onChange={(e) =>
-          onChange({ ...v, pageSize: Number(e.target.value) as ToolbarState['pageSize'] })
-        }
-      >
-        {ALARM_PAGE_SIZES.map((n) => (
-          <option key={n} value={n}>
-            {n} rows
-          </option>
-        ))}
-      </select>
       {p.canAck && (
         <button
           type="button"
@@ -168,24 +143,58 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
       <button type="button" className="alarms-btn" onClick={p.onCsv}>
         Export CSV
       </button>
-      <Dialog open={pick} onClose={() => setPick(false)} title="Filter by sources">
+      <Dialog open={more} onClose={() => setMore(false)} title="More filters">
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <span style={{ display: 'block', fontSize: 12, marginBottom: 3 }}>Category</span>
+          <select
+            className="alarms-sel"
+            aria-label="Category filter"
+            value={v.category}
+            onChange={(e) => onChange({ ...v, category: e.target.value })}
+          >
+            <option value="">All categories</option>
+            {(Object.keys(CATEGORY_LABELS) as AlarmCategory[]).map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABELS[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <span style={{ display: 'block', fontSize: 12, marginBottom: 3 }}>Rows per page</span>
+          <select
+            className="alarms-sel"
+            aria-label="Rows per page"
+            value={v.pageSize}
+            onChange={(e) =>
+              onChange({ ...v, pageSize: Number(e.target.value) as ToolbarState['pageSize'] })
+            }
+          >
+            {ALARM_PAGE_SIZES.map((n) => (
+              <option key={n} value={n}>
+                {n} rows
+              </option>
+            ))}
+          </select>
+        </label>
+        <span style={{ display: 'block', fontSize: 12, marginBottom: 3 }}>Sources</span>
         <SourcesPicker value={draft} onChange={setDraft} />
         <div
           className="alarms-dlg-btns"
           style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}
         >
-          <button type="button" className="q-btn ghost" onClick={() => setPick(false)}>
-            Cancel
+          <button type="button" className="q-btn ghost" onClick={() => setMore(false)}>
+            Close
           </button>
           <button
             type="button"
             className="q-btn primary"
             onClick={() => {
               p.onSources(draft);
-              setPick(false);
+              setMore(false);
             }}
           >
-            Apply
+            Apply sources
           </button>
         </div>
       </Dialog>

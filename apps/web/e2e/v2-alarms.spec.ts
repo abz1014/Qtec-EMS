@@ -35,7 +35,7 @@ test.describe('alarms v2', () => {
     const dlg = page.getByRole('dialog', { name: 'Acknowledge alarm' });
     await dlg.getByLabel('Note (optional)').fill('Checked the feeder');
     await dlg.getByRole('button', { name: 'Acknowledge', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('Acknowledged');
+    await expect(page.locator('.alarms-toast')).toContainText('Acknowledged');
     await expect(row.getByRole('button', { name: /^Acknowledge/ })).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Acknowledge all shown' }).click();
@@ -43,7 +43,7 @@ test.describe('alarms v2', () => {
       .getByRole('dialog', { name: /Acknowledge 4 alarms/ })
       .getByRole('button', { name: 'Acknowledge', exact: true })
       .click();
-    await expect(page.getByRole('status')).toContainText('4 alarms acknowledged');
+    await expect(page.locator('.alarms-toast')).toContainText('4 alarms acknowledged');
     await expect(page.getByRole('button', { name: 'Acknowledge all shown' })).toBeDisabled();
 
     await page.goto(`/alarms/unacked?${Q}`);
@@ -56,6 +56,7 @@ test.describe('alarms v2', () => {
       card(page).getByRole('heading', { level: 2, name: 'Alarm History' }),
     ).toBeVisible();
     await expect(page.getByLabel('Period')).toHaveValue('last_30d');
+    await expect(rows(page).first()).toBeVisible();
     const n30 = await rows(page).count();
     await page.getByLabel('Period').selectOption('last_24h');
     await expect.poll(async () => rows(page).count()).toBeLessThan(n30);
@@ -75,7 +76,9 @@ test.describe('alarms v2', () => {
     page,
   }) => {
     await page.goto(`/alarms/active?${Q}`);
-    await page.getByRole('button', { name: 'Demand above 90 % of contract MDI' }).click();
+    await page
+      .getByRole('button', { name: 'Demand above 90 % of contract MDI', exact: true })
+      .click();
     const dlg = page.getByRole('dialog', { name: /Alarm Demand above 90/ });
     await expect(dlg.getByText('Picked up')).toBeVisible();
     await expect(dlg.getByRole('link', { name: 'Open device' })).toHaveAttribute(
