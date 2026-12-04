@@ -272,13 +272,10 @@ export function validateHierarchy(
       if (n.kind !== "meter")
         add("total_not_meter", "Only a meter can be marked as total", n.id);
       else if (n.parentId !== null) {
-        // Supply and transformer levels are transparent: a total under them measures the nearest metered ancestor.
-        let owner: string = n.parentId;
-        for (let hops = 0; hops <= nodes.length; hops++) {
-          const p = byId.get(owner);
-          if (!p || !isNonMeteredKind(p.kind) || p.parentId === null) break;
-          owner = p.parentId;
-        }
+        // At most one total per direct parent. A total under a transformer measures that transformer, so a
+        // supply with two transformers may have one incomer each (their measures add up); the parent's own
+        // total, when it has one, wins over them.
+        const owner: string = n.parentId;
         const count = (totals.get(owner) ?? 0) + 1;
         totals.set(owner, count);
         if (count === 2)

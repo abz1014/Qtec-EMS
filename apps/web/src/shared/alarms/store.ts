@@ -12,8 +12,18 @@ export interface AlarmState {
   /** True while the live SSE stream is connected. */
   sseUp: boolean;
   /** The last `alarm` frame (transition and priority), for the sound; null until one arrives on this connection. */
-  lastAlarm: { seq: number; transition: string; priority: string } | null;
-  noteAlarm: (transition: string, priority: string) => void;
+  lastAlarm: {
+    seq: number;
+    transition: string;
+    priority: string;
+    /** Shelved or suppressed (AD-B3): such a pickup never sounds. */
+    silenced: boolean;
+  } | null;
+  noteAlarm: (
+    transition: string,
+    priority: string,
+    flags?: { shelvedUntil?: number | string | null; suppressed?: boolean | null },
+  ) => void;
   setCounts: (counts: AlarmCountsDto, now?: number) => void;
   touch: (now?: number) => void;
   setSseUp: (up: boolean) => void;
@@ -25,9 +35,14 @@ export const createAlarmStore = () =>
     lastFrameAt: null,
     sseUp: false,
     lastAlarm: null,
-    noteAlarm: (transition, priority) =>
+    noteAlarm: (transition, priority, flags) =>
       set((st) => ({
-        lastAlarm: { seq: (st.lastAlarm?.seq ?? 0) + 1, transition, priority },
+        lastAlarm: {
+          seq: (st.lastAlarm?.seq ?? 0) + 1,
+          transition,
+          priority,
+          silenced: flags?.suppressed === true || (flags?.shelvedUntil ?? null) !== null,
+        },
         lastFrameAt: Date.now(),
       })),
     setCounts: (counts, now = Date.now()) => set({ counts, lastFrameAt: now }),

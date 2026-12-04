@@ -1,5 +1,6 @@
 import {
   isNonMeteredKind,
+  makeNodeLayout,
   type HierarchyNode,
   type HierarchyRetiredDevice,
 } from '@qtech-ems/contracts';
@@ -62,15 +63,21 @@ export function resolveCostDevices(
   const droppedIds = known.filter(covered);
   const roots = known.filter((id) => !covered(id));
 
-  const meteredKids = (id: string, depth = 0): N[] => {
-    const out: N[] = [];
-    for (const k of children.get(id) ?? []) {
-      if (!isNonMeteredKind(k.kind)) out.push(k);
-      else if (depth < 8) out.push(...meteredKids(k.id, depth + 1));
-    }
-    return out;
-  };
+  // Same layout as the energy and balance plans: supply/transformer levels looked through per direct child,
+  // an own Total wins over transformer incomers (no double count), retired meters never used.
+  const layoutOf = makeNodeLayout(nodes, retiredIds);
   const warnings: string[] = [];
+  const warnedRetired = new Set<string>();
+  const warnRetiredTotals = (id: string, depth = 0): void => {
+    for (const k of children.get(id) ?? []) {
+      if (k.kind === 'meter' && k.isTotal && k.deviceId && retiredIds.has(k.deviceId)) {
+        if (!warnedRetired.has(k.deviceId)) {
+          warnedRetired.add(k.deviceId);
+          warnings.push(`total meter ${k.deviceId} is retired; using sum of children`);
+        }
+      } else if (isNonMeteredKind(k.kind) && depth < 8) warnRetiredTotals(k.id, depth + 1);
+    }
+  };
   const collect = (id: string, out: string[]): void => {
     const n = byId.get(id);
     if (!n) return;
@@ -78,21 +85,16 @@ export function resolveCostDevices(
       if (n.deviceId && !retiredIds.has(n.deviceId)) out.push(n.deviceId);
       return;
     }
-    const kids = meteredKids(id);
-    const total = kids.find(
-      (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !retiredIds.has(k.deviceId),
-    );
-    if (total) {
-      out.push(total.deviceId as string);
+    warnRetiredTotals(id);
+    const layout = layoutOf(id);
+    if (layout.ownTotal?.deviceId) {
+      out.push(layout.ownTotal.deviceId);
       return;
     }
-    const retiredTotal = kids.find(
-      (k) => k.kind === 'meter' && k.isTotal && k.deviceId && retiredIds.has(k.deviceId),
-    );
-    if (retiredTotal) {
-      warnings.push(`total meter ${retiredTotal.deviceId} is retired; using sum of children`);
+    for (const part of layout.parts) {
+      if (part.inc?.deviceId) out.push(part.inc.deviceId);
+      else for (const leaf of part.leaves) collect(leaf.id, out);
     }
-    for (const k of kids) collect(k.id, out);
   };
 
   const deviceIds: string[] = [];
