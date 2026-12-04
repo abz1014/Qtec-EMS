@@ -119,6 +119,24 @@ export abstract class HistoryRepository {
   /** Returns up to query.limit + 1 rows, newest first, so the caller can detect a next page. */
   abstract events(query: EventsQuery): Promise<EventRecord[]>;
   /**
+   * Events strictly after the position `(afterTime, afterId)`, oldest first, for the alarm engine's event poll
+   * (B1.6). `afterTime` is the microsecond-exact UTC string of an earlier `EventRecord.time`, so no event is skipped
+   * or repeated. `kinds` empty = every kind. At most `limit` rows (default 500, capped at 1000).
+   *
+   * Portable shape; T-SQL for a future MSSQL history repository (`event` keeps `(id, time)` as its key):
+   *
+   *   SELECT TOP (@limit) id, time, device_id, kind, detail FROM event
+   *    WHERE (time > @after_time OR (time = @after_time AND id > @after_id))
+   *      AND (@no_kinds = 1 OR kind IN (SELECT value FROM STRING_SPLIT(@kinds, ',')))
+   *    ORDER BY time, id;
+   */
+  abstract eventsSince(
+    afterTime: string,
+    afterId: string,
+    kinds: readonly string[],
+    limit?: number,
+  ): Promise<EventRecord[]>;
+  /**
    * Analog tag count per enabled device, optionally restricted to one site. Devices without
    * analog tags are absent.
    */
