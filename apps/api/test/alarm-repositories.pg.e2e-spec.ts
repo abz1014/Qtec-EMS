@@ -1,4 +1,5 @@
 import { Client } from 'pg';
+import type { AlarmListPage } from '../src/app-db/alarm.repositories';
 import { PgAlarmRepositories } from '../src/app-db/pg-alarm.repositories';
 import { AppDbService } from '../src/app-db/app-db.service';
 import { AppConfig } from '../src/config';
@@ -80,6 +81,75 @@ describe('HistoryRepository.eventsSince (postgres)', () => {
     }
     expect(seen).toEqual([id(1), id(2), id(3), id(4), id(5)]);
     expect(await repo.eventsSince(pos.time, pos.id, [])).toEqual([]);
+  });
+});
+
+describe('alarm list keyset with microsecond timestamps (postgres)', () => {
+  let fx: Fixture;
+  let app: AppDbService;
+  let repos: PgAlarmRepositories;
+  const ids: string[] = [];
+
+  beforeAll(async () => {
+    fx = await createFixture(adminDsn as string);
+    app = new AppDbService({ databaseUrl: fx.dsn } as AppConfig);
+    repos = new PgAlarmRepositories(app);
+    const c = new Client({ connectionString: fx.dsn });
+    await c.connect();
+    // legacy W5 rows can carry microseconds: seven rows inside one millisecond, three of them at exactly the same instant
+    for (let k = 1; k <= 7; k++) {
+      const r = await repos.instances.pickup({
+        siteId: 's1',
+        ruleId: null,
+        ruleRevision: 1,
+        kind: 'voltage_ln',
+        level: '',
+        category: 'power_quality',
+        deviceId: `us-${k}`,
+        tagKey: 'v_an',
+        priority: 'high',
+        direction: 'high',
+        setpoint: 253,
+        value: 260,
+        at: new Date('2026-12-03T09:00:00.000Z'),
+      });
+      const micro = k <= 4 ? k : 4;
+      await c.query(
+        `UPDATE app.alarm SET last_pickup_at = $2::timestamptz, started_at = $2::timestamptz WHERE id = $1`,
+        [r.alarm.id, `2026-12-03T09:00:00.123${String(micro).padStart(3, '0')}Z`],
+      );
+      ids.push(r.alarm.id);
+    }
+    await c.end();
+  });
+
+  afterAll(async () => {
+    await app?.onModuleDestroy();
+    await fx?.drop();
+  });
+
+  it('exposes the microsecond key and pages without skipping or repeating at any page size', async () => {
+    const all = await repos.instances.list('s1', { view: 'all', limit: 100 });
+    expect(all.items).toHaveLength(7);
+    expect(all.items[0]?.lastPickupKey).toBe('2026-12-03T09:00:00.123004Z');
+    expect(all.items[all.items.length - 1]?.lastPickupKey).toBe('2026-12-03T09:00:00.123001Z');
+    for (const size of [1, 2, 3, 5]) {
+      const seen: string[] = [];
+      let after: AlarmListPage['next'] = null;
+      for (let guard = 0; guard < 10; guard++) {
+        const page: AlarmListPage = await repos.instances.list('s1', {
+          view: 'all',
+          limit: size,
+          ...(after ? { after } : {}),
+        });
+        seen.push(...page.items.map((i) => i.id));
+        after = page.next;
+        if (!after) break;
+      }
+      expect(seen).toHaveLength(7);
+      expect(new Set(seen).size).toBe(7);
+      expect(seen).toEqual(all.items.map((i) => i.id));
+    }
   });
 });
 

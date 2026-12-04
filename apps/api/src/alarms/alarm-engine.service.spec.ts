@@ -1,0 +1,708 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repositories and the relay */
+/**
+ * Host tests: the Nest layer around the pure engine, with in-memory fakes for the repositories, the relay and the
+ * hierarchy. Time is driven by hand (`host.now`, `host.tick`) and by jest fake timers where the queue sleeps.
+ */
+import type { AlarmV2Dto } from '@qtech-ems/contracts';
+import { AlarmEngineService, TICK_MS } from './alarm-engine.service';
+import { ScopeResolver } from './scope-resolver';
+import { systemRuleUuid } from './engine-map';
+
+const T0 = Date.UTC(2026, 11, 4, 8, 0, 0);
+const RULE_ID = '11111111-1111-4111-8111-111111111111';
+
+const ruleRec = (over: Record<string, unknown> = {}, docOver: Record<string, unknown> = {}) => ({
+  id: RULE_ID,
+  siteId: 's1',
+  name: 'High volts',
+  kind: 'threshold',
+  category: 'power_quality',
+  enabled: true,
+  priority: 'high',
+  scopeNodeId: null,
+  params: {},
+  raiseDelayS: 0,
+  clearDelayS: 0,
+  legacy: false,
+  isSystemOverride: false,
+  revision: 3,
+  doc: {
+    schemaVersion: 1,
+    id: RULE_ID,
+    type: 'threshold',
+    name: 'High volts',
+    enabled: true,
+    priority: 'high',
+    scope: { kind: 'all' },
+    delayOnS: 0,
+    delayOffS: 0,
+    tagKey: 'v_an',
+    levels: { hi: { setpoint: 100, priority: 'high' } },
+    ...docOver,
+  },
+  ...over,
+});
+
+interface Fixture {
+  host: AlarmEngineService;
+  resolver: ScopeResolver;
+  published: { event: string; data: any }[];
+  log: string[];
+  instances: Record<string, jest.Mock>;
+  incidents: Record<string, jest.Mock>;
+  hierarchyRepo: { getCurrent: jest.Mock; listSiteDevices: jest.Mock };
+  saved: () => void;
+  feed: (device: string, tag: string, v: number) => void;
+  provider: () => any;
+  setRules: (r: unknown[]) => void;
+  now: { t: number };
+}
+
+async function make(
+  opts: {
+    rules?: unknown[];
+    activeRows?: unknown[];
+    openIncidents?: unknown[];
+    devices?: string[];
+    nodes?: unknown[];
+    noWait?: boolean;
+  } = {},
+): Promise<Fixture> {
+  let rules = opts.rules ?? [ruleRec()];
+  const published: Fixture['published'] = [];
+  const log: string[] = [];
+  const instances: Record<string, jest.Mock> = {};
+  const mk = (name: string, impl: (...a: any[]) => unknown) => {
+    instances[name] = jest.fn(async (...a: unknown[]) => {
+      log.push(`write:${name}`);
+      return impl(...a);
+    });
+  };
+  mk('pickup', (i: { id: string }) => ({ kind: 'opened', alarm: { id: i.id } }));
+  for (const n of [
+    'dropout',
+    'touch',
+    'recordExtreme',
+    'ack',
+    'shelve',
+    'unshelve',
+    'setSuppressed',
+    'setChattering',
+  ]) {
+    mk(n, () => null);
+  }
+  instances['listActive'] = jest.fn(async () => opts.activeRows ?? []);
+  instances['occurrenceCounts'] = jest.fn(async () => new Map());
+  instances['list'] = jest.fn(async () => ({ items: [], next: null }));
+  const incidents: Record<string, jest.Mock> = {
+    listOpen: jest.fn(async () => opts.openIncidents ?? []),
+    close: jest.fn(async () => null),
+    create: jest.fn(async () => null),
+    attach: jest.fn(async () => null),
+  };
+  const devices = opts.devices ?? ['m1'];
+  const hierarchyRepo = {
+    listSiteIds: jest.fn(async () => ['s1']),
+    getCurrent: jest.fn(async () => ({ revision: 1, nodes: opts.nodes ?? [] })),
+    listSiteDevices: jest.fn(async () =>
+      devices.map((id) => ({ id, name: `Meter ${id}`, enabled: true })),
+    ),
+  };
+  const savedListeners = new Set<() => void>();
+  const hierarchy = {
+    onSaved: (l: () => void) => {
+      savedListeners.add(l);
+      return () => savedListeners.delete(l);
+    },
+  };
+  const now = { t: T0 };
+  const resolver = new ScopeResolver(hierarchyRepo as never, hierarchy as never);
+  resolver.now = () => now.t;
+  let relayListener: any;
+  let provider: () => any = () => null;
+  const live = {
+    addListener: (l: unknown) => {
+      relayListener = l;
+      return () => undefined;
+    },
+    publish: (event: string, data: unknown) => {
+      log.push(`publish:${event}`);
+      published.push({ event, data });
+    },
+    setAlarmCountsProvider: (p: () => unknown) => (provider = p as () => unknown),
+    status: () => 'up',
+    snapshot: () => ({ devices: [] }),
+  };
+  const host = new AlarmEngineService(
+    { alarmEvalMs: 0 } as never,
+    {
+      list: jest.fn(async () => rules),
+      create: jest.fn(),
+    } as never,
+    instances as never,
+    incidents as never,
+    { get: jest.fn(async () => ({ v: 1 })), put: jest.fn() } as never,
+    { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
+    resolver,
+    { listTags: jest.fn(async () => []), eventsSince: jest.fn(async () => []) } as never,
+    { dataHealth: jest.fn(async () => []) } as never,
+    live as never,
+  );
+  host.now = () => now.t;
+  host.retryBaseMs = 10;
+  resolver.onModuleInit();
+  host.onModuleInit();
+  if (!opts.noWait) await host.ready;
+  return {
+    host,
+    resolver,
+    published,
+    log,
+    instances,
+    incidents,
+    hierarchyRepo,
+    saved: () => savedListeners.forEach((l) => l()),
+    feed: (device, tag, v) =>
+      relayListener.onValue(device, tag, { v, q: 0, t: new Date(now.t).toISOString() }),
+    provider: () => provider(),
+    setRules: (r) => (rules = r),
+    now,
+  };
+}
+
+const alarmFrames = (f: Fixture, type?: string) =>
+  f.published
+    .filter((p) => p.event === 'alarm')
+    .map((p) => p.data as { transition: string; alarm: AlarmV2Dto })
+    .filter((p) => !type || p.alarm.ruleType === type);
+
+const userFrames = (f: Fixture) => alarmFrames(f, 'threshold');
+
+/** Ingest one value now and run a tick (the relay buffer is flushed by `tick`). */
+async function step(f: Fixture, device: string, tag: string, v: number, dtMs = TICK_MS) {
+  f.now.t += dtMs;
+  f.feed(device, tag, v);
+  await f.host.tick(f.now.t);
+}
+
+describe('AlarmEngineService', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('picks up on a value, publishes the frame before the write and stores the same id', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    const frames = userFrames(f);
+    expect(frames.map((x) => x.transition)).toEqual(['pickup']);
+    const a = frames[0]!.alarm;
+    expect(a).toMatchObject({
+      kind: 'threshold',
+      level: 'hi',
+      priority: 'high',
+      state: 'active',
+      ackState: 'active_unacked',
+      deviceId: 'm1',
+      deviceName: 'Meter m1',
+      ruleId: RULE_ID,
+      ruleName: 'High volts',
+      category: 'power_quality',
+      occurrences: 1,
+      highlighted: true,
+      revision: null,
+      threshold: 100,
+      peakValue: 150,
+      extremeValue: 150,
+    });
+    expect(a.startedAt).toBe(new Date(f.now.t).toISOString());
+    await f.host.flush();
+    const pickup = f.instances['pickup']!.mock.calls.map((c) => c[0]).find(
+      (i) => i.ruleId === RULE_ID,
+    );
+    expect(pickup).toMatchObject({
+      id: a.id,
+      ruleRevision: 3,
+      kind: 'threshold',
+      level: 'hi',
+      priority: 'high',
+      deviceId: 'm1',
+      tagKey: 'v_an',
+      direction: 'high',
+      setpoint: 100,
+    });
+    // the frame went out before its write was issued
+    expect(f.log.indexOf('publish:alarm')).toBeLessThan(f.log.lastIndexOf('write:pickup'));
+    const firstUserFrame = f.log.findIndex((e, i) => e === 'publish:alarm' && i > 0);
+    expect(firstUserFrame).toBeGreaterThan(-1);
+  });
+
+  it('publishes alarm_counts on every change and serves the counts provider', async () => {
+    const f = await make();
+    // the start-up notice (evaluation paused) is an info alarm: counted as info and unacked, never as H/M/L
+    expect(f.provider()).toMatchObject({ high: 0, medium: 0, low: 0, info: 1, unacked: 1 });
+    await step(f, 'm1', 'v_an', 150);
+    const counts = f.published.filter((p) => p.event === 'alarm_counts');
+    expect(counts.length).toBeGreaterThan(0);
+    expect(counts[counts.length - 1]!.data).toEqual({
+      type: 'alarm_counts',
+      counts: f.host.engine.counts(),
+    });
+    expect(f.provider()).toMatchObject({ high: 1, medium: 0, low: 0, info: 1, unacked: 2 });
+  });
+
+  it('writes the drop-out with the extreme, and the ack of a REST call reaches the engine and the frame', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm1', 'v_an', 160);
+    const id = userFrames(f)[0]!.alarm.id;
+    f.host.applyAck(id, { by: 'Operator', actorId: null }, 'looking', f.now.t);
+    const acked = userFrames(f)
+      .filter((x) => x.transition === 'ack')
+      .pop()!;
+    expect(acked.alarm).toMatchObject({
+      ackState: 'active_acked',
+      acknowledgedBy: 'Operator',
+      ackNote: 'looking',
+      id,
+    });
+    expect(f.host.liveOf(id)).toMatchObject({ occurrences: 1, highlighted: true });
+    await step(f, 'm1', 'v_an', 80);
+    const last = userFrames(f).pop()!;
+    expect(last.transition).toBe('dropout');
+    expect(last.alarm).toMatchObject({ state: 'cleared', ackState: 'normal', extremeValue: 160 });
+    await f.host.flush();
+    const drop = f.instances['dropout']!.mock.calls.find((c) => c[0] === id);
+    expect(drop).toBeDefined();
+    expect(
+      f.instances['recordExtreme']!.mock.calls.some((c) => c[0] === id && c[1].value === 160),
+    ).toBe(true);
+    // no engine-originated `ack` write for a REST ack (the row was stored by the REST call)
+    expect(f.instances['ack']).not.toHaveBeenCalled();
+  });
+
+  it('keeps the most severe level highlighted and re-sends the sibling frame when it changes', async () => {
+    const f = await make({
+      rules: [
+        ruleRec(
+          {},
+          {
+            levels: {
+              hi: { setpoint: 100, priority: 'medium' },
+              hihi: { setpoint: 140, priority: 'high' },
+            },
+          },
+        ),
+      ],
+    });
+    await step(f, 'm1', 'v_an', 120);
+    expect(
+      userFrames(f)
+        .filter((x) => x.alarm.level === 'hi')
+        .pop()!.alarm.highlighted,
+    ).toBe(true);
+    await step(f, 'm1', 'v_an', 150);
+    const hi = userFrames(f)
+      .filter((x) => x.alarm.level === 'hi')
+      .pop()!;
+    const hihi = userFrames(f)
+      .filter((x) => x.alarm.level === 'hihi')
+      .pop()!;
+    expect(hihi.alarm.highlighted).toBe(true);
+    expect(hi.alarm.highlighted).toBe(false);
+    expect(hi.transition).toBe('update');
+    // back to the lower level: the sibling takes the highlight again
+    await step(f, 'm1', 'v_an', 120);
+    expect(
+      userFrames(f)
+        .filter((x) => x.alarm.level === 'hi')
+        .pop()!.alarm.highlighted,
+    ).toBe(true);
+  });
+
+  describe('write-behind queue', () => {
+    it('retries a failing write with backoff and keeps order', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      let fails = 2;
+      f.instances['pickup']!.mockImplementation(async (i: { id: string }) => {
+        f.log.push('write:pickup');
+        if (fails-- > 0 && i.id) throw new Error('db down');
+        return { kind: 'opened', alarm: { id: i.id } };
+      });
+      await step(f, 'm1', 'v_an', 150);
+      await step(f, 'm1', 'v_an', 60);
+      expect(f.host.queued()).toBeGreaterThan(0);
+      await jest.advanceTimersByTimeAsync(500);
+      expect(f.host.queued()).toBe(0);
+      const order = f.log.filter((e) => e === 'write:pickup' || e === 'write:dropout');
+      // pickups (the start-up notice and the alarm, some retried) all go before the alarm's dropout
+      expect(order.lastIndexOf('write:pickup')).toBeLessThan(order.lastIndexOf('write:dropout'));
+      expect(f.instances['pickup']!.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+
+    it('raises the write-failure alarm after repeated failures and clears it when the queue drains', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      let fails = 4;
+      f.instances['pickup']!.mockImplementation(async (i: { id: string }) => {
+        if (fails-- > 0) throw new Error('db down');
+        return { kind: 'opened', alarm: { id: i.id } };
+      });
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(200);
+      const sys = () => f.host.engine.snapshots().filter((s) => s.ruleId === 'sys.write_failures');
+      expect(f.host.queued()).toBe(0);
+      const frames = alarmFrames(f, 'system');
+      expect(frames.some((x) => x.alarm.ruleName.toLowerCase().includes('write'))).toBe(true);
+      expect(sys().every((s) => s.state !== 'active_unacked' && s.state !== 'active_acked')).toBe(
+        true,
+      );
+    });
+
+    it('drops a write after the attempt cap and goes on with the next', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      f.instances['touch']!.mockRejectedValue(new Error('never'));
+      let first = true;
+      f.instances['pickup']!.mockImplementation(
+        async (i: { id: string; ruleId: string | null }) => {
+          if (i.ruleId === RULE_ID && first) {
+            first = false;
+            throw new Error('poison');
+          }
+          return { kind: 'opened', alarm: { id: i.id } };
+        },
+      );
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(f.host.queued()).toBe(0);
+    });
+  });
+
+  describe('scope cache and rebuild', () => {
+    const nodes = (devices: string[]) => [
+      {
+        id: 'site',
+        parentId: null,
+        kind: 'site',
+        name: 'Site',
+        deviceId: null,
+        isTotal: false,
+        sortOrder: 0,
+        path: '/site/',
+        depth: 0,
+      },
+      {
+        id: 'n1',
+        parentId: 'site',
+        kind: 'area',
+        name: 'Area 1',
+        deviceId: null,
+        isTotal: false,
+        sortOrder: 0,
+        path: '/site/n1/',
+        depth: 1,
+      },
+      ...devices.map((d, i) => ({
+        id: `mn-${d}`,
+        parentId: 'n1',
+        kind: 'meter',
+        name: d,
+        deviceId: d,
+        isTotal: false,
+        sortOrder: i,
+        path: `/site/n1/mn-${d}/`,
+        depth: 2,
+      })),
+    ];
+    const scoped = ruleRec({}, { scope: { kind: 'node', id: 'n1', includeDescendants: true } });
+
+    it('uses the cached hierarchy until it is saved, then rebuilds the rules for the new meters', async () => {
+      const f = await make({ rules: [scoped], devices: ['m1', 'm2'], nodes: nodes(['m1']) });
+      const loads = f.hierarchyRepo.getCurrent.mock.calls.length;
+      expect(f.host.engine.snapshots().length).toBeGreaterThanOrEqual(0);
+
+      // m2 is not under the node yet
+      await step(f, 'm2', 'v_an', 150);
+      expect(userFrames(f).filter((x) => x.alarm.deviceId === 'm2')).toHaveLength(0);
+
+      // the hierarchy changes in storage, but the cache still answers
+      f.hierarchyRepo.getCurrent.mockImplementation(async () => ({
+        revision: 2,
+        nodes: nodes(['m1', 'm2']),
+      }));
+      await f.host.requestRebuild();
+      expect(f.hierarchyRepo.getCurrent.mock.calls.length).toBe(loads);
+      await step(f, 'm2', 'v_an', 151);
+      expect(userFrames(f).filter((x) => x.alarm.deviceId === 'm2')).toHaveLength(0);
+
+      // P1's hook fires after a save: the cache is dropped and the host rebuilds
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.hierarchyRepo.getCurrent.mock.calls.length).toBeGreaterThan(loads);
+      await step(f, 'm2', 'v_an', 152);
+      expect(userFrames(f).filter((x) => x.alarm.deviceId === 'm2')).toHaveLength(1);
+    });
+
+    it('expires the cache after its TTL even without a save', async () => {
+      const f = await make({ rules: [scoped], devices: ['m1'], nodes: nodes(['m1']) });
+      const loads = f.hierarchyRepo.getCurrent.mock.calls.length;
+      await f.resolver.directory('s1');
+      expect(f.hierarchyRepo.getCurrent.mock.calls.length).toBe(loads);
+      f.now.t += 61_000;
+      await f.resolver.directory('s1');
+      expect(f.hierarchyRepo.getCurrent.mock.calls.length).toBe(loads + 1);
+    });
+
+    it('re-evaluates after a rule edit: a removed rule drops its alarm', async () => {
+      const f = await make();
+      await step(f, 'm1', 'v_an', 150);
+      const id = userFrames(f)[0]!.alarm.id;
+      f.setRules([]);
+      await f.host.requestRebuild();
+      await f.host.flush();
+      expect(f.host.liveOf(id)).toBeUndefined();
+    });
+  });
+
+  describe('start-up', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+      id: '22222222-2222-4222-8222-222222222222',
+      siteId: 's1',
+      ruleId: RULE_ID,
+      ruleRevision: 3,
+      kind: 'threshold',
+      level: 'hi',
+      category: 'power_quality',
+      deviceId: 'm1',
+      tagKey: 'v_an',
+      priority: 'high',
+      state: 'active',
+      ackState: 'active_unacked',
+      startedAt: new Date(T0 - 60_000),
+      lastPickupAt: new Date(T0 - 60_000),
+      lastPickupKey: new Date(T0 - 60_000).toISOString(),
+      clearedAt: null,
+      lastValue: 130,
+      setpoint: 100,
+      unit: 'V',
+      direction: 'high',
+      detail: {},
+      extremeValue: 140,
+      extremeAt: new Date(T0 - 30_000),
+      extremePhase: null,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      ackNote: null,
+      shelvedUntil: null,
+      shelvedBy: null,
+      shelveNote: null,
+      suppressed: false,
+      incidentId: null,
+      chattering: false,
+      revision: 5,
+      ...over,
+    });
+
+    it('restores active alarms with their stored id and occurrence count', async () => {
+      const f = await make({ activeRows: [row()] });
+      expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toMatchObject({
+        occurrences: 1,
+        highlighted: true,
+      });
+      expect(f.instances['dropout']).not.toHaveBeenCalled();
+    });
+
+    it('closes rows no rule evaluates any more', async () => {
+      const f = await make({
+        activeRows: [row({ ruleId: '33333333-3333-4333-8333-333333333333' })],
+      });
+      expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+      expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toBeUndefined();
+    });
+
+    it('closes incidents left open (incidents are not restored)', async () => {
+      const f = await make({ openIncidents: [{ id: 'inc-1', siteId: 's1' }] });
+      expect(f.incidents['close']).toHaveBeenCalledWith('inc-1', expect.any(Date));
+    });
+
+    it('closes a W5 row without a level on a levelled rule and opens exactly one fresh row', async () => {
+      const f = await make({ activeRows: [row({ level: '' })] });
+      const oldId = '22222222-2222-4222-8222-222222222222';
+      expect(f.host.liveOf(oldId)).toBeUndefined();
+      expect(f.instances['dropout']).toHaveBeenCalledWith(oldId, expect.any(Date), 130);
+      expect(f.instances['ack']).toHaveBeenCalledWith(
+        oldId,
+        expect.objectContaining({ by: 'system', note: expect.stringContaining('migrated') }),
+        null,
+      );
+      await step(f, 'm1', 'v_an', 150);
+      await f.host.flush();
+      const pickups = f.instances['pickup']!.mock.calls.map((c) => c[0]).filter(
+        (i) => i.ruleId === RULE_ID,
+      );
+      expect(pickups).toHaveLength(1);
+      expect(pickups[0].id).not.toBe(oldId);
+      expect(pickups[0].level).toBe('hi');
+    });
+
+    it('keeps one row per key (the active one) and closes the duplicates', async () => {
+      const dupId = '33333333-3333-4333-8333-333333333333';
+      const f = await make({
+        activeRows: [
+          row({
+            id: dupId,
+            state: 'cleared',
+            ackState: 'rtn_unacked',
+            clearedAt: new Date(T0 - 1000),
+            lastPickupAt: new Date(T0 - 120_000),
+          }),
+          row(),
+        ],
+      });
+      expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toBeDefined();
+      expect(f.host.liveOf(dupId)).toBeUndefined();
+      expect(f.instances['dropout']).not.toHaveBeenCalled(); // the duplicate was already cleared
+      expect(f.instances['ack']).toHaveBeenCalledWith(
+        dupId,
+        expect.objectContaining({ by: 'system' }),
+        null,
+      );
+    });
+
+    it('announces that evaluation was paused, then clears the notice after the grace period', async () => {
+      const f = await make();
+      const sysId = systemRuleUuid('sys.engine_paused');
+      const paused = () => f.host.engine.snapshots().find((s) => s.ruleId === 'sys.engine_paused');
+      expect(paused()?.state).toBe('active_unacked');
+      expect(
+        alarmFrames(f, 'system').some(
+          (x) => x.alarm.priority === 'info' && x.alarm.ruleId === sysId,
+        ),
+      ).toBe(true);
+      await f.host.tick(f.now.t + 10_000);
+      expect(paused()?.state).toBe('rtn_unacked');
+    });
+  });
+
+  it('acknowledges the earlier unacknowledged occurrence when a key picks up again', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    const first = userFrames(f)[0]!.alarm.id;
+    await step(f, 'm1', 'v_an', 80); // cleared, never acknowledged: rtn_unacked
+    await step(f, 'm1', 'v_an', 160);
+    await f.host.flush();
+    const second = userFrames(f)
+      .filter((x) => x.transition === 'pickup')
+      .pop()!.alarm.id;
+    expect(second).not.toBe(first);
+    expect(f.instances['ack']).toHaveBeenCalledWith(
+      first,
+      expect.objectContaining({ by: 'system', note: expect.stringContaining('superseded') }),
+      null,
+    );
+    // frame counts count one high alarm, as the stored rows now do
+    expect(f.provider().high).toBe(1);
+  });
+
+  it('gives no counts until the stored alarms are restored', async () => {
+    const f = await make({ noWait: true });
+    expect(f.provider()).toBeNull();
+    await f.host.ready;
+    expect(f.provider()).not.toBeNull();
+  });
+
+  it('coalesces value refreshes per alarm', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    f.instances['touch']!.mockClear();
+    f.feed('m1', 'v_an', 160);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    f.feed('m1', 'v_an', 170);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    await f.host.flush();
+    const calls = f.instances['touch']!.mock.calls;
+    expect(calls.length).toBeLessThanOrEqual(1);
+    expect(calls[calls.length - 1]![1]).toBe(170);
+  });
+
+  it('dead-letters a write that never succeeds instead of blocking the queue', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const f = await make();
+    f.instances['setChattering']!.mockRejectedValue(new Error('never'));
+    (f.host as any).enqueue('poison', () => f.instances['setChattering']!());
+    let ran = false;
+    (f.host as any).enqueue('after', async () => {
+      ran = true;
+    });
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(ran).toBe(true);
+    expect(f.host.queued()).toBe(0);
+    expect(f.host.deadLettered()).toBe(1);
+  });
+
+  it('lets an ack wait for the pick-up write of the same alarm', async () => {
+    const f = await make();
+    let release!: () => void;
+    f.instances['pickup']!.mockImplementation(
+      (i: { id: string }) =>
+        new Promise((r) => {
+          release = () => r({ kind: 'opened', alarm: { id: i.id } });
+        }),
+    );
+    await step(f, 'm1', 'v_an', 150);
+    const id = userFrames(f)[0]!.alarm.id;
+    let settled = false;
+    const p = f.host.settle([id]).then(() => (settled = true));
+    await new Promise((r) => setImmediate(r));
+    expect(settled).toBe(false);
+    release();
+    await p;
+    expect(settled).toBe(true);
+  });
+
+  it('raises an info alarm for a demand rule that finds no total meter', async () => {
+    const f = await make({
+      rules: [
+        ruleRec({ kind: 'demand_mdi', legacy: true, doc: {}, params: { pct: 90 }, name: 'Demand' }),
+      ],
+    });
+    const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.rule_unresolved');
+    expect(s).toMatchObject({ priority: 'info', state: 'active_unacked' });
+    expect(
+      alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Rule has no meters to evaluate'),
+    ).toBe(true);
+  });
+
+  it('polls collector events with a cursor and feeds the engine', async () => {
+    const f = await make();
+    const eventsSince = (f.host as any).history.eventsSince as jest.Mock;
+    eventsSince.mockResolvedValueOnce([
+      {
+        id: '44444444-4444-4444-8444-444444444444',
+        time: new Date(T0 + 5000).toISOString(),
+        kind: 'counter_reset',
+        device_id: 'm1',
+      },
+    ]);
+    await f.host.pollEvents(f.now.t + 6000);
+    await f.host.pollEvents(f.now.t + 7000);
+    expect(eventsSince.mock.calls[0]![0]).toBe(new Date(T0).toISOString());
+    expect(eventsSince.mock.calls[0]![1]).toBe('00000000-0000-0000-0000-000000000000');
+    expect(eventsSince.mock.calls[1]![0]).toBe(new Date(T0 + 5000).toISOString());
+    expect(eventsSince.mock.calls[1]![1]).toBe('44444444-4444-4444-8444-444444444444');
+  });
+
+  it('survives a failing notifier', async () => {
+    const f = await make();
+    (f.host as any).notifier = {
+      onPickup: () => {
+        throw new Error('notifier down');
+      },
+      onIncidentOpen: () => undefined,
+    };
+    await step(f, 'm1', 'v_an', 150);
+    expect(userFrames(f)).toHaveLength(1);
+  });
+});

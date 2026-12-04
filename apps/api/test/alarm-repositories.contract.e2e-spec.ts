@@ -901,4 +901,75 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     // the W5 repository still reads what the new one wrote
     expect(await app.alarms.get(w5.id)).toMatchObject({ state: 'cleared', acknowledgedBy: 'Bob' });
   });
+
+  it('B1.10: pickup counts, stored occurrence counts, silent extremes and the W5 history filters', async () => {
+    const a = await instances.pickup(pick({ ruleId: NO_ID, deviceId: 'cnt-dev', level: 'hi' }));
+    expect(a.kind).toBe('opened');
+    const id = a.alarm.id;
+    // a re-arm pick-up counts only when it clears an acknowledgement (an unacknowledged row just stays active), so
+    // acknowledge, then re-arm, twice: three pick-ups in all, still one row
+    for (let i = 0; i < 2; i++) {
+      expect(
+        (
+          await instances.ack(
+            id,
+            { by: 'Bob', actorId: null, note: null, at: ago(H - 500 - i * 1000) },
+            null,
+          )
+        ).kind,
+      ).toBe('ok');
+      await instances.pickup(
+        pick({
+          ruleId: NO_ID,
+          deviceId: 'cnt-dev',
+          level: 'hi',
+          rearm: true,
+          at: ago(H - i * 1000),
+        }),
+      );
+    }
+    const counts = await instances.pickupCounts([id, NO_ID]);
+    expect(counts.get(id)).toBe(3);
+    expect(counts.has(NO_ID)).toBe(false);
+    await instances.dropout(id, ago(30 * 60 * 1000), 250);
+    const second = await instances.pickup(
+      pick({ ruleId: NO_ID, deviceId: 'cnt-dev', level: 'hi', at: ago(10 * 60 * 1000) }),
+    );
+    expect(second.kind).toBe('opened');
+    const stored = await instances.occurrenceCounts('s1');
+    expect(stored.get(`${NO_ID}|cnt-dev|hi`)).toBe(2);
+
+    const before = (await instances.history({ siteId: 's1', alarmId: second.alarm.id })).items
+      .length;
+    await instances.recordExtreme(
+      second.alarm.id,
+      { value: 270, phase: 'L2', at: ago(5 * 60 * 1000) },
+      { transition: false },
+    );
+    expect(
+      (await instances.history({ siteId: 's1', alarmId: second.alarm.id })).items,
+    ).toHaveLength(before);
+    expect((await instances.get(second.alarm.id))?.extremeValue).toBe(270);
+    await instances.recordExtreme(second.alarm.id, {
+      value: 275,
+      phase: 'L2',
+      at: ago(4 * 60 * 1000),
+    });
+    expect(
+      (await instances.history({ siteId: 's1', alarmId: second.alarm.id })).items,
+    ).toHaveLength(before + 1);
+
+    const cleared = await instances.list('s1', {
+      view: 'all',
+      deviceIds: ['cnt-dev'],
+      state: 'cleared',
+    });
+    expect(cleared.items.map((i) => i.id)).toEqual([id]);
+    const unacked = await instances.list('s1', {
+      view: 'all',
+      deviceIds: ['cnt-dev'],
+      acknowledged: false,
+    });
+    expect(unacked.items).toHaveLength(2);
+  });
 });

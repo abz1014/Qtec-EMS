@@ -80,7 +80,11 @@ describe('library sources split', () => {
       const spec = LIBRARY_SPECS[tab]!;
       expect(src.spec).toBe(spec);
       const items = src.folders().flatMap((f) => f.items);
-      expect(items.map((i) => i.id)).toEqual(spec.folders.flatMap((f) => f.items.map((i) => i.id)));
+      // Saved Reports lists the mockup sample runs only in the mock build; against a real API it lists
+      // nothing until the dispatcher passes the stored runs (R1a).
+      const expected =
+        tab === 'saved-reports' ? [] : spec.folders.flatMap((f) => f.items.map((i) => i.id));
+      expect(items.map((i) => i.id)).toEqual(expected);
       expect(items.every((i) => i.system === true)).toBe(true);
     }
     expect(buildSource('setup', null)).toBeNull();

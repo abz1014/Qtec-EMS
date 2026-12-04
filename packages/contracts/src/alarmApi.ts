@@ -20,6 +20,20 @@ import {
 export const ALARM_PRIORITIES_V2 = [...W5_PRIORITIES, "info"] as const;
 export type AlarmPriorityV2 = (typeof ALARM_PRIORITIES_V2)[number];
 
+/** Rule kinds an alarm can carry: the five W5 kinds plus every v2 rule type and `system` (DB CHECK of `kind`). */
+export const ALARM_KINDS_V2 = [
+  ...ALARM_KINDS,
+  "threshold",
+  "rate_of_change",
+  "stale",
+  "data_health",
+  "counter_reset",
+  "system",
+  "pf_min",
+  "derived_threshold",
+] as const;
+export type AlarmKindV2 = (typeof ALARM_KINDS_V2)[number];
+
 export const ALARM_CATEGORIES = [
   "power_quality",
   "energy",
@@ -82,7 +96,7 @@ export const AlarmListQuerySchema = /* @__PURE__ */ z.object({
     .default("exclude"),
   priority: csv(/* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2)).optional(),
   category: csv(/* @__PURE__ */ z.enum(ALARM_CATEGORIES)).optional(),
-  kind: csv(/* @__PURE__ */ z.enum(ALARM_KINDS)).optional(),
+  kind: csv(/* @__PURE__ */ z.enum(ALARM_KINDS_V2)).optional(),
   deviceId: csv(/* @__PURE__ */ z.string().min(1).max(64)).optional(),
   nodeId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
   q: /* @__PURE__ */ z.string().trim().max(200).optional(),
@@ -178,17 +192,162 @@ export const ShelveRequestSchema = /* @__PURE__ */ z
   .strict();
 export type ShelveRequest = z.infer<typeof ShelveRequestSchema>;
 
+/** Level of a threshold alarm (DB column `level`): `""` for rules without levels (comm loss, stale, PF, rate of change, system). Demand: warn = `hi`, high = `hihi`. */
+export const ALARM_LEVELS = ["", "hihi", "hi", "lo", "lolo"] as const;
+export type AlarmLevel = (typeof ALARM_LEVELS)[number];
+
+/** ISA-18.2-lite state of an alarm instance (AD-B3). `normal` = cleared and acknowledged. */
+export const ALARM_ACK_STATES = [
+  "active_unacked",
+  "active_acked",
+  "rtn_unacked",
+  "normal",
+] as const;
+export type AlarmAckState = (typeof ALARM_ACK_STATES)[number];
+
+/**
+ * v2 fields of an alarm instance (B1.10). Every field is always present in `GET /alarms` responses and in
+ * `alarm` SSE frames, with one exception: `revision` is `null` in frames (the row is written behind the frame,
+ * so the frame cannot know it; read the alarm, or its list, before acknowledging with If-Match).
+ */
+export interface AlarmV2Fields {
+  /** Threshold level; `""` when the rule has no levels. */
+  level: AlarmLevel;
+  category: AlarmCategory;
+  /** Rule name at pick-up time (system rules: the built-in name). */
+  ruleName: string;
+  /** Rule type (`threshold`, `rate_of_change`, `stale`, `comm_loss`, `data_health`, `counter_reset`, `demand_mdi`, `pf_min`, `derived_threshold`, `system`) or the W5 kind. Same value as `kind`. */
+  ruleType: string;
+  ackState: AlarmAckState;
+  /** Last pick-up of this occurrence (equals `startedAt` unless re-armed). */
+  lastPickupAt: string;
+  /** Pick-ups of this alarm (rule, meter and level) so far, re-arms included (AD-B3). */
+  occurrences: number;
+  deviceName: string | null;
+  /** Hierarchy path of the meter as names, e.g. "Site / Line 1 / Feeder 3"; null when the meter is not placed. */
+  nodePath: string | null;
+  /** Only the most severe active level of a rule and meter is highlighted. */
+  highlighted: boolean;
+  shelvedUntil: string | null;
+  shelvedBy: string | null;
+  shelveNote: string | null;
+  suppressed: boolean;
+  chattering: boolean;
+  incidentId: string | null;
+  /** Optimistic-lock revision for If-Match; `null` in SSE frames. */
+  revision: number | null;
+}
+
+/**
+ * The alarm shape of the v2 API (`GET /alarms`, `GET /alarms/:id`, the `alarm` SSE frame, ack results). It is the
+ * W5 `AlarmDto` with a wider `priority` (adds `info`) and `kind` (rule type), plus the extreme and v2 fields.
+ * `peakValue` equals `extremeValue`; `threshold` is the setpoint that was crossed.
+ */
+export type AlarmV2Dto = Omit<AlarmDto, "priority" | "kind"> &
+  AlarmExtremeFields &
+  AlarmV2Fields & { priority: AlarmPriorityV2; kind: string };
+
 /** SSE frames of GET /live for alarms. */
 export interface AlarmFrame {
   type: "alarm";
-  /** pickup, dropout, ack, shelve, ... of the instance in `alarm`. */
-  transition: AlarmTransitionKind;
-  alarm: AlarmDto & AlarmExtremeFields;
+  /** pickup, dropout, ack, shelve, ... of the instance in `alarm`; `update` = the instance changed without a transition (priority edit, highlight moved to or from a sibling level). */
+  transition: AlarmTransitionKind | "update";
+  alarm: (AlarmDto & AlarmExtremeFields) | AlarmV2Dto;
 }
 export interface AlarmCountsFrame {
   type: "alarm_counts";
   counts: AlarmCountsDto;
 }
+/** SSE frame `incident`: an incident opened, grew or closed. */
+export interface IncidentFrame {
+  type: "incident";
+  incident: IncidentDto;
+}
+
+/** GET /alarms (keyset: pass `nextCursor` back as `cursor`). `counts` are the header counters (AD-B3). */
+export interface AlarmListResponse {
+  items: AlarmV2Dto[];
+  nextCursor: string | null;
+  counts: AlarmCountsDto;
+}
+
+/** Summary of the rule behind an alarm (null for a deleted rule). */
+export interface AlarmRuleSummaryDto {
+  id: string;
+  name: string;
+  type: string;
+  priority: AlarmPriorityV2;
+  enabled: boolean;
+  builtIn: boolean;
+}
+
+/** GET /alarms/:id: the instance, its last 100 transitions (newest first), the rule and the incident. */
+export interface AlarmDetailDto {
+  alarm: AlarmV2Dto;
+  transitions: AlarmTransitionDto[];
+  rule: AlarmRuleSummaryDto | null;
+  incident: IncidentDto | null;
+}
+
+export type AlarmAckOutcomeKind = "ok" | "already" | "conflict" | "not_found";
+export interface AlarmAckResult {
+  id: string;
+  outcome: AlarmAckOutcomeKind;
+  /** Set when `outcome` is `conflict`. */
+  currentRevision?: number;
+  alarm?: AlarmV2Dto;
+}
+/** POST /alarms/ack response. `acked` counts `ok` results. */
+export interface BulkAckResponse {
+  acked: number;
+  results: AlarmAckResult[];
+}
+
+/** GET /incidents. */
+export interface IncidentListResponse {
+  items: IncidentDto[];
+  nextCursor: string | null;
+}
+
+/** A rule in the v2 rules API (`GET /alarms/rules?include=all`, `GET /alarms/rules/:id`). */
+export interface AlarmRuleV2Dto {
+  /** Uuid; system rules use their built-in key (for example `sys.comm_lost`). */
+  id: string;
+  siteId: string;
+  name: string;
+  /** Rule type; W5 rules keep their kind (`voltage_ln` ...). */
+  type: string;
+  category: AlarmCategory;
+  enabled: boolean;
+  priority: AlarmPriorityV2;
+  scopeNodeId: string | null;
+  /** The rule document (`schemaVersion` 1). W5 rules get one synthesised from their parameters. */
+  doc: Record<string, unknown>;
+  /** Optimistic-lock revision (`If-Match`); built-in rules without an override are 0. */
+  revision: number;
+  /** Built-in rule: only `enabled` and `priority` can change. */
+  builtIn: boolean;
+  /** A W5 rule (no stored document). */
+  legacy: boolean;
+  updatedAt: string | null;
+}
+export interface AlarmRulesV2Response {
+  siteId: string;
+  rules: AlarmRuleV2Dto[];
+}
+
+/** PATCH /alarms/rules/:id body: the only fields that change a built-in rule; also valid for user rules. */
+export const AlarmRulePatchSchema = /* @__PURE__ */ z
+  .object({
+    enabled: /* @__PURE__ */ z.boolean().optional(),
+    priority: /* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2).optional(),
+  })
+  .strict()
+  .refine(
+    (v) => v.enabled !== undefined || v.priority !== undefined,
+    "enabled or priority is required",
+  );
+export type AlarmRulePatch = z.infer<typeof AlarmRulePatchSchema>;
 
 export const ALARM_VIEW_SCHEMA_VERSION = 1 as const;
 
@@ -205,7 +364,7 @@ export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
     .max(6)
     .default([]),
   kind: /* @__PURE__ */ z
-    .array(/* @__PURE__ */ z.enum(ALARM_KINDS))
+    .array(/* @__PURE__ */ z.enum(ALARM_KINDS_V2))
     .max(10)
     .default([]),
   deviceIds: /* @__PURE__ */ z
@@ -219,3 +378,175 @@ export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
     .default("exclude"),
 });
 export type AlarmViewDoc = z.infer<typeof AlarmViewDocSchema>;
+
+// ------------------------------------------------------------------------------------------- rule documents
+
+const RULE_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const rulePriority = /* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2);
+const ruleDelay = /* @__PURE__ */ z.number().int().min(0).max(3600);
+const ruleTag = /* @__PURE__ */ z.string().min(1).max(64);
+const ruleNum = /* @__PURE__ */ z.number().finite();
+
+export const RuleScopeSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("all") }).strict(),
+  z
+    .object({
+      kind: z.literal("devices"),
+      ids: z.array(z.string().regex(RULE_ID_RE)).min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("node"),
+      id: z.string().regex(RULE_ID_RE),
+      includeDescendants: z.boolean().default(true),
+    })
+    .strict(),
+]);
+export type RuleScope = z.infer<typeof RuleScopeSchema>;
+
+const ruleDeadband = /* @__PURE__ */ z
+  .object({
+    abs: ruleNum.nonnegative().optional(),
+    pct: ruleNum.nonnegative().max(100).optional(),
+  })
+  .strict()
+  .refine(
+    (d) => !(d.abs !== undefined && d.pct !== undefined),
+    "use abs or pct, not both",
+  );
+const ruleLevel = /* @__PURE__ */ z
+  .object({ setpoint: ruleNum, priority: rulePriority })
+  .strict();
+const ruleLevels = /* @__PURE__ */ z
+  .object({
+    hihi: ruleLevel.optional(),
+    hi: ruleLevel.optional(),
+    lo: ruleLevel.optional(),
+    lolo: ruleLevel.optional(),
+  })
+  .strict()
+  .refine(
+    (l) => Object.values(l).some((v) => v !== undefined),
+    "at least one level is required",
+  );
+
+const ruleCommon = {
+  schemaVersion: /* @__PURE__ */ z.literal(1).default(1),
+  id: /* @__PURE__ */ z.string().max(64).optional(),
+  siteId: /* @__PURE__ */ z.string().regex(RULE_ID_RE).optional(),
+  name: /* @__PURE__ */ z.string().trim().min(1).max(120),
+  enabled: /* @__PURE__ */ z.boolean().default(true),
+  category: /* @__PURE__ */ z.enum(ALARM_CATEGORIES).optional(),
+  priority: rulePriority,
+  scope: RuleScopeSchema.default({ kind: "all" }),
+  delayOnS: ruleDelay.default(0),
+  delayOffS: ruleDelay.default(0),
+  notes: /* @__PURE__ */ z.string().trim().max(500).optional(),
+};
+
+/** The rule types a user can create (the built-in `system` type is in code only). */
+export const RULE_DOC_TYPES = [
+  "threshold",
+  "rate_of_change",
+  "stale",
+  "comm_loss",
+  "data_health",
+  "counter_reset",
+  "demand_mdi",
+  "pf_min",
+  "derived_threshold",
+] as const;
+export type RuleDocType = (typeof RULE_DOC_TYPES)[number];
+
+export const AlarmRuleDocSchema = /* @__PURE__ */ z.discriminatedUnion("type", [
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("threshold"),
+      tagKey: ruleTag,
+      phaseTagKeys: z.array(ruleTag).max(6).optional(),
+      levels: ruleLevels,
+      deadband: ruleDeadband.optional(),
+      nominal: ruleNum.optional(),
+      unit: z.string().max(16).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("rate_of_change"),
+      tagKey: ruleTag,
+      delta: ruleNum.positive(),
+      windowS: z.number().int().min(1).max(600),
+      direction: z.enum(["rise", "fall", "both"]),
+      unit: z.string().max(16).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("stale"),
+      tagKey: ruleTag,
+      maxAgeS: z.number().int().min(6).max(86400),
+    })
+    .strict(),
+  z.object({ ...ruleCommon, type: z.literal("comm_loss") }).strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("data_health"),
+      minPct: ruleNum.min(1).max(100),
+      windowMin: z.number().int().min(5).max(1440).default(60),
+    })
+    .strict(),
+  z.object({ ...ruleCommon, type: z.literal("counter_reset") }).strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("demand_mdi"),
+      tagKey: ruleTag.optional(),
+      warnPct: ruleNum.min(1).max(1000).optional(),
+      highPct: ruleNum.min(1).max(1000).optional(),
+      warnPriority: rulePriority.optional(),
+      highPriority: rulePriority.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("pf_min"),
+      min: ruleNum.gt(0).max(1),
+      lagOnly: z.boolean().default(true),
+      minLoadKw: ruleNum.nonnegative().optional(),
+      deadband: ruleDeadband.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...ruleCommon,
+      type: z.literal("derived_threshold"),
+      metric: z.enum(["v_unbalance", "i_unbalance", "i_load_pct_max"]),
+      levels: ruleLevels,
+      deadband: ruleDeadband.optional(),
+      unit: z.string().max(16).optional(),
+    })
+    .strict(),
+]);
+export type AlarmRuleDoc = z.infer<typeof AlarmRuleDocSchema>;
+
+/** Default category of a rule type (plan rev 3 section 4.1.1). */
+export function defaultRuleCategory(t: RuleDocType): AlarmCategory {
+  switch (t) {
+    case "stale":
+    case "comm_loss":
+    case "data_health":
+      return "system_health";
+    case "counter_reset":
+      return "diagnostics";
+    case "demand_mdi":
+      return "energy";
+    default:
+      return "power_quality";
+  }
+}

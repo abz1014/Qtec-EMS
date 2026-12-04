@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { baseOption } from './base';
-import { nf, readPresetColors, type PresetColors } from './colors';
+import { esc, nf, readPresetColors, type PresetColors } from './colors';
 import type { Opt, SankeyOpts } from './types';
 
 export function sankeyOption(o: SankeyOpts, C: PresetColors = readPresetColors()): Opt {
@@ -11,8 +11,14 @@ export function sankeyOption(o: SankeyOpts, C: PresetColors = readPresetColors()
     confine: true,
     formatter: (p: any) =>
       p.dataType === 'edge'
-        ? p.data.source + ' → ' + p.data.target + ': <b>' + nf(p.value) + '</b> ' + (o.unit || '')
-        : p.name + ': <b>' + nf(p.value) + '</b> ' + (o.unit || ''),
+        ? esc(p.data.source) +
+          ' → ' +
+          esc(p.data.target) +
+          ': <b>' +
+          nf(p.value) +
+          '</b> ' +
+          (o.unit || '')
+        : esc(p.name) + ': <b>' + nf(p.value) + '</b> ' + (o.unit || ''),
   };
   opt.series = [
     {
