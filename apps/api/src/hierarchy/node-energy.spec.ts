@@ -212,3 +212,78 @@ describe('planNodeEnergy: supply and transformer levels are transparent', () => 
     expect(p.get('s')).toMatchObject({ basis: 'children_sum', total: 45 });
   });
 });
+
+describe('planNodeEnergy: a supply with more than one transformer', () => {
+  // site -> supply -> tx1 (incomer d-i1, area A: d-a) + tx2 (incomer d-i2, area B: d-b, d-c) ; tx3 has no incomer
+  const two = (extra: HierarchyNodeInput[] = []) =>
+    layoutHierarchy([
+      n('s', null, 'site'),
+      n('sup', 's', 'supply'),
+      n('tx1', 'sup', 'transformer'),
+      n('i1', 'tx1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+      n('A', 'tx1', 'area'),
+      n('a', 'A', 'meter', { deviceId: 'd-a' }),
+      n('tx2', 'sup', 'transformer'),
+      n('i2', 'tx2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+      n('B', 'tx2', 'area'),
+      n('b', 'B', 'meter', { deviceId: 'd-b' }),
+      n('c', 'B', 'meter', { deviceId: 'd-c' }),
+      ...extra,
+    ]);
+  const amt: Record<string, number> = {
+    'd-i1': 100,
+    'd-a': 90,
+    'd-i2': 60,
+    'd-b': 30,
+    'd-c': 25,
+    'd-x': 7,
+  };
+  const of = (d: string) => (d in amt ? { total: amt[d]!, complete: true } : undefined);
+
+  it('supply and site are the sum of both incomers, not just the first', () => {
+    const p = planNodeEnergy(two(), of);
+    for (const id of ['s']) {
+      expect(p.get(id)).toMatchObject({
+        basis: 'total_meter',
+        total: 160,
+        childrenTotal: 145,
+        unmeteredTotal: 15,
+      });
+    }
+  });
+  it('a transformer without an incomer adds the sum of its meters', () => {
+    const p = planNodeEnergy(
+      two([n('tx3', 'sup', 'transformer'), n('x', 'tx3', 'meter', { deviceId: 'd-x' })]),
+      of,
+    );
+    expect(p.get('s')).toMatchObject({ total: 167, childrenTotal: 152, unmeteredTotal: 15 });
+  });
+  it('a plain area next to the supply is added once', () => {
+    const p = planNodeEnergy(
+      two([n('P', 's', 'area'), n('x', 'P', 'meter', { deviceId: 'd-x' })]),
+      of,
+    );
+    expect(p.get('s')).toMatchObject({ total: 167 });
+  });
+  it('the site own Total still wins over the transformer incomers', () => {
+    const p = planNodeEnergy(
+      two([n('main', 's', 'meter', { deviceId: 'd-x', isTotal: true })]),
+      of,
+    );
+    expect(p.get('s')).toMatchObject({ basis: 'total_meter', total: 7 });
+  });
+  it('one transformer plus a direct incomer on the site: the incomer is the site', () => {
+    const one = layoutHierarchy([
+      n('s', null, 'site'),
+      n('main', 's', 'meter', { deviceId: 'd-i1', isTotal: true }),
+      n('sup', 's', 'supply'),
+      n('tx1', 'sup', 'transformer'),
+      n('a', 'tx1', 'meter', { deviceId: 'd-a' }),
+    ]);
+    expect(planNodeEnergy(one, of).get('s')).toMatchObject({ total: 100, childrenTotal: 90 });
+  });
+  it('a missing incomer reading drops only that transformer from the total and marks it incomplete', () => {
+    const p = planNodeEnergy(two(), (d) => (d === 'd-i2' ? undefined : of(d)));
+    expect(p.get('s')).toMatchObject({ total: 100, complete: false });
+  });
+});

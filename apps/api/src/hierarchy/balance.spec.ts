@@ -203,3 +203,34 @@ describe('planBalance: non-metered kinds', () => {
     expect(p.children.map((c) => c.nodeId)).toEqual(['m']);
   });
 });
+
+describe('planBalance: a supply with more than one transformer', () => {
+  const two = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('sup', 'plant', 'supply'),
+    n('tx1', 'sup', 'transformer'),
+    n('i1', 'tx1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    n('A', 'tx1', 'area'),
+    n('a', 'A', 'meter', { deviceId: 'd-a' }),
+    n('tx2', 'sup', 'transformer'),
+    n('i2', 'tx2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+    n('B', 'tx2', 'area'),
+    n('b', 'B', 'meter', { deviceId: 'd-b' }),
+  ]);
+  it('the incomer is the sum of both incomers and the children are everything below both', () => {
+    const p = planBalance(two, 'plant')!;
+    expect(p.incomer).toMatchObject({
+      nodeId: 'plant',
+      kind: 'children_sum',
+      deviceIds: ['d-i1', 'd-i2'],
+    });
+    expect(p.children.map((c) => [c.nodeId, c.deviceIds])).toEqual([
+      ['A', ['d-a']],
+      ['B', ['d-b']],
+    ]);
+  });
+  it('one transformer keeps its incomer as the single meter', () => {
+    const one = two.filter((x) => !['tx2', 'i2', 'B', 'b'].includes(x.id));
+    expect(planBalance(one, 'plant')!.incomer).toMatchObject({ nodeId: 'i1', kind: 'meter' });
+  });
+});
