@@ -26,7 +26,7 @@
       "period": "last_12m_over_prev",
       "periods": ["last_12m_over_prev", "this_year"],
       "trendId": "energy-meter",
-      "options": {}
+      "options": { "quantity": "kvarh" }
     },
     {
       "id": "g3",

@@ -1,3 +1,28 @@
 # Paths of the audit feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/audit.ts in packages/contracts.
-paths: {}
+# `GET /audit` itself lives in ../openapi.yaml; the shared filter parameters are in components.parameters there.
+paths:
+  /audit/export:
+    get:
+      summary: Export the audit log as CSV (admin; audited as audit_export)
+      description: |
+        Same filters as `GET /audit` (`limit` is ignored). Newest first, at most 100 000 rows. Columns:
+        id, time_utc, time_pkt, actor, action, action_label, target_type, target_id, ip, detail (flattened
+        `path=value; ...`). UTF-8 with BOM. Cells starting with `=`, `+`, `-` or `@` are prefixed with `'`
+        (spreadsheet formula injection). If more rows matched than the cap, the last line is the comment row
+        `# truncated at 100000 rows` (a header cannot be sent before streaming). Filename uses the PKT date.
+      parameters:
+        - { $ref: '#/components/parameters/AuditFrom' }
+        - { $ref: '#/components/parameters/AuditTo' }
+        - { $ref: '#/components/parameters/AuditAction' }
+        - { $ref: '#/components/parameters/AuditActor' }
+        - { $ref: '#/components/parameters/AuditTargetType' }
+        - { $ref: '#/components/parameters/AuditTargetId' }
+      responses:
+        '200':
+          description: CSV attachment `audit-YYYYMMDD.csv`
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { description: no valid session }
+        '403': { description: not an admin }

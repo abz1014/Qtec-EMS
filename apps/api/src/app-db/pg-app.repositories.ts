@@ -20,6 +20,7 @@ import {
   NewAlarm,
   NewAlarmRule,
   AuditEvent,
+  AuditFilter,
   AuditRecord,
   AuditRepository,
   DuplicateError,
@@ -350,14 +351,29 @@ export class PgAuditRepository implements AuditRepository {
     );
   }
 
-  async list(limit: number, beforeId?: string): Promise<AuditRecord[]> {
+  async list(f: AuditFilter): Promise<AuditRecord[]> {
     const rows = await this.db.query<AuditRow>(
       `SELECT id::text AS id, time, actor_id, actor_name, action, target_type, target_id, detail, ip
          FROM audit_event
         WHERE ($2::bigint IS NULL OR id < $2::bigint)
+          AND ($3::timestamptz IS NULL OR time >= $3::timestamptz)
+          AND ($4::timestamptz IS NULL OR time < $4::timestamptz)
+          AND ($5::jsonb IS NULL OR action IN (SELECT jsonb_array_elements_text($5::jsonb)))
+          AND ($6::text IS NULL OR actor_name = $6::text)
+          AND ($7::text IS NULL OR target_type = $7::text)
+          AND ($8::text IS NULL OR target_id = $8::text)
         ORDER BY id DESC
         LIMIT $1`,
-      [limit, beforeId ?? null],
+      [
+        f.limit,
+        f.beforeId ?? null,
+        f.from ?? null,
+        f.to ?? null,
+        f.actions?.length ? JSON.stringify(f.actions) : null,
+        f.actor ?? null,
+        f.targetType ?? null,
+        f.targetId ?? null,
+      ],
     );
     return rows.map((r) => ({
       id: r.id,

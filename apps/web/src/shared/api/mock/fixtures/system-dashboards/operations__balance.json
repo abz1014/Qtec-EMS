@@ -1,0 +1,32 @@
+{
+  "id": "sys-operations-balance",
+  "name": "Energy Balance & Losses",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 2, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "energy_balance",
+      "title": "Incomer vs Sum of Children",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month", "last_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "balance_by_area",
+      "title": "Balance by Area",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month", "last_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    }
+  ]
+}

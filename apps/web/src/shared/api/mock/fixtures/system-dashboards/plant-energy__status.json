@@ -1,0 +1,20 @@
+{
+  "id": "sys-plant-energy-status",
+  "name": "Plant - Status Table",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 1 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "device_status",
+      "title": "Meter Status",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "today",
+      "trendId": "site-load",
+      "subtitle": "Live, refreshed every 5 s - kWh today since {start} (Pakistan Time)",
+      "options": {}
+    }
+  ]
+}

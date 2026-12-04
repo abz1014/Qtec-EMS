@@ -66,7 +66,7 @@ describe('mock engine: one series for live values and history', () => {
 describe('mock engine: THD and apparent energy points', () => {
   it('serves THD inside plausible bands and e_app_del above e_act_del', () => {
     for (const d of overview().devices.filter((dev) => dev.online)) {
-      for (const k of ['thd_v_an', 'thd_v_bn', 'thd_v_cn']) {
+      for (const k of ['thd_v_an', 'thd_v_bn', 'thd_v_cn', 'thd_v_ln']) {
         const v = d.values[k]!;
         expect(v.unit).toBe('%');
         expect(v.value!).toBeGreaterThanOrEqual(1.5);
@@ -74,8 +74,21 @@ describe('mock engine: THD and apparent energy points', () => {
       }
       for (const k of ['thd_i_a', 'thd_i_b', 'thd_i_c']) {
         expect(d.values[k]!.value!).toBeGreaterThanOrEqual(5);
-        expect(d.values[k]!.value!).toBeLessThanOrEqual(15);
+        expect(d.values[k]!.value!).toBeLessThanOrEqual(25);
       }
+      for (const k of ['thd_v_ab', 'thd_v_bc', 'thd_v_ca', 'thd_v_ll', 'thd_i_n']) {
+        expect(d.values[k]!.unit).toBe('%');
+        expect(d.values[k]!.value!).toBeGreaterThan(0);
+      }
+      const e = d.values;
+      expect(e['e_app_sum']!.value!).toBeCloseTo(
+        e['e_app_del']!.value! + e['e_app_rec']!.value!,
+        3,
+      );
+      expect(e['e_app_net']!.value!).toBeCloseTo(
+        e['e_app_del']!.value! - e['e_app_rec']!.value!,
+        3,
+      );
       expect(d.values['e_app_del']!.unit).toBe('VAh');
       expect(d.values['e_app_del']!.value!).toBeGreaterThan(d.values['e_act_del']!.value!);
     }

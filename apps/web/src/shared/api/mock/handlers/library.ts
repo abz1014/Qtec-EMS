@@ -12,6 +12,40 @@ import { mockUser } from './auth';
 import { json, notFound, type MockHandler } from './types';
 
 /**
+ * The 12 system dashboards (SD1), a generated copy of `apps/api/src/library/system/dashboards` (written by
+ * `tools/redesign/extract-dashboards.mjs`, drift-checked). Ids are `sys-<folder>-<item>`, folder names as the API lists them.
+ */
+const SYSTEM_FILES = import.meta.glob('../fixtures/system-dashboards/*.json', {
+  eager: true,
+  import: 'default',
+}) as Record<string, unknown>;
+interface SystemManifest {
+  folders: { id: string; name: string; items: { id: string; name: string; file: string }[] }[];
+}
+const SYSTEM_ITEMS: LibraryItem[] = (() => {
+  const manifest = SYSTEM_FILES['../fixtures/system-dashboards/index.json'] as
+    SystemManifest | undefined;
+  return (manifest?.folders ?? []).flatMap((f) =>
+    f.items.map((i) => ({
+      id: `sys-${f.id}-${i.id}`,
+      kind: 'dashboard' as const,
+      scope: 'system' as const,
+      siteId: null,
+      ownerId: null,
+      ownerName: null,
+      name: i.name,
+      folder: f.name,
+      schemaVersion: 1,
+      revision: 0,
+      createdAt: null,
+      updatedAt: null,
+      doc: SYSTEM_FILES[`../fixtures/system-dashboards/${i.file}`],
+    })),
+  );
+})();
+const systemItem = (id: string) => SYSTEM_ITEMS.find((i) => i.id === id);
+
+/**
  * Mock library. The role and user come from the mock auth session (`?mockRole=operator`). Items persist in localStorage `qtech.mock.library`, which is
  * how a page reload keeps saved dashboards. Mirrors the API: 403 / 404 / 409 / 428 rules.
  */
@@ -164,7 +198,7 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
     const kind = url.searchParams.get('kind') ?? 'dashboard';
     const of = items.filter((i) => i.kind === kind);
     return json({
-      system: [],
+      system: kind === 'dashboard' ? SYSTEM_ITEMS.map(summary) : [],
       shared: of.filter((i) => i.scope === 'shared').map(summary),
       mine: of.filter((i) => i.scope === 'private').map(summary),
     });
@@ -173,6 +207,13 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
   const m = /^\/library\/items\/([^/]+)$/.exec(path);
   if (!m) return undefined;
   const id = decodeURIComponent(m[1]!);
+  const sys = systemItem(id);
+  if (sys) {
+    if (method === 'GET') return withEtag(sys);
+    if (['PUT', 'PATCH', 'DELETE'].includes(method))
+      return err(403, 'Forbidden', 'System dashboards are read-only; copy it to My Dashboards');
+    return undefined;
+  }
   const items = load();
   const idx = items.findIndex((i) => i.id === id && visible(i));
   if (method === 'GET')

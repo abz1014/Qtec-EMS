@@ -8,6 +8,8 @@ import {
 import {
   GADGET_META,
   REDESIGN_GADGET_OPTIONS,
+  PeriodCompareOptionsSchema,
+  AlarmSummaryOptionsSchema,
   QuantityTrendOptionsSchema,
   CostTotalOptionsSchema,
   defaultPeriodFor,
@@ -97,5 +99,10 @@ describe("options schemas", () => {
     expect(QuantityTrendOptionsSchema.safeParse({ quantity: "x" }).success).toBe(false);
     expect(CostTotalOptionsSchema.safeParse({ view: "by_area" }).success).toBe(true);
     expect(CostTotalOptionsSchema.safeParse({ view: "pie" }).success).toBe(false);
+    expect(PeriodCompareOptionsSchema.parse({}).quantity).toBe("kwh");
+    expect(PeriodCompareOptionsSchema.safeParse({ quantity: "kvarh" }).success).toBe(true);
+    expect(PeriodCompareOptionsSchema.safeParse({ quantity: "kvah" }).success).toBe(false);
+    expect(AlarmSummaryOptionsSchema.parse({}).scope).toBe("all");
+    expect(AlarmSummaryOptionsSchema.safeParse({ scope: "comm" }).success).toBe(true);
   });
 });

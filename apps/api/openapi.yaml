@@ -579,6 +579,12 @@ paths:
             description: 'pass nextBefore of the previous page',
             schema: { type: string },
           }
+        - { $ref: '#/components/parameters/AuditFrom' }
+        - { $ref: '#/components/parameters/AuditTo' }
+        - { $ref: '#/components/parameters/AuditAction' }
+        - { $ref: '#/components/parameters/AuditActor' }
+        - { $ref: '#/components/parameters/AuditTargetType' }
+        - { $ref: '#/components/parameters/AuditTargetId' }
       responses:
         '200':
           description: ok
@@ -877,6 +883,36 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
+    AuditFrom:
+      name: from
+      in: query
+      description: 'ISO 8601 instant, inclusive lower bound of the event time'
+      schema: { type: string, format: date-time }
+    AuditTo:
+      name: to
+      in: query
+      description: 'ISO 8601 instant, exclusive upper bound of the event time (must be after from)'
+      schema: { type: string, format: date-time }
+    AuditAction:
+      name: action
+      in: query
+      description: 'Action filter: repeat the parameter or comma separate (AUDIT_ACTIONS in contracts)'
+      style: form
+      explode: true
+      schema: { type: array, items: { type: string } }
+    AuditActor:
+      name: actor
+      in: query
+      description: 'Exact actor name'
+      schema: { type: string }
+    AuditTargetType:
+      name: targetType
+      in: query
+      schema: { type: string }
+    AuditTargetId:
+      name: targetId
+      in: query
+      schema: { type: string }
     SiteId:
       name: siteId
       in: query
