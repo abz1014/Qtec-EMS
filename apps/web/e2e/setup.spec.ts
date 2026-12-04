@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/test';
 import { THEME_KEY, VIEWPORTS } from './support/routes';
 import { settle, watchPage } from './support/watch';
 

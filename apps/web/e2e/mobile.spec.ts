@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 import { NAV_LABELS, ROUTES } from './support/routes';
 import { settle } from './support/watch';
 

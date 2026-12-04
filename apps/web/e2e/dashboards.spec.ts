@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/test';
 import { auditLayout } from './qa/layout-audit';
 import { THEMES, THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';

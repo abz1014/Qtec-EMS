@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 
 const html = (page: import('@playwright/test').Page) => page.locator('html');
