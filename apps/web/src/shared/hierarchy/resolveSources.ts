@@ -72,8 +72,8 @@ function collect(
       out.push(node.deviceId);
     return 'device';
   }
-  // Supply and transformer nodes are diagram-only: they measure nothing and never contribute a meter.
-  if (isNonMeteredKind(node.kind)) return 'sum';
+  // Supply and transformer nodes measure nothing themselves; selecting one resolves to its metered
+  // descendants (the incomer or the sum below it), exactly like the API look-through.
   const kids = meteredChildren(idx, node.id);
   const total = kids.find(
     (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !idx.retiredDeviceIds.has(k.deviceId),
