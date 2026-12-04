@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  coveringTotalId,
+  coveringTotalIds,
   describeSource,
   pruneNested,
   resolvedDeviceIds,
@@ -153,10 +153,58 @@ describe('non-metered kinds', () => {
     expect(selectionOverlaps(['a', 'main'], h)).toBe(true);
     expect(selectionOverlaps(['a', 'b'], h)).toBe(false);
     const idx = indexHierarchy(h);
-    expect(coveringTotalId(idx, 'a')).toBe('main');
-    expect(coveringTotalId(idx, 'm1')).toBe('main');
-    // the total itself, the site and a node whose own total is an ancestor are not covered by it
-    expect(coveringTotalId(idx, 'main')).toBeNull();
-    expect(coveringTotalId(idx, 's')).toBeNull();
+    expect(coveringTotalIds(idx, 'a')).toEqual(['main']);
+    expect(coveringTotalIds(idx, 'm1')).toEqual(['main']);
+    // the total itself and the site are not covered
+    expect(coveringTotalIds(idx, 'main')).toEqual([]);
+    expect(coveringTotalIds(idx, 's')).toEqual([]);
+  });
+
+  describe('several transformers (total meters under different nodes)', () => {
+    // site -> supply -> tx1 -> { i1 (total), f1 -> { t1 (total), m1 } }
+    //                -> tx2 -> { i2 (total), f3 -> m3 }
+    const multi = {
+      ...h,
+      nodes: [
+        { ...node('s', '', 'site', null, '/s/'), parentId: null },
+        node('sup', 's', 'supply', null, '/s/sup/'),
+        node('tx1', 'sup', 'transformer', null, '/s/sup/tx1/'),
+        { ...node('i1', 'tx1', 'meter', 'd-i1', '/s/sup/tx1/i1/'), isTotal: true },
+        node('f1', 'tx1', 'feeder', null, '/s/sup/tx1/f1/'),
+        { ...node('t1', 'f1', 'meter', 'd-t1', '/s/sup/tx1/f1/t1/'), isTotal: true },
+        node('m1', 'f1', 'meter', 'd-m1', '/s/sup/tx1/f1/m1/'),
+        node('tx2', 'sup', 'transformer', null, '/s/sup/tx2/'),
+        { ...node('i2', 'tx2', 'meter', 'd-i2', '/s/sup/tx2/i2/'), isTotal: true },
+        node('f3', 'tx2', 'feeder', null, '/s/sup/tx2/f3/'),
+        node('m3', 'f3', 'meter', 'd-m3', '/s/sup/tx2/f3/m3/'),
+      ],
+      unassigned: [],
+      retired: [],
+    } as typeof h;
+    it('totals never cover each other: two incomers both stay', () => {
+      expect(pruneNested(['i1', 'i2'], multi)).toEqual(['i1', 'i2']);
+      expect(pruneNested(['i1', 't1'], multi)).toEqual(['i1', 't1']);
+      expect(selectionOverlaps(['i1', 'i2'], multi)).toBe(false);
+    });
+    it('a total covers only the node it measures: i1 does not cover the other transformer', () => {
+      expect(pruneNested(['i1', 'f3'], multi)).toEqual(['i1', 'f3']);
+      expect(pruneNested(['i1', 'm3', 'i2'], multi)).toEqual(['i1', 'i2']);
+    });
+    it('every covering total up the chain counts, not just the nearest', () => {
+      // m1 sits under f1, which has its own total t1, and under tx1, whose total is i1
+      const idx = indexHierarchy(multi);
+      expect(coveringTotalIds(idx, 'm1').sort()).toEqual(['i1', 't1']);
+      expect(pruneNested(['i1', 'm1'], multi)).toEqual(['i1']);
+      expect(pruneNested(['t1', 'm1'], multi)).toEqual(['t1']);
+      expect(pruneNested(['f1', 'i1'], multi)).toEqual(['i1']);
+    });
+    it('a retired total covers nothing', () => {
+      const retired = {
+        ...multi,
+        retired: [{ id: 'd-i1', name: 'Old incomer', enabled: false, nodeId: 'i1' }],
+      } as typeof h;
+      expect(pruneNested(['i1', 'f3'], retired)).toEqual(['i1', 'f3']);
+      expect(pruneNested(['i1', 'm1'], retired)).toEqual(['i1', 'm1']);
+    });
   });
 });

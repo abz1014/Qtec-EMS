@@ -89,10 +89,12 @@ export function costQuery(
   to: number,
 ): CostQuery | 'na' {
   if (requested.length === 0) return { nodeIds: [], from, to };
+  // Only a selection made of unassigned meters alone has no cost; anything else is costed by its nodes.
+  if (requested.every((s) => s.startsWith(UNASSIGNED_PREFIX))) return 'na';
   const nodeIds = selection
     .filter((s) => !s.startsWith(UNASSIGNED_PREFIX))
     .map((s) => (s.startsWith(RETIRED_PREFIX) ? s.slice(RETIRED_PREFIX.length) : s));
-  return nodeIds.length === 0 ? 'na' : { nodeIds, from, to };
+  return { nodeIds, from, to };
 }
 
 export type EnergyReportState =
@@ -174,9 +176,10 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [ready, run, q.data, hier.index, hier.data, selection, siteId, site, settings.data]);
 
   const factor = settings.data?.emissionFactorKgPerKwh ?? null;
+  // Checked on what was ticked, before the ancestor-wins pruning, so a selection that overlaps says so.
   const overlap = useMemo(
-    () => !!selection && !!hier.index && selectionOverlaps(selection, hier.index),
-    [selection, hier.index],
+    () => !!run && !!hier.index && selectionOverlaps(run.selection, hier.index),
+    [run, hier.index],
   );
   const failed = !!run && q.isError && !doc;
   const refetch = q.refetch;
@@ -194,17 +197,20 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
  * like live generation does.
  */
 export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
+  const { siteId } = useActiveSite();
+  const rootId = useHierarchy(siteId).index?.root?.id ?? null;
   const query = useMemo(() => {
-    if (!doc) return null;
+    if (!doc || rootId === null) return null;
     const ids = doc.sources.map((s) => s.id);
-    const siteTotal = doc.sources.length === 1 && doc.sources[0]!.label.startsWith('Site total');
+    // An empty selection is stored as its one resolved source, the site root, and is costed as the site total.
+    const siteTotal = ids.length === 1 && ids[0] === rootId;
     return costQuery(
       siteTotal ? [] : ids,
       ids,
       Date.parse(doc.period.from),
       Date.parse(doc.period.to),
     );
-  }, [doc]);
+  }, [doc, rootId]);
   const tile = useReportCost(query);
   return useMemo(
     (): CostTile =>

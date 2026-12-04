@@ -6,7 +6,7 @@ import { energyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/energy
 import { hierarchyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/hierarchy';
 import { MOCKUP_NOW } from '@/shared/api/mock/fixtures/mockup/demo-data';
 import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
-import { indexHierarchy, pruneNested, resolveSources } from '@/shared/hierarchy';
+import { indexHierarchy, pruneNested, resolveSources, selectionOverlaps } from '@/shared/hierarchy';
 import { reportRange } from './periods';
 import { costQuery } from './useEnergyReport';
 import { cellText, csvRows, energyView } from './view';
@@ -127,5 +127,27 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
       from: 1,
       to: 2,
     });
+  });
+
+  it('two incomers are costed by their nodes, not flagged as unassigned', () => {
+    expect(costQuery(['i1', 'i2'], ['i1', 'i2'], 1, 2)).toEqual({
+      nodeIds: ['i1', 'i2'],
+      from: 1,
+      to: 2,
+    });
+    expect(
+      costQuery(['unassigned:x', 'unassigned:y'], ['unassigned:x', 'unassigned:y'], 1, 2),
+    ).toBe('na');
+  });
+
+  it('a ticked selection that overlaps is detected and the report shows no grand total', async () => {
+    const h = (await ask(hierarchyHandler, '/hierarchy'))!.body as HierarchyResponse;
+    const ticked = ['area-a', 'm02'];
+    expect(selectionOverlaps(ticked, h)).toBe(true);
+    const { doc } = await build(['area-a']);
+    const v = energyView(doc, { state: 'unset' }, null, selectionOverlaps(ticked, h));
+    expect(v.kpis[0]!.v).toBe('—');
+    expect(v.notes.join(' ')).toMatch(/no grand total/);
+    expect(energyView(doc, { state: 'unset' }, null, false).kpis[0]!.v).not.toBe('—');
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { api } from '@/shared/api/client';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
@@ -110,29 +111,51 @@ function PeriodCell({ row }: { row: Row }) {
 function List() {
   const nav = useNavigate();
   const { rows, loading, error } = useRows();
+  const go = (id: string) => nav(`/saved-reports/${id}`);
   const qc = useQueryClient();
+  const [, refresh] = useState(0);
   const cachedDoc = (r: Row) =>
     r.doc ?? qc.getQueryData<{ doc: unknown }>(libraryItemKey(r.id))?.doc;
-  const go = (id: string) => nav(`/saved-reports/${id}`);
+  const missing = rows.filter((r) => r.doc === undefined && cachedDoc(r) === undefined);
+  // The period needs each document. Hovering or focusing the card loads the missing ones, and Export CSV
+  // stays disabled until they are all here, so the file never has an empty Period.
+  const warm = () => {
+    if (missing.length === 0) return;
+    void Promise.all(
+      missing.map((r) =>
+        qc.fetchQuery({
+          queryKey: libraryItemKey(r.id),
+          queryFn: ({ signal }) => api.libraryItem(r.id, signal),
+          staleTime: 30_000,
+        }),
+      ),
+    )
+      .then(() => refresh((n) => n + 1))
+      .catch(() => undefined);
+  };
   return (
-    <div className="rep-card rep-card-wide">
+    <div className="rep-card rep-card-wide" onPointerOver={warm} onFocusCapture={warm}>
       <GadgetCard
         title="Saved Reports"
         subtitle="Report runs saved from the Reports tab. Select a row to preview it."
         subtitleTz={false}
-        toCsv={() => ({
-          headers: ['Name', 'Template', 'Period', 'Created by', 'Created at (PKT)'],
-          rows: rows.map((r) => {
-            return [
-              r.name,
-              templateOf(r).template,
-              periodOf(cachedDoc(r)) ?? '',
-              r.by,
-              r.createdAt ? dateTimeText(Date.parse(r.createdAt)) : '',
-            ];
-          }),
-          filename: 'saved-reports',
-        })}
+        toCsv={() =>
+          missing.length > 0
+            ? null
+            : {
+                headers: ['Name', 'Template', 'Period', 'Created by', 'Created at (PKT)'],
+                rows: rows.map((r) => {
+                  return [
+                    r.name,
+                    templateOf(r).template,
+                    periodOf(cachedDoc(r)) ?? '',
+                    r.by,
+                    r.createdAt ? dateTimeText(Date.parse(r.createdAt)) : '',
+                  ];
+                }),
+                filename: 'saved-reports',
+              }
+        }
       >
         {() => (
           <div

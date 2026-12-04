@@ -129,31 +129,31 @@ export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] 
 }
 
 /**
- * The total meter that already measures `nodeId` without being its ancestor: an is_total meter is a
- * sibling of the areas under the same (metered or look-through) parent, and it measures all of them, so
- * ticking it together with one of them would count that area twice. Null when no such meter exists.
+ * The total meters that already measure `nodeId` without being its ancestor. A total meter under node N
+ * measures N only, so it covers N's other direct children and everything below them; ticking it together
+ * with one of those would count that energy twice. Every ancestor of `nodeId` is checked (not just the
+ * nearest), a retired total covers nothing and a total is never covered by another total. Uses only direct
+ * children and parent links (no look-through), so it holds however supply/transformer nodes are resolved.
  */
-export function coveringTotalId(idx: HierarchyIndex, nodeId: string): string | null {
-  const chain = new Set<string>([nodeId]);
-  let p = idx.byId.get(nodeId)?.parentId ?? null;
+export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] {
+  const node = idx.byId.get(nodeId);
+  if (!node || (node.kind === 'meter' && node.isTotal)) return [];
+  const out: string[] = [];
+  let p = node.parentId;
   while (p !== null) {
-    chain.add(p);
-    p = idx.byId.get(p)?.parentId ?? null;
-  }
-  p = idx.byId.get(nodeId)?.parentId ?? null;
-  while (p !== null) {
-    const t = meteredChildren(idx, p).find(
-      (k) =>
+    for (const k of idx.children.get(p) ?? []) {
+      if (
         k.kind === 'meter' &&
         k.isTotal &&
+        k.id !== nodeId &&
         k.deviceId &&
-        !idx.retiredDeviceIds.has(k.deviceId) &&
-        !chain.has(k.id),
-    );
-    if (t) return t.id;
+        !idx.retiredDeviceIds.has(k.deviceId)
+      )
+        out.push(k.id);
+    }
     p = idx.byId.get(p)?.parentId ?? null;
   }
-  return null;
+  return out;
 }
 
 /** True when two selected sources measure the same thing (nested, or a total meter plus what it covers). */
@@ -185,8 +185,7 @@ export function pruneNested(
       if (chosen.has(p)) return true;
       p = idx.byId.get(p)?.parentId ?? null;
     }
-    const t = coveringTotalId(idx, id);
-    return t !== null && chosen.has(t);
+    return coveringTotalIds(idx, id).some((t) => chosen.has(t));
   };
   return [...new Set(selection)].filter(
     (raw) => raw.startsWith(UNASSIGNED_PREFIX) || !covered(raw),

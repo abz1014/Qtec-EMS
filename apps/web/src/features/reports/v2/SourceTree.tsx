@@ -1,5 +1,5 @@
 import type { HierarchyNode } from '@qtech-ems/contracts';
-import { coveringTotalId, type HierarchyIndex } from '@/shared/hierarchy';
+import { coveringTotalIds, type HierarchyIndex } from '@/shared/hierarchy';
 
 const SELECTABLE = new Set(['meter', 'area', 'feeder']);
 
@@ -11,8 +11,7 @@ export function coveredBy(idx: HierarchyIndex, selected: readonly string[], id: 
     p = idx.byId.get(p)?.parentId ?? null;
   }
   // a total meter measures its siblings too (Main + an area under the same transformer)
-  const t = coveringTotalId(idx, id);
-  return t !== null && selected.includes(t);
+  return coveringTotalIds(idx, id).some((t) => selected.includes(t));
 }
 
 /** Selecting a node drops every selected descendant of it; clearing just removes it. */
@@ -30,7 +29,7 @@ export function toggleSource(
       if (p === id) return true;
       p = idx.byId.get(p)?.parentId ?? null;
     }
-    return coveringTotalId(idx, s) === id;
+    return coveringTotalIds(idx, s).includes(id);
   };
   return [...selected.filter((s) => s !== id && !below(s)), id];
 }
