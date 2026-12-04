@@ -1,0 +1,64 @@
+import { useCallback } from 'react';
+import { conflictOf } from '@/shared/library/useLibrary';
+import {
+  useCreateLibraryItem,
+  useDeleteLibraryItem,
+  useRenameLibraryItem,
+} from '@/shared/library/useLibrary';
+import { api } from '@/shared/api/client';
+import type { LibItem } from '../librarySpec';
+
+/** Callbacks the host can override; every one is optional (a missing one disables its menu entry). */
+export interface LibraryCallbacks {
+  /** "Copy to My Dashboards" on a system item. Default copies items that have an API id. */
+  onCopyToMy?: (item: LibItem) => Promise<void> | void;
+  onNewItem?: () => void;
+  onNewFolder?: () => void;
+  onImport?: () => void;
+  /** Home button. Default navigates to the default dashboard. */
+  onHome?: () => void;
+}
+
+export const SYSTEM_REASON = 'System items are read-only. Use Copy to My Dashboards.';
+export const NO_ID_REASON = 'This item has no stored copy to change.';
+
+/** Human message for a failed write; a 409 means someone else changed or deleted the item. */
+export function writeError(err: unknown, verb: string): string {
+  const c = conflictOf(err);
+  if (c) {
+    return c.currentRevision === null
+      ? 'This item was deleted elsewhere. Refresh the list.'
+      : `This item was changed elsewhere. Refresh the list, then ${verb} again.`;
+  }
+  return `Could not ${verb} this item.`;
+}
+
+/** Writes on stored items (rename with If-Match, duplicate, delete, copy). */
+export function useLibraryWrites() {
+  const create = useCreateLibraryItem();
+  const rename = useRenameLibraryItem();
+  const del = useDeleteLibraryItem();
+  const renameItem = useCallback(
+    (item: LibItem, name: string) =>
+      rename.mutateAsync({ id: item.apiId!, change: { name }, revision: item.revision ?? 0 }),
+    [rename],
+  );
+  const copyItem = useCallback(
+    async (item: LibItem, name: string) => {
+      const full = await api.libraryItem(item.apiId!);
+      return create.mutateAsync({
+        kind: full.kind === 'report' ? 'report' : 'dashboard',
+        scope: 'private',
+        name,
+        folder: '',
+        doc: full.doc,
+      });
+    },
+    [create],
+  );
+  const deleteItem = useCallback(
+    (item: LibItem) => del.mutateAsync({ id: item.apiId!, revision: item.revision }),
+    [del],
+  );
+  return { renameItem, copyItem, deleteItem };
+}

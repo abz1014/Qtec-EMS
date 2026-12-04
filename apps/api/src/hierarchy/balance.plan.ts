@@ -11,17 +11,30 @@ export interface BalancePlan {
  * the sum of what is metered below it (never both, so nothing is double counted).
  */
 export function planBalance(nodes: readonly HierarchyNode[], nodeId: string): BalancePlan | null {
+  // Supply and transformer nodes are diagram-only: never a child, never "unmeasured", and transparent:
+  // a node under them belongs to the nearest metered ancestor (site -> supply -> transformer -> incomer
+  // balances exactly like site -> incomer).
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const meteredParent = (n: HierarchyNode): string | null => {
+    let p = n.parentId;
+    for (let hops = 0; p !== null && hops <= nodes.length; hops++) {
+      const parent = byId.get(p);
+      if (!parent || !isNonMeteredKind(parent.kind)) return p;
+      p = parent.parentId;
+    }
+    return null;
+  };
   const byParent = new Map<string, HierarchyNode[]>();
   for (const n of nodes) {
-    if (n.parentId === null) continue;
-    // Supply and transformer nodes are diagram-only: never a child, never "unmeasured".
     if (isNonMeteredKind(n.kind)) continue;
-    const list = byParent.get(n.parentId) ?? [];
+    const parentId = meteredParent(n);
+    if (parentId === null) continue;
+    const list = byParent.get(parentId) ?? [];
     list.push(n);
-    byParent.set(n.parentId, list);
+    byParent.set(parentId, list);
   }
-  const node = nodes.find((n) => n.id === nodeId);
-  if (!node) return null;
+  const node = byId.get(nodeId);
+  if (!node || isNonMeteredKind(node.kind)) return null;
 
   const kids = (id: string) => byParent.get(id) ?? [];
   const totalOf = (id: string) => kids(id).find((k) => k.kind === 'meter' && k.isTotal);
