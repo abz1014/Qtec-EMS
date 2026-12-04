@@ -1,0 +1,237 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useActiveAlarms, useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
+import { countAlarmsAd3 } from '@/shared/alarms/counts';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { useLiveOverview } from '@/shared/live/useMeterState';
+import { fmtSiteTime } from '@/shared/lib/time';
+import type { V2GadgetProps } from '../registry';
+import { buildStatus, dateTimeYear, sortStatus, type StatusKey, type StatusRow } from './model';
+import { PlantState, csvNum, num, usePublishCsv } from './shared';
+import './plant.css';
+
+interface Col {
+  k: StatusKey;
+  h: string;
+  num?: boolean;
+  td: (r: StatusRow) => React.ReactNode;
+}
+
+const seen = (r: StatusRow) => {
+  if (!r.lastSeen) return '—';
+  const t = Date.parse(r.lastSeen);
+  return r.state === 'offline' ? dateTimeYear(t) : fmtSiteTime(t, true);
+};
+
+const COLS: Col[] = [
+  {
+    k: 'state',
+    h: 'State',
+    td: (r) => (
+      <>
+        <span className={`pl-dot ${r.state}`} title={r.state} />
+        <span className="pl-state">{r.state}</span>
+      </>
+    ),
+  },
+  {
+    k: 'name',
+    h: 'Meter',
+    td: (r) => (
+      <Link to={`/diagrams/device/${encodeURIComponent(r.id)}`}>
+        <b>{r.name}</b>
+      </Link>
+    ),
+  },
+  { k: 'parent', h: 'Parent', td: (r) => r.parent },
+  { k: 'seen', h: 'Last seen', num: true, td: seen },
+  { k: 'kw', h: 'kW', num: true, td: (r) => num(r.kW, 1) },
+  { k: 'v', h: 'V L-L', num: true, td: (r) => num(r.V, 1) },
+  { k: 'a', h: 'A avg', num: true, td: (r) => num(r.A, 1) },
+  { k: 'pf', h: 'PF', num: true, td: (r) => num(r.PF, 2) },
+  { k: 'hz', h: 'Hz', num: true, td: (r) => num(r.Hz, 2) },
+  { k: 'kwh', h: 'kWh today', num: true, td: (r) => num(r.kWh, 0) },
+  { k: 'dq', h: 'Data quality %', num: true, td: (r) => num(r.dq, 1) },
+  {
+    k: 'al',
+    h: 'Active alarms',
+    num: true,
+    td: (r) => (r.alarms ? <span className="pl-alm">{r.alarms}</span> : '0'),
+  },
+];
+
+/** Live meter status table: state, last seen, live values, kWh since PKT midnight, data quality, alarms. */
+export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
+  const navigate = useNavigate();
+  const [sort, setSort] = useState<{ key: StatusKey; dir: 1 | -1 }>({ key: 'name', dir: 1 });
+  const devices = useDevices();
+  const overview = useLiveOverview(5_000);
+  const h = useHierarchy();
+  const health = useDataHealth();
+  const today = useTodayEnergy();
+  const alarms = useActiveAlarms(h.data?.siteId);
+
+  const rows = useMemo(() => {
+    if (!devices.data || !overview.data) return null;
+    const idx = h.index;
+    const parentOf = new Map<string, string>();
+    if (idx)
+      for (const n of idx.byId.values()) {
+        if (!n.deviceId) continue;
+        // the node it hangs under (a transformer shows as the incomer's parent); the site itself is no parent
+        const p = n.parentId ? idx.byId.get(n.parentId) : undefined;
+        if (p && p.kind !== 'site') parentOf.set(n.deviceId, p.name);
+      }
+    const byDevice = new Map<string, number>();
+    for (const a of alarms.data?.items ?? []) {
+      if (!a.deviceId) continue;
+      const c = countAlarmsAd3([a]);
+      byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + c.high + c.medium + c.low);
+    }
+    // no sources = every meter (a status list is not a total); explicit sources = exactly those
+    const want =
+      doc.sources.length === 0 || sources.deviceIds === null ? null : new Set(sources.deviceIds);
+    return buildStatus({
+      devices: devices.data.filter((d) => d.enabled && (want === null || want.has(d.id))),
+      overview: overview.data.devices,
+      today,
+      health: health.data?.devices ?? [],
+      parentOf,
+      alarmsByDevice: byDevice,
+    });
+  }, [
+    devices.data,
+    overview.data,
+    h.index,
+    alarms.data,
+    doc.sources.length,
+    sources.deviceIds,
+    today,
+    health.data,
+  ]);
+
+  const sorted = useMemo(() => (rows ? sortStatus(rows, sort.key, sort.dir) : []), [rows, sort]);
+
+  usePublishCsv(
+    doc.id,
+    period,
+    rows
+      ? {
+          headers: [
+            'State',
+            'Meter',
+            'Parent',
+            'Last seen',
+            'kW',
+            'V L-L',
+            'A avg',
+            'PF',
+            'Hz',
+            'kWh today',
+            'Data quality %',
+            'Active alarms',
+          ],
+          rows: sorted.map((r) => [
+            r.state,
+            r.name,
+            r.parent,
+            r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : '',
+            csvNum(r.kW, 1),
+            csvNum(r.V, 1),
+            csvNum(r.A, 1),
+            csvNum(r.PF, 2),
+            csvNum(r.Hz, 2),
+            csvNum(r.kWh, 0),
+            csvNum(r.dq, 1),
+            r.alarms,
+          ]),
+          filename: 'meter-status',
+        }
+      : null,
+  );
+
+  if (devices.isError || overview.isError)
+    return (
+      <PlantState
+        kind="error"
+        message="Meter status could not be loaded."
+        onRetry={() => {
+          void devices.refetch();
+          void overview.refetch();
+        }}
+      />
+    );
+  if (!rows) return <PlantState kind="loading" />;
+  if (rows.length === 0)
+    return <PlantState kind="empty" message="No meters match this gadget’s sources." />;
+
+  const on = rows.filter((r) => r.online).length;
+  const al = rows.filter((r) => r.state === 'alarm').length;
+  const updated = overview.dataUpdatedAt ? fmtSiteTime(overview.dataUpdatedAt, true) : '—';
+  return (
+    <div className="pl-st">
+      <div className="pl-st-sum" role="status">
+        <b>{rows.length}</b> active meters &middot; <span className="pl-dot online" />
+        <b>{on}</b> online &middot; <span className="pl-dot offline" />
+        <b>{rows.length - on}</b> offline &middot; <span className="pl-dot alarm" />
+        <b>{al}</b> in alarm <em>Live, updated {updated} (PKT)</em>
+      </div>
+      <div className="pl-st-wrap">
+        <table className="pl-tbl">
+          <thead>
+            <tr>
+              {COLS.map((c) => {
+                const active = sort.key === c.k;
+                return (
+                  <th
+                    key={c.k}
+                    className={c.num ? 'num' : ''}
+                    scope="col"
+                    aria-sort={active ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}
+                  >
+                    <button
+                      type="button"
+                      className="pl-th"
+                      aria-label={`Sort by ${c.h}`}
+                      onClick={() =>
+                        setSort((s) =>
+                          s.key === c.k
+                            ? { key: c.k, dir: s.dir === 1 ? -1 : 1 }
+                            : { key: c.k, dir: 1 },
+                        )
+                      }
+                    >
+                      {c.h}
+                      <span className="pl-arr" aria-hidden="true">
+                        {active ? (sort.dir > 0 ? '▲' : '▼') : ''}
+                      </span>
+                    </button>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r) => (
+              <tr
+                key={r.id}
+                className={`pl-row ${r.state}`}
+                data-id={r.id}
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest('a'))
+                    void navigate(`/diagrams/device/${encodeURIComponent(r.id)}`);
+                }}
+              >
+                {COLS.map((c) => (
+                  <td key={c.k} className={c.num ? 'num' : ''} data-k={c.k}>
+                    {c.td(r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

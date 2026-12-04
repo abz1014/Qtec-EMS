@@ -1,0 +1,361 @@
+import { describe, expect, it } from 'vitest';
+import { resolvePeriod, siteMidnight, type TrendPoint } from '@qtech-ems/contracts';
+import { toEnergy } from '@/shared/api/queries';
+import { heatViewOf } from './HeatmapBody';
+import {
+  buildByDay,
+  buildFlow,
+  buildStatus,
+  dateShort,
+  dateTimeYear,
+  dowDate,
+  energyHeat,
+  heatCsvRows,
+  heatDays,
+  heatFromPoints,
+  indexNodes,
+  leafMeters,
+  meteredKids,
+  peakHeat,
+  rankAreas,
+  sortStatus,
+  type StatusRow,
+} from './model';
+import { mixHex, palette } from './shared';
+import { PRESET_BUILDERS, readPresetColors } from '@/design/charts/presets';
+import { byDayCharts } from './charts';
+import { TREE, node, nodeEnergy } from './testData';
+
+const HOUR = 3_600_000;
+// Thursday 03 Dec 2026, 21:16 in Pakistan.
+const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
+
+// One transformer with the incomer; a second transformer without one.
+const TOTALS = { inc: 1000, a1: 300, a2: 200, b1: 400 };
+
+describe('node look-through', () => {
+  const ix = indexNodes(nodeEnergy(TREE, TOTALS).nodes);
+  it('reads the children of every transformer under the supply', () => {
+    expect(meteredKids(ix, 'site').map((n) => n.nodeId)).toEqual(['inc', 'areaA', 'areaB']);
+  });
+  it('leaf meters leave out the incomer and any meter that has a meter below it', () => {
+    expect(leafMeters(ix).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
+    const nested = indexNodes(
+      nodeEnergy(
+        [
+          node('site', null, 'site', 'P'),
+          node('m', 'site', 'meter', 'Area meter', 'm'),
+          node('f', 'm', 'meter', 'Feeder meter', 'f'),
+        ],
+        { m: 10, f: 4 },
+      ).nodes,
+    );
+    // the feeder is the leaf: the area meter is its ancestor and is not added next to it
+    expect(leafMeters(nested).map((u) => u.id)).toEqual(['f']);
+  });
+});
+
+describe('area ranking', () => {
+  it('ranks the areas of the site ascending and never adds the incomer to them', () => {
+    const r = rankAreas(nodeEnergy(TREE, TOTALS), null);
+    expect(r.rows.map((x) => [x.name, x.value])).toEqual([
+      ['Area B', 400],
+      ['Area A', 500],
+    ]);
+    expect(r.total).toBe(900);
+    expect(r.rows.map((x) => x.order)).toEqual([1, 0]);
+  });
+  it('states the incomer, the unmetered energy and its share', () => {
+    const r = rankAreas(nodeEnergy(TREE, TOTALS), null);
+    expect(r.incomer).toMatchObject({ name: 'Main Incomer', kwh: 1000 });
+    expect(r.incomer!.lossKwh).toBe(100);
+    expect(r.incomer!.lossPct).toBe(10);
+  });
+  it('has no incomer line without a total meter', () => {
+    const nodes = TREE.filter((n) => n.id !== 'inc');
+    const r = rankAreas(nodeEnergy(nodes, { a1: 300, a2: 200, b1: 400 }), null);
+    expect(r.incomer).toBeNull();
+    expect(r.total).toBe(900);
+  });
+  it('an area without a reading is left out, not drawn as zero', () => {
+    const r = rankAreas(nodeEnergy(TREE, { inc: 1000, a1: 300, a2: 200 }), null);
+    expect(r.rows.map((x) => x.name)).toEqual(['Area A']);
+  });
+  it('explicit picks rank those nodes or devices only', () => {
+    const e = nodeEnergy(TREE, TOTALS);
+    const r = rankAreas(e, [
+      { id: 'areaB', label: 'Area B' },
+      { id: 'a1', label: 'a1' },
+      { id: 'gone', label: 'Deleted' },
+    ]);
+    expect(r.rows.map((x) => [x.name, x.value])).toEqual([
+      ['A <b>one</b>', 300],
+      ['Area B', 400],
+    ]);
+    expect(r.incomer).toBeNull();
+  });
+});
+
+describe('meter ranking by day', () => {
+  const p = resolvePeriod('last_7d', NOW);
+  const per = {
+    a1: p.buckets.map((_, i) => 10 + i),
+    a2: p.buckets.map((_, i) => (i === 2 ? null : 5)),
+    b1: p.buckets.map(() => 1),
+  };
+  const e = nodeEnergy(TREE, TOTALS, p.buckets, per);
+  const units = leafMeters(indexNodes(e.nodes));
+  it('totals each day over the meters and leaves a missing reading null', () => {
+    const m = buildByDay(toEnergy(e), p.buckets, units, NOW);
+    expect(m.days).toHaveLength(7);
+    expect(m.per[1]![2]).toBeNull();
+    expect(m.days[0]!.total).toBe(10 + 5 + 1);
+    // the day with no a2 reading still totals the others (a gap is not zero, and it is not a partial sum of a meter)
+    expect(m.days[2]!.total).toBe(12 + 1);
+    expect(m.total).toBe(m.days.reduce((s, d) => s + (d.total ?? 0), 0));
+  });
+  it('shows no future days', () => {
+    const month = resolvePeriod('this_month', NOW);
+    const m = buildByDay(toEnergy(e), month.buckets, units, NOW);
+    expect(m.days).toHaveLength(3);
+  });
+  it('formats a last-seen time with the year, in site time', () => {
+    expect(dateTimeYear(siteMidnight(2026, 11, 3) + 7 * HOUR + 12 * 60_000)).toBe(
+      '03 Dec 2026 07:12',
+    );
+  });
+  it('labels days in site time, Monday = Mon', () => {
+    expect(dowDate(siteMidnight(2026, 11, 3))).toBe('Thu 03 Dec');
+    expect(dowDate(siteMidnight(2026, 10, 30))).toBe('Mon 30 Nov');
+    expect(dateShort(siteMidnight(2026, 11, 3))).toBe('03 Dec');
+  });
+});
+
+describe('ranking by day chart', () => {
+  it('builds a horizontal stacked bar option from the stacked-bar preset', () => {
+    const p = resolvePeriod('last_7d', NOW);
+    const e = nodeEnergy(TREE, TOTALS, p.buckets, { a1: p.buckets.map(() => 5) });
+    const m = buildByDay(toEnergy(e), p.buckets, leafMeters(indexNodes(e.nodes)), NOW);
+    const { bars } = byDayCharts(m, readPresetColors());
+    const opt = PRESET_BUILDERS.stackedBar(bars) as Record<string, never> & {
+      xAxis: { type: string; data?: unknown };
+      yAxis: { type: string; inverse: boolean; data: unknown[] };
+      series: Array<{ stack: string }>;
+    };
+    expect(opt.xAxis.type).toBe('value');
+    expect(opt.xAxis.data).toBeUndefined();
+    expect(opt.yAxis.type).toBe('category');
+    expect(opt.yAxis.inverse).toBe(true);
+    expect(opt.yAxis.data).toHaveLength(7);
+    expect(opt.series).toHaveLength(3);
+    expect(opt.series.every((s) => s.stack === 'a')).toBe(true);
+  });
+});
+
+describe('heat maps', () => {
+  const p = resolvePeriod('last_7d', NOW);
+  const days = heatDays(p.current.from, p.current.to, NOW);
+  it('has one column per day that has begun', () => {
+    expect(days).toHaveLength(7);
+    expect(days[6]).toBe(siteMidnight(2026, 11, 3));
+  });
+  it('places hourly energy by site hour of day', () => {
+    const hours: number[] = [];
+    for (let t = p.current.from; t < NOW; t += HOUR) hours.push(t);
+    const e = nodeEnergy(TREE, TOTALS, hours, {
+      inc: hours.map((t) => (t - p.current.from) / HOUR),
+    });
+    const m = energyHeat(toEnergy(e), ['inc'], days, p.current.from, p.current.to, NOW);
+    expect(m.yLabels).toHaveLength(24);
+    // 2nd day, 05:00 PKT is hour 29 since the start
+    expect(m.data.find((d) => d[0] === 1 && d[1] === 5)![2]).toBe(29);
+    expect(m.min).toBe(0);
+    expect(m.max).toBeGreaterThan(m.min);
+    expect(heatCsvRows(m)[1]![1 + 5]).toBe(29);
+  });
+  it('sums several meters per hour and leaves an hour without a reading empty', () => {
+    const hours = [p.current.from, p.current.from + HOUR];
+    const e = nodeEnergy(TREE, TOTALS, hours, { a1: [1, 2], a2: [3, null] });
+    const m = energyHeat(
+      toEnergy(e),
+      ['a1', 'a2'],
+      days,
+      p.current.from,
+      p.current.from + 2 * HOUR,
+      NOW,
+    );
+    expect(m.data).toEqual([[0, 0, 4]]);
+  });
+  it('peak demand is the hour maximum, converted to kW', () => {
+    const t0 = siteMidnight(2026, 11, 2);
+    const pts: TrendPoint[] = [
+      { ts: new Date(t0 + 9 * HOUR).toISOString(), avg: 100, min: 90, max: 150, nGood: 60 },
+      { ts: new Date(t0 + 10 * HOUR).toISOString(), avg: 80, min: null, max: null, nGood: 60 },
+    ];
+    const m = peakHeat(pts, 'kW', days);
+    expect(m.data).toEqual([
+      [5, 9, 150],
+      [5, 10, 80],
+    ]);
+    expect(peakHeat(pts, 'W', days).data[0]![2]).toBeCloseTo(0.15);
+    expect(heatFromPoints([[t0, null]], days).data).toEqual([]);
+  });
+  it('tells the three maps apart by option, trend link and title', () => {
+    const base = { options: {}, trendId: 'energy-meter', title: 'Site Energy by Hour and Day' };
+    expect(heatViewOf(base)).toBe('energy');
+    expect(
+      heatViewOf({ ...base, trendId: 'demand-mdi', title: 'Peak Demand by Hour and Day' }),
+    ).toBe('peak');
+    expect(heatViewOf({ ...base, title: 'Energy by Area (hour x day)' })).toBe('by_area');
+    expect(heatViewOf({ ...base, options: { view: 'peak' } })).toBe('peak');
+  });
+});
+
+describe('sankey flow', () => {
+  it('flows from the incomer to areas to meters, with the residual leg', () => {
+    const f = buildFlow(nodeEnergy(TREE, TOTALS), null);
+    expect(f.rootName).toBe('Main Incomer');
+    expect(
+      f.links.filter((l) => l.source === 'Main Incomer').map((l) => [l.target, l.value]),
+    ).toEqual([
+      ['Area A', 500],
+      ['Area B', 400],
+      ['Unmetered / losses', 100],
+    ]);
+    expect(f.links.find((l) => l.target === 'A two')).toMatchObject({
+      source: 'Area A',
+      value: 200,
+    });
+    expect(f.inc).toBe(1000);
+    expect(f.metered).toBe(900);
+    expect(f.loss).toBe(100);
+    // every unit leaves the root exactly once: the legs out of the root add up to the incomer
+    const out = f.links.filter((l) => l.source === f.rootName).reduce((s, l) => s + l.value, 0);
+    expect(out).toBe(f.inc);
+  });
+  it('skips nodes without energy and gives repeated names unique node names', () => {
+    const nodes = [
+      ...TREE,
+      node('c1', 'areaB', 'meter', 'B one', 'c1'),
+      node('c2', 'areaB', 'meter', 'Idle', 'c2'),
+    ];
+    const f = buildFlow(nodeEnergy(nodes, { ...TOTALS, c1: 7, c2: 0 }), null);
+    expect(f.nodes.map((n) => n.name)).toContain('B one (2)');
+    expect(f.nodes.map((n) => n.name)).not.toContain('Idle');
+  });
+  it('has no residual leg without a total meter', () => {
+    const f = buildFlow(
+      nodeEnergy(
+        TREE.filter((n) => n.id !== 'inc'),
+        { a1: 300, a2: 200, b1: 400 },
+      ),
+      null,
+    );
+    expect(f.loss).toBeNull();
+    expect(f.rootName).toBe('Plant');
+    expect(f.nodes.some((n) => n.loss)).toBe(false);
+  });
+  it('picked nodes are the sources and nothing is added for the site', () => {
+    const f = buildFlow(nodeEnergy(TREE, TOTALS), [{ id: 'areaA', label: 'Area A' }]);
+    expect(f.nodes[0]).toMatchObject({ name: 'Area A', depth: 0 });
+    expect(f.links.map((l) => l.source)).toEqual(['Area A', 'Area A']);
+    expect(f.inc).toBeNull();
+  });
+});
+
+describe('status table', () => {
+  const val = (v: number, quality = 0) => ({ value: v, quality });
+  const base = {
+    devices: [
+      { id: 'm1', name: 'Zeta' },
+      { id: 'm2', name: 'alpha' },
+      { id: 'm3', name: 'Off' },
+    ],
+    overview: [
+      {
+        id: 'm1',
+        online: true,
+        last_seen: '2026-12-03T16:00:00Z',
+        values: {
+          p_total: val(12.34),
+          v_ll_avg: val(401),
+          i_a: val(10),
+          i_b: val(11),
+          i_c: val(12),
+          pf_total: val(0.95),
+          freq: val(50.01),
+        },
+        today_kwh: 100,
+      },
+      { id: 'm2', online: true, last_seen: null, values: { p_total: val(5, 2) }, today_kwh: 7 },
+      {
+        id: 'm3',
+        online: false,
+        last_seen: '2026-12-03T05:00:00Z',
+        values: { p_total: val(9) },
+        today_kwh: 3,
+      },
+    ],
+    health: [
+      { id: 'm1', pct: 99.5 },
+      { id: 'm3', pct: 70 },
+    ],
+    parentOf: new Map([['m1', 'Area A']]),
+    alarmsByDevice: new Map([['m1', 2]]),
+  };
+  const rows = buildStatus(base);
+  it('derives state: alarm beats online, offline beats everything', () => {
+    expect(rows.map((r) => r.state)).toEqual(['alarm', 'online', 'offline']);
+  });
+  it('shows live values only while the meter answers and drops readings of bad quality', () => {
+    expect(rows[0]).toMatchObject({
+      kW: 12.34,
+      V: 401,
+      A: 11,
+      PF: 0.95,
+      Hz: 50.01,
+      parent: 'Area A',
+      dq: 99.5,
+    });
+    expect(rows[1]!.kW).toBeNull();
+    expect(rows[2]).toMatchObject({ kW: null, kWh: null, V: null });
+    expect(rows[2]!.dq).toBe(70);
+  });
+  it("prefers the shared energy service's number for today's kWh", () => {
+    const r = buildStatus({ ...base, today: new Map([['m1', { kwh: 111 }]]) });
+    expect(r[0]!.kWh).toBe(111);
+    expect(r[1]!.kWh).toBe(7);
+  });
+  it('sorts with missing values last in either direction', () => {
+    const asc = sortStatus(rows, 'kw', 1).map((r) => r.id);
+    const desc = sortStatus(rows, 'kw', -1).map((r) => r.id);
+    expect(asc).toEqual(['m1', 'm2', 'm3']);
+    expect(desc.slice(0, 1)).toEqual(['m1']);
+    expect(sortStatus(rows, 'name', 1).map((r: StatusRow) => r.name)).toEqual([
+      'alpha',
+      'Off',
+      'Zeta',
+    ]);
+    expect(sortStatus(rows, 'state', 1).map((r) => r.state)).toEqual([
+      'alarm',
+      'offline',
+      'online',
+    ]);
+  });
+});
+
+describe('palette', () => {
+  it('uses the series colours, then lighter variants', () => {
+    const base = ['#2E9E48', '#3E78C2', '#E6A423'];
+    const p = palette(5, base);
+    expect(p.slice(0, 3)).toEqual(base);
+    expect(p[3]).toBe(mixHex('#2E9E48', 0.5));
+    expect(p[4]).toBe(mixHex('#3E78C2', 0.5));
+    expect(mixHex('#000000', 1)).toBe('rgb(255,255,255)');
+    expect(mixHex('red', 0.5)).toBe('red');
+  });
+});
+
+it('week and day maths do not depend on the machine time zone', () => {
+  expect(resolvePeriod('this_week_over_last', NOW).buckets[0]).toBe(siteMidnight(2026, 10, 30));
+});
