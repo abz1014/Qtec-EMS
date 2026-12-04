@@ -68,15 +68,23 @@ export function resolveCostDevices(
   const layoutOf = makeNodeLayout(nodes, retiredIds);
   const warnings: string[] = [];
   const warnedRetired = new Set<string>();
+  /** Warn about each retired Total whose node really fell back to what is below it (no live Total beside it). */
   const warnRetiredTotals = (id: string, depth = 0): void => {
-    for (const k of children.get(id) ?? []) {
-      if (k.kind === 'meter' && k.isTotal && k.deviceId && retiredIds.has(k.deviceId)) {
-        if (!warnedRetired.has(k.deviceId)) {
-          warnedRetired.add(k.deviceId);
+    const kids = children.get(id) ?? [];
+    const isTot = (k: N) => k.kind === 'meter' && k.isTotal && k.deviceId;
+    const live = kids.some((k) => isTot(k) && !retiredIds.has(k.deviceId as string));
+    if (!live) {
+      for (const k of kids) {
+        if (isTot(k) && !warnedRetired.has(k.deviceId as string)) {
+          warnedRetired.add(k.deviceId as string);
           warnings.push(`total meter ${k.deviceId} is retired; using sum of children`);
         }
-      } else if (isNonMeteredKind(k.kind) && depth < 8) warnRetiredTotals(k.id, depth + 1);
+      }
     }
+    // a live Total on this node covers everything below it: no look-through, nothing to warn about
+    if (live) return;
+    for (const k of kids)
+      if (isNonMeteredKind(k.kind) && depth < 8) warnRetiredTotals(k.id, depth + 1);
   };
   const collect = (id: string, out: string[]): void => {
     const n = byId.get(id);
@@ -85,12 +93,12 @@ export function resolveCostDevices(
       if (n.deviceId && !retiredIds.has(n.deviceId)) out.push(n.deviceId);
       return;
     }
-    warnRetiredTotals(id);
     const layout = layoutOf(id);
     if (layout.ownTotal?.deviceId) {
       out.push(layout.ownTotal.deviceId);
       return;
     }
+    warnRetiredTotals(id);
     for (const part of layout.parts) {
       if (part.inc?.deviceId) out.push(part.inc.deviceId);
       else for (const leaf of part.leaves) collect(leaf.id, out);
