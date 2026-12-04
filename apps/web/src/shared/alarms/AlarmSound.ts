@@ -155,7 +155,8 @@ export function unlockAudio(getAudio: () => AudioLike | null = audio): void {
 
 /**
  * Starts the listener. A new alarm is a `pickup` `alarm` frame with priority High (Medium if enabled);
- * ack, shelve, unshelve, dropout and the like never sound. Only while no `alarm` frame has arrived on
+ * ack, shelve, unshelve, dropout and the like never sound, nor does a pickup that is shelved or
+ * suppressed (AD-B3: only alarms that count in the header may sound; info never does). Only while no `alarm` frame has arrived on
  * this connection does a rise in the pushed High (Medium) count stand in for it. Nothing sounds for the
  * first counts after a (re)connect: the state is forgotten whenever the stream drops, so counts that
  * changed while it was down never beep. Sound must be enabled and not muted.
@@ -202,7 +203,7 @@ export function startAlarmSound(
     if (la && la.seq !== seq) {
       seq = la.seq;
       sawFrame = true;
-      if (on && la.transition === 'pickup') {
+      if (on && la.transition === 'pickup' && !la.silenced) {
         if (la.priority === 'high') play('high');
         else if (la.priority === 'medium' && st.medium) play('medium');
       }
