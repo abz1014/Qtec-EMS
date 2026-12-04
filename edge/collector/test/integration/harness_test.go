@@ -43,13 +43,13 @@ const (
 	gwConnID     = "sim-gw1" // connection id used by config/site.dev.yaml
 )
 
-// counterTags are the four energy counter tags of the PM5500 template.
-var counterTags = []string{"e_act_del", "e_act_rec", "e_react_del", "e_react_rec"}
+// counterTags are the five energy counter tags of the PM5500 template.
+var counterTags = []string{"e_act_del", "e_act_rec", "e_react_del", "e_react_rec", "e_app_del"}
 
-// Tags per device in the database: 27 register tags + pf_total_lead.
+// Tags per device in the database: 34 register tags + pf_total_lead.
 const (
-	tagsPerDevice       = 28
-	sampleTagsPerDevice = 24 // tagsPerDevice minus the 4 counters
+	tagsPerDevice       = 35
+	sampleTagsPerDevice = 30 // tagsPerDevice minus the 5 counters
 )
 
 var setenvOnce sync.Once
@@ -410,7 +410,7 @@ func (e *env) waitLive(timeout time.Duration, devs []string, polls int) {
 }
 
 // checkCounterSeries asserts, for every counter tag of devs, that the stored
-// rows have no duplicate times, no gap above maxGap, and that the four tags of
+// rows have no duplicate times, no gap above maxGap, and that the energy-block tags of
 // one device have the same number of rows (a slow poll writes all four). It
 // returns the total number of counter_reading rows of devs.
 func (e *env) checkCounterSeries(devs []string, maxGap time.Duration) int {
@@ -429,10 +429,14 @@ func (e *env) checkCounterSeries(devs []string, maxGap time.Duration) int {
 				worst = max(worst, times[i].Sub(times[i-1]))
 			}
 			assert.LessOrEqual(e.t, worst, maxGap, "%s/%s: gap in counter_reading", d, tag)
-			if perDevice < 0 {
-				perDevice = len(times)
+			// e_app_del is polled in its own block, so its row count may differ
+			// from the energy block's (e.g. after buffer eviction).
+			if tag != "e_app_del" {
+				if perDevice < 0 {
+					perDevice = len(times)
+				}
+				assert.Equal(e.t, perDevice, len(times), "%s/%s: tags of one device have different row counts", d, tag)
 			}
-			assert.Equal(e.t, perDevice, len(times), "%s/%s: tags of one device have different row counts", d, tag)
 			total += len(times)
 		}
 	}

@@ -69,7 +69,7 @@ func TestDev(t *testing.T) {
 			t.Errorf("pf %+v", pf)
 		}
 		tags := r.AllTags(d.ID)
-		if len(tags) != 28 {
+		if len(tags) != 35 {
 			t.Fatalf("tags=%d", len(tags))
 		}
 		seen := map[string]bool{}
@@ -128,7 +128,7 @@ func TestDisabledExcluded(t *testing.T) {
 	if len(all) != 4 || all[1].ID != cfg.Devices[1].ID || all[1].Enabled {
 		t.Errorf("all=%v", len(all))
 	}
-	if len(r.AllTags(all[1].ID)) != 28 {
+	if len(r.AllTags(all[1].ID)) != 35 {
 		t.Error("disabled device should still sync tags")
 	}
 

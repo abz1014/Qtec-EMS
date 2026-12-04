@@ -144,8 +144,8 @@ func TestSyncFromRealConfig(t *testing.T) {
 	if err := s.Sync(context.Background(), storage.SpecFromRegistry(cfg, reg)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, conn, `SELECT count(*) FROM tag`); n != 4*28 {
-		t.Fatalf("tags = %d, want %d", n, 4*28)
+	if n := count(t, conn, `SELECT count(*) FROM tag`); n != 4*35 {
+		t.Fatalf("tags = %d, want %d", n, 4*35)
 	}
 }
 

@@ -29,6 +29,7 @@ var analogDefaults = map[string]float64{
 	"p_a": 2, "p_b": 2, "p_c": 2, "p_total": 6,
 	"q_total": 1.5, "s_total": 6.5, "pf_total": 0.92, "freq": 50,
 	"p_dmd_present": 6, "p_dmd_peak": 12,
+	"thd_i_a": 8, "thd_i_b": 8, "thd_i_c": 8, "thd_v_an": 2, "thd_v_bn": 2, "thd_v_cn": 2,
 	"pf_total_lead": 0, // derived: 0.92 is a lagging power factor
 }
 

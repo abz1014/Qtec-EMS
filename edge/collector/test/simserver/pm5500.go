@@ -4,8 +4,7 @@ import "math"
 
 func float32bits(v float32) uint32 { return math.Float32bits(v) }
 
-// LoadPM5500Defaults sets the 27 PM5500 register tags of the Phase 2a
-// template (1-based register numbers) to plausible values on unit.
+// LoadPM5500Defaults sets the PM5500 register tags of the template (1-based register numbers) to plausible values on unit.
 func LoadPM5500Defaults(s *Server, unit uint8) {
 	f := func(reg uint16, v float32) { s.SetFloat32(unit, reg, v) }
 	// Currents (A)
@@ -39,7 +38,15 @@ func LoadPM5500Defaults(s *Server, unit uint8) {
 	s.SetInt64(unit, 3208, 1000)
 	s.SetInt64(unit, 3220, 345678)
 	s.SetInt64(unit, 3224, 2000)
+	s.SetInt64(unit, 3236, 1500000) // apparent energy import (VAh), UNVERIFIED address
 	// Demand (kW): present, peak
 	f(3766, 6)
 	f(3770, 12)
+	// THD (%), UNVERIFIED addresses: current L1-L3, voltage L-N L1-L3
+	f(21300, 8)
+	f(21302, 8)
+	f(21304, 8)
+	f(21320, 2)
+	f(21322, 2)
+	f(21324, 2)
 }

@@ -31,8 +31,8 @@ func TestShippedFilesLoad(t *testing.T) {
 			require.NoError(t, err)
 			tpl := cfg.Template("schneider_pm5500")
 			require.NotNil(t, tpl)
-			assert.Len(t, tpl.Tags, 27)
-			assert.Len(t, tpl.Blocks, 3)
+			assert.Len(t, tpl.Tags, 34)
+			assert.Len(t, tpl.Blocks, 5)
 			assert.Equal(t, 125, tpl.MaxBlock)
 			for _, tg := range tpl.Tags {
 				assert.True(t, tg.Verify, tg.Key)

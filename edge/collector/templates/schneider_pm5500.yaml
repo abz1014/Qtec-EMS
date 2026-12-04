@@ -22,6 +22,15 @@ blocks:
   - {name: basic,  function: 3, start: 3000, count: 112, rate: fast}
   - {name: energy, function: 3, start: 3204, count: 24,  rate: slow}
   - {name: demand, function: 3, start: 3764, count: 8,   rate: slow}
+  # UNVERIFIED (EMS plan B1.3 / X0.4): apparent energy is in its own block so an
+  # unverified address can never break the verified energy block above.
+  - {name: apparent, function: 3, start: 3236, count: 4,  rate: slow}
+  # UNVERIFIED (EMS plan B1.3 / X0.4): the register list xlsx is not in the repo,
+  # so the thd block start/count and every thd_* address below are from the
+  # PM5500 harmonics map as recalled, NOT checked against the list. Confirm
+  # against PM556x_PublicModbusRegisterList_10th_August-23.xlsx and on real
+  # hardware (soak sign-off EMS-DOC-001 R-01) before relying on these values.
+  - {name: thd,    function: 3, start: 21300, count: 26,  rate: slow}
 
 tags:
   # Currents
@@ -57,6 +66,20 @@ tags:
   - {key: e_act_rec,   block: energy, addr: 3208, type: int64, unit: Wh,   counter: true, verify: true}
   - {key: e_react_del, block: energy, addr: 3220, type: int64, unit: VARh, counter: true, verify: true}
   - {key: e_react_rec, block: energy, addr: 3224, type: int64, unit: VARh, counter: true, verify: true}
+  # UNVERIFIED address: apparent energy import (kVAh) at 3236, INT64 VAh, in
+  # its own block (apparent) separate from the verified energy block.
+  - {key: e_app_del,   block: apparent, addr: 3236, type: int64, unit: VAh,  counter: true, verify: true}
   # Demand
   - {key: p_dmd_present, block: demand, addr: 3766, type: float32, unit: kW, verify: true}
   - {key: p_dmd_peak,    block: demand, addr: 3770, type: float32, unit: kW, verify: true}
+  # Total harmonic distortion, FLOAT32 in percent (no scaling). All UNVERIFIED
+  # addresses, see the thd block comment above. Neutral current THD and the
+  # averages are not mapped (PqTab shows only the keys a template provides).
+  # Current demand (i_dmd_present / i_dmd_peak) is NOT added: no address is
+  # available to verify against.
+  - {key: thd_i_a,  block: thd, addr: 21300, type: float32, unit: "%", min: 0, max: 100, verify: true}
+  - {key: thd_i_b,  block: thd, addr: 21302, type: float32, unit: "%", min: 0, max: 100, verify: true}
+  - {key: thd_i_c,  block: thd, addr: 21304, type: float32, unit: "%", min: 0, max: 100, verify: true}
+  - {key: thd_v_an, block: thd, addr: 21320, type: float32, unit: "%", min: 0, max: 100, verify: true}
+  - {key: thd_v_bn, block: thd, addr: 21322, type: float32, unit: "%", min: 0, max: 100, verify: true}
+  - {key: thd_v_cn, block: thd, addr: 21324, type: float32, unit: "%", min: 0, max: 100, verify: true}
