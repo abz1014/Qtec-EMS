@@ -234,7 +234,8 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
       firstUtility = false;
     }
     // feeder wire from the supply line (or the top) down to the transformer or the bus
-    nodes.push(<path key={`${k}-t0`} className="dg-w" d={`M${cxI} 16V52`} />);
+    // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
+    if (b.supply) nodes.push(<path key={`${k}-t0`} className="dg-w" d={`M${cxI} 16V52`} />);
     if (b.transformer) {
       const t = b.transformer;
       nodes.push(
