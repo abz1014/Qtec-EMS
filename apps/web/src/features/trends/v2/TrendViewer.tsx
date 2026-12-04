@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useSiteSettings } from '@/shared/api/queries';
-import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { useHierarchyData } from './useHierarchyData';
 import { alignBatch, emptyMessage, LIVE_MS, useNow, useTrendBatch } from './batch';
 import {
   axisLabel,
@@ -22,8 +22,7 @@ import { trendLineOption } from './trendOption';
 
 /** Site root node id (the batch API reads its Total meter). */
 export function useSiteNodeId(): string | undefined {
-  const h = useHierarchy();
-  return h.data?.nodes.find((n) => n.kind === 'site')?.id;
+  return useHierarchyData()?.nodes.find((n) => n.kind === 'site')?.id;
 }
 
 /** One system trend: period select, legend with latest values, zoomable line chart, CSV. */

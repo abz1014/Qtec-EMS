@@ -3,7 +3,7 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
-import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { useHierarchyData } from './useHierarchyData';
 import { alignBatch, LIVE_MS, useNow, useTrendBatch } from './batch';
 import {
   axisLabel,
@@ -41,8 +41,8 @@ export const QTY: Record<string, Qty> = {
 
 /** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
-  const h = useHierarchy();
-  return useMemo(() => builderMeters(h.data), [h.data]);
+  const h = useHierarchyData();
+  return useMemo(() => builderMeters(h), [h]);
 }
 
 /** The first selection: the total meter plus the next two (mockup). */

@@ -15,8 +15,8 @@ export interface MeterRow {
 
 /** Meters the builder offers: enabled devices placed in the tree (retired ones are never offered), in tree order. */
 export function builderMeters(h: HierarchyResponse | undefined): MeterRow[] {
-  if (!h) return [];
-  const retired = new Set(h.retired.map((r) => r.id));
+  if (!h?.nodes) return [];
+  const retired = new Set((h.retired ?? []).map((r) => r.id));
   return h.nodes
     .filter((n) => n.kind === 'meter' && n.deviceId && !retired.has(n.deviceId))
     .map((n) => ({ deviceId: n.deviceId!, name: n.name, isTotal: n.isTotal }));
@@ -29,10 +29,10 @@ export function builderMeters(h: HierarchyResponse | undefined): MeterRow[] {
  * the whole plant, not a bar, and a retired meter directly under the site is dropped before resolving.
  */
 export function stackSources(h: HierarchyResponse | undefined): ResolvedSource[] {
-  if (!h) return [];
+  if (!h || !Array.isArray(h.nodes) || !Array.isArray(h.retired)) return [];
   const root = h.nodes.find((n) => n.parentId === null);
   if (!root) return [];
-  const retired = new Set(h.retired.map((r) => r.id));
+  const retired = new Set((h.retired ?? []).map((r) => r.id));
   const kids = new Map<string, HierarchyNode[]>();
   for (const n of h.nodes)
     if (n.parentId) kids.set(n.parentId, [...(kids.get(n.parentId) ?? []), n]);

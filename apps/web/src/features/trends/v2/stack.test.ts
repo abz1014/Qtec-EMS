@@ -120,3 +120,15 @@ describe('emptyMessage', () => {
     expect(emptyMessage({ errors: [] })).toBe('No data in this period.');
   });
 });
+
+describe('partial hierarchy answers', () => {
+  it('a response without nodes (stubbed or still loading) yields no meters and no bars', () => {
+    const bad = {} as unknown as Parameters<typeof builderMeters>[0];
+    expect(builderMeters(bad)).toEqual([]);
+    expect(stackSources(bad)).toEqual([]);
+    const noRetired = { ...testHierarchy(), retired: undefined } as unknown as Parameters<
+      typeof builderMeters
+    >[0];
+    expect(stackSources(noRetired)).toEqual([]);
+  });
+});
