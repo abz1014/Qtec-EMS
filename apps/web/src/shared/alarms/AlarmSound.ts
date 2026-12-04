@@ -1,0 +1,164 @@
+import { createStore, useStore } from 'zustand';
+import { alarmStore as appAlarmStore } from './store';
+import type { AlarmState } from './store';
+import type { StoreApi } from 'zustand';
+
+/** localStorage keys. Sound is off until the user enables it (browsers need a gesture to allow audio). */
+export const SOUND_ENABLED_KEY = 'ems.alarm.sound';
+export const SOUND_MUTED_KEY = 'ems.alarm.mute';
+export const SOUND_MEDIUM_KEY = 'ems.alarm.sound.medium';
+
+export interface SoundState {
+  enabled: boolean;
+  muted: boolean;
+  /** Also sound for new Medium alarms (default: High only). */
+  medium: boolean;
+  enable: () => void;
+  disable: () => void;
+  setMuted: (m: boolean) => void;
+  setMedium: (m: boolean) => void;
+}
+
+/** Minimal slice of the Web Audio API so tests can substitute it. */
+export interface AudioLike {
+  state?: string;
+  currentTime: number;
+  destination: unknown;
+  resume?: () => Promise<void>;
+  createOscillator: () => {
+    type: string;
+    frequency: { value: number };
+    connect: (n: unknown) => void;
+    start: (t?: number) => void;
+    stop: (t?: number) => void;
+  };
+  createGain: () => {
+    gain: {
+      value: number;
+      setValueAtTime: (v: number, t: number) => void;
+      exponentialRampToValueAtTime: (v: number, t: number) => void;
+    };
+    connect: (n: unknown) => void;
+  };
+}
+
+function read(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+function write(key: string, on: boolean): void {
+  try {
+    if (on) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
+  } catch {
+    /* storage blocked: the choice lasts for this page only */
+  }
+}
+
+export function createSoundStore() {
+  return createStore<SoundState>()((set) => ({
+    enabled: read(SOUND_ENABLED_KEY),
+    muted: read(SOUND_MUTED_KEY),
+    medium: read(SOUND_MEDIUM_KEY),
+    enable: () => {
+      write(SOUND_ENABLED_KEY, true);
+      set({ enabled: true });
+    },
+    disable: () => {
+      write(SOUND_ENABLED_KEY, false);
+      set({ enabled: false });
+    },
+    setMuted: (muted) => {
+      write(SOUND_MUTED_KEY, muted);
+      set({ muted });
+    },
+    setMedium: (medium) => {
+      write(SOUND_MEDIUM_KEY, medium);
+      set({ medium });
+    },
+  }));
+}
+
+export const soundStore = createSoundStore();
+
+export function useAlarmSound<T>(selector: (s: SoundState) => T): T {
+  return useStore(soundStore, selector);
+}
+
+let ctx: AudioLike | null = null;
+function audio(): AudioLike | null {
+  if (ctx) return ctx;
+  const Ctor =
+    typeof window === 'undefined'
+      ? undefined
+      : ((window as unknown as { AudioContext?: new () => AudioLike }).AudioContext ??
+        (window as unknown as { webkitAudioContext?: new () => AudioLike }).webkitAudioContext);
+  if (!Ctor) return null;
+  try {
+    ctx = new Ctor();
+  } catch {
+    ctx = null;
+  }
+  return ctx;
+}
+
+/** Two short beeps; the pitch tells High (high) from Medium (lower). Returns false if nothing played. */
+export function playBeep(
+  priority: 'high' | 'medium',
+  getAudio: () => AudioLike | null = audio,
+): boolean {
+  const a = getAudio();
+  if (!a) return false;
+  if (a.state === 'suspended') void a.resume?.().catch(() => undefined);
+  const freq = priority === 'high' ? 880 : 587;
+  for (let i = 0; i < 2; i += 1) {
+    const t = a.currentTime + i * 0.28;
+    const osc = a.createOscillator();
+    const g = a.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    osc.connect(g);
+    g.connect(a.destination);
+    osc.start(t);
+    osc.stop(t + 0.24);
+  }
+  return true;
+}
+
+/** What to play for a counts change: a new High, else (if allowed) a new Medium; nothing on the first frame. */
+export function soundFor(
+  prev: AlarmState['counts'],
+  next: AlarmState['counts'],
+  medium: boolean,
+): 'high' | 'medium' | null {
+  if (!prev || !next) return null;
+  if (next.high > prev.high) return 'high';
+  if (medium && next.medium > prev.medium) return 'medium';
+  return null;
+}
+
+/**
+ * Starts the listener: sounds on a new High (or Medium if enabled) while sound is enabled and not muted.
+ * Returns the unsubscribe function.
+ */
+export function startAlarmSound(
+  alarms: StoreApi<AlarmState> = appAlarmStore,
+  sound: StoreApi<SoundState> = soundStore,
+  play: (p: 'high' | 'medium') => unknown = playBeep,
+): () => void {
+  let prev = alarms.getState().counts;
+  return alarms.subscribe((s) => {
+    const next = s.counts;
+    if (next === prev) return;
+    const st = sound.getState();
+    const which = st.enabled && !st.muted ? soundFor(prev, next, st.medium) : null;
+    prev = next;
+    if (which) play(which);
+  });
+}
