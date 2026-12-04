@@ -105,7 +105,7 @@ export function DayCostView({
   stacked,
 }: ViewProps & { stacked: boolean }) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { target, ids } = useCostTarget(doc, sources);
+  const { target, ids, failed } = useCostTarget(doc, sources);
   const grain = period.grain === 'month' ? 'month' : 'day';
   const q = useCost({
     nodeIds: ids,
@@ -146,6 +146,7 @@ export function DayCostView({
   }, [buckets, cost, grain]);
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([q]);
@@ -182,7 +183,7 @@ export function DayCostView({
 /** The four components of the period total as a pie (mockup `pie`). Also the Plant Summary breakdown. */
 export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { target, ids } = useCostTarget(doc, sources);
+  const { target, ids, failed } = useCostTarget(doc, sources);
   const q = useCost({
     nodeIds: ids,
     range: target.state === 'ready' ? period.current : null,
@@ -206,6 +207,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
   }, [totals, cost]);
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([q]);
@@ -241,7 +243,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
  */
 export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { h, target, ids } = useCostTarget(doc, sources);
+  const { h, target, ids, failed } = useCostTarget(doc, sources);
   const areas = useMemo(() => (h.data ? areaNodes(h.data, ids) : []), [h.data, ids]);
   const ready = target.state === 'ready';
   const total = useCost({ nodeIds: ids, range: ready ? period.current : null, grain: 'total' });
@@ -288,6 +290,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   );
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([h, total, ...(total.data?.configured ? parts : [])]);
