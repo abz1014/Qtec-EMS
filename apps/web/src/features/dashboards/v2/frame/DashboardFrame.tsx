@@ -88,6 +88,8 @@ function GadgetCell({
   // A saved change of the document's default period (after an edit) resets the view choice.
   useEffect(() => setPeriod(initial), [initial]);
   const hasPeriods = (g.periods?.length ?? 0) > 0;
+  // A gadget with a period but no picker still shows its range line (the mockup does); weather has none.
+  const showRange = g.type !== 'weather';
   const def = getV2Gadget(g.type);
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
@@ -108,7 +110,8 @@ function GadgetCell({
           }
         : {})}
       periods={g.periods ?? []}
-      {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
+      {...((hasPeriods || showRange) && period ? { period } : {})}
+      {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
       {...(g.trendId ? { trendId: g.trendId } : {})}
       {...(now != null ? { now } : {})}
       {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
