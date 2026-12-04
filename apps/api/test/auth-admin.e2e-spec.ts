@@ -382,9 +382,9 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const future = encodeURIComponent(new Date(Date.now() + 3_600_000).toISOString());
       expect((await get(`from=${future}`)).events).toEqual([]);
       expect((await get(`to=${encodeURIComponent('2000-01-01T00:00:00Z')}`)).events).toEqual([]);
-      const p1 = await get('action=user_create&limit=1');
+      const p1 = await get('limit=1');
       expect(p1.events).toHaveLength(1);
-      const p2 = await get(`action=user_create&limit=1&before=${p1.nextBefore}`);
+      const p2 = await get(`limit=1&before=${p1.nextBefore}`);
       expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[0].id));
       for (const bad of [
         'from=x',

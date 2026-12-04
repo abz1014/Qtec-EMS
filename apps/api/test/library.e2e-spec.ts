@@ -306,7 +306,7 @@ describe('library e2e', () => {
   });
 
   it('writes are audited', async () => {
-    const events = await app.get(AuditRepository).list(100);
+    const events = await app.get(AuditRepository).list({ limit: 100 });
     const actions = events.map((e) => e.action);
     for (const a of ['library_create', 'library_update', 'library_rename', 'library_delete']) {
       expect(actions).toContain(a);
