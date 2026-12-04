@@ -164,6 +164,32 @@ describe('BalanceService numbers', () => {
   });
 });
 
+describe('planBalance: supply and transformer levels are transparent', () => {
+  const nested = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('util', 'plant', 'supply'),
+    n('tx', 'util', 'transformer'),
+    n('inc', 'tx', 'meter', { deviceId: 'd-inc', isTotal: true }),
+    n('area-1', 'tx', 'area'),
+    n('a1-total', 'area-1', 'meter', { deviceId: 'd-a1', isTotal: true }),
+    n('f1', 'area-1', 'feeder'),
+    n('f1-m', 'f1', 'meter', { deviceId: 'd-f1' }),
+    n('area-2', 'tx', 'area'),
+    n('x', 'area-2', 'meter', { deviceId: 'd-x' }),
+    n('y', 'area-2', 'meter', { deviceId: 'd-y' }),
+    n('m', 'tx', 'meter', { deviceId: 'd-m' }),
+    n('empty', 'tx', 'area'),
+  ]);
+  it('balances the site exactly like the same tree without the two nodes', () => {
+    expect(planBalance(nested, 'plant')).toEqual(planBalance(tree, 'plant'));
+    expect(planBalance(nested, 'area-1')).toEqual(planBalance(tree, 'area-1'));
+  });
+  it('has no plan for a supply or transformer node', () => {
+    expect(planBalance(nested, 'util')).toBeNull();
+    expect(planBalance(nested, 'tx')).toBeNull();
+  });
+});
+
 describe('planBalance: non-metered kinds', () => {
   const withTx = layoutHierarchy([
     n('plant', null, 'site'),

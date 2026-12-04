@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeSource, resolvedDeviceIds, resolveSources } from './resolveSources';
+import { describeSource, pruneNested, resolvedDeviceIds, resolveSources } from './resolveSources';
 import { testHierarchy } from './fixtures';
 
 const h = testHierarchy();
@@ -55,39 +55,41 @@ describe('resolveSources', () => {
 });
 
 describe('non-metered kinds', () => {
-  // Defensive: even a (invalid) meter below a transformer must never be counted in its ancestor.
+  // site-level shape: a (area) -> tx (transformer, as stored by a hierarchy that allows it) -> txm (meter).
+  const node = (
+    id: string,
+    parentId: string,
+    kind: string,
+    deviceId: string | null,
+    path: string,
+  ) => ({
+    id,
+    parentId,
+    kind,
+    name: id.toUpperCase(),
+    deviceId,
+    isTotal: false,
+    sortOrder: 99,
+    path,
+    depth: 2,
+  });
   const withTx = {
     ...h,
     nodes: [
       ...h.nodes,
-      {
-        id: 'tx',
-        parentId: 'a',
-        kind: 'transformer',
-        name: 'TX',
-        deviceId: null,
-        isTotal: false,
-        sortOrder: 99,
-        path: '/s/a/tx/',
-        depth: 2,
-      },
-      {
-        id: 'txm',
-        parentId: 'tx',
-        kind: 'meter',
-        name: 'TXM',
-        deviceId: 'd-tx',
-        isTotal: false,
-        sortOrder: 0,
-        path: '/s/a/tx/txm/',
-        depth: 3,
-      },
+      node('tx', 'a', 'transformer', null, '/s/a/tx/'),
+      node('txm', 'tx', 'meter', 'd-tx', '/s/a/tx/txm/'),
     ],
   } as typeof h;
-  it('a supply or transformer never contributes a meter to its ancestor', () => {
-    expect(resolveSources(['a'], withTx)[0]!.deviceIds).toEqual(['d1', 'd2']);
+  it('looks through a transformer: a meter under it counts once for its metered ancestor', () => {
+    const ids = resolveSources(['a'], withTx)[0]!.deviceIds;
+    expect([...ids].sort()).toEqual(['d-tx', 'd1', 'd2']);
+    expect(new Set(ids).size).toBe(ids.length);
   });
   it('selecting a transformer itself reads nothing', () => {
     expect(resolveSources(['tx'], withTx)[0]).toMatchObject({ mode: 'empty', deviceIds: [] });
+  });
+  it('ancestor wins: a node and a meter below the transformer are never summed together', () => {
+    expect(pruneNested(['a', 'txm'], withTx)).toEqual(['a']);
   });
 });
