@@ -26,8 +26,8 @@ func TestSpecFromRegistry(t *testing.T) {
 		t.Fatalf("devices = %d, want 4", len(spec.Devices))
 	}
 	for _, d := range spec.Devices {
-		if len(d.Tags) != 35 {
-			t.Errorf("%s: %d tags, want 35", d.ID, len(d.Tags))
+		if len(d.Tags) != 44 {
+			t.Errorf("%s: %d tags, want 44", d.ID, len(d.Tags))
 		}
 		if d.Connection == "" || d.Template == "" || d.UnitID == 0 {
 			t.Errorf("%s incomplete: %+v", d.ID, d)
@@ -38,8 +38,8 @@ func TestSpecFromRegistry(t *testing.T) {
 				counters++
 			}
 		}
-		if counters != 5 {
-			t.Errorf("%s: %d counters, want 5", d.ID, counters)
+		if counters != 7 {
+			t.Errorf("%s: %d counters, want 7", d.ID, counters)
 		}
 	}
 }

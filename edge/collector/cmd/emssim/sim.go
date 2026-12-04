@@ -26,13 +26,17 @@ const (
 	regPDmdPresent, regPDmdPeak         = 3766, 3770
 )
 
-// UNVERIFIED register numbers (not checked against the Schneider register
-// list; see templates/schneider_pm5500.yaml): apparent energy import and the
-// THD points. Keep in step with the template.
+// Apparent energy (INT64 VAh) and THD (FLOAT32 %) register numbers, as printed
+// in the Schneider register list (demo-run/pm556x-registers.md). Keep in step
+// with templates/schneider_pm5500.yaml.
 const (
-	regEAppDel                      = 3236
-	regThdIA, regThdIB, regThdIC    = 21300, 21302, 21304
-	regThdVAN, regThdVBN, regThdVCN = 21320, 21322, 21324
+	regEAppDel, regEAppRec, regEAppSum, regEAppNet = 3236, 3240, 3244, 3248
+
+	regThdIA, regThdIB, regThdIC, regThdIN = 21300, 21302, 21304, 21306
+	regThdVAB, regThdVBC, regThdVCA        = 21322, 21324, 21326
+	regThdVLL                              = 21328
+	regThdVAN, regThdVBN, regThdVCN        = 21330, 21332, 21334
+	regThdVLN                              = 21338
 )
 
 // variationAmp is the +-0.5 % sine variation applied to V, I and P.
@@ -59,6 +63,7 @@ type meter struct {
 	eActDel, eActRec     int64
 	eReactDel, eReactRec int64
 	eAppDel              int64 // VAh
+	eAppRec              int64 // VAh, static like eActRec
 	remActDel            float64
 	remReactDel          float64
 	remAppDel            float64
@@ -119,6 +124,7 @@ func NewSim(srv *simserver.Server, units []uint8) *Sim {
 			eReactDel: 345678 + int64(offsetIndex(u))*10000,
 			eReactRec: 2000 + int64(offsetIndex(u))*10,
 			eAppDel:   1500000 + int64(offsetIndex(u))*100000,
+			eAppRec:   1100 + int64(offsetIndex(u))*10,
 		}
 		s.meters[u] = m
 		s.order = append(s.order, u)
@@ -333,6 +339,9 @@ func (s *Sim) publish(m *meter) {
 	s.srv.SetInt64(m.id, regEReactDel, m.eReactDel)
 	s.srv.SetInt64(m.id, regEReactRec, m.eReactRec)
 	s.srv.SetInt64(m.id, regEAppDel, m.eAppDel)
+	s.srv.SetInt64(m.id, regEAppRec, m.eAppRec)
+	s.srv.SetInt64(m.id, regEAppSum, m.eAppDel+m.eAppRec)
+	s.srv.SetInt64(m.id, regEAppNet, m.eAppDel-m.eAppRec)
 	s.publishThd(m)
 	if m.prof != nil {
 		f(regPDmdPresent, m.prof.dmd)
@@ -342,30 +351,52 @@ func (s *Sim) publish(m *meter) {
 	f(regPDmdPeak, m.peakDmd)
 }
 
-// Plausible THD bands: voltage 1.5..4 %, current 5..15 %. Each phase drifts
-// slowly and smoothly around the middle of its band with a per-meter and
+// Plausible THD bands: voltage 1.5..4 %, current 5..25 % (current distortion
+// rises with load). Each phase drifts slowly and smoothly with a per-meter and
 // per-phase offset, so meters and phases differ.
 const (
 	thdVMid, thdVAmp = 2.75, 1.25
-	thdIMid, thdIAmp = 10.0, 5.0
+	thdILo, thdIHi   = 5.0, 25.0
 )
 
-// thdValue returns the THD of phase ph (0..2) of m at the current simulated
-// time. mid +- amp, never outside the band.
+// thdValue returns the voltage THD of phase ph (0..2) of m at the current
+// simulated time. mid +- amp, never outside the band.
 func (s *Sim) thdValue(m *meter, ph int, mid, amp, period float64) float64 {
 	return mid + amp*math.Sin(2*math.Pi*s.t/period+m.phase+float64(ph)*2.1)
 }
 
+// thdCurrent returns the current THD of phase ph: 5 % at no load rising to
+// about 23 % at 1.5x the nominal load, plus a +-2 % drift, inside 5..25 %.
+func (s *Sim) thdCurrent(m *meter, ph int) float64 {
+	lf := 0.0
+	if m.pKW > 0 {
+		lf = math.Min(math.Max(m.pTotal/(m.pKW*1.5), 0), 1)
+	}
+	v := thdILo + 16*lf + 2*math.Sin(2*math.Pi*s.t/300+m.phase+float64(ph)*2.1)
+	return math.Min(math.Max(v, thdILo), thdIHi)
+}
+
 // publishThd writes the voltage and current THD registers (percent). Caller
-// holds s.mu.
+// holds s.mu. Registers 21336 and 21354 are left unmapped like the meter.
 func (s *Sim) publishThd(m *meter) {
 	f := func(reg uint16, v float64) { s.srv.SetFloat32(m.id, reg, float32(v)) }
 	for ph, r := range []uint16{regThdIA, regThdIB, regThdIC} {
-		f(r, s.thdValue(m, ph, thdIMid, thdIAmp, 300))
+		f(r, s.thdCurrent(m, ph))
 	}
+	f(regThdIN, math.Min(s.thdCurrent(m, 0)*0.4, thdIHi))
+	var ll, ln float64
+	for ph, r := range []uint16{regThdVAB, regThdVBC, regThdVCA} {
+		v := s.thdValue(m, ph, thdVMid, thdVAmp, 420)
+		ll += v / 3
+		f(r, v)
+	}
+	f(regThdVLL, ll)
 	for ph, r := range []uint16{regThdVAN, regThdVBN, regThdVCN} {
-		f(r, s.thdValue(m, ph, thdVMid, thdVAmp, 420))
+		v := s.thdValue(m, ph, thdVMid, thdVAmp, 420)
+		ln += v / 3
+		f(r, v)
 	}
+	f(regThdVLN, ln)
 }
 
 // Result is the outcome of Apply.
