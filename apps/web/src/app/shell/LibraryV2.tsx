@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Ico } from './icons';
-import { LIBRARY_SPECS, type LibFolder, type LibItem, type V2Route } from './librarySpec';
-import { PopMenu } from './PopMenu';
+import { type LibFolder, type LibItem, type V2Route } from './librarySpec';
+import { PopMenu, type PopItem } from './PopMenu';
+import { ConfirmDialog } from './library/ConfirmDialog';
+import {
+  NO_ID_REASON,
+  SYSTEM_REASON,
+  useLibraryWrites,
+  writeError,
+  type LibraryCallbacks,
+} from './library/actions';
+import { useLibrarySource, type LibrarySource } from './library/sources';
 
 const KEY = 'ems.lib.collapsed';
 
@@ -32,12 +41,24 @@ const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =
 export function LibraryV2({
   route,
   onCollapsed,
+  source,
+  actions = {},
 }: {
   route: V2Route;
   onCollapsed: (c: boolean) => void;
+  /** Rows per tab. Defaults to the tab's own source (static system items plus stored user items). */
+  source?: LibrarySource | null;
+  actions?: LibraryCallbacks;
 }) {
-  const spec = LIBRARY_SPECS[route.tab];
+  const own = useLibrarySource(route.tab);
+  const src = source === undefined ? own : source;
+  const spec = src?.spec;
+  const folders = src ? src.folders() : [];
+  const writes = useLibraryWrites();
   const nav = useNavigate();
+  const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
+  const [confirmDel, setConfirmDel] = useState<LibItem | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
   const [q, setQ] = useState('');
   const [level, setLevel] = useState<'items' | 'folders'>('items');
   const [folderId, setFolderId] = useState<string | null>(route.folder);
@@ -47,10 +68,84 @@ export function LibraryV2({
     setFolderId(route.folder);
     setLevel('items');
   }, [route.tab, route.folder]);
-  useEffect(() => setQ(''), [route.tab]);
+  useEffect(() => {
+    setQ('');
+    setRenaming(null);
+    setMsg(null);
+  }, [route.tab]);
 
-  if (!spec) return null;
+  if (!spec || folders.length === 0) return null;
   const nameLower = q.trim().toLowerCase();
+
+  const commitRename = async (item: LibItem, value: string) => {
+    const name = value.trim();
+    setRenaming(null);
+    if (!name || name === item.name) return;
+    try {
+      await writes.renameItem(item, name);
+      setMsg(null);
+    } catch (err) {
+      setMsg({ kind: 'error', text: writeError(err, 'rename') });
+    }
+  };
+  const run = async (verb: string, done: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      setMsg({ kind: 'ok', text: done });
+    } catch (err) {
+      setMsg({ kind: 'error', text: writeError(err, verb) });
+    }
+  };
+  const copyToMy = (item: LibItem) =>
+    actions.onCopyToMy
+      ? void actions.onCopyToMy(item)
+      : void run('copy', 'Copied to My Dashboards.', () =>
+          writes.copyItem(item, `Copy of ${item.name}`),
+        );
+
+  const menuFor = (key: string, item: LibItem): PopItem[] => {
+    if (item.system) {
+      const canCopy = Boolean(actions.onCopyToMy ?? item.apiId);
+      return [
+        ...(spec?.tab === 'dashboards'
+          ? [
+              {
+                label: 'Copy to My Dashboards',
+                disabled: !canCopy,
+                title: canCopy ? undefined : 'Available once system dashboards are stored.',
+                onClick: () => copyToMy(item),
+              },
+              { label: '', sep: true },
+            ]
+          : []),
+        { label: 'Rename', disabled: true, title: SYSTEM_REASON },
+        { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
+      ];
+    }
+    const noId = !item.apiId;
+    return [
+      {
+        label: 'Rename',
+        disabled: noId,
+        title: noId ? NO_ID_REASON : undefined,
+        onClick: () => setRenaming({ key, value: item.name }),
+      },
+      {
+        label: 'Duplicate',
+        disabled: noId,
+        title: noId ? NO_ID_REASON : undefined,
+        onClick: () =>
+          void run('duplicate', 'Duplicated.', () => writes.copyItem(item, `Copy of ${item.name}`)),
+      },
+      {
+        label: 'Delete',
+        danger: true,
+        disabled: noId,
+        title: noId ? NO_ID_REASON : undefined,
+        onClick: () => setConfirmDel(item),
+      },
+    ];
+  };
 
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
     const href = hrefFor(spec.tab, spec.flat, folder, item);
@@ -58,37 +153,56 @@ export function LibraryV2({
       ? route.item === item.id
       : route.folder === folder.id && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;
+    const key = `${folder.id}/${item.id}`;
+    const editing = renaming?.key === key;
     return (
-      <div key={`${folder.id}/${item.id}`} className={`lib-row${active ? ' active' : ''}`}>
-        <Link
-          to={href}
-          className="lib-link"
-          aria-current={active ? 'page' : undefined}
-          title={label}
-          onKeyDown={(e) => {
-            // A link activates on Enter only; the mockup's rows also take Space.
-            if (e.key === ' ') {
-              e.preventDefault();
-              nav(href);
-            }
-          }}
-        >
-          <span className="lib-ico">
-            <Ico name={item.noNumber ? 'plus' : 'grid'} size={14} />
-          </span>
-          <span className="lib-name">{label}</span>
-          {item.badge && <span className="lib-badge">{item.badge}</span>}
-          {showFolder && <span className="lib-folder">{folder.name}</span>}
-        </Link>
+      <div key={key} className={`lib-row${active ? ' active' : ''}`}>
+        {editing ? (
+          <>
+            <span className="lib-ico">
+              <Ico name="grid" size={14} />
+            </span>
+            <input
+              className="lib-rename"
+              aria-label={`Rename ${item.name}`}
+              value={renaming.value}
+              autoFocus
+              onChange={(e) => setRenaming({ key, value: e.target.value })}
+              onBlur={() => setRenaming(null)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') setRenaming(null);
+                if (e.key === 'Enter') void commitRename(item, renaming.value);
+              }}
+            />
+          </>
+        ) : (
+          <Link
+            to={href}
+            className="lib-link"
+            aria-current={active ? 'page' : undefined}
+            title={label}
+            onKeyDown={(e) => {
+              // A link activates on Enter only; the mockup's rows also take Space.
+              if (e.key === ' ') {
+                e.preventDefault();
+                nav(href);
+              }
+            }}
+          >
+            <span className="lib-ico">
+              <Ico name={item.noNumber ? 'plus' : 'grid'} size={14} />
+            </span>
+            <span className="lib-name">{label}</span>
+            {item.badge && <span className="lib-badge">{item.badge}</span>}
+            {showFolder && <span className="lib-folder">{folder.name}</span>}
+          </Link>
+        )}
         <PopMenu
           label={`More actions for ${item.name}`}
           triggerClass="lib-kebab"
           trigger={<Ico name="kebab" />}
-          items={[
-            { label: 'Rename', disabled: true },
-            { label: 'Duplicate', disabled: true },
-            { label: 'Delete', danger: true, disabled: true },
-          ]}
+          items={menuFor(key, item)}
         />
       </div>
     );
@@ -96,7 +210,7 @@ export function LibraryV2({
 
   const list = () => {
     if (nameLower) {
-      const rows = spec.folders.flatMap((f) =>
+      const rows = folders.flatMap((f) =>
         f.items
           .map((item, i) => ({ item, i }))
           .filter(({ item }) => item.name.toLowerCase().includes(nameLower))
@@ -104,9 +218,9 @@ export function LibraryV2({
       );
       return rows.length ? rows : <div className="lib-empty">No matches</div>;
     }
-    if (spec.flat) return spec.folders[0]!.items.map((item, i) => row(spec.folders[0]!, item, i));
+    if (spec.flat) return folders[0]!.items.map((item, i) => row(folders[0]!, item, i));
     if (level === 'folders') {
-      return spec.folders.map((f) => (
+      return folders.map((f) => (
         <div
           key={f.id}
           className="lib-row folder"
@@ -133,13 +247,13 @@ export function LibraryV2({
         </div>
       ));
     }
-    const folder = spec.folders.find((f) => f.id === folderId) ?? spec.folders[0]!;
+    const folder = folders.find((f) => f.id === folderId) ?? folders[0]!;
     return folder.items.map((item, i) => row(folder, item, i));
   };
 
   const backFolder =
     !spec.flat && level === 'items' && !nameLower
-      ? (spec.folders.find((f) => f.id === folderId) ?? spec.folders[0]!)
+      ? (folders.find((f) => f.id === folderId) ?? folders[0]!)
       : null;
 
   return (
@@ -166,8 +280,12 @@ export function LibraryV2({
               trigger={<Ico name="menu" />}
               align="left"
               items={[
-                { label: 'New dashboard', disabled: true },
-                { label: 'Import', disabled: true },
+                {
+                  label: 'New dashboard',
+                  disabled: !actions.onNewItem,
+                  onClick: actions.onNewItem,
+                },
+                { label: 'Import', disabled: !actions.onImport, onClick: actions.onImport },
               ]}
             />
             <button
@@ -208,25 +326,60 @@ export function LibraryV2({
         </div>
         <div className="lib-list">{list()}</div>
         <div className="lib-foot">
+          {msg && (
+            <div className={`lib-msg ${msg.kind}`} role={msg.kind === 'error' ? 'alert' : 'status'}>
+              {msg.text}
+            </div>
+          )}
           <div className="lib-note">Names are examples; meters are assigned by the user.</div>
           <div className="lib-foot-btns">
-            <button type="button" title="New" aria-label="New item" disabled>
+            <button
+              type="button"
+              title="New"
+              aria-label="New item"
+              disabled={!actions.onNewItem}
+              onClick={actions.onNewItem}
+            >
               <Ico name="plus" />
             </button>
-            <button type="button" title="New folder" aria-label="New folder" disabled>
+            <button
+              type="button"
+              title="New folder"
+              aria-label="New folder"
+              disabled={!actions.onNewFolder}
+              onClick={actions.onNewFolder}
+            >
               <Ico name="folderPlus" />
             </button>
             <button
               type="button"
               title="Home"
               aria-label="Home"
-              onClick={() => nav('/dashboards/plant-energy/summary')}
+              onClick={() =>
+                actions.onHome ? actions.onHome() : nav('/dashboards/plant-energy/summary')
+              }
             >
               <Ico name="home" />
             </button>
           </div>
         </div>
       </div>
+      {confirmDel && (
+        <ConfirmDialog
+          title="Delete dashboard"
+          message={`Delete "${confirmDel.name}"? This cannot be undone.`}
+          confirmLabel="Delete"
+          onCancel={() => setConfirmDel(null)}
+          onConfirm={() => {
+            const item = confirmDel;
+            setConfirmDel(null);
+            void run('delete', 'Deleted.', async () => {
+              await writes.deleteItem(item);
+              if (route.item === item.id) nav('/dashboards/plant-energy/summary');
+            });
+          }}
+        />
+      )}
     </>
   );
 }

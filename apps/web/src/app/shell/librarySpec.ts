@@ -10,6 +10,12 @@ export interface LibItem {
   badge?: string;
   /** Rows without a "n - " prefix (the "+ New trend" row). */
   noNumber?: boolean;
+  /** Ships with the app: read-only (Copy only). Static spec items are system items. */
+  system?: boolean;
+  /** Stored library item id (`/library`), set on user items and on system items served by the API. */
+  apiId?: string;
+  /** Stored revision, sent as If-Match on rename and delete. */
+  revision?: number;
 }
 export interface LibFolder {
   id: string;
@@ -36,6 +42,9 @@ const flat = (tab: UiTab, title: string, name: string, items: LibItem[]): Librar
   flat: true,
   folders: [{ id: 'all', name, items }],
 });
+
+/** Folder id of the user's own dashboards in the dashboards library. */
+export const MY_FOLDER = 'my';
 
 export const LIBRARY_SPECS: Partial<Record<UiTab, LibrarySpec>> = {
   dashboards: {
@@ -157,7 +166,8 @@ export function parseV2Route(pathname: string): V2Route | null {
     const [, folder, item] = parts;
     if (parts.length !== 3 || !folder || !item) return null;
     const f = spec.folders.find((x) => x.id === folder);
-    if (!f?.items.some((x) => x.id === item)) return null;
+    // The "My Dashboards" folder holds stored items with open-ended ids.
+    if (!f || (folder !== MY_FOLDER && !f.items.some((x) => x.id === item))) return null;
     return { tab, folder, item, id: `${folder}/${item}`, meterId: null };
   }
   if (tab === 'diagrams' && parts[1] === 'device') {
