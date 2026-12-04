@@ -63,6 +63,7 @@ function useCostState(
   return null;
 }
 
+/** The note is absolutely placed over the strip above the plot, so the chart stays the direct child of the card body. */
 function Wrapped({
   cost,
   doc,
@@ -73,10 +74,10 @@ function Wrapped({
   children: React.ReactNode;
 }) {
   return (
-    <div className="en-wrap">
+    <>
       <CostNotes cost={cost} doc={doc} />
       {children}
-    </div>
+    </>
   );
 }
 
