@@ -338,7 +338,10 @@ export function SavedReportsEntry() {
   return (
     <div className="rep-page">
       {id === 'index' ? (
-        <List />
+        <>
+          <h1 className="sr-only">Saved Reports</h1>
+          <List />
+        </>
       ) : id.startsWith('preview-') ? (
         <MemoryRunView id={id} />
       ) : (

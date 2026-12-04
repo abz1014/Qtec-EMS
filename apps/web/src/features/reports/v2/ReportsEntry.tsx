@@ -311,6 +311,7 @@ export function ReportsEntry() {
   }
   return (
     <div className="rep-page">
+      <h1 className="sr-only">{tpl.title}</h1>
       <ParamsForm
         tpl={tpl}
         form={form}

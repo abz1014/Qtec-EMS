@@ -81,7 +81,7 @@ test('Energy Usage: generate, total equals /energy/nodes, save, open the saved r
     total,
   );
   await page.getByRole('button', { name: 'Back to saved reports' }).click();
-  await expect(page.getByRole('heading', { name: 'Saved Reports' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Saved Reports', level: 2 })).toBeVisible();
 });
 
 test('Save from the parameter card generates and saves, and Export CSV downloads', async ({
@@ -216,4 +216,19 @@ test("phone width: parameters, report, saved reports and what's new have no axe 
   await open(page, '/whats-new', size);
   await expect(page.locator('.wn-rel').first()).toBeVisible();
   await clean(page, "phone what's new");
+});
+
+test('every page has exactly one h1', async ({ page }) => {
+  for (const [path, name] of [
+    ['/reports/demand-mdi', 'Demand / MDI'],
+    ['/saved-reports', 'Saved Reports'],
+    ['/whats-new', "What's New"],
+  ] as const) {
+    await open(page, path);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  }
+  await open(page, '/reports/energy-usage');
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Energy Usage Report');
 });

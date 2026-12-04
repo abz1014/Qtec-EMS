@@ -72,6 +72,7 @@ export function WhatsNewEntry() {
   const one = RELEASES.find((r) => r.id === id);
   return (
     <div className="rep-page">
+      <h1 className="sr-only">What&apos;s New</h1>
       <div className="wn-grid">
         <div className="wn-col">
           <div className="rep-card">
