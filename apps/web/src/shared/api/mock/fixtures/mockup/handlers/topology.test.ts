@@ -51,6 +51,11 @@ describe('fixture hierarchy', () => {
     expect(byId.get('m01')).toMatchObject({ kind: 'meter', isTotal: true, icon: 'building' });
     expect(h.nodes.filter((n) => n.isTotal)).toHaveLength(1);
     expect(h.nodes.filter((n) => n.kind === 'meter')).toHaveLength(12);
+    expect(byId.get('m01')!.parentId).toBe('xfmr');
+    for (const a of ['area-a', 'area-b', 'utilities', 'warehouse'])
+      expect(byId.get(a)).toMatchObject({ kind: 'area', parentId: 'xfmr' });
+    expect(byId.get('m12')!.parentId).toBe('utilities');
+    expect(byId.get('m02')!.parentId).toBe('area-a');
     expect(byId.get('m08')!.icon).toBe('lighting');
     expect(h.nodes.filter((n) => n.kind === 'supply' || n.kind === 'transformer')).toHaveLength(2);
   });

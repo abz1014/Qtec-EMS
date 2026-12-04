@@ -42,11 +42,11 @@ export function fixtureDevices(): Device[] {
 export const activeMeters = (): MockupMeterInfo[] => getMockupData().meters();
 
 /**
- * The mockup's hierarchy in contract shape: site -> [Utility (supply) -> Transformer], the incomer meter
- * (`isTotal`) and the areas under the site, meters below the areas. Supply/transformer are non-metered
- * and draw on the one-line diagram only. Deviation: the mockup nests areas under the incomer and the incomer
- * under the transformer; the contract's ALLOWED_CHILD_KINDS (meter and transformer take no children) does not
- * allow that, so the diagram builder derives the chain from the supply/transformer/total nodes.
+ * The mockup's hierarchy in contract shape: site1 -> utility (supply, 11 kV) -> xfmr (transformer, 0.4 kV) ->
+ * m01 (incomer meter, `isTotal`) and the areas area-a, area-b, utilities, warehouse, meters m02..m12 below the
+ * areas (m12 retired). Supply and transformer are non-metered and draw on the one-line diagram only. A meter
+ * cannot hold children in the contract, so the areas are siblings of the incomer under the transformer.
+ * FX2 derives its node model from this document.
  */
 export function fixtureHierarchyDoc(): HierarchyDoc {
   const d = getMockupData();
@@ -90,12 +90,12 @@ export function fixtureHierarchyDoc(): HierarchyDoc {
       ...(n.icon ? { icon: n.icon as HierarchyDoc['nodes'][number]['icon'] } : {}),
     };
   };
-  nodes.push(meterNode(d.MAIN, FIXTURE_SITE_ID, true));
+  nodes.push(meterNode(d.MAIN, 'xfmr', true));
   for (const areaId of d.node(d.MAIN)!.children) {
     const a = d.node(areaId)!;
     nodes.push({
       id: a.id,
-      parentId: FIXTURE_SITE_ID,
+      parentId: 'xfmr',
       kind: 'area',
       name: a.name,
       deviceId: null,
