@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dayShape, inMockOutage, listDevices, overview, trend } from './engine';
 
 describe('mock engine: one series for live values and history', () => {
+  // The mock series is a function of "now" and ramps steeply in the morning, so the 1-minute smoothness check
+  // is time-of-day dependent. Pin the clock to a fixed 18:00 PKT, so the 6 h window is clear of the morning ramp and outage (same idea as energy-truth.test.ts).
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-15T13:00:00Z') });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
   it('the live load is inside the stored min/max of the surrounding buckets (peak >= live)', () => {
     const now = Date.now();
     for (const key of ['p_total', 'i_a', 'v_an']) {
