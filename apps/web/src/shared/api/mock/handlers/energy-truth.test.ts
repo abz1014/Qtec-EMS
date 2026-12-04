@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { siteDayStart } from '../series';
 import { mockHandlers } from './index';
 
@@ -16,7 +16,16 @@ const DAY = 86_400_000;
 
 /** One shared series: every mock endpoint must give the Main Incomer the same energy today. */
 describe('mock energy: one truth', () => {
-  const from = siteDayStart(Date.now());
+  // The mock series is a function of "now" and today is empty/partial in the first hours of the site day
+  // (Workshop only reports after 06:55 PKT), so pin the clock to a fixed PKT midday: time-of-day independent.
+  const NOW = Date.parse('2026-12-15T07:00:00Z'); // 12:00 PKT
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+  const from = siteDayStart(NOW);
   const range = `from=${iso(from)}&to=${iso(from + DAY)}`;
 
   it('Main Incomer today is identical in /overview, /energy, /energy/nodes (day and hour) and the balance', async () => {

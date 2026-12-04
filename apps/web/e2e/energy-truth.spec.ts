@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { E2E_NOW, expect, test, type Page } from './support/test';
 
 /** W1: the Main Incomer's energy today is one number on every page. */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w1';
@@ -53,7 +53,7 @@ test('Main Incomer energy today is identical on dashboards, diagrams, trends and
 }) => {
   // One instant for all four pages: the mock series is a function of "now", so real time passing
   // between page loads (a slow CI runner) must not move the numbers.
-  await page.clock.setFixedTime(new Date());
+  await page.clock.setFixedTime(E2E_NOW);
   const a = await dashboards(page);
   const b = await diagrams(page);
   const c = await trendsEnergy(page);

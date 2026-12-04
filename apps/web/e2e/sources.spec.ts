@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 import { settle, watchPage } from './support/watch';
 
 test('mock mode renders the sources picker and resolves a selection', async ({ page }) => {
