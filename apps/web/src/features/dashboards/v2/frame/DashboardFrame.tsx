@@ -7,6 +7,7 @@ import {
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
@@ -39,9 +40,19 @@ export function fillSubtitle(
     .replaceAll('{end}', r ? hhmm(Math.min(r.current.to, now)) : '');
 }
 
-function Body({ g, period, maximized, hierarchy }: BodyArgs) {
+function Body({ g, period, maximized, hierarchy, hierarchyState }: BodyArgs) {
   const def = getV2Gadget(g.type);
   const sources = useMemo(() => resolveGadgetSources(g.sources, hierarchy), [g.sources, hierarchy]);
+  // Bodies wait for the hierarchy: without it the sources resolve to every meter and a parent meter and its
+  // sub-meters would be summed for a moment. With no sources a failed hierarchy only costs the site-total name.
+  if (hierarchyState === 'pending')
+    return <div data-fidelity="chart" className="chart" aria-busy="true" />;
+  if (hierarchyState === 'error' && g.sources.length > 0)
+    return (
+      <div className="chart" role="alert">
+        Could not load the site hierarchy.
+      </div>
+    );
   if (!def) return <div data-fidelity="chart" className="chart" />;
   return <def.Body doc={g} period={period} maximized={maximized} sources={sources} />;
 }
@@ -50,6 +61,7 @@ type BodyArgs = {
   period: PeriodPreset | null;
   maximized: boolean;
   hierarchy: ReturnType<typeof useHierarchy>['data'];
+  hierarchyState: 'pending' | 'error' | 'ready';
 };
 
 /**
@@ -60,18 +72,22 @@ function GadgetCell({
   g,
   now,
   hierarchy,
+  hierarchyState,
   onEdit,
   editDisabledReason,
 }: {
   g: GadgetDoc;
   now?: number;
   hierarchy: BodyArgs['hierarchy'];
+  hierarchyState: BodyArgs['hierarchyState'];
   onEdit?: (g: GadgetDoc) => void;
   editDisabledReason?: string;
 }) {
-  const [period, setPeriod] = useState<PeriodPreset | null>(g.period);
+  const initial = g.period ?? g.periods?.[0] ?? null;
+  const [period, setPeriod] = useState<PeriodPreset | null>(initial);
   // A saved change of the document's default period (after an edit) resets the view choice.
-  useEffect(() => setPeriod(g.period), [g.period]);
+  useEffect(() => setPeriod(initial), [initial]);
+  const hasPeriods = (g.periods?.length ?? 0) > 0;
   const def = getV2Gadget(g.type);
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
@@ -81,12 +97,18 @@ function GadgetCell({
       {...(g.badge ? { badge: g.badge } : {})}
       {...(sub
         ? {
-            subtitle: (range: string) => fillSubtitle(sub, period, range, now ?? Date.now()),
+            subtitle: (range: string) =>
+              fillSubtitle(
+                sub,
+                period,
+                // a gadget without a period list has no card period: the range comes from its doc period
+                range || (period ? periodRangeText(period, now ?? Date.now()) : ''),
+                now ?? Date.now(),
+              ),
           }
         : {})}
       periods={g.periods ?? []}
-      {...(period ? { period } : {})}
-      onPeriodChange={setPeriod}
+      {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
       {...(g.trendId ? { trendId: g.trendId } : {})}
       {...(now != null ? { now } : {})}
       {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
@@ -99,7 +121,15 @@ function GadgetCell({
         : {})}
       {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
     >
-      {(p, info) => <Body g={g} period={p} maximized={info.maximized} hierarchy={hierarchy} />}
+      {(p, info) => (
+        <Body
+          g={g}
+          period={p}
+          maximized={info.maximized}
+          hierarchy={hierarchy}
+          hierarchyState={hierarchyState}
+        />
+      )}
     </GadgetCard>
   );
 }
@@ -136,6 +166,7 @@ export function DashboardGrid({
             key={g.id}
             g={g}
             hierarchy={h.data}
+            hierarchyState={h.isPending ? 'pending' : h.isError ? 'error' : 'ready'}
             {...(now != null ? { now } : {})}
             {...(onEdit ? { onEdit } : {})}
             {...(editDisabledReason ? { editDisabledReason } : {})}

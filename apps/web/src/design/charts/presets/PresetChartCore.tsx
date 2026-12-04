@@ -1,5 +1,5 @@
 /** Lazy chunk: the only preset module that imports echarts. Registers just the modules the preset needs. */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
@@ -60,10 +60,23 @@ export default function PresetChartCore(props: PresetChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
 
-  // own the instance: resize with the element, dispose on unmount
+  // Modules first: an ECharts instance copies its layout and visual stages when it is created, so a chart
+  // type registered afterwards would never draw. `ready` is the preset whose modules are registered.
+  const [ready, setReady] = useState<PresetName | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void ensureModules(preset).then(() => {
+      if (!cancelled) setReady(preset);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preset]);
+
+  // own the instance: created only once the modules are registered, resize with the element, dispose on unmount
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || ready === null) return;
     const chart = echarts.init(el, null, { renderer: 'canvas' });
     inst.current = chart;
     let ro: ResizeObserver | undefined;
@@ -78,21 +91,15 @@ export default function PresetChartCore(props: PresetChartProps) {
       chart.dispose();
       inst.current = null;
     };
-  }, []);
+  }, [ready]);
 
-  // (re)apply the option whenever preset or data change
+  // (re)apply the option whenever preset or data change (after the instance exists)
   useEffect(() => {
-    let cancelled = false;
-    void ensureModules(preset).then(() => {
-      const chart = inst.current;
-      if (cancelled || !chart) return;
-      const build = PRESET_BUILDERS[preset] as (d: unknown) => Record<string, unknown>;
-      chart.setOption(build(data), true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [preset, data]);
+    const chart = inst.current;
+    if (!chart || ready !== preset) return;
+    const build = PRESET_BUILDERS[preset] as (d: unknown) => Record<string, unknown>;
+    chart.setOption(build(data), true);
+  }, [ready, preset, data]);
 
   return (
     <div

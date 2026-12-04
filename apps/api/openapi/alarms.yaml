@@ -1,3 +1,61 @@
 # Paths of the alarms feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/alarms.ts in packages/contracts.
-paths: {}
+# The W5 paths (/alarms/active, /alarms/history, /alarms/rules, /alarms/{id}/ack) stay in ../openapi.yaml; the v2
+# additions to those (query parameters, If-Match, rule reads and PATCH) are documented there.
+paths:
+  /alarms:
+    get:
+      summary: Alarm list with views (v2)
+      description: |
+        Extends `/alarms/active` and `/alarms/history` (those keep working). Query: `view`
+        (`active|unacked|recent|system_health|all`, default `active`), `shelved` (`include|only|exclude`), `priority`,
+        `category`, `kind`, `deviceId` (comma lists), `nodeId` (the node's meters and everything below, counted once),
+        `q` (device id, tag key or rule name), `from`, `to` (on the last pick-up), `cursor`, `limit` (10, 25, 50 or 100).
+        Newest pick-up first; keyset `(last pick-up, id)` with microsecond-exact keys. Counts follow AD-B3 (shelved
+        and suppressed alarms are not counted; `info` stays out of H/M/L). Type `AlarmListResponse`; items are
+        `AlarmV2Dto` (the W5 alarm with `level`, `category`, `occurrences`, `highlighted`, device name and node path).
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200': { description: AlarmListResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alarms/counts:
+    get:
+      summary: Header alarm counters (AD-B3)
+      description: '`AlarmCountsDto`: `high`, `medium`, `low`, `info`, `unacked`, `shelved`. Also pushed over SSE as `alarm_counts`.'
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200': { description: AlarmCountsDto }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alarms/ack:
+    post:
+      summary: Acknowledge several alarms (operator or above; audited)
+      description: |
+        Body `{ids, note?}` (1 to 500 ids). Each id gets an independent outcome (`ok`, `already`, `conflict`,
+        `not_found`); one audit entry `alarm_ack_bulk` lists the acknowledged ids. Type `BulkAckResponse`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: BulkAckResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /alarms/{id}:
+    get:
+      summary: One alarm with its last 100 transitions, rule summary and incident
+      description: Type `AlarmDetailDto`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: AlarmDetailDto }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }

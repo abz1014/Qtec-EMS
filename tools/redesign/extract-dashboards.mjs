@@ -74,6 +74,9 @@ const OPTIONS_BY_POSITION = {
 };
 
 /** Options by gadget title where the title alone decides the variant (SD1 follow-ups). */
+/** Mockup badges dropped on purpose: weather is live (DEV-008), so the Weather gadget carries no Preview badge. */
+const NO_BADGE_TITLES = new Set(['Weather']);
+
 const OPTIONS_BY_TITLE = {
   'Total Reactive Energy (kvarh)': { quantity: 'kvarh' },
   'Communication Events': { scope: 'comm' },
@@ -209,7 +212,7 @@ export async function buildDashboards() {
         if (period) g.period = period;
         if (periods.length) g.periods = periods;
         if (opts.trendId) g.trendId = opts.trendId;
-        if (opts.badge) g.badge = opts.badge;
+        if (opts.badge && !NO_BADGE_TITLES.has(opts.title)) g.badge = opts.badge;
         let subtitle;
         if (typeof opts.subtitle === 'string') subtitle = opts.subtitle;
         else if (typeof opts.subtitle === 'function') {

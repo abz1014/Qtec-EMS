@@ -11,7 +11,17 @@ import { GADGET_PERIOD_LABELS } from '@/design/gadget/periodText';
 import { DashboardGrid, dashboardDocId, fillSubtitle } from './DashboardFrame';
 import { getV2Gadget, registerV2Gadget } from '../gadgets/registry';
 
-vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+const hier = vi.hoisted(() => ({
+  state: { data: undefined as unknown, isPending: false, isError: false },
+}));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => hier.state }));
+// The group registrations are stubbed: real bodies (D1-D4) need a query client and would also overwrite the
+// stub body registered by the "registered v2 body" test through the lazy registration.
+vi.mock('../gadgets/summary', () => ({ register: () => {} }));
+vi.mock('../gadgets/plant', () => ({ register: () => {} }));
+vi.mock('../gadgets/operations', () => ({ register: () => {} }));
+vi.mock('../gadgets/energy', () => ({ register: () => {} }));
+vi.mock('../gadgets/cost', () => ({ register: () => {} }));
 
 const FILES = import.meta.glob('../../../../shared/api/mock/fixtures/system-dashboards/*.json', {
   eager: true,
@@ -128,6 +138,21 @@ describe('DashboardGrid', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('carbon body')).toBeTruthy();
+  });
+});
+
+describe('hierarchy wait', () => {
+  const summary = () => DOCS.find((d) => d.id === 'sys-plant-energy-summary')!;
+  it('renders no gadget body while the hierarchy loads (no all-meters double count)', () => {
+    registerV2Gadget({ type: 'carbon', Body: () => <div>carbon body</div> });
+    hier.state = { data: undefined, isPending: true, isError: false };
+    render(
+      <MemoryRouter>
+        <DashboardGrid doc={summary()} now={NOW} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('carbon body')).toBeNull();
+    hier.state = { data: undefined, isPending: false, isError: false };
   });
 });
 
