@@ -17,6 +17,8 @@ const PG: SqlDialect = {
   text: (v) => v,
   float: (v) => v,
   inList: (col, values, add) => `${col} = ANY(${add([...values])})`,
+  tsKey: (e) => `key(${e})`,
+  tsParam: (ph) => `${ph}::timestamptz`,
 };
 const NOW = new Date('2026-12-03T12:00:00.000Z');
 

@@ -228,6 +228,32 @@ describe('alarm sound', () => {
     stop();
   });
 
+  it('a shelved or suppressed pickup is silent; a normal High pickup sounds', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    alarms.getState().setCounts(c(0, 0, 0));
+    alarms.getState().noteAlarm('pickup', 'high', { shelvedUntil: Date.now() + 60_000 });
+    alarms.getState().noteAlarm('pickup', 'high', { suppressed: true });
+    expect(play).not.toHaveBeenCalled();
+    alarms.getState().noteAlarm('pickup', 'high', { shelvedUntil: null, suppressed: false });
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenLastCalledWith('high');
+    stop();
+  });
+
+  it('a pickup frame right after a reconnect does not repeat the old one', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    alarms.getState().setCounts(c(0, 0, 0));
+    alarms.getState().noteAlarm('pickup', 'high');
+    expect(play).toHaveBeenCalledTimes(1);
+    alarms.getState().setSseUp(false);
+    alarms.getState().setSseUp(true); // reconnect: lastAlarm cleared, nothing replays
+    alarms.getState().setCounts(c(3, 0, 0));
+    expect(play).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('info alarms never beep, by frame or by count', () => {
     const { alarms, sound, play, stop } = rig();
     sound.getState().enable();

@@ -59,3 +59,47 @@ describe('HierarchyService.save: supply, transformer, icon and ratings', () => {
     );
   });
 });
+
+describe('HierarchyService.onSaved', () => {
+  const make = (changed: boolean) => {
+    const repo = {
+      siteExists: async () => true,
+      listSiteDevices: async () => [{ id: 'd1', name: 'D1', enabled: true }],
+      replace: async () => ({ kind: 'ok', revision: 7, changed }),
+      getCurrent: async () => ({ revision: 7, nodes: [] }),
+    } as unknown as HierarchyRepository;
+    return new HierarchyService(repo, { record: async () => undefined } as never);
+  };
+  const actor = { id: 'u', username: 'u' };
+  const doc = { siteId: 'site', nodes: base };
+
+  it('tells every listener the site and revision after a changing save, and unsubscribes', async () => {
+    const svc = make(true);
+    const a = jest.fn();
+    const b = jest.fn();
+    svc.onSaved(a);
+    const off = svc.onSaved(b);
+    await svc.save(doc, 6, actor);
+    expect(a).toHaveBeenCalledWith({ siteId: 'site', revision: 7 });
+    expect(b).toHaveBeenCalledTimes(1);
+    off();
+    await svc.save(doc, 7, actor);
+    expect(a).toHaveBeenCalledTimes(2);
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+  it('is silent when nothing changed and survives a throwing listener', async () => {
+    const same = make(false);
+    const l = jest.fn();
+    same.onSaved(l);
+    await same.save(doc, 7, actor);
+    expect(l).not.toHaveBeenCalled();
+    const svc = make(true);
+    svc.onSaved(() => {
+      throw new Error('boom');
+    });
+    const ok = jest.fn();
+    svc.onSaved(ok);
+    await expect(svc.save(doc, 6, actor)).resolves.toBeDefined();
+    expect(ok).toHaveBeenCalled();
+  });
+});
