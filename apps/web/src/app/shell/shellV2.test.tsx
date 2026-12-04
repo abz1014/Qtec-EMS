@@ -53,7 +53,14 @@ beforeEach(() => {
       if (p.endsWith('/data-health'))
         return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });
       if (p.endsWith('/alarms/active'))
-        return json({ counts: { high: 2, medium: 3, low: 4 }, alarms: [] });
+        return json({
+          counts: { high: 2, medium: 3, low: 4 },
+          items: [
+            ...[1, 2].map((i) => ({ id: `h${i}`, priority: 'high', state: 'active' })),
+            ...[1, 2, 3].map((i) => ({ id: `m${i}`, priority: 'medium', state: 'active' })),
+            ...[1, 2, 3, 4].map((i) => ({ id: `l${i}`, priority: 'low', state: 'active' })),
+          ],
+        });
       return json({});
     }),
   );
@@ -120,7 +127,7 @@ describe('redesign shell (?ui=v2)', () => {
     expect(await screen.findByText('91%')).toBeInTheDocument();
     expect(await screen.findByText('2')).toHaveClass('chip', 'p-H');
     expect(screen.getByText(/PKT$/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /User menu/ })).toHaveTextContent('DU');
+    expect(screen.getByRole('button', { name: /user menu/i })).toHaveTextContent('DU');
   });
 
   it('has the library with numbered rows, Back to folders, search and collapse', async () => {
@@ -159,9 +166,8 @@ describe('redesign shell (?ui=v2)', () => {
 
   it('alarm chips announce the counts', async () => {
     renderAt('/dashboards/plant-energy/summary?ui=v2');
-    expect(
-      await screen.findByRole('link', { name: 'Active alarms: 2 high, 3 medium, 4 low' }),
-    ).toBeInTheDocument();
+    const status = await screen.findByTestId('alarm-announce');
+    await waitFor(() => expect(status).toHaveTextContent('Active alarms: 2 high, 3 medium, 4 low'));
   });
 
   it('skip link focuses the content without changing the URL', async () => {

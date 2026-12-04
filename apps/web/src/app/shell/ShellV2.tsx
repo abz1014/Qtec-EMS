@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
 import logo from '@/assets/logo-qtech-mark.png';
-import { useActiveAlarms, useDataHealth } from '@/shared/api/queries';
+import { useDataHealth } from '@/shared/api/queries';
+import { AlarmAnnunciator } from '@/shared/alarms/AlarmAnnunciator';
+import { soundStore, useAlarmSound } from '@/shared/alarms/AlarmSound';
 import { useActiveSite } from '@/shared/site';
 import { prefetchRoute } from '@/shared/lazy';
 import { useAuth, ROLE_LABEL } from '../auth';
@@ -17,12 +19,6 @@ const LibraryV2 = lazy(() => import('./LibraryV2').then((m) => ({ default: m.Lib
 import { LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
-
-const PRIORITIES = [
-  ['high', 'H', 'High'],
-  ['medium', 'M', 'Medium'],
-  ['low', 'L', 'Low'],
-] as const;
 
 function Clock() {
   const [now, setNow] = useState(() => Date.now());
@@ -45,11 +41,17 @@ function initials(name: string): string {
 function UserButton() {
   const { me, authEnabled, can, logout } = useAuth();
   const nav = useNavigate();
+  const soundOn = useAlarmSound((s) => s.enabled);
   if (!me) return null;
   const items = [
     { label: `${me.user.displayName} (${ROLE_LABEL[me.user.role]})`, disabled: true },
     { sep: true, label: '' },
     { label: 'My account', onClick: () => nav('/account') },
+    {
+      label: soundOn ? 'Disable alarm sound' : 'Enable alarm sound',
+      title: 'Beep when a new High alarm arrives',
+      onClick: () => (soundOn ? soundStore.getState().disable() : soundStore.getState().enable()),
+    },
     ...(can('users.manage') ? [{ label: 'Users', onClick: () => nav('/setup/users') }] : []),
     ...(authEnabled
       ? [
@@ -66,7 +68,7 @@ function UserButton() {
   ];
   return (
     <PopMenu
-      label={`User menu, ${me.user.displayName}`}
+      label={`${initials(me.user.displayName)}, user menu, ${me.user.displayName}`}
       triggerClass="tb-user"
       trigger={initials(me.user.displayName)}
       items={items}
@@ -78,8 +80,7 @@ function UserButton() {
 export function ShellV2() {
   const { pathname, search } = useLocation();
   const { theme } = useTheme();
-  const { sites, site, siteId, setSiteId } = useActiveSite();
-  const counts = useActiveAlarms(siteId).data?.counts ?? null;
+  const { sites, site, setSiteId } = useActiveSite();
   const pct = useDataHealth().data?.pct;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const route = parseV2Route(pathname);
@@ -172,28 +173,12 @@ export function ShellV2() {
             ) : (
               <span className="tb-site">{site?.name ?? ''}</span>
             )}
-            <Link
-              to="/alarms/active"
-              className="tb-alarms"
-              title="Active alarms (High / Medium / Low)"
-              aria-label={`Active alarms: ${counts?.high ?? 0} high, ${counts?.medium ?? 0} medium, ${counts?.low ?? 0} low`}
-            >
-              {PRIORITIES.map(([key, letter, name]) => (
-                <span
-                  key={key}
-                  className={`chip p-${letter}`}
-                  title={`${name} priority active alarms`}
-                  data-priority={key}
-                >
-                  {counts?.[key] ?? 0}
-                </span>
-              ))}
-            </Link>
+            <AlarmAnnunciator />
             <Link
               to="/diagrams/comms"
               className="tb-health"
               title="Data health: share of active meters reporting"
-              aria-label={`Data health ${healthText.replace('%', '')} percent`}
+              aria-label={`${healthText}, data health`}
             >
               <Ico name="heart" size={16} />
               <span>{healthText}</span>

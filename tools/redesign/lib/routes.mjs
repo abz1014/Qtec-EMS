@@ -43,6 +43,7 @@ export const ROUTES = [
   { id: 'x-unacked', name: 'alarms-unacked', mockup: '#/alarms/unacked', app: '/alarms/unacked' },
   { id: 'x-history', name: 'alarms-history', mockup: '#/alarms/history', app: '/alarms/history' },
   { id: 'x-priority', name: 'alarms-priority', mockup: '#/alarms/priority', app: '/alarms/priority' },
+  { id: 'x-saved-reports', name: 'saved-reports', mockup: '#/saved-reports', app: '/saved-reports' },
   { id: 'x-events', name: 'alarms-events', mockup: '#/alarms/events', app: '/alarms/events' },
 ];
 

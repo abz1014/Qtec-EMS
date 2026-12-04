@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { PeriodPreset } from '@qtech-ems/contracts';
 import { GadgetIcon } from './icons';
@@ -42,6 +42,8 @@ export interface MaximizeOverlayProps {
   /** Full detail content (registry view). When given it replaces the chart and table. */
   detail?: ReactNode;
   onClose: () => void;
+  /** The control that opened the dialog; focus returns to it on close (falls back to the focused element at open). */
+  openerRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -60,17 +62,57 @@ export function MaximizeOverlay({
   onDownload,
   detail,
   onClose,
+  openerRef,
 }: MaximizeOverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const openerProp = useRef(openerRef);
+  openerProp.current = openerRef;
 
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = openerProp.current?.current ?? (document.activeElement as HTMLElement | null);
     document.body.classList.add('no-scroll');
+    // Everything behind the dialog is inert (no focus, no clicks, hidden from assistive tech).
+    const host = root.current?.parentElement;
+    const inerted: Element[] = [];
+    if (host) {
+      for (const el of Array.from(host.children)) {
+        if (el !== root.current && !el.hasAttribute('inert')) {
+          el.setAttribute('inert', '');
+          inerted.push(el);
+        }
+      }
+    }
     root.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    // A native select popup closes on Esc: that Esc must not also close the dialog.
+    let selectOpen = false;
+    const isSelect = (t: EventTarget | null) => t instanceof HTMLSelectElement;
+    const onSelectOpen = (e: Event) => {
+      if (isSelect(e.target)) selectOpen = true;
+    };
+    const onSelectClose = (e: Event) => {
+      if (isSelect(e.target)) selectOpen = false;
+    };
+    const onSelectKey = (e: KeyboardEvent) => {
+      if (
+        isSelect(e.target) &&
+        (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp')
+      ) {
+        selectOpen = !selectOpen || e.key === 'ArrowDown' || e.key === 'ArrowUp';
+      }
+    };
+    const el = root.current;
+    el?.addEventListener('mousedown', onSelectOpen);
+    el?.addEventListener('change', onSelectClose);
+    el?.addEventListener('focusout', onSelectClose);
+    el?.addEventListener('keydown', onSelectKey);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (selectOpen) {
+          selectOpen = false;
+          return;
+        }
         e.stopPropagation();
         e.preventDefault();
         closeRef.current();
@@ -97,6 +139,11 @@ export function MaximizeOverlay({
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
+      el?.removeEventListener('mousedown', onSelectOpen);
+      el?.removeEventListener('change', onSelectClose);
+      el?.removeEventListener('focusout', onSelectClose);
+      el?.removeEventListener('keydown', onSelectKey);
+      for (const n of inerted) n.removeAttribute('inert');
       document.body.classList.remove('no-scroll');
       if (opener && document.contains(opener)) opener.focus();
     };

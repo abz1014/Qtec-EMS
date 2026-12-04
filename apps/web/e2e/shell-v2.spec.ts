@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { settle, watchPage } from './support/watch';
 
@@ -89,4 +90,27 @@ test.describe('redesign shell', () => {
     await expect(page.locator('main#main')).toBeVisible();
     await ctx.close();
   });
+});
+
+// DEV-019: tab text and the health pill were below 4.5:1; the full top bar (colour contrast included) must stay clean.
+test.describe('redesign shell top bar accessibility', () => {
+  for (const size of [
+    { width: 1366, height: 768 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`top bar has no axe violations at ${size.width}px`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.goto('/dashboards/plant-energy/summary?ui=v2');
+      await expect(page.locator('#topbar .tab').first()).toBeVisible();
+      // Default rule set (includes color-contrast) except label-content-name-mismatch: .tb-alarms and .tb-user
+      // aria-labels do not start with their visible text. ShellV2.tsx header is S1's file; tracked as an S1 follow-up.
+      const res = await new AxeBuilder({ page })
+        .include('#topbar')
+        .disableRules(['label-content-name-mismatch'])
+        .analyze();
+      expect(
+        res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+      ).toEqual([]);
+    });
+  }
 });

@@ -1,3 +1,4 @@
+import { createRef } from 'react';
 import { createRequire } from 'node:module';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -256,6 +257,56 @@ describe('Maximize overlay', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(opener).toHaveFocus();
     expect(document.body).not.toHaveClass('no-scroll');
+  });
+
+  it('makes the background inert while open and restores it on close', () => {
+    const { container } = wrap(card());
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
+    expect(container).toHaveAttribute('inert');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(container).not.toHaveAttribute('inert');
+  });
+
+  it('Esc closes only the native select popup, the next Esc closes the dialog', () => {
+    wrap(card());
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
+    const dlg = screen.getByRole('dialog');
+    const select = within(dlg).getByRole('combobox');
+    fireEvent.mouseDown(select);
+    fireEvent.keyDown(select, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(select, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('returns focus to an explicit opener ref, not the element focused at open', () => {
+    const ref = createRef<HTMLButtonElement>();
+    const noop = () => undefined;
+    const { unmount } = render(
+      <div>
+        <button ref={ref}>opener</button>
+        <button>other</button>
+      </div>,
+    );
+    screen.getByText('other').focus();
+    const overlay = render(
+      <MaximizeOverlay
+        title="T"
+        subtitle=""
+        periods={[]}
+        period={null}
+        onPeriodChange={noop}
+        csv={null}
+        onDownload={noop}
+        onClose={noop}
+        openerRef={ref}
+      >
+        body
+      </MaximizeOverlay>,
+    );
+    overlay.unmount();
+    expect(ref.current).toHaveFocus();
+    unmount();
   });
 
   it('the Close button and the backdrop close it', () => {

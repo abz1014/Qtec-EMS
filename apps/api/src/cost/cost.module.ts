@@ -1,5 +1,16 @@
 import { Module } from '@nestjs/common';
+import { HierarchyModule } from '../hierarchy/hierarchy.module';
+import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { HistoryModule } from '../history/history.module';
+import { SettingsModule } from '../settings/settings.module';
+import { CostController } from './cost.controller';
+import { CostService } from './cost.service';
 
-/** Cost module. Stub from scaffold X1.0; filled by K1. */
-@Module({})
+/** Tariff storage (system setting `tariff_doc`) and PKR cost from TOU energy, MDI and the fixed charge. */
+@Module({
+  imports: [SettingsModule, HierarchyModule, HistoryModule],
+  controllers: [CostController],
+  providers: [CostService, NodeEnergyService],
+  exports: [CostService],
+})
 export class CostModule {}
