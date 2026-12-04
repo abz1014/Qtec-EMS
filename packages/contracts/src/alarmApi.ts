@@ -10,12 +10,33 @@
  * and retired meters never contribute to counts.
  */
 import { z } from "zod";
-import { ALARM_KINDS, ALARM_PRIORITIES, type AlarmDto } from "./alarms";
+import {
+  ALARM_KINDS,
+  ALARM_PRIORITIES as W5_PRIORITIES,
+  type AlarmDto,
+} from "./alarms";
 
-export const ALARM_CATEGORIES = ["process", "power_quality", "communication", "system"] as const;
+/** v2 priorities: the W5 three plus `info` (DB CHECK of migration 0009/0010). `ALARM_PRIORITIES` stays the W5 list. */
+export const ALARM_PRIORITIES_V2 = [...W5_PRIORITIES, "info"] as const;
+export type AlarmPriorityV2 = (typeof ALARM_PRIORITIES_V2)[number];
+
+export const ALARM_CATEGORIES = [
+  "power_quality",
+  "energy",
+  "asset",
+  "diagnostics",
+  "system_health",
+  "general",
+] as const;
 export type AlarmCategory = (typeof ALARM_CATEGORIES)[number];
 
-export const ALARM_VIEWS = ["active", "unacked", "recent", "system_health", "all"] as const;
+export const ALARM_VIEWS = [
+  "active",
+  "unacked",
+  "recent",
+  "system_health",
+  "all",
+] as const;
 export type AlarmView = (typeof ALARM_VIEWS)[number];
 
 export const ALARM_TRANSITION_KINDS = [
@@ -56,8 +77,10 @@ const csv = <T extends z.ZodType>(item: T) =>
 /** GET /alarms query (keyset pagination: pass `nextCursor` back as `cursor`). */
 export const AlarmListQuerySchema = /* @__PURE__ */ z.object({
   view: /* @__PURE__ */ z.enum(ALARM_VIEWS).default("active"),
-  shelved: /* @__PURE__ */ z.enum(["include", "only", "exclude"]).default("exclude"),
-  priority: csv(/* @__PURE__ */ z.enum(ALARM_PRIORITIES)).optional(),
+  shelved: /* @__PURE__ */ z
+    .enum(["include", "only", "exclude"])
+    .default("exclude"),
+  priority: csv(/* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2)).optional(),
   category: csv(/* @__PURE__ */ z.enum(ALARM_CATEGORIES)).optional(),
   kind: csv(/* @__PURE__ */ z.enum(ALARM_KINDS)).optional(),
   deviceId: csv(/* @__PURE__ */ z.string().min(1).max(64)).optional(),
@@ -69,7 +92,10 @@ export const AlarmListQuerySchema = /* @__PURE__ */ z.object({
   limit: /* @__PURE__ */ z.coerce
     .number()
     .int()
-    .refine((n) => (ALARM_PAGE_SIZES as readonly number[]).includes(n), "limit must be 10, 25, 50 or 100")
+    .refine(
+      (n) => (ALARM_PAGE_SIZES as readonly number[]).includes(n),
+      "limit must be 10, 25, 50 or 100",
+    )
     .default(25),
 });
 export type AlarmListQuery = z.infer<typeof AlarmListQuerySchema>;
@@ -109,7 +135,7 @@ export interface IncidentDto {
   title: string;
   startedAt: string;
   endedAt: string | null;
-  maxPriority: (typeof ALARM_PRIORITIES)[number];
+  maxPriority: (typeof ALARM_PRIORITIES_V2)[number];
   alarmCount: number;
   deviceCount: number;
 }
@@ -127,7 +153,10 @@ export type AckRequest = z.infer<typeof AckRequestSchema>;
 /** POST /alarms/ack body. */
 export const BulkAckRequestSchema = /* @__PURE__ */ z
   .object({
-    ids: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().min(1).max(64)).min(1).max(500),
+    ids: /* @__PURE__ */ z
+      .array(/* @__PURE__ */ z.string().min(1).max(64))
+      .min(1)
+      .max(500),
     note: /* @__PURE__ */ z.string().trim().max(500).optional(),
   })
   .strict();
@@ -139,7 +168,11 @@ export const SHELVE_MAX_MINUTES = 1440;
 /** POST /alarms/:id/shelve body. A note is required (why the alarm is silenced). */
 export const ShelveRequestSchema = /* @__PURE__ */ z
   .object({
-    minutes: /* @__PURE__ */ z.number().int().min(SHELVE_MIN_MINUTES).max(SHELVE_MAX_MINUTES),
+    minutes: /* @__PURE__ */ z
+      .number()
+      .int()
+      .min(SHELVE_MIN_MINUTES)
+      .max(SHELVE_MAX_MINUTES),
     note: /* @__PURE__ */ z.string().trim().min(1).max(500),
   })
   .strict();
@@ -163,12 +196,26 @@ export const ALARM_VIEW_SCHEMA_VERSION = 1 as const;
 export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
   schemaVersion: /* @__PURE__ */ z.literal(ALARM_VIEW_SCHEMA_VERSION),
   view: /* @__PURE__ */ z.enum(ALARM_VIEWS).default("active"),
-  priority: /* @__PURE__ */ z.array(/* @__PURE__ */ z.enum(ALARM_PRIORITIES)).max(3).default([]),
-  category: /* @__PURE__ */ z.array(/* @__PURE__ */ z.enum(ALARM_CATEGORIES)).max(4).default([]),
-  kind: /* @__PURE__ */ z.array(/* @__PURE__ */ z.enum(ALARM_KINDS)).max(10).default([]),
-  deviceIds: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().min(1).max(64)).max(50).default([]),
+  priority: /* @__PURE__ */ z
+    .array(/* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2))
+    .max(4)
+    .default([]),
+  category: /* @__PURE__ */ z
+    .array(/* @__PURE__ */ z.enum(ALARM_CATEGORIES))
+    .max(6)
+    .default([]),
+  kind: /* @__PURE__ */ z
+    .array(/* @__PURE__ */ z.enum(ALARM_KINDS))
+    .max(10)
+    .default([]),
+  deviceIds: /* @__PURE__ */ z
+    .array(/* @__PURE__ */ z.string().min(1).max(64))
+    .max(50)
+    .default([]),
   nodeId: /* @__PURE__ */ z.string().min(1).max(64).nullable().default(null),
   q: /* @__PURE__ */ z.string().trim().max(200).default(""),
-  shelved: /* @__PURE__ */ z.enum(["include", "only", "exclude"]).default("exclude"),
+  shelved: /* @__PURE__ */ z
+    .enum(["include", "only", "exclude"])
+    .default("exclude"),
 });
 export type AlarmViewDoc = z.infer<typeof AlarmViewDocSchema>;
