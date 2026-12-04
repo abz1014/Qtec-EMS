@@ -52,6 +52,18 @@ describe('AuditPage', () => {
     expect(btn).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('says so when the search hides every loaded row but more pages exist', async () => {
+    wrap(backend('admin').qc, <AuditPage />);
+    await screen.findByRole('table');
+    fireEvent.change(screen.getByLabelText('Search loaded rows'), {
+      target: { value: 'zzz-no-match' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(
+      await screen.findByText('No loaded events match. Load more to search further.'),
+    ).toBeInTheDocument();
+  });
+
   it('formats times in Pakistan time', () => {
     expect(formatAuditTime('2026-12-04T16:16:19Z')).toBe('04 Dec 2026 21:16:19');
   });

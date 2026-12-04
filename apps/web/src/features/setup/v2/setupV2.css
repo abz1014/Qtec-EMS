@@ -194,6 +194,9 @@
 .rep-primary:hover {
   background: var(--brand-dark);
 }
+.ems-v2 .rep-primary {
+  color: #fff;
+}
 
 .rep-tblwrap {
   overflow-x: auto;

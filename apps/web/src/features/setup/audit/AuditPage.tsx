@@ -264,7 +264,7 @@ export function AuditPage() {
               ) : rows.length === 0 ? (
                 <p className="rep-empty">
                   {loadedCount > 0 && q.hasNextPage
-                    ? 'No loaded events match � load more to search further.'
+                    ? 'No loaded events match. Load more to search further.'
                     : 'No events match these filters.'}
                 </p>
               ) : (
