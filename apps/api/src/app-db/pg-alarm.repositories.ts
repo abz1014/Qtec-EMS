@@ -441,6 +441,8 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     const alarm = await this.get(id);
     if (!alarm) return { kind: 'not_found' };
     if (done) return { kind: 'ok', alarm };
+    // Already acknowledged wins over a stale revision: the caller's intent is satisfied.
+    if (alarm.acknowledgedAt !== null) return { kind: 'already', alarm };
     if (expectedRevision !== null && alarm.revision !== expectedRevision) {
       return { kind: 'conflict', currentRevision: alarm.revision };
     }

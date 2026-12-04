@@ -436,10 +436,10 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
       revision: a.revision + 1,
     });
     expect(ok.kind === 'ok' && ok.alarm.acknowledgedAt?.getTime()).toBe(actor.at.getTime());
-    // acking twice: not a conflict when the client has the current revision
+    // acking twice is always `already`, even with a stale pre-ack revision
     expect((await instances.ack(a.id, actor, null)).kind).toBe('already');
     expect((await instances.ack(a.id, actor, a.revision + 1)).kind).toBe('already');
-    expect(await instances.ack(a.id, actor, a.revision)).toMatchObject({ kind: 'conflict' });
+    expect(await instances.ack(a.id, actor, a.revision)).toMatchObject({ kind: 'already' });
     expect(await instances.ack(NO_ID, actor, null)).toEqual({ kind: 'not_found' });
 
     const tr = (await instances.history({ siteId: 's1', alarmId: a.id, kinds: ['ack'] })).items;
