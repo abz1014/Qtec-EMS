@@ -137,7 +137,9 @@ test('engineer changes the site settings', async ({ page }) => {
   await page.screenshot({ path: `${SHOTS}/a18-settings-light-1440.png`, fullPage: true });
 });
 
-test('Setup nav links Hierarchy, Site settings and Users', async ({ page }) => {
+test('Setup nav links Hierarchy, Site settings, Users, Audit, Tariff and Weather', async ({
+  page,
+}) => {
   await page.goto('/setup?mockRole=admin');
   await settle(page);
   await expect(page).toHaveURL(/\/setup\/hierarchy$/);
@@ -147,6 +149,9 @@ test('Setup nav links Hierarchy, Site settings and Users', async ({ page }) => {
     'Site settings',
     'Alarm rules',
     'Users',
+    'Audit',
+    'Tariff',
+    'Weather',
   ]);
   await sub.getByRole('link', { name: 'Users' }).click();
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
