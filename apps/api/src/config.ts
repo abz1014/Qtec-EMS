@@ -36,6 +36,12 @@ export interface AppConfig {
   sessionIdleMs?: number;
   /** Session absolute lifetime in ms (default 7 days). Tests shorten it. */
   sessionAbsoluteMs?: number;
+  /** Fetch weather from Open-Meteo (default on; WEATHER_ENABLED=0 turns it off, the tile then shows offline). */
+  weatherEnabled?: boolean;
+  /** Open-Meteo base URL (default https://api.open-meteo.com); tests point it at a local stub. */
+  weatherBaseUrl?: string;
+  /** Weather refresh period in ms (default 15 min); 0 disables the timer (tests). */
+  weatherRefreshMs?: number;
 }
 
 export const DEFAULT_SESSION_IDLE_MS = 12 * 3_600_000;
@@ -171,6 +177,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     : resolve(__dirname, '..', '..', 'web', 'dist');
   const webDist = existsSync(join(webDistDir, 'index.html')) ? webDistDir : undefined;
 
+  const weatherEnabled = !/^(0|off|false|no)$/i.test(env.WEATHER_ENABLED?.trim() ?? '');
+  const weatherBaseUrl = env.WEATHER_BASE_URL?.trim() || undefined;
+  if (weatherBaseUrl !== undefined && !/^https?:\/\//i.test(weatherBaseUrl)) {
+    throw new Error(`WEATHER_BASE_URL must be an http(s) URL, got "${weatherBaseUrl}"`);
+  }
+
   return {
     dbEngine: engine,
     databaseUrl,
@@ -187,6 +199,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     trustProxy: trustProxy.length > 0 ? trustProxy : undefined,
     sessionIdleMs,
     sessionAbsoluteMs,
+    weatherEnabled,
+    weatherBaseUrl,
   };
 }
 
