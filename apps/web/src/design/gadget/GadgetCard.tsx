@@ -1,0 +1,161 @@
+import { useCallback, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import type { PeriodPreset } from '@qtech-ems/contracts';
+import { PopMenu, type PopItem } from '@/app/shell/PopMenu';
+import { downloadCsv, toCsv as csvText } from '@/features/dashboards/gadgets/csv';
+import { GadgetIcon } from './icons';
+import { MaximizeOverlay, type GadgetCsv } from './MaximizeOverlay';
+import { PeriodSelect } from './PeriodSelect';
+import { periodSubtitle } from './periodText';
+
+export interface GadgetBodyInfo {
+  maximized: boolean;
+}
+
+export interface GadgetCardProps {
+  title: string;
+  /** Preview pill text beside the title, e.g. "Preview - needs tariff setup". */
+  badge?: string;
+  /** Replaces the period range line. A function receives the range text. */
+  subtitle?: string | ((rangeText: string) => string);
+  /** false drops " (Pakistan Time)" from the period range line; a string replaces the label. */
+  subtitleTz?: boolean | string;
+  /** Periods offered (empty or absent: no dropdown). */
+  periods?: readonly PeriodPreset[];
+  /** Controlled period; when absent the card keeps its own state, starting at `periods[0]` (or `defaultPeriod`). */
+  period?: PeriodPreset;
+  defaultPeriod?: PeriodPreset;
+  onPeriodChange?: (p: PeriodPreset) => void;
+  /** Target of "Open in Trends": /trends/<trendId>, default site-load. */
+  trendId?: string;
+  /** Tabular data for the current period: drives Export CSV and the maximize table. */
+  toCsv?: (period: PeriodPreset | null) => GadgetCsv | null;
+  /** Registry detail content shown in the maximize overlay instead of chart + table. */
+  detail?: ReactNode;
+  /** "Edit" menu entry. Disabled with `editDisabledReason` when the dashboard is read-only. */
+  onEdit?: () => void;
+  editDisabledReason?: string;
+  /** Epoch ms used for the range text (tests, fidelity clock). Default Date.now(). */
+  now?: number;
+  /** Body for the card and again for the maximized overlay. */
+  children: (period: PeriodPreset | null, info: GadgetBodyInfo) => ReactNode;
+}
+
+function slug(title: string): string {
+  return title.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+}
+
+/**
+ * A dashboard gadget card (mockup `EMS.gadget`): title row with optional Preview badge, period range line,
+ * period dropdown, Maximize and the menu (Export CSV, Open in Trends, Edit), and the body.
+ */
+export function GadgetCard(props: GadgetCardProps) {
+  const {
+    title,
+    badge,
+    subtitle,
+    subtitleTz,
+    periods = [],
+    onPeriodChange,
+    trendId,
+    toCsv,
+    detail,
+    onEdit,
+    editDisabledReason,
+    now,
+    children,
+  } = props;
+  const navigate = useNavigate();
+  const [own, setOwn] = useState<PeriodPreset | null>(props.defaultPeriod ?? periods[0] ?? null);
+  const period = props.period ?? own;
+  const [maxed, setMaxed] = useState(false);
+
+  const setPeriod = useCallback(
+    (p: PeriodPreset) => {
+      setOwn(p);
+      onPeriodChange?.(p);
+    },
+    [onPeriodChange],
+  );
+
+  const range = period ? periodSubtitle(period, now ?? Date.now(), subtitleTz) : '';
+  const sub =
+    typeof subtitle === 'function'
+      ? subtitle(range)
+      : typeof subtitle === 'string'
+        ? subtitle
+        : range;
+  const csv = toCsv?.(period) ?? null;
+
+  const exportCsv = () => {
+    if (!csv) return;
+    downloadCsv(
+      `${csv.filename ?? slug(title)}.csv`,
+      csvText({ header: csv.headers, rows: csv.rows }),
+    );
+  };
+
+  const items: PopItem[] = [
+    { label: 'Export CSV', onClick: exportCsv, disabled: !csv },
+    { label: 'Open in Trends', onClick: () => navigate(`/trends/${trendId ?? 'site-load'}`) },
+    {
+      label: editDisabledReason ? `Edit (${editDisabledReason})` : 'Edit',
+      onClick: onEdit,
+      disabled: !onEdit || Boolean(editDisabledReason),
+    },
+  ];
+
+  return (
+    <div className="gadget">
+      <div className="g-head">
+        <div className="g-titles">
+          <div className="g-titlerow">
+            <h2 className="g-title">{title}</h2>
+            {badge && <span className="g-badge">{badge}</span>}
+          </div>
+          <div className="g-sub" hidden={!sub}>
+            {sub}
+          </div>
+        </div>
+        <div className="g-tools">
+          {periods.length > 0 && period && (
+            <PeriodSelect periods={periods} value={period} onChange={setPeriod} />
+          )}
+          <button
+            type="button"
+            className="g-ico"
+            title="Maximize"
+            aria-label="Maximize"
+            aria-haspopup="dialog"
+            onClick={() => setMaxed(true)}
+          >
+            <GadgetIcon name="maximize" />
+          </button>
+          <PopMenu
+            label="Gadget menu"
+            triggerClass="g-ico"
+            trigger={<GadgetIcon name="menu" />}
+            items={items}
+          />
+        </div>
+      </div>
+      <div className="g-body">{children(period, { maximized: false })}</div>
+      {maxed && (
+        <MaximizeOverlay
+          title={title}
+          badge={badge}
+          subtitle={sub}
+          periods={periods}
+          period={period}
+          onPeriodChange={setPeriod}
+          csv={csv}
+          onDownload={exportCsv}
+          detail={detail}
+          onClose={() => setMaxed(false)}
+        >
+          {children(period, { maximized: true })}
+        </MaximizeOverlay>
+      )}
+    </div>
+  );
+}
