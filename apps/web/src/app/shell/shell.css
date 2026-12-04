@@ -154,7 +154,8 @@
   font-size: 12.5px;
   letter-spacing: 0.02em;
   text-decoration: none;
-  color: rgb(255 255 255 / 0.88);
+  /* DEV-019: 0.88 gave 4.29:1 on --brand-dark; 0.92 gives 4.54:1 (WCAG AA). */
+  color: rgb(255 255 255 / 0.92);
   border-bottom: 3px solid transparent;
   margin-top: 3px;
 }
@@ -211,7 +212,8 @@
   align-items: center;
   gap: 4px;
   text-decoration: none;
-  background: rgb(255 255 255 / 0.16);
+  /* DEV-019: white text on a 0.16 white wash was 3.71:1; 0.05 gives 4.57:1 (WCAG AA). */
+  background: rgb(255 255 255 / 0.05);
   padding: 3px 9px;
   border-radius: var(--r-pill);
   font-weight: 600;
