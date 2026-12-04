@@ -1,6 +1,11 @@
 import { Global, Module } from '@nestjs/common';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
+import {
+  AlarmInstanceRepository,
+  AlarmRuleRepository,
+  IncidentRepository,
+} from './alarm.repositories';
 import { AppDbService } from './app-db.service';
 import {
   AlarmRepository,
@@ -12,8 +17,10 @@ import {
   SettingsRepository,
   UserRepository,
 } from './app.repositories';
+import { MssqlAlarmRepositories } from './mssql-alarm.repositories';
 import { MssqlAppDb } from './mssql-app-db';
 import { MssqlAppRepositories } from './mssql-app.repositories';
+import { PgAlarmRepositories } from './pg-alarm.repositories';
 import { PgAppRepositories } from './pg-app.repositories';
 import { MssqlSystemSettingRepository } from './mssql-system-setting.repositories';
 import { PgSystemSettingRepository } from './pg-system-setting.repositories';
@@ -22,6 +29,10 @@ import { SystemSettingRepository } from './system-setting.repositories';
 /** The repository set of the configured engine (config.dbEngine, default postgres). */
 export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
 type AppRepositories = AppRepositorySet;
+
+/** The alarm v2 repository set (rules, instances, incidents) of the configured engine (B1.6). */
+export const ALARM_REPOSITORIES = Symbol('ALARM_REPOSITORIES');
+type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
 
 /**
  * Provides the app-schema repositories. DB_ENGINE=mssql still fails config validation until F6, but
@@ -41,6 +52,27 @@ type AppRepositories = AppRepositorySet;
       inject: [APP_CONFIG, AppDbService, MssqlAppDb],
       useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null): AppRepositories =>
         c.dbEngine === 'mssql' && ms ? new MssqlAppRepositories(ms) : new PgAppRepositories(pg),
+    },
+    {
+      provide: ALARM_REPOSITORIES,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null): AlarmRepositories =>
+        c.dbEngine === 'mssql' && ms ? new MssqlAlarmRepositories(ms) : new PgAlarmRepositories(pg),
+    },
+    {
+      provide: AlarmRuleRepository,
+      inject: [ALARM_REPOSITORIES],
+      useFactory: (r: AlarmRepositories) => r.rules,
+    },
+    {
+      provide: AlarmInstanceRepository,
+      inject: [ALARM_REPOSITORIES],
+      useFactory: (r: AlarmRepositories) => r.instances,
+    },
+    {
+      provide: IncidentRepository,
+      inject: [ALARM_REPOSITORIES],
+      useFactory: (r: AlarmRepositories) => r.incidents,
     },
     {
       provide: UserRepository,
@@ -95,6 +127,9 @@ type AppRepositories = AppRepositorySet;
     HierarchyRepository,
     LibraryRepository,
     AlarmRepository,
+    AlarmRuleRepository,
+    AlarmInstanceRepository,
+    IncidentRepository,
     SystemSettingRepository,
   ],
 })
