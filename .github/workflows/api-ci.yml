@@ -72,6 +72,14 @@ jobs:
       - name: e2e
         run: pnpm --filter @qtech-ems/api test:e2e
 
+      # overview.e2e-spec.ts must hold at any PKT time of day: pin its clock near midnight, morning and end of day.
+      - name: overview e2e at pinned PKT times
+        run: |
+          for t in 00:00:30 06:00:00 23:59:30; do
+            echo "== OVERVIEW_TEST_NOW_PKT=$t"
+            OVERVIEW_TEST_NOW_PKT=$t pnpm --filter @qtech-ems/api test:e2e -- overview.e2e-spec.ts
+          done
+
   # Same repository contract suite as the api job's e2e, now with SQL Server as a second engine
   # (MssqlAppRepositories, migration 0008, least-privilege ems_app_role login).
   app-mssql:
@@ -141,4 +149,4 @@ jobs:
 
       # Creates and drops its own throwaway database on each engine.
       - name: Repository contract tests (postgres and mssql)
-        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand app-repositories.contract
+        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand repositories.contract

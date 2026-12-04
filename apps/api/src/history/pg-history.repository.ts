@@ -124,6 +124,26 @@ export class PgHistoryRepository extends HistoryRepository {
     );
   }
 
+  eventsSince(
+    afterTime: string,
+    afterId: string,
+    kinds: readonly string[],
+    limit = 500,
+  ): Promise<EventRecord[]> {
+    const cap = Math.min(Math.max(Math.trunc(limit) || 500, 1), 1000);
+    return this.db.query<EventRecord>(
+      `SELECT id::text AS id,
+              to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
+              device_id, kind, detail
+         FROM event
+        WHERE (time, id) > ($1::timestamptz, $2::uuid)
+          AND (cardinality($3::text[]) = 0 OR kind = ANY($3::text[]))
+        ORDER BY time, id
+        LIMIT $4`,
+      [afterTime, afterId, [...kinds], cap],
+    );
+  }
+
   async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
     const rows = await this.db.query<{ device_id: string; tags: string }>(
       `SELECT d.id AS device_id, count(*) AS tags
