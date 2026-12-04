@@ -1,4 +1,5 @@
 /* Gadget kit: literal port of the mockup's css/gadget.css (class names unchanged). */
+/* Header controls are scoped under .g-tools so they beat the shell reset `.ems-v2 button { color: inherit }`. */
 .ems-grid {
   display: grid;
   gap: 8px;
@@ -70,7 +71,8 @@
   flex: none;
   align-self: flex-start;
 }
-.g-select {
+.g-tools .g-select {
+  color: #000;
   border: 1px solid #b9c0c9;
   border-radius: 2px;
   padding: 2px 4px;
@@ -80,18 +82,18 @@
   max-width: 140px;
   margin-right: 4px;
 }
-.g-ico {
+.g-tools .g-ico {
   background: none;
   border: 0;
   padding: 3px;
   color: #4b5563;
   border-radius: var(--r-sm);
 }
-.g-ico:hover {
+.g-tools .g-ico:hover {
   background: var(--brand-bg);
   color: var(--brand-dark);
 }
-.g-ico .ico {
+.g-tools .g-ico .ico {
   width: 20px;
   height: 20px;
 }
@@ -207,7 +209,7 @@ body.no-scroll {
   .g-title {
     font-size: 15px;
   }
-  .g-select {
+  .g-tools .g-select {
     max-width: 112px;
   }
   .g-head {
