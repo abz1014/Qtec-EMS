@@ -84,6 +84,19 @@ describe('two transformers', () => {
     expect(leafMeters(ix).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
     const f = buildFlow(e, null);
     expect(f.links.filter((l) => l.target === 'B one')).toHaveLength(1);
+    // inc (1000) covers Area A only (500): TX1's residual is 500, TX2 (no incomer) has none. Site 1000 + 400.
+    expect(e.nodes.find((n) => n.nodeId === 'site')).toMatchObject({
+      total: 1400,
+      childrenTotal: 900,
+      unmeteredTotal: 500,
+    });
+    expect(f.inc).toBe(1400);
+    expect(f.metered).toBe(900);
+    expect(f.loss).toBe(500);
+    expect(f.links.find((l) => l.target === 'Unmetered / losses')?.value).toBe(500);
+    const r = rankAreas(e, null);
+    expect(r.total).toBe(900);
+    expect(r.incomer).toMatchObject({ kwh: 1400, lossKwh: 500 });
   });
 });
 
