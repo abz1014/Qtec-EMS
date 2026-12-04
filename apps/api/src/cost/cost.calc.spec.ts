@@ -1,0 +1,208 @@
+import { EMPTY_TARIFF, siteMidnight, type TariffDoc } from '@qtech-ems/contracts';
+import { computeCost, monthSegments, type CostHour } from './cost.calc';
+
+const H = 3_600_000;
+const D = 24 * H;
+const tariff: TariffDoc = {
+  ...EMPTY_TARIFF,
+  peakWindows: [{ startHour: 18, endHour: 22 }],
+  peakRatePerKwh: 41,
+  offPeakRatePerKwh: 32,
+  mdiRatePerKw: 1250,
+  fixedChargePerMonth: 150000,
+};
+const hoursOf = (from: number, to: number, kwh: number): CostHour[] => {
+  const out: CostHour[] = [];
+  for (let t = from; t < to; t += H) out.push({ t, kwh });
+  return out;
+};
+
+describe('computeCost', () => {
+  it('not configured: no amounts', () => {
+    const r = computeCost({
+      tariff: EMPTY_TARIFF,
+      from: 0,
+      to: D,
+      grain: 'total',
+      hours: [],
+      hasEnergy: false,
+      peaks: new Map(),
+    });
+    expect(r.configured).toBe(false);
+    expect(r.totals).toEqual({ offpeak: null, peak: null, mdi: null, fixed: null, total: null });
+    expect(r.offpeakKwh).toBeNull();
+    expect(r.buckets).toEqual([]);
+  });
+
+  it('peak windows set but no peak rate: not configured, no amounts', () => {
+    const t: TariffDoc = { ...tariff, peakRatePerKwh: null };
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff: t,
+      from: day,
+      to: day + D,
+      grain: 'day',
+      hours: hoursOf(day, day + D, 1),
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.configured).toBe(false);
+    expect(r.totals.total).toBeNull();
+    expect(r.buckets).toEqual([]);
+  });
+
+  it('peak window edges: 18:00 is peak, 22:00 is off-peak (site time)', () => {
+    const day = siteMidnight(2026, 10, 10);
+    const hours = hoursOf(day, day + D, 1);
+    const r = computeCost({
+      tariff,
+      from: day,
+      to: day + D,
+      grain: 'total',
+      hours,
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 10, 1), 100]]),
+    });
+    expect(r.peakKwh).toBe(4);
+    expect(r.offpeakKwh).toBe(20);
+    expect(r.totals.peak).toBe(4 * 41);
+    expect(r.totals.offpeak).toBe(20 * 32);
+  });
+
+  it('month boundary in PKT: 30 Nov 23:00 to 1 Dec 01:00 splits across both months', () => {
+    const from = siteMidnight(2026, 10, 30) + 23 * H;
+    const to = siteMidnight(2026, 11, 1) + 1 * H;
+    const nov = siteMidnight(2026, 10, 1);
+    const dec = siteMidnight(2026, 11, 1);
+    const segs = monthSegments(from, to);
+    expect(segs.map((s) => s.monthStart)).toEqual([nov, dec]);
+    const r = computeCost({
+      tariff,
+      from,
+      to,
+      grain: 'month',
+      hours: hoursOf(from, to, 10),
+      hasEnergy: true,
+      peaks: new Map([
+        [nov, 800],
+        [dec, 600],
+      ]),
+    });
+    expect(r.buckets).toHaveLength(2);
+    expect(r.buckets[0]!.ts).toBe('2026-11-01T00:00:00+05:00');
+    expect(r.buckets[1]!.ts).toBe('2026-12-01T00:00:00+05:00');
+    expect(r.buckets[0]!.offpeak).toBe(320);
+    expect(r.buckets[1]!.offpeak).toBe(320);
+    const novFrac = H / (30 * D);
+    const decFrac = H / (31 * D);
+    expect(r.buckets[0]!.mdi).toBeCloseTo(800 * 1250 * novFrac, 1);
+    expect(r.buckets[1]!.mdi).toBeCloseTo(600 * 1250 * decFrac, 1);
+    expect(r.buckets[0]!.fixed).toBeCloseTo(150000 * novFrac, 1);
+    expect(r.totals.total).toBeCloseTo(r.buckets[0]!.total! + r.buckets[1]!.total!, 1);
+    expect(r.mdiPeakKw).toBe(800);
+  });
+
+  it('full month carries the whole MDI and fixed charge (F1 allocation)', () => {
+    const from = siteMidnight(2026, 10, 1);
+    const to = siteMidnight(2026, 11, 1);
+    const r = computeCost({
+      tariff,
+      from,
+      to,
+      grain: 'month',
+      hours: hoursOf(from, to, 1),
+      hasEnergy: true,
+      peaks: new Map([[from, 900]]),
+    });
+    expect(r.totals.mdi).toBe(900 * 1250);
+    expect(r.totals.fixed).toBe(150000);
+    expect(r.buckets).toHaveLength(1);
+    expect(r.buckets[0]!.mdi).toBe(900 * 1250);
+  });
+
+  it('day grain splits the month charge by day share and sums to the total', () => {
+    const from = siteMidnight(2026, 10, 1);
+    const to = siteMidnight(2026, 10, 4);
+    const r = computeCost({
+      tariff,
+      from,
+      to,
+      grain: 'day',
+      hours: hoursOf(from, to, 1),
+      hasEnergy: true,
+      peaks: new Map([[from, 900]]),
+    });
+    expect(r.buckets).toHaveLength(3);
+    expect(r.buckets[0]!.fixed).toBe(5000);
+    expect(r.buckets.reduce((a, b) => a + b.total!, 0)).toBeCloseTo(r.totals.total!, 1);
+  });
+
+  it('missing rates give null components and warnings, not zero', () => {
+    const t: TariffDoc = { ...tariff, mdiRatePerKw: null, fixedChargePerMonth: null };
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff: t,
+      from: day,
+      to: day + D,
+      grain: 'total',
+      hours: hoursOf(day, day + D, 1),
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.configured).toBe(true);
+    expect(r.totals.mdi).toBeNull();
+    expect(r.totals.fixed).toBeNull();
+    expect(r.totals.total).toBe(4 * 41 + 20 * 32);
+    expect(r.warnings.join(' ')).toMatch(/MDI rate is not set/);
+    expect(r.warnings.join(' ')).toMatch(/Fixed charge is not set/);
+  });
+
+  it('no energy data: energy components null, warning', () => {
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff,
+      from: day,
+      to: day + D,
+      grain: 'total',
+      hours: [],
+      hasEnergy: false,
+      peaks: new Map(),
+    });
+    expect(r.offpeakKwh).toBeNull();
+    expect(r.totals.offpeak).toBeNull();
+    expect(r.warnings.join(' ')).toMatch(/No energy data/);
+  });
+
+  it('missing demand reading warns and leaves MDI null', () => {
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff,
+      from: day,
+      to: day + D,
+      grain: 'total',
+      hours: hoursOf(day, day + D, 1),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 10, 1), null]]),
+    });
+    expect(r.totals.mdi).toBeNull();
+    expect(r.mdiPeakKw).toBeNull();
+    expect(r.warnings.join(' ')).toMatch(/No demand reading/);
+  });
+
+  it('no peak windows: everything is off-peak and peak is 0', () => {
+    const t: TariffDoc = { ...tariff, peakWindows: [], peakRatePerKwh: null };
+    const day = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff: t,
+      from: day,
+      to: day + D,
+      grain: 'total',
+      hours: hoursOf(day, day + D, 1),
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.peakKwh).toBe(0);
+    expect(r.totals.peak).toBe(0);
+    expect(r.offpeakKwh).toBe(24);
+  });
+});

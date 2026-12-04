@@ -8,6 +8,8 @@ export const AUDIT_ALLOWLIST: Record<string, string> = {
     'Audited in HierarchyService.save (action hierarchy.save), the controller only delegates.',
   'PUT /weather/location':
     'Audited in SystemSettingsService.set (weather_location_update), the controller only delegates.',
+  'PUT /cost/tariff':
+    'Audited in SystemSettingsService.set (tariff_update), the controller only delegates.',
   'POST /library/items': 'Audited in LibraryService.create (library_create).',
   'PUT /library/items/:id': 'Audited in LibraryService.update (library_update).',
   'PATCH /library/items/:id': 'Audited in LibraryService.rename (library_rename).',
