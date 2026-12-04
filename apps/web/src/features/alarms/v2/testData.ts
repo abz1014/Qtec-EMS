@@ -1,0 +1,43 @@
+import type { AlarmV2Dto } from './contract';
+
+/** A v2 alarm for tests; override what the case needs. */
+export function alarm(over: Partial<AlarmV2Dto> & { id: string }): AlarmV2Dto {
+  return {
+    siteId: 'site1',
+    ruleId: null,
+    kind: 'voltage_ln',
+    deviceId: 'm05',
+    priority: 'medium',
+    state: 'active',
+    startedAt: '2026-12-03T08:36:00.000Z',
+    clearedAt: null,
+    peakValue: 216.2,
+    lastValue: 216.2,
+    threshold: 218.5,
+    unit: 'V',
+    tagKey: 'v_bn',
+    direction: 'low',
+    detail: { message: 'Voltage L-N low (phase B)' },
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    level: '',
+    category: 'power_quality',
+    ruleName: 'Voltage L-N',
+    ruleType: 'voltage_ln',
+    ackState: 'active_unacked',
+    lastPickupAt: '2026-12-03T08:36:00.000Z',
+    occurrences: 1,
+    deviceName: 'Extruder B2',
+    nodePath: 'Demo Plant / Area B / Extruder B2',
+    highlighted: true,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    chattering: false,
+    incidentId: null,
+    revision: 1,
+    ...over,
+  };
+}
