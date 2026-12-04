@@ -1,0 +1,281 @@
+/* Operations gadgets (mockup css/views/dash-plant.css, op- rules). Class names carry an op- prefix. */
+.op-fill {
+  position: absolute;
+  inset: 0;
+}
+.op-state {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-2);
+}
+.op-retry {
+  border: 1px solid var(--line-solid);
+  background: #fff;
+  border-radius: 4px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.op-total {
+  font-size: 15px;
+  font-weight: 600;
+  color: #6a747f;
+  margin: 2px 4px 4px;
+  flex: none;
+}
+.op-total small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-2);
+  margin-left: 8px;
+}
+.op-tiles {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 2px 4px 0;
+}
+.op-tiles-3 {
+  height: auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.op-tile {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: #fafbfc;
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+.op-tl {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.op-tv {
+  font-size: clamp(26px, 2.6vw, 42px);
+  font-weight: 600;
+  color: #3b4651;
+  line-height: 1.1;
+  margin: 2px 0;
+  white-space: nowrap;
+}
+.op-tv small {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted-2);
+}
+.op-ts {
+  font-size: 12px;
+  color: var(--muted);
+}
+.op-gauge {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: #e4e8ee;
+  margin-top: 8px;
+}
+.op-gauge i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 5px;
+  background: var(--brand);
+}
+.op-gauge.warn i {
+  background: var(--p-med);
+}
+.op-gauge.crit i {
+  background: var(--p-hi);
+}
+.op-gauge b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: #5f6b7d;
+}
+.op-chart {
+  position: relative;
+  height: 100%;
+}
+.op-pq {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.op-now {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 0 6px 2px;
+}
+.op-now b {
+  font-size: 15px;
+  color: var(--ink);
+}
+.op-now span {
+  color: var(--muted-2);
+  margin-left: 4px;
+}
+.op-pq-chart {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.op-thd {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow: hidden;
+}
+.op-thd p {
+  margin: 4px 0;
+  max-width: 520px;
+}
+.op-thd-ico {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 2px dashed var(--line-solid);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: var(--muted-2);
+  margin-bottom: 6px;
+}
+.op-bal,
+.op-hl {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.op-bal-chart,
+.op-hl-chart {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.op-st-wrap {
+  height: 100%;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: #fff;
+}
+.op-tbl {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.op-tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--head);
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-solid);
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12px;
+  color: #4a5560;
+}
+.op-tbl th.op-n,
+.op-tbl td.op-n {
+  text-align: right;
+}
+.op-tbl td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+  white-space: nowrap;
+}
+.op-tbl tr.op-sub td {
+  font-weight: 600;
+  background: var(--head);
+}
+.op-tbl tr.op-loss td {
+  color: var(--bad-text);
+  font-weight: 600;
+}
+.op-evs {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 0 14px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.op-ev {
+  position: relative;
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 10px;
+  padding: 6px 0 6px 14px;
+  border-left: 2px solid var(--line-solid);
+  font-size: 12.5px;
+}
+.op-ev-dot {
+  position: absolute;
+  left: -6px;
+  top: 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--info);
+  border: 2px solid #fff;
+}
+.op-ev.warn .op-ev-dot {
+  background: var(--p-med);
+}
+.op-ev.bad .op-ev-dot {
+  background: var(--bad);
+}
+.op-ev-t {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.op-ev-d {
+  color: var(--muted-2);
+  margin-left: 4px;
+}
+@media (max-width: 760px) {
+  .op-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+  }
+  .op-ev {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+.op-note {
+  margin: 4px 14px;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+.op-thd .g-badge {
+  margin-bottom: 6px;
+}
