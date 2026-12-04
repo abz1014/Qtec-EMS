@@ -4,33 +4,69 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const inst = { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
 const init = vi.fn(() => inst);
 const used: unknown[] = [];
-vi.mock('echarts/core', () => ({ init: (...a: unknown[]) => (init as (...x: unknown[]) => unknown)(...a), use: (m: unknown) => used.push(m) }));
+vi.mock('echarts/core', () => ({
+  init: (...a: unknown[]) => (init as (...x: unknown[]) => unknown)(...a),
+  use: (m: unknown) => used.push(m),
+}));
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: 'canvas' }));
 vi.mock('echarts/features', () => ({ LegacyGridContainLabel: 'lgcl' }));
-vi.mock('echarts/components', () => ({ GridComponent: 'grid', TooltipComponent: 'tip', LegendComponent: 'legend', VisualMapComponent: 'visualMap', DataZoomComponent: 'dataZoom', MarkLineComponent: 'markLine' }));
-vi.mock('echarts/charts', () => ({ BarChart: 'bar', LineChart: 'line', PieChart: 'pie', HeatmapChart: 'heatmap', ScatterChart: 'scatter', SankeyChart: 'sankey' }));
+vi.mock('echarts/components', () => ({
+  GridComponent: 'grid',
+  TooltipComponent: 'tip',
+  LegendComponent: 'legend',
+  VisualMapComponent: 'visualMap',
+  DataZoomComponent: 'dataZoom',
+  MarkLineComponent: 'markLine',
+}));
+vi.mock('echarts/charts', () => ({
+  BarChart: 'bar',
+  LineChart: 'line',
+  PieChart: 'pie',
+  HeatmapChart: 'heatmap',
+  ScatterChart: 'scatter',
+  SankeyChart: 'sankey',
+}));
 
 import { PresetChart, PRESET_BUILDERS, type PresetName } from './index';
 
 let roCallback: (() => void) | undefined;
 class FakeRO {
-  constructor(cb: () => void) { roCallback = cb; }
-  observe() { /* noop */ }
-  disconnect() { /* noop */ }
+  constructor(cb: () => void) {
+    roCallback = cb;
+  }
+  observe() {
+    /* noop */
+  }
+  disconnect() {
+    /* noop */
+  }
 }
 
 const DATA: { [K in PresetName]: Parameters<(typeof PRESET_BUILDERS)[K]>[0] } = {
   bar: { categories: ['a'], series: [{ name: 's', data: [1] }] },
-  groupedBar: { categories: ['a'], series: [{ name: 'p', data: [1] }, { name: 'c', data: [2] }] },
+  groupedBar: {
+    categories: ['a'],
+    series: [
+      { name: 'p', data: [1] },
+      { name: 'c', data: [2] },
+    ],
+  },
   stackedBar: { categories: ['a'], series: [{ name: 's', data: [1] }] },
   hbar: { categories: ['a'], values: [1] },
   pie: { data: [{ name: 'a', value: 1 }] },
   donut: { data: [{ name: 'a', value: 1 }], center: { value: '1' } },
   line: { categories: ['a'], series: [{ name: 's', data: [1] }] },
-  lineOverlayBar: { categories: ['a'], bars: [{ name: 'b', data: [1] }], lines: [{ name: 'l', data: [1] }] },
+  lineOverlayBar: {
+    categories: ['a'],
+    bars: [{ name: 'b', data: [1] }],
+    lines: [{ name: 'l', data: [1] }],
+  },
   heatmap: { xLabels: ['a'], yLabels: ['b'], data: [[0, 0, 1]] },
   scatterItic: { points: [{ durationS: 1, pct: 100 }] },
-  sankey: { nodes: [{ name: 'a' }, { name: 'b' }], links: [{ source: 'a', target: 'b', value: 1 }] },
+  sankey: {
+    nodes: [{ name: 'a' }, { name: 'b' }],
+    links: [{ source: 'a', target: 'b', value: 1 }],
+  },
 };
 
 beforeEach(() => {

@@ -7,20 +7,44 @@ import { LegacyGridContainLabel } from 'echarts/features';
 import { PRESET_BUILDERS, PRESET_MODULES, type EchartsModule, type PresetName } from './registry';
 import type { PresetChartProps } from './PresetChart';
 
-echarts.use([GridComponent, TooltipComponent, LegendComponent, LegacyGridContainLabel, CanvasRenderer]);
+echarts.use([
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  LegacyGridContainLabel,
+  CanvasRenderer,
+]);
 
 const loaded = new Set<EchartsModule>();
 async function loadModule(m: EchartsModule): Promise<void> {
   switch (m) {
-    case 'bar': echarts.use((await import('echarts/charts')).BarChart); break;
-    case 'line': echarts.use((await import('echarts/charts')).LineChart); break;
-    case 'pie': echarts.use((await import('echarts/charts')).PieChart); break;
-    case 'heatmap': echarts.use((await import('echarts/charts')).HeatmapChart); break;
-    case 'scatter': echarts.use((await import('echarts/charts')).ScatterChart); break;
-    case 'sankey': echarts.use((await import('echarts/charts')).SankeyChart); break;
-    case 'visualMap': echarts.use((await import('echarts/components')).VisualMapComponent); break;
-    case 'dataZoom': echarts.use((await import('echarts/components')).DataZoomComponent); break;
-    case 'markLine': echarts.use((await import('echarts/components')).MarkLineComponent); break;
+    case 'bar':
+      echarts.use((await import('echarts/charts')).BarChart);
+      break;
+    case 'line':
+      echarts.use((await import('echarts/charts')).LineChart);
+      break;
+    case 'pie':
+      echarts.use((await import('echarts/charts')).PieChart);
+      break;
+    case 'heatmap':
+      echarts.use((await import('echarts/charts')).HeatmapChart);
+      break;
+    case 'scatter':
+      echarts.use((await import('echarts/charts')).ScatterChart);
+      break;
+    case 'sankey':
+      echarts.use((await import('echarts/charts')).SankeyChart);
+      break;
+    case 'visualMap':
+      echarts.use((await import('echarts/components')).VisualMapComponent);
+      break;
+    case 'dataZoom':
+      echarts.use((await import('echarts/components')).DataZoomComponent);
+      break;
+    case 'markLine':
+      echarts.use((await import('echarts/components')).MarkLineComponent);
+      break;
   }
 }
 async function ensureModules(preset: PresetName): Promise<void> {
@@ -70,5 +94,13 @@ export default function PresetChartCore(props: PresetChartProps) {
     };
   }, [preset, data]);
 
-  return <div ref={host} className={className} style={{ height, width: '100%' }} role="img" aria-label={ariaLabel ?? `${preset} chart`} />;
+  return (
+    <div
+      ref={host}
+      className={className}
+      style={{ height, width: '100%' }}
+      role="img"
+      aria-label={ariaLabel ?? `${preset} chart`}
+    />
+  );
 }

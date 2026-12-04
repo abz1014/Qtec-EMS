@@ -39,7 +39,8 @@ export const PRESET_BUILDERS: { [K in PresetName]: Builder<K> } = {
   sankey: sankeyOption,
 };
 
-export type EchartsModule = 'bar' | 'line' | 'pie' | 'heatmap' | 'scatter' | 'sankey' | 'visualMap' | 'dataZoom' | 'markLine';
+export type EchartsModule =
+  'bar' | 'line' | 'pie' | 'heatmap' | 'scatter' | 'sankey' | 'visualMap' | 'dataZoom' | 'markLine';
 /** ECharts modules a preset needs beyond grid/tooltip/legend/canvas. */
 export const PRESET_MODULES: Record<PresetName, EchartsModule[]> = {
   bar: ['bar', 'markLine'],

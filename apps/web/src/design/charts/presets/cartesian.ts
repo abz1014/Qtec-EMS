@@ -4,7 +4,11 @@ import { readPresetColors, type PresetColors } from './colors';
 import { axisTooltip } from './tooltip';
 import type { BarOpts, BarSeriesIn, LimitOpt, Opt } from './types';
 
-export function barSeries(o: { series: BarSeriesIn[]; colors?: string[] }, C: PresetColors, stack: boolean): Opt[] {
+export function barSeries(
+  o: { series: BarSeriesIn[]; colors?: string[] },
+  C: PresetColors,
+  stack: boolean,
+): Opt[] {
   const n = (o.series || []).length;
   const pair = n === 2 && !stack && !o.colors;
   return o.series.map((s, i) => {
@@ -45,6 +49,8 @@ function cartesian(o: BarOpts, stack: boolean, C: PresetColors): Opt {
 }
 
 /** bar / groupedBar: with exactly two series the first is the lighter (previous) shade, the second the darker (current). */
-export const barOption = (o: BarOpts, C: PresetColors = readPresetColors()): Opt => cartesian(o, false, C);
+export const barOption = (o: BarOpts, C: PresetColors = readPresetColors()): Opt =>
+  cartesian(o, false, C);
 export const groupedBarOption = barOption;
-export const stackedBarOption = (o: BarOpts, C: PresetColors = readPresetColors()): Opt => cartesian(o, true, C);
+export const stackedBarOption = (o: BarOpts, C: PresetColors = readPresetColors()): Opt =>
+  cartesian(o, true, C);

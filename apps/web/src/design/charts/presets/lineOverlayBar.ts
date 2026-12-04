@@ -5,7 +5,10 @@ import { readPresetColors, type PresetColors } from './colors';
 import { axisTooltip } from './tooltip';
 import type { LineOverlayBarOpts, Opt } from './types';
 
-export function lineOverlayBarOption(o: LineOverlayBarOpts, C: PresetColors = readPresetColors()): Opt {
+export function lineOverlayBarOption(
+  o: LineOverlayBarOpts,
+  C: PresetColors = readPresetColors(),
+): Opt {
   const opt = baseOption(o, C);
   opt.tooltip = Object.assign(opt.tooltip, axisTooltip(o.unit));
   opt.xAxis = catAxis(o.categories, C, {});

@@ -9,10 +9,31 @@ export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors
   opt.grid = { left: 8, right: 14, top: 8, bottom: 38, containLabel: true };
   opt.tooltip = {
     confine: true,
-    formatter: (p: any) => o.xLabels[p.value[0]] + ' / ' + o.yLabels[p.value[1]] + ': <b>' + nf(p.value[2]) + '</b> ' + (o.unit || ''),
+    formatter: (p: any) =>
+      o.xLabels[p.value[0]] +
+      ' / ' +
+      o.yLabels[p.value[1]] +
+      ': <b>' +
+      nf(p.value[2]) +
+      '</b> ' +
+      (o.unit || ''),
   };
-  opt.xAxis = { type: 'category', data: o.xLabels, splitArea: { show: false }, axisLabel: { color: C.text, fontSize: 10 }, axisLine: { show: false }, axisTick: { show: false } };
-  opt.yAxis = { type: 'category', data: o.yLabels, inverse: true, axisLabel: { color: C.text, fontSize: 10 }, axisLine: { show: false }, axisTick: { show: false } };
+  opt.xAxis = {
+    type: 'category',
+    data: o.xLabels,
+    splitArea: { show: false },
+    axisLabel: { color: C.text, fontSize: 10 },
+    axisLine: { show: false },
+    axisTick: { show: false },
+  };
+  opt.yAxis = {
+    type: 'category',
+    data: o.yLabels,
+    inverse: true,
+    axisLabel: { color: C.text, fontSize: 10 },
+    axisLine: { show: false },
+    axisTick: { show: false },
+  };
   opt.visualMap = {
     min: o.min != null ? o.min : Math.min(...vals),
     max: o.max != null ? o.max : Math.max(...vals),
@@ -25,6 +46,13 @@ export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors
     textStyle: { color: C.text, fontSize: 10 },
     inRange: { color: o.colors || ['#eaf6ec', '#a9d8b3', '#2E9E48', '#14532d'] },
   };
-  opt.series = [{ type: 'heatmap', data: o.data, itemStyle: { borderColor: '#fff', borderWidth: 1 }, emphasis: { itemStyle: { borderColor: '#333', borderWidth: 1 } } }];
+  opt.series = [
+    {
+      type: 'heatmap',
+      data: o.data,
+      itemStyle: { borderColor: '#fff', borderWidth: 1 },
+      emphasis: { itemStyle: { borderColor: '#333', borderWidth: 1 } },
+    },
+  ];
   return opt;
 }

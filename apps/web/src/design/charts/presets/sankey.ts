@@ -16,8 +16,16 @@ export function sankeyOption(o: SankeyOpts, C: PresetColors = readPresetColors()
   };
   opt.series = [
     {
-      type: 'sankey', left: 8, right: 90, top: 8, bottom: 8, nodeAlign: 'left', nodeWidth: 14, nodeGap: 10,
-      data: o.nodes, links: o.links,
+      type: 'sankey',
+      left: 8,
+      right: 90,
+      top: 8,
+      bottom: 8,
+      nodeAlign: 'left',
+      nodeWidth: 14,
+      nodeGap: 10,
+      data: o.nodes,
+      links: o.links,
       emphasis: { focus: 'adjacency' },
       lineStyle: { color: 'gradient', opacity: 0.35, curveness: 0.5 },
       label: { color: '#374151', fontSize: 11 },

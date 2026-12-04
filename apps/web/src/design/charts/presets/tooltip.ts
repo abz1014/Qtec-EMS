@@ -11,7 +11,15 @@ export function axisTooltip(unit?: string): Opt {
       const list: any[] = Array.isArray(ps) ? ps : [ps];
       let s = '<b>' + list[0].axisValueLabel + '</b>';
       list.forEach((p) => {
-        s += '<br/>' + p.marker + ' ' + p.seriesName + ': <b>' + nf(Array.isArray(p.value) ? p.value[1] : p.value) + '</b> ' + (unit || '');
+        s +=
+          '<br/>' +
+          p.marker +
+          ' ' +
+          p.seriesName +
+          ': <b>' +
+          nf(Array.isArray(p.value) ? p.value[1] : p.value) +
+          '</b> ' +
+          (unit || '');
       });
       return s;
     },

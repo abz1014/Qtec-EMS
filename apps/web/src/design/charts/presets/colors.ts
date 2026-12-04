@@ -42,5 +42,7 @@ export function readPresetColors(root?: Element): PresetColors {
 
 /** Mockup `nf`: en-US, 2 decimals under 10, none above; '-' for null. */
 export function nf(n: number | null | undefined): string {
-  return n == null ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0 });
+  return n == null
+    ? '-'
+    : Number(n).toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0 });
 }
