@@ -449,11 +449,18 @@ describe('hierarchy e2e: supply, transformer, icon and ratings', () => {
     expect(withSupply.status).toBe(200);
     const energyWith = await call('GET', `/energy/nodes?${DAY1}`);
     const balanceWith = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
-    expect(energyWith.body).toEqual(energyPlain.body);
+    // The two diagram nodes are listed as unmeasured (no energy, no total); nothing else changes.
+    const isDiagram = (n: { kind: string }) => n.kind === 'supply' || n.kind === 'transformer';
+    const diagram = energyWith.body.nodes.filter(isDiagram);
+    expect(diagram.map((n: { nodeId: string }) => n.nodeId).sort()).toEqual(['tx-1', 'utility']);
+    for (const n of diagram) {
+      expect(n).toMatchObject({ basis: 'unmeasured', total: null, unmeteredTotal: null });
+    }
+    expect({
+      ...energyWith.body,
+      nodes: energyWith.body.nodes.filter((n: { kind: string }) => !isDiagram(n)),
+    }).toEqual(energyPlain.body);
     expect(balanceWith.body).toEqual(balancePlain.body);
-    const nodeIds = energyWith.body.nodes.map((n: { nodeId: string }) => n.nodeId);
-    expect(nodeIds).not.toContain('utility');
-    expect(nodeIds).not.toContain('tx-1');
   });
 
   it('records an audit event for each changed save of these documents', async () => {
