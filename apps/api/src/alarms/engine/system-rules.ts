@@ -96,7 +96,7 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       check: 'collector_stop',
     },
     {
-      ...base(SYSTEM_RULE_IDS.enginePaused, 'Alarm engine paused', 'high'),
+      ...base(SYSTEM_RULE_IDS.enginePaused, 'Alarm evaluation paused', 'info'),
       type: 'system',
       check: 'engine_paused',
     },

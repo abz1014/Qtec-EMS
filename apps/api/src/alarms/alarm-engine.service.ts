@@ -1,0 +1,1040 @@
+/**
+ * The Nest host of the alarm engine (B1.10, plan rev 3 section 4.1.4). It replaces the W5 interval evaluator:
+ *
+ *  - input: the relay listener (value deltas, device status, upstream), the 1 s tick, the 5 min data-health
+ *    check and the 30 s collector-event poll;
+ *  - state: the pure `AlarmEngineCore` (B1.7), rebuilt from the stored rules when rules or the hierarchy
+ *    change and hydrated from the database at start-up;
+ *  - output: a write-behind queue (sequential, retried) that stores pick-ups, drop-outs, acks, extremes and
+ *    incidents through the B1.6 repositories, and SSE frames (`alarm`, `alarm_counts`, `incident`) through the relay.
+ *
+ * Alarm row ids are assigned here, at pick-up, so a frame carries the id the row will have. REST acks go the
+ * other way: the row is acknowledged first (revision check), then the engine learns about it (`applyAck`).
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
+import {
+  SETTING_CONTRACT_MDI_KW,
+  settingNumber,
+  type AlarmFrame,
+  type IncidentFrame,
+} from '@qtech-ems/contracts';
+import {
+  AlarmInstanceRepository,
+  AlarmRuleRepository,
+  IncidentRepository,
+  type AlarmDbKind,
+  type AlarmInstanceRecord,
+  type AlarmPickupInput,
+} from '../app-db/alarm.repositories';
+import { DuplicateError, SettingsRepository } from '../app-db/app.repositories';
+import { AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
+import { HistoryRepository } from '../history/history.repository';
+import { LiveRelayService } from '../live/live-relay.service';
+import { SystemSettingsService } from '../settings/system-settings.service';
+import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
+import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
+import { NO_REFS, refsFromTags, type DeviceRefs } from './device-refs';
+import {
+  baseRuleId,
+  dbDirection,
+  dbLevel,
+  dbPhase,
+  engineDirection,
+  engineLevel,
+  isSystemRuleId,
+  systemRuleUuid,
+} from './engine-map';
+import { AlarmEngineCore } from './engine/engine';
+import {
+  PRIORITY_ORDER,
+  isActiveState,
+  type DeviceInfo,
+  type EngineCommand,
+  type EngineEvent,
+  type EngineOutput,
+  type EnginePriority,
+  type EngineRule,
+  type InstanceSnapshot,
+  type ValueDelta,
+} from './engine/state';
+import { SYSTEM_RULE_IDS, buildSystemRules, type SystemRuleOverride } from './engine/system-rules';
+import { docToEngineRule, legacyToEngineRules, parseRuleDoc } from './rule-mapper';
+import { ensureSeeded } from './rule-seed';
+import { ScopeResolver, type SiteDir } from './scope-resolver';
+import { SystemHealthChecks } from './system-health.checks';
+
+export const TICK_MS = 1000;
+export const TOUCH_MS = 5000;
+export const HEALTH_MS = 5 * 60_000;
+export const EVENTS_MS = 30_000;
+export const REBUILD_MS = 5 * 60_000;
+/** The "evaluation paused" notice stays up this long after a start. */
+export const STARTUP_GRACE_MS = 5000;
+const REFS_TTL_MS = 5 * 60_000;
+const QUEUE_CAP = 50_000;
+const MAX_ATTEMPTS = 8;
+const FAILING_AFTER_ATTEMPTS = 3;
+const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** What the host keeps per live alarm key (engine key `<rule>|<device>|<level>`). */
+interface Meta {
+  id: string;
+  episode: number;
+  dbRuleId: string | null;
+  kind: string;
+  unit: string;
+  ruleRevision: number;
+  nominal?: number;
+  ack: LiveMeta['ack'];
+  /** What the database already holds (decides which writes a change needs). */
+  persisted: {
+    extreme: number | null;
+    priority: EnginePriority;
+    lastValue: number | null;
+    chattering: boolean;
+  };
+}
+
+interface RuleEntry {
+  dbRuleId: string | null;
+  kind: string;
+  unit: string;
+  revision: number;
+  nominal?: number;
+}
+
+interface Job {
+  label: string;
+  run: () => Promise<void>;
+  attempts: number;
+}
+
+const unitOf = (r: EngineRule): string => {
+  if ('unit' in r && typeof r.unit === 'string') return r.unit;
+  return r.type === 'demand_mdi' ? '%' : '';
+};
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+@Injectable()
+export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('AlarmEngine');
+  readonly engine = new AlarmEngineCore();
+  /** Resolves when the first load (rules, restore) finished (or failed and was scheduled for retry). */
+  ready: Promise<void> = Promise.resolve();
+  /** Overridable clock for tests. */
+  now: () => number = () => Date.now();
+  /** First retry delay of the write-behind queue (doubles per attempt, max 30 s). Tests lower it. */
+  retryBaseMs = 1000;
+
+  private meta = new Map<string, Meta>();
+  private idToKey = new Map<string, string>();
+  /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
+  private groups = new Map<string, Set<string>>();
+  private published = new Map<string, boolean>();
+  private engineRules = new Map<string, EngineRule>();
+  private ruleEntries = new Map<string, RuleEntry>();
+  private dbToEngine = new Map<string, string[]>();
+  private dirs = new Map<string, SiteDir>();
+  private refsCache = new Map<string, { at: number; refs: DeviceRefs }>();
+
+  private pending: ValueDelta[] = [];
+  private flushHandle: NodeJS.Immediate | undefined;
+  private timers: NodeJS.Timeout[] = [];
+  private unsubs: (() => void)[] = [];
+  private stopped = false;
+  private started = false;
+  private startedAt = 0;
+  private pausedNotice = false;
+  private lastTouchAt = 0;
+  private eventCursor = { time: new Date(0).toISOString(), id: NIL_UUID };
+
+  private queue: Job[] = [];
+  private draining: Promise<void> | undefined;
+  private writeFailing = false;
+  private rebuildP: Promise<void> | undefined;
+  private rebuildAgain = false;
+
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly rules: AlarmRuleRepository,
+    private readonly instances: AlarmInstanceRepository,
+    private readonly incidents: IncidentRepository,
+    private readonly settings: SettingsRepository,
+    private readonly systemSettings: SystemSettingsService,
+    private readonly resolver: ScopeResolver,
+    private readonly history: HistoryRepository,
+    private readonly health: SystemHealthChecks,
+    private readonly live: LiveRelayService,
+    @Optional() private readonly notifier?: AlarmNotifier,
+  ) {}
+
+  // ------------------------------------------------------------------------------------------ lifecycle
+
+  onModuleInit(): void {
+    this.unsubs.push(
+      this.live.addListener({
+        onValue: (d, k, v) => this.onValue(d, k, v),
+        onDevice: (d, online) => this.onDevice(d, online),
+        onSnapshot: (s) => this.onSnapshot(s),
+        onUpstream: (st) => this.onUpstream(st),
+      }),
+      this.resolver.onInvalidated(() => void this.requestRebuild()),
+    );
+    this.live.setAlarmCountsProvider(() => this.engine.counts());
+    this.ready = this.start();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.stopped = true;
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    if (this.flushHandle) clearImmediate(this.flushHandle);
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    this.live.setAlarmCountsProvider(undefined);
+    await this.flush(3000);
+  }
+
+  /** The timers run unless `alarmEvalMs` is 0 (tests drive `tick`, `flush`, ... by hand). */
+  private get timersOn(): boolean {
+    return (this.config.alarmEvalMs ?? TICK_MS) > 0;
+  }
+
+  private async start(): Promise<void> {
+    try {
+      const now = this.now();
+      this.startedAt = now;
+      this.eventCursor = { time: new Date(now).toISOString(), id: NIL_UUID };
+      await this.rebuild(true);
+      this.started = true;
+      // restart notice: evaluation was not running while the API was down (acceptance B1.6: "evaluation paused")
+      this.pausedNotice = true;
+      this.handle(this.engine.setEnginePaused(true, now));
+      this.handle(this.engine.setUpstream(this.live.status() === 'up', now));
+      this.onSnapshot(this.live.snapshot());
+      if (this.timersOn) this.startTimers();
+    } catch (e) {
+      this.log.error(`alarm engine start failed, retrying in 30 s: ${(e as Error).message}`);
+      if (!this.stopped) {
+        const t = setTimeout(() => {
+          this.ready = this.start();
+        }, 30_000);
+        t.unref();
+      }
+    }
+  }
+
+  private startTimers(): void {
+    const every = (ms: number, fn: () => Promise<void> | void) => {
+      const t = setInterval(() => {
+        Promise.resolve(fn()).catch((e: unknown) =>
+          this.log.warn(`alarm engine task failed: ${(e as Error).message}`),
+        );
+      }, ms);
+      t.unref();
+      this.timers.push(t);
+    };
+    every(TICK_MS, () => this.tick());
+    every(EVENTS_MS, () => this.pollEvents());
+    every(HEALTH_MS, () => this.runHealth());
+    every(REBUILD_MS, () => this.requestRebuild());
+    const first = setTimeout(() => void this.runHealth().catch(() => undefined), 20_000);
+    first.unref();
+  }
+
+  // ------------------------------------------------------------------------------------------ live input
+
+  private onValue(
+    deviceId: string,
+    key: string,
+    v: { v: number | null; q: number; t: string },
+  ): void {
+    const t = Date.parse(v.t);
+    this.pending.push({
+      deviceId,
+      tagKey: key,
+      v: v.v,
+      q: v.q,
+      ...(Number.isFinite(t) ? { t } : {}),
+    });
+    if (!this.flushHandle && !this.stopped) {
+      this.flushHandle = setImmediate(() => {
+        this.flushHandle = undefined;
+        this.flushDeltas();
+      });
+    }
+  }
+
+  private onDevice(deviceId: string, online: boolean): void {
+    this.flushDeltas();
+    this.handle(this.engine.deviceStatus(deviceId, online, this.now()));
+  }
+
+  private onSnapshot(snap: {
+    devices: {
+      id: string;
+      online: boolean;
+      values: Record<string, { v: number | null; q: number; t: string }>;
+    }[];
+  }): void {
+    this.flushDeltas();
+    for (const d of snap.devices) {
+      this.handle(this.engine.deviceStatus(d.id, d.online, this.now()));
+      for (const [k, v] of Object.entries(d.values)) this.onValue(d.id, k, v);
+    }
+    this.flushDeltas();
+  }
+
+  private onUpstream(status: 'up' | 'down'): void {
+    this.flushDeltas();
+    this.handle(this.engine.setUpstream(status === 'up', this.now()));
+  }
+
+  /** Feeds the buffered deltas to the engine as one batch. */
+  flushDeltas(): void {
+    if (this.pending.length === 0) return;
+    const batch = this.pending;
+    this.pending = [];
+    this.handle(this.engine.ingest(batch, this.now()));
+  }
+
+  // ------------------------------------------------------------------------------------------ scheduled work
+
+  /** One engine tick (delays, stale, shelve expiry, incident close) plus the periodic value touch. */
+  async tick(now = this.now()): Promise<void> {
+    this.flushDeltas();
+    if (this.pausedNotice && now - this.startedAt >= STARTUP_GRACE_MS) {
+      this.pausedNotice = false;
+      this.handle(this.engine.setEnginePaused(false, now));
+    }
+    this.handle(this.engine.tick(now));
+    if (now - this.lastTouchAt >= TOUCH_MS) {
+      this.lastTouchAt = now;
+      this.touchValues();
+    }
+  }
+
+  /** Stores the live value of active alarms that changed since the last write (no revision, no transition). */
+  touchValues(): void {
+    for (const s of this.engine.snapshots()) {
+      if (!isActiveState(s.state)) continue;
+      const m = this.meta.get(s.key);
+      if (!m || m.persisted.lastValue === s.lastValue) continue;
+      m.persisted.lastValue = s.lastValue;
+      const id = m.id;
+      const v = s.lastValue;
+      this.enqueue(`touch ${s.key}`, () => this.instances.touch(id, v));
+    }
+  }
+
+  /** The 5 minute data-health check of every site. */
+  async runHealth(now = this.now()): Promise<void> {
+    for (const [siteId, dir] of this.dirs) {
+      const results = await this.health.dataHealth(siteId, dir.enabledIds, now);
+      this.handle(this.engine.dataHealth(results, now));
+    }
+  }
+
+  /** The 30 s collector-event poll (counter resets, collector restarts and stops). */
+  async pollEvents(now = this.now()): Promise<void> {
+    const recs = await this.history.eventsSince(
+      this.eventCursor.time,
+      this.eventCursor.id,
+      EVENT_KINDS,
+      500,
+    );
+    const last = recs[recs.length - 1];
+    if (!last) return;
+    this.eventCursor = { time: last.time, id: last.id };
+    const events: EngineEvent[] = recs.map((r) => ({
+      id: r.id,
+      time: Date.parse(r.time),
+      kind: r.kind,
+      deviceId: r.device_id,
+    }));
+    this.handle(this.engine.events(events, now));
+  }
+
+  // ------------------------------------------------------------------------------------------ rules
+
+  /** Reloads rules, hierarchy and settings into the engine. Coalesces concurrent requests. */
+  requestRebuild(): Promise<void> {
+    if (this.rebuildP) {
+      this.rebuildAgain = true;
+      return this.rebuildP;
+    }
+    this.rebuildP = (async () => {
+      do {
+        this.rebuildAgain = false;
+        try {
+          await this.rebuild(false);
+        } catch (e) {
+          this.log.warn(`rule rebuild failed: ${(e as Error).message}`);
+        }
+      } while (this.rebuildAgain && !this.stopped);
+    })().finally(() => {
+      this.rebuildP = undefined;
+    });
+    return this.rebuildP;
+  }
+
+  private async refsOf(deviceId: string, now: number): Promise<DeviceRefs> {
+    const hit = this.refsCache.get(deviceId);
+    if (hit && now - hit.at < REFS_TTL_MS) return hit.refs;
+    let refs = NO_REFS;
+    try {
+      refs = refsFromTags(await this.history.listTags(deviceId));
+    } catch (e) {
+      this.log.warn(`tag lookup failed for ${deviceId}: ${(e as Error).message}`);
+    }
+    this.refsCache.set(deviceId, { at: now, refs });
+    return refs;
+  }
+
+  private async rebuild(first: boolean): Promise<void> {
+    const now = this.now();
+    const siteIds = await this.resolver.siteIds();
+    const all: EngineRule[] = [];
+    const entries = new Map<string, RuleEntry>();
+    const dbToEngine = new Map<string, string[]>();
+    const info: Record<string, DeviceInfo> = {};
+    const retired = new Set<string>();
+    const dirs = new Map<string, SiteDir>();
+    const add = (r: EngineRule, e: RuleEntry): void => {
+      all.push(r);
+      entries.set(r.id, e);
+      if (e.dbRuleId) dbToEngine.set(e.dbRuleId, [...(dbToEngine.get(e.dbRuleId) ?? []), r.id]);
+    };
+
+    let primary = true;
+    for (const siteId of [...siteIds].sort()) {
+      const dir = await this.resolver.directory(siteId);
+      dirs.set(siteId, dir);
+      await ensureSeeded(siteId, this.rules, this.settings);
+      const records = await this.rules.list(siteId);
+      const users = records.filter((r) => !r.isSystemOverride);
+      const overrides: SystemRuleOverride[] = records
+        .filter((r) => r.isSystemOverride)
+        .map((r) => ({
+          ruleId: r.name,
+          priority: r.priority,
+          enabled: r.enabled,
+        }));
+
+      const refs = new Map<string, DeviceRefs>();
+      for (const id of dir.enabledIds) refs.set(id, await this.refsOf(id, now));
+      const refsOf = (id: string): DeviceRefs => refs.get(id) ?? NO_REFS;
+
+      const legacy = users.filter((r) => r.legacy);
+      const legacyDevices = this.resolver.resolveLegacy(dir, legacy);
+      for (const r of legacy) {
+        const eng = legacyToEngineRules(
+          { ...r, kind: r.kind as never, name: r.name, category: r.category },
+          legacyDevices.get(r.id) ?? [],
+          refsOf,
+        );
+        for (const e of eng)
+          add(e, { dbRuleId: r.id, kind: r.kind, unit: unitOf(e), revision: r.revision });
+      }
+      for (const r of users.filter((x) => !x.legacy)) {
+        const parsed = parseRuleDoc(r.doc);
+        if (!parsed.ok) {
+          this.log.warn(
+            `rule ${r.id} has an invalid document and is not evaluated: ${parsed.error}`,
+          );
+          continue;
+        }
+        const doc = parsed.doc;
+        const devices = this.resolver.scopeDevices(dir, doc.scope, doc.type === 'demand_mdi');
+        const eng = docToEngineRule(r, doc, devices);
+        add(eng, {
+          dbRuleId: r.id,
+          kind: r.kind,
+          unit: unitOf(eng),
+          revision: r.revision,
+          ...(doc.type === 'threshold' && doc.nominal !== undefined
+            ? { nominal: doc.nominal }
+            : {}),
+        });
+      }
+      if (primary) {
+        // The legacy comm-loss rule is the same condition as the built-in one: it stays the owner of comm loss
+        // (priority, enabled and delays of existing sites are kept) and the built-in is not added next to it.
+        const hasLegacyComm = legacy.some((r) => r.kind === 'comm_loss');
+        for (const sr of buildSystemRules({
+          siteId,
+          allDeviceIds: dir.enabledIds,
+          overrides,
+        })) {
+          if (hasLegacyComm && sr.id === SYSTEM_RULE_IDS.commLost) continue;
+          add(sr, {
+            dbRuleId: systemRuleUuid(sr.id),
+            kind: sr.type,
+            unit: unitOf(sr),
+            revision: 1,
+          });
+        }
+        primary = false;
+      }
+      const mdi = settingNumber((await this.settings.get(siteId, SETTING_CONTRACT_MDI_KW))?.value);
+      for (const id of dir.devices.keys()) {
+        info[id] = { contractMdiKw: mdi, kwFactor: refsOf(id).kwFactor };
+      }
+      for (const id of dir.retiredIds) retired.add(id);
+    }
+
+    const [windowS, quietS] = await Promise.all([
+      this.systemSettings.get('incident_window_s'),
+      this.systemSettings.get('incident_quiet_s'),
+    ]);
+    this.engine.configure({ incidentWindowS: windowS, incidentQuietS: quietS });
+
+    this.dirs = dirs;
+    this.ruleEntries = entries;
+    this.dbToEngine = dbToEngine;
+    this.engineRules = new Map(all.map((r) => [r.id, r]));
+    this.engine.setDeviceInfo(info);
+    this.handle(this.engine.setRules(all, now));
+    this.handle(this.engine.setDisabledDevices(retired, now));
+    this.cleanMeta();
+    if (first) await this.restore(siteIds, now);
+  }
+
+  /** Forgets host state of instances the engine dropped (removed rules). */
+  private cleanMeta(): void {
+    for (const key of [...this.meta.keys()]) {
+      if (this.engine.snapshot(key)) continue;
+      const m = this.meta.get(key)!;
+      this.meta.delete(key);
+      this.idToKey.delete(m.id);
+      this.published.delete(key);
+      const g = key.slice(0, key.lastIndexOf('|'));
+      this.groups.get(g)?.delete(key);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------ restart
+
+  private engineIdOfRow(r: AlarmInstanceRecord): string | null {
+    if (!r.ruleId) return null;
+    for (const id of this.engineRules.keys()) {
+      if (isSystemRuleId(id) && systemRuleUuid(id) === r.ruleId) return id;
+    }
+    const ids = this.dbToEngine.get(r.ruleId);
+    if (!ids) return null;
+    return (
+      ids.find((id) => this.engineRules.get(id)?.deviceIds.includes(r.deviceId)) ?? ids[0] ?? null
+    );
+  }
+
+  /**
+   * Hydrates the engine from the database (active and unacknowledged alarms), closes the rows nothing evaluates
+   * any more (rule or meter removed while the API was down) and closes incidents left open (incidents are not
+   * restored: AD-B4). Called once, after the first rule build.
+   */
+  private async restore(siteIds: readonly string[], now: number): Promise<void> {
+    const snaps: Partial<InstanceSnapshot>[] = [];
+    const rows: { row: AlarmInstanceRecord; key: string | null }[] = [];
+    for (const siteId of siteIds) {
+      const counts = await this.instances.occurrenceCounts(siteId);
+      const byId = new Map<string, AlarmInstanceRecord>();
+      for (const r of await this.instances.listActive(siteId)) byId.set(r.id, r);
+      const unacked = await this.instances.list(siteId, {
+        view: 'unacked',
+        shelved: 'include',
+        limit: 1000,
+      });
+      for (const r of unacked.items) byId.set(r.id, r);
+      for (const r of byId.values()) {
+        if (r.ackState === 'normal') continue;
+        const engineId = this.engineIdOfRow(r);
+        const rule = engineId ? this.engineRules.get(engineId) : undefined;
+        if (!engineId || !rule) {
+          rows.push({ row: r, key: null });
+          continue;
+        }
+        const level = engineLevel(rule.type, r.level);
+        const key = `${engineId}|${r.deviceId}|${level}`;
+        rows.push({ row: r, key });
+        const shelved =
+          r.shelvedUntil && r.shelvedUntil.getTime() > now ? r.shelvedUntil.getTime() : null;
+        snaps.push({
+          ruleId: engineId,
+          deviceId: r.deviceId,
+          level,
+          state: r.ackState,
+          episode: 1,
+          occurrences: counts.get(`${r.ruleId ?? ''}|${r.deviceId}|${r.level}`) ?? 1,
+          startedAt: r.startedAt.getTime(),
+          lastPickupAt: r.lastPickupAt.getTime(),
+          clearedAt: r.clearedAt ? r.clearedAt.getTime() : null,
+          priority: r.priority,
+          setpoint: r.setpoint,
+          lastValue: r.lastValue,
+          tagKey: r.tagKey,
+          direction: engineDirection(r.direction),
+          extremeValue: r.extremeValue,
+          extremePhase: r.extremePhase,
+          extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
+          shelvedUntil: shelved,
+        });
+        const entry = this.ruleEntries.get(engineId);
+        this.setMeta(key, engineId, r.deviceId, {
+          id: r.id,
+          episode: 1,
+          dbRuleId: r.ruleId,
+          kind: r.kind,
+          unit: r.unit,
+          ruleRevision: r.ruleRevision,
+          ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
+          ack: r.acknowledgedAt
+            ? { at: r.acknowledgedAt.getTime(), by: r.acknowledgedBy, note: r.ackNote }
+            : null,
+          persisted: {
+            extreme: r.extremeValue,
+            priority: r.priority,
+            lastValue: r.lastValue,
+            chattering: r.chattering,
+          },
+        });
+      }
+    }
+    this.handle(this.engine.restore(snaps, now), true);
+    for (const { row, key } of rows) {
+      if (key !== null && this.engine.snapshot(key)) continue;
+      if (key !== null) this.dropMeta(key, row.id);
+      if (row.state === 'active') {
+        await this.instances.dropout(row.id, new Date(now), row.lastValue);
+      }
+    }
+    for (const siteId of siteIds) {
+      for (const inc of await this.incidents.listOpen(siteId)) {
+        await this.incidents.close(inc.id, new Date(now));
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------ meta
+
+  private setMeta(key: string, engineRuleId: string, deviceId: string, m: Meta): void {
+    this.meta.set(key, m);
+    this.idToKey.set(m.id, key);
+    const g = `${engineRuleId}|${deviceId}`;
+    let set = this.groups.get(g);
+    if (!set) this.groups.set(g, (set = new Set()));
+    set.add(key);
+  }
+
+  private dropMeta(key: string, id: string): void {
+    this.meta.delete(key);
+    this.idToKey.delete(id);
+    this.published.delete(key);
+  }
+
+  private newMeta(s: InstanceSnapshot): Meta {
+    const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
+    const old = this.meta.get(s.key);
+    if (old) this.idToKey.delete(old.id);
+    const m: Meta = {
+      id: randomUUID(),
+      episode: s.episode,
+      dbRuleId: entry?.dbRuleId ?? old?.dbRuleId ?? null,
+      kind: entry?.kind ?? old?.kind ?? s.ruleType,
+      unit: entry?.unit ?? old?.unit ?? '',
+      ruleRevision: entry?.revision ?? old?.ruleRevision ?? 1,
+      ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
+      ack: null,
+      persisted: { extreme: null, priority: s.priority, lastValue: null, chattering: false },
+    };
+    this.setMeta(s.key, s.ruleId, s.deviceId, m);
+    return m;
+  }
+
+  /** Alarm row id -> engine facts of a live alarm (REST list: occurrences and highlight come from the engine). */
+  liveOf(alarmId: string): { occurrences: number; highlighted: boolean } | undefined {
+    const key = this.idToKey.get(alarmId);
+    const s = key ? this.engine.snapshot(key) : undefined;
+    return s ? { occurrences: s.occurrences, highlighted: s.highlighted } : undefined;
+  }
+
+  /** Device and path names for DTOs of one site (from the cached directory). */
+  names(siteId: string): DtoNames {
+    const dir = this.dirs.get(siteId);
+    return {
+      deviceName: (id) => dir?.devices.get(id)?.name ?? null,
+      nodePath: (id) => (dir ? this.resolver.nodePath(dir, id) : null),
+      knownDevice: (id) => dir?.devices.has(id) ?? false,
+    };
+  }
+
+  // ------------------------------------------------------------------------------------------ operator actions
+
+  /**
+   * Tells the engine that a REST call acknowledged the row (the row is already stored). The ack info goes on the
+   * live meta first so the frame carries it.
+   */
+  applyAck(
+    alarmId: string,
+    actor: { by: string; actorId: string | null },
+    note: string | null,
+    at = this.now(),
+  ): void {
+    const key = this.idToKey.get(alarmId);
+    const m = key ? this.meta.get(key) : undefined;
+    if (!key || !m) return;
+    m.ack = { at, by: actor.by, note };
+    this.handle(this.engine.ack(key, at, actor.actorId, note), true);
+  }
+
+  // ------------------------------------------------------------------------------------------ output
+
+  /** Applies engine output: stores the commands (unless `persisted`) and publishes the frames. */
+  private handle(out: EngineOutput, persisted = false): void {
+    for (const c of out.commands) {
+      try {
+        if (c.kind === 'upsert') this.onUpsert(c, persisted);
+        else this.onIncident(c, persisted);
+      } catch (e) {
+        this.log.warn(`engine command failed: ${(e as Error).message}`);
+      }
+    }
+    const framed = new Set<string>();
+    const groups = new Set<string>();
+    for (const f of out.frames) {
+      if (f.type === 'alarm_counts') {
+        this.live.publish('alarm_counts', { type: 'alarm_counts', counts: f.counts });
+        continue;
+      }
+      const s = f.alarm;
+      if (f.transition === 'unshelve' && s.state === 'normal') continue; // nothing to unshelve on a cleared, acked alarm
+      const m = this.meta.get(s.key);
+      if (!m) continue;
+      framed.add(s.key);
+      groups.add(`${s.ruleId}|${s.deviceId}`);
+      const fresh = this.engine.snapshot(s.key);
+      this.publishAlarm(s, m, f.transition, fresh ? fresh.highlighted : s.highlighted);
+    }
+    // a sibling level may have lost or gained the highlight without a frame of its own
+    for (const g of groups) {
+      for (const key of this.groups.get(g) ?? []) {
+        if (framed.has(key)) continue;
+        const fresh = this.engine.snapshot(key);
+        const m = this.meta.get(key);
+        if (!fresh || !m || this.published.get(key) === fresh.highlighted) continue;
+        this.publishAlarm(fresh, m, 'update', fresh.highlighted);
+      }
+    }
+  }
+
+  private publishAlarm(
+    s: InstanceSnapshot,
+    m: Meta,
+    transition: AlarmFrame['transition'],
+    highlighted: boolean,
+  ): void {
+    const dto = snapshotToDto(s, m, this.names(s.siteId), highlighted);
+    this.published.set(s.key, highlighted);
+    const frame: AlarmFrame = { type: 'alarm', transition, alarm: dto };
+    this.live.publish('alarm', frame);
+    if (
+      transition === 'pickup' &&
+      PRIORITY_ORDER[s.priority] >= PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]
+    ) {
+      this.notify(() => this.notifier?.onPickup(dto));
+    }
+  }
+
+  private notify(fn: () => void | Promise<void> | undefined): void {
+    try {
+      void Promise.resolve(fn()).catch((e: unknown) =>
+        this.log.warn(`alarm notifier failed: ${(e as Error).message}`),
+      );
+    } catch (e) {
+      this.log.warn(`alarm notifier failed: ${(e as Error).message}`);
+    }
+  }
+
+  private pickupInput(s: InstanceSnapshot, m: Meta, atMs: number): AlarmPickupInput {
+    const detail: Record<string, unknown> = { ruleName: s.ruleName, ruleType: s.ruleType };
+    if (s.extremePhase) detail['phase'] = s.extremePhase;
+    if (m.nominal !== undefined) detail['nominal'] = m.nominal;
+    if (!this.dirs.get(s.siteId)?.devices.has(s.deviceId) && s.deviceId !== '')
+      detail['source'] = s.deviceId;
+    return {
+      id: m.id,
+      siteId: s.siteId,
+      ruleId: m.dbRuleId,
+      ruleRevision: m.ruleRevision,
+      kind: m.kind as AlarmDbKind,
+      level: dbLevel(s.ruleType, s.level),
+      category: s.category,
+      deviceId: s.deviceId,
+      tagKey: s.tagKey,
+      priority: s.priority,
+      direction: dbDirection(s.direction),
+      unit: m.unit,
+      setpoint: s.setpoint,
+      value: s.lastValue,
+      at: new Date(atMs),
+      detail,
+      extremeValue: s.extremeValue,
+      extremePhase: dbPhase(s.extremePhase),
+    };
+  }
+
+  private onUpsert(c: Extract<EngineCommand, { kind: 'upsert' }>, persisted: boolean): void {
+    const s = c.instance;
+    const t = c.transition;
+    let m = this.meta.get(s.key);
+    if (!m || s.episode > m.episode) m = this.newMeta(s);
+    if (persisted) {
+      m.persisted.priority = s.priority;
+      return;
+    }
+    if (t?.kind === 'unshelve' && s.state === 'normal') return;
+    const id = m.id;
+    const key = s.key;
+    switch (t?.kind) {
+      case 'pickup': {
+        const input = this.pickupInput(s, m, t.at);
+        m.persisted = {
+          ...m.persisted,
+          extreme: s.extremeValue,
+          priority: s.priority,
+          lastValue: s.lastValue,
+        };
+        this.enqueue(`pickup ${key}`, async () => {
+          const res = await this.instances.pickup(input);
+          if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
+        });
+        break;
+      }
+      case 'dropout': {
+        const extreme = s.extremeValue;
+        const need = extreme !== null && extreme !== m.persisted.extreme;
+        m.persisted.extreme = extreme;
+        m.persisted.lastValue = s.lastValue;
+        const phase = dbPhase(s.extremePhase);
+        const at = new Date(s.extremeAt ?? t.at);
+        const last = s.lastValue;
+        this.enqueue(`dropout ${key}`, async () => {
+          const rid = this.meta.get(key)?.id ?? id;
+          if (need)
+            await this.instances.recordExtreme(
+              rid,
+              { value: extreme, phase, at },
+              { transition: false },
+            );
+          await this.instances.dropout(rid, new Date(t.at), last);
+        });
+        break;
+      }
+      case 'ack':
+        // an ack the engine reports on its own (REST acks are `persisted`)
+        this.enqueue(`ack ${key}`, async () => {
+          await this.instances.ack(
+            this.meta.get(key)?.id ?? id,
+            {
+              by: t.actorId ?? 'system',
+              actorId: t.actorId ?? null,
+              note: t.note ?? null,
+              at: new Date(t.at),
+            },
+            null,
+          );
+        });
+        break;
+      case 'shelve':
+        this.enqueue(`shelve ${key}`, async () => {
+          await this.instances.shelve(this.meta.get(key)?.id ?? id, {
+            until: new Date(s.shelvedUntil ?? t.at),
+            by: t.actorId ?? 'system',
+            note: t.note ?? '',
+            actorId: t.actorId ?? null,
+            at: new Date(t.at),
+          });
+        });
+        break;
+      case 'unshelve':
+        this.enqueue(`unshelve ${key}`, async () => {
+          await this.instances.unshelve(this.meta.get(key)?.id ?? id, new Date(t.at), {
+            by: null,
+            actorId: t.actorId ?? null,
+          });
+        });
+        break;
+      case 'extreme': {
+        const value = s.extremeValue;
+        if (value === null) break;
+        m.persisted.extreme = value;
+        const phase = dbPhase(s.extremePhase);
+        const at = new Date(s.extremeAt ?? t.at);
+        this.enqueue(`extreme ${key}`, async () => {
+          await this.instances.recordExtreme(this.meta.get(key)?.id ?? id, { value, phase, at });
+        });
+        break;
+      }
+      case 'suppress':
+      case 'unsuppress': {
+        const on = t.kind === 'suppress';
+        this.enqueue(`${t.kind} ${key}`, async () => {
+          await this.instances.setSuppressed(this.meta.get(key)?.id ?? id, on, new Date(t.at));
+        });
+        break;
+      }
+      default:
+        // no transition: a priority edit or a new extreme between two extreme frames
+        if (isActiveState(s.state)) {
+          if (s.priority !== m.persisted.priority) {
+            const input = this.pickupInput(s, m, s.lastPickupAt ?? this.now());
+            m.persisted.priority = s.priority;
+            this.enqueue(`refresh ${key}`, async () => {
+              await this.instances.pickup({ ...input, id: this.meta.get(key)?.id ?? id });
+            });
+          } else if (s.extremeValue !== null && s.extremeValue !== m.persisted.extreme) {
+            const value = s.extremeValue;
+            const phase = dbPhase(s.extremePhase);
+            const at = new Date(s.extremeAt ?? this.now());
+            m.persisted.extreme = value;
+            this.enqueue(`extreme ${key}`, async () => {
+              await this.instances.recordExtreme(
+                this.meta.get(key)?.id ?? id,
+                { value, phase, at },
+                { transition: false },
+              );
+            });
+          }
+        }
+    }
+    if (s.chattering !== m.persisted.chattering) {
+      m.persisted.chattering = s.chattering;
+      const on = s.chattering;
+      this.enqueue(`chattering ${key}`, () =>
+        this.instances.setChattering(this.meta.get(key)?.id ?? id, on),
+      );
+    }
+  }
+
+  private remapId(key: string, from: string, to: string): void {
+    const m = this.meta.get(key);
+    if (!m || m.id !== from) return;
+    this.idToKey.delete(from);
+    m.id = to;
+    this.idToKey.set(to, key);
+  }
+
+  private onIncident(c: Extract<EngineCommand, { kind: 'incident' }>, persisted: boolean): void {
+    const inc = c.incident;
+    const dto = incidentSnapshotToDto(inc);
+    const frame: IncidentFrame = { type: 'incident', incident: dto };
+    this.live.publish('incident', frame);
+    if (c.op === 'open') this.notify(() => this.notifier?.onIncidentOpen(dto));
+    if (persisted) return;
+    const alarmKey = c.alarmKey;
+    const alarmId = () => (alarmKey ? this.meta.get(alarmKey)?.id : undefined);
+    if (c.op === 'open') {
+      this.enqueue(`incident open ${inc.id}`, async () => {
+        try {
+          await this.incidents.create({
+            id: inc.id,
+            siteId: inc.siteId,
+            signature: inc.signature,
+            category: inc.category,
+            title: inc.title,
+            startedAt: new Date(inc.startedAt),
+            maxPriority: inc.maxPriority,
+          });
+        } catch (e) {
+          if (!(e instanceof DuplicateError)) throw e;
+        }
+        const a = alarmId();
+        if (a) await this.incidents.attach(inc.id, a, inc.title);
+      });
+    } else if (c.op === 'attach') {
+      this.enqueue(`incident attach ${inc.id}`, async () => {
+        const a = alarmId();
+        if (a) await this.incidents.attach(inc.id, a, inc.title);
+      });
+    } else {
+      this.enqueue(`incident close ${inc.id}`, async () => {
+        await this.incidents.close(inc.id, new Date(inc.endedAt ?? this.now()));
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------ write-behind queue
+
+  private enqueue(label: string, run: () => Promise<unknown>): void {
+    if (this.queue.length >= QUEUE_CAP) {
+      const dropped = this.queue.shift();
+      this.log.error(`alarm write queue is full, dropped "${dropped?.label ?? '?'}"`);
+    }
+    this.queue.push({ label, run: async () => void (await run()), attempts: 0 });
+    this.kick();
+  }
+
+  private kick(): void {
+    if (this.draining) return;
+    // a microtask later, so the frames of the output that queued the write are published first
+    this.draining = Promise.resolve()
+      .then(() => this.drain())
+      .finally(() => {
+        this.draining = undefined;
+        if (this.queue.length > 0 && !this.stopped) this.kick();
+      });
+  }
+
+  private async drain(): Promise<void> {
+    while (this.queue.length > 0) {
+      const job = this.queue[0]!;
+      try {
+        await job.run();
+        this.queue.shift();
+        if (this.writeFailing && this.queue.length === 0) {
+          this.writeFailing = false;
+          this.handle(this.engine.setWriteFailures(false, this.now()));
+        }
+      } catch (e) {
+        job.attempts += 1;
+        this.log.warn(
+          `alarm write "${job.label}" failed (${job.attempts}): ${(e as Error).message}`,
+        );
+        if (job.attempts >= MAX_ATTEMPTS) {
+          this.log.error(`alarm write "${job.label}" dropped after ${job.attempts} attempts`);
+          this.queue.shift();
+        }
+        if (job.attempts >= FAILING_AFTER_ATTEMPTS && !this.writeFailing) {
+          this.writeFailing = true;
+          this.handle(this.engine.setWriteFailures(true, this.now(), this.queue.length));
+        }
+        if (this.stopped) return;
+        await sleep(Math.min(this.retryBaseMs * 2 ** (job.attempts - 1), 30_000));
+      }
+    }
+  }
+
+  /** Resolves when everything queued so far is stored (or after `timeoutMs`). */
+  async flush(timeoutMs = 5000): Promise<void> {
+    const end = Date.now() + timeoutMs;
+    while ((this.queue.length > 0 || this.draining) && Date.now() < end) {
+      if (this.draining) await Promise.race([this.draining, sleep(25)]);
+      else this.kick();
+    }
+  }
+
+  /** Writes waiting in the queue (tests, health). */
+  queued(): number {
+    return this.queue.length;
+  }
+}
