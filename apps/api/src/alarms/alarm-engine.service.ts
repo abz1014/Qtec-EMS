@@ -40,6 +40,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { HistoryRepository } from '../history/history.repository';
 import { LiveRelayService } from '../live/live-relay.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
+import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
 import { NO_REFS, refsFromTags, type DeviceRefs } from './device-refs';
@@ -1187,12 +1188,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         }
       } catch (e) {
         job.attempts += 1;
+        const permanent = isPermanentDbError(e);
         this.log.warn(
           `alarm write "${job.label}" failed (${job.attempts}): ${(e as Error).message}`,
         );
-        if (job.attempts >= MAX_ATTEMPTS) {
-          // dead letter: a write that can never succeed must not hold up everything behind it
-          this.log.error(`alarm write "${job.label}" dead-lettered after ${job.attempts} attempts`);
+        if (permanent || job.attempts >= MAX_ATTEMPTS) {
+          // dead letter: a write that can never succeed must not hold up everything behind it. A data or
+          // constraint error (bad input, violated constraint) cannot succeed on a retry, so it goes at once.
+          this.log.error(
+            permanent
+              ? `alarm write "${job.label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}`
+              : `alarm write "${job.label}" dead-lettered after ${job.attempts} attempts`,
+          );
           this.queue.shift();
           this.deadLetters += 1;
           this.settled(job.creates);

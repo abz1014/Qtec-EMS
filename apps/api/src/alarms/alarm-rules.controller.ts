@@ -161,6 +161,7 @@ export class AlarmRulesController {
       targetType: 'alarm_rule',
       targetId: rule.id,
       detail: {
+        siteId: rule.siteId,
         type: rule.type,
         builtIn: rule.builtIn,
         ...(parsed.data.enabled !== undefined

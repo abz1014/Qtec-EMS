@@ -58,6 +58,16 @@ interface Fixture {
   now: { t: number };
 }
 
+const INC_ID = '66666666-6666-4666-8666-666666666666';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** What the uuid columns do: a malformed id is a permanent Postgres error (22P02), not a quiet no-op. */
+const uuidArg = (v: unknown): void => {
+  if (typeof v === 'string' && UUID_RE.test(v)) return;
+  throw Object.assign(new Error(`invalid input syntax for type uuid: "${String(v)}"`), {
+    code: '22P02',
+  });
+};
+
 async function make(
   opts: {
     rules?: unknown[];
@@ -72,13 +82,22 @@ async function make(
   const published: Fixture['published'] = [];
   const log: string[] = [];
   const instances: Record<string, jest.Mock> = {};
-  const mk = (name: string, impl: (...a: any[]) => unknown) => {
+  const mk = (
+    name: string,
+    impl: (...a: any[]) => unknown,
+    ids: (a: any[]) => unknown[] = (a) => [a[0]],
+  ) => {
     instances[name] = jest.fn(async (...a: unknown[]) => {
       log.push(`write:${name}`);
+      ids(a).forEach(uuidArg);
       return impl(...a);
     });
   };
-  mk('pickup', (i: { id: string }) => ({ kind: 'opened', alarm: { id: i.id } }));
+  mk(
+    'pickup',
+    (i: { id: string }) => ({ kind: 'opened', alarm: { id: i.id } }),
+    (a) => [a[0].id],
+  );
   for (const n of [
     'dropout',
     'touch',
@@ -96,9 +115,12 @@ async function make(
   instances['list'] = jest.fn(async () => ({ items: [], next: null }));
   const incidents: Record<string, jest.Mock> = {
     listOpen: jest.fn(async () => opts.openIncidents ?? []),
-    close: jest.fn(async () => null),
-    create: jest.fn(async () => null),
-    attach: jest.fn(async () => null),
+    close: jest.fn(async (id: unknown) => uuidArg(id)),
+    create: jest.fn(async (i: { id?: unknown }) => uuidArg(i.id)),
+    attach: jest.fn(async (inc: unknown, alarm: unknown) => {
+      uuidArg(inc);
+      uuidArg(alarm);
+    }),
   };
   const devices = opts.devices ?? ['m1'];
   const hierarchyRepo = {
@@ -520,8 +542,8 @@ describe('AlarmEngineService', () => {
     });
 
     it('closes incidents left open (incidents are not restored)', async () => {
-      const f = await make({ openIncidents: [{ id: 'inc-1', siteId: 's1' }] });
-      expect(f.incidents['close']).toHaveBeenCalledWith('inc-1', expect.any(Date));
+      const f = await make({ openIncidents: [{ id: INC_ID, siteId: 's1' }] });
+      expect(f.incidents['close']).toHaveBeenCalledWith(INC_ID, expect.any(Date));
     });
 
     it('closes a W5 row without a level on a levelled rule and opens exactly one fresh row', async () => {
@@ -660,6 +682,44 @@ describe('AlarmEngineService', () => {
     expect(ran).toBe(true);
     expect(f.host.queued()).toBe(0);
     expect(f.host.deadLettered()).toBe(1);
+  });
+
+  it('dead-letters a permanent database error at once (no retries) and logs it', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const f = await make();
+    const errSpy = jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined);
+    const attempts = jest.fn(async () => {
+      throw Object.assign(new Error('invalid input syntax for type uuid: "inc-1"'), {
+        code: '22P02',
+      });
+    });
+    (f.host as any).enqueue('bad id', attempts);
+    let ran = false;
+    (f.host as any).enqueue('after', async () => {
+      ran = true;
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(attempts).toHaveBeenCalledTimes(1);
+    expect(ran).toBe(true);
+    expect(f.host.deadLettered()).toBe(1);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('dead-lettered at once'));
+    // a transient error is still retried
+    const flaky = jest
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }))
+      .mockResolvedValue(undefined);
+    (f.host as any).enqueue('flaky', flaky);
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(flaky).toHaveBeenCalledTimes(2);
+    expect(f.host.deadLettered()).toBe(1);
+  });
+
+  it('the fake repositories reject a non-uuid id like the database does', async () => {
+    const f = await make();
+    await expect(f.incidents['create']!({ id: 'inc-1' })).rejects.toMatchObject({ code: '22P02' });
+    await expect(f.instances['dropout']!('nope', new Date(), 1)).rejects.toMatchObject({
+      code: '22P02',
+    });
   });
 
   it('lets an ack wait for the pick-up write of the same alarm', async () => {
