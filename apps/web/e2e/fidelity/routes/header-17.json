@@ -1,0 +1,8 @@
+{
+  "ref": "17",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs"],
+  "clip": "#topbar",
+  "mask": [".tb-clock"],
+  "note": "S1: the shell top bar with the SSE-fed H/M/L alarm counters on route 17 (Active alarms); the clock is masked."
+}

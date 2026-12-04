@@ -26,6 +26,18 @@ describe('toCsv', () => {
       "x\r\n-4.2\r\n'=SUM(A1)\r\n'@cmd\r\n'+1\r\n",
     );
   });
+
+  it('prefixes every formula trigger (= + - @ tab CR), in headers too, and keeps quoting', () => {
+    const out = toCsv({
+      header: ['=h', 'ok'],
+      rows: [
+        ['-cmd', '\tx'],
+        ['\rx', '=a,b'],
+        ['safe', 'a-b'],
+      ],
+    });
+    expect(out).toBe("'=h,ok\r\n'-cmd,'\tx\r\n\"'\rx\",\"'=a,b\"\r\nsafe,a-b\r\n");
+  });
 });
 
 describe('csvFileName', () => {

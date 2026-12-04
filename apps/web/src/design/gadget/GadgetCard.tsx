@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { PeriodPreset } from '@qtech-ems/contracts';
 import { PopMenu, type PopItem } from '@/app/shell/PopMenu';
@@ -69,6 +69,7 @@ export function GadgetCard(props: GadgetCardProps) {
   const [own, setOwn] = useState<PeriodPreset | null>(props.defaultPeriod ?? periods[0] ?? null);
   const period = props.period ?? own;
   const [maxed, setMaxed] = useState(false);
+  const maxBtn = useRef<HTMLButtonElement>(null);
 
   const setPeriod = useCallback(
     (p: PeriodPreset) => {
@@ -127,6 +128,7 @@ export function GadgetCard(props: GadgetCardProps) {
             title="Maximize"
             aria-label="Maximize"
             aria-haspopup="dialog"
+            ref={maxBtn}
             onClick={() => setMaxed(true)}
           >
             <GadgetIcon name="maximize" />
@@ -152,6 +154,7 @@ export function GadgetCard(props: GadgetCardProps) {
           onDownload={exportCsv}
           detail={detail}
           onClose={() => setMaxed(false)}
+          openerRef={maxBtn}
         >
           {children(period, { maximized: true })}
         </MaximizeOverlay>

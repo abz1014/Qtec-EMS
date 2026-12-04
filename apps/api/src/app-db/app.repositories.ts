@@ -131,10 +131,27 @@ export interface AuditRecord extends AuditEvent {
   time: Date;
 }
 
+/** Filter of AuditRepository.list; every field is optional except `limit`. */
+export interface AuditFilter {
+  /** time >= from */
+  from?: Date;
+  /** time < to */
+  to?: Date;
+  /** action IN (...); an empty array means no filter. */
+  actions?: string[];
+  /** Exact match on actor_name. */
+  actor?: string;
+  targetType?: string;
+  targetId?: string;
+  /** Keyset cursor: only rows with id < beforeId. */
+  beforeId?: string;
+  limit: number;
+}
+
 export abstract class AuditRepository {
   abstract record(event: AuditEvent): Promise<void>;
-  /** Newest first. */
-  abstract list(limit: number, beforeId?: string): Promise<AuditRecord[]>;
+  /** Newest first (id descending), keyset paged by `beforeId`. */
+  abstract list(filter: AuditFilter): Promise<AuditRecord[]>;
 }
 
 /** A device of a site, as seen by the hierarchy (read from the collector-owned `device` table). */

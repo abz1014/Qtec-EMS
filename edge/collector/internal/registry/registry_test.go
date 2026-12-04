@@ -69,7 +69,7 @@ func TestDev(t *testing.T) {
 			t.Errorf("pf %+v", pf)
 		}
 		tags := r.AllTags(d.ID)
-		if len(tags) != 35 {
+		if len(tags) != 44 {
 			t.Fatalf("tags=%d", len(tags))
 		}
 		seen := map[string]bool{}
@@ -128,7 +128,7 @@ func TestDisabledExcluded(t *testing.T) {
 	if len(all) != 4 || all[1].ID != cfg.Devices[1].ID || all[1].Enabled {
 		t.Errorf("all=%v", len(all))
 	}
-	if len(r.AllTags(all[1].ID)) != 35 {
+	if len(r.AllTags(all[1].ID)) != 44 {
 		t.Error("disabled device should still sync tags")
 	}
 
@@ -195,6 +195,45 @@ func TestRolloverModulusMeta(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("modulus = %v, want %s", got, c.want)
+		}
+	}
+}
+
+// TestPM5500ThdAndApparentAddresses pins every kVAh and THD register to the
+// Schneider register list (demo-run/pm556x-registers.md): the register number
+// as printed, the wire address one lower (addressing: one_based).
+func TestPM5500ThdAndApparentAddresses(t *testing.T) {
+	r, err := Build(load(t, "site.dev.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := r.Connections[0].Devices[0]
+	energy, thd := block(t, d, "energy"), block(t, d, "thd")
+	if energy.WireStart != 3203 || energy.Count != 48 || thd.WireStart != 21299 || thd.Count != 40 {
+		t.Fatalf("blocks energy %+v thd %+v", energy, thd)
+	}
+	for _, b := range d.Blocks {
+		if b.Count > 125 {
+			t.Errorf("block %s count %d exceeds max_block", b.Name, b.Count)
+		}
+	}
+	for key, reg := range map[string]int{"e_app_del": 3236, "e_app_rec": 3240, "e_app_sum": 3244, "e_app_net": 3248} {
+		tg := tag(t, energy, key)
+		if int(tg.Offset) != reg-3204 || tg.Words != 4 {
+			t.Errorf("%s: offset %d words %d, want offset %d words 4", key, tg.Offset, tg.Words, reg-3204)
+		}
+		if want := key != "e_app_net"; tg.Counter != want {
+			t.Errorf("%s counter=%v, want %v", key, tg.Counter, want)
+		}
+	}
+	for key, reg := range map[string]int{
+		"thd_i_a": 21300, "thd_i_b": 21302, "thd_i_c": 21304, "thd_i_n": 21306,
+		"thd_v_ab": 21322, "thd_v_bc": 21324, "thd_v_ca": 21326, "thd_v_ll": 21328,
+		"thd_v_an": 21330, "thd_v_bn": 21332, "thd_v_cn": 21334, "thd_v_ln": 21338,
+	} {
+		tg := tag(t, thd, key)
+		if int(tg.Offset) != reg-21300 || tg.Words != 2 || tg.Counter {
+			t.Errorf("%s: offset %d words %d, want offset %d words 2", key, tg.Offset, tg.Words, reg-21300)
 		}
 	}
 }

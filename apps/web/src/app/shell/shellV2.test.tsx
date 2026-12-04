@@ -52,8 +52,32 @@ beforeEach(() => {
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
       if (p.endsWith('/data-health'))
         return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });
+      if (p.includes('/library/items/sys-plant-energy-annual'))
+        return json({
+          id: 'sys-plant-energy-annual',
+          kind: 'dashboard',
+          scope: 'system',
+          name: 'Energy - Annual',
+          revision: 0,
+          doc: {
+            id: 'sys-plant-energy-annual',
+            name: 'Energy - Annual',
+            schemaVersion: 1,
+            layout: { cols: 1, rows: 1 },
+            gadgets: [
+              { id: 'g1', type: 'period_compare', title: 'Total Active Energy (kWh)', span: 12 },
+            ],
+          },
+        });
       if (p.endsWith('/alarms/active'))
-        return json({ counts: { high: 2, medium: 3, low: 4 }, alarms: [] });
+        return json({
+          counts: { high: 2, medium: 3, low: 4 },
+          items: [
+            ...[1, 2].map((i) => ({ id: `h${i}`, priority: 'high', state: 'active' })),
+            ...[1, 2, 3].map((i) => ({ id: `m${i}`, priority: 'medium', state: 'active' })),
+            ...[1, 2, 3, 4].map((i) => ({ id: `l${i}`, priority: 'low', state: 'active' })),
+          ],
+        });
       return json({});
     }),
   );
@@ -120,7 +144,7 @@ describe('redesign shell (?ui=v2)', () => {
     expect(await screen.findByText('91%')).toBeInTheDocument();
     expect(await screen.findByText('2')).toHaveClass('chip', 'p-H');
     expect(screen.getByText(/PKT$/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /User menu/ })).toHaveTextContent('DU');
+    expect(screen.getByRole('button', { name: /user menu/i })).toHaveTextContent('DU');
   });
 
   it('has the library with numbered rows, Back to folders, search and collapse', async () => {
@@ -159,9 +183,8 @@ describe('redesign shell (?ui=v2)', () => {
 
   it('alarm chips announce the counts', async () => {
     renderAt('/dashboards/plant-energy/summary?ui=v2');
-    expect(
-      await screen.findByRole('link', { name: 'Active alarms: 2 high, 3 medium, 4 low' }),
-    ).toBeInTheDocument();
+    const status = await screen.findByTestId('alarm-announce');
+    await waitFor(() => expect(status).toHaveTextContent('Active alarms: 2 high, 3 medium, 4 low'));
   });
 
   it('skip link focuses the content without changing the URL', async () => {
@@ -175,7 +198,10 @@ describe('redesign shell (?ui=v2)', () => {
     const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
     fireEvent.click(await screen.findByText('2 - Energy - Annual'));
     expect(router.state.location.pathname).toBe('/dashboards/plant-energy/annual');
-    expect(await screen.findByRole('heading', { name: 'Energy - Annual' })).toBeInTheDocument();
+    // The dashboard frame renders the stored document's gadget cards (bodies are placeholders until D1-D4).
+    expect(
+      await screen.findByRole('heading', { name: 'Total Active Energy (kWh)' }),
+    ).toBeInTheDocument();
   });
 
   it('hosts legacy pages without the library until their tab is ported', async () => {

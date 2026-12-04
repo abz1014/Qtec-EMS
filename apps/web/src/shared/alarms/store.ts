@@ -11,6 +11,9 @@ export interface AlarmState {
   lastFrameAt: number | null;
   /** True while the live SSE stream is connected. */
   sseUp: boolean;
+  /** The last `alarm` frame (transition and priority), for the sound; null until one arrives on this connection. */
+  lastAlarm: { seq: number; transition: string; priority: string } | null;
+  noteAlarm: (transition: string, priority: string) => void;
   setCounts: (counts: AlarmCountsDto, now?: number) => void;
   touch: (now?: number) => void;
   setSseUp: (up: boolean) => void;
@@ -21,9 +24,15 @@ export const createAlarmStore = () =>
     counts: null,
     lastFrameAt: null,
     sseUp: false,
+    lastAlarm: null,
+    noteAlarm: (transition, priority) =>
+      set((st) => ({
+        lastAlarm: { seq: (st.lastAlarm?.seq ?? 0) + 1, transition, priority },
+        lastFrameAt: Date.now(),
+      })),
     setCounts: (counts, now = Date.now()) => set({ counts, lastFrameAt: now }),
     touch: (now = Date.now()) => set({ lastFrameAt: now }),
-    setSseUp: (sseUp) => set({ sseUp }),
+    setSseUp: (sseUp) => set(sseUp ? { sseUp } : { sseUp, lastAlarm: null }),
   }));
 
 /** The app-wide alarm store (fed by `shared/live/connection.ts`). */

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { isV2Path } from '../uiFlags';
 import { parseV2Route, titleOfRoute } from './librarySpec';
+import { V2Entry } from './V2Entry';
 
 /** Placeholder body for a redesign page that its tab's task has not built yet (mockup `EMS.placeholder`). */
 export function V2Placeholder() {
@@ -17,11 +18,11 @@ export function V2Placeholder() {
 }
 
 /**
- * Route element for a mockup path that has no legacy screen: shows the placeholder while the tab is on
+ * Route element for a mockup path that has no legacy screen: shows the tab's v2 entry (`V2Entry`) while the tab is on
  * the redesign, otherwise what the path did before (`fallback`, default the dashboards redirect).
  */
 export function V2Only({ fallback }: { fallback?: ReactNode }) {
   const { pathname, search } = useLocation();
-  if (isV2Path(pathname, search) && parseV2Route(pathname)) return <V2Placeholder />;
+  if (isV2Path(pathname, search) && parseV2Route(pathname)) return <V2Entry />;
   return <>{fallback ?? <Navigate to="/dashboards" replace />}</>;
 }

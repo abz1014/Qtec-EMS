@@ -1,0 +1,62 @@
+import type { ComponentType, ReactNode } from 'react';
+import type { GadgetDoc, GadgetType, PeriodPreset } from '@qtech-ems/contracts';
+import type { GadgetCsv } from '@/design/gadget';
+import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { register as registerCost } from './cost';
+import { register as registerEnergy } from './energy';
+import { register as registerOperations } from './operations';
+import { register as registerPlant } from './plant';
+import { register as registerSummary } from './summary';
+
+/**
+ * Registry of the redesign gadget bodies (v2). Scaffold owner (X2.0) keeps this file; each group folder's
+ * `index.ts` calls `registerV2Gadget` for its types. Group owners, wave 2:
+ *   gadgets/summary/index.ts: D1 (carbon, period_compare, weather, itic_scatter)
+ *   gadgets/plant/index.ts: D2 (ranking, ranking_by_day, heatmap, sankey, device_status)
+ *   gadgets/operations/index.ts: D3 (kpi, line_profile, quantity_trend, energy_balance, balance_by_area,
+ *     fleet_health, alarm_summary)
+ *   gadgets/energy/index.ts: D4 (demand_mdi, energy_pf_combo)
+ *   gadgets/cost/index.ts: D4 (cost_total, cost_breakdown)
+ * A type without a definition renders as a masked chart placeholder in the dashboard frame.
+ */
+export interface V2GadgetProps {
+  doc: GadgetDoc;
+  /** Selected period (null for gadgets without a period control). */
+  period: PeriodPreset | null;
+  /** True in the maximize overlay. */
+  maximized: boolean;
+  /** Meters the gadget reads, from the shared resolver (empty selection = site total). */
+  sources: ResolvedGadgetSources;
+}
+
+export interface V2GadgetDefinition {
+  type: GadgetType;
+  Body: ComponentType<V2GadgetProps>;
+  /** Tabular data for Export CSV and the maximize table. */
+  toCsv?: (p: Omit<V2GadgetProps, 'maximized'>) => GadgetCsv | null;
+  /** Content of the maximize overlay instead of chart + table. */
+  detail?: (p: Omit<V2GadgetProps, 'maximized'>) => ReactNode;
+}
+
+const defs = new Map<GadgetType, V2GadgetDefinition>();
+let loaded = false;
+
+export function registerV2Gadget(def: V2GadgetDefinition): void {
+  defs.set(def.type, def);
+}
+
+/** Group modules register lazily on first lookup (they import this file, so no registration at import time). */
+function ensureRegistered(): void {
+  if (loaded) return;
+  loaded = true;
+  registerSummary();
+  registerPlant();
+  registerOperations();
+  registerEnergy();
+  registerCost();
+}
+
+export function getV2Gadget(type: string): V2GadgetDefinition | undefined {
+  ensureRegistered();
+  return defs.get(type as GadgetType);
+}

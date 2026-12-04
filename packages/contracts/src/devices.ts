@@ -29,14 +29,23 @@ export type TagKey =
   | "e_react_del"
   | "e_react_rec"
   | "e_app_del"
+  | "e_app_rec"
+  | "e_app_sum"
+  | "e_app_net"
   | "p_dmd_present"
   | "p_dmd_peak"
+  | "thd_v_ab"
+  | "thd_v_bc"
+  | "thd_v_ca"
+  | "thd_v_ll"
+  | "thd_v_ln"
   | "thd_v_an"
   | "thd_v_bn"
   | "thd_v_cn"
   | "thd_i_a"
   | "thd_i_b"
-  | "thd_i_c";
+  | "thd_i_c"
+  | "thd_i_n";
 
 export interface LatestValue {
   key: string;

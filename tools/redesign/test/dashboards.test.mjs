@@ -79,3 +79,21 @@ test('periods, badges and subtitles are copied from the mockup', async () => {
   assert.equal(byFile['plant-energy__status'].gadgets[0].period, 'today');
   assert.equal(byFile['operations__pq'].gadgets[4].badge, 'Preview');
 });
+
+test('kvarh and communication variants carry their options (SD1 follow-up)', async () => {
+  const { dashboards } = await buildDashboards();
+  const gadgets = dashboards.flatMap((d) => d.doc.gadgets);
+  const kvarh = gadgets.filter((g) => g.title === 'Total Reactive Energy (kvarh)');
+  assert.equal(kvarh.length, 1);
+  assert.deepEqual(kvarh[0].options, { quantity: 'kvarh' });
+  const comm = gadgets.filter((g) => g.title === 'Communication Events');
+  assert.equal(comm.length, 1);
+  assert.deepEqual(comm[0].options, { scope: 'comm' });
+  assert.equal(gadgets.filter((g) => g.type === 'period_compare' && g.options.quantity).length, 1);
+});
+
+test('the web mock fixture copy is written and drift-checked', async () => {
+  const { files } = await buildDashboards();
+  const { WEB_FIXTURE_DIR } = await import('../extract-dashboards.mjs');
+  assert.deepEqual(await drift(files, WEB_FIXTURE_DIR), []);
+});

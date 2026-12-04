@@ -1,0 +1,32 @@
+{
+  "id": "sys-operations-health",
+  "name": "Data Health & Events",
+  "schemaVersion": 1,
+  "layout": { "cols": 5, "rows": 1, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "fleet_health",
+      "title": "Data Health by Meter",
+      "span": 5,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+      "trendId": "site-load",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "alarm_summary",
+      "title": "Communication Events",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 3, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+      "trendId": "site-load",
+      "options": { "scope": "comm" }
+    }
+  ]
+}

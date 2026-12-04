@@ -1,0 +1,44 @@
+{
+  "id": "sys-plant-energy-last30",
+  "name": "Energy - Last 30 Days",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 3, "minRow": 230, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "period_compare",
+      "title": "Total Active Energy (kWh)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "demand_mdi",
+      "title": "Daily Peak Demand (kW)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month"],
+      "trendId": "demand-mdi",
+      "options": {}
+    },
+    {
+      "id": "g3",
+      "type": "energy_pf_combo",
+      "title": "Daily Energy with Power Factor",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month"],
+      "trendId": "pf-reactive",
+      "options": {}
+    }
+  ]
+}

@@ -107,6 +107,8 @@ export async function mapLimit<T, R>(
   return out;
 }
 
+const RESOLUTION_LABEL = { '1m': '1-min', '1h': '1-hour', '1d': '1-day' } as const;
+
 @Injectable()
 export class TrendsBatchService {
   constructor(
@@ -133,16 +135,15 @@ export class TrendsBatchService {
       const deviceId = target.deviceId;
       try {
         if (isVirtual(s.tagKey)) {
-          const results: TrendDto[] = [];
-          for (const k of VIRTUAL_PHASES[s.tagKey]) {
-            results.push(await this.trends.trend(deviceId, k, tq));
-          }
+          const results: TrendDto[] = await Promise.all(
+            VIRTUAL_PHASES[s.tagKey].map((k) => this.trends.trend(deviceId, k, tq)),
+          );
           return {
             ...base,
             deviceId,
             unit: '%',
             points: unbalancePoints(results.map((r) => r.points)),
-            note: 'computed from 1-min averages',
+            note: `computed from ${RESOLUTION_LABEL[resolution]} averages`,
           };
         }
         const t = await this.trends.trend(deviceId, s.tagKey, tq);

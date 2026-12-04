@@ -46,10 +46,11 @@ test('deviation register parsing: ids, decisions, waiving rule', () => {
   assert.equal(normalizeRowId('x'), null);
 });
 
-test('the real register parses and DEV-001..016 are all present', async () => {
+test('the real register parses and DEV-001..021 are all present', async () => {
   const real = parseDeviations(await readFile(path.join(repo, 'docs', 'redesign', 'deviations.md'), 'utf8'));
-  for (let i = 1; i <= 16; i++) assert.ok(real.has(`DEV-${String(i).padStart(3, '0')}`), `DEV-${i}`);
+  for (let i = 1; i <= 21; i++) assert.ok(real.has(`DEV-${String(i).padStart(3, '0')}`), `DEV-${i}`);
   assert.equal(real.get('DEV-000').waives, false);
+  for (const id of ['DEV-017', 'DEV-018', 'DEV-019', 'DEV-020', 'DEV-021']) assert.equal(real.get(id).waives, true, `${id} is Approved`);
 });
 
 test('validateAllow: unapproved, unknown and malformed rows fail with a clear message', () => {
@@ -111,7 +112,7 @@ test('allowedThresholds never lowers a limit', () => {
 });
 
 test('resolveConfig: ref, app override, defaults, box subset and errors', () => {
-  const j = resolveConfig('kit-01', { ref: '01', app: '/__fidelity/kit-01', mask: ['.g-body'], maskCap: 70 });
+  const j = resolveConfig('kit-01', { ref: '01', app: '/__fidelity/kit-01', mask: ['.g-body'], maskCap: 70, allow: [{ row: 'DEV-001', maskCap: true, note: 'x' }] });
   assert.equal(j.route.app, '/__fidelity/kit-01');
   assert.equal(j.route.mockup, ROUTES[0].mockup);
   assert.equal(j.route.maskCap, 70);
@@ -122,6 +123,35 @@ test('resolveConfig: ref, app override, defaults, box subset and errors', () => 
   assert.throws(() => resolveConfig('x', { ref: '19', boxes: ['nope'], extra: 1 }), /unknown key.*unknown box/);
   assert.throws(() => resolveConfig('x', { ref: '19', app: 'bad' }), /start(ing)? with \//);
   assert.throws(() => resolveConfig('x', { ref: '19', limits: { maskedMaxPct: -1 } }), /limits/);
+});
+
+test('hardening: unknown allow key, pixel ceiling, maskCap without a row, bad shapes', () => {
+  const ok = { row: 'DEV-001', box: 'tabs#1', note: 'x' };
+  assert.match(validateAllow([{ ...ok, maxMaskedpct: 5 }], deviations)[0], /unknown key "maxMaskedpct"/);
+  assert.match(validateAllow([{ row: 'DEV-001', maxMaskedPct: 25, note: 'x' }], deviations)[0], /hard ceiling/);
+  assert.deepEqual(validateAllow([{ row: 'DEV-001', maxMaskedPct: 20, maxUnmaskedPct: 20, note: 'x' }], deviations), []);
+  assert.match(validateAllow([{ row: 'DEV-001', maskCap: 70, note: 'x' }], deviations)[0], /"maskCap" must be true/);
+  assert.match(validateAllow('x', deviations)[0], /must be an array/);
+  assert.match(validateAllow([{ row: 'DEV-001', box: 3, note: 'x' }], deviations)[0], /"box" must be a non-empty string/);
+  assert.throws(() => resolveConfig('x', { ref: '19', maskCap: 70 }), /maskCap.*needs an allow entry/);
+  assert.throws(() => resolveConfig('x', { ref: '19', maskCap: 70, allow: [{ row: 'DEV-001', box: 'tabs', note: 'x' }] }), /maskCap.*needs an allow entry/);
+  assert.throws(() => resolveConfig('x', { ref: '19', sizes: '1920x1080' }), /"sizes" must be a non-empty array/);
+  assert.throws(() => resolveConfig('x', { ref: '19', sizes: [1920] }), /"sizes" must be a non-empty array/);
+  assert.throws(() => resolveConfig('x', { ref: '19', mask: '.a' }), /"mask" must be an array/);
+  assert.throws(() => resolveConfig('x', { ref: '19', steps: [{ tap: 'a' }] }), /"steps" must be an array/);
+  assert.throws(() => resolveConfig('x', { ref: '19', steps: 'click' }), /"steps" must be an array/);
+  assert.throws(() => resolveConfig('x', { ref: '19', clip: 3 }), /"clip" must be/);
+  assert.throws(() => resolveConfig('x', { ref: '19', allow: {} }), /"allow" must be an array/);
+});
+
+test('a Pending row waives nothing: box, pixel limit and maskCap entries all fail', () => {
+  for (const entry of [{ box: 'tabs' }, { maxMaskedPct: 10 }, { maskCap: true }]) {
+    assert.match(validateAllow([{ row: 'DEV-005', note: 'x', ...entry }], deviations)[0], /Pending owner sign-off/);
+  }
+  const j = job({ allow: [{ row: 'DEV-005', maxMaskedPct: 12, maxUnmaskedPct: 12, note: 'x' }] });
+  assert.throws(() => judge({ ...shots(10), job: j, deviations }), /Pending/);
+  const mcap = job({ route: { id: '19', name: 'whats-new', maskCap: 70 }, allow: [{ row: 'DEV-005', maskCap: true, note: 'x' }] });
+  assert.throws(() => judge({ ...shots(0), job: mcap, deviations }), /Pending/);
 });
 
 test('every committed route config file is valid and its allow rows are approved', async () => {

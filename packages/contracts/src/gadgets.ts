@@ -42,6 +42,7 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
       "last_7d",
       "last_30d",
       "this_month",
+      "this_year",
     ],
     source: "GET /energy/nodes (resolver), compare = previous range",
   },
@@ -63,9 +64,19 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   },
   device_status: { label: "Meter status", periods: ["today"], source: "GET /devices + live store" },
   energy_kpi: { label: "Energy KPI", periods: ["today_over_yesterday"], source: "GET /energy/nodes" },
-  demand_mdi: { label: "Demand vs MDI", periods: P30, source: "GET /devices/:id/stats (peak demand) + contract MDI" },
+  demand_mdi: {
+    label: "Demand vs MDI",
+    // Daily peak lists the 30-day windows, monthly peak the year ones (two gadgets of one type).
+    periods: ["last_30d", "last_7d", "this_month", "last_12m_over_prev", "this_year"],
+    source: "GET /devices/:id/stats (peak demand) + contract MDI",
+  },
   power_factor: { label: "Power factor", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
-  fleet_health: { label: "Data health", periods: P30, source: "GET /data-health" },
+  fleet_health: {
+    label: "Data health",
+    // The mockup's Data Health by Meter gadget lists these five (SD1 follow-up).
+    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+    source: "GET /data-health",
+  },
   energy_balance: { label: "Incomer vs sum of children", periods: P30, source: "GET /nodes/:id/energy-balance" },
   carbon: { label: "Green KPIs", periods: ["this_year", "this_month", "last_30d"], source: "GET /energy/nodes x site emission factor" },
 
@@ -108,7 +119,12 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
     periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month", "this_year"],
     source: "GET /energy/nodes (node, children, residual)",
   },
-  alarm_summary: { label: "Alarm summary", periods: ["last_30d", "last_7d", "today"], source: "GET /alarms and GET /alarms/counts" },
+  alarm_summary: {
+    label: "Alarm summary",
+    // The mockup's Communication Events gadget lists these five; the plain alarm summary shares the list.
+    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+    source: "GET /alarms and GET /alarms/counts",
+  },
   pf_gauge: { label: "Power factor gauge", periods: ["today", "last_7d", "last_30d"], source: "GET /energy/nodes (kWh, kvarh)" },
   co2_trend: { label: "CO2 trend", periods: P12, source: "GET /energy/nodes x emission factor; target co2_target_kg_per_month" },
   normalised_kpi: { label: "Normalised KPI", periods: ["this_month", "last_month", "this_year"], source: "GET /energy/nodes / GET /kpi-denominators" },
@@ -131,6 +147,13 @@ export const QuantityTrendOptionsSchema = /* @__PURE__ */ z
   .strict();
 export type QuantityTrendOptions = z.infer<typeof QuantityTrendOptionsSchema>;
 
+export const PERIOD_COMPARE_QUANTITIES = ["kwh", "kvarh"] as const;
+/** Options of `period_compare`: which energy quantity the bars show (default active energy). */
+export const PeriodCompareOptionsSchema = /* @__PURE__ */ z
+  .object({ quantity: /* @__PURE__ */ z.enum(PERIOD_COMPARE_QUANTITIES).default("kwh") })
+  .strict();
+export type PeriodCompareOptions = z.infer<typeof PeriodCompareOptionsSchema>;
+
 export const COST_TOTAL_VIEWS = ["by_day_stacked", "by_day_grouped", "by_component", "by_area"] as const;
 export const CostTotalOptionsSchema = /* @__PURE__ */ z
   .object({ view: /* @__PURE__ */ z.enum(COST_TOTAL_VIEWS).default("by_day_stacked") })
@@ -138,7 +161,11 @@ export const CostTotalOptionsSchema = /* @__PURE__ */ z
 export type CostTotalOptions = z.infer<typeof CostTotalOptionsSchema>;
 
 export const AlarmSummaryOptionsSchema = /* @__PURE__ */ z
-  .object({ groupBy: /* @__PURE__ */ z.enum(["priority", "kind"]).default("priority") })
+  .object({
+    groupBy: /* @__PURE__ */ z.enum(["priority", "kind"]).default("priority"),
+    /** `comm` lists communication events only (the mockup's Communication Events gadget). */
+    scope: /* @__PURE__ */ z.enum(["all", "comm"]).default("all"),
+  })
   .strict();
 export type AlarmSummaryOptions = z.infer<typeof AlarmSummaryOptionsSchema>;
 
