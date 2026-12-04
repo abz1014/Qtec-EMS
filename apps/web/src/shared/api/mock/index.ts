@@ -1,5 +1,7 @@
 import * as engine from './engine';
-import { startMockAlarms } from './alarms';
+import { mockAlarms, startMockAlarms } from './alarms';
+import { countAlarmsAd3 } from '../../alarms/counts';
+import type { AlarmCountsDto, AlarmDto, AlarmTransitionKind } from '@qtech-ems/contracts';
 import { mockHandlers } from './handlers';
 import { initMockAuth } from './handlers/auth';
 import { fixtureLiveSource } from './fixtures/mockup/handlers';
@@ -9,12 +11,60 @@ const source = fixtureLiveSource ?? engine;
 
 type Listener = (ev: MessageEvent) => void;
 
+/** Alarm frames of the mock stream: `alarm_counts` (AD-B3 counting) and `alarm` on each change. */
+class MockAlarmFrames {
+  private counts = '';
+  private seen = new Map<string, string>();
+  constructor(private readonly emit: (type: string, data: unknown) => void) {}
+
+  /** After a snapshot: the counts frame follows it, as on the real stream. */
+  snapshot(): void {
+    this.seen = new Map(mockAlarms().map((a) => [a.id, this.stateKey(a)]));
+    this.sendCounts(true);
+  }
+
+  /** Once a second: counts when they changed, an `alarm` frame for each new/changed alarm. */
+  tick(): void {
+    const next = new Map<string, string>();
+    for (const a of mockAlarms()) {
+      const key = this.stateKey(a);
+      next.set(a.id, key);
+      const prev = this.seen.get(a.id);
+      if (prev === key) continue;
+      const transition: AlarmTransitionKind =
+        prev === undefined ? (a.state === 'active' ? 'pickup' : 'dropout') : this.changed(prev, a);
+      this.emit('alarm', { type: 'alarm', transition, alarm: a });
+    }
+    this.seen = next;
+    this.sendCounts(false);
+  }
+
+  private stateKey(a: AlarmDto): string {
+    return `${a.state}|${a.acknowledgedAt ?? ''}|${a.priority}`;
+  }
+
+  private changed(prev: string, a: AlarmDto): AlarmTransitionKind {
+    const [state, acked] = prev.split('|');
+    if (state !== a.state) return a.state === 'active' ? 'pickup' : 'dropout';
+    return !acked && a.acknowledgedAt ? 'ack' : 'extreme';
+  }
+
+  private sendCounts(force: boolean): void {
+    const counts: AlarmCountsDto = countAlarmsAd3(mockAlarms());
+    const key = JSON.stringify(counts);
+    if (!force && key === this.counts) return;
+    this.counts = key;
+    this.emit('alarm_counts', { type: 'alarm_counts', counts });
+  }
+}
+
 class MockEventSource {
   onopen: ((ev: Event) => void) | null = null;
   onerror: ((ev: Event) => void) | null = null;
   private handlers: Record<string, Listener> = {};
   private timers: ReturnType<typeof setTimeout>[] = [];
   private iv: ReturnType<typeof setInterval> | undefined;
+  private alarmFrames = new MockAlarmFrames((type, data) => this.emit(type, data));
 
   constructor(readonly url: string) {
     this.timers.push(
@@ -23,8 +73,10 @@ class MockEventSource {
         for (const u of source.backfill()) this.emit('update', u);
         this.emit('snapshot', source.snapshot());
         // B1.4: alarm frames
+        this.alarmFrames.snapshot();
         this.iv = setInterval(() => {
           for (const u of source.tick()) this.emit('update', u);
+          this.alarmFrames.tick();
         }, 1000);
         this.timers.push(
           setInterval(() => this.emit('ping', {}), 15_000) as unknown as ReturnType<

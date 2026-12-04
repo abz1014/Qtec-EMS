@@ -1,5 +1,9 @@
 import { LIVE_URL } from '../api/client';
 import type { LiveDeviceState, LiveSnapshot, LiveUpdate } from '../api/types';
+import { alarmStore as defaultAlarmStore, type createAlarmStore } from '../alarms/store';
+import { parseCountsFrame, type AlarmFrameHandler } from '../alarms/frames';
+import type { AlarmFrame } from '@qtech-ems/contracts';
+import type { IncidentFrame } from '../alarms/frames';
 import type { createLiveStore } from './store';
 
 /** Minimal EventSource surface so tests (and the mock layer) can substitute it. */
@@ -20,6 +24,10 @@ export interface ConnectionOptions {
   silenceMs?: number;
   /** Called every time the stream drops (EventSource hides the HTTP status, so the app probes auth here). */
   onFail?: () => void;
+  /** Where `alarm_counts` frames and the SSE up/down state go (default: the app-wide alarm store). */
+  alarmStore?: ReturnType<typeof createAlarmStore>;
+  /** Called for each `alarm` / `incident` frame (the app invalidates its alarm queries here). */
+  onAlarmFrame?: AlarmFrameHandler;
 }
 
 /** One shared SSE connection with exponential-backoff reconnect and a silence watchdog. */
@@ -32,6 +40,8 @@ export function connectLive(opts: ConnectionOptions): () => void {
     maxDelayMs = 15_000,
     silenceMs = 45_000,
     onFail,
+    alarmStore = defaultAlarmStore,
+    onAlarmFrame,
   } = opts;
 
   let src: SourceLike | null = null;
@@ -73,6 +83,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     src = null;
     clearTimeout(watchdog);
     store.getState().setStatus('down');
+    alarmStore.getState().setSseUp(false);
     onFail?.();
     const delay = Math.min(maxDelayMs, minDelayMs * 2 ** attempt);
     attempt += 1;
@@ -87,6 +98,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     s.onopen = () => {
       attempt = 0;
       store.getState().setStatus('live');
+      alarmStore.getState().setSseUp(true);
       arm();
     };
     s.onerror = () => fail();
@@ -95,6 +107,28 @@ export function connectLive(opts: ConnectionOptions): () => void {
       const d = parse<LiveSnapshot>(ev);
       if (d) store.getState().applySnapshot(d);
       store.getState().setStatus('live');
+      alarmStore.getState().setSseUp(true);
+      arm();
+    });
+    s.addEventListener('alarm_counts', (ev) => {
+      const counts = parseCountsFrame(parse<unknown>(ev));
+      if (counts) alarmStore.getState().setCounts(counts);
+      arm();
+    });
+    s.addEventListener('alarm', (ev) => {
+      const d = parse<AlarmFrame>(ev);
+      if (d) {
+        alarmStore.getState().touch();
+        onAlarmFrame?.('alarm', d);
+      }
+      arm();
+    });
+    s.addEventListener('incident', (ev) => {
+      const d = parse<IncidentFrame>(ev);
+      if (d) {
+        alarmStore.getState().touch();
+        onAlarmFrame?.('incident', d);
+      }
       arm();
     });
     s.addEventListener('update', (ev) => {
@@ -129,5 +163,6 @@ export function connectLive(opts: ConnectionOptions): () => void {
     clearTimeout(retry);
     clearTimeout(watchdog);
     src?.close();
+    alarmStore.getState().setSseUp(false);
   };
 }
