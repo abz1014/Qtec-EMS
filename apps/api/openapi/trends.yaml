@@ -1,3 +1,66 @@
 # Paths of the trends feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/trends.ts in packages/contracts.
-paths: {}
+paths:
+  /trends:
+    get:
+      summary: Batch trend (up to 12 series, one shared resolution)
+      description: |
+        `series` is a comma separated list of `<source>:<tagKey>[:<axis>]`, where source is a device id,
+        `dev:<id>` or `node:<id>`. A node resolves to its Total meter (never the sum of its children); a
+        retired or missing Total meter, or a node without one, gives `error: no_total_meter` for that series.
+        An unknown device, node or tag gives `error: not_found` for that series only (never a 404).
+        All series share one resolution (1m up to 2 days, 1h up to 60 days, else 1d; coarser when the point
+        count would exceed maxPoints). Virtual keys `~v_unbalance` and `~i_unbalance` are computed from the
+        per-phase averages at that resolution (percent, the same formula as the Power Quality tab).
+      parameters:
+        - name: series
+          in: query
+          required: true
+          schema: { type: string }
+          description: at most 12 entries
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: maxPoints
+          in: query
+          schema: { type: integer, minimum: 10, maximum: 5000, default: 2000 }
+      responses:
+        '200':
+          description: batch trend
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resolution, from, to, series]
+                properties:
+                  resolution: { type: string, enum: [1m, 1h, 1d] }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  series:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, tagKey, unit, points]
+                      properties:
+                        source:
+                          type: object
+                          required: [kind, id]
+                          properties:
+                            kind: { type: string, enum: [device, node] }
+                            id: { type: string }
+                        tagKey: { type: string }
+                        axis: { type: string, enum: [left, right] }
+                        deviceId: { type: string, nullable: true }
+                        unit: { type: string, nullable: true }
+                        note: { type: string }
+                        error: { type: string, enum: [not_found, no_total_meter] }
+                        points:
+                          type: array
+                          items:
+                            type: object
+                            required: [ts, avg, min, max, nGood]
+                            properties:
+                              ts: { type: string, format: date-time }
+                              avg: { type: number, nullable: true }
+                              min: { type: number, nullable: true }
+                              max: { type: number, nullable: true }
+                              nGood: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }

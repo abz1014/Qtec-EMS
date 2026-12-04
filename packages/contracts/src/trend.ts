@@ -96,13 +96,18 @@ export function parseTrendSeriesParam(
 export interface TrendSeriesResult {
   source: TrendSource;
   tagKey: string;
+  axis?: "left" | "right";
+  /** The meter actually read (a node resolves to its Total meter); null when unresolved. */
+  deviceId?: string | null;
   unit: string | null;
+  /** Set on computed (virtual) series. */
+  note?: string;
   points: { ts: string; avg: number | null; min: number | null; max: number | null; nGood: number }[];
   error?: "not_found" | "no_total_meter";
 }
 
 export interface TrendBatchResponse {
-  resolution: "raw" | "1m" | "1h";
+  resolution: "1m" | "1h" | "1d";
   from: string;
   to: string;
   series: TrendSeriesResult[];

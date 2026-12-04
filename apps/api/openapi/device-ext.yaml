@@ -1,3 +1,49 @@
 # Paths of the device-ext feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/device-ext.ts in packages/contracts.
-paths: {}
+paths:
+  /devices/{id}/stats:
+    get:
+      summary: Min, max (with time) and average of analog tags over a range
+      description: |
+        `keys` is a comma separated list of analog tag keys (at most 20). Computed from `sample_1m` for
+        ranges up to 2 days, else from `sample_1h`; `minAt`/`maxAt` are resolved to the minute when 1-minute
+        data is retained. PostgreSQL only: the MSSQL engine answers 501. A key that does not exist on the
+        device, or is a counter, has null values and an `error` of `not_found` / `not_analog`.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: keys
+          in: query
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: stats
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, from, to, resolution, stats]
+                properties:
+                  deviceId: { type: string }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  resolution: { type: string, enum: [1m, 1h] }
+                  stats:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, unit, min, minAt, max, maxAt, avg, resolution]
+                      properties:
+                        key: { type: string }
+                        unit: { type: string, nullable: true }
+                        min: { type: number, nullable: true }
+                        minAt: { type: string, format: date-time, nullable: true }
+                        max: { type: number, nullable: true }
+                        maxAt: { type: string, format: date-time, nullable: true }
+                        avg: { type: number, nullable: true }
+                        resolution: { type: string, enum: [1m, 1h] }
+                        error: { type: string, enum: [not_found, not_analog] }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
