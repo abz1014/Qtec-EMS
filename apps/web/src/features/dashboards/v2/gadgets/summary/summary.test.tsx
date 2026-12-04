@@ -13,7 +13,7 @@ import {
   toIticPoints,
   type VoltageEvent,
 } from './itic/model';
-import { lazyCsv, usePublishCsv } from './shared';
+import { lazyCsv, published, usePublishCsv } from './shared';
 import { WeatherBody } from './weather/WeatherBody';
 import { CarbonBody } from './carbon/CarbonBody';
 import { IticBody } from './itic/IticBody';
@@ -352,6 +352,34 @@ describe('csv hand-over', () => {
     await waitFor(() => expect(lazy.rows).toEqual([[2]]));
     expect(lazy.headers).toEqual(['a']);
     expect(lazy.filename).toBe('f');
+  });
+});
+
+describe('csv hand-over lifecycle', () => {
+  it('clears the published table when the body unmounts', async () => {
+    function Pub({ csv }: { csv: { headers: string[]; rows: number[][] } }) {
+      usePublishCsv('doc-unmount', 'last_7d', csv);
+      return null;
+    }
+    const csv = { headers: ['a'], rows: [[1]] };
+    const { unmount } = render(<Pub csv={csv} />);
+    await waitFor(() => expect(published.has('doc-unmount|last_7d')).toBe(true));
+    unmount();
+    expect(published.has('doc-unmount|last_7d')).toBe(false);
+  });
+  it('does not republish on an unrelated re-render with the same table', async () => {
+    const set = vi.spyOn(published, 'set');
+    const csv = { headers: ['a'], rows: [[1]] };
+    function Pub({ n }: { n: number }) {
+      usePublishCsv('doc-stable', null, csv);
+      return <span>{n}</span>;
+    }
+    const { rerender } = render(<Pub n={1} />);
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    rerender(<Pub n={2} />);
+    rerender(<Pub n={3} />);
+    expect(set).toHaveBeenCalledTimes(1);
+    set.mockRestore();
   });
 });
 

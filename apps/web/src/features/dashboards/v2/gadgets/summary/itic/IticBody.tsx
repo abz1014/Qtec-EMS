@@ -35,6 +35,7 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
     () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
     [devices.data],
   );
+  // TODO(#159): switch from `d.enabled` to the device retired flag once #159 lands.
   const enabledIds = useMemo(
     () => new Set((devices.data ?? []).filter((d) => d.enabled).map((d) => d.id)),
     [devices.data],
@@ -59,20 +60,25 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [events, period, names],
   );
-  usePublishCsv(doc.id, preset, {
-    headers: ['Time', 'Meter', 'Duration (s)', 'Magnitude (% nominal)', 'Priority'],
-    rows: events.map((a) => {
-      const pct = eventMagnitudePct(a);
-      return [
-        a.startedAt,
-        nameOf(a.deviceId),
-        eventDurationS(a),
-        pct === null ? '' : +pct.toFixed(1),
-        a.priority,
-      ];
+  const csv = useMemo(
+    () => ({
+      headers: ['Time', 'Meter', 'Duration (s)', 'Magnitude (% nominal)', 'Priority'],
+      rows: events.map((a) => {
+        const pct = eventMagnitudePct(a);
+        return [
+          a.startedAt,
+          nameOf(a.deviceId),
+          eventDurationS(a),
+          pct === null ? '' : +pct.toFixed(1),
+          a.priority,
+        ];
+      }),
+      filename: 'voltage-events',
     }),
-    filename: 'voltage-events',
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [events, names],
+  );
+  usePublishCsv(doc.id, preset, csv);
 
   const chartData = useMemo(() => ({ points }), [points]);
 
