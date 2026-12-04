@@ -1,5 +1,5 @@
 {
-  "_comment": "EXAMPLE ONLY. Hierarchy seed for the emssim demo (meters mtr-10..mtr-13). The EMS is meter-agnostic: real sites define their own areas, feeders and meters in Setup > Hierarchy. Import with: pnpm --filter @qtech-ems/api cli hierarchy import tools/demo/hierarchy.emssim.json --site <siteId>",
+  "_comment": "EXAMPLE ONLY. Hierarchy seed for the emssim demo (meters mtr-10..mtr-13); the supply and transformer nodes are non-metered one-line-diagram nodes (the kVA rating is an example). The EMS is meter-agnostic: real sites define their own areas, feeders and meters in Setup > Hierarchy. Import with: pnpm --filter @qtech-ems/api cli hierarchy import tools/demo/hierarchy.emssim.json --site <siteId>",
   "siteId": "replaced-by-cli-site-flag",
   "nodes": [
     { "id": "site", "parentId": null, "kind": "site", "name": "Demo site (example)" },
@@ -9,7 +9,23 @@
       "kind": "meter",
       "name": "Main incomer (example)",
       "deviceId": "mtr-10",
-      "isTotal": true
+      "isTotal": true,
+      "icon": "building"
+    },
+    {
+      "id": "utility",
+      "parentId": "site",
+      "kind": "supply",
+      "name": "Utility 11 kV (example)",
+      "ratingKv": 11
+    },
+    {
+      "id": "xfmr",
+      "parentId": "utility",
+      "kind": "transformer",
+      "name": "Transformer 11/0.4 kV (example)",
+      "ratingKv": 0.4,
+      "ratingKva": 1600
     },
     { "id": "area-a", "parentId": "site", "kind": "area", "name": "Area A (example)" },
     { "id": "area-b", "parentId": "site", "kind": "area", "name": "Area B (example)" },
@@ -19,21 +35,24 @@
       "parentId": "feeder-1",
       "kind": "meter",
       "name": "Meter 11",
-      "deviceId": "mtr-11"
+      "deviceId": "mtr-11",
+      "icon": "motor"
     },
     {
       "id": "m-12",
       "parentId": "area-b",
       "kind": "meter",
       "name": "Meter 12",
-      "deviceId": "mtr-12"
+      "deviceId": "mtr-12",
+      "icon": "process"
     },
     {
       "id": "m-13",
       "parentId": "area-b",
       "kind": "meter",
       "name": "Meter 13",
-      "deviceId": "mtr-13"
+      "deviceId": "mtr-13",
+      "icon": "pump"
     }
   ]
 }

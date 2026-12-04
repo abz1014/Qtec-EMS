@@ -251,6 +251,225 @@ describe('hierarchy e2e', () => {
   });
 });
 
+describe('hierarchy e2e: supply, transformer, icon and ratings', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `SELECT alter_job(job_id, scheduled => false)
+           FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+      );
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('d-inc', 's1', 'Incomer', 'generic', 60, 'tcp1', true),
+           ('d-f1', 's1', 'Feeder one', 'generic', 61, 'tcp1', true)`,
+      );
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+           ('d-inc', 'e_import', 'Wh', true), ('d-f1', 'e_import', 'Wh', true)`,
+      );
+      // Karachi day 2025-03-11 (19:00Z .. 19:00Z): +10 / +6 Wh per minute.
+      for (const [dev, rate] of [
+        ['d-inc', 10],
+        ['d-f1', 6],
+      ] as const) {
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-10T19:00:00Z' + i * INTERVAL '1 minute', t.id,
+                  1000 + $2::int * i, 0
+             FROM generate_series(0, 1440) AS i
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = 'e_import') t`,
+          [dev, rate],
+        );
+      }
+      await c.query(
+        `SELECT ems_compute_energy('2025-03-10T00:00:00Z'::timestamptz, '2025-03-14T00:00:00Z'::timestamptz)`,
+      );
+      for (const cagg of ['energy_1h', 'energy_1d']) {
+        await c.query(
+          `CALL refresh_continuous_aggregate('${cagg}', '2025-03-01T00:00:00Z'::timestamptz, '2025-03-20T00:00:00Z'::timestamptz)`,
+        );
+      }
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  const call = async (
+    method: 'GET' | 'PUT',
+    url: string,
+    opts: { body?: unknown; ifMatch?: string } = {},
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ): Promise<{ status: number; body: any }> => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: {
+        ...(opts.ifMatch === undefined ? {} : { 'if-match': opts.ifMatch }),
+        ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      payload: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    });
+    return { status: res.statusCode, body: res.json() };
+  };
+  const DAY1 = 'from=2025-03-10T19:00:00Z&to=2025-03-11T19:00:00Z&grain=day&tagKey=e_import';
+  const BASE = [
+    node('plant', null, 'site'),
+    node('incomer', 'plant', 'meter', { deviceId: 'd-inc', isTotal: true, icon: 'building' }),
+    node('feed-1', 'plant', 'feeder', { icon: 'pump' }),
+    node('f1-meter', 'feed-1', 'meter', { deviceId: 'd-f1', icon: 'motor' }),
+  ];
+  const WITH_SUPPLY = [
+    ...BASE,
+    node('utility', 'plant', 'supply', { ratingKv: 11 }),
+    node('tx-1', 'utility', 'transformer', { ratingKv: 0.4, ratingKva: 1600, icon: 'generic' }),
+  ];
+  const revision = async () => (await call('GET', '/hierarchy?siteId=s1')).body.revision as number;
+
+  it('stores and reads back supply, transformer, ratings and icons; the revision doc keeps them', async () => {
+    const put = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: WITH_SUPPLY },
+      ifMatch: '0',
+    });
+    expect(put.status).toBe(200);
+    const byId = (id: string) => put.body.nodes.find((n: { id: string }) => n.id === id);
+    expect(byId('utility')).toMatchObject({ kind: 'supply', ratingKv: 11, deviceId: null });
+    expect(byId('utility').ratingKva).toBeUndefined();
+    expect(byId('tx-1')).toMatchObject({
+      kind: 'transformer',
+      parentId: 'utility',
+      ratingKv: 0.4,
+      ratingKva: 1600,
+      icon: 'generic',
+    });
+    expect(byId('incomer').icon).toBe('building');
+    expect(byId('feed-1').icon).toBe('pump');
+    expect(byId('plant').icon).toBeUndefined();
+    expect((await call('GET', '/hierarchy?siteId=s1')).body).toEqual(put.body);
+
+    // Sending the GET document back unchanged is a no-op (stable hash incl. the new fields).
+    const again = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: put.body.nodes },
+      ifMatch: String(put.body.revision),
+    });
+    expect(again.body.revision).toBe(put.body.revision);
+
+    const detail = await call('GET', `/hierarchy/revisions/${put.body.revision}?siteId=s1`);
+    const tx = detail.body.doc.nodes.find((n: { id: string }) => n.id === 'tx-1');
+    expect(tx).toMatchObject({ ratingKv: 0.4, ratingKva: 1600, icon: 'generic' });
+  });
+
+  it('rejects ratings on the wrong kind and meters under a transformer with 422', async () => {
+    const cur = String(await revision());
+    const ratingOnMeter = await call('PUT', '/hierarchy', {
+      body: {
+        siteId: 's1',
+        nodes: [
+          ...BASE.slice(0, 3),
+          node('f1-meter', 'feed-1', 'meter', { deviceId: 'd-f1', ratingKv: 11 }),
+        ],
+      },
+      ifMatch: cur,
+    });
+    expect(ratingOnMeter.status).toBe(422);
+    expect(ratingOnMeter.body.details.issues.map((i: { code: string }) => i.code)).toContain(
+      'rating_not_allowed',
+    );
+    const kvaOnSupply = await call('PUT', '/hierarchy', {
+      body: {
+        siteId: 's1',
+        nodes: [...BASE, node('utility', 'plant', 'supply', { ratingKva: 5 })],
+      },
+      ifMatch: cur,
+    });
+    expect(kvaOnSupply.status).toBe(422);
+    expect(kvaOnSupply.body.details.issues.map((i: { code: string }) => i.code)).toContain(
+      'rating_not_allowed',
+    );
+
+    const meterUnderTx = await call('PUT', '/hierarchy', {
+      body: {
+        siteId: 's1',
+        nodes: [
+          ...BASE.slice(0, 3),
+          node('utility', 'plant', 'supply'),
+          node('tx-1', 'utility', 'transformer'),
+          node('f1-meter', 'tx-1', 'meter', { deviceId: 'd-f1' }),
+        ],
+      },
+      ifMatch: cur,
+    });
+    expect(meterUnderTx.status).toBe(422);
+    expect(meterUnderTx.body.details.issues.map((i: { code: string }) => i.code)).toContain(
+      'bad_nesting',
+    );
+    // Out-of-range ratings are a 400 (schema), the DB CHECK is never reached.
+    const zero = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: [...BASE, node('utility', 'plant', 'supply', { ratingKv: 0 })] },
+      ifMatch: cur,
+    });
+    expect(zero.status).toBe(400);
+    expect(await revision()).toBe(Number(cur));
+  });
+
+  it('adding the two non-metered nodes leaves node energy and balance totals unchanged', async () => {
+    // Save the plain tree, capture, then the tree with supply + transformer, compare.
+    const plain = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: BASE },
+      ifMatch: String(await revision()),
+    });
+    expect(plain.status).toBe(200);
+    const energyPlain = await call('GET', `/energy/nodes?${DAY1}`);
+    const balancePlain = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
+    expect(energyPlain.status).toBe(200);
+    expect(balancePlain.status).toBe(200);
+    const plantPlain = energyPlain.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'plant');
+    expect(plantPlain).toMatchObject({ basis: 'total_meter', total: 14.4 });
+
+    const withSupply = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: WITH_SUPPLY },
+      ifMatch: String(plain.body.revision),
+    });
+    expect(withSupply.status).toBe(200);
+    const energyWith = await call('GET', `/energy/nodes?${DAY1}`);
+    const balanceWith = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
+    expect(energyWith.body).toEqual(energyPlain.body);
+    expect(balanceWith.body).toEqual(balancePlain.body);
+    const nodeIds = energyWith.body.nodes.map((n: { nodeId: string }) => n.nodeId);
+    expect(nodeIds).not.toContain('utility');
+    expect(nodeIds).not.toContain('tx-1');
+  });
+
+  it('records an audit event for each changed save of these documents', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const r = await c.query(
+        `SELECT count(*)::int AS n FROM app.audit_event WHERE action = 'hierarchy.save'`,
+      );
+      expect(r.rows[0].n).toBe(3);
+    } finally {
+      await c.end();
+    }
+  });
+});
+
 describe('hierarchy e2e with auth on', () => {
   let fixture: Fixture;
   let app: NestFastifyApplication;
