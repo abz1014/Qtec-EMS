@@ -2,6 +2,7 @@ import { alarmsHandler } from './alarms';
 import { auditHandler } from './audit';
 import { authHandler } from './auth';
 import { devicesHandler } from './devices';
+import { deviceExtHandler } from './devices-ext';
 import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { hierarchyHandler } from './hierarchy';
@@ -34,7 +35,7 @@ import type { MockHandler } from './types';
 export const mockHandlers: readonly MockHandler[] = [
   authHandler, // first: answers /auth and /users, and 401s everything else while signed out
   ...(isFixtureMode() ? mockupFixtureHandlers : []),
-  // TODO(B3.2): register the device-ext handler here, before devicesHandler (/devices/:id/settings).
+  deviceExtHandler, // B3.2: /devices/:id/settings (registered by G2, which reads it)
   auditHandler,
   overviewHandler,
   devicesHandler,
