@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
   resolvePeriod,
   safeParseDashboardDoc,
@@ -42,12 +42,16 @@ export function fillSubtitle(
 
 function Body({ g, period, maximized, hierarchy, hierarchyState }: BodyArgs) {
   const def = getV2Gadget(g.type);
-  const sources = useMemo(() => resolveGadgetSources(g.sources, hierarchy), [g.sources, hierarchy]);
+  const sources = useMemo(
+    () => resolveGadgetSources(g.sources, hierarchy, { allMeters: def?.allMeters }),
+    [g.sources, hierarchy, def?.allMeters],
+  );
   // Bodies wait for the hierarchy: without it the sources resolve to every meter and a parent meter and its
-  // sub-meters would be summed for a moment. With no sources a failed hierarchy only costs the site-total name.
+  // sub-meters would be summed. When it fails to load every gadget shows the error: with no hierarchy the sources
+  // resolve to all enabled meters, which double counts. Only fleet gadgets (`allMeters`) read every meter by design.
   if (hierarchyState === 'pending')
     return <div data-fidelity="chart" className="chart" aria-busy="true" />;
-  if (hierarchyState === 'error' && g.sources.length > 0)
+  if (hierarchyState === 'error' && !def?.allMeters)
     return (
       <div className="chart" role="alert">
         Could not load the site hierarchy.
@@ -64,9 +68,27 @@ type BodyArgs = {
   hierarchyState: 'pending' | 'error' | 'ready';
 };
 
+/** Dashboards drawn on the night plant backdrop instead of the sky (mockup `ctx.bg('night')`, page 05). */
+export const DOC_BACKGROUND: Record<string, 'night'> = { 'sys-plant-energy-ranking': 'night' };
+
+/** Sets the shell body backdrop (`#body[data-bg]`) while the dashboard is shown, then restores it. */
+function useBodyBackground(bg: 'night' | undefined) {
+  useEffect(() => {
+    const el = document.getElementById('body');
+    if (!bg || !el) return;
+    const prev = el.dataset.bg;
+    el.dataset.bg = bg;
+    return () => {
+      if (prev === undefined) delete el.dataset.bg;
+      else el.dataset.bg = prev;
+    };
+  }, [bg]);
+}
+
 /** The gadget grid of a dashboard document (mockup `EMS.grid` + `EMS.gadget`). */
 export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number }) {
   const h = useHierarchy();
+  useBodyBackground(DOC_BACKGROUND[doc.id]);
   const layout = doc.layout;
   const cells = doc.gadgets.map((g) => g.cell ?? {});
   return (
@@ -88,6 +110,8 @@ export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number })
               key={g.id}
               title={g.title}
               {...(g.badge ? { badge: g.badge } : {})}
+              // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
+              {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
               {...(sub
                 ? {
                     subtitle: (range: string) =>
