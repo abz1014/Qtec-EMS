@@ -12,7 +12,8 @@ import { layoutOneLine } from './layout';
 import { liveMapOf, meterBadgesAd3, sortVoltageAlarms, withoutRetired } from './model';
 
 const WEATHER_STALE_MS = 5 * 60_000;
-const MAX_ALARM_PAGES = 6;
+/** Pages of 50 read per alarm list (300 alarms); beyond that the oldest are left out. */
+export const MAX_ALARM_PAGES = 6;
 
 /** GET /weather; the temperature beside the utility shows only when a location is set and the feed is online (DEV-011). */
 export function useWeatherTemp(): number | null {
@@ -25,6 +26,22 @@ export function useWeatherTemp(): number | null {
   });
   const w = q.data;
   return w && w.configured && w.online && w.tempC !== null ? w.tempC : null;
+}
+
+export function usePagesUpTo(
+  q: {
+    hasNextPage: boolean;
+    isFetchingNextPage: boolean;
+    fetchNextPage: () => unknown;
+    data?: { pages: unknown[] };
+  },
+  cap: number,
+): void {
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
+  const pages = q.data?.pages.length ?? 0;
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage && pages < cap) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages, cap]);
 }
 
 /** Everything the one-line diagram reads: layout, live values, alarm badges (AD-B3), voltage alarms, temperature. */
@@ -41,12 +58,10 @@ export function useOneLineData() {
   const voltage = useAlarmHistory({ siteId, kind: 'voltage_ln' }, { refetchMs: 30_000 });
   const tempC = useWeatherTemp();
 
-  // the navigator counts every voltage alarm: read the remaining pages (bounded)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = voltage;
-  const pages = voltage.data?.pages.length ?? 0;
-  useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && pages < MAX_ALARM_PAGES) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages]);
+  // read the remaining pages of both lists (bounded): the navigator counts every voltage alarm and the badges
+  // must see every unacknowledged one
+  usePagesUpTo(voltage, MAX_ALARM_PAGES);
+  usePagesUpTo(unacked, MAX_ALARM_PAGES);
 
   const model = useMemo(
     () => (hierarchy.data ? layoutOneLine(hierarchy.data) : null),

@@ -160,3 +160,15 @@ describe('voltage alarms', () => {
     ).toBe('M1 · Voltage low (phase L2) · 94 %');
   });
 });
+
+describe('AD-B3 predicate is the shared one', () => {
+  it('badges agree with isCountedAd3 for every state combination', async () => {
+    const { isCountedAd3 } = await import('@/shared/alarms/counts');
+    const now = Date.parse('2026-12-04T00:00:00Z');
+    for (const state of ['active', 'cleared'] as const)
+      for (const acknowledgedAt of [null, 't']) {
+        const a = alarm({ id: 'x', state, acknowledgedAt, deviceId: 'm' });
+        expect(meterBadgesAd3([a], now).has('m')).toBe(isCountedAd3(a, now));
+      }
+  });
+});

@@ -1,4 +1,5 @@
 import type { AlarmDto, AlarmPriority } from '@qtech-ems/contracts';
+import { isCountedAd3, type CountableAlarm } from '@/shared/alarms/counts';
 import { fmtNumber } from '@/shared/lib/format';
 import type { Overview } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
@@ -110,12 +111,7 @@ export function meterBadgesAd3(
   for (const a of items) {
     if (a.deviceId === null || seen.has(a.id)) continue;
     seen.add(a.id);
-    const acked = a.acknowledgedAt !== null;
-    const counts = a.state === 'active' || (a.state === 'cleared' && !acked);
-    if (!counts) continue;
-    const shelved = (a as { shelvedUntil?: string | null }).shelvedUntil;
-    if (shelved && Date.parse(shelved) > now) continue;
-    if ((a as { suppressed?: boolean }).suppressed) continue;
+    if (!isCountedAd3(a as CountableAlarm, now)) continue;
     const rank = RANK[a.priority];
     if (!rank) continue; // info
     const cur = out.get(a.deviceId);

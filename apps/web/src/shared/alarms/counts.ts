@@ -9,6 +9,15 @@ export interface CountableAlarm {
   suppressed?: boolean;
 }
 
+/** AD-B3: does this alarm count (active, or returned to normal and unacknowledged; not suppressed or shelved)? */
+export function isCountedAd3(a: CountableAlarm, now = Date.now()): boolean {
+  const active = a.state === 'active';
+  const rtnUnacked = a.state === 'cleared' && !a.acknowledgedAt;
+  if (!active && !rtnUnacked) return false;
+  if (a.suppressed) return false;
+  return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
+}
+
 /**
  * AD-B3 counting: active (acked or not) and returned-to-normal-unacknowledged alarms count; shelved and
  * suppressed ones do not (shelved are only tallied); `info` is its own bucket, not in H/M/L.
