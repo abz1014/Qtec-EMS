@@ -1,6 +1,6 @@
-import { V2Placeholder } from '@/app/shell/V2Page';
+import { AlarmsPage } from './AlarmsPage';
 
-/** Scaffold stub (X2.0). Owner: L1. Replace the body; never re-create this file. */
+/** Entry of the Alarms tab in the redesign (L1): Active, Unacknowledged, History, By Priority, System Events. */
 export function AlarmsEntry() {
-  return <V2Placeholder />;
+  return <AlarmsPage />;
 }
