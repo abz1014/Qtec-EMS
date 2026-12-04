@@ -191,9 +191,10 @@ func TestAggregatesDBOutage(t *testing.T) {
 }
 
 // wantGood is the number of good polls of tag in a full bucket: the demand
-// and thd blocks are polled at the slow interval, every other analog tag at the fast one.
+// thd and energy blocks are polled at the slow interval (e_app_net is the one non-counter
+// sample tag in the energy block), every other analog tag at the fast one.
 func wantGood(tag string) int {
-	if strings.HasPrefix(tag, "p_dmd_") || strings.HasPrefix(tag, "thd_") {
+	if strings.HasPrefix(tag, "p_dmd_") || strings.HasPrefix(tag, "thd_") || tag == "e_app_net" {
 		return int(aggMin / slowPoll)
 	}
 	return int(aggMin / fastPoll)

@@ -155,16 +155,31 @@ export function sample(s: Sim, at = now()): Record<string, number> {
     e_react_rec: 1_100 * (s.device.unit_id - 9),
     // apparent energy import (VAh): real energy over the load power factor
     e_app_del: ((todayKwh(s.device.unit_id) + s.baseKw * 0.8 * 24 * 45) * 1000) / 0.93,
+    e_app_rec: 3_500 * (s.device.unit_id - 9),
   };
+  out['e_app_sum'] = out['e_app_del']! + out['e_app_rec']!;
+  out['e_app_net'] = out['e_app_del']! - out['e_app_rec']!;
   (['a', 'b', 'c'] as const).forEach((p, i) => {
     out[`p_${p}`] = (kw / 3) * k[i]!;
     out[`i_${p}`] = iAvg * k[i]!;
     out[`v_${p}n`] = v + dv[i]!;
-    // THD in percent: voltage 1.5..4, current 5..15 (current distortion rises at light load)
-    out[`thd_v_${p}n`] = 2.75 + 1.1 * Math.sin(t / 2600 + s.phase + i * 2.1);
-    out[`thd_i_${p}`] =
-      10 - (dayShape(at) - 0.75) * 6 + 3.2 * Math.sin(t / 1900 + s.phase * 1.7 + i * 2.1);
+    // THD in percent: voltage 1.5..4, current 5..25 (current distortion rises with load, as emssim does)
+    const thdV = 2.75 + 1.1 * Math.sin(t / 2600 + s.phase + i * 2.1);
+    out[`thd_v_${p}n`] = thdV;
+    out[`thd_v_${p === 'a' ? 'ab' : p === 'b' ? 'bc' : 'ca'}`] = thdV * 0.9 + 0.25;
+    out[`thd_i_${p}`] = Math.min(
+      25,
+      Math.max(
+        5,
+        5 +
+          16 * Math.min(Math.max(dayShape(at) / 1.1, 0), 1) +
+          2 * Math.sin(t / 1900 + s.phase * 1.7 + i * 2.1),
+      ),
+    );
   });
+  out['thd_v_ln'] = (out['thd_v_an']! + out['thd_v_bn']! + out['thd_v_cn']!) / 3;
+  out['thd_v_ll'] = (out['thd_v_ab']! + out['thd_v_bc']! + out['thd_v_ca']!) / 3;
+  out['thd_i_n'] = out['thd_i_a']! * 0.4;
   out['v_ab'] = (out['v_an']! + out['v_bn']!) * 0.866;
   out['v_bc'] = (out['v_bn']! + out['v_cn']!) * 0.866;
   out['v_ca'] = (out['v_cn']! + out['v_an']!) * 0.866;
@@ -201,7 +216,16 @@ const UNIT: Record<string, string | null> = {
   e_react_del: 'VARh',
   e_react_rec: 'VARh',
   e_app_del: 'VAh',
+  e_app_rec: 'VAh',
+  e_app_sum: 'VAh',
+  e_app_net: 'VAh',
   thd_v_an: '%',
+  thd_v_ab: '%',
+  thd_v_bc: '%',
+  thd_v_ca: '%',
+  thd_v_ll: '%',
+  thd_v_ln: '%',
+  thd_i_n: '%',
   thd_v_bn: '%',
   thd_v_cn: '%',
   thd_i_a: '%',

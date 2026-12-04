@@ -1,0 +1,32 @@
+{
+  "id": "sys-operations-live",
+  "name": "Live Load & Demand",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 5, "minRow": 120, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "kpi",
+      "title": "Site Now",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 2 },
+      "period": "today",
+      "trendId": "site-load",
+      "subtitle": "Live, refreshed every 5 s - {range} (Pakistan Time)",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "line_profile",
+      "title": "24 h Load Profile",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 3 },
+      "period": "today",
+      "periods": ["today", "yesterday"],
+      "trendId": "demand-mdi",
+      "options": {}
+    }
+  ]
+}

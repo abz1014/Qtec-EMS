@@ -327,3 +327,31 @@ func TestRTUOverTCPSilentTimesOut(t *testing.T) {
 	assert.Equal(t, ReasonTimeout, out.Reason)
 	assert.ErrorIs(t, out.Err, driver.ErrTimeout)
 }
+
+// TestThdBlockGapSplitsOnce: a gap at 21336-21337 inside the thd block (40
+// registers) makes the whole read fail; the split recovers every THD tag and
+// raises exactly one block_split event.
+func TestThdBlockGapSplitsOnce(t *testing.T) {
+	f := newFixture(t)
+	for _, b := range f.dev.Blocks {
+		if b.Name == "thd" {
+			f.blk = b
+		}
+	}
+	require.Equal(t, "thd", f.blk.Name)
+	f.sim.RejectRange(f.dev.UnitID, 21336, 21337)
+
+	d, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+	require.NoError(t, out.Err)
+	assert.False(t, out.CommFail)
+	assert.Len(t, f.blk.Tags, 12)
+	f.allTagsValid(t, d) // all 12 THD tags decode
+	assert.Empty(t, out.ConfigErrorTags)
+	require.NotNil(t, out.SplitEvent)
+	assert.Equal(t, model.EventBlockSplit, out.SplitEvent.Kind)
+	assert.Equal(t, "thd", out.SplitEvent.Detail["block"])
+	// the cached split is reused: no second event
+	_, out2 := f.br.Read(context.Background(), f.dev, f.blk, false)
+	require.NoError(t, out2.Err)
+	assert.Nil(t, out2.SplitEvent)
+}

@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEVICE_SETTING_FIELDS,
+  DEVICE_SETTING_KEYS,
+  DeviceSettingsSchema,
+  DeviceSettingsUpdateSchema,
+  emptyDeviceSettings,
+} from "./deviceSettings";
+
+describe("device settings contract", () => {
+  it("maps every stored key to one DTO field", () => {
+    expect(Object.keys(DEVICE_SETTING_FIELDS).sort()).toEqual([...DEVICE_SETTING_KEYS].sort());
+    expect(new Set(Object.values(DEVICE_SETTING_FIELDS)).size).toBe(DEVICE_SETTING_KEYS.length);
+  });
+
+  it("accepts numbers, null and omitted keys in an update", () => {
+    expect(DeviceSettingsUpdateSchema.safeParse({ ratedCurrentA: 400 }).success).toBe(true);
+    expect(DeviceSettingsUpdateSchema.safeParse({ ratedKva: null, nominalVoltageV: 230.5 }).success).toBe(true);
+  });
+
+  it("rejects empty bodies, unknown keys, zero, negatives, strings and NaN", () => {
+    for (const bad of [
+      {},
+      { ratedCurrentA: 0 },
+      { ratedCurrentA: -5 },
+      { ratedCurrentA: "400" },
+      { ratedCurrentA: Number.NaN },
+      { ratedKva: 1e9 },
+      { other: 1 },
+      { ratedCurrentA: 5, other: 1 },
+      { ratedCurrentA: undefined },
+    ]) {
+      expect(DeviceSettingsUpdateSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("the empty DTO is valid", () => {
+    expect(DeviceSettingsSchema.safeParse(emptyDeviceSettings("mtr-1")).success).toBe(true);
+  });
+});

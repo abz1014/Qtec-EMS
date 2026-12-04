@@ -1,0 +1,60 @@
+{
+  "id": "sys-plant-energy-cost",
+  "name": "Energy - Cost Comparison",
+  "schemaVersion": 1,
+  "layout": { "cols": 2, "rows": 2, "minRow": 260, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "cost_total",
+      "title": "Total Energy Cost",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "last_30d", "this_month"],
+      "trendId": "energy-meter",
+      "badge": "Preview — needs tariff setup",
+      "options": { "view": "by_day_stacked" }
+    },
+    {
+      "id": "g2",
+      "type": "cost_total",
+      "title": "Total Energy Cost",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_month",
+      "periods": ["last_month", "last_30d", "this_month"],
+      "trendId": "energy-meter",
+      "badge": "Preview — needs tariff setup",
+      "options": { "view": "by_component" }
+    },
+    {
+      "id": "g3",
+      "type": "cost_total",
+      "title": "Total Energy Cost",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "last_30d", "this_month"],
+      "trendId": "energy-meter",
+      "badge": "Preview — needs tariff setup",
+      "options": { "view": "by_day_grouped" }
+    },
+    {
+      "id": "g4",
+      "type": "cost_total",
+      "title": "Energy Cost by Area",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_month",
+      "periods": ["last_month", "last_30d", "this_month"],
+      "trendId": "energy-meter",
+      "badge": "Preview — needs tariff setup",
+      "options": { "view": "by_area" }
+    }
+  ]
+}

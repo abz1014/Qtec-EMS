@@ -11,6 +11,7 @@ import { AuthRoot, RequireAuth } from './auth';
 import { lazyPage } from '@/shared/lazy';
 import { RouteSkeleton } from '@/design';
 import { Shell } from './Shell';
+import { V2Switch } from './shell/V2Switch';
 import { v2Routes } from './v2Routes';
 
 const LoginPage = lazyPage(() => import('./auth/LoginPage'), 'LoginPage', ['/login']);
@@ -33,7 +34,15 @@ export const legacyRedirects: RouteObject[] = [
   { path: '/energy', element: <Navigate to="/trends/energy" replace /> },
   { path: '/events', element: <Navigate to="/alarms/events" replace /> },
   // Activity landings that have a single page for now.
-  { path: '/trends', element: <Navigate to="/trends/energy" replace /> },
+  {
+    path: '/trends',
+    element: (
+      <V2Switch
+        v1={<Navigate to="/trends/energy" replace />}
+        v2={<Navigate to="/trends/site-load" replace />}
+      />
+    ),
+  },
 ];
 
 /** Each feature exports its own route array; compose them here and add a nav entry in nav.ts. */

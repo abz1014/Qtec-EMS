@@ -14,6 +14,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SNAP = path.join(here, 'mockup-snapshot', 'js');
 export const OUT_DIR = path.join(here, '..', '..', 'apps', 'api', 'src', 'library', 'system', 'dashboards');
+/** Copy served by the web mock API (mock library lists the 12 system dashboards); drift-checked too. */
+export const WEB_FIXTURE_DIR = path.join(here, '..', '..', 'apps', 'web', 'src', 'shared', 'api', 'mock', 'fixtures', 'system-dashboards');
+export const OUT_DIRS = [OUT_DIR, WEB_FIXTURE_DIR];
 export const MANIFEST_NAME = 'index.json';
 
 /**
@@ -68,6 +71,12 @@ const OPTIONS_BY_POSITION = {
   'operations/pq#2': { quantity: 'pf' },
   'operations/pq#3': { quantity: 'freq' },
   'operations/pq#4': { quantity: 'thd' },
+};
+
+/** Options by gadget title where the title alone decides the variant (SD1 follow-ups). */
+const OPTIONS_BY_TITLE = {
+  'Total Reactive Energy (kvarh)': { quantity: 'kvarh' },
+  'Communication Events': { scope: 'comm' },
 };
 
 const VIEW_FILES = ['dash-summary.js', 'dash-energy.js', 'dash-plant.js', 'dash-ops.js'];
@@ -207,7 +216,10 @@ export async function buildDashboards() {
           subtitle = String(opts.subtitle(SUBTITLE_PERIOD));
         }
         if (subtitle) g.subtitle = subtitle;
-        g.options = OPTIONS_BY_POSITION[key] ? clone(OPTIONS_BY_POSITION[key]) : {};
+        g.options = {
+          ...(OPTIONS_BY_POSITION[key] ? clone(OPTIONS_BY_POSITION[key]) : {}),
+          ...(OPTIONS_BY_TITLE[opts.title] ? clone(OPTIONS_BY_TITLE[opts.title]) : {}),
+        };
         return g;
       });
       const layout = { cols, rows: grid.layout.rows || 1 };
@@ -244,7 +256,13 @@ export async function buildDashboards() {
 }
 
 /** Compares generated text with the files on disk. Returns the list of differing file names. */
-export async function drift(files, dir = OUT_DIR) {
+export async function drift(files, dirs = OUT_DIRS) {
+  const bad = [];
+  for (const dir of [].concat(dirs)) bad.push(...(await driftOne(files, dir)));
+  return bad;
+}
+
+async function driftOne(files, dir) {
   const bad = [];
   let existing = [];
   try {
@@ -259,7 +277,7 @@ export async function drift(files, dir = OUT_DIR) {
     } catch {
       /* missing */
     }
-    if (cur !== text) bad.push(name);
+    if (cur !== text) bad.push(dir === OUT_DIR ? name : `${path.relative(path.join(here, '..', '..'), path.join(dir, name))}`);
   }
   for (const n of existing) if (!(n in files)) bad.push(`${n} (stale, not produced by the mockup)`);
   return bad;
@@ -277,8 +295,10 @@ if (isMain) {
     }
     console.log(`system dashboards match the mockup snapshot (${Object.keys(files).length - 1} dashboards).`);
   } else {
-    await mkdir(OUT_DIR, { recursive: true });
-    for (const [name, text] of Object.entries(files)) await writeFile(path.join(OUT_DIR, name), text);
-    console.log(`wrote ${Object.keys(files).length} files to ${path.relative(process.cwd(), OUT_DIR)}`);
+    for (const dir of OUT_DIRS) {
+      await mkdir(dir, { recursive: true });
+      for (const [name, text] of Object.entries(files)) await writeFile(path.join(dir, name), text);
+      console.log(`wrote ${Object.keys(files).length} files to ${path.relative(process.cwd(), dir)}`);
+    }
   }
 }

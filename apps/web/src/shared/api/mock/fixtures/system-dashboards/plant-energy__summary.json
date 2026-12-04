@@ -1,0 +1,68 @@
+{
+  "id": "sys-plant-energy-summary",
+  "name": "Plant Summary",
+  "schemaVersion": 1,
+  "layout": { "cols": 3, "rows": 2 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "carbon",
+      "title": "Green KPIs",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "this_year",
+      "periods": ["this_year", "this_month", "last_30d"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "period_compare",
+      "title": "Energy Usage (kWh)",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "this_week_over_last",
+      "periods": ["this_week_over_last", "last_12m_over_prev", "last_7d", "last_30d", "this_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g3",
+      "type": "cost_breakdown",
+      "title": "Energy Cost Breakdown",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "this_month", "last_month", "this_year"],
+      "trendId": "energy-meter",
+      "badge": "Preview — needs tariff setup",
+      "options": {}
+    },
+    {
+      "id": "g4",
+      "type": "weather",
+      "title": "Weather",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "trendId": "site-load",
+      "badge": "Preview — needs weather feed",
+      "options": {}
+    },
+    {
+      "id": "g5",
+      "type": "itic_scatter",
+      "title": "Recent Voltage Events",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d"],
+      "trendId": "site-voltage",
+      "options": {}
+    }
+  ]
+}

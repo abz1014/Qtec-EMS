@@ -137,7 +137,7 @@ describe('weather e2e', () => {
   });
 
   it('saving the location audits and refreshes; GET serves the mapped weather', async () => {
-    const audit = await app.get(AuditRepository).list(50);
+    const audit = await app.get(AuditRepository).list({ limit: 50 });
     expect(
       audit.filter((a) => a.action === 'weather_location_update').length,
     ).toBeGreaterThanOrEqual(1);

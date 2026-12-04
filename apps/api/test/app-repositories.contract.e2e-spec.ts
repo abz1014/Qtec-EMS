@@ -241,15 +241,64 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
         ip: null,
       });
     }
-    const page1 = await audit.list(2);
+    const page1 = await audit.list({ limit: 2 });
     expect(page1.map((e) => e.action)).toEqual(['act_3', 'act_2']);
     expect(page1[0].detail).toEqual({ n: 3, list: [1, { a: 'b' }] });
     expect(page1[0].time).toBeInstanceOf(Date);
     expect(page1[1]).toMatchObject({ targetType: 'user', targetId: 'u-1', detail: {} });
     expect(typeof page1[0].id).toBe('string');
-    const page2 = await audit.list(2, page1[1].id);
+    const page2 = await audit.list({ limit: 2, beforeId: page1[1].id });
     expect(page2.map((e) => e.action)).toEqual(['act_1']);
     expect(page2[0].actorName).toBe('Ünï');
+  });
+
+  it('audit: every filter, combined filters and stable keyset', async () => {
+    const t0 = Date.now();
+    const rows = [
+      { action: 'flt_a', actorName: 'Ünï-flt', targetType: 'user', targetId: 'u-9' },
+      { action: 'flt_b', actorName: 'system', targetType: 'user', targetId: 'u-8' },
+      { action: 'flt_c', actorName: 'system', targetType: 'alarm', targetId: 'a-1' },
+      { action: 'flt_a', actorName: 'system', targetType: null, targetId: null },
+    ];
+    for (const r of rows) await audit.record({ ...r, actorId: null, ip: null });
+    const tag = (rs: { action: string }[]) => rs.map((r) => r.action);
+    const base = { limit: 50 };
+    expect(tag(await audit.list({ ...base, actions: ['flt_a'] }))).toEqual(['flt_a', 'flt_a']);
+    expect(tag(await audit.list({ ...base, actions: ['flt_b', 'flt_c'] }))).toEqual([
+      'flt_c',
+      'flt_b',
+    ]);
+    expect(await audit.list({ ...base, actions: ['no_such_action'] })).toEqual([]);
+    expect(tag(await audit.list({ ...base, actions: [], targetType: 'alarm' }))).toEqual(['flt_c']);
+    expect(tag(await audit.list({ ...base, actor: 'Ünï-flt' }))).toEqual(['flt_a']);
+    expect(
+      tag(await audit.list({ ...base, actor: 'system', actions: ['flt_a', 'flt_b'] })),
+    ).toEqual(['flt_a', 'flt_b']);
+    expect(tag(await audit.list({ ...base, targetType: 'user', targetId: 'u-8' }))).toEqual([
+      'flt_b',
+    ]);
+    const future = new Date(t0 + 3_600_000);
+    const past = new Date(t0 - 60_000);
+    expect(await audit.list({ ...base, actions: ['flt_a'], from: future })).toEqual([]);
+    expect(await audit.list({ ...base, actions: ['flt_a'], from: past, to: future })).toHaveLength(
+      2,
+    );
+    expect(await audit.list({ ...base, actions: ['flt_a'], to: past })).toEqual([]);
+    // keyset: pages of one, no gap and no repeat
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let i = 0; i < 4; i++) {
+      const p = await audit.list({
+        limit: 1,
+        beforeId: before,
+        actions: ['flt_a', 'flt_b', 'flt_c'],
+      });
+      expect(p).toHaveLength(1);
+      seen.push(p[0].id);
+      before = p[0].id;
+    }
+    expect(new Set(seen).size).toBe(4);
+    expect(seen.map(Number)).toEqual([...seen.map(Number)].sort((a, b) => b - a));
   });
 
   it('hierarchy: sites, devices, replace (revision, conflict, no-op), revisions', async () => {

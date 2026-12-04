@@ -10,8 +10,14 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import {
+  AUDIT_EXPORT_MAX_ROWS,
+  toSiteIso,
+  AuditListQuery,
+  AuditListQuerySchema,
   AuditPage,
   CreateUserRequestSchema,
   RevokeSessionsResponse,
@@ -19,11 +25,14 @@ import {
   UpdateUserRequestSchema,
   UserDto,
 } from '@qtech-ems/contracts';
-import { AuditRepository } from '../app-db/app.repositories';
+import type { FastifyReply } from 'fastify';
+import { Readable } from 'node:stream';
+import { AuditFilter, AuditRepository } from '../app-db/app.repositories';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
+import { auditCsvChunks } from './audit-csv';
 import { UsersService, toUserDto } from './users.service';
 
 @Controller()
@@ -111,18 +120,10 @@ export class UsersController {
 
   @Get('audit')
   @Requires('audit.read')
-  async auditLog(
-    @Query('limit') limit?: string,
-    @Query('before') before?: string,
-  ): Promise<AuditPage> {
-    const n = limit === undefined ? 100 : Number(limit);
-    if (!Number.isInteger(n) || n < 1 || n > 500) {
-      throw new BadRequestException('limit must be an integer 1-500');
-    }
-    if (before !== undefined && !/^\d{1,18}$/.test(before)) {
-      throw new BadRequestException('before must be an audit event id');
-    }
-    const rows = await this.auditRepo.list(n, before);
+  async auditLog(@Query() query: Record<string, unknown>): Promise<AuditPage> {
+    const q = this.parseAuditQuery(query);
+    const n = q.limit;
+    const rows = await this.auditRepo.list(this.toFilter(q, n));
     return {
       events: rows.map((r) => ({
         id: r.id,
@@ -136,6 +137,64 @@ export class UsersController {
         ip: r.ip,
       })),
       nextBefore: rows.length === n ? rows[rows.length - 1].id : null,
+    };
+  }
+
+  /** CSV of the filtered log (newest first), at most AUDIT_EXPORT_MAX_ROWS rows. `limit` is ignored. */
+  @Get('audit/export')
+  @Requires('audit.read')
+  async auditExport(
+    @Req() req: AuthedRequest,
+    @Query() query: Record<string, unknown>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<StreamableFile> {
+    const q = this.parseAuditQuery(query);
+    await this.audit.record(req, {
+      action: 'audit_export',
+      targetType: 'audit',
+      detail: {
+        from: q.from ?? null,
+        to: q.to ?? null,
+        actions: q.action ?? null,
+        actor: q.actor ?? null,
+        targetType: q.targetType ?? null,
+        targetId: q.targetId ?? null,
+        maxRows: AUDIT_EXPORT_MAX_ROWS,
+      },
+    });
+    const csv = auditCsvChunks(
+      this.auditRepo,
+      (before, limit) => this.toFilter({ ...q, before: before ?? q.before }, limit),
+      AUDIT_EXPORT_MAX_ROWS,
+    );
+    const stamp = toSiteIso(Date.now()).slice(0, 10).replace(/-/g, '');
+    reply.header('Cache-Control', 'no-store');
+    return new StreamableFile(Readable.from(csv), {
+      type: 'text/csv; charset=utf-8',
+      disposition: `attachment; filename="audit-${stamp}.csv"`,
+    });
+  }
+
+  private parseAuditQuery(query: Record<string, unknown>): AuditListQuery {
+    const parsed = AuditListQuerySchema.safeParse(query);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const q = parsed.data;
+    if (q.from && q.to && Date.parse(q.from) >= Date.parse(q.to)) {
+      throw new BadRequestException('from must be earlier than to');
+    }
+    return q;
+  }
+
+  private toFilter(q: AuditListQuery, limit: number): AuditFilter {
+    return {
+      from: q.from ? new Date(q.from) : undefined,
+      to: q.to ? new Date(q.to) : undefined,
+      actions: q.action,
+      actor: q.actor,
+      targetType: q.targetType,
+      targetId: q.targetId,
+      beforeId: q.before,
+      limit,
     };
   }
 }

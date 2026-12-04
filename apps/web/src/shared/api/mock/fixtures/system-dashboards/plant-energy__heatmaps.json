@@ -1,0 +1,44 @@
+{
+  "id": "sys-plant-energy-heatmaps",
+  "name": "Plant - Heat Maps",
+  "schemaVersion": 1,
+  "layout": { "cols": 4, "rows": 2, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "heatmap",
+      "title": "Site Energy by Hour and Day",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month", "last_month"],
+      "trendId": "site-load",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "heatmap",
+      "title": "Peak Demand by Hour and Day",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month", "last_month"],
+      "trendId": "demand-mdi",
+      "options": {}
+    },
+    {
+      "id": "g3",
+      "type": "heatmap",
+      "title": "Energy by Area (hour x day)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 4, "h": 1 },
+      "period": "last_30d",
+      "periods": ["last_30d", "last_7d", "this_month", "last_month"],
+      "trendId": "energy-meter",
+      "options": {}
+    }
+  ]
+}

@@ -221,12 +221,12 @@ func TestThdAndApparentEnergyServed(t *testing.T) {
 			if i%37 != 0 {
 				continue
 			}
-			for _, reg := range []uint16{regThdIA, regThdIB, regThdIC} {
-				if v := regF(t, srv, u, reg); v < 5 || v > 15 {
-					t.Fatalf("unit %d reg %d: I-THD %.2f outside 5..15 %%", u, reg, v)
+			for _, reg := range []uint16{regThdIA, regThdIB, regThdIC, regThdIN} {
+				if v := regF(t, srv, u, reg); v < 1 || v > 25 {
+					t.Fatalf("unit %d reg %d: I-THD %.2f outside 1..25 %%", u, reg, v)
 				}
 			}
-			for _, reg := range []uint16{regThdVAN, regThdVBN, regThdVCN} {
+			for _, reg := range []uint16{regThdVAB, regThdVBC, regThdVCA, regThdVLL, regThdVAN, regThdVBN, regThdVCN, regThdVLN} {
 				if v := regF(t, srv, u, reg); v < 1.5 || v > 4 {
 					t.Fatalf("unit %d reg %d: V-THD %.2f outside 1.5..4 %%", u, reg, v)
 				}
@@ -247,6 +247,28 @@ func TestThdAndApparentEnergyServed(t *testing.T) {
 	if got != sim.meters[10].eAppDel || got <= 1500000 {
 		t.Fatalf("e_app_del served %d, state %d", got, sim.meters[10].eAppDel)
 	}
+	// received, delivered+received and delivered-received are consistent
+	rec, sum, net := readI64(t, rd, 10, regEAppRec), readI64(t, rd, 10, regEAppSum), readI64(t, rd, 10, regEAppNet)
+	if sum != got+rec || net != got-rec {
+		t.Fatalf("kVAh del %d rec %d sum %d net %d inconsistent", got, rec, sum, net)
+	}
+	// apparent energy never below active energy (S >= P)
+	if act := readI64(t, rd, 10, regEActDel); got < act {
+		t.Fatalf("e_app_del %d below e_act_del %d", got, act)
+	}
+	// unmapped gaps in the THD block stay zero (21336, 21354)
+	if v := regF(t, srv, 10, 21336); v != 0 {
+		t.Fatalf("gap register 21336 served %v", v)
+	}
+}
+
+func readI64(t *testing.T, rd driver.Reader, unit uint8, reg uint16) int64 {
+	t.Helper()
+	w, err := rd.ReadRegisters(context.Background(), unit, driver.FCReadHoldingRegisters, reg-1, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int64(uint64(w[0])<<48 | uint64(w[1])<<32 | uint64(w[2])<<16 | uint64(w[3]))
 }
 
 func TestStateKeepsZeroAppEnergyAndLoadsOldFiles(t *testing.T) {

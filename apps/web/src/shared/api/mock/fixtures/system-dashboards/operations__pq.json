@@ -1,0 +1,68 @@
+{
+  "id": "sys-operations-pq",
+  "name": "Power Quality Overview",
+  "schemaVersion": 1,
+  "layout": { "cols": 6, "rows": 2, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "quantity_trend",
+      "title": "Voltage Unbalance",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "today", "yesterday", "last_30d"],
+      "trendId": "site-voltage",
+      "options": { "quantity": "v_unbalance" }
+    },
+    {
+      "id": "g2",
+      "type": "quantity_trend",
+      "title": "Current Unbalance",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "today", "yesterday", "last_30d"],
+      "trendId": "current-phase",
+      "options": { "quantity": "i_unbalance" }
+    },
+    {
+      "id": "g3",
+      "type": "quantity_trend",
+      "title": "Power Factor",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "today", "yesterday", "last_30d"],
+      "trendId": "pf-reactive",
+      "options": { "quantity": "pf" }
+    },
+    {
+      "id": "g4",
+      "type": "quantity_trend",
+      "title": "Frequency",
+      "span": 6,
+      "sources": [],
+      "cell": { "w": 4, "h": 1 },
+      "period": "last_7d",
+      "periods": ["last_7d", "today", "yesterday", "last_30d"],
+      "trendId": "site-voltage",
+      "options": { "quantity": "freq" }
+    },
+    {
+      "id": "g5",
+      "type": "quantity_trend",
+      "title": "THD (not measured)",
+      "span": 4,
+      "sources": [],
+      "cell": { "w": 2, "h": 1 },
+      "period": "last_7d",
+      "trendId": "site-voltage",
+      "badge": "Preview",
+      "options": { "quantity": "thd" }
+    }
+  ]
+}

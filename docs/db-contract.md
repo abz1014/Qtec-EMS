@@ -276,6 +276,20 @@ Nesting (contracts `ALLOWED_CHILD_KINDS`, validator): `supply` only under the si
 Down: refuses (clear error, nothing changed) while any `supply` or `transformer` node exists; otherwise it drops the three columns
 (documented data loss: every icon and rating) and restores the old kind CHECK. Plan B migration numbers shift by one (db/README.md).
 
+### 3.8 Audit list filters (task B1.5)
+
+`AuditRepository.list(filter)` passes the action filter as JSON: PG `jsonb_array_elements_text($n::jsonb)`, MSSQL
+`OPENJSON(@n) WITH (a varchar(64) '$')`. **MSSQL needs database compatibility level 130 or higher for `OPENJSON`**
+(SQL Server 2016+ at level 130). The MSSQL list query uses `OPTION (RECOMPILE)` so the optional-filter predicates are
+specialised per call.
+
+`actor`, `targetType` and `targetId` are exact matches. `actor_name` is `nvarchar` on MSSQL, so the match follows the
+database default collation (usually case-insensitive); on PG it is case-sensitive. The two engines can therefore return
+different rows for an `actor` that differs only by case. `action`, `target_type`, `target_id` are BIN2 (case-sensitive) on MSSQL.
+
+Index idea for later, if audit filters get slow on large logs: `(action, id DESC)` and `(actor_name, id DESC)`, which match
+the keyset order better than the current `(action, time DESC)` and `(actor_name, time DESC)`.
+
 ## 4. Retention defaults
 
 | Table | Default | Express profile | Notes |

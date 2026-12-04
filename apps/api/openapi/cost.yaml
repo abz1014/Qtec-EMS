@@ -1,3 +1,52 @@
 # Paths of the cost feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/cost.ts in packages/contracts.
-paths: {}
+paths:
+  /cost:
+    get:
+      summary: PKR cost of the selected meters over a period (TOU energy, MDI, fixed charge)
+      description: |
+        Query: `from`, `to` (ISO 8601 with offset), `nodeIds` (comma separated hierarchy node ids; empty =
+        the site total meter; an ancestor wins over its descendants; retired meters are never counted) and
+        `grain` (`day`, `month` or `total`, default `total`). Energy is split into peak and off-peak by the
+        site-local (Asia/Karachi) hour. The MDI charge is `mdiRatePerKw` x the peak demand of each calendar
+        month inside the range (StatsService, `p_dmd_present`, then `p_dmd_peak`, then `p_total`), the fixed
+        charge is per month; both are allocated to a bucket by the share of the month it covers. A rate
+        that is not set gives a null component and a warning. `configured: false` (no off-peak rate, or no
+        peak rate while peak windows exist) carries no amounts. Type: `CostResponse` in
+        `@qtech-ems/contracts`.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string } }
+        - { name: to, in: query, required: true, schema: { type: string } }
+        - { name: nodeIds, in: query, required: false, schema: { type: string } }
+        - {
+            name: grain,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [day, month, total] },
+          }
+      responses:
+        '200': { description: CostResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /cost/tariff:
+    get:
+      summary: Site tariff (system setting tariff_doc)
+      description: Returns a `TariffDoc`; the empty tariff (all rates null) until Setup stores one.
+      responses:
+        '200': { description: TariffDoc }
+        '401': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Store the site tariff (engineer)
+      description: |
+        Body is a `TariffDoc`. Peak windows must not overlap (400 with the path). Records a
+        `tariff_update` audit event. Returns the stored `TariffDoc`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: TariffDoc }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
