@@ -15,6 +15,9 @@ import {
 import { MssqlAppDb } from './mssql-app-db';
 import { MssqlAppRepositories } from './mssql-app.repositories';
 import { PgAppRepositories } from './pg-app.repositories';
+import { MssqlSystemSettingRepository } from './mssql-system-setting.repositories';
+import { PgSystemSettingRepository } from './pg-system-setting.repositories';
+import { SystemSettingRepository } from './system-setting.repositories';
 
 /** The repository set of the configured engine (config.dbEngine, default postgres). */
 export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
@@ -74,6 +77,14 @@ type AppRepositories = AppRepositorySet;
       inject: [APP_REPOSITORIES],
       useFactory: (r: AppRepositories) => r.audit,
     },
+    {
+      provide: SystemSettingRepository,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
+        c.dbEngine === 'mssql' && ms
+          ? new MssqlSystemSettingRepository(ms)
+          : new PgSystemSettingRepository(pg),
+    },
   ],
   exports: [
     AppDbService,
@@ -84,6 +95,7 @@ type AppRepositories = AppRepositorySet;
     HierarchyRepository,
     LibraryRepository,
     AlarmRepository,
+    SystemSettingRepository,
   ],
 })
 export class AppDbModule {}
