@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { planBalance, planNodeEnergy, type BalanceNode } from "./nodeEnergy";
+import {
+  coveringTotalIds,
+  planBalance,
+  planNodeEnergy,
+  type BalanceNode,
+  type NodeLike,
+} from "./nodeEnergy";
 
 type K = "site" | "supply" | "transformer" | "meter" | "area" | "feeder";
 const n = (
@@ -100,5 +106,59 @@ describe("retired meters in the planner", () => {
     expect(planBalance(withOwnTotal, "s", retired("B"))!.children.map((c) => c.nodeId)).toEqual([
       "a",
     ]);
+  });
+});
+
+describe("coveringTotalIds", () => {
+  const node = (
+    id: string,
+    parentId: string | null,
+    kind: string,
+    over: Partial<NodeLike> = {},
+  ): NodeLike => ({ id, parentId, kind: kind as NodeLike["kind"], deviceId: null, isTotal: false, ...over });
+  const inc = (id: string, parent: string, deviceId: string): NodeLike =>
+    node(id, parent, "meter", { deviceId, isTotal: true });
+
+  it("sums two transformers with no site total", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("t1", "site", "transformer"),
+      node("t2", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+      inc("i2", "t2", "d2"),
+    ];
+    expect(coveringTotalIds(nodes, "site")).toEqual(["d1", "d2"]);
+    expect(coveringTotalIds(nodes, "t2")).toEqual(["d2"]);
+  });
+  it("counts a nested total once: the node own Total wins over incomers below", () => {
+    const nodes = [
+      node("site", null, "site"),
+      inc("main", "site", "d-main"),
+      node("t1", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+    ];
+    expect(coveringTotalIds(nodes, "site")).toEqual(["d-main"]);
+  });
+  it("leaves out a retired incomer, and a retired Total", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("t1", "site", "transformer"),
+      node("t2", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+      inc("i2", "t2", "d2"),
+    ];
+    expect(coveringTotalIds(nodes, "site", new Set(["d2"]))).toEqual(["d1"]);
+    expect(coveringTotalIds(nodes, "site", new Set(["d1", "d2"]))).toEqual([]);
+  });
+  it("a single direct Total, a meter node and a node without incomers", () => {
+    const nodes = [
+      node("site", null, "site"),
+      inc("i1", "site", "d1"),
+      node("area", "site", "area"),
+      node("m", "area", "meter", { deviceId: "d-m" }),
+    ];
+    expect(coveringTotalIds(nodes, "site")).toEqual(["d1"]);
+    expect(coveringTotalIds(nodes, "m")).toEqual(["d-m"]);
+    expect(coveringTotalIds(nodes, "area")).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
+import { ScopeResolver } from './scope-resolver';
 import { AlarmRulesController } from './alarm-rules.controller';
 import { AlarmRulesService } from './alarm-rules.service';
 
@@ -91,6 +92,189 @@ describe('PATCH audit detail', () => {
       expect.objectContaining({
         action: 'alarm_rule_enable',
         detail: expect.objectContaining({ siteId: 's1', builtIn: true }),
+      }),
+    );
+  });
+});
+
+describe('demand rule source (sum or one pinned meter)', () => {
+  const node = (id: string, parentId: string | null, kind: string, over = {}) => ({
+    id,
+    parentId,
+    kind,
+    name: id,
+    deviceId: null,
+    isTotal: false,
+    sortOrder: 0,
+    path: `/${id}/`,
+    depth: 0,
+    ...over,
+  });
+  const nodes = [
+    node('site', null, 'site', { path: '/site/' }),
+    node('a', 'site', 'area', { path: '/site/a/' }),
+    node('ma', 'a', 'meter', { deviceId: 'm1', path: '/site/a/ma/' }),
+    node('mb', 'site', 'meter', { deviceId: 'm2', path: '/site/mb/' }),
+  ];
+  const dir = {
+    siteId: 's1',
+    nodes,
+    nodeById: new Map(nodes.map((n) => [n.id, n])),
+    nodeByDevice: new Map(),
+    devices: new Map([
+      ['m1', { id: 'm1', name: 'm1', enabled: true }],
+      ['m2', { id: 'm2', name: 'm2', enabled: true }],
+      ['old', { id: 'old', name: 'old', enabled: false }],
+    ]),
+    enabledIds: ['m1', 'm2'],
+    retiredIds: ['old'],
+    loadedAt: 0,
+  };
+  const doc = (source: unknown, scope: unknown = { kind: 'all' }) =>
+    ({ type: 'demand_mdi', name: 'D', priority: 'high', scope, source }) as Any;
+
+  function setup() {
+    const resolver = new ScopeResolver({} as Any, {} as Any);
+    jest.spyOn(resolver, 'directory').mockResolvedValue(dir as Any);
+    const rules = {
+      get: jest.fn(),
+      update: jest.fn(async () => {
+        throw new Error('stop after validation');
+      }),
+    };
+    const svc = new AlarmRulesService(rules as Any, {} as Any, {} as Any, resolver, {
+      requestRebuild: async () => undefined,
+    } as Any);
+    return { svc, rules, check: (d: unknown) => (svc as Any).checkDocScope('s1', d) };
+  }
+
+  it('accepts sum (also with no field) and a valid pinned meter', async () => {
+    const { check } = setup();
+    await expect(check(doc(undefined))).resolves.toBeUndefined();
+    await expect(check(doc({ mode: 'sum' }))).resolves.toBeUndefined();
+    await expect(check(doc({ mode: 'meter', deviceId: 'm2' }))).resolves.toBeUndefined();
+    await expect(
+      check(
+        doc({ mode: 'meter', deviceId: 'm1' }, { kind: 'node', id: 'a', includeDescendants: true }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('rejects an unknown meter, a retired meter and a meter outside the rule node with 400', async () => {
+    const { check } = setup();
+    await expect(check(doc({ mode: 'meter', deviceId: 'ghost' }))).rejects.toThrow(
+      new BadRequestException('pinned meter "ghost" does not exist in the site'),
+    );
+    await expect(check(doc({ mode: 'meter', deviceId: 'old' }))).rejects.toThrow(/is retired/);
+    await expect(
+      check(
+        doc({ mode: 'meter', deviceId: 'm2' }, { kind: 'node', id: 'a', includeDescendants: true }),
+      ),
+    ).rejects.toThrow(/not under the rule node/);
+    await expect(
+      check(doc({ mode: 'meter', deviceId: 'm1' }, { kind: 'devices', ids: ['m1'] })),
+    ).rejects.toThrow(UnprocessableEntityException);
+  });
+
+  it('PATCH accepts source on a demand document rule and validates it', async () => {
+    const { svc, rules } = setup();
+    const cur = {
+      id: RULE,
+      siteId: 's1',
+      kind: 'demand_mdi',
+      legacy: false,
+      isSystemOverride: false,
+      doc: doc(undefined),
+    };
+    rules.get.mockResolvedValue(cur);
+    jest.spyOn(svc, 'get').mockResolvedValue({ id: RULE, siteId: 's1', builtIn: false } as Any);
+    await expect(
+      svc.patch(RULE, { source: { mode: 'meter', deviceId: 'ghost' } }, null, { username: 'u' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(rules.update).not.toHaveBeenCalled();
+    await expect(
+      svc.patch(RULE, { source: { mode: 'meter', deviceId: 'm2' } }, null, { username: 'u' }),
+    ).rejects.toThrow('stop after validation');
+    expect(rules.update).toHaveBeenCalledWith(
+      RULE,
+      { doc: expect.objectContaining({ source: { mode: 'meter', deviceId: 'm2' } }) },
+      null,
+      expect.any(Date),
+    );
+  });
+
+  it('PATCH source is refused (400) on a W5 rule, a non-demand rule and a built-in rule', async () => {
+    const { svc, rules } = setup();
+    jest.spyOn(svc, 'get').mockResolvedValue({ id: RULE, siteId: 's1', builtIn: false } as Any);
+    for (const cur of [
+      { kind: 'demand_mdi', legacy: true },
+      { kind: 'threshold', legacy: false },
+    ]) {
+      rules.get.mockResolvedValue({
+        id: RULE,
+        siteId: 's1',
+        isSystemOverride: false,
+        doc: {},
+        ...cur,
+      });
+      await expect(
+        svc.patch(RULE, { source: { mode: 'sum' } }, null, { username: 'u' }),
+      ).rejects.toThrow(BadRequestException);
+    }
+    jest
+      .spyOn(svc, 'get')
+      .mockResolvedValue({ id: 'sys.comm_lost', siteId: 's1', builtIn: true } as Any);
+    const ctl = svc as Any;
+    ctl.resolver.siteIds = async () => ['s1'];
+    await expect(
+      svc.patch('sys.comm_lost', { source: { mode: 'sum' } }, null, { username: 'u' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('audits the source on PATCH and on create', async () => {
+    const record = jest.fn(async () => undefined);
+    const rule = {
+      id: RULE,
+      siteId: 's1',
+      builtIn: false,
+      type: 'demand_mdi',
+      name: 'D',
+      scopeNodeId: null,
+      enabled: true,
+      priority: 'high',
+      doc: {},
+    };
+    const rules = {
+      patch: jest.fn(async () => ({ rule, before: { ...rule, doc: {} } })),
+      createDoc: jest.fn(async () => rule),
+    };
+    const ctl = new AlarmRulesController(rules as Any, { record } as Any);
+    const req = { user: { username: 'eng' } } as Any;
+    const source = { mode: 'meter', deviceId: 'm2' };
+    await ctl.patch(RULE, { source }, {}, undefined, req);
+    expect(record).toHaveBeenLastCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'alarm_rule_update',
+        detail: expect.objectContaining({ source: { from: { mode: 'sum' }, to: source } }),
+      }),
+    );
+    await ctl.create(
+      {
+        type: 'demand_mdi',
+        name: 'D',
+        priority: 'high',
+        scope: { kind: 'all' },
+        source,
+        siteId: 's1',
+      },
+      req,
+    );
+    expect(record).toHaveBeenLastCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'alarm_rule_create',
+        detail: expect.objectContaining({ source }),
       }),
     );
   });

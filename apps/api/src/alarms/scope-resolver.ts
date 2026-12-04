@@ -1,12 +1,13 @@
 /**
  * Scope resolution for alarm rules (B1.10, plan rev 3 AD-B2): turns a rule scope into meters through the saved
  * hierarchy. Data rules (wave 2 rule 6): retired (disabled) meters never count; non-metered nodes (site, supply,
- * transformer, areas and feeders without a meter) are looked through; every meter is evaluated on its own, so there
- * is nothing to sum and an ancestor and its descendant cannot double count. The directory per site is cached and
+ * transformer, areas and feeders without a meter) are looked through; every meter is evaluated on its own and an
+ * ancestor and its descendant cannot double count; a demand rule is the one exception, it sums the incomers that
+ * cover its node (`coveringTotals`) or reads one pinned meter. The directory per site is cached and
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { isNonMeteredKind, type HierarchyNode } from '@qtech-ems/contracts';
+import { coveringTotalIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -120,40 +121,62 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The total meter of a node (or of the site when null): its own meter, else the single `isTotal` meter below it,
-   * looking through supply and transformer nodes (site -> supply -> transformer -> incomer). null when there is none
-   * or when it is ambiguous (several totals).
-   * Not `makeNodeLayout` (#140): that helper sums the incomers of a supply with several transformers, a rule needs one
-   * meter, so several totals stay ambiguous here (see the follow-up in the PR notes).
+   * The incomers that measure a node (or the site when null) for demand: see `coveringTotalIds`. Every one of them is
+   * summed by the rule (supply with two transformers, several incomers on the site), an ancestor and its descendants
+   * count once, retired meters are left out. Empty when nothing measures the node.
    */
-  totalMeter(dir: SiteDir, nodeId: string | null): string | null {
+  coveringTotals(dir: SiteDir, nodeId: string | null): string[] {
     const node = nodeId
       ? dir.nodeById.get(nodeId)
       : (dir.nodes.find((n) => n.kind === 'site' && n.parentId === null) ?? dir.nodes[0]);
-    if (!node) return null;
-    if (node.deviceId) return isEnabled(dir, node.deviceId) ? node.deviceId : null;
-    const found = new Set<string>();
-    const visit = (parentId: string, depth: number): void => {
-      for (const c of dir.nodes) {
-        if (c.parentId !== parentId) continue;
-        if (c.isTotal && c.deviceId && isEnabled(dir, c.deviceId)) found.add(c.deviceId);
-        else if (!c.deviceId && isNonMeteredKind(c.kind) && depth < 8) visit(c.id, depth + 1);
-      }
-    };
-    visit(node.id, 0);
-    return found.size === 1 ? [...found][0]! : null;
+    if (!node) return [];
+    return coveringTotalIds(dir.nodes, node.id, new Set(dir.retiredIds)).filter((id) =>
+      isEnabled(dir, id),
+    );
   }
 
-  /** Meters of a rule document scope. `total` = the rule reads a node total (demand): its total meter. */
+  /**
+   * The meters a demand rule reads. Sum mode (default): every covering incomer. Meter mode: the pinned meter only,
+   * valid while it exists, is not retired and sits under the rule's node; otherwise `unresolved` says why (never a
+   * silent fall back to the sum).
+   */
+  demandSources(
+    dir: SiteDir,
+    nodeId: string | null,
+    source: DemandSource | undefined,
+  ): { ids: string[]; mode: 'sum' | 'meter'; unresolved?: string } {
+    if (source?.mode === 'meter') {
+      const why = this.pinProblem(dir, nodeId, source.deviceId);
+      return why
+        ? { ids: [], mode: 'meter', unresolved: why }
+        : { ids: [source.deviceId], mode: 'meter' };
+    }
+    const ids = this.coveringTotals(dir, nodeId);
+    return ids.length > 0
+      ? { ids, mode: 'sum' }
+      : { ids, mode: 'sum', unresolved: 'no incomer (Total meter) measures the rule node' };
+  }
+
+  /** Why a pinned meter cannot serve a demand rule on this node, or null when it can. */
+  pinProblem(dir: SiteDir, nodeId: string | null, deviceId: string): string | null {
+    if (!dir.devices.has(deviceId)) return `pinned meter "${deviceId}" does not exist in the site`;
+    if (!isEnabled(dir, deviceId)) return `pinned meter "${deviceId}" is retired`;
+    if (nodeId !== null && !this.nodeDevices(dir, nodeId, true).includes(deviceId)) {
+      return `pinned meter "${deviceId}" is not under the rule node`;
+    }
+    return null;
+  }
+
+  /** Meters of a rule document scope. `total` = the rule reads a node total (demand): its covering incomers. */
   scopeDevices(dir: SiteDir, scope: RuleScope, total = false): string[] {
     switch (scope.kind) {
       case 'all':
-        return total ? ((m) => (m ? [m] : []))(this.totalMeter(dir, null)) : [...dir.enabledIds];
+        return total ? this.coveringTotals(dir, null) : [...dir.enabledIds];
       case 'devices':
         return [...new Set(scope.ids)].filter((id) => isEnabled(dir, id));
       case 'node':
         return total
-          ? ((m) => (m ? [m] : []))(this.totalMeter(dir, scope.id))
+          ? this.coveringTotals(dir, scope.id)
           : this.nodeDevices(dir, scope.id, scope.includeDescendants);
     }
   }
@@ -161,7 +184,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   /**
    * W5 rules (no document, one scope node or the whole site per kind): the most specific rule wins per meter
    * (deepest scope node containing it) and a disabled winner switches the kind off for that meter, exactly like the
-   * W5 evaluator. Returns meters per rule id; demand rules get their total meter.
+   * W5 evaluator. Returns meters per rule id; demand rules get every covering incomer (summed by the engine).
    */
   resolveLegacy(dir: SiteDir, rules: readonly AlarmRuleRecord[]): Map<string, string[]> {
     const out = new Map<string, string[]>();
@@ -173,8 +196,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     for (const [kind, list] of byKind) {
       if (kind === 'demand_mdi') {
         for (const r of list) {
-          const m = this.totalMeter(dir, r.scopeNodeId);
-          if (m) out.get(r.id)!.push(m);
+          out.get(r.id)!.push(...this.coveringTotals(dir, r.scopeNodeId));
         }
         continue;
       }

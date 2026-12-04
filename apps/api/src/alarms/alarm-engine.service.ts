@@ -68,7 +68,7 @@ import {
   type ValueDelta,
 } from './engine/state';
 import { SYSTEM_RULE_IDS, buildSystemRules, type SystemRuleOverride } from './engine/system-rules';
-import { docToEngineRule, legacyToEngineRules, parseRuleDoc } from './rule-mapper';
+import { docToEngineRule, legacyToEngineRules, parseRuleDoc, sumDemand } from './rule-mapper';
 import { ensureSeeded } from './rule-seed';
 import { ScopeResolver, type SiteDir } from './scope-resolver';
 import { SystemHealthChecks } from './system-health.checks';
@@ -440,6 +440,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     };
 
     let primary = true;
+    /** Why a demand rule resolved no meter (shown in the log next to the rule_unresolved alarm). */
+    const why = new Map<string, string>();
     for (const siteId of [...siteIds].sort()) {
       const dir = await this.resolver.directory(siteId);
       dirs.set(siteId, dir);
@@ -466,8 +468,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           legacyDevices.get(r.id) ?? [],
           refsOf,
         );
-        for (const e of eng)
+        for (const e0 of eng) {
+          // demand over several incomers: one rule that sums them (the alarm carries the first incomer)
+          const e = sumDemand(e0);
           add(e, { dbRuleId: r.id, kind: r.kind, unit: unitOf(e), revision: r.revision });
+        }
       }
       for (const r of users.filter((x) => !x.legacy)) {
         const parsed = parseRuleDoc(r.doc);
@@ -478,8 +483,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         const doc = parsed.doc;
-        const devices = this.resolver.scopeDevices(dir, doc.scope, doc.type === 'demand_mdi');
-        const eng = docToEngineRule(r, doc, devices);
+        let devices: string[];
+        if (doc.type === 'demand_mdi') {
+          const src = this.resolver.demandSources(
+            dir,
+            doc.scope.kind === 'node' ? doc.scope.id : null,
+            doc.source,
+          );
+          devices = src.ids;
+          if (src.unresolved) why.set(r.id, src.unresolved);
+        } else devices = this.resolver.scopeDevices(dir, doc.scope);
+        const eng = sumDemand(docToEngineRule(r, doc, devices));
         add(eng, {
           dbRuleId: r.id,
           kind: r.kind,
@@ -538,7 +552,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     for (const id of nowUnresolved) {
       if (this.unresolved.has(id)) continue;
       this.log.warn(
-        `demand rule "${id}" found no total meter in the hierarchy and is not evaluated`,
+        `demand rule "${id}" is not evaluated: ${why.get(id) ?? 'no incomer (Total meter) found in the hierarchy'}`,
       );
       this.handle(this.engine.setRuleUnresolved(id, true, now));
     }

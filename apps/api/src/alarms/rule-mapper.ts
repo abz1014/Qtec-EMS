@@ -233,3 +233,12 @@ export function parseRuleDoc(doc: Record<string, unknown>): DocParse {
 }
 
 export { refsSignature };
+
+/**
+ * A demand rule over several incomers becomes one rule that sums them: `deviceIds` keeps the first (identity and
+ * name of the alarm), `sumDeviceIds` lists all. One incomer or any other rule type stays as it is.
+ */
+export function sumDemand(r: EngineRule): EngineRule {
+  if (r.type !== 'demand_mdi' || r.deviceIds.length < 2) return r;
+  return { ...r, deviceIds: [r.deviceIds[0]!], sumDeviceIds: [...r.deviceIds] };
+}

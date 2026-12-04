@@ -19,12 +19,27 @@ export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
   });
   if (rule.highPct !== undefined)
     levels.push({ level: 'high', pct: rule.highPct, priority: rule.highPriority ?? 'high' });
-  const raw = ctx.device && ctx.device.online !== false ? goodValue(ctx.device, tag) : null;
   const mdi = ctx.info.contractMdiKw;
+  let kw: number | null;
+  if (ctx.sources) {
+    // sum of every incomer: one offline or bad reading makes it unknown (a partial sum would understate the demand)
+    kw = 0;
+    for (const s of ctx.sources) {
+      const v = s.device && s.device.online !== false ? goodValue(s.device, tag) : null;
+      if (v === null) {
+        kw = null;
+        break;
+      }
+      kw += v * (s.info.kwFactor ?? 1);
+    }
+  } else {
+    const raw = ctx.device && ctx.device.online !== false ? goodValue(ctx.device, tag) : null;
+    kw = raw === null ? null : raw * (ctx.info.kwFactor ?? 1);
+  }
   const pct =
-    raw === null || mdi === null || mdi === undefined || !(mdi > 0)
+    kw === null || mdi === null || mdi === undefined || !(mdi > 0)
       ? null
-      : Math.round(((raw * (ctx.info.kwFactor ?? 1)) / mdi) * 1000) / 10;
+      : Math.round((kw / mdi) * 1000) / 10;
   return levels.map((l) => ({
     level: l.level,
     status: pct === null ? 'unknown' : levelStatus('high', pct, l.pct!, MDI_DEADBAND_POINTS),

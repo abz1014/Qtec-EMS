@@ -48,12 +48,15 @@ const rec = (i: number, avg: number | null): TrendRecord => ({
   resolution: '1m',
 });
 
-function build(values: Record<string, (number | null)[]> = {}) {
+function build(
+  values: Record<string, (number | null)[]> = {},
+  tree: { nodes: typeof nodes; devices: typeof DEVICES } = { nodes, devices: DEVICES },
+) {
   const tagIds = new Map<string, number>();
   const trendCalls: { tag: number; maxPoints: number }[] = [];
   const history = {
-    listDevices: jest.fn(async () => DEVICES),
-    getDevice: jest.fn(async (id: string) => DEVICES.find((d) => d.id === id) ?? null),
+    listDevices: jest.fn(async () => tree.devices),
+    getDevice: jest.fn(async (id: string) => tree.devices.find((d) => d.id === id) ?? null),
     findTag: jest.fn(async (dev: string, key: string) => {
       if (key === 'missing' || key === 'i_b') return null;
       const k = `${dev}/${key}`;
@@ -68,7 +71,7 @@ function build(values: Record<string, (number | null)[]> = {}) {
   } as unknown as HistoryRepository;
   const hierarchy = {
     listSiteIds: jest.fn(async () => ['s1']),
-    getCurrent: jest.fn(async () => ({ revision: 1, nodes })),
+    getCurrent: jest.fn(async () => ({ revision: 1, nodes: tree.nodes })),
   } as unknown as HierarchyRepository;
   const svc = new TrendsBatchService(history, hierarchy, new TrendService(history));
   return { svc, history, hierarchy, trendCalls };
@@ -216,5 +219,74 @@ describe('mapLimit', () => {
     });
     expect(peak).toBe(4);
     expect(out).toEqual([2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
+  });
+});
+
+describe('TrendsBatchService: several incomers are summed (additive tags)', () => {
+  const dev = (id: string, enabled = true) => ({ ...DEVICES[0]!, id, name: id, enabled });
+  const twoTransformers = layoutHierarchy([
+    n('site', null, 'site'),
+    n('sup', 'site', 'supply'),
+    n('t1', 'sup', 'transformer'),
+    n('t2', 'sup', 'transformer'),
+    n('i1', 't1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    n('i2', 't2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+  ]);
+  const values = {
+    'd-i1/p_total': [100, 200],
+    'd-i2/p_total': [10, null],
+    'd-i2/v_an': [230, 231],
+  };
+
+  it('two transformers and no site total: kW is the sum of both incomers, per bucket', async () => {
+    const { svc } = build(values, {
+      nodes: twoTransformers,
+      devices: [dev('d-i1'), dev('d-i2')],
+    });
+    const r = await svc.batch(q('node:site:p_total,node:sup:p_total'));
+    for (const series of r.series) {
+      expect(series).toMatchObject({ deviceId: null, unit: 'W', note: 'sum of 2 incomers' });
+      expect(series.points.map((p) => p.avg)).toEqual([110, null]); // a missing part is null, never a partial sum
+      expect(series.points[0]).toMatchObject({ min: null, max: null, nGood: 6 });
+    }
+  });
+
+  it('a non-additive tag keeps the Total-meter read (no incomer total on the site: no_total_meter)', async () => {
+    const { svc } = build(values, { nodes: twoTransformers, devices: [dev('d-i1'), dev('d-i2')] });
+    const r = await svc.batch(q('node:site:v_an'));
+    expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
+  });
+
+  it('a nested total plus an incomer is counted once (the own Total is the whole node)', async () => {
+    const tree = layoutHierarchy([
+      n('site', null, 'site'),
+      n('main', 'site', 'meter', { deviceId: 'd-main', isTotal: true }),
+      n('t1', 'site', 'transformer'),
+      n('i1', 't1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    ]);
+    const { svc } = build(
+      { 'd-main/p_total': [500, 500], 'd-i1/p_total': [300, 300] },
+      { nodes: tree, devices: [dev('d-main'), dev('d-i1')] },
+    );
+    const r = await svc.batch(q('node:site:p_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: 'd-main' });
+    expect(r.series[0]!.points.map((p) => p.avg)).toEqual([500, 500]);
+  });
+
+  it('a retired incomer is excluded from the sum', async () => {
+    const { svc } = build(values, {
+      nodes: twoTransformers,
+      devices: [dev('d-i1'), dev('d-i2', false)],
+    });
+    const r = await svc.batch(q('node:site:p_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: 'd-i1' });
+    expect(r.series[0]!.points.map((p) => p.avg)).toEqual([100, 200]);
+  });
+
+  it('a single direct Total behaves as before', async () => {
+    const { svc } = build();
+    const r = await svc.batch(q('node:plant:p_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: 'd-inc' });
+    expect(r.series[0]).not.toHaveProperty('note');
   });
 });

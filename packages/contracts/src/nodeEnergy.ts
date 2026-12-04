@@ -114,6 +114,44 @@ export function makeNodeLayout(
 }
 
 /**
+ * The incomers (Total meters) that together measure a node, for demand: a meter node is its own device; a node
+ * with its own Total is that Total (incomers below it are part of it, never added again); otherwise every incomer
+ * of the supplies and transformers below it is summed, and a metered area or feeder contributes its own Total.
+ * Plain meters without a Total are not incomers. Retired devices are never returned (a retired Total or incomer
+ * is skipped). Unique, sorted. Empty when nothing measures the node as a whole.
+ */
+export function coveringTotalIds(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const layoutOf = makeNodeLayout(nodes, retired);
+  const out = new Set<string>();
+  const visit = (id: string, seen: Set<string>): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const n = byId.get(id);
+    if (!n) return;
+    if (n.kind === "meter") {
+      if (n.deviceId && !retired.has(n.deviceId)) out.add(n.deviceId);
+      return;
+    }
+    const layout = layoutOf(id);
+    if (layout.ownTotal?.deviceId) {
+      out.add(layout.ownTotal.deviceId);
+      return;
+    }
+    for (const part of layout.parts) {
+      if (part.inc?.deviceId) out.add(part.inc.deviceId);
+      else for (const leaf of part.leaves) if (leaf.kind !== "meter") visit(leaf.id, seen);
+    }
+  };
+  visit(nodeId, new Set());
+  return [...out].sort();
+}
+
+/**
  * Energy of every node from the devices' amounts. Pure. Hierarchy-aware: a meter flagged Total under
  * a node IS that node's amount (a reference); it is never added to the node's other children, so
  * nothing is counted twice. Without a Total meter the node is the sum of its measured children.

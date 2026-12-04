@@ -336,16 +336,38 @@ export interface AlarmRulesV2Response {
   rules: AlarmRuleV2Dto[];
 }
 
-/** PATCH /alarms/rules/:id body: the only fields that change a built-in rule; also valid for user rules. */
+/**
+ * Where a demand (MDI) rule reads its kW. `sum` (the default, also when the field is absent): every incomer (Total
+ * meter of a supply, transformer or the node) covering the rule's node is summed, an ancestor and its descendants
+ * counted once, retired meters left out. `meter`: that one meter only; it must exist, belong to the rule's site, not
+ * be retired and sit under the rule's node (400 otherwise). If it is retired or moved later the rule raises
+ * `rule_unresolved` and does not fall back to the sum.
+ */
+export const DemandSourceSchema = /* @__PURE__ */ z.discriminatedUnion("mode", [
+  /* @__PURE__ */ z.object({ mode: /* @__PURE__ */ z.literal("sum") }).strict(),
+  /* @__PURE__ */ z
+    .object({
+      mode: /* @__PURE__ */ z.literal("meter"),
+      deviceId: /* @__PURE__ */ z.string().min(1).max(64),
+    })
+    .strict(),
+]);
+export type DemandSource = z.infer<typeof DemandSourceSchema>;
+
+/**
+ * PATCH /alarms/rules/:id body: the only fields that change a built-in rule; also valid for user rules.
+ * `source` applies to demand_mdi rule documents only.
+ */
 export const AlarmRulePatchSchema = /* @__PURE__ */ z
   .object({
     enabled: /* @__PURE__ */ z.boolean().optional(),
     priority: /* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2).optional(),
+    source: DemandSourceSchema.optional(),
   })
   .strict()
   .refine(
-    (v) => v.enabled !== undefined || v.priority !== undefined,
-    "enabled or priority is required",
+    (v) => v.enabled !== undefined || v.priority !== undefined || v.source !== undefined,
+    "enabled, priority or source is required",
   );
 export type AlarmRulePatch = z.infer<typeof AlarmRulePatchSchema>;
 
@@ -505,6 +527,8 @@ export const AlarmRuleDocSchema = /* @__PURE__ */ z.discriminatedUnion("type", [
     .object({
       ...ruleCommon,
       type: z.literal("demand_mdi"),
+      /** Default: sum of every covering incomer. */
+      source: DemandSourceSchema.optional(),
       tagKey: ruleTag.optional(),
       warnPct: ruleNum.min(1).max(1000).optional(),
       highPct: ruleNum.min(1).max(1000).optional(),

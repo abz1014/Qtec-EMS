@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  coveringTotalIds,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   TREND_MAX_SERIES,
@@ -88,6 +89,42 @@ export function unbalancePoints(phases: readonly TrendPoint[][]): TrendPoint[] {
     });
 }
 
+/** Units that add up across incomers (power, apparent power, current); V, PF and Hz do not. */
+export const ADDITIVE_UNITS: ReadonlySet<string> = new Set([
+  'W',
+  'kW',
+  'var',
+  'kvar',
+  'VA',
+  'kVA',
+  'A',
+]);
+
+/**
+ * Per-bucket sum of several incomers' series (additive tags). Buckets are aligned by timestamp; a bucket where an
+ * incomer is missing or has no good sample is null (a partial sum would understate). min and max of a sum cannot be
+ * derived from the parts, so they are null. nGood is the smallest count.
+ */
+export function sumPoints(series: readonly TrendPoint[][]): TrendPoint[] {
+  const byTs = new Map<string, (TrendPoint | undefined)[]>();
+  series.forEach((pts, i) => {
+    for (const p of pts) {
+      const row = byTs.get(p.ts) ?? [];
+      row[i] = p;
+      byTs.set(p.ts, row);
+    }
+  });
+  return [...byTs.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([ts, row]) => {
+      const parts = series.map((_, i) => row[i]);
+      const ok = parts.every((p) => p !== undefined && p.avg !== null);
+      const avg = ok ? parts.reduce((a, p) => a + (p!.avg as number), 0) : null;
+      const nGood = ok ? parts.reduce((m, p) => Math.min(m, p!.nGood), Infinity) : 0;
+      return { ts, avg, min: null, max: null, nGood };
+    });
+}
+
 /** Maps with a fixed number of in-flight tasks; results keep input order. */
 export async function mapLimit<T, R>(
   items: readonly T[],
@@ -128,6 +165,8 @@ export class TrendsBatchService {
 
     const series = await mapLimit(q.series, TRENDS_BATCH_CONCURRENCY, async (s) => {
       const base = { source: s.source, tagKey: s.tagKey, axis: s.axis };
+      const summed = await this.sumIncomers(s, ctx, tq);
+      if (summed) return { ...base, ...summed };
       const target = this.resolve(s.source, ctx);
       if ('error' in target) {
         return { ...base, deviceId: null, unit: null, points: [], error: target.error };
@@ -159,6 +198,43 @@ export class TrendsBatchService {
     return { resolution, from: q.from.toISOString(), to: q.to.toISOString(), series };
   }
 
+  /**
+   * A node measured by several incomers (a supply with two transformers, a site with more than one incomer) reads
+   * the SUM of them for the additive tags (kW, kvar, kVA, A): an ancestor and its descendants once, retired meters
+   * left out (`coveringTotalIds`). A node with a single direct Total keeps the plain read, and V, PF and Hz are not
+   * additive: they keep the Total-meter read of `resolve`.
+   */
+  private async sumIncomers(
+    s: TrendsBatchQuery['series'][number],
+    ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
+    tq: { from: Date; to: Date; maxPoints: number },
+  ): Promise<Omit<TrendsBatchSeries, 'source' | 'tagKey' | 'axis'> | null> {
+    if (s.source.kind !== 'node' || isVirtual(s.tagKey)) return null;
+    const node = ctx.nodes.get(s.source.id);
+    if (!node || node.kind === 'meter') return null;
+    const retired = new Set([...ctx.devices].filter(([, d]) => !d.enabled).map(([id]) => id));
+    const ids = coveringTotalIds([...ctx.nodes.values()], node.id, retired).filter((id) =>
+      ctx.devices.has(id),
+    );
+    if (ids.length === 0) return null;
+    const direct = this.resolve(s.source, ctx);
+    if (ids.length === 1 && !('error' in direct)) return null; // a single direct Total: as before
+    try {
+      const results = await Promise.all(ids.map((id) => this.trends.trend(id, s.tagKey, tq)));
+      const unit = results[0]!.unit;
+      if (unit === null || !ADDITIVE_UNITS.has(unit)) return null;
+      return {
+        deviceId: ids.length === 1 ? ids[0]! : null,
+        unit,
+        points: ids.length === 1 ? results[0]!.points : sumPoints(results.map((r) => r.points)),
+        ...(ids.length > 1 ? { note: `sum of ${ids.length} incomers` } : {}),
+      };
+    } catch (e) {
+      if (e instanceof NotFoundException) return null;
+      throw e;
+    }
+  }
+
   private async context(needNodes: boolean): Promise<{
     devices: Map<string, { enabled: boolean }>;
     nodes: Map<string, HierarchyNode>;
@@ -180,8 +256,8 @@ export class TrendsBatchService {
 
   /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
-   * node's own meter (meter node) or its `isTotal` child meter; never a sum, never a non-metered node,
-   * never a retired meter.
+   * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired
+   * meter. Several incomers are summed by `sumIncomers` (additive tags) before this is reached.
    */
   private resolve(
     source: TrendSource,
