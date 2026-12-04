@@ -1,69 +1,64 @@
 import { describe, expect, it } from 'vitest';
 import { siteMidnight } from '@qtech-ems/contracts';
-import type { Trend } from '@/shared/api/types';
-import { axisOf, overallPeak, peakPerBucket } from './model';
+import { axisOf, combinePeaks, overallPeak, pickPeak } from './model';
 
 const D0 = siteMidnight(2026, 11, 1);
-const DAY = 86_400_000;
-const trend = (pts: Array<[number, number, number]>): Trend =>
-  ({
-    deviceId: 'a',
-    tagKey: 'p_total',
-    unit: 'kW',
-    from: '',
-    to: '',
-    resolution: '1h',
-    points: pts.map(([t, avg, max]) => ({
-      ts: new Date(t).toISOString(),
-      avg,
-      min: null,
-      max,
-      nGood: 60,
-    })),
-  }) as Trend;
+const starts = axisOf({ from: D0, to: D0 + 3 * 86_400_000, label: '' }, 'day');
+const at = new Date(D0 + 10 * 3_600_000).toISOString();
 
-describe('peakPerBucket', () => {
-  const starts = axisOf({ from: D0, to: D0 + 3 * DAY, label: '' }, 'day');
+describe('pickPeak (the stats entries of one bucket)', () => {
+  it('takes the first demand key with a maximum, in K1 order, with its time', () => {
+    const e = [
+      { key: 'p_dmd_present', unit: null, max: null, maxAt: null, error: 'not_found' },
+      { key: 'p_dmd_peak', unit: 'kW', max: 640, maxAt: at },
+      { key: 'p_total', unit: 'kW', max: 700, maxAt: at },
+    ];
+    expect(pickPeak(e)).toEqual({ kw: 640, at: Date.parse(at) });
+  });
+  it('converts W and MW to kW and skips unknown units', () => {
+    expect(pickPeak([{ key: 'p_total', unit: 'W', max: 500_000, maxAt: at }]).kw).toBe(500);
+    expect(pickPeak([{ key: 'p_total', unit: 'kVA', max: 5, maxAt: at }]).kw).toBeNull();
+  });
+});
 
-  it('one meter: the highest sample (max) of each day with its time', () => {
-    const t = trend([
-      [D0 + 3_600_000, 400, 520],
-      [D0 + 10 * 3_600_000, 450, 610],
-      [D0 + DAY + 5 * 3_600_000, 300, 330],
+describe('combinePeaks', () => {
+  it('one meter: its peak and the time of it; MDI = stats peak', () => {
+    const s = combinePeaks(starts, [
+      [
+        { kw: 610, at: 1 },
+        { kw: 330, at: 2 },
+        { kw: null, at: null },
+      ],
     ]);
-    const s = peakPerBucket(starts, 'day', [t], 1);
     expect(s.peak).toEqual([610, 330, null]);
-    expect(s.at[0]).toBe(D0 + 10 * 3_600_000);
-    expect(overallPeak(s)).toEqual({ kw: 610, at: D0 + 10 * 3_600_000 });
+    expect(s.at).toEqual([1, 2, null]);
+    expect(overallPeak(s)).toEqual({ kw: 610, at: 1 });
   });
-
-  it('several meters: highest sum of interval averages', () => {
-    const a = trend([
-      [D0, 100, 150],
-      [D0 + 3_600_000, 200, 260],
+  it('several meters: sum of the meter peaks, no single time', () => {
+    const s = combinePeaks(starts, [
+      [
+        { kw: 210, at: 1 },
+        { kw: 1, at: 2 },
+        { kw: 1, at: 3 },
+      ],
+      [
+        { kw: 90, at: 4 },
+        { kw: 2, at: 5 },
+        { kw: 2, at: 6 },
+      ],
     ]);
-    const b = trend([
-      [D0, 50, 70],
-      [D0 + 3_600_000, 10, 30],
-    ]);
-    expect(peakPerBucket(starts, 'day', [a, b], 2).peak[0]).toBe(210);
+    expect(s.peak).toEqual([300, 3, 3]);
+    expect(s.at).toEqual([null, null, null]);
   });
-
-  it('a missing meter gives no peak instead of a lower one', () => {
-    const a = trend([[D0, 100, 150]]);
-    expect(peakPerBucket(starts, 'day', [a], 2).peak).toEqual([null, null, null]);
-  });
-
-  it('monthly buckets take the maximum of the days', () => {
-    const m = axisOf(
-      { from: siteMidnight(2026, 10, 1), to: siteMidnight(2026, 12, 1), label: '' },
-      'month',
-    );
-    const t = trend([
-      [siteMidnight(2026, 10, 5), 1, 700],
-      [siteMidnight(2026, 10, 20), 1, 820],
-      [siteMidnight(2026, 11, 2), 1, 640],
+  it('a meter without a reading makes the bucket null, not a lower sum', () => {
+    const s = combinePeaks(starts, [
+      [{ kw: 210, at: 1 }, undefined, { kw: 1, at: 1 }],
+      [
+        { kw: 90, at: 4 },
+        { kw: 2, at: 5 },
+        { kw: null, at: null },
+      ],
     ]);
-    expect(peakPerBucket(m, 'month', [t], 1).peak).toEqual([820, 640]);
+    expect(s.peak).toEqual([300, null, null]);
   });
 });

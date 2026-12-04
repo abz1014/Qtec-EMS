@@ -16,7 +16,9 @@ vi.mock('@/design/charts/presets', () => ({
   readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
 }));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({
-  useHierarchy: () => ({ data: { siteId: 's' } }),
+  useHierarchy: () => ({
+    data: { siteId: 's', revision: 1, nodes: [], unassigned: [], retired: [] },
+  }),
 }));
 
 const NOW = siteMidnight(2026, 11, 3) + 21 * 3_600_000;
@@ -26,38 +28,46 @@ const doc = (over: Partial<GadgetDoc>): GadgetDoc =>
     id: 'd',
     name: 'T',
     schemaVersion: 1,
-    gadgets: [{ id: 'g', title: 'G', span: 12, sources: [{ kind: 'device', id: 'a' }], ...over }],
+    gadgets: [{ id: 'g', title: 'G', span: 12, sources: [], ...over }],
   }).gadgets[0]!;
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
-function stubApi(mdi: number | null) {
+function stubApi(mdi: number | null, devs?: string[]) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const u = new URL(String(input), 'http://localhost');
       const path = u.pathname.replace(/^\/api\/v1/, '');
       if (path === '/devices')
-        return json([
-          { id: 'a', name: 'A', template: 't', unit_id: 1, connection: 'c', enabled: true },
-        ]);
-      if (path === '/settings/site/s') return json({ siteId: 's', contractMdiKw: mdi });
-      if (path === '/devices/a/tags/p_total/trend') {
-        const from = Date.parse(u.searchParams.get('from')!);
-        return json({
-          deviceId: 'a',
-          tagKey: 'p_total',
-          unit: 'kW',
-          from: u.searchParams.get('from'),
-          to: u.searchParams.get('to'),
-          resolution: '1h',
-          points: [0, 1, 2].map((d) => ({
-            ts: new Date(from + d * DAY + 6 * 3_600_000).toISOString(),
-            avg: 300,
-            min: null,
-            max: 500 + d * 10,
-            nGood: 60,
+        return json(
+          (devs ?? ['a']).map((id) => ({
+            id,
+            name: id,
+            template: 't',
+            unit_id: 1,
+            connection: 'c',
+            enabled: true,
           })),
+        );
+      if (path === '/settings/site/s') return json({ siteId: 's', contractMdiKw: mdi });
+      const st = /^\/devices\/([^/]+)\/stats$/.exec(path);
+      if (st) {
+        const from = Date.parse(u.searchParams.get('from')!);
+        const day = Math.round((from - siteMidnight(2026, 11, 1)) / DAY);
+        const k = st[1] === 'b' ? 100 : 0;
+        return json({
+          deviceId: st[1],
+          resolution: '1h',
+          stats: [
+            { key: 'p_dmd_present', unit: null, max: null, maxAt: null, error: 'not_found' },
+            {
+              key: 'p_total',
+              unit: 'kW',
+              max: 500 + day * 10 + k,
+              maxAt: new Date(from + 6 * 3_600_000).toISOString(),
+            },
+          ],
         });
       }
       if (path === '/energy/nodes') {
@@ -124,7 +134,14 @@ describe('energy gadgets', () => {
       series: Array<{ data: Array<number | null> }>;
       limit?: { value: number; label: string };
     };
-    expect(d.series[0]!.data.slice(0, 3)).toEqual([500, 510, 520]);
+    // the stats maxima of each day (GET /devices/:id/stats): 500 on 1 Dec, +10 a day
+    const vals = d.series[0]!.data.filter((v) => v !== null) as number[];
+    expect(vals.length).toBeGreaterThan(0);
+    expect(vals.map((v, i) => v - (vals[0]! + i * 10))).toEqual(vals.map(() => 0));
+    expect(vals[0]).toBe(
+      500 +
+        10 * Math.round((siteMidnight(2026, 11, 3) - 6 * DAY - siteMidnight(2026, 11, 1)) / DAY),
+    );
     expect(d.limit).toEqual({ value: 900, label: 'Contract MDI 900 kW' });
   });
 
@@ -154,5 +171,67 @@ describe('energy gadgets', () => {
     };
     expect(d.bars[0]!.data[0]).toBe(800);
     expect(d.lines[0]!.data[0]).toBe(0.8); // 800 / sqrt(800² + 600²)
+  });
+
+  it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
+    stubApi(null, ['a', 'b']);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }));
+    await screen.findByTestId('demand-bound');
+    const d = chart.calls.at(-1)!.data as { series: Array<{ data: Array<number | null> }> };
+    // a: 500 + 10 * day, b: 600 + 10 * day
+    const v = d.series[0]!.data.find((x) => x !== null)!;
+    expect(Math.abs((v - 1100) % 20)).toBe(0);
+  });
+
+  it('demand_mdi: the contract MDI line is not drawn against a sub-selection', async () => {
+    stubApi(900);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d', sources: [{ kind: 'device', id: 'a' }] }));
+    await screen.findByTestId('chart-bar');
+    expect((chart.calls.at(-1)!.data as { limit?: unknown }).limit).toBeUndefined();
+  });
+
+  it('energy_pf_combo: no power factor when kvarh is missing on a meter kWh has', async () => {
+    stubApi(null);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const path = u.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/devices')
+          return json([
+            { id: 'a', name: 'a', template: 't', unit_id: 1, connection: 'c', enabled: true },
+          ]);
+        const tag = u.searchParams.get('tagKey');
+        const series = [
+          {
+            ts: u.searchParams.get('from'),
+            energy: '800000',
+            nOk: 1,
+            nGap: 0,
+            nReset: 0,
+            minutes: 1440,
+            expectedMinutes: 1440,
+            complete: true,
+          },
+        ];
+        const rows =
+          tag === 'e_act_del' ? [{ deviceId: 'a', tagKey: tag, unit: 'Wh', series }] : [];
+        return json({
+          grain: 'day',
+          from: u.searchParams.get('from'),
+          to: u.searchParams.get('to'),
+          unit: 'kWh',
+          nodes: [],
+          unassigned: [],
+          warnings: [],
+          tags: rows,
+          devices: rows.map((r) => ({ ...r, total: 1, complete: true })),
+        });
+      }),
+    );
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }));
+    await screen.findByTestId('pf-mismatch');
+    const d = chart.calls.at(-1)!.data as { lines: Array<{ data: Array<number | null> }> };
+    expect(d.lines[0]!.data.every((x) => x === null)).toBe(true);
   });
 });

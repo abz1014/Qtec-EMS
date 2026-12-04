@@ -180,6 +180,13 @@ describe('cost gadgets', () => {
     );
   });
 
+  it('an unresolvable selection shows the empty state and never asks for the site total', async () => {
+    const calls = stub(true);
+    mount(doc({ type: 'cost_total', period: 'last_7d', sources: [{ kind: 'device', id: 'x' }] }));
+    expect(await screen.findByText(/no meters in the hierarchy/)).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+
   it('shows an error with Retry when GET /cost fails', async () => {
     vi.stubGlobal(
       'fetch',

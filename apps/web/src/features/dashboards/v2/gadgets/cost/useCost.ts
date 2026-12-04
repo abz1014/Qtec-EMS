@@ -2,7 +2,8 @@ import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { toSiteIso, type CostResponse } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
-import type { HierarchyResponse } from '@qtech-ems/contracts';
+import type { GadgetDoc, HierarchyResponse } from '@qtech-ems/contracts';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 
 export type CostGrain = 'day' | 'month' | 'total';
 
@@ -15,7 +16,7 @@ interface CostArgs {
 
 const key = (a: CostArgs) =>
   [
-    'v2-cost',
+    'cost',
     [...a.nodeIds].sort(),
     a.range ? toSiteIso(a.range.from) : null,
     a.range ? toSiteIso(a.range.to) : null,
@@ -60,25 +61,39 @@ export function useAreaCosts(areaIds: readonly string[], range: CostArgs['range'
   });
 }
 
+export type CostTarget =
+  { state: 'loading' } | { state: 'empty' } | { state: 'ready'; ids: string[] };
+
 /**
- * Hierarchy node ids for `GET /cost` from the gadget's resolved sources. No groups = no selection = the
- * site total (empty list). `resolveGadgetSources` already dropped descendants of a selected ancestor, so the
- * ids never overlap. A device source maps to its hierarchy node; a device outside the tree cannot be priced.
+ * What `GET /cost` is asked for. An empty selection is the site total (no `nodeIds`); that is the only case
+ * that may send none. A selection waits for the hierarchy, and when no selected source maps to a hierarchy
+ * node (device outside the tree, unknown or empty node) the answer is `empty`, never the site total.
+ * `resolveGadgetSources` already dropped descendants of a selected ancestor, so the ids never overlap.
  */
-export function costNodeIds(
+export function costTarget(
+  selected: boolean,
   sources: ResolvedGadgetSources,
   hierarchy: HierarchyResponse | null | undefined,
-): { ids: string[]; skipped: number } {
-  if (!sources.groups) return { ids: [], skipped: 0 };
+  hierarchyPending: boolean,
+): CostTarget {
+  if (!selected)
+    return { state: 'ready', ids: sources.groups ? sources.groups.map((g) => g.selectionId) : [] };
+  if (hierarchyPending) return { state: 'loading' };
+  if (!hierarchy || !sources.groups) return { state: 'empty' };
   const nodeOf = new Map(
-    (hierarchy?.nodes ?? []).filter((n) => n.deviceId).map((n) => [n.deviceId as string, n.id]),
+    hierarchy.nodes.filter((n) => n.deviceId).map((n) => [n.deviceId as string, n.id]),
   );
-  const ids: string[] = [];
-  let skipped = 0;
-  for (const g of sources.groups) {
+  const ids = sources.groups.flatMap((g) => {
+    if (g.mode === 'unknown' || g.mode === 'empty') return [];
     const id = g.mode === 'device' ? nodeOf.get(g.selectionId) : g.selectionId;
-    if (id && g.mode !== 'unknown' && g.mode !== 'empty') ids.push(id);
-    else skipped++;
-  }
-  return { ids: [...new Set(ids)], skipped };
+    return id ? [id] : [];
+  });
+  return ids.length ? { state: 'ready', ids: [...new Set(ids)] } : { state: 'empty' };
+}
+
+/** `costTarget` for a gadget document, reading the hierarchy. */
+export function useCostTarget(doc: GadgetDoc, sources: ResolvedGadgetSources) {
+  const h = useHierarchy();
+  const target = costTarget(doc.sources.length > 0, sources, h.data, !!h.isPending);
+  return { h, target, ids: target.state === 'ready' ? target.ids : [] };
 }

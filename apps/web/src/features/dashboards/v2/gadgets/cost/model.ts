@@ -56,7 +56,7 @@ export function sampleBuckets(
     });
 }
 
-/** Fixed sample shares of the site total for cost by area (the last share is the unmetered remainder). */
+/** Fixed sample shares of the site energy cost for cost by area. */
 export const SAMPLE_AREA_SHARES = [0.34, 0.27, 0.19, 0.1] as const;
 
 export interface AreaRow {
@@ -64,16 +64,32 @@ export interface AreaRow {
   value: number;
 }
 
-/** Area rows plus the "Unmetered / losses" remainder when the areas fall short of the total. */
+/** Energy part of a cost (off-peak + peak): the only part an area can be charged with. */
+export const energyCost = (c: Pick<CostComponents, 'offpeak' | 'peak'>): number | null =>
+  c.offpeak === null && c.peak === null ? null : (c.offpeak ?? 0) + (c.peak ?? 0);
+
+/**
+ * Cost by area. Each area counts its energy cost only: MDI and the fixed charge belong to the site (K1 prices
+ * them once per selection), so they are one "Site charges" row instead of being repeated per area. The
+ * remainder is the site energy cost less the areas' energy cost; when the areas exceed the site it is
+ * negative and `overBy` says by how much (no row is drawn for it).
+ */
 export function areaRows(
-  areas: ReadonlyArray<{ name: string; total: number | null }>,
-  total: number | null,
-): AreaRow[] {
-  const rows = areas.flatMap((a) => (a.total === null ? [] : [{ name: a.name, value: a.total }]));
-  const sum = rows.reduce((s, r) => s + r.value, 0);
-  if (total !== null && total - sum > 0.5)
-    rows.push({ name: 'Unmetered / losses', value: total - sum });
-  return rows;
+  areas: ReadonlyArray<{ name: string; energy: number | null }>,
+  site: Pick<CostComponents, 'offpeak' | 'peak' | 'mdi' | 'fixed'>,
+): { rows: AreaRow[]; overBy: number | null } {
+  const rows = areas.flatMap((a) => (a.energy === null ? [] : [{ name: a.name, value: a.energy }]));
+  const siteEnergy = energyCost(site);
+  const charges =
+    site.mdi === null && site.fixed === null ? null : (site.mdi ?? 0) + (site.fixed ?? 0);
+  if (charges !== null && charges > 0) rows.push({ name: 'Site charges', value: charges });
+  let overBy: number | null = null;
+  if (siteEnergy !== null) {
+    const rest = siteEnergy - areas.reduce((s, a) => s + (a.energy ?? 0), 0);
+    if (rest > 0.5) rows.push({ name: 'Unmetered / losses', value: rest });
+    else if (rest < -0.5) overBy = -rest;
+  }
+  return { rows, overBy };
 }
 
 /**

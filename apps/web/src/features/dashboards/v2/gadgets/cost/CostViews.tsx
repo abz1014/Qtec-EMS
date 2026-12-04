@@ -4,12 +4,11 @@ import {
   type CostBucket,
   type CostComponents,
   type CostResponse,
-  type HierarchyResponse,
+  type GadgetDoc,
+  type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { PresetChart, readPresetColors } from '@/design/charts/presets';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
-import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import type { GadgetDoc, PeriodPreset } from '@qtech-ems/contracts';
 import {
   EnState,
   axisLabel,
@@ -24,10 +23,11 @@ import {
   SAMPLE_AREA_SHARES,
   areaNodes,
   areaRows,
+  energyCost,
   sampleBuckets,
   sumComponents,
 } from './model';
-import { costNodeIds, useAreaCosts, useCost } from './useCost';
+import { useAreaCosts, useCost, useCostTarget } from './useCost';
 
 interface ViewProps {
   doc: GadgetDoc;
@@ -37,21 +37,29 @@ interface ViewProps {
 }
 
 const NO_AMOUNT = 'No cost could be computed for this period.';
+const NO_SOURCE = 'The selected sources have no meters in the hierarchy to price.';
+const PREVIEW_CSV = 'Preview — sample values';
 
-/** Notes under a cost view: the tariff state, then the K1 warnings of a configured answer. */
-function CostNotes({ cost, doc }: { cost: CostResponse; doc: GadgetDoc }) {
+/** Header and file name of an exported cost table: sample values say so in both. */
+const csvMeta = (configured: boolean, header: string[], filename: string) => ({
+  headers: configured ? header : [`${header[0]} (${PREVIEW_CSV})`, ...header.slice(1)],
+  filename: configured ? filename : `${filename}-preview-sample`,
+});
+
+/** Notes over the plot: the tariff state, then the K1 warnings of a configured answer, then `extra`. */
+function CostNotes({ cost, doc, extra }: { cost: CostResponse; doc: GadgetDoc; extra?: string }) {
   if (!cost.configured) return <TariffNotSet withBadge={!doc.badge} />;
-  if (cost.warnings.length === 0) return null;
+  const text = [...cost.warnings, ...(extra ? [extra] : [])].join(' ');
+  if (!text) return null;
   return (
     <p className="en-note en-warn" data-testid="cost-warnings">
-      {cost.warnings.join(' ')}
+      {text}
     </p>
   );
 }
 
-function useCostState(
-  queries: Array<{ isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown }>,
-) {
+type Q = { isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
+function costState(queries: Q[]) {
   const failed = queries.find((q) => q.isError);
   if (failed)
     return {
@@ -67,19 +75,26 @@ function useCostState(
 function Wrapped({
   cost,
   doc,
+  extra,
   children,
 }: {
   cost: CostResponse;
   doc: GadgetDoc;
+  extra?: string;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <CostNotes cost={cost} doc={doc} />
+      <CostNotes cost={cost} doc={doc} {...(extra ? { extra } : {})} />
       {children}
     </>
   );
 }
+
+const sampleTotals = (period: { current: { from: number; to: number }; now: number }) =>
+  sumComponents(
+    sampleBuckets(bucketStarts(period.current.from, period.current.to, 'day'), 'day', period.now),
+  );
 
 /** Cost per day (or month) by component: stacked or grouped bars (mockup `dayRender`). */
 export function DayCostView({
@@ -90,10 +105,13 @@ export function DayCostView({
   stacked,
 }: ViewProps & { stacked: boolean }) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const h = useHierarchy();
-  const { ids } = costNodeIds(sources, h.data);
+  const { target, ids } = useCostTarget(doc, sources);
   const grain = period.grain === 'month' ? 'month' : 'day';
-  const q = useCost({ nodeIds: ids, range: period.current, grain });
+  const q = useCost({
+    nodeIds: ids,
+    range: target.state === 'ready' ? period.current : null,
+    grain,
+  });
   const cost = q.data;
   const buckets: CostBucket[] | null = useMemo(() => {
     if (!cost) return null;
@@ -106,23 +124,31 @@ export function DayCostView({
   }, [cost, period, grain]);
 
   const span = period.current.to - period.current.from;
-  usePublishCsv(
-    doc.id,
-    preset,
-    buckets
-      ? {
-          headers: ['Day', ...COMPONENTS.map(([, n]) => `${n} (PKR)`), 'Total (PKR)'],
-          rows: buckets.map((b) => [
-            csvLabel(Date.parse(b.ts), grain),
-            ...COMPONENTS.map(([k]) => roundOrBlank(b[k])),
-            roundOrBlank(b.total),
-          ]),
-          filename: 'energy-cost-by-day',
-        }
-      : null,
-  );
+  const csv = useMemo(() => {
+    if (!buckets || !cost) return null;
+    const meta = csvMeta(
+      cost.configured,
+      [
+        grain === 'month' ? 'Month' : 'Day',
+        ...COMPONENTS.map(([, n]) => `${n} (PKR)`),
+        'Total (PKR)',
+      ],
+      'energy-cost-by-day',
+    );
+    return {
+      ...meta,
+      rows: buckets.map((b) => [
+        csvLabel(Date.parse(b.ts), grain),
+        ...COMPONENTS.map(([k]) => roundOrBlank(b[k])),
+        roundOrBlank(b.total),
+      ]),
+    };
+  }, [buckets, cost, grain]);
+  usePublishCsv(doc.id, preset, csv);
 
-  const state = useCostState([q]);
+  if (target.state === 'loading') return <EnState kind="loading" />;
+  if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
+  const state = costState([q]);
   if (state?.kind === 'loading' || (!cost && !state)) return <EnState kind="loading" />;
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
@@ -156,34 +182,33 @@ export function DayCostView({
 /** The four components of the period total as a pie (mockup `pie`). Also the Plant Summary breakdown. */
 export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const h = useHierarchy();
-  const { ids } = costNodeIds(sources, h.data);
-  const q = useCost({ nodeIds: ids, range: period.current, grain: 'total' });
+  const { target, ids } = useCostTarget(doc, sources);
+  const q = useCost({
+    nodeIds: ids,
+    range: target.state === 'ready' ? period.current : null,
+    grain: 'total',
+  });
   const cost = q.data;
   const totals: CostComponents | null = useMemo(() => {
     if (!cost) return null;
-    if (cost.configured) return cost.totals;
-    return sumComponents(
-      sampleBuckets(bucketStarts(period.current.from, period.current.to, 'day'), 'day', period.now),
-    );
+    return cost.configured ? cost.totals : sampleTotals(period);
   }, [cost, period]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    totals
-      ? {
-          headers: ['Component', 'PKR'],
-          rows: [
-            ...COMPONENTS.map(([k, n]) => [n, roundOrBlank(totals[k])]),
-            ['Total', roundOrBlank(totals.total)],
-          ],
-          filename: 'energy-cost-breakdown',
-        }
-      : null,
-  );
+  const csv = useMemo(() => {
+    if (!totals || !cost) return null;
+    return {
+      ...csvMeta(cost.configured, ['Component', 'PKR'], 'energy-cost-breakdown'),
+      rows: [
+        ...COMPONENTS.map(([k, n]) => [n, roundOrBlank(totals[k])]),
+        ['Total', roundOrBlank(totals.total)],
+      ],
+    };
+  }, [totals, cost]);
+  usePublishCsv(doc.id, preset, csv);
 
-  const state = useCostState([q]);
+  if (target.state === 'loading') return <EnState kind="loading" />;
+  if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
+  const state = costState([q]);
   if (state?.kind === 'loading' || (!cost && !state)) return <EnState kind="loading" />;
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
@@ -210,77 +235,83 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
   );
 }
 
-/** Cost per area: horizontal bars, one `GET /cost` per area plus the unmetered remainder (mockup `areaCosts`). */
+/**
+ * Cost per area: horizontal bars of each area's energy cost, one "Site charges" row for MDI and the fixed
+ * charge, and the unmetered remainder (mockup `areaCosts`). One `GET /cost` per area.
+ */
 export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const h = useHierarchy();
-  const { ids } = costNodeIds(sources, h.data);
-  const areas = useMemo(
-    () => (h.data ? areaNodes(h.data as HierarchyResponse, ids) : []),
-    [h.data, ids],
-  );
-  const total = useCost({ nodeIds: ids, range: period.current, grain: 'total' });
+  const { h, target, ids } = useCostTarget(doc, sources);
+  const areas = useMemo(() => (h.data ? areaNodes(h.data, ids) : []), [h.data, ids]);
+  const ready = target.state === 'ready';
+  const total = useCost({ nodeIds: ids, range: ready ? period.current : null, grain: 'total' });
   const parts = useAreaCosts(
     areas.map((a) => a.id),
-    total.data?.configured ? period.current : null,
+    ready && total.data?.configured ? period.current : null,
   );
 
-  const rows = useMemo(() => {
+  const model = useMemo(() => {
     const t = total.data;
     if (!t) return null;
     if (!t.configured) {
-      const sample = sumComponents(
-        sampleBuckets(
-          bucketStarts(period.current.from, period.current.to, 'day'),
-          'day',
-          period.now,
-        ),
-      ).total;
-      if (sample === null) return [];
-      const named = areas.length ? areas.map((a) => a.name) : ['Area 1', 'Area 2', 'Area 3'];
-      const base = named.slice(0, SAMPLE_AREA_SHARES.length).map((name, i) => ({
-        name,
-        total: sample * SAMPLE_AREA_SHARES[i]!,
-      }));
-      return areaRows(base, sample);
+      const site = sampleTotals(period);
+      const siteEnergy = energyCost(site);
+      if (siteEnergy === null) return { rows: [], overBy: null };
+      const names = areas.length ? areas.map((a) => a.name) : ['Area 1', 'Area 2', 'Area 3'];
+      return areaRows(
+        names.slice(0, SAMPLE_AREA_SHARES.length).map((name, i) => ({
+          name,
+          energy: siteEnergy * SAMPLE_AREA_SHARES[i]!,
+        })),
+        site,
+      );
     }
     return areaRows(
-      areas.map((a, i) => ({ name: a.name, total: parts[i]?.data?.totals.total ?? null })),
-      t.totals.total,
+      areas.map((a, i) => {
+        const p = parts[i]?.data;
+        return { name: a.name, energy: p ? energyCost(p.totals) : null };
+      }),
+      t.totals,
     );
   }, [total.data, areas, parts, period]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    rows
-      ? {
-          headers: ['Area', 'PKR'],
-          rows: rows.map((r) => [r.name, Math.round(r.value)]),
-          filename: 'energy-cost-by-area',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      model && total.data
+        ? {
+            ...csvMeta(total.data.configured, ['Area', 'PKR'], 'energy-cost-by-area'),
+            rows: model.rows.map((r) => [r.name, Math.round(r.value)]),
+          }
+        : null,
+    [model, total.data],
   );
+  usePublishCsv(doc.id, preset, csv);
 
-  const state = useCostState([total, ...(total.data?.configured ? parts : [])]);
+  if (target.state === 'loading') return <EnState kind="loading" />;
+  if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
+  const state = costState([h, total, ...(total.data?.configured ? parts : [])]);
   if (state?.kind === 'loading' || (!total.data && !state)) return <EnState kind="loading" />;
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
-  if (!total.data || !rows || rows.length === 0)
+  if (!total.data || !model || model.rows.length === 0)
     return <EnState kind="empty" message={NO_AMOUNT} />;
   const C = readPresetColors();
+  const over =
+    model.overBy === null
+      ? undefined
+      : `The areas add up to ${Math.round(model.overBy).toLocaleString('en-PK')} PKR more energy cost than the site meter.`;
   return (
-    <Wrapped cost={total.data} doc={doc}>
+    <Wrapped cost={total.data} doc={doc} {...(over ? { extra: over } : {})}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="hbar"
           height="100%"
           ariaLabel={`${doc.title}: cost by area, PKR`}
           data={{
-            categories: rows.map((r) => r.name),
-            values: rows.map((r) => Math.round(r.value)),
+            categories: model.rows.map((r) => r.name),
+            values: model.rows.map((r) => Math.round(r.value)),
             unit: 'PKR',
-            colors: rows.map((_, i) => C.series[i % C.series.length]!),
+            colors: model.rows.map((_, i) => C.series[i % C.series.length]!),
           }}
         />
       </div>

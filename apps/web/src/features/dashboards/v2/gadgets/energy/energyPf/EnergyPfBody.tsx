@@ -18,7 +18,7 @@ import {
   usePublishCsv,
   useResolvedPeriod,
 } from '../shared';
-import { pfSeries } from './model';
+import { pfSeries, sameMeasured } from './model';
 
 /** Daily active energy bars with the power factor line, PF from kWh and kvarh (mockup `lineOverlayBar`). */
 export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
@@ -34,33 +34,36 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
   const model = useMemo(() => {
     if (!kwhQ.data || !kvarhQ.data) return null;
     const n = period.buckets.length;
-    const kwh = sumBuckets(
-      ids.map((id) => alignEnergy(kwhQ.data, id, period.buckets)),
-      n,
-    );
-    const kvarh = sumBuckets(
-      ids.map((id) => alignEnergy(kvarhQ.data, id, period.buckets)),
-      n,
-    );
-    return { kwh, kvarh, pf: pfSeries(kwh, kvarh) };
+    const kwhDev = ids.map((id) => alignEnergy(kwhQ.data, id, period.buckets));
+    const kvarhDev = ids.map((id) => alignEnergy(kvarhQ.data, id, period.buckets));
+    const kwh = sumBuckets(kwhDev, n);
+    const kvarh = sumBuckets(kvarhDev, n);
+    const same = sameMeasured(kwhDev, kvarhDev);
+    return { kwh, kvarh, same, pf: same ? pfSeries(kwh, kvarh) : kwh.map(() => null) };
   }, [kwhQ.data, kvarhQ.data, ids, period.buckets]);
 
-  usePublishCsv(
-    doc.id,
-    preset,
-    model
-      ? {
-          headers: ['Day', 'kWh', 'kvarh', 'Power factor'],
-          rows: period.buckets.map((t, i) => [
-            csvLabel(t, period.grain),
-            roundOrBlank(model.kwh[i]),
-            roundOrBlank(model.kvarh[i]),
-            model.pf[i] ?? '',
-          ]),
-          filename: 'energy-power-factor',
-        }
-      : null,
+  const csv = useMemo(
+    () =>
+      model
+        ? {
+            headers: [
+              period.grain === 'month' ? 'Month' : period.grain === 'hour' ? 'Hour' : 'Day',
+              'kWh',
+              'kvarh',
+              'Power factor',
+            ],
+            rows: period.buckets.map((t, i) => [
+              csvLabel(t, period.grain),
+              roundOrBlank(model.kwh[i]),
+              roundOrBlank(model.kvarh[i]),
+              model.pf[i] ?? '',
+            ]),
+            filename: 'energy-power-factor',
+          }
+        : null,
+    [model, period],
   );
+  usePublishCsv(doc.id, preset, csv);
 
   const state = lifecycle([devicesQ, ...(ids.length ? [kwhQ, kvarhQ] : [])]);
   if (state?.state === 'loading') return <EnState kind="loading" />;
@@ -79,26 +82,33 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
   const C = readPresetColors();
   const span = period.current.to - period.current.from;
   return (
-    <div className="chart" data-fidelity="chart">
-      <PresetChart
-        preset="lineOverlayBar"
-        height="100%"
-        ariaLabel={`${doc.title}: active energy per ${period.grain} with power factor`}
-        data={{
-          categories: period.buckets.map((t) => axisLabel(t, period.grain, span)),
-          bars: [
-            {
-              name: 'Active energy (kWh)',
-              data: model.kwh.map((v) => (v === null ? null : Math.round(v))),
-              color: C.brand,
-            },
-          ],
-          lines: [{ name: 'Power factor', data: model.pf, color: C.series[1]! }],
-          yName: 'kWh',
-          y2Name: 'Power factor',
-          unit: '',
-        }}
-      />
-    </div>
+    <>
+      {!model.same && (
+        <p className="en-note en-warn" data-testid="pf-mismatch">
+          Power factor needs kWh and kvarh from the same meters.
+        </p>
+      )}
+      <div className="chart" data-fidelity="chart">
+        <PresetChart
+          preset="lineOverlayBar"
+          height="100%"
+          ariaLabel={`${doc.title}: active energy per ${period.grain} with power factor`}
+          data={{
+            categories: period.buckets.map((t) => axisLabel(t, period.grain, span)),
+            bars: [
+              {
+                name: 'Active energy (kWh)',
+                data: model.kwh.map((v) => (v === null ? null : Math.round(v))),
+                color: C.brand,
+              },
+            ],
+            lines: [{ name: 'Power factor', data: model.pf, color: C.series[1]! }],
+            yName: 'kWh',
+            y2Name: 'Power factor',
+            unit: '',
+          }}
+        />
+      </div>
+    </>
   );
 }
