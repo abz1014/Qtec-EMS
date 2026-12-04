@@ -190,7 +190,7 @@ describe('library e2e', () => {
   it('list groups System / Shared / My per user; private items are invisible to others', async () => {
     const op = await call('u-operator', 'GET', '/library?kind=dashboard');
     expect(op.status).toBe(200);
-    expect(op.body.system).toEqual([]);
+    expect(op.body.system).toHaveLength(12);
     expect(op.body.shared.map((i: { name: string }) => i.name)).toEqual([
       'Admin board',
       'Plant board',
@@ -207,6 +207,75 @@ describe('library e2e', () => {
     );
     expect((await call('u-viewer', 'GET', '/library')).status).toBe(200);
     expect((await call('u-viewer', 'GET', '/library?kind=bogus')).status).toBe(400);
+  });
+
+  it('system dashboards: 12 in mockup order, readable, read-only, copyable to My', async () => {
+    const list = await call('u-operator', 'GET', '/library?kind=dashboard');
+    const sys = list.body.system as {
+      id: string;
+      name: string;
+      folder: string;
+      scope: string;
+      doc?: unknown;
+    }[];
+    expect(sys.map((i) => i.id)).toEqual([
+      'sys-plant-energy-summary',
+      'sys-plant-energy-annual',
+      'sys-plant-energy-last30',
+      'sys-plant-energy-cost',
+      'sys-plant-energy-ranking',
+      'sys-plant-energy-heatmaps',
+      'sys-plant-energy-sankey',
+      'sys-plant-energy-status',
+      'sys-operations-live',
+      'sys-operations-pq',
+      'sys-operations-balance',
+      'sys-operations-health',
+    ]);
+    expect(sys.filter((i) => i.folder === '1 - Plant Energy')).toHaveLength(8);
+    expect(sys.filter((i) => i.folder === '2 - Operations')).toHaveLength(4);
+    expect(sys.every((i) => i.scope === 'system' && i.doc === undefined)).toBe(true);
+    // Other kinds have no system items.
+    expect((await call('u-operator', 'GET', '/library?kind=report')).body.system).toEqual([]);
+
+    const id = 'sys-plant-energy-summary';
+    const got = await call('u-viewer', 'GET', `/library/items/${id}`);
+    expect(got.status).toBe(200);
+    expect(got.body.doc.gadgets).toHaveLength(5);
+    expect(got.body.doc.layout).toMatchObject({ cols: 3, rows: 2 });
+
+    // Read-only for every role, including admin.
+    for (const who of ['u-operator', 'u-engineer', 'u-admin']) {
+      const put = await call(who, 'PUT', `/library/items/${id}`, {
+        body: { doc: got.body.doc },
+        ifMatch: 1,
+      });
+      expect(put.status).toBe(403);
+      const patch = await call(who, 'PATCH', `/library/items/${id}`, {
+        body: { name: 'X' },
+        ifMatch: 1,
+      });
+      expect(patch.status).toBe(403);
+      expect((await call(who, 'DELETE', `/library/items/${id}`, { ifMatch: 1 })).status).toBe(403);
+    }
+
+    // "Copy to My Dashboards" is a normal private save of the same document.
+    const copy = await save('u-operator', 'private', 'Copy of Plant Summary', got.body.doc);
+    expect(copy.status).toBe(201);
+    expect(copy.body).toMatchObject({
+      scope: 'private',
+      name: 'Copy of Plant Summary',
+      revision: 1,
+    });
+    expect(copy.body.doc.gadgets).toEqual(got.body.doc.gadgets);
+    const edited = await call('u-operator', 'PUT', `/library/items/${copy.body.id}`, {
+      body: { doc: { ...got.body.doc, name: 'Mine' } },
+      ifMatch: 1,
+    });
+    expect(edited.status).toBe(200);
+    expect(
+      (await call('u-operator', 'DELETE', `/library/items/${copy.body.id}`, { ifMatch: 2 })).status,
+    ).toBe(204);
   });
 
   it('update needs If-Match (428), checks the revision (409) and bumps it', async () => {
