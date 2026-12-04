@@ -128,7 +128,7 @@ export function maskShare(rects, width, height) {
 
 /** Verdict for one route at one size. `maskShares` = { mockup, app } in percent. */
 export function evaluate({ boxes, masked, unmasked, maskShares }, thresholds = DEFAULT_THRESHOLDS) {
-  const boxFailures = boxes.filter((b) => !b.ok);
+  const boxFailures = boxes.filter((b) => !b.ok && !b.waived);
   const maskedOk = masked.pct <= thresholds.maskedMaxPct;
   const unmaskedOk = unmasked.pct <= thresholds.unmaskedMaxPct;
   let maskOk = true;

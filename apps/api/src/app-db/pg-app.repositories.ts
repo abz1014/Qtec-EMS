@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyNode,
+  HierarchyIcon,
   HierarchyKind,
   LibraryKind,
   LibraryScope,
@@ -380,6 +381,9 @@ interface NodeRow {
   device_id: string | null;
   is_total: boolean;
   sort_order: number;
+  icon: HierarchyIcon | null;
+  rating_kv: number | null;
+  rating_kva: number | null;
   path: string;
   depth: number;
 }
@@ -434,7 +438,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
       [siteId],
     );
     const rows = await this.db.query<NodeRow>(
-      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, path, depth
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth
          FROM hierarchy_node WHERE site_id = $1 ORDER BY depth, sort_order, id`,
       [siteId],
     );
@@ -447,6 +451,9 @@ export class PgHierarchyRepository implements HierarchyRepository {
         deviceId: r.device_id,
         isTotal: r.is_total,
         sortOrder: r.sort_order,
+        ...(r.icon !== null ? { icon: r.icon } : {}),
+        ...(r.rating_kv !== null ? { ratingKv: Number(r.rating_kv) } : {}),
+        ...(r.rating_kva !== null ? { ratingKva: Number(r.rating_kva) } : {}),
       })),
     );
     return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
@@ -477,8 +484,8 @@ export class PgHierarchyRepository implements HierarchyRepository {
         // `nodes` is parents-first, so the self-FK is satisfied row by row.
         await tx.execute(
           `INSERT INTO hierarchy_node
-             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, path, depth)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [
             siteId,
             n.id,
@@ -488,6 +495,9 @@ export class PgHierarchyRepository implements HierarchyRepository {
             n.deviceId,
             n.isTotal,
             n.sortOrder,
+            n.icon ?? null,
+            n.ratingKv ?? null,
+            n.ratingKva ?? null,
             n.path,
             n.depth,
           ],

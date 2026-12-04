@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queries';
 import type { Overview } from '../api/types';
+import { ALARM_QUERY_PREFIX, INCIDENT_QUERY_PREFIX } from '../alarms/frames';
 import { connectLive } from './connection';
 import {
   liveStore,
@@ -28,8 +29,13 @@ export function useLiveConnection(): void {
       connectLive({
         store: liveStore,
         onFail: () => void api.me().catch(() => undefined),
+        // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
+        onAlarmFrame: (kind) =>
+          void qc.invalidateQueries({
+            queryKey: kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX,
+          }),
       }),
-    [],
+    [qc],
   );
 
   useEffect(() => {

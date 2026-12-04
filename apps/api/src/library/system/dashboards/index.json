@@ -1,0 +1,33 @@
+{
+  "generatedFrom": "tools/redesign/mockup-snapshot (js/core/library.js, js/views/dash-*.js)",
+  "folders": [
+    {
+      "id": "plant-energy",
+      "name": "1 - Plant Energy",
+      "items": [
+        { "id": "summary", "name": "Plant Summary", "file": "plant-energy__summary.json" },
+        { "id": "annual", "name": "Energy - Annual", "file": "plant-energy__annual.json" },
+        { "id": "last30", "name": "Energy - Last 30 Days", "file": "plant-energy__last30.json" },
+        { "id": "cost", "name": "Energy - Cost Comparison", "file": "plant-energy__cost.json" },
+        {
+          "id": "ranking",
+          "name": "Plant - Consumption Ranking",
+          "file": "plant-energy__ranking.json"
+        },
+        { "id": "heatmaps", "name": "Plant - Heat Maps", "file": "plant-energy__heatmaps.json" },
+        { "id": "sankey", "name": "Plant - Sankey Diagram", "file": "plant-energy__sankey.json" },
+        { "id": "status", "name": "Plant - Status Table", "file": "plant-energy__status.json" }
+      ]
+    },
+    {
+      "id": "operations",
+      "name": "2 - Operations",
+      "items": [
+        { "id": "live", "name": "Live Load & Demand", "file": "operations__live.json" },
+        { "id": "pq", "name": "Power Quality Overview", "file": "operations__pq.json" },
+        { "id": "balance", "name": "Energy Balance & Losses", "file": "operations__balance.json" },
+        { "id": "health", "name": "Data Health & Events", "file": "operations__health.json" }
+      ]
+    }
+  ]
+}

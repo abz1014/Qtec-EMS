@@ -1,0 +1,44 @@
+{
+  "id": "sys-plant-energy-annual",
+  "name": "Energy - Annual",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 3, "minRow": 230, "gap": 8 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "period_compare",
+      "title": "Total Active Energy (kWh)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_12m_over_prev",
+      "periods": ["last_12m_over_prev", "this_year"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "type": "period_compare",
+      "title": "Total Reactive Energy (kvarh)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_12m_over_prev",
+      "periods": ["last_12m_over_prev", "this_year"],
+      "trendId": "energy-meter",
+      "options": {}
+    },
+    {
+      "id": "g3",
+      "type": "demand_mdi",
+      "title": "Monthly Peak Demand (kW)",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_12m_over_prev",
+      "periods": ["last_12m_over_prev", "this_year"],
+      "trendId": "energy-meter",
+      "options": {}
+    }
+  ]
+}

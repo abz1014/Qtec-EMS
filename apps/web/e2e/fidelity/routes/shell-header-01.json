@@ -1,0 +1,9 @@
+{
+  "ref": "01",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs"],
+  "clip": "#topbar",
+  "mask": [".tb-clock"],
+  "sizes": ["1920x1080", "1366x768"],
+  "note": "FX1: shell header on the mockup's site (route 01). Config format per the FCI brief; FCI (harness support + CI job) is not merged yet, so this file is not consumed by CI until it lands."
+}

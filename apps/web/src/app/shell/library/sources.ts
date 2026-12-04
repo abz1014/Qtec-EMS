@@ -2,7 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { api } from '@/shared/api/client';
 import { libraryKey } from '@/shared/library/useLibrary';
-import { LIBRARY_SPECS, MY_FOLDER, type LibFolder, type LibrarySpec } from '../librarySpec';
+import {
+  LIBRARY_SPECS,
+  MY_FOLDER,
+  type LibFolder,
+  type LibItem,
+  type LibrarySpec,
+} from '../librarySpec';
 import type { UiTab } from '../../uiFlags';
 
 /**
@@ -28,10 +34,21 @@ const toItem = (i: LibraryItemSummary, badge?: string) => ({
  */
 export function buildSource(
   tab: UiTab,
-  stored: { mine: LibraryItemSummary[]; shared: LibraryItemSummary[] } | null,
+  stored: {
+    mine: LibraryItemSummary[];
+    shared: LibraryItemSummary[];
+    system?: LibraryItemSummary[];
+  } | null,
 ): LibrarySource | null {
   const base = LIBRARY_SPECS[tab];
   if (!base) return null;
+  // System dashboards served by the API have stable ids `sys-<folder>-<item>` (SD1). A spec row gets the id
+  // only when the API lists it, which enables "Copy to My Dashboards" (it reads the document by that id).
+  const systemIds = new Set((stored?.system ?? []).map((i) => i.id));
+  const withApiId = (folderId: string, i: LibItem): LibItem => {
+    const id = `sys-${folderId}-${i.id}`;
+    return { ...i, system: true, ...(systemIds.has(id) ? { apiId: id, revision: 0 } : {}) };
+  };
   const folders = (): LibFolder[] =>
     tab !== 'dashboards'
       ? base.folders.map((f) => ({ ...f, items: f.items.map((i) => ({ ...i, system: true })) }))
@@ -44,7 +61,7 @@ export function buildSource(
                   ...(stored?.shared ?? []).map((i) => toItem(i, 'Shared')),
                 ],
               }
-            : { ...f, items: f.items.map((i) => ({ ...i, system: true })) },
+            : { ...f, items: f.items.map((i) => withApiId(f.id, i)) },
         );
   return { spec: base, folders };
 }
@@ -57,5 +74,8 @@ export function useLibrarySource(tab: UiTab): LibrarySource | null {
     staleTime: 10_000,
     enabled: tab === 'dashboards',
   });
-  return buildSource(tab, q.data ? { mine: q.data.mine, shared: q.data.shared } : null);
+  return buildSource(
+    tab,
+    q.data ? { mine: q.data.mine, shared: q.data.shared, system: q.data.system } : null,
+  );
 }

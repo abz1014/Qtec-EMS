@@ -1,3 +1,36 @@
 # Paths of the weather feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/weather.ts in packages/contracts.
-paths: {}
+paths:
+  /weather:
+    get:
+      summary: Current weather for the site location (Open-Meteo)
+      description: |
+        Never fails because of the internet. `configured: false` when no location is set in Setup;
+        `online: false` when Open-Meteo is unreachable or the last success is older than 45 minutes (all
+        value fields are then null and the UI greys or hides the tile). Cached and refreshed every 15
+        minutes; times follow Asia/Karachi. Type: `WeatherDto` in `@qtech-ems/contracts`.
+      responses:
+        '200': { description: WeatherDto }
+        '401': { $ref: '#/components/responses/Error' }
+  /weather/location:
+    get:
+      summary: Site weather location
+      description: 'Returns `{location}`; `location` is null when none is set (type `WeatherLocation`).'
+      responses:
+        '200': { description: '{ location: WeatherLocation | null }' }
+        '401': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Set or clear the site weather location (engineer)
+      description: |
+        Body is a `WeatherLocation` (`name`, `latitude`, `longitude`) or `null` to clear. Stored as the
+        global system setting `weather_location`, records a `weather_location_update` audit event and
+        triggers a refresh. Returns `{location}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, nullable: true }
+      responses:
+        '200': { description: '{ location: WeatherLocation | null }' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
