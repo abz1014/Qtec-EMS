@@ -35,17 +35,45 @@ export function percentLoad(
 }
 
 export interface NetEnergy {
-  /** kWh delivered minus kWh received; delivered only when the meter has no export counter. */
+  /** kWh delivered minus kWh received; delivered only while the export counter has no usable reading. */
   kwh: number | null;
-  /** True when the export (received) counter is missing, so the figure is import only. */
+  /** True when the figure is not a full net value. */
   incomplete: boolean;
+  /** Why it is incomplete: no import counter, no export counter on the meter, or export has no reading yet. */
+  note: 'import_missing' | 'export_missing' | 'export_pending' | null;
 }
 
 /** Net active energy `e_act_del - e_act_rec` (both in kWh). Missing delivered = no figure. */
-export function netEnergy(delivered: number | null, received: number | null): NetEnergy {
-  if (delivered === null) return { kwh: null, incomplete: true };
-  if (received === null) return { kwh: delivered, incomplete: true };
-  return { kwh: delivered - received, incomplete: false };
+export function netEnergy(
+  delivered: number | null,
+  received: number | null,
+  hasExportTag: boolean,
+): NetEnergy {
+  if (delivered === null) return { kwh: null, incomplete: true, note: 'import_missing' };
+  if (received === null)
+    return {
+      kwh: delivered,
+      incomplete: true,
+      note: hasExportTag ? 'export_pending' : 'export_missing',
+    };
+  return { kwh: delivered - received, incomplete: false, note: null };
+}
+
+export const NET_NOTES: Record<NonNullable<NetEnergy['note']>, string> = {
+  import_missing: 'Import not measured',
+  export_missing: 'Incomplete: this meter has no export counter',
+  export_pending: 'Incomplete: export reading not available yet',
+};
+
+/** Value of a stat in kW for power tags (unit W / kW / MW), unchanged for other tags. */
+export function statValue(
+  key: string,
+  value: number | null | undefined,
+  unit: string | null | undefined,
+  toKw: (v: number, u: string | null) => number | null,
+): number | null {
+  if (value === null || value === undefined) return null;
+  return key === 'p_total' ? toKw(value, unit ?? null) : value;
 }
 
 /** Which THD tag keys to chart for a meter, from the keys it reports (empty = THD not measured). */

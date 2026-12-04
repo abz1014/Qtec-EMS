@@ -110,6 +110,8 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** The live value map of one meter at tick `tickN` (null for retired/unknown). Offline meters: all null. */
+const ll = (a: number, b: number) => Math.sqrt(a * a + b * b + a * b);
+
 export function liveValues(
   meterId: string,
   tickN: number,
@@ -136,9 +138,10 @@ export function liveValues(
       v_bn: v(r1(vln[1]!)),
       v_cn: v(r1(vln[2]!)),
       v_ln_avg: v(r1(vlnAvg)),
-      v_ab: v(r1(l.VLL)),
-      v_bc: v(r1(l.VLL)),
-      v_ca: v(r1(l.VLL)),
+      // L-L as the mockup shows it: from the phase voltages (120 degree phasors), not one flat value
+      v_ab: v(r1(ll(vln[0]!, vln[1]!))),
+      v_bc: v(r1(ll(vln[1]!, vln[2]!))),
+      v_ca: v(r1(ll(vln[2]!, vln[0]!))),
       v_ll_avg: v(r1(l.VLL)),
       i_a: v(r1(l.I[0]!)),
       i_b: v(r1(l.I[1]!)),

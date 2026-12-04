@@ -30,3 +30,19 @@ describe('phaseValues', () => {
     expect(phaseValues(r({ v_an: 230 }), false).vln[0]).toBeNull();
   });
 });
+
+describe('L-L voltages', () => {
+  it('a real v_ab wins over the calculated value and is not marked calculated', () => {
+    const p = phaseValues(
+      r({ v_an: 230, v_bn: 230, v_cn: 230, v_ab: 401.5, i_a: 1, i_b: 1, i_c: 1 }),
+      true,
+    );
+    expect(p.vll[0]).toBe(401.5);
+    expect(p.vllCalc).toEqual([false, true, true]);
+  });
+  it('marks the neutral current calculated only when i_n is absent', () => {
+    const base = { i_a: 100, i_b: 90, i_c: 80 };
+    expect(phaseValues(r(base), true).iNCalc).toBe(true);
+    expect(phaseValues(r({ ...base, i_n: 12 }), true)).toMatchObject({ iN: 12, iNCalc: false });
+  });
+});

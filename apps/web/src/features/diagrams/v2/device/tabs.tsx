@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { ALARM_KIND_INFO, kvahFromVah, type DeviceSettings } from '@qtech-ems/contracts';
 import { PresetChart } from '@/design/charts/presets';
 import { deviceDemand } from '@/features/diagrams/device/demand';
@@ -14,7 +14,9 @@ import { NOT_MEASURED, isThdReported, thdText } from '@/shared/metrics/thd';
 import { useDeviceEnergy, useDeviceStats, useRangeTrend, useSampleWindow } from './hooks';
 import {
   lineToLine,
+  NET_NOTES,
   netEnergy,
+  statValue,
   neutralCurrent,
   percentLoad,
   thdFromValues,
@@ -67,19 +69,37 @@ export function phaseValues(r: Readings, online: boolean) {
   const vln = ['v_an', 'v_bn', 'v_cn'].map(get);
   const i = ['i_a', 'i_b', 'i_c'].map(get);
   const vllTag = ['v_ab', 'v_bc', 'v_ca'].map(get);
-  // Derived from the phase voltages like the mockup (120 degree phasors); the meter's own L-L tags only fill gaps.
+  // The meter's own L-L reading wins; a missing one is calculated from the phase voltages (120 degree phasors).
+  const vllCalc: boolean[] = [];
   const vll = vllTag.map((x, k) => {
+    if (x !== null) {
+      vllCalc.push(false);
+      return x;
+    }
     const a = vln[k] ?? null;
     const b = vln[(k + 1) % 3] ?? null;
-    return a !== null && b !== null ? lineToLine(a, b) : x;
+    const calc = a !== null && b !== null ? lineToLine(a, b) : null;
+    vllCalc.push(calc !== null);
+    return calc;
   });
   const all = <T,>(a: (T | null)[]): a is T[] => a.every((x) => x !== null);
   const mean = (a: (number | null)[]) => {
     const g = a.filter((x): x is number => x !== null);
     return g.length ? g.reduce((s, x) => s + x, 0) / g.length : null;
   };
-  const iN = get('i_n') ?? (all(i) ? neutralCurrent(i as [number, number, number]) : null);
-  return { vln, vll, i, iN, vllAvg: get('v_ll_avg') ?? mean(vll), iAvg: get('i_avg') ?? mean(i) };
+  const iNTag = get('i_n');
+  const iN = iNTag ?? (all(i) ? neutralCurrent(i as [number, number, number]) : null);
+  const iNCalc = iNTag === null && iN !== null;
+  return {
+    vln,
+    vll,
+    vllCalc,
+    i,
+    iN,
+    iNCalc,
+    vllAvg: get('v_ll_avg') ?? mean(vll),
+    iAvg: get('i_avg') ?? mean(i),
+  };
 }
 
 export function VoltsAmpsTab({ readings: r, online, settings }: TabProps) {
@@ -115,7 +135,10 @@ export function VoltsAmpsTab({ readings: r, online, settings }: TabProps) {
                 <th scope="row">{ph}</th>
                 <td className="dv-val">{dash(p.vln[k] ?? null, 1)}</td>
                 <td>{`${ph}-${['L2', 'L3', 'L1'][k]}`}</td>
-                <td className="dv-val">{dash(p.vll[k] ?? null, 1)}</td>
+                <td className="dv-val">
+                  {dash(p.vll[k] ?? null, 1)}
+                  {p.vllCalc[k] && <span className="dv-calc"> calculated</span>}
+                </td>
                 <td className="dv-val">{dash(p.i[k] ?? null, 1)}</td>
                 {rated !== null && <td className="dv-val">{dash(load, 1, '%')}</td>}
               </tr>
@@ -126,14 +149,20 @@ export function VoltsAmpsTab({ readings: r, online, settings }: TabProps) {
             <td>{EM_DASH}</td>
             <td>{EM_DASH}</td>
             <td>{EM_DASH}</td>
-            <td className="dv-val">{dash(p.iN, 1)}</td>
+            <td className="dv-val">
+              {dash(p.iN, 1)}
+              {p.iNCalc && <span className="dv-calc"> calculated</span>}
+            </td>
             {rated !== null && <td>{EM_DASH}</td>}
           </tr>
         </tbody>
       </table>
-      <div className="dv-note">
-        L-L voltages and neutral current are derived from the three phase values (120° phasors).
-      </div>
+      {(p.vllCalc.some(Boolean) || p.iNCalc) && (
+        <div className="dv-note">
+          Values marked calculated are derived from the three phase values (120° phasors); the meter
+          does not report them.
+        </div>
+      )}
       {rated === null && <div className="dv-note">Set rated current to see % load.</div>}
     </>
   );
@@ -328,6 +357,26 @@ const STAT_ROWS = [
 
 const atText = (iso: string | null) => (iso ? fmtSiteDateTime(Date.parse(iso)) : EM_DASH);
 
+/** History pages read while looking for the newest demand reset (50 rows each, so at most 500 alarms). */
+export const RESET_PAGE_CAP = 10;
+export const DEMAND_RESET_RULE = 'sys.demand_peak_reset';
+
+/**
+ * Newest `sys.demand_peak_reset` info alarm of a meter. The history API has no rule filter, so older pages are read
+ * (bounded by RESET_PAGE_CAP) until one is found. The alarm comes from the B1.10 system alarms.
+ */
+export function useDemandReset(id: string, siteId: string | undefined) {
+  const q = useAlarmHistory({ ...(siteId ? { siteId } : {}), deviceId: id });
+  const pages = q.data?.pages ?? [];
+  const found = pages.flatMap((pg) => pg.items).find((a) => a.ruleId === DEMAND_RESET_RULE);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
+  useEffect(() => {
+    if (!found && hasNextPage && !isFetchingNextPage && pages.length < RESET_PAGE_CAP)
+      void fetchNextPage();
+  }, [found, hasNextPage, isFetchingNextPage, fetchNextPage, pages.length]);
+  return found;
+}
+
 export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabProps) {
   const now = Date.now();
   const today = presetRange('today', now);
@@ -348,7 +397,7 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   const vah = usable(r['e_app_del']);
   const kvah =
     vah === null ? null : kvahFromVah(r['e_app_del']?.unit === 'kVAh' ? vah * 1000 : vah);
-  const net = netEnergy(totalKwh, hasTag('e_act_rec') || recKwh !== null ? recKwh : null);
+  const net = netEnergy(totalKwh, recKwh, hasTag('e_act_rec'));
   const showKvah = hasTag('e_app_del') || vah !== null;
 
   const hierarchy = useHierarchy();
@@ -368,13 +417,10 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   );
   const statsMonth = useDeviceStats(id, ['p_total'], mFrom, toSiteIso(Math.min(now, month.to)));
   const monthPeak = statsMonth.data?.stats.find((s) => s.key === 'p_total');
-  const monthKw = monthPeak?.max ?? null;
+  const monthKw = statValue('p_total', monthPeak?.max, monthPeak?.unit, toKw);
 
   const siteId = hierarchy.data?.siteId;
-  const resets = useAlarmHistory({ ...(siteId ? { siteId } : {}), deviceId: id });
-  const lastReset = (resets.data?.pages ?? [])
-    .flatMap((pg) => pg.items)
-    .find((a) => a.ruleId === 'sys.demand_peak_reset');
+  const lastReset = useDemandReset(id, siteId);
 
   const peakKw = demand?.peakKw ?? null;
   const share = (kw: number | null) =>
@@ -394,9 +440,9 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
         <Tile label="Reactive energy, meter total" value={fmtE(totalKvarh, 'kvarh')} />
         {showKvah && <Tile label="Apparent energy, meter total" value={fmtE(kvah, 'kVAh')} />}
         <Tile
-          label="Net active energy (import - export)"
+          label="Net active energy, meter total (import - export)"
           value={fmtE(net.kwh, 'kWh')}
-          sub={net.incomplete ? 'Incomplete: export energy is not measured' : undefined}
+          sub={net.note ? NET_NOTES[net.note] : undefined}
         />
       </div>
       <div className="dv-tiles">
@@ -445,8 +491,10 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
             {STAT_ROWS.map(([key, label, unit, dp]) => {
               const s = statsToday.data?.stats.find((x) => x.key === key);
               const ok = s && !s.error;
-              const f = (x: number | null | undefined) =>
-                ok && x != null ? `${fmtNumber(x, dp)}${unit ? ` ${unit}` : ''}` : EM_DASH;
+              const f = (x: number | null | undefined) => {
+                const val = ok ? statValue(key, x, s?.unit, toKw) : null;
+                return val === null ? EM_DASH : `${fmtNumber(val, dp)}${unit ? ` ${unit}` : ''}`;
+              };
               const t = (iso: string | null | undefined) =>
                 ok && iso ? fmtSiteTime(Date.parse(iso)) : EM_DASH;
               return (

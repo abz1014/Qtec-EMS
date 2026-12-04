@@ -28,9 +28,14 @@ describe('device page maths', () => {
     expect(percentLoad(null, 300)).toBeNull();
   });
   it('net energy flags a missing export counter', () => {
-    expect(netEnergy(1000, 200)).toEqual({ kwh: 800, incomplete: false });
-    expect(netEnergy(1000, null)).toEqual({ kwh: 1000, incomplete: true });
-    expect(netEnergy(null, 5)).toEqual({ kwh: null, incomplete: true });
+    expect(netEnergy(1000, 200, true)).toEqual({ kwh: 800, incomplete: false, note: null });
+    expect(netEnergy(1000, null, false).note).toBe('export_missing');
+    expect(netEnergy(1000, null, true).note).toBe('export_pending');
+    expect(netEnergy(null, 5, true)).toEqual({
+      kwh: null,
+      incomplete: true,
+      note: 'import_missing',
+    });
   });
   it('picks THD trend keys from what the meter reports', () => {
     expect(thdTrendKeys(['p_total'])).toEqual({ voltage: null, current: null });
