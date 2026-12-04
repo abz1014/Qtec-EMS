@@ -95,6 +95,50 @@ test('engineer adds a supply and transformer with ratings and the values are kep
   expect(seen.consoleEntries).toEqual([]);
 });
 
+test('a second transformer, a bad rating that blocks Save, and the icon picker (390 px, axe)', async ({
+  page,
+}) => {
+  const seen = watchPage(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/setup/hierarchy');
+  await settle(page);
+  const axeIds = async () =>
+    (
+      await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze()
+    ).violations.map((v) => v.id);
+
+  // supply selected, then a second transformer inside it
+  await row(page, 'Utility Supply').click();
+  await expect(page.getByLabel('Rating (kV)')).toBeVisible();
+  expect(await axeIds()).toEqual([]);
+  await page.getByRole('button', { name: 'Add transformer' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Transformer 2');
+  await page.getByLabel('Rating (kVA)').fill('12x');
+  await expect(page.getByText('Enter a number')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(await axeIds()).toEqual([]); // transformer selected, bad rating shown
+  await page.getByLabel('Rating (kVA)').fill('800');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+
+  // the icon picker previews each icon
+  await row(page, 'Production').click();
+  const group = page.getByRole('radiogroup', { name: 'Icon' });
+  await expect(group.getByRole('radio')).toHaveCount(8);
+  await group.getByRole('radio', { name: 'Fan' }).click();
+  await expect(group.getByRole('radio', { name: 'Fan' })).toHaveAttribute('aria-checked', 'true');
+  expect(await axeIds()).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(seen.consoleEntries).toEqual([]);
+});
+
 test('operator sees the hierarchy read-only with the reason', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/setup/hierarchy?mockRole=operator');
