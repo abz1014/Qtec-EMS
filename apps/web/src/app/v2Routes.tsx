@@ -2,6 +2,13 @@ import type { RouteObject } from 'react-router-dom';
 import { lazyPage } from '@/shared/lazy';
 import { V2Only } from './shell/V2Page';
 
+// Dev-only fidelity pages (mock builds). The condition is a build-time constant, so the chunk is dropped
+// from production bundles.
+const FidelityPage =
+  import.meta.env.VITE_MOCK === '1'
+    ? lazyPage(() => import('@/dev/fidelity/FidelityPage'), 'default')
+    : null;
+
 const DashboardsPage = lazyPage(
   () => import('@/features/dashboards/DashboardsPage'),
   'DashboardsPage',
@@ -21,4 +28,5 @@ export const v2Routes: RouteObject[] = [
   { path: '/trends/:id', element: <V2Only /> },
   { path: '/alarms/:id', element: <V2Only /> },
   { path: '/reports/:id', element: <V2Only /> },
+  ...(FidelityPage ? [{ path: '/__fidelity/:id', element: <FidelityPage /> }] : []),
 ];
