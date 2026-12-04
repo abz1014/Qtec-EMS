@@ -1,6 +1,7 @@
 import type { HierarchyKind } from '@qtech-ems/contracts';
 import { getMockupData, type MockupData } from '../demo-data';
-import type { MockupNode, Selection } from '../types';
+import type { Selection } from '../types';
+import { FIXTURE_SITE_ID, fixtureHierarchyDoc } from './topology';
 import { json, type MockContext } from '../../../handlers/types';
 
 /**
@@ -10,10 +11,9 @@ import { json, type MockContext } from '../../../handlers/types';
  * `f1(realMs) = realMs + 5 h` and `real(f1Ms) = f1Ms - 5 h`.
  *
  * Ids: node ids and device ids are the demo data's ids (`m01`..`m12`, `area-a`, `utilities`, ...). The site root
- * is `FX_SITE_ID`; the incomer `m01` is a meter flagged Total directly under it, the utility becomes a `supply`
- * and the transformer a `transformer` (both ignored by every energy computation).
+ * is `FX_SITE_ID` (from FX1 topology.ts); the node model is FX1's `fixtureHierarchyDoc()` (see `fxNodes()`).
  */
-export const FX_SITE_ID = 'site1';
+export const FX_SITE_ID = FIXTURE_SITE_ID;
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const PKT_OFFSET = 5 * HOUR;
@@ -66,42 +66,30 @@ export interface FxNode {
 }
 
 /**
- * The mockup tree as contract-shaped nodes, depth first. Site root; the supply and transformer hang off it
- * (diagram only); the incomer is a Total meter directly under the site; areas hang off the site too.
+ * The mockup tree as contract-shaped nodes, derived from FX1's `fixtureHierarchyDoc()` (the single topology).
+ * One adjustment for energy maths: FX1 hangs the incomer and the areas under the transformer, but the
+ * contracts planner ignores supply and transformer nodes as contributors, so their children are re-parented
+ * to the nearest real ancestor (the site). The supply and transformer nodes stay in the list (diagram only).
  */
 export function fxNodes(): FxNode[] {
   const d = data();
-  const out: FxNode[] = [
-    {
-      id: FX_SITE_ID,
-      parentId: null,
-      kind: 'site',
-      name: 'Site',
-      deviceId: null,
-      isTotal: false,
-      retired: false,
-    },
-  ];
-  const add = (n: MockupNode, parentId: string, kind: HierarchyKind) =>
-    out.push({
-      id: n.id,
-      parentId,
-      kind,
-      name: n.name,
-      deviceId: kind === 'meter' ? n.id : null,
-      isTotal: !!n.isTotal,
-      retired: !!n.retired,
-    });
-  add(d.nodes['utility']!, FX_SITE_ID, 'supply');
-  add(d.nodes['xfmr']!, 'utility', 'transformer');
-  add(d.nodes[d.MAIN]!, FX_SITE_ID, 'meter');
-  const walk = (id: string, parentId: string) => {
-    const n = d.nodes[id]!;
-    add(n, parentId, n.type === 'meter' ? 'meter' : 'area');
-    n.children.forEach((c) => walk(c, id));
+  const doc = fixtureHierarchyDoc().nodes;
+  const byId = new Map(doc.map((n) => [n.id, n]));
+  const diagram = (k: string) => k === 'supply' || k === 'transformer';
+  const realParent = (parentId: string | null): string | null => {
+    let p = parentId;
+    while (p !== null && diagram(byId.get(p)!.kind)) p = byId.get(p)!.parentId;
+    return p;
   };
-  d.nodes[d.MAIN]!.children.forEach((c) => walk(c, FX_SITE_ID));
-  return out;
+  return doc.map((n) => ({
+    id: n.id,
+    parentId: diagram(n.kind) ? n.parentId : realParent(n.parentId),
+    kind: n.kind,
+    name: n.name,
+    deviceId: n.deviceId ?? null,
+    isTotal: n.isTotal,
+    retired: !!d.node(n.id)?.retired,
+  }));
 }
 
 /** Active (non-retired) meters of the demo data, the incomer first. */
