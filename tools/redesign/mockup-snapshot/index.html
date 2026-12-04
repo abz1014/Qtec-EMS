@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Tech EMS (mockup)</title>
+<link rel="icon" href="assets/logo-qtech-mark.png" type="image/png">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/shell.css">
+<link rel="stylesheet" href="css/gadget.css">
+<link rel="stylesheet" href="css/views/dash-summary.css">
+<link rel="stylesheet" href="css/views/dash-energy.css">
+<link rel="stylesheet" href="css/views/dash-plant.css">
+<link rel="stylesheet" href="css/views/diagrams.css">
+<link rel="stylesheet" href="css/views/trends-alarms.css">
+<link rel="stylesheet" href="css/views/reports.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar"></header>
+  <div id="body" data-bg="sky">
+    <aside id="library" aria-label="Library"></aside>
+    <main id="content"></main>
+  </div>
+</div>
+<!-- core (order matters) -->
+<script src="vendor/echarts.min.js"></script>
+<script src="js/core/util.js"></script>
+<script src="js/core/router.js"></script>
+<script src="js/data/demo-data.js"></script>
+<script src="js/core/periods.js"></script>
+<script src="js/core/charts.js"></script>
+<script src="js/core/gadget.js"></script>
+<script src="js/core/library.js"></script>
+<script src="js/core/shell.js"></script>
+<!-- views: each worker owns its own files; do not edit this list -->
+<script src="js/views/dash-summary.js"></script>
+<script src="js/views/dash-energy.js"></script>
+<script src="js/views/dash-plant.js"></script>
+<script src="js/views/dash-ops.js"></script>
+<script src="js/views/sld-layout.js"></script>
+<script src="js/views/diagrams.js"></script>
+<script src="js/views/device.js"></script>
+<script src="js/views/trends.js"></script>
+<script src="js/views/alarms.js"></script>
+<script src="js/views/reports.js"></script>
+<script src="js/views/saved.js"></script>
+<script src="js/views/whatsnew.js"></script>
+<script src="js/views/setup.js"></script>
+<script>EMS.start();</script>
+</body>
+</html>

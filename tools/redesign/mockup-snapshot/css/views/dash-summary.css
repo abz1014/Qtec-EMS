@@ -1,0 +1,26 @@
+.kpi { height: 100%; overflow: hidden; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0 8px; }
+.kpi-row { display: flex; align-items: center; justify-content: center; gap: 22px; width: 100%; flex-wrap: wrap; }
+.kpi-icon { width: clamp(56px, 7vw, 130px); aspect-ratio: 1; flex: none; }
+.kpi-val { font-size: clamp(22px, 2.3vw, 32px); color: #4a5560; white-space: nowrap; }
+.kpi-val span { font-weight: 600; }
+.kpi-cap { font-size: clamp(22px, 2.4vw, 46px); color: #7d8793; font-weight: 500; margin-top: 8px; text-align: center; white-space: nowrap; }
+.kpi-note { font-size: 10.5px; color: var(--muted-2); margin-top: 4px; }
+
+.wx { height: 100%; display: flex; flex-direction: column; padding: 2px 6px 0; font-size: 13px; color: #2d3640; overflow: hidden; }
+.wx-bar { height: 5px; background: linear-gradient(90deg, #8ad0ea 0 25%, #1ea7d8 25% 100%); margin-bottom: 8px; border-radius: 2px; }
+.wx-line { display: flex; justify-content: space-between; gap: 8px; }
+.wx-main { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; text-align: center; min-height: 0; }
+.wx-cond svg { max-width: 100%; }
+.wx-cond div { font-size: 15px; }
+.wx-big { font-size: clamp(44px, 4vw, 62px); font-weight: 500; color: #237a35; line-height: 1; }
+.wx-big small { font-size: 20px; color: #237a35; vertical-align: top; margin-left: 2px; }
+.wx-feels { font-size: 12px; margin-top: 4px; }
+.wx-wind div { font-size: 12px; }
+.wx-note { font-weight: 600; margin: 4px 0 6px; }
+.wx-note.warm { color: #8a1c8a; } .wx-note.cool { color: #1c5a8a; }
+.wx-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 6px; }
+.wx-day { font-weight: 700; margin-bottom: 2px; }
+.wx-hl b { font-size: 15px; color: #1d6b2e; }
+.wx-rain { color: #1a4fc4; font-weight: 600; margin-top: 3px; }
+.itic-note { position: absolute; left: 12px; right: 12px; bottom: 0; font-size: 10.5px; color: var(--muted-2); text-align: center; }
+@media (max-height: 800px) { .wx-cond svg { height: 56px; } .wx-wind svg { height: 62px; width: 62px; } .wx { font-size: 12px; } }

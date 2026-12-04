@@ -10,6 +10,13 @@
   "scripts": {
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
-    "build": "pnpm -r build"
+    "build": "pnpm -r build",
+    "fidelity": "node tools/redesign/fidelity.mjs",
+    "test:redesign": "node --test \"tools/redesign/test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "pixelmatch": "7.2.0",
+    "pngjs": "7.0.0"
   }
 }

@@ -1,0 +1,195 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ME_KEY } from '../auth';
+import { appRoutes } from '../routes';
+import { ThemeProvider } from '../theme';
+import { parseV2Route } from './librarySpec';
+
+vi.mock('@/features/dashboards/DashboardsPage', () => ({
+  DashboardsPage: () => <h1>Dashboards page</h1>,
+}));
+vi.mock('@/features/trends/PowerTrendsPage', () => ({ PowerTrendsPage: () => <h1>Power</h1> }));
+vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
+
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const ME = {
+  user: { id: 'u1', username: 'eng', displayName: 'Demo User', role: 'engineer' },
+  permissions: [],
+  authEnabled: true,
+};
+
+function renderAt(path: string) {
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(ME_KEY, ME);
+  render(
+    <ThemeProvider>
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+class NoopEventSource {
+  onopen = null;
+  onerror = null;
+  addEventListener() {}
+  close() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal('EventSource', NoopEventSource);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), 'http://localhost').pathname;
+      if (p.endsWith('/auth/me')) return json(ME);
+      if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
+      if (p.endsWith('/data-health'))
+        return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });
+      if (p.endsWith('/alarms/active'))
+        return json({ counts: { high: 2, medium: 3, low: 4 }, alarms: [] });
+      return json({});
+    }),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+describe('parseV2Route', () => {
+  it('maps the mockup hash routes to real paths', () => {
+    expect(parseV2Route('/dashboards/plant-energy/summary')).toMatchObject({
+      tab: 'dashboards',
+      folder: 'plant-energy',
+      item: 'summary',
+      id: 'plant-energy/summary',
+    });
+    expect(parseV2Route('/diagrams/device/mtr-10')).toMatchObject({
+      id: 'device',
+      meterId: 'mtr-10',
+    });
+    expect(parseV2Route('/trends/site-load')).toMatchObject({ tab: 'trends', id: 'site-load' });
+    expect(parseV2Route('/saved-reports')).toMatchObject({ id: 'index' });
+    expect(parseV2Route('/saved-reports/run-001')).toMatchObject({ id: 'run-001' });
+    expect(parseV2Route('/whats-new/r-0-3')).toMatchObject({ tab: 'whats-new', id: 'r-0-3' });
+    expect(parseV2Route('/setup')).toMatchObject({ tab: 'setup' });
+  });
+  it('treats legacy screens as non-mockup routes', () => {
+    expect(parseV2Route('/dashboards')).toBeNull();
+    expect(parseV2Route('/trends/energy')).toBeNull();
+    expect(parseV2Route('/diagrams/devices/m1')).toBeNull();
+    expect(parseV2Route('/dashboards/nope/nope')).toBeNull();
+  });
+});
+
+describe('redesign shell (?ui=v2)', () => {
+  it('renders the top tabs in mockup order with the current one marked', async () => {
+    renderAt('/trends/site-load?ui=v2');
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((a) => a.textContent),
+    ).toEqual([
+      "WHAT'S NEW",
+      'DASHBOARDS',
+      'DIAGRAMS',
+      'TRENDS',
+      'ALARMS',
+      'REPORTS',
+      'SAVED REPORTS',
+    ]);
+    expect(within(nav).getByRole('link', { name: 'TRENDS' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(await screen.findByRole('heading', { name: 'Site Load' })).toBeInTheDocument();
+  });
+
+  it('shows site, H/M/L alarm counts, data health and the PKT clock', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v2');
+    expect(await screen.findByText('Demo Plant')).toBeInTheDocument();
+    expect(await screen.findByText('91%')).toBeInTheDocument();
+    expect(await screen.findByText('2')).toHaveClass('chip', 'p-H');
+    expect(screen.getByText(/PKT$/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /User menu/ })).toHaveTextContent('DU');
+  });
+
+  it('has the library with numbered rows, Back to folders, search and collapse', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v2');
+    const lib = await screen.findByRole('complementary', { name: 'Library' });
+    expect(lib.querySelector('.lib-title')).toHaveTextContent('Dashboard Library');
+    expect(within(lib).getByText('1 - Plant Summary')).toBeInTheDocument();
+    expect(within(lib).getByRole('link', { name: /1 - Plant Summary/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    fireEvent.click(within(lib).getByRole('button', { name: /Back/ }));
+    expect(within(lib).getByText('2 - Operations')).toBeInTheDocument();
+    fireEvent.click(within(lib).getByText('2 - Operations'));
+    fireEvent.change(within(lib).getByRole('searchbox'), { target: { value: 'sankey' } });
+    expect(within(lib).getByText('7 - Plant - Sankey Diagram')).toBeInTheDocument();
+    expect(within(lib).queryByText('1 - Plant Summary')).toBeNull();
+    fireEvent.change(within(lib).getByRole('searchbox'), { target: { value: 'zzz' } });
+    expect(within(lib).getByText('No matches')).toBeInTheDocument();
+    fireEvent.click(within(lib).getByRole('button', { name: 'Collapse library panel' }));
+    expect(screen.getByTestId('shell-v2')).toHaveClass('lib-collapsed');
+    expect(localStorage.getItem('ems.lib.collapsed')).toBe('1');
+  });
+
+  it('library rows are real links with a sibling kebab, and Space activates them', async () => {
+    const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
+    const link = await screen.findByRole('link', { name: /2 - Energy - Annual/ });
+    expect(link).toHaveAttribute('href', '/dashboards/plant-energy/annual');
+    expect(link.querySelector('button')).toBeNull();
+    fireEvent.keyDown(link, { key: ' ' });
+    expect(router.state.location.pathname).toBe('/dashboards/plant-energy/annual');
+  });
+
+  it('alarm chips announce the counts', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v2');
+    expect(
+      await screen.findByRole('link', { name: 'Active alarms: 2 high, 3 medium, 4 low' }),
+    ).toBeInTheDocument();
+  });
+
+  it('skip link focuses the content without changing the URL', async () => {
+    const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
+    fireEvent.click(screen.getByRole('link', { name: 'Skip to content' }));
+    expect(document.getElementById('content')).toHaveFocus();
+    expect(router.state.location.hash).toBe('');
+  });
+
+  it('navigates from a library row to the real path', async () => {
+    const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
+    fireEvent.click(await screen.findByText('2 - Energy - Annual'));
+    expect(router.state.location.pathname).toBe('/dashboards/plant-energy/annual');
+    expect(await screen.findByRole('heading', { name: 'Energy - Annual' })).toBeInTheDocument();
+  });
+
+  it('hosts legacy pages without the library until their tab is ported', async () => {
+    renderAt('/trends/energy?ui=v2');
+    expect(await screen.findByRole('heading', { name: 'Energy page' })).toBeInTheDocument();
+    expect(screen.getByTestId('shell-v2')).toHaveClass('no-lib');
+  });
+
+  it('serves the new routes: device, whats-new, alarms', async () => {
+    renderAt('/diagrams/device/mtr-10?ui=v2');
+    expect(await screen.findByRole('heading', { name: 'Meter mtr-10' })).toBeInTheDocument();
+  });
+
+  it('stays on the legacy shell without the flag', async () => {
+    renderAt('/dashboards/plant-energy/summary');
+    expect(await screen.findByRole('heading', { name: 'Dashboards page' })).toBeInTheDocument();
+    expect(screen.queryByTestId('shell-v2')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'DASHBOARDS' })).toBeNull();
+  });
+});

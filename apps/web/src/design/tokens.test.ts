@@ -48,7 +48,8 @@ const pairs: [string, string][] = [
   ['bad-text', 'surface'],
   ['ink', 'info-bg'],
   ['ink', 'brand-bg'],
-  ['brand-ink', 'brand'],
+  // white (dark theme: near-black) text on solid brand surfaces: v1 .q-btn.primary, tree ticks, bg-brand
+  ['brand-ink', 'brand-dark'],
 ];
 
 describe('design tokens', () => {
@@ -84,19 +85,59 @@ describe('design tokens', () => {
       'dur-slow',
     ];
     for (const t of Object.values(themes)) for (const k of required) expect(t[k], k).toBeTruthy();
-    expect(light['brand']).toBe('#ee7a12');
-    expect(light['r-sm']).toBe('8px');
-    expect(light['r-md']).toBe('14px');
-    expect(light['r-lg']).toBe('16px');
+    expect(light['r-sm']).toBe('4px');
+    expect(light['r-md']).toBe('8px');
+    expect(light['r-lg']).toBe('12px');
     expect(light['r-pill']).toBe('999px');
   });
 
   it('dark overrides every colour token', () => {
     const overrides = block(":root[data-theme='dark']");
     for (const k of Object.keys(light)) {
-      if (/^(r-|dur-|ease|brand-ink)/.test(k)) continue;
+      if (/^(r-|dur-|ease|topbar-h|lib-w|font$)/.test(k)) continue;
       expect(overrides[k], `dark --${k}`).toBeTruthy();
     }
+  });
+
+  it('ports the mockup brand tokens literally (green, never orange)', () => {
+    const v = (k: string) => light[k]?.toLowerCase();
+    expect(v('brand')).toBe('#41934a');
+    expect(v('brand-dark')).toBe('#377d3f');
+    expect(v('brand-light')).toBe('#b3d4b7');
+    expect(v('brand-bg')).toBe('#ecf4ed');
+    expect(v('brand-ink')).toBe('#ffffff');
+    expect(v('s1')).toBe('#2e9e48');
+    expect(light['topbar-h']).toBe('42px');
+    expect(light['lib-w']).toBe('300px');
+    expect(light['lib-w-collapsed']).toBe('44px');
+    expect(tokensCss.toLowerCase()).not.toContain('ee7a12');
+    expect(tokensCss.toLowerCase()).not.toContain('ff8f33');
+  });
+
+  it('the brand-dark top bar carries white text at 4.5:1 or better', () => {
+    expect(contrast('#ffffff', light['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('every solid-brand surface that carries brand-ink uses the AA-safe brand-dark', () => {
+    const tw = readFileSync('tailwind.config.ts', 'utf8');
+    expect(tw).toMatch(/brand: v\('brand-dark'\)/);
+    const primary = /\.q-btn\.primary \{([^}]*)\}/.exec(
+      readFileSync('src/design/design.css', 'utf8'),
+    );
+    expect(primary![1]).toContain('background: var(--brand-dark)');
+    expect(primary![1]).toContain('color: var(--brand-ink)');
+    const tick = /\.q-tree-box\.on \{([^}]*)\}/.exec(
+      readFileSync('src/shared/hierarchy/sources.css', 'utf8'),
+    );
+    expect(tick![1]).toContain('background: var(--brand-dark)');
+    for (const t of [light, dark])
+      expect(contrast(t['brand-ink']!, t['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('white on --brand is large-text only (3:1), as documented', () => {
+    const c = contrast('#ffffff', light['brand']!);
+    expect(c).toBeGreaterThanOrEqual(3);
+    expect(c).toBeLessThan(4.5);
   });
 
   it('has a global prefers-reduced-motion rule zeroing animation and transition', () => {

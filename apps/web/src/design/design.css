@@ -75,8 +75,8 @@
   transition: background var(--dur-fast) var(--ease);
 }
 .q-btn.primary {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
   color: var(--brand-ink);
 }
 .q-btn.ghost {

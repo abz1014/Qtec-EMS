@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test';
+import { settle, watchPage } from './support/watch';
+
+// The redesign shell is opt-in (`?ui=v2`, kept in sessionStorage) until each tab's UI_V2 flag flips.
+const V2_ROUTES: [string, string][] = [
+  ['/whats-new', "What's New"],
+  ['/dashboards/plant-energy/summary?ui=v2', 'Plant Summary'],
+  ['/dashboards/operations/pq', 'Power Quality Overview'],
+  ['/diagrams/one-line', 'One-line Diagram'],
+  ['/diagrams/device/mtr-10', 'Meter mtr-10'],
+  ['/trends/site-load', 'Site Load'],
+  ['/alarms/unacked', 'Unacknowledged'],
+  ['/reports/demand-mdi', 'Demand / MDI'],
+];
+
+test.describe('redesign shell', () => {
+  test('renders every new route with the final heading and no console noise', async ({ page }) => {
+    const seen = watchPage(page);
+    await page.goto('/dashboards/plant-energy/summary?ui=v2');
+    for (const [path, heading] of V2_ROUTES) {
+      await page.goto(path);
+      await settle(page);
+      await expect(page.getByTestId('shell-v2')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(heading);
+    }
+    expect(seen.consoleEntries, 'console errors/warnings').toEqual([]);
+    expect(seen.networkEntries, 'failed requests').toEqual([]);
+  });
+
+  test('top tabs and library navigate between real paths', async ({ page }) => {
+    await page.goto('/trends/site-load?ui=v2');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await expect(nav.getByRole('link', { name: 'TRENDS' })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: 'ALARMS' }).click();
+    await expect(page).toHaveURL(/\/alarms\/active$/);
+    await page.getByRole('link', { name: /By Priority/ }).click();
+    await expect(page).toHaveURL(/\/alarms\/priority$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('By Priority');
+    // Back to Trends returns to where Trends was left.
+    await nav.getByRole('link', { name: 'TRENDS' }).click();
+    await expect(page).toHaveURL(/\/trends\/site-load(\?|$)/);
+  });
+
+  test('library collapses to a 44 px rail and stays collapsed (user action only)', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('/dashboards/plant-energy/summary?ui=v2');
+    const lib = page.locator('#library');
+    expect((await lib.boundingBox())!.width).toBe(250);
+    await page.getByRole('button', { name: 'Collapse library panel' }).click();
+    await expect.poll(async () => (await lib.boundingBox())!.width).toBe(44);
+    await page.reload();
+    expect((await lib.boundingBox())!.width).toBe(44);
+    await page.getByRole('button', { name: 'Expand library panel' }).click();
+    await expect.poll(async () => (await lib.boundingBox())!.width).toBe(250);
+  });
+
+  for (const [w, h] of [
+    [1920, 1080],
+    [1366, 768],
+    [390, 844],
+  ] as const) {
+    test(`no horizontal scroll at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto('/dashboards/plant-energy/summary?ui=v2');
+      await settle(page);
+      const over = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+      expect(over).toBe(false);
+    });
+  }
+
+  test('bar geometry matches the mockup at 1920', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto('/dashboards/plant-energy/summary?ui=v2');
+    expect((await page.locator('#topbar').boundingBox())!.height).toBe(42);
+    const lib = (await page.locator('#library').boundingBox())!;
+    expect([lib.x, lib.y, lib.width]).toEqual([8, 50, 300]);
+    expect(await page.locator('#topbar').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(
+      'rgb(55, 125, 63)',
+    );
+  });
+
+  test('legacy shell is untouched without the flag', async ({ browser }) => {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto('/dashboards');
+    await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    await expect(page.locator('main#main')).toBeVisible();
+    await ctx.close();
+  });
+});
