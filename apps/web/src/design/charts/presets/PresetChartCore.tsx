@@ -4,6 +4,7 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { LegacyGridContainLabel } from 'echarts/features';
+import { mergeOption } from './mergeOption';
 import { PRESET_BUILDERS, PRESET_MODULES, type EchartsModule, type PresetName } from './registry';
 import type { PresetChartProps } from './PresetChart';
 
@@ -56,18 +57,26 @@ async function ensureModules(preset: PresetName): Promise<void> {
 }
 
 export default function PresetChartCore(props: PresetChartProps) {
-  const { preset, data, height = 260, className, ariaLabel } = props;
+  const { preset, data, height = 260, className, ariaLabel, option } = props;
   const host = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
 
   // Modules first: an ECharts instance copies its layout and visual stages when it is created, so a chart
   // type registered afterwards would never draw. `ready` is the preset whose modules are registered.
   const [ready, setReady] = useState<PresetName | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    void ensureModules(preset).then(() => {
-      if (!cancelled) setReady(preset);
-    });
+    setFailed(false);
+    ensureModules(preset).then(
+      () => {
+        if (!cancelled) setReady(preset);
+      },
+      // a chunk that cannot load (offline, stale deploy) must not leave a blank chart
+      () => {
+        if (!cancelled) setFailed(true);
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -98,9 +107,15 @@ export default function PresetChartCore(props: PresetChartProps) {
     const chart = inst.current;
     if (!chart || ready !== preset) return;
     const build = PRESET_BUILDERS[preset] as (d: unknown) => Record<string, unknown>;
-    chart.setOption(build(data), true);
-  }, [ready, preset, data]);
+    chart.setOption(mergeOption(build(data), option), true);
+  }, [ready, preset, data, option]);
 
+  if (failed)
+    return (
+      <div className={className} style={{ height, width: '100%' }} role="alert">
+        The chart could not be loaded.
+      </div>
+    );
   return (
     <div
       ref={host}

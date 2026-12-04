@@ -10,6 +10,8 @@ export type PresetChartProps<K extends PresetName = PresetName> = {
     height?: number | string;
     className?: string;
     ariaLabel?: string;
+    /** Overrides deep-merged over the preset's option (e.g. `{ series: ... }` is replaced, `{ grid: { top: 4 } }` merges). */
+    option?: Record<string, unknown>;
   };
 }[K];
 
