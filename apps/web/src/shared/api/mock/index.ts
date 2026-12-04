@@ -64,7 +64,14 @@ class MockEventSource {
   private handlers: Record<string, Listener> = {};
   private timers: ReturnType<typeof setTimeout>[] = [];
   private iv: ReturnType<typeof setInterval> | undefined;
-  private alarmFrames = new MockAlarmFrames((type, data) => this.emit(type, data));
+  /**
+   * None in fixture mode: these frames are counted from the engine's alarms, not the fixture's, and would
+   * overwrite the fixture counts (H3/M2/L3) in the store a moment after the stream opens. Without frames the
+   * header and the alarm pages count the fixture's own `/alarms/active` (and keep polling it).
+   */
+  private alarmFrames = fixtureLiveSource
+    ? null
+    : new MockAlarmFrames((type, data) => this.emit(type, data));
 
   constructor(readonly url: string) {
     this.timers.push(
@@ -73,10 +80,10 @@ class MockEventSource {
         for (const u of source.backfill()) this.emit('update', u);
         this.emit('snapshot', source.snapshot());
         // B1.4: alarm frames
-        this.alarmFrames.snapshot();
+        this.alarmFrames?.snapshot();
         this.iv = setInterval(() => {
           for (const u of source.tick()) this.emit('update', u);
-          this.alarmFrames.tick();
+          this.alarmFrames?.tick();
         }, 1000);
         this.timers.push(
           setInterval(() => this.emit('ping', {}), 15_000) as unknown as ReturnType<
