@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 
 /** Legacy bookmarks (DOC-003 section 4). Device id for the first-meter redirect is the mock's first device. */
 const CASES: [from: string, to: string][] = [

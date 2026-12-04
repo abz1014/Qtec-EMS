@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 
 /** W6: Energy usage report. Screenshots and the PDF go to qa-shots/w6. */

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { auditLayout, findScrollRegions, scrollRegionTo, type LayoutKind } from './layout-audit';
 
 /** Proves each layout detector fires on a known-bad fixture and stays quiet on a clean one (@qa self-test). */
