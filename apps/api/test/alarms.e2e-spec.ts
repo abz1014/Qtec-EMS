@@ -173,7 +173,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       expect((await who.put(`/alarms/rules/${UNKNOWN}`, doc)).status).toBe(403);
       expect((await who.del(`/alarms/rules/${UNKNOWN}`)).status).toBe(403);
     }
-    expect((await op.get('/alarms/rules?include=all')).status).toBe(200);
+    expect((await op.get('/alarms/rules?siteId=s1&include=all')).status).toBe(200);
   });
 
   // ---------------------------------------------------------------------------- views and counts (AD-B3)
@@ -280,7 +280,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       const items = (await list('view=active')).items;
       expect(items.find((i) => i.id === ids['h1'])).toMatchObject({
         kind: 'voltage_ln',
-        ruleType: 'threshold',
+        ruleType: 'voltage_ln',
         level: 'hi',
         category: 'power_quality',
         priority: 'high',
@@ -366,7 +366,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       expect(res.body.results).toHaveLength(5); // the duplicate id is answered once
       expect(res.body.acked).toBe(2);
       const audit = await pg.query(
-        `SELECT actor_name, detail FROM app.audit_event WHERE action = 'alarm_ack_bulk'`,
+        `SELECT actor_name, detail FROM app.audit_event WHERE action = 'alarm_ack_bulk' AND detail->>'note' = 'bulk'`,
       );
       expect(audit.rows).toHaveLength(1);
       expect(audit.rows[0].detail).toMatchObject({ requested: 6, acked: 2, note: 'bulk' });

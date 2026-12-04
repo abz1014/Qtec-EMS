@@ -125,11 +125,17 @@ export class AlarmsService {
 
   // ----------------------------------------------------------------------------------------------- W5
 
-  /** W5: the active alarms (info alarms are v2 only). */
+  /** W5: the active alarms. Info alarms, shelved and suppressed alarms are v2 only (W5 has neither concept; AD-B3 counts them out too). */
   async activeW5(siteId: string | undefined): Promise<AlarmsActiveResponse> {
     const site = await this.hierarchy.resolveSite(siteId);
     const items: AlarmDto[] = (await this.instances.listActive(site))
-      .filter((r) => r.priority !== 'info' && isW5Kind(r.kind))
+      .filter(
+        (r) =>
+          r.priority !== 'info' &&
+          isW5Kind(r.kind) &&
+          !r.suppressed &&
+          !(r.shelvedUntil && r.shelvedUntil.getTime() > Date.now()),
+      )
       .map(recordToW5);
     return { siteId: site, items, counts: countAlarms(items) };
   }
