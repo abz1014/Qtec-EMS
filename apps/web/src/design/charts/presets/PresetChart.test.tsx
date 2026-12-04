@@ -135,3 +135,37 @@ describe('PresetChart', () => {
     expect(inst.resize).not.toHaveBeenCalled();
   });
 });
+
+describe('tooltip formatters escape user-derived text', () => {
+  const evil = '<img src=x onerror=alert(1)> & "q"';
+  const html = (s: string) => {
+    expect(s).not.toContain('<img');
+    expect(s).toContain('&lt;img');
+    expect(s).toContain('&amp;');
+  };
+  type Fmt = (p: unknown) => string;
+  const fmt = (preset: PresetName, data: unknown) =>
+    (PRESET_BUILDERS[preset] as (d: unknown) => { tooltip: { formatter: Fmt } })(data).tooltip
+      .formatter as Fmt;
+  it('scatterItic event name', () => {
+    html(
+      fmt(
+        'scatterItic',
+        DATA.scatterItic,
+      )({ seriesName: 'Events', data: { name: evil }, value: [1, 2] }),
+    );
+  });
+  it('pie, sankey, heatmap and axis tooltips', () => {
+    html(fmt('pie', DATA.pie)({ marker: '', name: evil, value: 1, percent: 100 }));
+    html(fmt('sankey', DATA.sankey)({ dataType: 'node', name: evil, value: 1 }));
+    html(
+      fmt(
+        'sankey',
+        DATA.sankey,
+      )({ dataType: 'edge', data: { source: evil, target: 'b' }, value: 1 }),
+    );
+    html(fmt('heatmap', { ...DATA.heatmap, xLabels: [evil] } as never)({ value: [0, 0, 1] }));
+    html(fmt('bar', DATA.bar)([{ axisValueLabel: evil, marker: '', seriesName: 's', value: 1 }]));
+    html(fmt('bar', DATA.bar)([{ axisValueLabel: 'a', marker: '', seriesName: evil, value: 1 }]));
+  });
+});

@@ -40,9 +40,19 @@ export function fillSubtitle(
     .replaceAll('{end}', r ? hhmm(Math.min(r.current.to, now)) : '');
 }
 
-function Body({ g, period, maximized, hierarchy }: BodyArgs) {
+function Body({ g, period, maximized, hierarchy, hierarchyState }: BodyArgs) {
   const def = getV2Gadget(g.type);
   const sources = useMemo(() => resolveGadgetSources(g.sources, hierarchy), [g.sources, hierarchy]);
+  // Bodies wait for the hierarchy: without it the sources resolve to every meter and a parent meter and its
+  // sub-meters would be summed for a moment. With no sources a failed hierarchy only costs the site-total name.
+  if (hierarchyState === 'pending')
+    return <div data-fidelity="chart" className="chart" aria-busy="true" />;
+  if (hierarchyState === 'error' && g.sources.length > 0)
+    return (
+      <div className="chart" role="alert">
+        Could not load the site hierarchy.
+      </div>
+    );
   if (!def) return <div data-fidelity="chart" className="chart" />;
   return <def.Body doc={g} period={period} maximized={maximized} sources={sources} />;
 }
@@ -51,6 +61,7 @@ type BodyArgs = {
   period: PeriodPreset | null;
   maximized: boolean;
   hierarchy: ReturnType<typeof useHierarchy>['data'];
+  hierarchyState: 'pending' | 'error' | 'ready';
 };
 
 /** The gadget grid of a dashboard document (mockup `EMS.grid` + `EMS.gadget`). */
@@ -114,7 +125,13 @@ export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number })
                 : {})}
             >
               {(period, info) => (
-                <Body g={g} period={period} maximized={info.maximized} hierarchy={h.data} />
+                <Body
+                  g={g}
+                  period={period}
+                  maximized={info.maximized}
+                  hierarchy={h.data}
+                  hierarchyState={h.isPending ? 'pending' : h.isError ? 'error' : 'ready'}
+                />
               )}
             </GadgetCard>
           );
