@@ -48,6 +48,53 @@ test('engineer builds a small hierarchy in mock mode and saves it', async ({ pag
   expect(seen.consoleEntries).toEqual([]);
 });
 
+test('engineer adds a supply and transformer with ratings and the values are kept', async ({
+  page,
+}) => {
+  const seen = watchPage(page);
+  await page.goto('/setup/hierarchy');
+  await settle(page);
+  // The demo tree already has a supply and transformer; a transformer cannot go inside the site.
+  await expect(row(page, 'Utility Supply')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add transformer' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.getByRole('button', { name: 'Add supply' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Standby supply');
+  await page.getByLabel('Rating (kV)').fill('33');
+  // A supply takes only a transformer: no meter can be placed straight inside it.
+  await expect(page.getByRole('button', { name: 'Add area' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: /^Place / }).first()).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.getByRole('button', { name: 'Add transformer' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Standby TX');
+  await page.getByLabel('Rating (kV)').fill('0.4');
+  await page.getByLabel('Rating (kVA)').fill('1250');
+  const axe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved as revision 2.')).toBeVisible();
+
+  // The mock lives in the page, so come back through the app rather than reloading.
+  const nav = page.getByRole('navigation', { name: 'Setup' });
+  await nav.getByRole('link', { name: 'Site settings' }).click();
+  await nav.getByRole('link', { name: 'Hierarchy' }).click();
+  await row(page, 'Standby TX').click();
+  await expect(page.getByLabel('Rating (kV)')).toHaveValue('0.4');
+  await expect(page.getByLabel('Rating (kVA)')).toHaveValue('1250');
+  await row(page, 'Standby supply').click();
+  await expect(page.getByLabel('Rating (kV)')).toHaveValue('33');
+  expect(seen.consoleEntries).toEqual([]);
+});
+
 test('operator sees the hierarchy read-only with the reason', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/setup/hierarchy?mockRole=operator');

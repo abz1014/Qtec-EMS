@@ -12,6 +12,8 @@ import {
 import { EnergyService } from './energy.service';
 import { EventsService } from './events.service';
 import { TrendService } from './trend.service';
+import { TrendsBatchService, parseTrendsBatchQuery } from './trends-batch.service';
+import { StatsService, parseStatsQuery } from './stats.service';
 
 @Controller()
 export class HistoryController {
@@ -20,6 +22,8 @@ export class HistoryController {
     private readonly energy: EnergyService,
     private readonly events: EventsService,
     private readonly dataHealth: DataHealthService,
+    private readonly trendsBatch: TrendsBatchService,
+    private readonly stats: StatsService,
   ) {}
 
   @Get('devices/:id/tags/:key/trend')
@@ -29,6 +33,17 @@ export class HistoryController {
     @Query() query: Q,
   ) {
     return this.trends.trend(id, key, parseTrendQuery(query));
+  }
+
+  @Get('trends')
+  trendBatch(@Query() query: Q) {
+    return this.trendsBatch.batch(parseTrendsBatchQuery(query));
+  }
+
+  @Get('devices/:id/stats')
+  deviceStats(@Param('id', DeviceIdPipe) id: string, @Query() query: Q) {
+    const q = parseStatsQuery(query);
+    return this.stats.stats(id, q.keys, q.from, q.to);
   }
 
   @Get('energy')

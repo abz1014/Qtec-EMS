@@ -2,11 +2,19 @@ import { validateHierarchy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   addNode,
+  canContain,
   childrenOf,
   diffNodes,
   moveBlocked,
   moveNode,
   newId,
+  fromDocNodes,
+  ratingProblems,
+  setIcon,
+  setRating,
+  takesIcon,
+  takesRating,
+  toEditNodes,
   removeNode,
   reparent,
   setTotal,
@@ -128,5 +136,64 @@ describe('tree editing', () => {
       onlyTheirs: ['Z'],
       changed: ['Renamed'],
     });
+  });
+});
+
+describe('supply, transformer, icon and ratings', () => {
+  const base = [n('site', null, 'site'), n('sup', 'site', 'supply'), n('tx', 'sup', 'transformer')];
+  it('offers supply under the site and transformer under a supply only', () => {
+    expect(canContain(base[0], 'supply')).toBe(true);
+    expect(canContain(base[1], 'transformer')).toBe(true);
+    expect(canContain(base[1], 'meter')).toBe(false);
+    expect(canContain(base[2], 'transformer')).toBe(false);
+    expect(canContain(base[2], 'meter')).toBe(true);
+    expect(canContain(base[2], 'feeder')).toBe(true);
+    expect(canContain(base[0], 'transformer')).toBe(false);
+  });
+  it('rating fields and icons apply to the right kinds', () => {
+    expect(takesRating('supply', 'ratingKv')).toBe(true);
+    expect(takesRating('supply', 'ratingKva')).toBe(false);
+    expect(takesRating('transformer', 'ratingKva')).toBe(true);
+    expect(takesRating('meter', 'ratingKv')).toBe(false);
+    expect(takesIcon('meter') && takesIcon('area') && takesIcon('feeder')).toBe(true);
+    expect(takesIcon('transformer')).toBe(false);
+  });
+  it('setRating and setIcon set and clear values; clearing removes the key', () => {
+    let nodes = setRating(base, 'tx', 'ratingKva', 1600);
+    nodes = setRating(nodes, 'tx', 'ratingKv', 0.4);
+    expect(nodes.find((x) => x.id === 'tx')).toMatchObject({ ratingKv: 0.4, ratingKva: 1600 });
+    nodes = setRating(nodes, 'tx', 'ratingKva', undefined);
+    expect('ratingKva' in nodes.find((x) => x.id === 'tx')!).toBe(false);
+    nodes = setIcon([...nodes, n('a', 'tx', 'area')], 'a', 'pump');
+    expect(nodes.find((x) => x.id === 'a')!.icon).toBe('pump');
+    nodes = setIcon(nodes, 'a', undefined);
+    expect('icon' in nodes.find((x) => x.id === 'a')!).toBe(false);
+  });
+  it('signature and diff see icon and rating edits', () => {
+    const edited = setRating(base, 'sup', 'ratingKv', 11);
+    expect(signature(edited)).not.toBe(signature(base));
+    expect(diffNodes(edited, base).changed).toEqual(['sup']);
+  });
+  it('round trips through the document shape', () => {
+    const nodes = setIcon(setRating(base, 'sup', 'ratingKv', 11), 'site', 'building');
+    const doc = nodes.map((x) => ({ ...x }));
+    expect(fromDocNodes(doc)).toEqual(nodes);
+    expect(JSON.parse(JSON.stringify(doc))).toEqual(doc);
+    const back = toEditNodes(nodes.map((x) => ({ ...x, path: `/${x.id}/`, depth: 0 })));
+    expect(back).toEqual(nodes);
+  });
+  it('validation messages: rating on the wrong kind, zero, too large, bad nesting', () => {
+    const bad = [
+      ...setRating([n('site', null, 'site'), n('f', 'site', 'feeder')], 'f', 'ratingKv', 11),
+      n('tx0', 'site', 'transformer'),
+    ];
+    const codes = validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code);
+    expect(codes).toEqual(expect.arrayContaining(['rating_not_allowed', 'bad_nesting']));
+    const zero = setRating(base, 'sup', 'ratingKv', 0);
+    expect(ratingProblems(zero)[0]!.message).toBe('Rating (kV) must be greater than 0');
+    expect(ratingProblems(setRating(base, 'tx', 'ratingKva', 1e9))[0]!.message).toContain(
+      'at most 10,000,000',
+    );
+    expect(ratingProblems(setRating(base, 'tx', 'ratingKva', 1600))).toEqual([]);
   });
 });

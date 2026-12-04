@@ -1,6 +1,8 @@
 import {
+  HIERARCHY_ICONS,
   validateHierarchy,
   type HierarchyDoc,
+  type HierarchyIcon,
   type HierarchyIssue,
   type HierarchyKind,
   type HierarchyResponse,
@@ -8,7 +10,17 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
-import { Button, Dialog, EmptyState, Field, Panel, Pill, Skeleton, TextInput } from '@/design';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  Field,
+  Panel,
+  Pill,
+  Select,
+  Skeleton,
+  TextInput,
+} from '@/design';
 import { errorText } from '@/features/account/errors';
 import { ApiError, api } from '@/shared/api/client';
 import { hierarchyKey, useHierarchy, useSaveHierarchy } from '@/shared/hierarchy';
@@ -29,9 +41,14 @@ import {
   newId,
   removeNode,
   reparent,
+  ratingProblems,
+  setIcon,
+  setRating,
   setTotal,
   signature,
   subtreeIds,
+  takesIcon,
+  takesRating,
   toEditNodes,
   totalHolder,
   type EditNode,
@@ -50,6 +67,16 @@ const KIND_LABEL: Record<HierarchyKind, string> = {
   meter: 'Meter',
   supply: 'Supply',
   transformer: 'Transformer',
+};
+
+const ICON_LABEL: Record<HierarchyIcon, string> = {
+  motor: 'Motor',
+  process: 'Process',
+  fan: 'Fan',
+  pump: 'Pump',
+  lighting: 'Lighting',
+  building: 'Building',
+  generic: 'Generic',
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -183,6 +210,7 @@ export function HierarchyEditor({
     );
     for (const n of nodes)
       if (!n.name.trim()) list.push({ nodeId: n.id, message: 'Name is required' });
+    list.push(...ratingProblems(nodes));
     // The same finding from the browser and the server is shown once.
     const seen = new Set<string>();
     return list.filter((p) => {
@@ -316,6 +344,8 @@ export function HierarchyEditor({
         const issues = detailsOf(e).issues;
         setServerIssues(Array.isArray(issues) ? (issues as HierarchyIssue[]) : []);
         setSaveError('The server rejected the hierarchy. Problems are marked on the tree.');
+      } else if (e instanceof ApiError && e.status === 400) {
+        setSaveError(`The server could not read the hierarchy: ${errorText(e)}`);
       } else {
         setSaveError(errorText(e));
       }
@@ -477,6 +507,16 @@ export function HierarchyEditor({
               {dev && dev.name !== n.name ? `${n.deviceId} (${dev.name})` : n.deviceId}
             </span>
           )}
+          {(n.ratingKv !== undefined || n.ratingKva !== undefined) && (
+            <span className="q-hed-sub">
+              {[
+                n.ratingKv !== undefined ? `${n.ratingKv} kV` : null,
+                n.ratingKva !== undefined ? `${n.ratingKva} kVA` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
           {n.isTotal && <Pill tone="info">Total</Pill>}
           {retiredIds.has(n.id) && (
             <Pill tone="warn" shape>
@@ -618,6 +658,20 @@ export function HierarchyEditor({
               >
                 Add feeder
               </Button>
+              <Button
+                size="sm"
+                onClick={() => add('supply')}
+                disabledReason={addReason('supply') ?? undefined}
+              >
+                Add supply
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => add('transformer')}
+                disabledReason={addReason('transformer') ?? undefined}
+              >
+                Add transformer
+              </Button>
               <span className="sep" aria-hidden="true" />
               <Button
                 size="sm"
@@ -701,6 +755,48 @@ export function HierarchyEditor({
                     )}
                     {parentName && <> · inside {parentName}</>}
                   </p>
+                  {takesRating(sel.kind, 'ratingKv') && (
+                    <RatingField
+                      key={`${sel.id}-kv`}
+                      label="Rating (kV)"
+                      value={sel.ratingKv}
+                      readOnly={!writable}
+                      onChange={(v) => edit(setRating(nodes, sel.id, 'ratingKv', v))}
+                    />
+                  )}
+                  {takesRating(sel.kind, 'ratingKva') && (
+                    <RatingField
+                      key={`${sel.id}-kva`}
+                      label="Rating (kVA)"
+                      value={sel.ratingKva}
+                      readOnly={!writable}
+                      onChange={(v) => edit(setRating(nodes, sel.id, 'ratingKva', v))}
+                    />
+                  )}
+                  {takesIcon(sel.kind) && (
+                    <Field label="Icon">
+                      <Select
+                        value={sel.icon ?? ''}
+                        disabled={!writable}
+                        onChange={(e) =>
+                          edit(
+                            setIcon(
+                              nodes,
+                              sel.id,
+                              e.target.value === '' ? undefined : (e.target.value as HierarchyIcon),
+                            ),
+                          )
+                        }
+                      >
+                        <option value="">Default</option>
+                        {HIERARCHY_ICONS.map((i) => (
+                          <option key={i} value={i}>
+                            {ICON_LABEL[i]}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
                   {sel.kind === 'meter' && (
                     <>
                       <label className="flex items-center gap-2 text-sm">
@@ -732,7 +828,7 @@ export function HierarchyEditor({
                   <p className="q-hed-sub m-0 mb-1">
                     {sel && canContain(sel, 'meter')
                       ? `Place goes inside "${sel.name}".`
-                      : 'Select a site, area or feeder to place a meter inside it.'}
+                      : 'Select a site, transformer, area or feeder to place a meter inside it.'}
                   </p>
                   <ul className="m-0 list-none p-0">
                     {unassigned.map(([id, d]) => (
@@ -813,6 +909,42 @@ export function HierarchyEditor({
         />
       )}
     </div>
+  );
+}
+
+/** Numeric rating box: keeps what the user typed, reports a number (or undefined when emptied). */
+function RatingField({
+  label,
+  value,
+  readOnly,
+  onChange,
+}: {
+  label: string;
+  value: number | undefined;
+  readOnly: boolean;
+  onChange: (v: number | undefined) => void;
+}) {
+  const [text, setText] = useState(value === undefined ? '' : String(value));
+  const bad = text.trim() !== '' && !Number.isFinite(Number(text));
+  return (
+    <Field
+      label={label}
+      error={bad ? 'Enter a number' : undefined}
+      hint={label.includes('kVA') ? 'Rated power of the transformer.' : 'Nominal voltage.'}
+    >
+      <TextInput
+        type="text"
+        inputMode="decimal"
+        value={text}
+        readOnly={readOnly}
+        onChange={(e) => {
+          const t = e.target.value;
+          setText(t);
+          if (t.trim() === '') onChange(undefined);
+          else if (Number.isFinite(Number(t))) onChange(Number(t));
+        }}
+      />
+    </Field>
   );
 }
 

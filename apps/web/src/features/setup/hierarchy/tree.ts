@@ -1,6 +1,8 @@
 import {
   ALLOWED_CHILD_KINDS,
   HIERARCHY_NODE_ID_RE,
+  HIERARCHY_RATING_MAX,
+  type HierarchyIcon,
   type HierarchyKind,
   type HierarchyNode,
   type HierarchyNodeInput,
@@ -15,9 +17,26 @@ export interface EditNode {
   deviceId: string | null;
   isTotal: boolean;
   sortOrder: number;
+  /** Load icon for the one-line diagram (any kind may carry one; the editor offers it for area/feeder/meter). */
+  icon?: HierarchyIcon;
+  /** Nominal kV; supply and transformer only. */
+  ratingKv?: number;
+  /** Rated kVA; transformer only. */
+  ratingKva?: number;
 }
 
 export type Nodes = readonly EditNode[];
+
+/** Optional diagram fields, copied only when present so documents stay free of undefined keys. */
+const extras = (n: {
+  icon?: HierarchyIcon;
+  ratingKv?: number;
+  ratingKva?: number;
+}): Pick<EditNode, 'icon' | 'ratingKv' | 'ratingKva'> => ({
+  ...(n.icon !== undefined ? { icon: n.icon } : {}),
+  ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
+  ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
+});
 
 /** A GET /hierarchy node as an editable node (drops the derived path and depth). */
 export const toEditNodes = (nodes: readonly HierarchyNode[]): EditNode[] =>
@@ -29,6 +48,7 @@ export const toEditNodes = (nodes: readonly HierarchyNode[]): EditNode[] =>
     deviceId: n.deviceId,
     isTotal: n.isTotal,
     sortOrder: n.sortOrder,
+    ...extras(n),
   }));
 
 /** Any document node (e.g. an imported file) as an editable node. */
@@ -42,6 +62,7 @@ export const fromDocNodes = (nodes: readonly HierarchyNodeInput[]): EditNode[] =
       deviceId: n.deviceId ?? null,
       isTotal: n.isTotal ?? false,
       sortOrder: n.sortOrder ?? i,
+      ...extras(n),
     })),
   );
 
@@ -134,6 +155,60 @@ export function totalHolder(nodes: Nodes, id: string): EditNode | undefined {
   return nodes.find((n) => n.id !== id && n.parentId === me.parentId && n.isTotal);
 }
 
+/** Sets or clears (undefined) the load icon of a node. */
+export const setIcon = (nodes: Nodes, id: string, icon: HierarchyIcon | undefined): EditNode[] =>
+  nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next: EditNode = { ...n };
+    if (icon === undefined) delete next.icon;
+    else next.icon = icon;
+    return next;
+  });
+
+/** Sets or clears (undefined) a rating of a node. */
+export const setRating = (
+  nodes: Nodes,
+  id: string,
+  field: 'ratingKv' | 'ratingKva',
+  value: number | undefined,
+): EditNode[] =>
+  nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next: EditNode = { ...n };
+    if (value === undefined) delete next[field];
+    else next[field] = value;
+    return next;
+  });
+
+/** Whether the node kind takes the given rating. */
+export const takesRating = (kind: HierarchyKind, field: 'ratingKv' | 'ratingKva'): boolean =>
+  field === 'ratingKv' ? kind === 'supply' || kind === 'transformer' : kind === 'transformer';
+
+/** Kinds that carry a load icon in the editor. */
+export const takesIcon = (kind: HierarchyKind): boolean =>
+  kind === 'area' || kind === 'feeder' || kind === 'meter';
+
+/** Rating values the schema would reject (zero, negative, too large, not finite). */
+export function ratingProblems(nodes: Nodes): { nodeId: string; message: string }[] {
+  const out: { nodeId: string; message: string }[] = [];
+  for (const n of nodes)
+    for (const [field, label, unit] of [
+      ['ratingKv', 'Rating', 'kV'],
+      ['ratingKva', 'Rating', 'kVA'],
+    ] as const) {
+      const v = n[field];
+      if (v === undefined) continue;
+      if (!Number.isFinite(v) || v <= 0)
+        out.push({ nodeId: n.id, message: `${label} (${unit}) must be greater than 0` });
+      else if (v > HIERARCHY_RATING_MAX)
+        out.push({
+          nodeId: n.id,
+          message: `${label} (${unit}) must be at most ${HIERARCHY_RATING_MAX.toLocaleString('en-US')}`,
+        });
+    }
+  return out;
+}
+
 export const setTotal = (nodes: Nodes, id: string, isTotal: boolean): EditNode[] =>
   nodes.map((n) => (n.id === id ? { ...n, isTotal } : n));
 
@@ -223,7 +298,18 @@ export function reparent(nodes: Nodes, id: string, parentId: string): EditNode[]
 /** Canonical form used to tell whether the editor has unsaved changes. */
 export function signature(nodes: Nodes): string {
   const flat = normalize(nodes)
-    .map((n) => [n.id, n.parentId, n.kind, n.name.trim(), n.deviceId, n.isTotal, n.sortOrder])
+    .map((n) => [
+      n.id,
+      n.parentId,
+      n.kind,
+      n.name.trim(),
+      n.deviceId,
+      n.isTotal,
+      n.sortOrder,
+      n.icon ?? null,
+      n.ratingKv ?? null,
+      n.ratingKva ?? null,
+    ])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return JSON.stringify(flat);
 }
@@ -237,7 +323,10 @@ export function diffNodes(mine: Nodes, theirs: Nodes) {
     x.kind === y.kind &&
     x.name.trim() === y.name.trim() &&
     x.deviceId === y.deviceId &&
-    x.isTotal === y.isTotal;
+    x.isTotal === y.isTotal &&
+    x.icon === y.icon &&
+    x.ratingKv === y.ratingKv &&
+    x.ratingKva === y.ratingKva;
   return {
     /** Only in your edits. */
     onlyMine: mine.filter((n) => !b.has(n.id)).map((n) => n.name),
