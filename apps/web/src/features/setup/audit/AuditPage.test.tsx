@@ -1,0 +1,58 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { backend, wrap } from '../testBackend';
+import { AuditPage, formatAuditTime } from './AuditPage';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const auditCalls = (calls: { path: string }[]) => calls.filter((c) => c.path === '/audit');
+
+describe('AuditPage', () => {
+  it('lists events with labels and loads more', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <AuditPage />);
+    const table = await screen.findByRole('table');
+    expect(within(table).getAllByRole('row').length).toBe(101); // header + 100
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() =>
+      expect(within(screen.getByRole('table')).getAllByRole('row').length).toBe(201),
+    );
+    expect(auditCalls(calls).length).toBe(2);
+  });
+
+  it('sends the filters as query parameters on Apply', async () => {
+    const { qc, calls } = backend('admin');
+    const urls: string[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (i: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(String(i));
+      return real(i, init);
+    });
+    wrap(qc, <AuditPage />);
+    await screen.findByRole('table');
+    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'this_week' } });
+    fireEvent.change(screen.getByLabelText('Action group'), { target: { value: 'users' } });
+    fireEvent.change(screen.getByLabelText('Actor'), { target: { value: 'admin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(urls.some((u) => u.includes('actor=admin'))).toBe(true));
+    const u = new URL(
+      urls.find((x) => x.includes('actor=admin'))!,
+      'http://x',
+    );
+    expect(u.searchParams.getAll('action')).toContain('user_create');
+    expect(u.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
+    expect(u.searchParams.get('limit')).toBe('100');
+    expect(auditCalls(calls).length).toBeGreaterThan(1);
+  });
+
+  it('expands the detail of a row', async () => {
+    wrap(backend('admin').qc, <AuditPage />);
+    const btn = (await screen.findAllByRole('button', { name: /Show detail of event/ }))[0]!;
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('formats times in Pakistan time', () => {
+    expect(formatAuditTime('2026-12-04T16:16:19Z')).toBe('04 Dec 2026 21:16:19');
+  });
+});

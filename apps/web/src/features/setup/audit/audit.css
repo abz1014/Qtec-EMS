@@ -1,0 +1,51 @@
+.aud-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 4px 12px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+.aud-btns {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.aud-tbl td {
+  vertical-align: top;
+}
+.aud-time {
+  white-space: nowrap;
+}
+.aud-dim {
+  color: var(--muted);
+}
+.aud-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.aud-detail td {
+  background: #f6f8f7;
+}
+.aud-detail pre {
+  margin: 0;
+  font:
+    12px/1.4 ui-monospace,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.aud-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.aud-err {
+  color: var(--bad-text);
+  font-size: 13px;
+  margin: 6px 0;
+}
