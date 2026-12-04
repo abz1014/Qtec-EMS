@@ -422,14 +422,19 @@ describe('alarm summary counting (AD-B3)', () => {
       ['comm_loss', 1],
     ]);
   });
+  it('an info alarm is not counted (outside H/M/L, as in the header)', () => {
+    expect(isCountedAd3(a({ priority: 'info' }) as never, NOW)).toBe(false);
+    expect(countedByKind([a({ priority: 'info' })] as never, NOW).size).toBe(0);
+  });
   it('an expired shelf counts again', () => {
     expect(
       isCountedAd3(a({ shelvedUntil: new Date(NOW - HOUR).toISOString() }) as never, NOW),
     ).toBe(true);
   });
   it('the by-kind total equals the priority total of the shared AD-B3 counter', () => {
-    const c = countAlarmsAd3(items as never, NOW);
-    const total = [...countedByKind(items as never, NOW).values()].reduce((x, y) => x + y, 0);
-    expect(total).toBe(c.high + c.medium + c.low + c.info);
+    const all = [...items, a({ priority: 'info', kind: 'system' })];
+    const c = countAlarmsAd3(all as never, NOW);
+    const total = [...countedByKind(all as never, NOW).values()].reduce((x, y) => x + y, 0);
+    expect(total).toBe(c.high + c.medium + c.low);
   });
 });

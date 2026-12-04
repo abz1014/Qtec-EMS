@@ -8,6 +8,7 @@ import {
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api, request } from '@/shared/api/client';
+import { useAlarmCounts, useAlarmPollInterval } from '@/shared/alarms/store';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { useActiveSite } from '@/shared/site';
@@ -124,12 +125,15 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
     enabled: !!siteId && scope === 'comm',
     refetchInterval: 30_000,
   });
+  const sseCounts = useAlarmCounts();
+  const poll = useAlarmPollInterval();
   const counts = useQuery({
     queryKey: ['d3-alarm-counts', siteId ?? null] as const,
     queryFn: ({ signal }) =>
       request<AlarmCountsDto>('/alarms/counts', siteId ? { siteId } : undefined, { signal }),
-    enabled: scope === 'all' && groupBy === 'priority',
-    refetchInterval: 5_000,
+    // the SSE store pushes the counts: ask only until its first frame, or while the stream is down
+    enabled: scope === 'all' && groupBy === 'priority' && sseCounts === null,
+    refetchInterval: poll,
   });
   const listed = useQuery({
     queryKey: ['d3-alarm-list', siteId ?? null] as const,
@@ -145,9 +149,17 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
       return { items: [...byId.values()], truncated: !!a.nextCursor || !!u.nextCursor };
     },
     enabled: scope === 'all' && groupBy === 'kind',
-    refetchInterval: 5_000,
+    refetchInterval: poll,
   });
-  const q = scope === 'comm' ? hist : groupBy === 'kind' ? listed : counts;
+  const c = sseCounts ?? counts.data;
+  const q =
+    scope === 'comm'
+      ? hist
+      : groupBy === 'kind'
+        ? listed
+        : sseCounts
+          ? { ...counts, data: sseCounts, isPending: false, isError: false }
+          : counts;
   const events = useMemo(
     () =>
       commEvents(
@@ -237,7 +249,6 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
   }
 
   const kinds = countedByKind(items);
-  const c = counts.data;
   const groups = new Map<string, number>();
   if (groupBy === 'priority') {
     groups.set('High', c?.high ?? 0);

@@ -508,11 +508,13 @@ export const mdiGauge = (pct: number): 'ok' | 'warn' | 'crit' =>
 /** An alarm counts toward the AD-B3 totals: active or returned-to-normal-unacknowledged, not suppressed, not shelved. */
 export function isCountedAd3(
   a: Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
+    priority?: string;
     shelvedUntil?: string | null;
     suppressed?: boolean;
   },
   now = Date.now(),
 ): boolean {
+  if (a.priority === 'info') return false; // AD-B3 / DEV-020: info is its own bucket, outside H/M/L
   const live = a.state === 'active' || (a.state === 'cleared' && !a.acknowledgedAt);
   if (!live || a.suppressed) return false;
   return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
@@ -522,6 +524,7 @@ export function isCountedAd3(
 export function countedByKind(
   items: readonly (Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
     kind: string;
+    priority?: string;
     shelvedUntil?: string | null;
     suppressed?: boolean;
   })[],
