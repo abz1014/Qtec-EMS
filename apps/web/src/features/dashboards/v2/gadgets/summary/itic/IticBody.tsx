@@ -63,6 +63,8 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
     filename: 'voltage-events',
   });
 
+  const chartData = useMemo(() => ({ points }), [points]);
+
   if (history.isError)
     return (
       <SumState
@@ -79,7 +81,7 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
           preset="scatterItic"
           height="100%"
           ariaLabel={`${doc.title}: ${points.length} voltage events on the ITIC envelope`}
-          data={{ points }}
+          data={chartData}
         />
       </div>
       <div className="sum-itic-note">
