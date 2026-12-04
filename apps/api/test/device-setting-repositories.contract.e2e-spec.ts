@@ -119,8 +119,7 @@ describe.each(engines)('device setting repository contract: $name', ({ setup }) 
     expect(await repo.list('empty-1')).toEqual([]);
   });
 
-  it('a failing change rolls the whole set back', async () => {
-    // no such device: the FK fails on the first insert, nothing is stored for the real device either
+  it('an unknown device fails on the foreign key and stores nothing', async () => {
     await expect(repo.apply('no-such-device', { rated_kva: 5 }, null)).rejects.toThrow();
     expect(await repo.list('no-such-device')).toEqual([]);
   });

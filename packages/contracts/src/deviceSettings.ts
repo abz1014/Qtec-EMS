@@ -43,6 +43,7 @@ export const DeviceSettingsSchema = /* @__PURE__ */ z.object({
   ratedKva: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedKva).nullable(),
   /** Latest change over the three values, null when none was ever saved. */
   updatedAt: /* @__PURE__ */ z.string().nullable(),
+  /** Id of the user who made the newest change (not a display name), null when none was saved. */
   updatedBy: /* @__PURE__ */ z.string().nullable(),
 });
 export type DeviceSettings = z.infer<typeof DeviceSettingsSchema>;

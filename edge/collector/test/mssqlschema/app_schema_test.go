@@ -329,11 +329,13 @@ func TestAppSchemaConstraints(t *testing.T) {
 	exec(t, db, `INSERT INTO app.system_setting ([key], value) VALUES ('alarm_retention_days', N'{"v": 730}')`)
 	mustFail(t, db, "ck_system_setting_value_json", `INSERT INTO app.system_setting ([key], value) VALUES ('k', N'730')`)
 
-	// 0012_app_device_setting: one row per (device, key), three allowed keys, JSON value, cascade on device delete
+	// 0012_app_device_setting: one row per (device, key), three allowed keys, JSON value with v > 0, device FK
 	exec(t, db, `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_current_a', N'{"v": 400}')`)
 	mustFail(t, db, "pk_device_setting", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_current_a', N'{"v": 500}')`)
 	mustFail(t, db, "ck_device_setting_key", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'bogus', N'{"v": 1}')`)
 	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{bad')`)
+	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{"v": 0}')`)
+	mustFail(t, db, "ck_device_setting_value_json", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('mtr-10', 'rated_kva', N'{"v": "x"}')`)
 	mustFail(t, db, "fk_device_setting_device", `INSERT INTO app.device_setting (device_id, [key], value) VALUES ('no-such', 'rated_kva', N'{"v": 1}')`)
 }
 

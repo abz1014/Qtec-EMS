@@ -12,7 +12,7 @@ CREATE TABLE app.device_setting (
   CONSTRAINT pk_device_setting PRIMARY KEY CLUSTERED (device_id, [key]),
   CONSTRAINT fk_device_setting_device FOREIGN KEY (device_id) REFERENCES dbo.device (id) ON DELETE CASCADE,
   CONSTRAINT ck_device_setting_key CHECK ([key] IN ('rated_current_a', 'nominal_voltage_v', 'rated_kva')),
-  CONSTRAINT ck_device_setting_value_json CHECK (ISJSON(value) = 1)
+  CONSTRAINT ck_device_setting_value_json CHECK (ISJSON(value) = 1 AND TRY_CONVERT(float, JSON_VALUE(value, '$.v')) > 0)
 );
 GO
 -- the schema-level grant of 0008 covers the new table
