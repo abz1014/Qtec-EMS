@@ -15,10 +15,26 @@ test.beforeEach(async ({ page }) => {
 const canvas = (page: Page) => page.locator('#content canvas').first();
 
 test.describe('trends v2', () => {
+  test('every trends route has the h1 of its title', async ({ page }) => {
+    const routes: [string, string][] = [
+      ['site-load', 'Site Load'],
+      ['site-voltage', 'Site Voltages L-N'],
+      ['current-phase', 'Current per Phase'],
+      ['pf-reactive', 'PF & Reactive'],
+      ['demand-mdi', 'Demand vs MDI'],
+      ['energy-meter', 'Energy by Meter'],
+      ['new', 'New trend'],
+    ];
+    for (const [id, title] of routes) {
+      await page.goto(url(`/trends/${id}`));
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    }
+  });
+
   test('library to viewer: the six system trends, period change and CSV', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(url('/trends/site-load'));
-    await expect(page.getByRole('heading', { name: 'Site Load' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Site Load' })).toBeVisible();
     await expect(page.locator('.g-sub')).toHaveText(
       '02 Dec 2026 15:00 – 03 Dec 2026 14:00 (Pakistan Time)',
     );
@@ -38,17 +54,17 @@ test.describe('trends v2', () => {
 
     await page.locator('#library').getByText('Site Voltages L-N').click();
     await expect(page).toHaveURL(/\/trends\/site-voltage/);
-    await expect(page.getByRole('heading', { name: 'Site Voltages L-N' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Site Voltages L-N' })).toBeVisible();
     await expect(page.locator('.trends-chip')).toHaveCount(6);
     await page.locator('#library').getByText('Energy by Meter').click();
-    await expect(page.getByRole('heading', { name: 'Energy by Meter' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Energy by Meter' })).toBeVisible();
     await expect(canvas(page)).toBeVisible();
   });
 
   test('builder: pick meters and a quantity, plot, export CSV', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(url('/trends/new'));
-    await expect(page.getByRole('heading', { name: 'New trend' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'New trend' })).toBeVisible();
     await expect(page.locator('.trends-cnt')).toHaveText('3 selected');
     await expect(canvas(page)).toBeVisible();
     await expect(page.locator('.trends-chip')).toHaveCount(3);
