@@ -5,12 +5,14 @@ import {
   TREND_MAX_SERIES,
   VIRTUAL_TAG_KEYS,
   type HierarchyNode,
+  type TrendBatchResponse,
+  type TrendSeriesResult,
   type TrendSource,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { HistoryRepository } from './history.repository';
-import { Resolution, TrendDto, TrendPoint, TrendService, pickResolution } from './trend.service';
+import { TrendDto, TrendPoint, TrendService, pickResolution } from './trend.service';
 
 export const TRENDS_BATCH_CONCURRENCY = 4;
 
@@ -45,25 +47,8 @@ export function parseTrendsBatchQuery(q: Record<string, unknown>): TrendsBatchQu
   return { series, from: from!, to: to!, maxPoints: maxPoints! };
 }
 
-export interface TrendsBatchSeries {
-  source: TrendSource;
-  tagKey: string;
-  axis: 'left' | 'right';
-  /** The meter actually read (a node resolves to its Total meter); null when unresolved. */
-  deviceId: string | null;
-  unit: string | null;
-  points: TrendPoint[];
-  /** Set on computed (virtual) series. */
-  note?: string;
-  error?: 'not_found' | 'no_total_meter';
-}
-
-export interface TrendsBatchResponse {
-  resolution: Resolution;
-  from: string;
-  to: string;
-  series: TrendsBatchSeries[];
-}
+export type TrendsBatchSeries = TrendSeriesResult & { axis: 'left' | 'right'; deviceId: string | null };
+export type TrendsBatchResponse = TrendBatchResponse;
 
 /** Phase tags behind each virtual key. */
 export const VIRTUAL_PHASES: Record<
