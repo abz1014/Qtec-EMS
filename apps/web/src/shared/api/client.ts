@@ -91,6 +91,11 @@ export function onUnauthorized(handler: (err: ApiError) => void): void {
   unauthorizedHandler = handler;
 }
 
+/** For callers that use fetch directly (blob downloads): same 401 handling as `request`. */
+export function notifyUnauthorized(err: ApiError): void {
+  unauthorizedHandler(err);
+}
+
 export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const res = await fetch(buildUrl(path, query), {
