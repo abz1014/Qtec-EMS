@@ -4,7 +4,7 @@
  * hierarchy. Time is driven by hand (`host.now`, `host.tick`) and by jest fake timers where the queue sleeps.
  */
 import type { AlarmV2Dto } from '@qtech-ems/contracts';
-import { AlarmEngineService, TICK_MS } from './alarm-engine.service';
+import { AlarmEngineService, QUEUE_HARD_CAP, TICK_MS } from './alarm-engine.service';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
 
@@ -568,6 +568,26 @@ describe('AlarmEngineService', () => {
       );
     });
 
+    it('clears a restored "no meters" notice whose rule now resolves', async () => {
+      const f = await make({
+        activeRows: [
+          row({
+            id: '55555555-5555-4555-8555-555555555555',
+            kind: 'system',
+            ruleId: systemRuleUuid('sys.rule_unresolved'),
+            deviceId: 'gone-rule',
+            level: '',
+            category: 'system_health',
+            priority: 'info',
+            tagKey: null,
+          }),
+        ],
+      });
+      const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.rule_unresolved');
+      expect(s?.state).not.toBe('active_unacked');
+      expect(s?.state).not.toBe('active_acked');
+    });
+
     it('announces that evaluation was paused, then clears the notice after the grace period', async () => {
       const f = await make();
       const sysId = systemRuleUuid('sys.engine_paused');
@@ -673,6 +693,50 @@ describe('AlarmEngineService', () => {
     expect(
       alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Rule has no meters to evaluate'),
     ).toBe(true);
+  });
+
+  it('settle waits for the pick-up of that alarm only, not for the whole queue', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    const id = userFrames(f)[0]!.alarm.id;
+    (f.host as any).enqueue('stuck', () => new Promise(() => undefined));
+    await Promise.race([
+      f.host.settle([id], 5000),
+      new Promise((_, rej) =>
+        setTimeout(() => rej(new Error('settle waited for the queue')), 1000),
+      ),
+    ]);
+    expect(f.instances['pickup']).toHaveBeenCalled();
+  });
+
+  it('a running touch is not overwritten by a newer value (flag on the job)', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    f.instances['touch']!.mockClear();
+    let release!: () => void;
+    f.instances['touch']!.mockImplementationOnce(
+      () => new Promise<null>((r) => (release = () => r(null))),
+    );
+    f.feed('m1', 'v_an', 160);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    await new Promise((r) => setImmediate(r)); // the first touch is running now
+    f.feed('m1', 'v_an', 170);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    release();
+    await f.host.flush();
+    expect(f.instances['touch']!.mock.calls.map((c) => c[1])).toEqual([160, 170]);
+  });
+
+  it('drops and counts state changes past the hard cap instead of growing without bound', async () => {
+    const f = await make();
+    (f.host as any).enqueue('stuck', () => new Promise(() => undefined));
+    for (let i = 0; i < QUEUE_HARD_CAP + 5; i++)
+      (f.host as any).enqueue(`w${i}`, async () => undefined);
+    expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+    expect(f.host.droppedWrites()).toBeGreaterThanOrEqual(5);
   });
 
   it('polls collector events with a cursor and feeds the engine', async () => {
