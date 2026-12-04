@@ -1,14 +1,18 @@
 import {
   DEFAULT_BALANCE_TAG,
+  planBalance,
   type BalanceBucket,
   type BalanceSource,
   type EnergyBalance,
 } from '@qtech-ems/contracts';
-import { indexHierarchy, resolveSources } from '@/shared/hierarchy';
+import { indexHierarchy, isBalanceable } from '@/shared/hierarchy';
 import * as engine from '../engine';
 import * as history from '../history';
 import { mockHierarchy } from './hierarchy';
 import { json, notFound, type MockHandler } from './types';
+
+const badRequest = (message: string) =>
+  json({ statusCode: 400, error: 'Bad Request', message }, 400);
 
 /** Simulated GET /nodes/:id/energy-balance built from the mock hierarchy and mock energy. */
 export const balanceHandler: MockHandler = ({ path, url }) => {
@@ -21,30 +25,18 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   if (!node) return notFound(`node "${nodeId}" not found`);
   const tagKey = url.searchParams.get('tagKey') ?? DEFAULT_BALANCE_TAG;
   const grain = (url.searchParams.get('grain') ?? 'day') as 'hour' | 'day' | 'month';
-  const kids = idx.children.get(node.id) ?? [];
-  const totalKid = kids.find((k) => k.kind === 'meter' && k.isTotal && k.deviceId) ?? null;
+  if (node.kind === 'meter') return badRequest('a meter has no child nodes to balance');
+  if (!isBalanceable(node.kind))
+    return badRequest(`"${node.kind}" nodes are not metered and cannot be balanced`);
+  // The same planner as the API: supply/transformer levels looked through per direct child.
   const known = new Set(engine.listDevices().map((d) => d.id));
-  const children: BalanceSource[] = kids
-    .filter((k) => k !== totalKid)
-    .map((k) => {
-      const r = resolveSources([k.id], idx)[0]!;
-      return {
-        nodeId: k.id,
-        name: k.name,
-        kind:
-          r.mode === 'device'
-            ? 'meter'
-            : r.mode === 'total'
-              ? 'total_meter'
-              : r.mode === 'sum'
-                ? 'children_sum'
-                : 'unmeasured',
-        deviceIds: r.deviceIds.filter((d) => known.has(d)),
-      };
-    });
-  const incomer: BalanceSource | null = totalKid
-    ? { nodeId: totalKid.id, name: totalKid.name, kind: 'meter', deviceIds: [totalKid.deviceId!] }
-    : null;
+  const plan = planBalance(h.nodes, node.id)!;
+  const onlyKnown = (s: BalanceSource): BalanceSource => ({
+    ...s,
+    deviceIds: s.deviceIds.filter((d) => known.has(d)),
+  });
+  const children: BalanceSource[] = plan.children.map(onlyKnown);
+  const incomer: BalanceSource | null = plan.incomer ? onlyKnown(plan.incomer) : null;
 
   const ids = [
     ...new Set([...(incomer?.deviceIds ?? []), ...children.flatMap((c) => c.deviceIds)]),
@@ -64,7 +56,11 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const kwh = (dev: string, ts: string) => perDevice.get(dev)?.get(ts)?.energyKwh ?? null;
 
   const series: BalanceBucket[] = stamps.map((ts) => {
-    const inc = incomer ? kwh(incomer.deviceIds[0]!, ts) : null;
+    const incParts = incomer ? incomer.deviceIds.map((d) => kwh(d, ts)) : [];
+    const inc =
+      incParts.length === 0 || incParts.some((p) => p === null)
+        ? null
+        : incParts.reduce<number>((a, b) => a + (b as number), 0);
     const byChild = children.map((c) => {
       const parts = c.deviceIds.map((d) => kwh(d, ts));
       return parts.length === 0 || parts.some((p) => p === null)
@@ -112,7 +108,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       quality:
         covered.length === 0 ? 'missing' : covered.length < series.length ? 'partial' : 'good',
     },
-    warnings: incomer ? [] : [`Node "${node.name}" has no total meter`],
+    warnings: incomer ? [] : [`node "${nodeId}" has no total meter; no residual can be computed`],
   };
   return json(balance);
 };
