@@ -38,7 +38,6 @@
       "period": "last_30d",
       "periods": ["last_30d", "this_month", "last_month", "this_year"],
       "trendId": "energy-meter",
-      "badge": "Preview — needs tariff setup",
       "options": {}
     },
     {
