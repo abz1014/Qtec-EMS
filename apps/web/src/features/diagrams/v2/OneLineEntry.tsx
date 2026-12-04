@@ -35,46 +35,50 @@ export function OneLineEntry() {
   );
 
   return (
-    <GadgetGrid cols={1} rows={1} minRow={300} cells={[{}]}>
-      {[
-        <div className="dg-ref" key="oneline">
-          <GadgetCard title="One-line Diagram" subtitle="" trendId="site-load" toCsv={csv}>
-            {() => {
-              if (d.loading) return <Skeleton height={240} />;
-              if (d.error)
+    <>
+      {/* the card title is an h2: the page's h1 (as on the dashboards frame) */}
+      <h1 className="dg-sr">One-line Diagram</h1>
+      <GadgetGrid cols={1} rows={1} minRow={300} cells={[{}]}>
+        {[
+          <div className="dg-ref" key="oneline">
+            <GadgetCard title="One-line Diagram" subtitle="" trendId="site-load" toCsv={csv}>
+              {() => {
+                if (d.loading) return <Skeleton height={240} />;
+                if (d.error)
+                  return (
+                    <EmptyState
+                      title="The hierarchy could not be loaded"
+                      description="Check the connection and try again."
+                      action={
+                        <button type="button" onClick={() => void d.refetch()}>
+                          Retry
+                        </button>
+                      }
+                    />
+                  );
+                if (!model || model.empty)
+                  return (
+                    <div className="dg-empty" data-testid="oneline-empty">
+                      No hierarchy configured.
+                    </div>
+                  );
                 return (
-                  <EmptyState
-                    title="The hierarchy could not be loaded"
-                    description="Check the connection and try again."
-                    action={
-                      <button type="button" onClick={() => void d.refetch()}>
-                        Retry
-                      </button>
-                    }
+                  <OneLine
+                    model={model}
+                    live={d.live}
+                    badges={d.badges}
+                    tempC={d.tempC}
+                    names={d.names}
+                    voltageAlarms={d.voltageAlarms}
+                    now={now}
+                    onOpen={(id) => navigate(`/diagrams/device/${encodeURIComponent(id)}`)}
                   />
                 );
-              if (!model || model.empty)
-                return (
-                  <div className="dg-empty" data-testid="oneline-empty">
-                    No hierarchy configured.
-                  </div>
-                );
-              return (
-                <OneLine
-                  model={model}
-                  live={d.live}
-                  badges={d.badges}
-                  tempC={d.tempC}
-                  names={d.names}
-                  voltageAlarms={d.voltageAlarms}
-                  now={now}
-                  onOpen={(id) => navigate(`/diagrams/device/${encodeURIComponent(id)}`)}
-                />
-              );
-            }}
-          </GadgetCard>
-        </div>,
-      ]}
-    </GadgetGrid>
+              }}
+            </GadgetCard>
+          </div>,
+        ]}
+      </GadgetGrid>
+    </>
   );
 }
