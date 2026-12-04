@@ -1,0 +1,198 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  parseDashboardDoc,
+  siteMidnight,
+  type CostResponse,
+  type GadgetDoc,
+} from '@qtech-ems/contracts';
+import { getV2Gadget } from '../registry';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+
+const chart = vi.hoisted(() => ({
+  calls: [] as Array<{ preset: string; data: Record<string, unknown> }>,
+}));
+const perm = vi.hoisted(() => ({ canSetup: true }));
+vi.mock('@/design/charts/presets', () => ({
+  PresetChart: (p: { preset: string; data: Record<string, unknown> }) => {
+    chart.calls.push({ preset: p.preset, data: p.data });
+    return <div data-testid={`chart-${p.preset}`} />;
+  },
+  readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
+}));
+vi.mock('@/app/auth/AuthProvider', () => ({ useCan: () => perm.canSetup }));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+
+const NOW = siteMidnight(2026, 11, 3) + 21 * 3_600_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+const doc = (over: Partial<GadgetDoc>): GadgetDoc =>
+  parseDashboardDoc({
+    id: 'd',
+    name: 'T',
+    schemaVersion: 1,
+    gadgets: [{ id: 'g', title: 'Total Energy Cost', span: 6, ...over }],
+  }).gadgets[0]!;
+
+const parts = (k: number) => ({
+  offpeak: 100 * k,
+  peak: 50 * k,
+  mdi: 20 * k,
+  fixed: 5 * k,
+  total: 175 * k,
+});
+function costResponse(u: URL, configured: boolean): CostResponse {
+  const day = 86_400_000;
+  const from = Date.parse(u.searchParams.get('from')!);
+  const grain = u.searchParams.get('grain');
+  return {
+    configured,
+    currency: 'PKR',
+    from: u.searchParams.get('from')!,
+    to: u.searchParams.get('to')!,
+    offpeakKwh: null,
+    peakKwh: null,
+    mdiPeakKw: null,
+    totals: configured
+      ? parts(7)
+      : { offpeak: null, peak: null, mdi: null, fixed: null, total: null },
+    buckets:
+      configured && grain === 'day'
+        ? Array.from({ length: 7 }, (_, i) => ({ ts: iso(from + i * day), ...parts(1) }))
+        : [],
+    warnings: configured ? [] : ['No tariff is set'],
+  };
+}
+
+function stub(configured: boolean) {
+  const calls: URL[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), 'http://localhost');
+      calls.push(u);
+      return new Response(JSON.stringify(costResponse(u, configured)), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }),
+  );
+  return calls;
+}
+
+function mount(g: GadgetDoc) {
+  const def = getV2Gadget(g.type)!;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <def.Body
+          doc={g}
+          period={g.period}
+          maximized={false}
+          sources={resolveGadgetSources(g.sources)}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  chart.calls.length = 0;
+  perm.canSetup = true;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('cost gadgets', () => {
+  it('tariff not set: sample stacked bars, the Setup link and a Preview badge when the card has none', async () => {
+    const calls = stub(false);
+    mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_stacked' } }));
+    expect(await screen.findByTestId('chart-stackedBar')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Set tariff rates in Setup' }).getAttribute('href'),
+    ).toBe('/setup/tariff');
+    expect(screen.getByText('Preview — needs tariff setup')).toBeTruthy();
+    const data = chart.calls.at(-1)!.data as { series: Array<{ data: number[] }> };
+    expect(data.series).toHaveLength(4);
+    expect(data.series[0]!.data.every((v) => v > 0)).toBe(true);
+    expect(calls[0]!.searchParams.get('grain')).toBe('day');
+    expect(calls[0]!.searchParams.has('nodeIds')).toBe(false); // empty selection = the site total
+  });
+
+  it('tariff not set: plain text without settings.write, and no second badge when the card has one', async () => {
+    stub(false);
+    perm.canSetup = false;
+    mount(doc({ type: 'cost_total', period: 'last_7d', badge: 'Preview — needs tariff setup' }));
+    await screen.findByTestId('chart-stackedBar');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText(/Set tariff rates in Setup/)).toBeTruthy();
+    expect(screen.queryByText('Preview — needs tariff setup')).toBeNull();
+  });
+
+  it('tariff set: real PKR per day, parts sum to the total, no Preview or link', async () => {
+    stub(true);
+    mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_grouped' } }));
+    await screen.findByTestId('chart-groupedBar');
+    const d = chart.calls.at(-1)!.data as { series: Array<{ name: string; data: number[] }> };
+    expect(d.series.map((s) => s.name)).toEqual([
+      'Off-peak energy',
+      'Peak energy',
+      'MDI charge',
+      'Fixed charge',
+    ]);
+    const day0 = d.series.reduce((s, x) => s + x.data[0]!, 0);
+    expect(day0).toBe(175);
+    expect(screen.queryByTestId('tariff-not-set')).toBeNull();
+  });
+
+  it('by_component and cost_breakdown draw a pie of the four components with the K1 totals', async () => {
+    stub(true);
+    mount(doc({ type: 'cost_breakdown', title: 'Energy Cost Breakdown', period: 'last_30d' }));
+    await screen.findByTestId('chart-pie');
+    const d = chart.calls.at(-1)!.data as { data: Array<{ name: string; value: number }> };
+    expect(d.data.map((x) => x.value)).toEqual([700, 350, 140, 35]);
+    expect(d.data.reduce((s, x) => s + x.value, 0)).toBe(1225);
+  });
+
+  it('a configured answer with warnings shows them as a small note', async () => {
+    const calls = stub(true);
+    void calls;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const r = { ...costResponse(u, true), warnings: ['MDI rate is not set.'] };
+        return new Response(JSON.stringify(r), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    mount(doc({ type: 'cost_breakdown', period: 'last_30d' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('cost-warnings').textContent).toBe('MDI rate is not set.'),
+    );
+  });
+
+  it('shows an error with Retry when GET /cost fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('{"message":"boom"}', {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    mount(doc({ type: 'cost_total', period: 'last_7d' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+});

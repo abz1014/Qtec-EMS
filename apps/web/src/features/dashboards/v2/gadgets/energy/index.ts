@@ -1,4 +1,18 @@
-/** Scaffold stub (X2.0). Owner: D4. Call `registerV2Gadget` for each gadget type of this group. */
+import { registerV2Gadget } from '../registry';
+import { DemandMdiBody } from './demandMdi/DemandMdiBody';
+import { EnergyPfBody } from './energyPf/EnergyPfBody';
+import { lazyCsv } from './shared';
+
+/** Energy group (D4): demand_mdi, energy_pf_combo. */
 export function register(): void {
-  // Empty until D4 lands its gadget types.
+  registerV2Gadget({
+    type: 'demand_mdi',
+    Body: DemandMdiBody,
+    toCsv: ({ doc, period }) => lazyCsv(doc.id, period, 'peak-demand'),
+  });
+  registerV2Gadget({
+    type: 'energy_pf_combo',
+    Body: EnergyPfBody,
+    toCsv: ({ doc, period }) => lazyCsv(doc.id, period, 'energy-power-factor'),
+  });
 }
