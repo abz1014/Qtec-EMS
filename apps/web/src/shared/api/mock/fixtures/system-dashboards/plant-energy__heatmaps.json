@@ -14,7 +14,7 @@
       "period": "last_30d",
       "periods": ["last_30d", "last_7d", "this_month", "last_month"],
       "trendId": "site-load",
-      "options": {}
+      "options": { "view": "energy" }
     },
     {
       "id": "g2",
@@ -26,7 +26,7 @@
       "period": "last_30d",
       "periods": ["last_30d", "last_7d", "this_month", "last_month"],
       "trendId": "demand-mdi",
-      "options": {}
+      "options": { "view": "peak" }
     },
     {
       "id": "g3",
@@ -38,7 +38,7 @@
       "period": "last_30d",
       "periods": ["last_30d", "last_7d", "this_month", "last_month"],
       "trendId": "energy-meter",
-      "options": {}
+      "options": { "view": "by_area" }
     }
   ]
 }
