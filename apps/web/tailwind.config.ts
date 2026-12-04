@@ -18,7 +18,12 @@ export default {
         head: v('head'),
         ink: v('ink'),
         muted: v('muted'),
-        brand: v('brand'),
+        'muted-2': v('muted-2'),
+        // Solid brand surfaces carry white text, so they use brand-dark (5.04:1); --brand (3.82:1) stays
+        // for the mockup's own accents, which reference the CSS variable directly.
+        brand: v('brand-dark'),
+        'brand-dark': v('brand-dark'),
+        'brand-light': v('brand-light'),
         'brand-bg': v('brand-bg'),
         'brand-ink': v('brand-ink'),
         ok: v('ok'),
@@ -40,6 +45,8 @@ export default {
         s2: v('s2'),
         s3: v('s3'),
         s4: v('s4'),
+        s5: v('s5'),
+        s6: v('s6'),
       },
       borderRadius: { sm2: 'var(--r-sm)', md2: 'var(--r-md)', lg2: 'var(--r-lg)' },
       boxShadow: { card: 'var(--sh)', soft: 'var(--shs)' },

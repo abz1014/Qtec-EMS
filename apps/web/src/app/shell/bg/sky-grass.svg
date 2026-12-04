@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fb4e8"/><stop offset=".55" stop-color="#bfe1f5"/><stop offset="1" stop-color="#e6f4fb"/></linearGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fb85a"/><stop offset=".5" stop-color="#3f9a3e"/><stop offset="1" stop-color="#2c7a2f"/></linearGradient>
+    <filter id="b"><feGaussianBlur stdDeviation="6"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <g fill="#fff" opacity=".85" filter="url(#b)">
+    <ellipse cx="260" cy="150" rx="150" ry="34"/><ellipse cx="340" cy="128" rx="90" ry="34"/>
+    <ellipse cx="900" cy="95" rx="190" ry="36"/><ellipse cx="990" cy="72" rx="100" ry="34"/>
+    <ellipse cx="1380" cy="210" rx="160" ry="32"/><ellipse cx="1300" cy="190" rx="80" ry="30"/>
+    <ellipse cx="620" cy="300" rx="130" ry="26"/>
+  </g>
+  <path d="M0 640 Q250 590 520 625 T1050 610 T1600 630 L1600 900 L0 900Z" fill="#7cc576" opacity=".7"/>
+  <path d="M0 700 Q300 650 640 690 T1250 675 T1600 700 L1600 900 L0 900Z" fill="url(#grass)"/>
+  <g stroke="#2f7d31" stroke-width="2" opacity=".35">
+    <path d="M60 880v-18M140 890v-22M260 870v-16M390 885v-20M520 878v-18M690 890v-24M820 872v-16M960 884v-20M1110 878v-18M1260 890v-22M1400 874v-16M1530 886v-20"/>
+  </g>
+</svg>
