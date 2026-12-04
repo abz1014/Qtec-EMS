@@ -1,0 +1,28 @@
+{
+  "id": "sys-plant-energy-sankey",
+  "name": "Plant - Sankey Diagram",
+  "schemaVersion": 1,
+  "layout": { "cols": 1, "rows": 1 },
+  "gadgets": [
+    {
+      "id": "g1",
+      "type": "sankey",
+      "title": "Plant Energy Flow",
+      "span": 12,
+      "sources": [],
+      "cell": { "w": 1, "h": 1 },
+      "period": "last_30d",
+      "periods": [
+        "last_30d",
+        "last_7d",
+        "today",
+        "yesterday",
+        "this_month",
+        "last_month",
+        "this_year"
+      ],
+      "trendId": "energy-meter",
+      "options": {}
+    }
+  ]
+}
