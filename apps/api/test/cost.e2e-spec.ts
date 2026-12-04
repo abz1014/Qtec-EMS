@@ -205,7 +205,7 @@ describe('cost e2e', () => {
   });
 
   it('the write is audited as tariff_update and read back', async () => {
-    const audit = await app.get(AuditRepository).list(50);
+    const audit = await app.get(AuditRepository).list({ limit: 50 });
     expect(audit.filter((a) => a.action === 'tariff_update').length).toBeGreaterThanOrEqual(2);
     for (const role of ROLES) {
       expect((await call(role, 'GET', '/cost/tariff')).body).toEqual(TARIFF);
