@@ -1,7 +1,20 @@
-import type { MockHandler } from '../../../../handlers/types';
+import {
+  createAlarmsV2Handler,
+  fixtureAlarmsSource,
+  fixtureEvents,
+} from '../../../../handlers/alarms';
+import { json, type MockHandler } from '../../../../handlers/types';
+import { getMockupData } from '../../demo-data';
+import { fixtureHierarchyDoc } from '../topology';
 
 /**
- * Scaffold stub (X2.0). Owner: L1. Fixture-mode override slot: answers before the FX1/FX2 handlers (return
- * `undefined` to pass a request on). Replace the body; never re-create this file.
+ * Fixture-mode override (L1): the v2 alarm API (`GET /alarms?view=`, counts, detail, ack) and the system
+ * events feed over the mockup's alarm data. Answers before the FX1/FX2 handlers.
  */
-export const l1Handler: MockHandler = () => undefined;
+const v2 = createAlarmsV2Handler(fixtureAlarmsSource(getMockupData(), fixtureHierarchyDoc()), true);
+
+export const l1Handler: MockHandler = (ctx) => {
+  if (ctx.path === '/events' && ctx.method === 'GET')
+    return json({ items: fixtureEvents(getMockupData()), nextCursor: null });
+  return v2(ctx);
+};

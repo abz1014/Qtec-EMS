@@ -1,0 +1,104 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/shared/api/client';
+import { useAlarmListPoll } from '@/shared/api/queries';
+import { alarmsV2Api } from './api';
+import type { AlarmV2Dto } from './contract';
+import { buildListQuery, type AlarmsPageDef, type ToolbarState } from './model';
+
+/** The list of a page, cursor-paged. Alarm frames invalidate `['alarms']`; polling is the SSE fallback only. */
+export function useAlarmList(
+  page: AlarmsPageDef,
+  toolbar: ToolbarState,
+  now: number,
+  enabled = true,
+) {
+  const refetchInterval = useAlarmListPoll();
+  const q = buildListQuery(page, toolbar, now);
+  // `from` moves every render; round it to the minute so the key (and the cache) is stable.
+  const key = { ...q, ...(q.from ? { from: String(q.from).slice(0, 16) } : {}) };
+  return useInfiniteQuery({
+    queryKey: ['alarms', 'v2', 'list', page.id, key] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      alarmsV2Api.list(buildListQuery(page, toolbar, now, pageParam), signal),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval,
+    enabled,
+  });
+}
+
+/** Alarms of the whole pages loaded so far. */
+export function flattenAlarms(
+  data: { pages: readonly { items: AlarmV2Dto[] }[] } | undefined,
+): AlarmV2Dto[] {
+  return data ? data.pages.flatMap((p) => p.items) : [];
+}
+
+export function useAlarmDetail(id: string | null) {
+  return useQuery({
+    queryKey: ['alarms', 'v2', 'detail', id] as const,
+    queryFn: ({ signal }) => alarmsV2Api.detail(id!, signal),
+    enabled: id !== null,
+  });
+}
+
+/** `details.currentRevision` of a 409 response, when present. */
+export function conflictRevision(err: unknown): number | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const d = err.body?.details as { currentRevision?: unknown } | undefined;
+  return typeof d?.currentRevision === 'number' ? d.currentRevision : -1;
+}
+
+export type AckOutcome = { kind: 'ok' } | { kind: 'conflict' } | { kind: 'error'; message: string };
+
+/** Acknowledge one alarm with If-Match. A conflict refreshes the lists and reports `conflict`. */
+export function useAckOne() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: {
+      id: string;
+      revision: number | null;
+      note?: string;
+    }): Promise<AckOutcome> => {
+      try {
+        await alarmsV2Api.ack(v.id, v.revision, v.note);
+        return { kind: 'ok' };
+      } catch (e) {
+        if (conflictRevision(e) !== null) return { kind: 'conflict' };
+        return { kind: 'error', message: e instanceof Error ? e.message : 'Could not acknowledge' };
+      }
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
+  });
+}
+
+/** Acknowledge many alarms in one call (`POST /alarms/ack`). */
+export function useBulkAck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { ids: string[]; note?: string }) => alarmsV2Api.bulkAck(v.ids, v.note),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
+  });
+}
+
+/** True while the live stream is up (alarm frames refresh the lists); false = polling every 15 s. */
+export function useLiveIndicator(): boolean {
+  return useAlarmListPoll() === false;
+}
+
+/** System events: device events plus the communication alarms (System Events page). */
+export function useSystemEvents() {
+  const refetchInterval = useAlarmListPoll();
+  const events = useQuery({
+    queryKey: ['alarms', 'v2', 'events'] as const,
+    queryFn: ({ signal }) => alarmsV2Api.events({ limit: 200 }, signal),
+    refetchInterval,
+  });
+  const comm = useQuery({
+    queryKey: ['alarms', 'v2', 'events-comm'] as const,
+    queryFn: ({ signal }) =>
+      alarmsV2Api.list({ view: 'system_health', limit: 100, kind: 'comm_loss' }, signal),
+    refetchInterval,
+  });
+  return { events, comm };
+}
