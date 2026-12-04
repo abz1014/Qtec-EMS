@@ -113,10 +113,15 @@ describe('NodeEnergyService', () => {
     complete: true,
     ...extra,
   });
-  const make = (rows: EnergyRecord[]) => {
+  const make = (rows: EnergyRecord[], disabled: string[] = []) => {
     const hist = {
       listDevices: async () =>
-        Object.keys(ids).map((id) => ({ id, name: id, enabled: true, unit_id: ids[id] })),
+        Object.keys(ids).map((id) => ({
+          id,
+          name: id,
+          enabled: !disabled.includes(id),
+          unit_id: ids[id],
+        })),
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs
           .filter(([d]) => ids[d] !== undefined)
@@ -137,6 +142,20 @@ describe('NodeEnergyService', () => {
     grain: 'hour' as const,
     deviceIds: [],
   };
+
+  it('a retired (disabled) meter is not counted in any node, past periods included (owner decision 2026-12-04)', async () => {
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), rec(5, 25_000)];
+    const r = await make(rows, ['d-y']).nodeEnergy(q);
+    const node = (id: string) => r.nodes.find((x) => x.nodeId === id)!;
+    expect(node('area-2')).toMatchObject({ basis: 'children_sum', total: 20 }); // d-x only, d-y retired
+    expect(node('plant')).toMatchObject({ total: 100, childrenTotal: 60, unmeteredTotal: 40 });
+    // a retired Total is ignored too: the plant is the sum of area-1 (its own Total 40) and area-2 (20 + 25)
+    const noInc = await make(rows, ['d-inc']).nodeEnergy(q);
+    expect(noInc.nodes.find((x) => x.nodeId === 'plant')).toMatchObject({
+      basis: 'children_sum',
+      total: 85,
+    });
+  });
 
   it('returns devices and nodes from the same buckets; lists unassigned devices', async () => {
     const r = await make([

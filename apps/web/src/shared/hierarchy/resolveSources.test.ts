@@ -22,7 +22,7 @@ describe('resolveSources', () => {
   it('resolves a node without a total to the sum of its children, recursing', () => {
     const r = one('a');
     expect(r.mode).toBe('sum');
-    // d3 is retired: history only, never part of a sum
+    // d3 is retired: never part of a sum
     expect(r.deviceIds).toEqual(['d1', 'd2']);
     expect(r.meterCount).toBe(2);
     expect(describeSource(r)).toBe('sum of 2 meters');
@@ -33,13 +33,16 @@ describe('resolveSources', () => {
   it('resolves a meter to its device', () => {
     expect(one('m1')).toMatchObject({ mode: 'device', deviceIds: ['d1'] });
   });
-  it('a retired meter is never in a total, but can still be read on its own', () => {
+  it('a retired meter is never counted, not even when selected directly (owner decision 2026-12-04)', () => {
     expect(one('a').retiredDeviceIds).toEqual([]);
-    expect(resolveSources(['retired:m3'], h)[0]).toMatchObject({
-      mode: 'device',
-      deviceIds: ['d3'],
-      retiredDeviceIds: ['d3'],
-    });
+    for (const id of ['retired:m3', 'm3']) {
+      expect(resolveSources([id], h)[0]).toMatchObject({
+        mode: 'empty',
+        deviceIds: [],
+        meterCount: 0,
+        retiredDeviceIds: [],
+      });
+    }
   });
   it('resolves unassigned devices', () => {
     expect(resolveSources(['unassigned:dx'], h)[0]).toMatchObject({

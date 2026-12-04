@@ -199,7 +199,7 @@ export function qualityNotes(
 ): string[] {
   const unit = doc.rollup === 'hour' ? 'hour' : doc.rollup === 'day' ? 'day' : 'month';
   const out: string[] = [];
-  doc.sources.forEach((s, k) => {
+  doc.sources.forEach((s) => {
     if (s.mode === 'unknown')
       out.push(`${s.label}: no longer in the hierarchy, so it has no data.`);
     else if (s.mode === 'empty') out.push(`${s.label}: no meters below it, so it has no data.`);
@@ -217,10 +217,6 @@ export function qualityNotes(
     if (onlyPartial > 0) bits.push(`${plural(onlyPartial, unit)} only partly reported`);
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
-    if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
-      out.push(
-        `${s.label}: includes ${plural(sources[k]!.retiredDeviceIds.length, 'retired meter')} whose history is kept.`,
-      );
   });
   if (overlaps(doc, sources))
     out.push(

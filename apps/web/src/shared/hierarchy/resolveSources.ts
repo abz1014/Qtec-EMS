@@ -21,7 +21,7 @@ export interface ResolvedSource {
   deviceIds: string[];
   /** Number of meters behind the value (`deviceIds.length`). */
   meterCount: number;
-  /** Subset of deviceIds whose device is retired (still part of history). */
+  /** Always empty now: retired meters are never counted. Kept so callers need no change. */
   retiredDeviceIds: string[];
 }
 
@@ -40,10 +40,9 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
 }
 
 /**
- * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
- * node's total or sum never includes one.
- * Known divergence (documented, not changed): a retired meter selected directly IS counted here, but never by
- * the cost service (`resolveCostDevices` drops retired devices even when selected directly).
+ * Retired meters are never counted (owner decision 2026-12-04): not in a node's total or sum, and not when
+ * selected directly (a `retired:` id or the meter node itself resolves to nothing). Same rule as the API
+ * energy, balance and cost services.
  *
  * Supply and transformer nodes measure nothing themselves and are looked through **per direct child**:
  * each child contributes its own measure (a meter itself, an area's total meter or sum, a transformer's
@@ -57,14 +56,12 @@ function collect(
   idx: HierarchyIndex,
   nodeId: string,
   out: string[],
-  direct = true,
   depth = 0,
 ): 'total' | 'sum' | 'device' {
   const node = idx.byId.get(nodeId);
   if (!node) return 'sum';
   if (node.kind === 'meter') {
-    if (node.deviceId && (direct || !idx.retiredDeviceIds.has(node.deviceId)))
-      out.push(node.deviceId);
+    if (node.deviceId && !idx.retiredDeviceIds.has(node.deviceId)) out.push(node.deviceId);
     return 'device';
   }
   const kids = idx.children.get(node.id) ?? [];
@@ -78,8 +75,8 @@ function collect(
   if (depth > 8) return 'sum';
   // site -> supply -> transformer -> incomer reads as "total meter", like site -> incomer.
   if (kids.length === 1 && isNonMeteredKind(kids[0]!.kind))
-    return collect(idx, kids[0]!.id, out, false, depth + 1);
-  for (const k of kids) collect(idx, k.id, out, false, depth + 1);
+    return collect(idx, kids[0]!.id, out, depth + 1);
+  for (const k of kids) collect(idx, k.id, out, depth + 1);
   return 'sum';
 }
 

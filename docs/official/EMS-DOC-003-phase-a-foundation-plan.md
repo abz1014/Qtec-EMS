@@ -146,7 +146,7 @@ The alternative was a fixed Plant Summary only, with persistence deferred. It is
 - `site` and `device` stay owned by collector YAML sync (`edge/collector/internal/storage/pg/sync.go`).
 - The hierarchy only references them.
 - Devices not placed in the tree are computed at read time into a virtual "Unassigned" folder, so new YAML devices appear automatically.
-- Devices that sync has disabled (removed from YAML) keep their nodes and show a "Retired" badge. They are still included in historical balance.
+- Devices that sync has disabled (removed from YAML) keep their nodes and show a "Retired" badge. They are never counted in any total, energy or balance, past periods included (owner decision 2026-12-04, which replaces the earlier rule that retired meters stay in historical balance).
 - The collector stays untouched.
 
 **Editing in A.** Engineers edit in the app (Setup › Hierarchy):
