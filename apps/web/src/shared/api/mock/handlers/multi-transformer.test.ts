@@ -75,4 +75,15 @@ describe('mock handlers: a supply with two transformers', () => {
       expect(r.status).toBe(400);
     }
   });
+
+  it('a retired incomer is never used: its transformer falls back to its meters (like the web resolver)', async () => {
+    const doc = {
+      ...TWO_TX,
+      nodes: TWO_TX.nodes.map((x) => (x.id === 'i2' ? { ...x, deviceId: 'mtr-9' } : x)),
+    };
+    const put = await call('/hierarchy', '', 'PUT', doc, '2');
+    expect(put.status).toBe(200);
+    const r = await call('/nodes/site1/energy-balance', `?tagKey=e_act_del&grain=day&${range}`);
+    expect(r.body.incomer.deviceIds).toEqual(['mtr-10', 'mtr-13']);
+  });
 });

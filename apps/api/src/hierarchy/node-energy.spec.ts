@@ -287,3 +287,30 @@ describe('planNodeEnergy: a supply with more than one transformer', () => {
     expect(p.get('s')).toMatchObject({ total: 100, complete: false });
   });
 });
+
+describe('planNodeEnergy: own Total plus transformer incomers', () => {
+  const nodes = layoutHierarchy([
+    n('s', null, 'site'),
+    n('t', 's', 'meter', { deviceId: 'd-t', isTotal: true }),
+    n('sup', 's', 'supply'),
+    n('tx1', 'sup', 'transformer'),
+    n('i1', 'tx1', 'meter', { deviceId: 'd-i1', isTotal: true }),
+    n('a', 'tx1', 'meter', { deviceId: 'd-a' }),
+    n('tx2', 'sup', 'transformer'),
+    n('i2', 'tx2', 'meter', { deviceId: 'd-i2', isTotal: true }),
+    n('b', 'tx2', 'meter', { deviceId: 'd-b' }),
+  ]);
+  const amt: Record<string, number> = { 'd-t': 200, 'd-i1': 100, 'd-a': 90, 'd-i2': 60, 'd-b': 55 };
+  const of = (d: string) => ({ total: amt[d]!, complete: true });
+  it('children are the feeders only: incomers are not counted twice', () => {
+    expect(planNodeEnergy(nodes, of).get('s')).toMatchObject({
+      total: 200,
+      childrenTotal: 145,
+      unmeteredTotal: 55,
+    });
+  });
+  it('a retired Total or incomer is never used', () => {
+    const p = planNodeEnergy(nodes, of, { retired: new Set(['d-t', 'd-i2']) }).get('s')!;
+    expect(p.total).toBe(100 + 55);
+  });
+});

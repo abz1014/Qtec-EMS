@@ -68,11 +68,18 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
   const idx = indexHierarchy(hierarchy!);
   const root = idx.root!;
   const site = [{ kind: 'node' as const, id: root.id }];
-  // supply and transformer levels are looked through: what hangs below them is below the site
+  // supply and transformer levels are looked through: what hangs below them is below the site. A level
+  // that has an incomer and nothing else is a source itself (it resolves to that incomer), so it does not
+  // drop out and the shares add up to the site.
   const lookThrough = (id: string, depth = 0): HierarchyNode[] =>
-    (idx.children.get(id) ?? []).flatMap((n) =>
-      isNonMeteredKind(n.kind) && depth < 8 ? lookThrough(n.id, depth + 1) : [n],
-    );
+    (idx.children.get(id) ?? []).flatMap((n) => {
+      if (!isNonMeteredKind(n.kind) || depth >= 8) return [n];
+      const kids = idx.children.get(n.id) ?? [];
+      const onlyIncomer =
+        kids.some((k) => k.kind === 'meter' && k.isTotal) &&
+        kids.every((k) => k.kind === 'meter' && k.isTotal);
+      return onlyIncomer ? [n] : lookThrough(n.id, depth + 1);
+    });
   const below = lookThrough(root.id)
     .filter((n) => !(n.kind === 'meter' && n.isTotal))
     .slice(0, 200)

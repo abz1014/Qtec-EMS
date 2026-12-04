@@ -8,7 +8,15 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Dialog, EmptyState, Field, Panel, Pill, Skeleton, TextInput } from '@/design';
 import { LoadIcon } from '@/design/icons';
@@ -122,7 +130,6 @@ export function HierarchyEditor({
   const [selected, setSelected] = useState<string | null>(null);
   /** Rating boxes whose text is not a number: Save is blocked until they are fixed or cleared. */
   const [ratingBadIds, setRatingBadIds] = useState<ReadonlySet<string>>(new Set());
-  const ratingBad = ratingBadIds;
   const setRatingBad = useCallback((id: string, bad: boolean) => {
     setRatingBadIds((cur) => {
       if (cur.has(id) === bad) return cur;
@@ -319,7 +326,7 @@ export function HierarchyEditor({
         : null);
   const saveReason =
     writeReason ??
-    (ratingBad.size > 0
+    (ratingBadIds.size > 0
       ? 'Fix the rating (a number) or clear it first'
       : problems.length > 0
         ? `Fix ${plural(problems.length, 'problem')} first`
@@ -908,7 +915,8 @@ export function HierarchyEditor({
 /**
  * Numeric rating box: keeps what the user typed and reports a number (undefined when emptied). Text that is
  * not a number is reported through `onValidity` so the page blocks Save. When the value changes from
- * outside (import, take theirs, restore, reload) the text follows it.
+ * outside (import, take theirs, restore, reload) the text follows it. Bad text lives only in the box: when
+ * another node is selected the box unmounts, the text is dropped and the node keeps its last valid value.
  */
 export function RatingField({
   id,
@@ -965,7 +973,10 @@ export function RatingField({
   );
 }
 
-/** Load icon of a node on the one-line diagram: a radio group of previews (`Default` clears it). */
+/**
+ * Load icon of a node on the one-line diagram: an ARIA radio group of previews (`Default` clears it).
+ * Roving tabindex (checked = 0, others = -1); arrow keys move and select, Home/End jump.
+ */
 function IconPicker({
   value,
   disabled,
@@ -975,28 +986,57 @@ function IconPicker({
   disabled: boolean;
   onChange: (icon: HierarchyIcon | undefined) => void;
 }) {
+  const labelId = useId();
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const options: { key: HierarchyIcon | ''; label: string }[] = [
     { key: '', label: 'Default' },
     ...HIERARCHY_ICONS.map((i) => ({ key: i, label: ICON_LABEL[i] })),
   ];
+  const current = Math.max(
+    0,
+    options.findIndex((o) => o.key === (value ?? '')),
+  );
+  const pick = (i: number) => {
+    const o = options[(i + options.length) % options.length]!;
+    onChange(o.key === '' ? undefined : o.key);
+    refs.current[(i + options.length) % options.length]?.focus();
+  };
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const step =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown'
+        ? 1
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (step !== 0) pick(i + step);
+    else if (e.key === 'Home') pick(0);
+    else if (e.key === 'End') pick(options.length - 1);
+    else return;
+    e.preventDefault();
+  };
   return (
     <div className="grid gap-1">
-      <span className="text-sm font-medium" id="hed-icon-label">
+      <span className="text-sm font-medium" id={labelId}>
         Icon
       </span>
-      <div role="radiogroup" aria-labelledby="hed-icon-label" className="flex flex-wrap gap-1.5">
-        {options.map((o) => {
-          const checked = (value ?? '') === o.key;
+      <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap gap-1.5">
+        {options.map((o, i) => {
+          const checked = i === current;
           return (
             <button
               key={o.key}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
               type="button"
               role="radio"
               aria-checked={checked}
               aria-label={o.label}
               title={o.label}
+              tabIndex={checked ? 0 : -1}
               disabled={disabled}
               onClick={() => onChange(o.key === '' ? undefined : o.key)}
+              onKeyDown={(e) => onKey(e, i)}
               className={`q-hed-icon${checked ? ' is-checked' : ''}`}
             >
               <LoadIcon icon={o.key === '' ? 'generic' : o.key} size={24} />

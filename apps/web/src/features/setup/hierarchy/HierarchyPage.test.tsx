@@ -415,6 +415,22 @@ describe('supply, transformer, ratings and icons', () => {
     expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('500');
   });
 
+  it('icon picker: roving tabindex and arrow keys select', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    const radios = () => screen.getAllByRole('radio');
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: 'Default' })).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Default' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('radio', { name: 'Motor' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Motor' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('radio', { name: 'Default' })).toHaveAttribute('tabindex', '-1');
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Motor' }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Default' }), { key: 'ArrowLeft' }); // wraps
+    expect(screen.getByRole('radio', { name: 'Generic' })).toBeChecked();
+  });
+
   it('icon select round trips through save for area, feeder and meter only', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);

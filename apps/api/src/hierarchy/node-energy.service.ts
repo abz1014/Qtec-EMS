@@ -176,7 +176,8 @@ export class NodeEnergyService {
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
 
-    const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
+    const retired = new Set(all.filter((d) => !d.enabled).map((d) => d.id));
+    const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;
       return {

@@ -82,6 +82,42 @@ describe('buildPlantSummary', () => {
     ]);
   });
 
+  it('a transformer with only an incomer is a source itself, so the shares add up to the site', () => {
+    const h = testHierarchy();
+    const base = h.nodes[0]!;
+    const raw = {
+      ...h,
+      nodes: [
+        ...h.nodes.filter((n) => n.id !== 'main'),
+        { ...base, id: 'sup', parentId: 's', kind: 'supply', name: 'Sup', path: '/s/sup/' },
+        {
+          ...base,
+          id: 'tx2',
+          parentId: 'sup',
+          kind: 'transformer',
+          name: 'TX2',
+          path: '/s/sup/tx2/',
+        },
+        {
+          ...base,
+          id: 'inc2',
+          parentId: 'tx2',
+          kind: 'meter',
+          name: 'Inc2',
+          deviceId: 'd-inc2',
+          isTotal: true,
+          path: '/s/sup/tx2/inc2/',
+        },
+      ],
+    } as HierarchyResponse;
+    const ids = (
+      buildPlantSummary({ hierarchy: raw, contractMdiKw: 1 }).gadgets.find(
+        (g) => g.id === 'ranking',
+      )!.sources as { id: string }[]
+    ).map((s) => s.id);
+    expect(ids).toEqual(['a', 'b', 'tx2']);
+  });
+
   it('puts the contract MDI into the gauge and the load-profile limit line', () => {
     const doc = buildPlantSummary({ hierarchy: testHierarchy(), contractMdiKw: 1200 });
     expect(find(doc, 'peak-demand').options).toEqual({ contractMdiKw: 1200 });

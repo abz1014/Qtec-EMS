@@ -58,7 +58,8 @@ function nodeEnergy(q: URLSearchParams) {
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
   );
-  const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
+  const retired = new Set(h.retired.map((d) => d.id));
+  const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter(Boolean));
   const out: NodeEnergy = {
     siteId: filter.length > 0 ? null : h.siteId,

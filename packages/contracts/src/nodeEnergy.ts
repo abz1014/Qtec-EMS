@@ -35,30 +35,35 @@ export interface NodePart {
 }
 
 export interface NodeLayout {
-  /** The node's own Total meter (a direct child): when present it is the whole node. */
+  /** The node's own Total meter (a direct child, never a retired one): when present it is the whole node. */
   ownTotal: NodeLike | null;
-  /** Every metered-kind node below the node with supply/transformer looked through, minus `ownTotal`. */
+  /**
+   * Every contributing metered-kind node below the node, minus incomers: `parts.flatMap(p => p.leaves)`.
+   * With an own Total these are what the Total is compared with.
+   */
   flat: NodeLike[];
   /**
-   * Without an own Total: one part per direct child, so a supply with two transformers (each with its
-   * own incomer) is the SUM of the two measures, never just the first incomer. Empty with `ownTotal`.
+   * One part per direct child (the own Total skipped), so a supply with two transformers (each with its
+   * own incomer) is the SUM of the two measures, never just the first incomer. Computed with an own
+   * Total too: there the incomers are not added (the own Total is the whole node) and `leaves` are what
+   * the own Total is compared with, incomers excluded.
    */
   parts: NodePart[];
 }
 
 const isDiagram = (n: NodeLike) => n.kind === "supply" || n.kind === "transformer";
-const totalMeter = (kids: readonly NodeLike[]) =>
-  kids.find((k) => k.kind === "meter" && k.isTotal && k.deviceId) ?? null;
 
 /**
  * How a node is measured, shared by the energy plan and the balance plan. Supply and transformer nodes
  * are diagram-only: never a contributor, never "unmeasured", and looked through **per direct child**,
  * so site -> supply -> transformer -> incomer measures like site -> incomer, and a second transformer
- * adds its own measure instead of being dropped. (Kept as a literal check so this module stays free of
- * zod imports.)
+ * adds its own measure instead of being dropped. `retired` (device ids) are never used: a retired
+ * Total is ignored (the node falls back to what is below it) and a retired meter is never a leaf.
+ * (Kept as a literal check so this module stays free of zod imports.)
  */
 export function makeNodeLayout(
   nodes: readonly NodeLike[],
+  retired: ReadonlySet<string> = new Set(),
 ): (nodeId: string) => NodeLayout {
   const direct = new Map<string, NodeLike[]>();
   for (const n of nodes) {
@@ -68,38 +73,43 @@ export function makeNodeLayout(
     direct.set(n.parentId, list);
   }
   const kidsOf = (id: string) => direct.get(id) ?? [];
-  const flatten = (id: string, seen: Set<string>): NodeLike[] => {
+  const isRetired = (n: NodeLike) =>
+    n.kind === "meter" && n.deviceId !== null && retired.has(n.deviceId);
+  const totalMeter = (kids: readonly NodeLike[]) =>
+    kids.find(
+      (k) => k.kind === "meter" && k.isTotal && k.deviceId && !isRetired(k),
+    ) ?? null;
+  /** Contributors below `id` for a parent that is already measured by an incomer: no nested incomers. */
+  const leavesBelow = (id: string, skip: NodeLike | null, seen: Set<string>): NodeLike[] => {
     if (seen.has(id)) return [];
     seen.add(id);
-    return kidsOf(id).flatMap((k) => (isDiagram(k) ? flatten(k.id, seen) : [k]));
+    const out: NodeLike[] = [];
+    for (const k of kidsOf(id)) {
+      if (k === skip || isRetired(k)) continue;
+      if (!isDiagram(k)) out.push(k);
+      else out.push(...leavesBelow(k.id, totalMeter(kidsOf(k.id)), seen));
+    }
+    return out;
   };
   const partsOf = (id: string, skip: NodeLike | null, seen: Set<string>): NodePart[] => {
     if (seen.has(id)) return [];
     seen.add(id);
     const out: NodePart[] = [];
     for (const k of kidsOf(id)) {
-      if (k === skip) continue;
+      if (k === skip || isRetired(k)) continue;
       if (!isDiagram(k)) out.push({ inc: null, leaves: [k] });
       else {
         const inc = totalMeter(kidsOf(k.id));
-        if (inc) {
-          out.push({
-            inc,
-            leaves: flatten(k.id, new Set()).filter((x) => x !== inc),
-          });
-        } else out.push(...partsOf(k.id, null, seen));
+        if (inc) out.push({ inc, leaves: leavesBelow(k.id, inc, new Set()) });
+        else out.push(...partsOf(k.id, null, seen));
       }
     }
     return out;
   };
   return (nodeId) => {
     const ownTotal = totalMeter(kidsOf(nodeId));
-    const flat = flatten(nodeId, new Set()).filter((x) => x !== ownTotal);
-    return {
-      ownTotal,
-      flat,
-      parts: ownTotal ? [] : partsOf(nodeId, null, new Set()),
-    };
+    const parts = partsOf(nodeId, ownTotal, new Set());
+    return { ownTotal, flat: parts.flatMap((p) => p.leaves), parts };
   };
 }
 
@@ -113,8 +123,9 @@ export function makeNodeLayout(
 export function planNodeEnergy(
   nodes: readonly NodeLike[],
   amountOf: (deviceId: string) => DeviceAmount | undefined,
+  opts: { retired?: ReadonlySet<string> } = {},
 ): Map<string, NodeAmount> {
-  const layoutOf = makeNodeLayout(nodes);
+  const layoutOf = makeNodeLayout(nodes, opts.retired);
   const out = new Map<string, NodeAmount>();
 
   const sum = (parts: { total: number | null; complete: boolean }[]) => {
@@ -227,10 +238,14 @@ export type BalanceNode = NodeLike & { name: string };
  * transformers (each with its own incomer) the node's incomer is the SUM of both incomers and the
  * children are everything below both.
  */
-export function planBalance(nodes: readonly BalanceNode[], nodeId: string): BalancePlan | null {
+export function planBalance(
+  nodes: readonly BalanceNode[],
+  nodeId: string,
+  opts: { retired?: ReadonlySet<string> } = {},
+): BalancePlan | null {
   const node = nodes.find((n) => n.id === nodeId);
   if (!node || isDiagram(node)) return null;
-  const layoutOf = makeNodeLayout(nodes);
+  const layoutOf = makeNodeLayout(nodes, opts.retired);
 
   /** Devices that measure `n`, and how. */
   const measure = (n: NodeLike): Pick<BalanceSource, 'kind' | 'deviceIds'> => {
