@@ -2,8 +2,13 @@ import { render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const inst = { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
-const init = vi.fn(() => inst);
 const used: unknown[] = [];
+// modules registered at the moment echarts.init ran (an instance copies its stages when created)
+let usedAtInit: unknown[] = [];
+const init = vi.fn(() => {
+  usedAtInit = [...used];
+  return inst;
+});
 vi.mock('echarts/core', () => ({
   init: (...a: unknown[]) => (init as (...x: unknown[]) => unknown)(...a),
   use: (m: unknown) => used.push(m),
@@ -84,6 +89,14 @@ describe('PresetChart', () => {
     expect(used).toContain('pie');
     expect(used).not.toContain('sankey');
     expect(used).not.toContain('heatmap');
+  });
+
+  it('registers the chart module before creating the instance', async () => {
+    // sankey is cold here: creating the instance first would leave its series type without a layout stage
+    render(<PresetChart preset="sankey" data={DATA.sankey} />);
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(usedAtInit).toContain('sankey');
   });
 
   for (const preset of Object.keys(DATA) as PresetName[]) {

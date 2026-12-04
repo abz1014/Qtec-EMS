@@ -7,6 +7,7 @@ import {
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
@@ -79,11 +80,17 @@ export function DashboardGrid({ doc, now }: { doc: DashboardDoc; now?: number })
               {...(sub
                 ? {
                     subtitle: (range: string) =>
-                      fillSubtitle(sub, g.period, range, now ?? Date.now()),
+                      fillSubtitle(
+                        sub,
+                        g.period,
+                        // a gadget without a period list has no card period: the range comes from its doc period
+                        range || periodRangeText(g.period, now ?? Date.now()),
+                        now ?? Date.now(),
+                      ),
                   }
                 : {})}
               periods={g.periods ?? []}
-              defaultPeriod={g.period}
+              {...((g.periods?.length ?? 0) > 0 ? { defaultPeriod: g.period } : {})}
               {...(g.trendId ? { trendId: g.trendId } : {})}
               {...(now != null ? { now } : {})}
               {...(def?.toCsv

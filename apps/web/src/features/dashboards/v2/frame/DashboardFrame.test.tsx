@@ -12,6 +12,13 @@ import { DashboardGrid, dashboardDocId, fillSubtitle } from './DashboardFrame';
 import { getV2Gadget, registerV2Gadget } from '../gadgets/registry';
 
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+// The group registrations are stubbed: real bodies (D1-D4) need a query client and would also overwrite the
+// stub body registered by the "registered v2 body" test through the lazy registration.
+vi.mock('../gadgets/summary', () => ({ register: () => {} }));
+vi.mock('../gadgets/plant', () => ({ register: () => {} }));
+vi.mock('../gadgets/operations', () => ({ register: () => {} }));
+vi.mock('../gadgets/energy', () => ({ register: () => {} }));
+vi.mock('../gadgets/cost', () => ({ register: () => {} }));
 
 const FILES = import.meta.glob('../../../../shared/api/mock/fixtures/system-dashboards/*.json', {
   eager: true,
