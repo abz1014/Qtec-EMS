@@ -336,6 +336,30 @@ describe('Meter Status', () => {
       '/diagrams/device/a1',
     );
   });
+  it('an area pick lists every enabled meter below it', async () => {
+    const h = serve({
+      overview: [
+        ov('inc', true, 500),
+        ov('a1', true, 120),
+        ov('a2', true, 300),
+        ov('b1', true, 50),
+      ],
+    });
+    renderBody(
+      DeviceStatusBody,
+      {
+        type: 'device_status',
+        title: 'Meter Status',
+        period: 'today',
+        sources: [{ kind: 'node', id: 'areaA' }],
+      },
+      h,
+    );
+    const table = await screen.findByRole('table');
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3));
+    expect(within(table).queryByText('B one')).toBeNull();
+    expect(within(table).queryByText('Main Incomer')).toBeNull();
+  });
   it('sorts by a column and marks the sorted header', async () => {
     const h = serve({
       overview: [

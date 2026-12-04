@@ -315,8 +315,9 @@ const LOSS = 'Unmetered / losses';
  * Energy flow tree: the site (named after its incomer) feeds its areas, areas their meters. Flows come from
  * the planner's node totals, so a node's own Total meter is a reference and never an extra branch. The
  * residual leg "Unmetered / losses" is the incomer minus the metered areas. Node names must be unique for the
- * chart, so a repeated name gets " (2)". With picks, each selected node is a top-level source and there is no
- * residual leg.
+ * chart, so a repeated name gets " (2)". With picks (inside an area, or any chosen nodes) each selected node is
+ * a top-level source and there is NO residual "Unmetered / losses" leg: that leg needs the incomer of the whole
+ * site, which a partial selection does not have.
  */
 export function buildFlow(data: NodeEnergy, picks: readonly PickedNode[] | null): Flow {
   const ix = indexNodes(data.nodes);
@@ -503,4 +504,28 @@ export function sortStatus(rows: readonly StatusRow[], key: StatusKey, dir: 1 | 
     if (y === null) return -1;
     return (x < y ? -1 : x > y ? 1 : 0) * dir;
   });
+}
+
+/**
+ * Every meter below the picked nodes (and the picked devices themselves). For a status list, not a sum: listing
+ * a meter once per row is not double counting, so an area shows all of its meters, not only its total meter.
+ * `children` and `deviceOf` come from the hierarchy index.
+ */
+export function devicesBelow(
+  picks: readonly string[],
+  children: ReadonlyMap<string, ReadonlyArray<{ id: string; deviceId: string | null }>>,
+  node: (id: string) => { deviceId: string | null } | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  const walk = (id: string, depth: number) => {
+    const n = node(id);
+    if (n?.deviceId) out.add(n.deviceId);
+    if (depth > 12) return;
+    for (const k of children.get(id) ?? []) walk(k.id, depth + 1);
+  };
+  for (const id of picks) {
+    if (node(id)) walk(id, 0);
+    else out.add(id); // a device id
+  }
+  return out;
 }

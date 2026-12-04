@@ -8,6 +8,7 @@ import {
   buildStatus,
   dateShort,
   dateTimeYear,
+  devicesBelow,
   dowDate,
   energyHeat,
   heatCsvRows,
@@ -24,7 +25,7 @@ import {
 import { mixHex, palette } from './shared';
 import { PRESET_BUILDERS, readPresetColors } from '@/design/charts/presets';
 import { byDayCharts } from './charts';
-import { TREE, node, nodeEnergy } from './testData';
+import { TREE, node, nodeEnergy, type N } from './testData';
 
 const HOUR = 3_600_000;
 // Thursday 03 Dec 2026, 21:16 in Pakistan.
@@ -52,6 +53,63 @@ describe('node look-through', () => {
     );
     // the feeder is the leaf: the area meter is its ancestor and is not added next to it
     expect(leafMeters(nested).map((u) => u.id)).toEqual(['f']);
+  });
+});
+
+describe('two transformers', () => {
+  // Each transformer has its own incomer and area.
+  const TWO: N[] = [
+    ...TREE.filter((n) => !['tx2', 'areaB', 'b1'].includes(n.id)),
+    node('tx2', 'sup', 'transformer', 'TX2'),
+    node('inc2', 'tx2', 'meter', 'Second Incomer', 'inc2', true),
+    node('areaB', 'tx2', 'area', 'Area B'),
+    node('b1', 'areaB', 'meter', 'B one', 'b1'),
+  ];
+  const T2 = { inc: 1000, a1: 300, a2: 200, b1: 400, inc2: 450 };
+  it('ranks the areas of both transformers and leaves both incomers out', () => {
+    const r = rankAreas(nodeEnergy(TWO, T2), null);
+    expect(r.rows.map((x) => x.name)).toEqual(['Area B', 'Area A']);
+    expect(r.total).toBe(900);
+  });
+  it('names both incomers in the flow root and keeps them out of the meters', () => {
+    const f = buildFlow(nodeEnergy(TWO, T2), null);
+    expect(f.rootName).toBe('Main Incomer + Second Incomer');
+    expect(f.nodes.map((n) => n.name)).not.toContain('Second Incomer');
+    // NOTE: the site total (1450) and the residual leg depend on P1 (#140): until the planner sums every
+    // transformer's incomer, the root takes the first one only. Only the P1-independent parts are asserted.
+  });
+  it('mixed: TX1 with an incomer and TX2 without still lists every area and meter once', () => {
+    // depends on P1 (#140) for the site total; the rows below do not
+    const e = nodeEnergy(TREE, TOTALS);
+    const ix = indexNodes(e.nodes);
+    expect(leafMeters(ix).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
+    const f = buildFlow(e, null);
+    expect(f.links.filter((l) => l.target === 'B one')).toHaveLength(1);
+  });
+});
+
+describe('devicesBelow', () => {
+  const kids = new Map([
+    [
+      'areaA',
+      [
+        { id: 'a1', deviceId: 'a1' },
+        { id: 'a2', deviceId: 'a2' },
+      ],
+    ],
+    ['site', [{ id: 'areaA', deviceId: null }]],
+  ]);
+  const node = (id: string) =>
+    id === 'areaA' || id === 'site'
+      ? { deviceId: null }
+      : id === 'a1' || id === 'a2'
+        ? { deviceId: id }
+        : undefined;
+  it('lists every meter below an area, not only its total meter', () => {
+    expect([...devicesBelow(['areaA'], kids, node)].sort()).toEqual(['a1', 'a2']);
+  });
+  it('keeps a picked device and ignores nothing else', () => {
+    expect([...devicesBelow(['a1', 'unplaced'], kids, node)].sort()).toEqual(['a1', 'unplaced']);
   });
 });
 
@@ -257,6 +315,8 @@ describe('sankey flow', () => {
   });
   it('picked nodes are the sources and nothing is added for the site', () => {
     const f = buildFlow(nodeEnergy(TREE, TOTALS), [{ id: 'areaA', label: 'Area A' }]);
+    // inside an area there is no residual leg
+    expect(f.nodes.some((n) => n.loss)).toBe(false);
     expect(f.nodes[0]).toMatchObject({ name: 'Area A', depth: 0 });
     expect(f.links.map((l) => l.source)).toEqual(['Area A', 'Area A']);
     expect(f.inc).toBeNull();

@@ -27,6 +27,9 @@ export type HeatView = 'energy' | 'peak' | 'by_area';
  * Which of the three heat maps a `heatmap` gadget is. The scaffold's schema has no option for it yet, so an
  * `options.view` is honoured when present and otherwise the system dashboards are told apart by their trend
  * link (peak demand) and title (by area). Everything else is the site energy map.
+ *
+ * TODO(X2.0 follow-up): that PR adds `options.view` to the contracts and the system dashboards; once it is in,
+ * drop the trend-link/title fallback.
  */
 export function heatViewOf(doc: Pick<GadgetDoc, 'options' | 'trendId' | 'title'>): HeatView {
   const v = (doc.options as { view?: unknown } | null | undefined)?.view;

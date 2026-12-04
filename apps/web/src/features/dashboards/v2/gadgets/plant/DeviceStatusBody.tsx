@@ -6,7 +6,14 @@ import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { fmtSiteTime } from '@/shared/lib/time';
 import type { V2GadgetProps } from '../registry';
-import { buildStatus, dateTimeYear, sortStatus, type StatusKey, type StatusRow } from './model';
+import {
+  buildStatus,
+  devicesBelow,
+  dateTimeYear,
+  sortStatus,
+  type StatusKey,
+  type StatusRow,
+} from './model';
 import { PlantState, csvNum, num, usePublishCsv } from './shared';
 import './plant.css';
 
@@ -88,9 +95,15 @@ export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
       const c = countAlarmsAd3([a]);
       byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + c.high + c.medium + c.low);
     }
-    // no sources = every meter (a status list is not a total); explicit sources = exactly those
+    // no sources = every meter (a status list is not a total); a picked area lists every meter below it
     const want =
-      doc.sources.length === 0 || sources.deviceIds === null ? null : new Set(sources.deviceIds);
+      doc.sources.length === 0 || !idx
+        ? null
+        : devicesBelow(
+            (sources.groups ?? []).map((g) => g.selectionId),
+            idx.children,
+            (id) => idx.byId.get(id),
+          );
     return buildStatus({
       devices: devices.data.filter((d) => d.enabled && (want === null || want.has(d.id))),
       overview: overview.data.devices,
@@ -105,7 +118,7 @@ export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
     h.index,
     alarms.data,
     doc.sources.length,
-    sources.deviceIds,
+    sources.groups,
     today,
     health.data,
   ]);
@@ -114,7 +127,7 @@ export function DeviceStatusBody({ doc, period, sources }: V2GadgetProps) {
 
   usePublishCsv(
     doc.id,
-    period,
+    period ?? doc.period ?? null,
     rows
       ? {
           headers: [
