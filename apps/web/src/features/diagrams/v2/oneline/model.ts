@@ -164,3 +164,11 @@ export function voltageAlarmLine(a: AlarmDto, deviceName: string): string {
         : null;
   return `${deviceName} · ${message}${pct !== null ? ` · ${fmtNumber(pct, 0)} %` : ''}`;
 }
+
+/** Retired meters are excluded everywhere, history included: drop alarms raised by a retired device. */
+export function withoutRetired(
+  items: readonly AlarmDto[],
+  retiredDeviceIds: ReadonlySet<string>,
+): AlarmDto[] {
+  return items.filter((a) => a.deviceId === null || !retiredDeviceIds.has(a.deviceId));
+}

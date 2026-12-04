@@ -3,13 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import type { WeatherDto } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
 import { useActiveAlarms, useAlarmHistory, useOverview } from '@/shared/api/queries';
-import { useHierarchy } from '@/shared/hierarchy';
+import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { mergeLiveOverview } from '@/shared/live/meterRows';
 import { useLiveStore } from '@/shared/live/store';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
 import { useActiveSite } from '@/shared/site';
 import { layoutOneLine } from './layout';
-import { liveMapOf, meterBadgesAd3, sortVoltageAlarms } from './model';
+import { liveMapOf, meterBadgesAd3, sortVoltageAlarms, withoutRetired } from './model';
 
 const WEATHER_STALE_MS = 5 * 60_000;
 const MAX_ALARM_PAGES = 6;
@@ -65,8 +65,14 @@ export function useOneLineData() {
     [active.data, unacked.data],
   );
   const voltageAlarms = useMemo(
-    () => sortVoltageAlarms(voltage.data?.pages.flatMap((p) => p.items) ?? []),
-    [voltage.data],
+    () =>
+      sortVoltageAlarms(
+        withoutRetired(
+          voltage.data?.pages.flatMap((p) => p.items) ?? [],
+          hierarchy.data ? indexHierarchy(hierarchy.data).retiredDeviceIds : new Set(),
+        ),
+      ),
+    [voltage.data, hierarchy.data],
   );
   const names = useMemo(() => {
     const m = new Map<string, string>();
