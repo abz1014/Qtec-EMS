@@ -136,6 +136,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
    * first goes out at once, later ones coalesce and the newest is sent when the window ends).
    */
   publish(event: string, data: unknown): void {
+    if (this.stopped) return;
     if (event !== 'alarm_counts') {
       this.broadcast(frame(event, data));
       return;
@@ -342,7 +343,13 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     const snap = this.snapshot();
     this.broadcast(frame('snapshot', snap));
     const counts = this.countsFrame();
-    if (counts) this.broadcast(frame('alarm_counts', counts));
+    if (counts) {
+      // a fresher value than anything waiting in the debounce window
+      clearTimeout(this.countsTimer);
+      this.countsTimer = undefined;
+      this.countsPending = undefined;
+      this.sendCounts(counts);
+    }
     this.notify((l) => l.onSnapshot?.(snap));
   }
 

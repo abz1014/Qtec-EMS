@@ -2,8 +2,13 @@ import { render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const inst = { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
-const init = vi.fn(() => inst);
 const used: unknown[] = [];
+// modules registered at the moment echarts.init ran (an instance copies its stages when created)
+let usedAtInit: unknown[] = [];
+const init = vi.fn(() => {
+  usedAtInit = [...used];
+  return inst;
+});
 vi.mock('echarts/core', () => ({
   init: (...a: unknown[]) => (init as (...x: unknown[]) => unknown)(...a),
   use: (m: unknown) => used.push(m),
@@ -86,6 +91,14 @@ describe('PresetChart', () => {
     expect(used).not.toContain('heatmap');
   });
 
+  it('registers the chart module before creating the instance', async () => {
+    // sankey is cold here: creating the instance first would leave its series type without a layout stage
+    render(<PresetChart preset="sankey" data={DATA.sankey} />);
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(usedAtInit).toContain('sankey');
+  });
+
   for (const preset of Object.keys(DATA) as PresetName[]) {
     it(`renders ${preset} and applies its option`, async () => {
       const props = { preset, data: DATA[preset] } as Parameters<typeof PresetChart>[0];
@@ -120,5 +133,39 @@ describe('PresetChart', () => {
     await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
     roCallback?.();
     expect(inst.resize).not.toHaveBeenCalled();
+  });
+});
+
+describe('tooltip formatters escape user-derived text', () => {
+  const evil = '<img src=x onerror=alert(1)> & "q"';
+  const html = (s: string) => {
+    expect(s).not.toContain('<img');
+    expect(s).toContain('&lt;img');
+    expect(s).toContain('&amp;');
+  };
+  type Fmt = (p: unknown) => string;
+  const fmt = (preset: PresetName, data: unknown) =>
+    (PRESET_BUILDERS[preset] as (d: unknown) => { tooltip: { formatter: Fmt } })(data).tooltip
+      .formatter as Fmt;
+  it('scatterItic event name', () => {
+    html(
+      fmt(
+        'scatterItic',
+        DATA.scatterItic,
+      )({ seriesName: 'Events', data: { name: evil }, value: [1, 2] }),
+    );
+  });
+  it('pie, sankey, heatmap and axis tooltips', () => {
+    html(fmt('pie', DATA.pie)({ marker: '', name: evil, value: 1, percent: 100 }));
+    html(fmt('sankey', DATA.sankey)({ dataType: 'node', name: evil, value: 1 }));
+    html(
+      fmt(
+        'sankey',
+        DATA.sankey,
+      )({ dataType: 'edge', data: { source: evil, target: 'b' }, value: 1 }),
+    );
+    html(fmt('heatmap', { ...DATA.heatmap, xLabels: [evil] } as never)({ value: [0, 0, 1] }));
+    html(fmt('bar', DATA.bar)([{ axisValueLabel: evil, marker: '', seriesName: 's', value: 1 }]));
+    html(fmt('bar', DATA.bar)([{ axisValueLabel: 'a', marker: '', seriesName: evil, value: 1 }]));
   });
 });

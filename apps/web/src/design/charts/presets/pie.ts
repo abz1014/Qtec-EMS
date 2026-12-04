@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { baseOption } from './base';
-import { nf, readPresetColors, type PresetColors } from './colors';
+import { esc, nf, readPresetColors, type PresetColors } from './colors';
 import type { Opt, PieOpts } from './types';
 
 function pieLike(o: PieOpts, donut: boolean, C: PresetColors): Opt {
@@ -12,7 +12,7 @@ function pieLike(o: PieOpts, donut: boolean, C: PresetColors): Opt {
     formatter: (p: any) =>
       p.marker +
       ' ' +
-      p.name +
+      esc(p.name) +
       ': <b>' +
       nf(p.value) +
       '</b> ' +
