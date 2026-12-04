@@ -64,6 +64,8 @@ export class BalanceService {
     if (isNonMeteredKind(node.kind)) {
       throw new BadRequestException(`"${node.kind}" nodes are not metered and cannot be balanced`);
     }
+    // Historical balance: a retired (disabled) meter still counts for the period it was live (DOC-003),
+    // so no `retired` set is passed to the planner here.
     const plan = planBalance(nodes, nodeId)!;
     if (plan.children.length === 0) {
       throw new BadRequestException(`node "${nodeId}" has no child nodes to balance`);

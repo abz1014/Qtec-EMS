@@ -54,6 +54,70 @@ describe('buildPlantSummary', () => {
     ]);
   });
 
+  it('looks through supply -> transformer: the ranking lists what is below, not the supply', () => {
+    const h = testHierarchy();
+    const re = (id: string) => ({ ...h.nodes.find((n) => n.id === id)!, parentId: 'tx' });
+    const raw = {
+      ...h,
+      nodes: [
+        ...h.nodes.filter((n) => !['main', 'a', 'b'].includes(n.id)),
+        { ...h.nodes[0]!, id: 'sup', parentId: 's', kind: 'supply', name: 'Sup', path: '/s/sup/' },
+        {
+          ...h.nodes[0]!,
+          id: 'tx',
+          parentId: 'sup',
+          kind: 'transformer',
+          name: 'TX',
+          path: '/s/sup/tx/',
+        },
+        re('main'),
+        re('a'),
+        re('b'),
+      ],
+    } as HierarchyResponse;
+    const doc = buildPlantSummary({ hierarchy: raw, contractMdiKw: 1200 });
+    expect(find(doc, 'ranking').sources).toEqual([
+      { kind: 'node', id: 'a' },
+      { kind: 'node', id: 'b' },
+    ]);
+  });
+
+  it('a transformer with only an incomer is a source itself, so the shares add up to the site', () => {
+    const h = testHierarchy();
+    const base = h.nodes[0]!;
+    const raw = {
+      ...h,
+      nodes: [
+        ...h.nodes.filter((n) => n.id !== 'main'),
+        { ...base, id: 'sup', parentId: 's', kind: 'supply', name: 'Sup', path: '/s/sup/' },
+        {
+          ...base,
+          id: 'tx2',
+          parentId: 'sup',
+          kind: 'transformer',
+          name: 'TX2',
+          path: '/s/sup/tx2/',
+        },
+        {
+          ...base,
+          id: 'inc2',
+          parentId: 'tx2',
+          kind: 'meter',
+          name: 'Inc2',
+          deviceId: 'd-inc2',
+          isTotal: true,
+          path: '/s/sup/tx2/inc2/',
+        },
+      ],
+    } as HierarchyResponse;
+    const ids = (
+      buildPlantSummary({ hierarchy: raw, contractMdiKw: 1 }).gadgets.find(
+        (g) => g.id === 'ranking',
+      )!.sources as { id: string }[]
+    ).map((s) => s.id);
+    expect(ids).toEqual(['a', 'b', 'tx2']);
+  });
+
   it('puts the contract MDI into the gauge and the load-profile limit line', () => {
     const doc = buildPlantSummary({ hierarchy: testHierarchy(), contractMdiKw: 1200 });
     expect(find(doc, 'peak-demand').options).toEqual({ contractMdiKw: 1200 });

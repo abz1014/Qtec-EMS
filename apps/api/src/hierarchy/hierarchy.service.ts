@@ -48,12 +48,32 @@ function toDoc(siteId: string, nodes: readonly HierarchyNode[]) {
   };
 }
 
+/** What an `onSaved` listener is told after a save that changed the hierarchy. */
+export interface HierarchySavedEvent {
+  siteId: string;
+  revision: number;
+}
+
 @Injectable()
 export class HierarchyService {
+  private readonly savedListeners = new Set<(e: HierarchySavedEvent) => void>();
+
   constructor(
     private readonly repo: HierarchyRepository,
     private readonly audit: AuditRepository,
   ) {}
+
+  /**
+   * In-process hook for services that cache hierarchy-derived data (the alarm scope resolver): called after
+   * every save (the PUT, an import and a restore all end here) that created a new revision. A listener that
+   * throws never fails the save. Returns the unsubscribe function.
+   */
+  onSaved(listener: (e: HierarchySavedEvent) => void): () => void {
+    this.savedListeners.add(listener);
+    return () => {
+      this.savedListeners.delete(listener);
+    };
+  }
 
   /** The given site, or the only site when none is given. */
   async resolveSite(siteId: string | undefined): Promise<string> {
@@ -169,6 +189,13 @@ export class HierarchyService {
         detail: { revision: result.revision, nodes: nodes.length, sha256 },
         ip,
       });
+      for (const l of [...this.savedListeners]) {
+        try {
+          l({ siteId: doc.siteId, revision: result.revision });
+        } catch {
+          // a broken subscriber must not turn a stored revision into a failed request
+        }
+      }
     }
     return this.get(doc.siteId);
   }

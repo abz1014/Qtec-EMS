@@ -1,13 +1,28 @@
 import { Module } from '@nestjs/common';
+import { SettingsModule } from '../settings/settings.module';
 import { HierarchyModule } from '../hierarchy/hierarchy.module';
 import { LiveModule } from '../live/live.module';
+import { AlarmEngineService } from './alarm-engine.service';
+import { AlarmNotifier, NoopAlarmNotifier } from './alarm-notifier';
+import { AlarmRulesController } from './alarm-rules.controller';
+import { AlarmRulesService } from './alarm-rules.service';
 import { AlarmsController } from './alarms.controller';
 import { AlarmsService } from './alarms.service';
+import { IncidentsController } from './incidents.controller';
+import { ScopeResolver } from './scope-resolver';
+import { SystemHealthChecks } from './system-health.checks';
 
 @Module({
-  imports: [HierarchyModule, LiveModule],
-  controllers: [AlarmsController],
-  providers: [AlarmsService],
-  exports: [AlarmsService],
+  imports: [HierarchyModule, LiveModule, SettingsModule],
+  controllers: [AlarmsController, AlarmRulesController, IncidentsController],
+  providers: [
+    AlarmEngineService,
+    AlarmsService,
+    AlarmRulesService,
+    ScopeResolver,
+    SystemHealthChecks,
+    { provide: AlarmNotifier, useClass: NoopAlarmNotifier },
+  ],
+  exports: [AlarmsService, AlarmEngineService],
 })
 export class AlarmsModule {}
