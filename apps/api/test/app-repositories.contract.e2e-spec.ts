@@ -255,7 +255,7 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
   it('audit: every filter, combined filters and stable keyset', async () => {
     const t0 = Date.now();
     const rows = [
-      { action: 'flt_a', actorName: 'Ünï', targetType: 'user', targetId: 'u-9' },
+      { action: 'flt_a', actorName: 'Ünï-flt', targetType: 'user', targetId: 'u-9' },
       { action: 'flt_b', actorName: 'system', targetType: 'user', targetId: 'u-8' },
       { action: 'flt_c', actorName: 'system', targetType: 'alarm', targetId: 'a-1' },
       { action: 'flt_a', actorName: 'system', targetType: null, targetId: null },
@@ -270,7 +270,7 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     ]);
     expect(await audit.list({ ...base, actions: ['no_such_action'] })).toEqual([]);
     expect(tag(await audit.list({ ...base, actions: [], targetType: 'alarm' }))).toEqual(['flt_c']);
-    expect(tag(await audit.list({ ...base, actor: 'Ünï' }))).toEqual(['flt_a']);
+    expect(tag(await audit.list({ ...base, actor: 'Ünï-flt' }))).toEqual(['flt_a']);
     expect(
       tag(await audit.list({ ...base, actor: 'system', actions: ['flt_a', 'flt_b'] })),
     ).toEqual(['flt_a', 'flt_b']);
