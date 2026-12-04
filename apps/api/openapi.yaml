@@ -208,6 +208,9 @@ paths:
       description: |
         Body `{enabled?, priority?}`. A built-in rule (id like `sys.comm_lost`) is stored as an override row.
         Optional `If-Match` revision (412-style conflict is a 409).
+        400: invalid body, a malformed `If-Match`, `siteId` missing for a built-in rule when several sites exist, or
+        a `siteId` that is not the site of a uuid rule. 422: a built-in rule of a site other than the first one (by id);
+        the engine evaluates built-in rules for that site only, so the override would be stored and never applied.
       parameters:
         - name: id
           in: path
@@ -216,7 +219,7 @@ paths:
         - name: siteId
           in: query
           required: false
-          description: Needed for a built-in rule (sys.*) when more than one site exists.
+          description: Needed for a built-in rule (sys.*) when more than one site exists; must match the site of a uuid rule.
           schema: { type: string }
       requestBody:
         required: true
@@ -229,6 +232,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
     put:
       summary: Change a rule (engineer)
       parameters:
@@ -1174,6 +1178,15 @@ components:
         db: { type: string, enum: [up, down] }
         live: { type: string, enum: [up, down] }
         version: { type: string }
+        alarmWrites:
+          type: object
+          description: Alarm engine write queue since start (absent when the engine is not running)
+          required: [queued, coalesced, dropped, deadLetters]
+          properties:
+            queued: { type: integer, description: Jobs waiting, at most one per alarm plus value refreshes }
+            coalesced: { type: integer, description: State changes merged into a waiting job }
+            dropped: { type: integer, description: Intermediate writes dropped at the safety limit (never a pick-up) }
+            deadLetters: { type: integer, description: Writes given up (retries used up or a permanent error) }
     Quality:
       type: integer
       enum: [0, 1, 2, 3, 4]

@@ -799,6 +799,156 @@ describe('AlarmEngineService', () => {
     expect(f.host.droppedWrites()).toBeGreaterThanOrEqual(5);
   });
 
+  describe('per-alarm coalescing of the write queue', () => {
+    /** Blocks the queue head until `release()`: everything queued meanwhile waits. */
+    const gate = async (f: Fixture) => {
+      await f.host.flush();
+      let release!: () => void;
+      const open = new Promise<void>((r) => (release = r));
+      (f.host as any).enqueue('gate', () => open);
+      await new Promise((r) => setImmediate(r)); // the gate job is running now
+      return release;
+    };
+
+    it('keeps one job per alarm: pick-up, ack and drop-out are merged, each with its real time', async () => {
+      const f = await make();
+      const release = await gate(f);
+      for (const n of ['pickup', 'ack', 'dropout', 'recordExtreme']) f.instances[n]!.mockClear();
+      await step(f, 'm1', 'v_an', 150); // pick-up
+      const tPick = f.now.t;
+      await step(f, 'm1', 'v_an', 160);
+      await step(f, 'm1', 'v_an', 170);
+      const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+      (f.host as any).handle(f.host.engine.ack(snap.key, f.now.t + 500));
+      const tAck = f.now.t + 500;
+      await step(f, 'm1', 'v_an', 90); // drop-out
+      const tDrop = f.now.t;
+      // one job for the alarm, however many changes happened
+      const alarmId = (f.host as any).meta.get(snap.key).id as string;
+      const jobs = (f.host as any).queue.filter((j: { alarmId?: string }) => j.alarmId === alarmId);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].steps.map((x: { kind: string }) => x.kind)).toEqual(
+        expect.arrayContaining(['pickup', 'ack', 'dropout']),
+      );
+      expect(f.host.coalescedWrites()).toBeGreaterThanOrEqual(2);
+      expect(f.instances['pickup']).not.toHaveBeenCalled();
+      f.log.length = 0;
+      release();
+      await f.host.flush();
+      const writes = f.log.filter((l) => /^write:(pickup|ack|dropout)$/.test(l));
+      expect(writes).toEqual(['write:pickup', 'write:ack', 'write:dropout']);
+      expect((f.instances['pickup']!.mock.calls[0]![0] as { at: Date }).at.getTime()).toBe(tPick);
+      expect((f.instances['ack']!.mock.calls[0]![1] as { at: Date }).at.getTime()).toBe(tAck);
+      expect(f.instances['dropout']!.mock.calls[0]![1].getTime()).toBe(tDrop);
+      // the latest extreme is stored once, not once per change
+      expect(f.instances['recordExtreme']!.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('a change that arrives while the alarm job runs opens a new job behind it (order kept)', async () => {
+      const f = await make();
+      await step(f, 'm1', 'v_an', 150);
+      await f.host.flush();
+      let release!: () => void;
+      f.instances['pickup']!.mockClear();
+      f.instances['dropout']!.mockImplementationOnce(
+        () => new Promise<null>((r) => (release = () => r(null))),
+      );
+      const jobsOf = () =>
+        (f.host as any).queue.filter((j: { alarmId?: string }) => j.alarmId !== undefined).length;
+      await step(f, 'm1', 'v_an', 90); // drop-out starts and hangs
+      await new Promise((r) => setImmediate(r));
+      expect(jobsOf()).toBe(1);
+      await step(f, 'm1', 'v_an', 150); // the next episode: a new alarm, a new job
+      expect(jobsOf()).toBe(2);
+      release();
+      await f.host.flush();
+      expect(f.instances['pickup']).toHaveBeenCalledTimes(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('a burst over the hard cap loses no pick-up and keeps real times; only intermediate writes give way', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const picked = new Map<string, number>();
+      const dropped = new Map<string, number>();
+      const n = QUEUE_HARD_CAP + 50;
+      for (let i = 0; i < n; i++) {
+        const id = `alarm-${i}`;
+        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void picked.set(id, 1_000 + i), {
+          creates: id,
+        });
+      }
+      // behind the cap: a create is accepted, a coalesced drop-out joins its alarm's job, a lone ack is dropped
+      expect(f.host.queued()).toBe(n + 1);
+      expect(f.host.droppedWrites()).toBe(0);
+      h.enqueueState(
+        'alarm-3',
+        'dropout',
+        'dropout alarm-3',
+        async () => void dropped.set('alarm-3', 9_999),
+      );
+      h.enqueueState('late', 'ack', 'ack late', async () => undefined);
+      h.enqueueState(
+        'late-create',
+        'pickup',
+        'pickup late',
+        async () => void picked.set('late-create', 7),
+        {
+          creates: 'late-create',
+        },
+      );
+      expect(f.host.droppedWrites()).toBe(1);
+      expect(f.host.queued()).toBe(n + 2);
+      release();
+      await f.host.flush(60_000);
+      expect(f.host.queued()).toBe(0);
+      expect(picked.size).toBe(n + 1);
+      expect(picked.get('alarm-0')).toBe(1_000);
+      expect(picked.get(`alarm-${n - 1}`)).toBe(1_000 + n - 1);
+      expect(dropped.get('alarm-3')).toBe(9_999);
+      expect(f.host.writeStats()).toMatchObject({ queued: 0, dropped: 1, deadLetters: 0 });
+    }, 60_000);
+
+    it('past the step limit the oldest intermediate step gives way, never the pick-up or the drop-out', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (let i = 0; i < 40; i++)
+        h.enqueueState('a', 'ack', `ack${i}`, async () => void ran.push(`ack${i}`));
+      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
+      expect(f.host.droppedWrites()).toBeGreaterThan(0);
+      release();
+      await f.host.flush();
+      expect(ran[0]).toBe('pickup');
+      expect(ran[ran.length - 1]).toBe('dropout');
+      expect(ran.length).toBeLessThanOrEqual(25);
+    });
+
+    it('a failing step is dead-lettered alone, the later steps of the alarm still run', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => {
+        throw Object.assign(new Error('bad'), { code: '22P02' });
+      });
+      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'dropout']);
+      expect(f.host.deadLettered()).toBe(1);
+    });
+  });
+
   it('polls collector events with a cursor and feeds the engine', async () => {
     const f = await make();
     const eventsSince = (f.host as any).history.eventsSince as jest.Mock;

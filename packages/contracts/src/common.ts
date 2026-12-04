@@ -15,4 +15,18 @@ export interface Health {
   db: string;
   live: "up" | "down";
   version: string;
+  /** Alarm engine write-behind queue (absent when the engine is not running). */
+  alarmWrites?: AlarmWriteStats;
+}
+
+/**
+ * Alarm write queue counters since start. `queued` jobs wait (at most one per alarm plus value refreshes),
+ * `coalesced` state changes were merged into a waiting job, `dropped` intermediate writes gave way at the
+ * safety limit (a pick-up never does), `deadLetters` writes were given up (retries used up or a permanent error).
+ */
+export interface AlarmWriteStats {
+  queued: number;
+  coalesced: number;
+  dropped: number;
+  deadLetters: number;
 }
