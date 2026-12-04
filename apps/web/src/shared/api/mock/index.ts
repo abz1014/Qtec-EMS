@@ -2,6 +2,10 @@ import * as engine from './engine';
 import { startMockAlarms } from './alarms';
 import { mockHandlers } from './handlers';
 import { initMockAuth } from './handlers/auth';
+import { fixtureLiveSource } from './fixtures/mockup/handlers';
+
+/** Frame source for the live stream: the fixture's when fixture mode installed one, else the engine. */
+const source = fixtureLiveSource ?? engine;
 
 type Listener = (ev: MessageEvent) => void;
 
@@ -16,10 +20,11 @@ class MockEventSource {
     this.timers.push(
       setTimeout(() => {
         this.onopen?.(new Event('open'));
-        for (const u of engine.backfill()) this.emit('update', u);
-        this.emit('snapshot', engine.snapshot());
+        for (const u of source.backfill()) this.emit('update', u);
+        this.emit('snapshot', source.snapshot());
+        // B1.4: alarm frames
         this.iv = setInterval(() => {
-          for (const u of engine.tick()) this.emit('update', u);
+          for (const u of source.tick()) this.emit('update', u);
         }, 1000);
         this.timers.push(
           setInterval(() => this.emit('ping', {}), 15_000) as unknown as ReturnType<

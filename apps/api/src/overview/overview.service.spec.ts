@@ -92,6 +92,18 @@ describe('OverviewService', () => {
     expect(to.toISOString()).toBe('2026-12-02T19:00:00.000Z');
   });
 
+  it.each([
+    ['00:00:30 PKT', '2026-12-02T19:00:30Z', '2026-12-02T19:00:00.000Z'],
+    ['23:59:30 PKT', '2026-12-03T18:59:30Z', '2026-12-02T19:00:00.000Z'],
+    ['00:00:00 PKT', '2026-12-02T19:00:00Z', '2026-12-02T19:00:00.000Z'],
+  ])('asks for the Karachi day of the given now at %s', async (_label, now, dayStart) => {
+    const { svc, repo } = make();
+    await svc.overview(new Date(now));
+    const [, from, to] = repo.energy.mock.calls[0];
+    expect(from.toISOString()).toBe(dayStart);
+    expect(to.getTime() - from.getTime()).toBe(86_400_000);
+  });
+
   it('honours a configured threshold', async () => {
     const { svc } = make({ thresholdS: 120 });
     const o = await svc.overview(new Date('2026-12-02T10:01:00Z'));
