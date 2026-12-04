@@ -123,59 +123,59 @@ export function GadgetCard(props: GadgetCardProps) {
 
   return (
     <GadgetCsvContext.Provider value={register}>
-    <div className="gadget">
-      <div className="g-head">
-        <div className="g-titles">
-          <div className="g-titlerow">
-            <h2 className="g-title">{title}</h2>
-            {badge && <span className="g-badge">{badge}</span>}
+      <div className="gadget">
+        <div className="g-head">
+          <div className="g-titles">
+            <div className="g-titlerow">
+              <h2 className="g-title">{title}</h2>
+              {badge && <span className="g-badge">{badge}</span>}
+            </div>
+            <div className="g-sub" hidden={!sub}>
+              {sub}
+            </div>
           </div>
-          <div className="g-sub" hidden={!sub}>
-            {sub}
+          <div className="g-tools">
+            {periods.length > 0 && period && (
+              <PeriodSelect periods={periods} value={period} onChange={setPeriod} />
+            )}
+            <button
+              type="button"
+              className="g-ico"
+              title="Maximize"
+              aria-label="Maximize"
+              aria-haspopup="dialog"
+              ref={maxBtn}
+              onClick={() => setMaxed(true)}
+            >
+              <GadgetIcon name="maximize" />
+            </button>
+            <PopMenu
+              label="Gadget menu"
+              triggerClass="g-ico"
+              trigger={<GadgetIcon name="menu" />}
+              items={items}
+            />
           </div>
         </div>
-        <div className="g-tools">
-          {periods.length > 0 && period && (
-            <PeriodSelect periods={periods} value={period} onChange={setPeriod} />
-          )}
-          <button
-            type="button"
-            className="g-ico"
-            title="Maximize"
-            aria-label="Maximize"
-            aria-haspopup="dialog"
-            ref={maxBtn}
-            onClick={() => setMaxed(true)}
+        <div className="g-body">{children(period, { maximized: false })}</div>
+        {maxed && (
+          <MaximizeOverlay
+            title={title}
+            badge={badge}
+            subtitle={sub}
+            periods={periods}
+            period={period}
+            onPeriodChange={setPeriod}
+            csv={csv}
+            onDownload={exportCsv}
+            detail={detail}
+            onClose={() => setMaxed(false)}
+            openerRef={maxBtn}
           >
-            <GadgetIcon name="maximize" />
-          </button>
-          <PopMenu
-            label="Gadget menu"
-            triggerClass="g-ico"
-            trigger={<GadgetIcon name="menu" />}
-            items={items}
-          />
-        </div>
+            {children(period, { maximized: true })}
+          </MaximizeOverlay>
+        )}
       </div>
-      <div className="g-body">{children(period, { maximized: false })}</div>
-      {maxed && (
-        <MaximizeOverlay
-          title={title}
-          badge={badge}
-          subtitle={sub}
-          periods={periods}
-          period={period}
-          onPeriodChange={setPeriod}
-          csv={csv}
-          onDownload={exportCsv}
-          detail={detail}
-          onClose={() => setMaxed(false)}
-          openerRef={maxBtn}
-        >
-          {children(period, { maximized: true })}
-        </MaximizeOverlay>
-      )}
-    </div>
     </GadgetCsvContext.Provider>
   );
 }
