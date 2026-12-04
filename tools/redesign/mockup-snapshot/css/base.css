@@ -1,0 +1,52 @@
+/*
+ * Q-Tech EMS mockup tokens. Token NAMES mirror apps/web/src/design/tokens.css where sensible.
+ * Brand = Q-Tech GREEN (white + green). Light theme only.
+ * NOTE: --brand #41934A sampled from the official logo (white on it = 3.82:1, large text only; top bar uses --brand-dark 5.04:1).
+ */
+:root {
+  color-scheme: light;
+  --ground: #eff2f8; --surface: #ffffff; --head: #f3f5fa;
+  --ink: #1a2230; --muted: #5f6b7d; --muted-2: #5d6978;
+  --hairline: rgb(16 24 40 / 0.1); --hairline-soft: rgb(16 24 40 / 0.06); --line-solid: #d5dbe6;
+
+  --brand: #41934A; --brand-dark: #377D3F; --brand-light: #B3D4B7; --brand-bg: #ECF4ED; --brand-black: #111111; --brand-grey: #5A5A5A; --brand-ink: #ffffff;
+
+  --ok: #2e9d63; --ok-text: #1f7a49; --ok-bg: #e6f5ec;
+  --warn: #c98c14; --warn-text: #8c5e00; --warn-bg: #fff3d6;
+  --bad: #d14b4b; --bad-text: #b03030; --bad-bg: #fbe8e8;
+  --nd: #728095; --info: #3f82db; --info-bg: #e6f0fc;
+  --p-hi: #da5a5a; --p-med: #e6a423; --p-lo: #4f86d9;
+
+  --s1: #2E9E48; --s2: #3e78c2; --s3: #e6a423; --s4: #6b7788; --s5: #8a63c9; --s6: #1f9e9a;
+
+  --r-sm: 4px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
+  --sh: 0 1px 2px rgb(16 24 40 / 0.08), 0 4px 14px rgb(16 24 40 / 0.1);
+
+  --topbar-h: 42px; --lib-w: 300px; --lib-w-collapsed: 44px;
+  --font: "Segoe UI", Arial, Helvetica, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/1.35 var(--font); color: var(--ink); background: var(--ground); overflow: hidden; }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: inherit; }
+.ico { display: block; }
+:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+.no-scroll { overflow: hidden; }
+
+/* toasts and popup menus */
+#toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 3000; pointer-events: none; }
+.toast { background: #263238; color: #fff; padding: 9px 16px; border-radius: var(--r-md); box-shadow: var(--sh); font-size: 13px; transition: opacity .3s; }
+.toast.out { opacity: 0; }
+.ctxmenu { position: fixed; z-index: 2500; min-width: 170px; background: #fff; border: 1px solid var(--line-solid); border-radius: var(--r-md); box-shadow: var(--sh); padding: 4px; }
+.ctxmenu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
+.ctxmenu button:hover { background: var(--brand-bg); }
+.ctxmenu button.danger { color: var(--bad-text); }
+.ctxmenu .sep { height: 1px; background: var(--hairline); margin: 4px 0; }
+.btn-ghost { background: #fff; border: 1px solid var(--line-solid); border-radius: var(--r-sm); padding: 5px 12px; font-size: 13px; }
+.btn-ghost:hover { border-color: var(--brand); color: var(--brand-dark); }
+.placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 24px; }
+.ph-title { font-size: 22px; font-weight: 600; color: var(--brand-dark); }
+.ph-sub { margin-top: 6px; font-size: 13px; }
+.ph-wrap { height: 100%; min-height: 280px; max-height: 420px; display: flex; flex-direction: column; }
+.ph-wrap > .gadget { flex: 1; }
