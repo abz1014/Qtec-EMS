@@ -35,7 +35,7 @@ const DEMO_NODES: HierarchyDoc['nodes'] = [
   },
   {
     id: 'main',
-    parentId: 'site1',
+    parentId: 'tx1',
     kind: 'meter',
     name: 'Main Incomer',
     deviceId: 'mtr-10',
@@ -43,7 +43,7 @@ const DEMO_NODES: HierarchyDoc['nodes'] = [
   },
   {
     id: 'prod',
-    parentId: 'site1',
+    parentId: 'tx1',
     kind: 'area',
     name: 'Production',
     deviceId: null,
@@ -67,7 +67,7 @@ const DEMO_NODES: HierarchyDoc['nodes'] = [
   },
   {
     id: 'util',
-    parentId: 'site1',
+    parentId: 'tx1',
     kind: 'area',
     name: 'Utilities',
     deviceId: null,

@@ -4,7 +4,6 @@ import sql from 'mssql';
 import { MssqlAppDb, MssqlParam, MssqlTx, TypedParam, big, json, nv } from './mssql-app-db';
 import {
   AckActor,
-  ALARM_SELECT_COLS,
   AlarmAckOutcome,
   AlarmExtremePhaseDb,
   AlarmInstanceRecord,
@@ -29,6 +28,7 @@ import {
   NewAlarmRuleInput,
   NewTransitionInput,
   PICKUP_TS,
+  alarmSelectCols,
   PRIORITY_RANK_CASE,
   RULE_SELECT_COLS,
   RuleRow,
@@ -65,7 +65,11 @@ const MS: SqlDialect = {
   text: (v) => nv(v),
   float: (v) => flt(v),
   inList: (col, values, add) => `${col} IN (${values.map((v) => add(v)).join(', ')})`,
+  // style 126 prints the datetime2(6) fraction in full (6 digits); style 127 reads the trailing Z back.
+  tsKey: (e) => `CONVERT(varchar(30), ${e}, 126) + 'Z'`,
+  tsParam: (ph) => `CONVERT(datetime2(6), ${ph}, 127)`,
 };
+const ALARM_SELECT_COLS = alarmSelectCols(MS);
 
 /** 2627 unique constraint, 2601 unique index. */
 const isUniqueViolation = (err: unknown): boolean => {
@@ -333,7 +337,7 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
         });
         return { kind: 'existing', alarm: (await this.get(existing.id)) as AlarmInstanceRecord };
       }
-      const id = randomUUID();
+      const id = i.id ?? randomUUID();
       try {
         await this.db.transaction(async (tx) => {
           await tx.execute(
@@ -417,6 +421,7 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
   async recordExtreme(
     id: string,
     e: { value: number; phase: AlarmExtremePhaseDb | null; at: Date },
+    opts?: { transition?: boolean },
   ): Promise<AlarmInstanceRecord | null> {
     const ok = await this.db.transaction(async (tx) => {
       const rows = await tx.query<{ site_id: string }>(
@@ -426,13 +431,15 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
         [id, flt(e.value), e.at, e.phase],
       );
       if (!rows[0]) return false;
-      await insertTransition(tx, {
-        alarmId: id,
-        siteId: rows[0].site_id,
-        kind: 'extreme',
-        value: e.value,
-        at: e.at,
-      });
+      if (opts?.transition !== false) {
+        await insertTransition(tx, {
+          alarmId: id,
+          siteId: rows[0].site_id,
+          kind: 'extreme',
+          value: e.value,
+          at: e.at,
+        });
+      }
       return true;
     });
     return ok ? this.get(id) : null;
@@ -572,6 +579,33 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
     return Number(rows[0]?.n ?? 0);
   }
 
+  async pickupCounts(ids: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (ids.length === 0) return out;
+    const rows = await this.db.query<{ id: string; n: number }>(
+      `SELECT a.id AS id, COUNT(t.id) AS n FROM app.alarm a
+         LEFT JOIN app.alarm_transition t ON t.alarm_id = a.id AND t.kind = 'pickup'
+        WHERE a.id IN (${ids.map((_, i) => `@p${i + 1}`).join(', ')}) GROUP BY a.id`,
+      [...ids],
+    );
+    for (const r of rows) out.set(r.id, Math.max(1, Number(r.n)));
+    return out;
+  }
+
+  async occurrenceCounts(siteId: string): Promise<Map<string, number>> {
+    const rows = await this.db.query<{
+      rule_id: string | null;
+      device_id: string;
+      level: string;
+      n: number;
+    }>(
+      `SELECT rule_id AS rule_id, device_id, level, COUNT(*) AS n FROM app.alarm
+        WHERE site_id = @p1 GROUP BY rule_id, device_id, level`,
+      [siteId],
+    );
+    return new Map(rows.map((r) => [`${r.rule_id ?? ''}|${r.device_id}|${r.level}`, Number(r.n)]));
+  }
+
   async listActive(siteId: string): Promise<AlarmInstanceRecord[]> {
     const rows = await this.db.query<AlarmRow>(
       `SELECT ${ALARM_SELECT_COLS} FROM app.alarm a WHERE a.site_id = @p1 AND a.state = 'active'
@@ -596,7 +630,10 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
     const last = items[items.length - 1];
     return {
       items,
-      next: rows.length > limit && last ? { lastPickupAt: last.lastPickupAt, id: last.id } : null,
+      next:
+        rows.length > limit && last
+          ? { lastPickupAt: last.lastPickupAt, lastPickupKey: last.lastPickupKey, id: last.id }
+          : null,
     };
   }
 

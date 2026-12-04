@@ -97,9 +97,9 @@ describe('editing and saving', () => {
     expect(names()).toEqual(before);
     // keyboard selection and indent
     fireEvent.keyDown(tree, { key: 'ArrowRight', altKey: true }); // Utilities into Production (area in area)
-    expect(node('Utilities')).toHaveAttribute('aria-level', '3');
+    expect(node('Utilities')).toHaveAttribute('aria-level', '5');
     fireEvent.keyDown(tree, { key: 'ArrowLeft', altKey: true });
-    expect(node('Utilities')).toHaveAttribute('aria-level', '2');
+    expect(node('Utilities')).toHaveAttribute('aria-level', '4');
 
     fireEvent.click(btn('Delete')); // has children: confirm first
     const dlg = await screen.findByRole('dialog', { name: 'Delete node' });
@@ -112,7 +112,8 @@ describe('editing and saving', () => {
   it('only one total meter per parent: the checkbox explains why it is off', async () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
-    fireEvent.click(btn('Place Workshop')); // goes inside the selected site root, which has a total
+    clickNode('Transformer 1'); // the demo incomer sits under the transformer
+    fireEvent.click(btn('Place Workshop')); // goes inside the selected transformer, which has a total
     expect(screen.getByLabelText(/Measures the total of/)).toBeDisabled();
     expect(screen.getByText('"Main Incomer" is already the total meter here')).toBeInTheDocument();
     clickNode('Main Incomer');
@@ -367,14 +368,77 @@ describe('supply, transformer, ratings and icons', () => {
     expect(screen.getByText('Enter a number')).toBeInTheDocument();
   });
 
+  it('bad rating text blocks Save with a reason and clears once fixed', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Transformer One' } }); // dirty
+    expect(isOff(btn('Save'))).toBe(false);
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(isOff(btn('Save'))).toBe(true);
+    expect(screen.getAllByText(/Fix the rating/).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '1250' } });
+    expect(isOff(btn('Save'))).toBe(false);
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    clickNode('Production'); // leaving the box drops the block (its text is gone)
+    expect(isOff(btn('Save'))).toBe(false);
+  });
+
+  it('the rating text follows the value when it changes from outside (import)', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '2000' } });
+    fireEvent.click(btn('Import JSON'));
+    const dlg = await screen.findByRole('dialog', { name: 'Import hierarchy' });
+    fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), {
+      target: {
+        value: JSON.stringify({
+          siteId: 'site1',
+          nodes: [
+            { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant' },
+            { id: 'grid', parentId: 'site1', kind: 'supply', name: 'Utility Supply' },
+            {
+              id: 'tx1',
+              parentId: 'grid',
+              kind: 'transformer',
+              name: 'Transformer 1',
+              ratingKva: 500,
+            },
+          ],
+        }),
+      },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Import' }));
+    clickNode('Transformer 1');
+    expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('500');
+  });
+
+  it('icon picker: roving tabindex and arrow keys select', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    const radios = () => screen.getAllByRole('radio');
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: 'Default' })).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Default' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('radio', { name: 'Motor' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Motor' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('radio', { name: 'Default' })).toHaveAttribute('tabindex', '-1');
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Motor' }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Default' }), { key: 'ArrowLeft' }); // wraps
+    expect(screen.getByRole('radio', { name: 'Generic' })).toBeChecked();
+  });
+
   it('icon select round trips through save for area, feeder and meter only', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);
     await ready();
     clickNode('Transformer 1');
-    expect(screen.queryByLabelText('Icon')).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Icon' })).toBeNull();
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'fan' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Fan' }));
     fireEvent.click(btn('Save'));
     await screen.findByText('Saved as revision 2.');
     const put = calls.find((c) => c.method === 'PUT' && c.path === '/hierarchy')!;
@@ -384,7 +448,7 @@ describe('supply, transformer, ratings and icons', () => {
       )!.icon,
     ).toBe('fan');
     clickNode('Production');
-    expect(screen.getByLabelText('Icon')).toHaveValue('fan');
+    expect(screen.getByRole('radio', { name: 'Fan' })).toBeChecked();
   });
 
   it('shows the server message for a 422 rating_not_allowed and a 400 schema error', async () => {
@@ -392,7 +456,7 @@ describe('supply, transformer, ratings and icons', () => {
     wrap(qc, <HierarchyPage />);
     await ready();
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'pump' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Pump' }));
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -424,7 +488,7 @@ describe('supply, transformer, ratings and icons', () => {
         json({ statusCode: 400, error: 'Bad Request', message: 'nodes.3.ratingKv: too big' }, 400),
       ),
     );
-    fireEvent.change(screen.getByLabelText('Icon'), { target: { value: 'motor' } }); // edit clears the marks
+    fireEvent.click(screen.getByRole('radio', { name: 'Motor' })); // edit clears the marks
     fireEvent.click(btn('Save'));
     expect(
       await screen.findByText(/could not read the hierarchy: nodes.3.ratingKv/),

@@ -1,3 +1,28 @@
 # Paths of the incidents feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/incidents.ts in packages/contracts.
-paths: {}
+paths:
+  /incidents:
+    get:
+      summary: Incidents (correlated alarm groups), newest first
+      description: |
+        Query: `open` (`true|false`), `from`, `to` (on the start), `cursor`, `limit` (1 to 200, default 50).
+        Keyset `(started at, id)`. Type `IncidentListResponse`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200': { description: IncidentListResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}:
+    get:
+      summary: One incident with the ids of its alarms
+      description: Type `IncidentDetailDto`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: IncidentDetailDto }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }

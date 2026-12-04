@@ -1,4 +1,5 @@
 import {
+  ALARM_CATEGORIES,
   ALARM_KIND_INFO,
   AlarmCountsDto,
   AlarmTransitionKind,
@@ -15,8 +16,14 @@ import {
  * - ids are API-generated uuids; every timestamp is supplied by the caller (`at`), never `now()`, so keyset
  *   cursors round-trip exactly (JS dates carry milliseconds, which is what is stored).
  * - occurrences: one `app.alarm` row per occurrence (pick-up to clear). ISA-18.2-lite state is derived (AD-B13).
- * - peak value: `extreme_value` is the only source on read. Writes also mirror `peak_value` so the W5 code that
- *   still reads it keeps working until B1.10 retires it.
+ * - peak value: `extreme_value` is the only source on read. Writes also mirror `peak_value`: the W5 screens (kept
+ *   until wave 4) still read it through `/alarms/active` and `/alarms/history`, so it stays (B1.10 decision), and
+ *   so does the legacy partial unique index on doc-less W5 rules.
+ * - occurrences (AD-B3), column-free: a live alarm carries the engine pick-up count of its key (rows plus re-arms,
+ *   restored at start-up from `occurrenceCounts`); a stored row reports `pickupCounts` = 1 plus the re-arm
+ *   pick-ups (`pickup` transitions on an already active row) written on it.
+ * - keyset keys are microsecond-exact strings (`lastPickupKey`, ISO UTC with 6 fraction digits) so legacy rows
+ *   with microsecond timestamps never skip or repeat at a page boundary.
  * - SQL never reads inside JSON columns (portability rule); JSON is parsed in TypeScript.
  */
 
@@ -43,15 +50,8 @@ export const ALARM_DB_KINDS = [
 ] as const;
 export type AlarmDbKind = (typeof ALARM_DB_KINDS)[number];
 
-/** DB CHECK values of `category` (plan rev 3 section 4.1.1). Not the same list as contracts `ALARM_CATEGORIES`. */
-export const ALARM_DB_CATEGORIES = [
-  'power_quality',
-  'energy',
-  'asset',
-  'diagnostics',
-  'system_health',
-  'general',
-] as const;
+/** DB CHECK values of `category`: the contracts list (aligned with the DB in B1.7). */
+export const ALARM_DB_CATEGORIES = ALARM_CATEGORIES;
 export type AlarmDbCategory = (typeof ALARM_DB_CATEGORIES)[number];
 
 /** `info` is new in v2 (the W5 contract type has three). */
@@ -237,6 +237,8 @@ export interface AlarmInstanceRecord {
   startedAt: Date;
   /** `last_pickup_at`, falling back to `started_at` for W5 rows written without it. */
   lastPickupAt: Date;
+  /** The same instant as an ISO UTC string with microseconds (exact keyset key). */
+  lastPickupKey: string;
   clearedAt: Date | null;
   lastValue: number | null;
   /** The setpoint that was crossed (W5 column `threshold`). */
@@ -261,6 +263,8 @@ export interface AlarmInstanceRecord {
 }
 
 export interface AlarmPickupInput {
+  /** Optional pre-generated uuid for a new row (the engine host assigns it before the write so frames carry it). */
+  id?: string;
   siteId: string;
   /** null for rules that no longer exist (history outlives rules). */
   ruleId: string | null;
@@ -313,13 +317,16 @@ export interface AlarmListFilter {
   kind?: AlarmDbKind[];
   /** Already merged: explicit device ids plus the devices of a node filter (resolved by the service). */
   deviceIds?: string[];
+  /** W5 history filters: stored state and acknowledged or not. */
+  state?: 'active' | 'cleared';
+  acknowledged?: boolean;
   /** Free text over device id, tag key and rule name (case-insensitive). */
   q?: string;
   /** Bounds on `last_pickup_at`. */
   from?: Date;
   to?: Date;
-  /** Keyset position: the last item of the previous page. */
-  after?: { lastPickupAt: Date; id: string };
+  /** Keyset position: the last item of the previous page (`lastPickupKey` wins over `lastPickupAt` when present). */
+  after?: { lastPickupAt: Date; lastPickupKey?: string; id: string };
   /** 1 .. ALARM_LIST_MAX (default 25). */
   limit?: number;
   /** Clock for shelved and recent; default `new Date()`. */
@@ -329,7 +336,7 @@ export interface AlarmListFilter {
 export interface AlarmListPage {
   items: AlarmInstanceRecord[];
   /** Pass back as `after`; null on the last page. */
-  next: { lastPickupAt: Date; id: string } | null;
+  next: { lastPickupAt: Date; lastPickupKey: string; id: string } | null;
 }
 
 export interface AlarmTransitionRecord {
@@ -400,6 +407,8 @@ export abstract class AlarmInstanceRepository {
   abstract recordExtreme(
     id: string,
     extreme: { value: number; phase: AlarmExtremePhaseDb | null; at: Date },
+    /** `transition: false` stores the value without an `extreme` transition row (default true). */
+    opts?: { transition?: boolean },
   ): Promise<AlarmInstanceRecord | null>;
   /** Allowed in active_* and rtn_unacked; acking rtn_unacked gives `normal`. */
   abstract ack(
@@ -430,8 +439,15 @@ export abstract class AlarmInstanceRepository {
     at: Date,
   ): Promise<AlarmInstanceRecord | null>;
   abstract setChattering(id: string, chattering: boolean): Promise<void>;
-  /** Number of occurrences (rows) of the same (rule, device, level) as `id`, including it. */
+  /** Occurrences of the alarm of `id` (see the header: rows plus re-arm pick-ups). */
   abstract occurrences(id: string): Promise<number>;
+  /**
+   * Pick-ups written on each row: 1 for the pick-up that opened it plus one per re-arm (at least 1, also for W5 rows
+   * that have no transitions). One indexed query by row id; ids that do not exist are absent.
+   */
+  abstract pickupCounts(ids: readonly string[]): Promise<Map<string, number>>;
+  /** Stored occurrence rows per alarm key of a site, key `${ruleId ?? ''}|${deviceId}|${level}` (engine start-up). */
+  abstract occurrenceCounts(siteId: string): Promise<Map<string, number>>;
   /** Active rows of a site (engine start-up state). */
   abstract listActive(siteId: string): Promise<AlarmInstanceRecord[]>;
   /** Views of the alarm list; keyset `(last_pickup_at, id)` newest first. */
@@ -518,6 +534,10 @@ export interface SqlDialect {
   float(v: number | null): unknown;
   /** `col IN (...)` for a list of strings; pushes the values through `add`. */
   inList(col: string, values: readonly string[], add: (v: unknown) => string): string;
+  /** SQL text of a timestamp expression as ISO UTC with 6 fraction digits (`2026-12-03T10:00:00.123456Z`). */
+  tsKey(expr: string): string;
+  /** A placeholder holding such a key string, converted to the column type. */
+  tsParam(placeholder: string): string;
 }
 
 /** The expression the list is ordered and paged on. */
@@ -570,6 +590,9 @@ export function buildAlarmWhere(
     where.push(`(a.shelved_until IS NULL OR a.shelved_until <= ${nowRef()})`);
   else if (shelved === 'only') where.push(`a.shelved_until > ${nowRef()}`);
 
+  if (f.state) where.push(`a.state = ${add(d.text(f.state))}`);
+  if (f.acknowledged !== undefined)
+    where.push(f.acknowledged ? 'a.acknowledged_at IS NOT NULL' : 'a.acknowledged_at IS NULL');
   if (f.priority?.length) where.push(d.inList('a.priority', f.priority, add));
   if (f.category?.length) where.push(d.inList('a.category', f.category, add));
   if (f.kind?.length) where.push(d.inList('a.kind', f.kind, add));
@@ -592,16 +615,20 @@ export function buildAlarmWhere(
     );
   }
   if (f.after) {
-    const t = add(f.after.lastPickupAt);
+    const t = f.after.lastPickupKey
+      ? d.tsParam(add(f.after.lastPickupKey))
+      : add(f.after.lastPickupAt);
     where.push(`(${PICKUP_TS} < ${t} OR (${PICKUP_TS} = ${t} AND a.id < ${add(f.after.id)}))`);
   }
   return { where, params, joinRule };
 }
 
-/** Column list of the alarm select (alias `a`). */
-export const ALARM_SELECT_COLS = `a.id, a.site_id, a.rule_id, a.rule_revision, a.kind, a.level, a.category, a.device_id,
+/** Column list of the alarm select (alias `a`) for a dialect. */
+export const alarmSelectCols = (
+  d: SqlDialect,
+): string => `a.id, a.site_id, a.rule_id, a.rule_revision, a.kind, a.level, a.category, a.device_id,
   a.tag_key, a.priority, a.state, a.started_at, COALESCE(a.last_pickup_at, a.started_at) AS last_pickup_at,
-  a.cleared_at, a.last_value, a.threshold, a.unit, a.direction, a.detail, a.extreme_value, a.extreme_at,
+  ${d.tsKey(PICKUP_TS)} AS last_pickup_key, a.cleared_at, a.last_value, a.threshold, a.unit, a.direction, a.detail, a.extreme_value, a.extreme_at,
   a.extreme_phase, a.acknowledged_at, a.acknowledged_by, a.ack_note, a.shelved_until, a.shelved_by, a.shelve_note,
   a.suppressed, a.incident_id, a.chattering, a.revision`;
 
@@ -620,6 +647,7 @@ export interface AlarmRow {
   state: 'active' | 'cleared';
   started_at: Date;
   last_pickup_at: Date;
+  last_pickup_key: string;
   cleared_at: Date | null;
   last_value: number | null;
   threshold: number | null;
@@ -669,6 +697,7 @@ export const toAlarmInstance = (r: AlarmRow): AlarmInstanceRecord => ({
   ackState: deriveAckState(r.state, r.acknowledged_at),
   startedAt: r.started_at,
   lastPickupAt: r.last_pickup_at,
+  lastPickupKey: r.last_pickup_key,
   clearedAt: r.cleared_at,
   lastValue: r.last_value,
   setpoint: r.threshold,

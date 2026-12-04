@@ -1,0 +1,144 @@
+/* Setup pages of K2 (Tariff, Weather location): a white card with the brand top rule, as the Setup home cards. */
+.ems-v2 .k2-page {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.ems-v2 .k2-card {
+  background: var(--surface);
+  border-top: 3px solid var(--brand);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh);
+  padding: 12px 15px 15px;
+}
+.ems-v2 .k2-card + .k2-card {
+  margin-top: 8px;
+}
+.ems-v2 .k2-title {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--ink);
+}
+.ems-v2 .k2-sub {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ems-v2 .k2-h {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ems-v2 .k2-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.ems-v2 .k2-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ems-v2 .k2-row .q-field {
+  min-width: 120px;
+}
+.ems-v2 .k2-note {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ems-v2 .k2-readonly {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  background: var(--head);
+  color: var(--muted);
+}
+.ems-v2 .k2-msg {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.ems-v2 .k2-msg.bad {
+  color: var(--bad-text);
+}
+.ems-v2 .k2-msg.ok {
+  color: var(--ok-text);
+}
+.ems-v2 .k2-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ems-v2 .k2-strip {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 1px;
+  margin: 6px 0 2px;
+}
+.ems-v2 .k2-strip i {
+  height: 10px;
+  background: var(--brand-bg);
+  border: 1px solid var(--line-solid);
+}
+.ems-v2 .k2-strip i.on {
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
+}
+.ems-v2 .k2-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ems-v2 .k2-tbl th,
+.ems-v2 .k2-tbl td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.ems-v2 .k2-tbl th {
+  font-weight: 600;
+  background: var(--head);
+}
+.ems-v2 .k2-state {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.ems-v2 .k2-state.ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+@media (max-width: 639px) {
+  .ems-v2 .k2-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ems-v2 .k2-title {
+    font-size: 19px;
+  }
+}
+
+.ems-v2 .k2-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ems-v2 .k2-head .k2-state {
+  margin-left: 0;
+}

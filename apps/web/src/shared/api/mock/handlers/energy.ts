@@ -58,6 +58,7 @@ function nodeEnergy(q: URLSearchParams) {
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
   );
+  // like the API: historical energy keeps retired meters (DOC-003)
   const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter(Boolean));
   const out: NodeEnergy = {

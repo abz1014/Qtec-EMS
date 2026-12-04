@@ -12,6 +12,7 @@ export const SYSTEM_RULE_IDS = {
   enginePaused: 'sys.engine_paused',
   writeFailures: 'sys.write_failures',
   chattering: 'sys.chattering',
+  ruleUnresolved: 'sys.rule_unresolved',
   demandPeakReset: 'sys.demand_peak_reset',
 } as const;
 
@@ -96,7 +97,7 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       check: 'collector_stop',
     },
     {
-      ...base(SYSTEM_RULE_IDS.enginePaused, 'Alarm engine paused', 'high'),
+      ...base(SYSTEM_RULE_IDS.enginePaused, 'Alarm evaluation paused', 'info'),
       type: 'system',
       check: 'engine_paused',
     },
@@ -109,6 +110,11 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       ...base(SYSTEM_RULE_IDS.chattering, 'Alarm chattering', 'info'),
       type: 'system',
       check: 'chattering',
+    },
+    {
+      ...base(SYSTEM_RULE_IDS.ruleUnresolved, 'Rule has no meters to evaluate', 'info'),
+      type: 'system',
+      check: 'rule_unresolved',
     },
     {
       // M6: the meter's peak demand register dropped by more than 50 %, i.e. it was reset.

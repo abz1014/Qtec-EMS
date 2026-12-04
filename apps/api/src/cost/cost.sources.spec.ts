@@ -62,3 +62,43 @@ describe('resolveCostDevices', () => {
     expect(r.warnings).toEqual(['total meter d-hall is retired; using sum of children']);
   });
 });
+
+describe('resolveCostDevices: supply with more than one transformer', () => {
+  const base: N[] = [
+    n('site', null, 'site'),
+    n('sup', 'site', 'supply'),
+    n('tx1', 'sup', 'transformer'),
+    n('i1', 'tx1', 'meter', 'd-i1', true),
+    n('a', 'tx1', 'meter', 'd-a'),
+    n('tx2', 'sup', 'transformer'),
+    n('i2', 'tx2', 'meter', 'd-i2', true),
+    n('b', 'tx2', 'meter', 'd-b'),
+  ];
+  it('two transformers give I1 + I2, not only the first incomer', () => {
+    expect(resolveCostDevices(base, [], []).deviceIds).toEqual(['d-i1', 'd-i2']);
+    expect(resolveCostDevices(base, [], ['sup']).deviceIds).toEqual(['d-i1', 'd-i2']);
+  });
+  it('the site Total wins over the incomers whatever the node order (no double count)', () => {
+    const t = n('t', 'site', 'meter', 'd-t', true);
+    expect(resolveCostDevices([...base, t], [], []).deviceIds).toEqual(['d-t']);
+    expect(
+      resolveCostDevices([base[0]!, base[1]!, base[2]!, base[3]!, t, ...base.slice(4)], [], [])
+        .deviceIds,
+    ).toEqual(['d-t']);
+  });
+  it('an area with its own Total and a transformer incomer reads as the Total', () => {
+    const nodes = [
+      n('site', null, 'site'),
+      n('ar', 'site', 'area'),
+      n('tx', 'ar', 'transformer'),
+      n('i', 'tx', 'meter', 'd-i', true),
+      n('t', 'ar', 'meter', 'd-t', true),
+    ];
+    expect(resolveCostDevices(nodes, [], ['ar']).deviceIds).toEqual(['d-t']);
+  });
+  it('a retired incomer falls back to the meters below it, with a warning', () => {
+    const r = resolveCostDevices(base, [{ id: 'd-i2' }], []);
+    expect(r.deviceIds).toEqual(['d-i1', 'd-b']);
+    expect(r.warnings.join()).toContain('d-i2');
+  });
+});

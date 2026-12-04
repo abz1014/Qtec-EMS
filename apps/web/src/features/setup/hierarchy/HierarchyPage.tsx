@@ -8,24 +8,24 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useDisabledReason } from '@/app/auth';
 import {
-  Button,
-  Dialog,
-  EmptyState,
-  Field,
-  Panel,
-  Pill,
-  Select,
-  Skeleton,
-  TextInput,
-} from '@/design';
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import { useDisabledReason } from '@/app/auth';
+import { Button, Dialog, EmptyState, Field, Panel, Pill, Skeleton, TextInput } from '@/design';
+import { LoadIcon } from '@/design/icons';
 import { errorText } from '@/features/account/errors';
 import { ApiError, api } from '@/shared/api/client';
 import { hierarchyKey, useHierarchy, useSaveHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
+import './iconPicker.css';
 import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
@@ -128,6 +128,17 @@ export function HierarchyEditor({
   const [baseSig, setBaseSig] = useState(() => signature(toEditNodes(hierarchy.nodes)));
   const [rev, setRev] = useState(hierarchy.revision);
   const [selected, setSelected] = useState<string | null>(null);
+  /** Rating boxes whose text is not a number: Save is blocked until they are fixed or cleared. */
+  const [ratingBadIds, setRatingBadIds] = useState<ReadonlySet<string>>(new Set());
+  const setRatingBad = useCallback((id: string, bad: boolean) => {
+    setRatingBadIds((cur) => {
+      if (cur.has(id) === bad) return cur;
+      const next = new Set(cur);
+      if (bad) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const [serverIssues, setServerIssues] = useState<HierarchyIssue[]>([]);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -315,11 +326,13 @@ export function HierarchyEditor({
         : null);
   const saveReason =
     writeReason ??
-    (problems.length > 0
-      ? `Fix ${plural(problems.length, 'problem')} first`
-      : !dirty
-        ? 'No changes to save'
-        : null);
+    (ratingBadIds.size > 0
+      ? 'Fix the rating (a number) or clear it first'
+      : problems.length > 0
+        ? `Fix ${plural(problems.length, 'problem')} first`
+        : !dirty
+          ? 'No changes to save'
+          : null);
 
   const doSave = async () => {
     if (saveReason || busy) return;
@@ -758,6 +771,8 @@ export function HierarchyEditor({
                   {takesRating(sel.kind, 'ratingKv') && (
                     <RatingField
                       key={`${sel.id}-kv`}
+                      id={`${sel.id}-kv`}
+                      onValidity={setRatingBad}
                       label="Rating (kV)"
                       value={sel.ratingKv}
                       readOnly={!writable}
@@ -767,6 +782,8 @@ export function HierarchyEditor({
                   {takesRating(sel.kind, 'ratingKva') && (
                     <RatingField
                       key={`${sel.id}-kva`}
+                      id={`${sel.id}-kva`}
+                      onValidity={setRatingBad}
                       label="Rating (kVA)"
                       value={sel.ratingKva}
                       readOnly={!writable}
@@ -774,28 +791,11 @@ export function HierarchyEditor({
                     />
                   )}
                   {takesIcon(sel.kind) && (
-                    <Field label="Icon">
-                      <Select
-                        value={sel.icon ?? ''}
-                        disabled={!writable}
-                        onChange={(e) =>
-                          edit(
-                            setIcon(
-                              nodes,
-                              sel.id,
-                              e.target.value === '' ? undefined : (e.target.value as HierarchyIcon),
-                            ),
-                          )
-                        }
-                      >
-                        <option value="">Default</option>
-                        {HIERARCHY_ICONS.map((i) => (
-                          <option key={i} value={i}>
-                            {ICON_LABEL[i]}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
+                    <IconPicker
+                      value={sel.icon}
+                      disabled={!writable}
+                      onChange={(icon) => edit(setIcon(nodes, sel.id, icon))}
+                    />
                   )}
                   {sel.kind === 'meter' && (
                     <>
@@ -912,20 +912,40 @@ export function HierarchyEditor({
   );
 }
 
-/** Numeric rating box: keeps what the user typed, reports a number (or undefined when emptied). */
-function RatingField({
+/**
+ * Numeric rating box: keeps what the user typed and reports a number (undefined when emptied). Text that is
+ * not a number is reported through `onValidity` so the page blocks Save. When the value changes from
+ * outside (import, take theirs, restore, reload) the text follows it. Bad text lives only in the box: when
+ * another node is selected the box unmounts, the text is dropped and the node keeps its last valid value.
+ */
+export function RatingField({
+  id,
   label,
   value,
   readOnly,
   onChange,
+  onValidity,
 }: {
+  id: string;
   label: string;
   value: number | undefined;
   readOnly: boolean;
   onChange: (v: number | undefined) => void;
+  onValidity: (id: string, bad: boolean) => void;
 }) {
   const [text, setText] = useState(value === undefined ? '' : String(value));
+  const emitted = useRef(value);
+  useEffect(() => {
+    if (value !== emitted.current) {
+      emitted.current = value;
+      setText(value === undefined ? '' : String(value));
+    }
+  }, [value]);
   const bad = text.trim() !== '' && !Number.isFinite(Number(text));
+  useEffect(() => {
+    onValidity(id, bad);
+    return () => onValidity(id, false);
+  }, [id, bad, onValidity]);
   return (
     <Field
       label={label}
@@ -940,11 +960,92 @@ function RatingField({
         onChange={(e) => {
           const t = e.target.value;
           setText(t);
-          if (t.trim() === '') onChange(undefined);
-          else if (Number.isFinite(Number(t))) onChange(Number(t));
+          if (t.trim() === '') {
+            emitted.current = undefined;
+            onChange(undefined);
+          } else if (Number.isFinite(Number(t))) {
+            emitted.current = Number(t);
+            onChange(Number(t));
+          }
         }}
       />
     </Field>
+  );
+}
+
+/**
+ * Load icon of a node on the one-line diagram: an ARIA radio group of previews (`Default` clears it).
+ * Roving tabindex (checked = 0, others = -1); arrow keys move and select, Home/End jump.
+ */
+function IconPicker({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: HierarchyIcon | undefined;
+  disabled: boolean;
+  onChange: (icon: HierarchyIcon | undefined) => void;
+}) {
+  const labelId = useId();
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const options: { key: HierarchyIcon | ''; label: string }[] = [
+    { key: '', label: 'Default' },
+    ...HIERARCHY_ICONS.map((i) => ({ key: i, label: ICON_LABEL[i] })),
+  ];
+  const current = Math.max(
+    0,
+    options.findIndex((o) => o.key === (value ?? '')),
+  );
+  const pick = (i: number) => {
+    const o = options[(i + options.length) % options.length]!;
+    onChange(o.key === '' ? undefined : o.key);
+    refs.current[(i + options.length) % options.length]?.focus();
+  };
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const step =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown'
+        ? 1
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (step !== 0) pick(i + step);
+    else if (e.key === 'Home') pick(0);
+    else if (e.key === 'End') pick(options.length - 1);
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <div className="grid gap-1">
+      <span className="text-sm font-medium" id={labelId}>
+        Icon
+      </span>
+      <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap gap-1.5">
+        {options.map((o, i) => {
+          const checked = i === current;
+          return (
+            <button
+              key={o.key}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              aria-label={o.label}
+              title={o.label}
+              tabIndex={checked ? 0 : -1}
+              disabled={disabled}
+              onClick={() => onChange(o.key === '' ? undefined : o.key)}
+              onKeyDown={(e) => onKey(e, i)}
+              className={`q-hed-icon${checked ? ' is-checked' : ''}`}
+            >
+              <LoadIcon icon={o.key === '' ? 'generic' : o.key} size={24} />
+              <span className="text-xs">{o.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
