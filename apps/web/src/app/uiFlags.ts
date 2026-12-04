@@ -87,6 +87,8 @@ export function tabOfPath(pathname: string): UiTab | null {
     case 'saved-reports':
     case 'setup':
       return first;
+    case '__fidelity': // dev-only fidelity pages render in the Dashboards activity
+      return 'dashboards';
     case 'meters':
       return 'diagrams';
     case 'energy':

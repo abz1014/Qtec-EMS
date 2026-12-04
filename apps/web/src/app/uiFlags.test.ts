@@ -19,6 +19,7 @@ describe('uiFlags', () => {
 
   it('maps paths to their activity', () => {
     expect(tabOfPath('/dashboards/plant-energy/summary')).toBe('dashboards');
+    expect(tabOfPath('/__fidelity/kit-01')).toBe('dashboards');
     expect(tabOfPath('/diagrams/device/m1')).toBe('diagrams');
     expect(tabOfPath('/meters/m1')).toBe('diagrams');
     expect(tabOfPath('/account')).toBe('setup');

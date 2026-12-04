@@ -2,15 +2,34 @@ import { resolve } from 'node:path';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { karachiDayStart } from '../src/overview/overview.service';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
+/**
+ * The wall clock of this suite is one fixed instant (`anchor`): JS `Date` is frozen to it and every
+ * seeded timestamp is derived from it, so the DB's now() never enters the assertions. By default the
+ * anchor is the real current time; OVERVIEW_TEST_NOW_PKT=HH:MM[:SS] pins it to that PKT time of
+ * the current Karachi day (to prove the spec at any time of day, e.g. 00:00:30 or 23:59:30).
+ */
+function resolveAnchor(): Date {
+  const real = new Date();
+  const pin = process.env.OVERVIEW_TEST_NOW_PKT;
+  if (!pin) return real;
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(pin);
+  if (!m) throw new Error(`OVERVIEW_TEST_NOW_PKT must be HH:MM[:SS], got "${pin}"`);
+  return new Date(
+    karachiDayStart(real).getTime() + ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000,
+  );
+}
+
 describe('overview / latest / static web e2e', () => {
   let fixture: Fixture;
   let app: NestFastifyApplication;
-  let expectedKwh: number;
+  let expectedKwh: number | null;
+  const anchor = resolveAnchor();
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -35,33 +54,62 @@ describe('overview / latest / static web e2e', () => {
       // ov-1: older good sample, then a newer good one; ov-2: only an old failed sample.
       await c.query(
         `INSERT INTO sample (time, tag_id, value, quality)
-         SELECT now() - x.age, t.id, x.v, x.q
+         SELECT $1::timestamptz - x.age, t.id, x.v, x.q
            FROM (VALUES ('ov-1', INTERVAL '60 seconds', 1000.0, 0),
                         ('ov-1', INTERVAL '2 seconds', 1500.0, 0),
                         ('ov-2', INTERVAL '2 seconds', NULL, 2)) AS x(dev, age, v, q)
            JOIN tag t ON t.device_id = x.dev AND t.key = 'p_total'`,
+        [anchor.toISOString()],
       );
-      // Counter: one reading per minute from the start of the Karachi day until now, +1000 Wh each.
+      // Counter: k readings at dayStart + 1..k minutes (+1000 Wh each), all inside the current Karachi
+      // day and at least 2 minutes before the anchor, plus one reading at dayStart - 1 min (yesterday, so
+      // its interval belongs to yesterday and the device always has a latest e_act_del, even at k = 0).
+      const dayStart = karachiDayStart(anchor);
+      const minutesSinceDayStart = Math.floor((anchor.getTime() - dayStart.getTime()) / 60_000);
+      const k = Math.max(0, Math.min(60, minutesSinceDayStart - 2));
       await c.query(
         `INSERT INTO counter_reading (time, tag_id, value, quality)
-         SELECT s.t, tg.id, 5000 + 1000 * (row_number() OVER (ORDER BY s.t) - 1), 0
-           FROM (SELECT generate_series(
-                   date_trunc('minute', now()) - make_interval(mins => LEAST(120,
-                     floor(extract(epoch FROM (now() - date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi')) / 60)::int)),
-                   date_trunc('minute', now()), INTERVAL '1 minute') AS t) s
+         SELECT $1::timestamptz + make_interval(mins => CASE WHEN i = 0 THEN -1 ELSE i END),
+                tg.id, 5000 + 1000 * (i - 1), 0
+           FROM generate_series(0, $2::int) AS i
            CROSS JOIN (SELECT id FROM tag WHERE device_id = 'ov-1' AND key = 'e_act_del') tg`,
+        [dayStart.toISOString(), k],
       );
+      const dayEnd = new Date(dayStart.getTime() + 86_400_000);
       await c.query(
-        `SELECT ems_compute_energy(now() - INTERVAL '2 days', now() + INTERVAL '1 hour')`,
+        `SELECT ems_compute_energy($1::timestamptz - INTERVAL '1 day', $2::timestamptz)`,
+        [dayStart.toISOString(), dayEnd.toISOString()],
       );
+      // CALL cannot take bind parameters; the values are ISO instants we generate ourselves.
+      const from = new Date(dayStart.getTime() - 86_400_000).toISOString();
+      const to = new Date(dayEnd.getTime() + 86_400_000).toISOString();
       await c.query(
-        `CALL refresh_continuous_aggregate('energy_1d', now() - INTERVAL '3 days', now() + INTERVAL '2 days')`,
+        `CALL refresh_continuous_aggregate('energy_1d', '${from}'::timestamptz, '${to}'::timestamptz)`,
       );
-      const n = await c.query(`SELECT count(*)::int AS n FROM counter_reading`);
-      expectedKwh = n.rows[0].n - 1; // 1 kWh between consecutive readings
+      expectedKwh = k >= 2 ? k - 1 : null; // 1 kWh between consecutive readings
     } finally {
       await c.end();
     }
+    // Freeze JS Date at the anchor (timers stay real) so the service's `new Date()` is the anchor too.
+    jest.useFakeTimers({
+      now: anchor,
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'requestIdleCallback',
+        'cancelIdleCallback',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
     app = await createApp(
       {
         databaseUrl: fixture.dsn,
@@ -80,6 +128,7 @@ describe('overview / latest / static web e2e', () => {
 
   afterAll(async () => {
     await app?.close();
+    jest.useRealTimers();
     await fixture?.drop();
   });
 
