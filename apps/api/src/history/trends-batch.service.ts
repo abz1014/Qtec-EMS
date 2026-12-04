@@ -47,7 +47,10 @@ export function parseTrendsBatchQuery(q: Record<string, unknown>): TrendsBatchQu
   return { series, from: from!, to: to!, maxPoints: maxPoints! };
 }
 
-export type TrendsBatchSeries = TrendSeriesResult & { axis: 'left' | 'right'; deviceId: string | null };
+export type TrendsBatchSeries = TrendSeriesResult & {
+  axis: 'left' | 'right';
+  deviceId: string | null;
+};
 export type TrendsBatchResponse = TrendBatchResponse;
 
 /** Phase tags behind each virtual key. */
