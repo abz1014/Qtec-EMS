@@ -112,8 +112,7 @@ export function meterBadgesAd3(
     if (a.deviceId === null || seen.has(a.id)) continue;
     seen.add(a.id);
     if (!isCountedAd3(a as CountableAlarm, now)) continue;
-    const rank = RANK[a.priority];
-    if (!rank) continue; // info
+    const rank = RANK[a.priority] ?? 0;
     const cur = out.get(a.deviceId);
     if (!cur) out.set(a.deviceId, { priority: a.priority, letter: LETTER[a.priority]!, count: 1 });
     else {

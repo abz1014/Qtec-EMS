@@ -9,13 +9,20 @@ export interface CountableAlarm {
   suppressed?: boolean;
 }
 
-/** AD-B3: does this alarm count (active, or returned to normal and unacknowledged; not suppressed or shelved)? */
-export function isCountedAd3(a: CountableAlarm, now = Date.now()): boolean {
+type Ad3State = 'counted' | 'shelved' | 'no';
+
+/** The one AD-B3 rule: active or returned-to-normal-unacknowledged; suppressed never; shelved is only tallied. */
+function ad3State(a: CountableAlarm, now: number): Ad3State {
   const active = a.state === 'active';
   const rtnUnacked = a.state === 'cleared' && !a.acknowledgedAt;
-  if (!active && !rtnUnacked) return false;
-  if (a.suppressed) return false;
-  return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
+  if (!active && !rtnUnacked) return 'no';
+  if (a.suppressed) return 'no';
+  return a.shelvedUntil && Date.parse(a.shelvedUntil) > now ? 'shelved' : 'counted';
+}
+
+/** AD-B3: does this alarm count towards a High/Medium/Low figure? `info` is its own bucket, so it does not. */
+export function isCountedAd3(a: CountableAlarm, now = Date.now()): boolean {
+  return a.priority !== 'info' && ad3State(a, now) === 'counted';
 }
 
 /**
@@ -25,19 +32,16 @@ export function isCountedAd3(a: CountableAlarm, now = Date.now()): boolean {
 export function countAlarmsAd3(items: readonly CountableAlarm[], now = Date.now()): AlarmCountsDto {
   const c: AlarmCountsDto = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
   for (const a of items) {
-    const active = a.state === 'active';
-    const acked = !!a.acknowledgedAt;
-    const rtnUnacked = a.state === 'cleared' && !acked;
-    if (!active && !rtnUnacked) continue;
-    if (a.suppressed) continue;
-    if (a.shelvedUntil && Date.parse(a.shelvedUntil) > now) {
+    const st = ad3State(a, now);
+    if (st === 'no') continue;
+    if (st === 'shelved') {
       c.shelved += 1;
       continue;
     }
     if (a.priority === 'high' || a.priority === 'medium' || a.priority === 'low')
       c[a.priority] += 1;
     else if (a.priority === 'info') c.info += 1;
-    if (!acked) c.unacked += 1;
+    if (!a.acknowledgedAt) c.unacked += 1;
   }
   return c;
 }

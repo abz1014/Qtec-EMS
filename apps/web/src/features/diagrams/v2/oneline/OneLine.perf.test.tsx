@@ -57,6 +57,10 @@ describe('render time with 200 meters', () => {
     const l = liveOf(1);
     l.set('d-m1-1', { online: false, lastSeen: null, kw: null, vll: null, iAvg: null, pf: null });
     rerender(<OneLine {...props(1)} live={l} voltageAlarms={[alarm]} />);
+    expect(container.querySelector('.dg-meter.off[data-device="d-m1-1"]')).toBeTruthy();
+    expect(hl()).toBe('d-m1-1');
+    rerender(<OneLine {...props(1)} voltageAlarms={[alarm]} />);
+    expect(container.querySelector('.dg-meter.off[data-device="d-m1-1"]')).toBeNull();
     expect(hl()).toBe('d-m1-1');
   });
 });

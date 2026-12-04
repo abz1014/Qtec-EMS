@@ -40,6 +40,12 @@ export function usePagesUpTo(
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
   const pages = q.data?.pages.length ?? 0;
   useEffect(() => {
+    if (import.meta.env.DEV && hasNextPage && pages >= cap)
+      console.warn(
+        `one-line diagram: alarm list capped at ${cap} pages; older alarms are not read`,
+      );
+  }, [hasNextPage, pages, cap]);
+  useEffect(() => {
     if (hasNextPage && !isFetchingNextPage && pages < cap) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages, cap]);
 }
