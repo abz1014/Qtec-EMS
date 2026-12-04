@@ -1,0 +1,161 @@
+import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { useAlarmDetail } from './hooks';
+import {
+  CATEGORY_LABELS,
+  PRIORITY_LABEL,
+  PRIORITY_LETTER,
+  alarmMessage,
+  areaOf,
+  fmtDuration,
+  fmtIsoDateTime,
+  fmtValueVsLimit,
+  isAcked,
+  kindLabel,
+  trendWindowHref,
+} from './model';
+import type { AlarmV2Dto } from './contract';
+
+const TRANSITION_LABEL: Record<string, string> = {
+  pickup: 'Picked up',
+  dropout: 'Returned to normal',
+  ack: 'Acknowledged',
+  shelve: 'Shelved',
+  unshelve: 'Unshelved',
+  extreme: 'New extreme',
+  suppress: 'Suppressed',
+  unsuppress: 'Unsuppressed',
+};
+
+export interface AlarmDrawerProps {
+  /** The row the user opened; shown at once while the detail loads. */
+  alarm: AlarmV2Dto;
+  now: number;
+  canAck: boolean;
+  onAck: (a: AlarmV2Dto) => void;
+  onClose: () => void;
+}
+
+/** Detail drawer: the alarm, its transitions, and the links to the trend window and the device. */
+export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerProps) {
+  const detail = useAlarmDetail(alarm.id);
+  const a = detail.data?.alarm ?? alarm;
+  const ref = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+
+  const trend = trendWindowHref(a, 'drawer', now);
+  return (
+    <aside
+      ref={ref}
+      className="alarms-drawer"
+      role="dialog"
+      aria-label={`Alarm ${alarmMessage(a)}`}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <header>
+        <span className={`alarms-pri ${PRIORITY_LETTER[a.priority]}`}>
+          {PRIORITY_LETTER[a.priority]}
+        </span>
+        <h2>{alarmMessage(a)}</h2>
+        <button
+          type="button"
+          className="alarms-btn"
+          onClick={onClose}
+          aria-label="Close alarm details"
+        >
+          Close
+        </button>
+      </header>
+      <div className="alarms-dbody">
+        <dl>
+          <dt>Priority</dt>
+          <dd>{PRIORITY_LABEL[a.priority]}</dd>
+          <dt>State</dt>
+          <dd>{a.state === 'active' ? 'Active' : 'Cleared'}</dd>
+          <dt>Meter</dt>
+          <dd>{a.deviceName ?? 'System'}</dd>
+          <dt>Location</dt>
+          <dd>{a.nodePath ?? areaOf(a)}</dd>
+          <dt>Rule</dt>
+          <dd>{detail.data?.rule?.name ?? a.ruleName ?? kindLabel(a)}</dd>
+          <dt>Category</dt>
+          <dd>{CATEGORY_LABELS[a.category] ?? a.category}</dd>
+          <dt>Value vs limit</dt>
+          <dd>{fmtValueVsLimit(a)}</dd>
+          <dt>First pick-up</dt>
+          <dd>{fmtIsoDateTime(a.startedAt)}</dd>
+          <dt>Last pick-up</dt>
+          <dd>
+            {fmtIsoDateTime(a.lastPickupAt)} ({a.occurrences} pick-up
+            {a.occurrences === 1 ? '' : 's'})
+          </dd>
+          <dt>Cleared</dt>
+          <dd>{fmtIsoDateTime(a.clearedAt)}</dd>
+          <dt>Duration</dt>
+          <dd>{fmtDuration(a, now)}</dd>
+          <dt>Acknowledged</dt>
+          <dd>
+            {isAcked(a)
+              ? `${a.acknowledgedBy ?? 'operator'}, ${fmtIsoDateTime(a.acknowledgedAt)}${a.ackNote ? `: ${a.ackNote}` : ''}`
+              : 'Not yet'}
+          </dd>
+          {detail.data?.incident && (
+            <>
+              <dt>Incident</dt>
+              <dd>
+                {detail.data.incident.title} ({detail.data.incident.alarmCount} alarms)
+              </dd>
+            </>
+          )}
+        </dl>
+        <h3>Transitions</h3>
+        {detail.isPending ? (
+          <p aria-busy="true">Loading...</p>
+        ) : detail.isError ? (
+          <p role="alert">Could not load the transitions.</p>
+        ) : detail.data.transitions.length === 0 ? (
+          <p>No transitions recorded.</p>
+        ) : (
+          <ol>
+            {detail.data.transitions.map((t) => (
+              <li key={t.id}>
+                <span className="alarms-tt">{fmtIsoDateTime(t.time)}</span>
+                <span>
+                  {TRANSITION_LABEL[t.kind] ?? t.kind}
+                  {t.actorName ? ` by ${t.actorName}` : ''}
+                  {t.note ? `: ${t.note}` : ''}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      <footer>
+        {!isAcked(a) && canAck && (
+          <button type="button" className="alarms-btn pri" onClick={() => onAck(a)}>
+            Acknowledge
+          </button>
+        )}
+        <Link className="alarms-lnk" to={trend}>
+          Open trend
+        </Link>
+        {a.deviceId && (
+          <Link className="alarms-lnk" to={`/diagrams/device/${encodeURIComponent(a.deviceId)}`}>
+            Open device
+          </Link>
+        )}
+      </footer>
+    </aside>
+  );
+}

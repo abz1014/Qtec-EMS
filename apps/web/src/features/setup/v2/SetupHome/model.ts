@@ -1,0 +1,271 @@
+import {
+  ALARM_FALLBACKS,
+  ALARM_KINDS,
+  isTariffConfigured,
+  type AlarmKind,
+  type AlarmRule,
+  type HierarchyNode,
+  type HierarchyResponse,
+  type TariffDoc,
+  type UserDto,
+  type WeatherLocation,
+} from '@qtech-ems/contracts';
+
+const NUM = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 3 });
+/** `en-PK` grouping, e.g. 1,100. */
+export const fmtNum = (n: number): string => NUM.format(n);
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+export interface TreeRow {
+  id: string;
+  /** Label shown small and upper case: utility, transformer, incomer, area, feeder, meter. */
+  type: string;
+  name: string;
+  depth: number;
+  retired: boolean;
+  isTotal: boolean;
+  offline: boolean;
+}
+
+const typeOf = (n: HierarchyNode): string =>
+  n.kind === 'supply' ? 'utility' : n.kind === 'meter' && n.isTotal ? 'incomer' : n.kind;
+
+/**
+ * Rows of the Hierarchy card (mockup `set-tree`): the site tree depth first, without the site root row.
+ * `offlineDeviceIds` marks meters whose device is not reporting; retired meters come from the hierarchy.
+ */
+export function treeRows(
+  h: HierarchyResponse,
+  offlineDeviceIds: ReadonlySet<string> = new Set(),
+): TreeRow[] {
+  const retired = new Set(h.retired.map((r) => r.nodeId));
+  const hasSiteRoot = h.nodes.some((n) => n.kind === 'site');
+  return h.nodes
+    .filter((n) => n.kind !== 'site')
+    .map((n) => ({
+      id: n.id,
+      type: typeOf(n),
+      name: n.name,
+      depth: Math.max(0, n.depth - (hasSiteRoot ? 1 : 0)),
+      retired: retired.has(n.id),
+      isTotal: n.isTotal,
+      offline: n.deviceId !== null && offlineDeviceIds.has(n.deviceId),
+    }));
+}
+
+export interface TariffRow {
+  component: string;
+  window: string;
+  rate: string;
+}
+
+const rate = (v: number | null, unit: string): string =>
+  v === null ? 'Not set' : `${fmtNum(v)} ${unit}`;
+
+/** Rows of the tariff table in Site settings. Unset rates read "Not set". */
+export function tariffRows(t: TariffDoc | null | undefined): TariffRow[] {
+  const doc = t;
+  const windows = doc?.peakWindows.length
+    ? doc.peakWindows.map((w) => `${pad2(w.startHour)}:00 - ${pad2(w.endHour)}:00`).join(', ')
+    : 'Not set';
+  return [
+    {
+      component: 'Off-peak energy',
+      window: 'All other hours',
+      rate: rate(doc?.offPeakRatePerKwh ?? null, 'PKR/kWh'),
+    },
+    {
+      component: 'Peak energy',
+      window: windows,
+      rate: rate(doc?.peakRatePerKwh ?? null, 'PKR/kWh'),
+    },
+    {
+      component: 'MDI charge',
+      window: 'Monthly peak kW',
+      rate: rate(doc?.mdiRatePerKw ?? null, 'PKR/kW'),
+    },
+    {
+      component: 'Fixed charge',
+      window: 'Per month',
+      rate: rate(doc?.fixedChargePerMonth ?? null, 'PKR'),
+    },
+  ];
+}
+
+export interface RuleRow {
+  id: string;
+  rule: string;
+  condition: string;
+  priority: string;
+  enabled: boolean;
+}
+
+const RULE_LABEL: Record<AlarmKind, string> = {
+  voltage_ln: 'Voltage L-N',
+  frequency: 'Frequency',
+  power_factor: 'Power factor',
+  demand_mdi: 'Demand / MDI',
+  comm_loss: 'Communication loss',
+};
+
+/** "30 s" / "5 min" / "1 h". */
+export function delayText(s: number): string {
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  return `${Math.round((s / 3600) * 10) / 10} h`;
+}
+
+export function ruleCondition(r: AlarmRule, contractMdiKw: number | null | undefined): string {
+  const p = r.params;
+  switch (r.kind) {
+    case 'voltage_ln': {
+      const tol = p.tolPct ?? ALARM_FALLBACKS.tolPct;
+      return `Outside ${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} % of nominal`;
+    }
+    case 'frequency': {
+      const nom = p.nominalHz ?? ALARM_FALLBACKS.nominalHz;
+      const tol = p.tolHz ?? ALARM_FALLBACKS.tolHz;
+      return `Outside ${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
+    }
+    case 'power_factor':
+      return `Below ${fmtNum(p.min ?? ALARM_FALLBACKS.pfMin)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}`;
+    case 'demand_mdi': {
+      const pct = p.pct ?? ALARM_FALLBACKS.mdiPct;
+      return contractMdiKw
+        ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)`
+        : `Above ${fmtNum(pct)} % of the contract MDI (not set)`;
+    }
+    default:
+      return `No reply for ${delayText(r.raiseDelayS)}`;
+  }
+}
+
+const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+
+/** Rows of the Alarm rules card, in the fixed kind order. */
+export function ruleRows(
+  rules: readonly AlarmRule[],
+  contractMdiKw: number | null | undefined,
+): RuleRow[] {
+  const order = (k: AlarmKind) => ALARM_KINDS.indexOf(k);
+  return [...rules]
+    .sort((a, b) => order(a.kind) - order(b.kind))
+    .map((r) => ({
+      id: r.id,
+      rule: RULE_LABEL[r.kind],
+      condition: ruleCondition(r, contractMdiKw),
+      priority: PRIORITY_TEXT[r.priority] ?? r.priority,
+      enabled: r.enabled,
+    }));
+}
+
+export const userStatus = (
+  u: Pick<UserDto, 'disabled' | 'lockedUntil'>,
+  now = Date.now(),
+): 'Active' | 'Disabled' | 'Locked' =>
+  u.disabled ? 'Disabled' : u.lockedUntil && Date.parse(u.lockedUntil) > now ? 'Locked' : 'Active';
+
+/** The accounts the Users card lists: active ones first, at most four (the full list is on the Users page). */
+export function usersForCard<T extends Pick<UserDto, 'disabled' | 'lockedUntil'>>(
+  users: readonly T[],
+  max = 4,
+): T[] {
+  const rank = (u: T) => (userStatus(u) === 'Active' ? 0 : 1);
+  return [...users].sort((a, b) => rank(a) - rank(b)).slice(0, max);
+}
+
+export type TileState = 'ready' | 'not_set' | 'preview';
+
+export interface TileModel {
+  id: 'supply' | 'tariff' | 'weather' | 'audit' | 'security' | 'kpi';
+  title: string;
+  /** Route the tile opens; null for a preview tile. */
+  to: string | null;
+  /** Current value, or "Not set". */
+  value: string;
+  description: string;
+  state: TileState;
+  /** Text of the Preview pill. */
+  badge?: string;
+  /** Needs this permission (the tile is hidden without it). */
+  permission?: 'audit.read';
+}
+
+export interface TileInputs {
+  supplyNames: readonly string[];
+  tariff: TariffDoc | null | undefined;
+  weather: WeatherLocation | null | undefined;
+  /** False while a value is still loading: the tile shows an em dash rather than "Not set". */
+  loaded: { supply: boolean; tariff: boolean; weather: boolean };
+}
+
+/** The six tiles after the mockup's four cards (DEV-013). */
+export function tileModels(i: TileInputs): TileModel[] {
+  const dash = '—';
+  const tariffSet = isTariffConfigured(i.tariff);
+  const tariffValue = !i.loaded.tariff
+    ? dash
+    : tariffSet && i.tariff
+      ? `Off-peak ${fmtNum(i.tariff.offPeakRatePerKwh ?? 0)} PKR/kWh${i.tariff.peakRatePerKwh !== null ? `, peak ${fmtNum(i.tariff.peakRatePerKwh)}` : ''}`
+      : 'Not set';
+  const supplyValue = !i.loaded.supply
+    ? dash
+    : i.supplyNames.length
+      ? i.supplyNames.join(' > ')
+      : 'Not set';
+  const weatherValue = !i.loaded.weather ? dash : i.weather ? i.weather.name : 'Not set';
+  const st = (set: boolean, loaded: boolean): TileState => (!loaded || set ? 'ready' : 'not_set');
+  return [
+    {
+      id: 'supply',
+      title: 'Supply & transformer',
+      to: '/setup/hierarchy',
+      value: supplyValue,
+      description: 'The utility supply and transformer feeding the site, in the hierarchy editor.',
+      state: st(i.supplyNames.length > 0, i.loaded.supply),
+    },
+    {
+      id: 'tariff',
+      title: 'Tariff',
+      to: '/setup/tariff',
+      value: tariffValue,
+      description: 'Peak hours and PKR rates used by the cost gadgets.',
+      state: st(tariffSet, i.loaded.tariff),
+    },
+    {
+      id: 'weather',
+      title: 'Weather location',
+      to: '/setup/weather',
+      value: weatherValue,
+      description: 'Where the weather tile and the one-line temperature come from.',
+      state: st(!!i.weather, i.loaded.weather),
+    },
+    {
+      id: 'audit',
+      title: 'Audit',
+      to: '/setup/audit',
+      value: 'Audit log',
+      description: 'Who changed what and when, with filters and CSV export.',
+      state: 'ready',
+      permission: 'audit.read',
+    },
+    {
+      id: 'security',
+      title: 'Security',
+      to: null,
+      value: 'Not available yet',
+      description: 'Password rules and session limits.',
+      state: 'preview',
+      badge: 'Preview - coming later',
+    },
+    {
+      id: 'kpi',
+      title: 'KPI inputs',
+      to: null,
+      value: 'Not available yet',
+      description: 'Production and area figures for energy intensity KPIs.',
+      state: 'preview',
+      badge: 'Preview - coming later',
+    },
+  ];
+}
