@@ -118,6 +118,42 @@ describe('buildPlantSummary', () => {
     expect(ids).toEqual(['a', 'b', 'tx2']);
   });
 
+  it('ranking ignores a retired-only incomer and keeps an incomer whose transformer has an empty nested one', () => {
+    const h = testHierarchy();
+    const base = h.nodes[0]!;
+    const node = (id: string, parentId: string, kind: string, extra = {}) =>
+      ({
+        ...base,
+        id,
+        parentId,
+        kind,
+        name: id,
+        path: `/${id}/`,
+        deviceId: null,
+        isTotal: false,
+        ...extra,
+      }) as HierarchyResponse['nodes'][number];
+    const raw = {
+      ...h,
+      nodes: [
+        ...h.nodes.filter((n) => n.id !== 'main'),
+        node('sup', 's', 'supply'),
+        node('txR', 'sup', 'transformer'),
+        node('incR', 'txR', 'meter', { deviceId: 'd-ret', isTotal: true }),
+        node('txN', 'sup', 'transformer'),
+        node('incN', 'txN', 'meter', { deviceId: 'd-live', isTotal: true }),
+        node('txE', 'txN', 'transformer'),
+      ],
+      retired: [...h.retired, { id: 'd-ret', name: 'Gone', enabled: false, nodeId: 'incR' }],
+    } as HierarchyResponse;
+    const ids = (
+      buildPlantSummary({ hierarchy: raw, contractMdiKw: 1 }).gadgets.find(
+        (g) => g.id === 'ranking',
+      )!.sources as { id: string }[]
+    ).map((x) => x.id);
+    expect(ids).toEqual(['a', 'b', 'txN']);
+  });
+
   it('puts the contract MDI into the gauge and the load-profile limit line', () => {
     const doc = buildPlantSummary({ hierarchy: testHierarchy(), contractMdiKw: 1200 });
     expect(find(doc, 'peak-demand').options).toEqual({ contractMdiKw: 1200 });
