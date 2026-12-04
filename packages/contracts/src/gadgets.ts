@@ -22,8 +22,6 @@ export interface GadgetMeta {
   source: string;
   /** Needs a tariff (`tariff_doc`): shows the Preview badge and sample values until rates are set. */
   needsTariff?: boolean;
-  /** Needs the weather feed. */
-  needsWeather?: boolean;
   /** Preview badge text while the data is absent (THD, unfinished reports). */
   previewBadge?: string;
 }
@@ -67,14 +65,14 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   demand_mdi: {
     label: "Demand vs MDI",
     // Daily peak lists the 30-day windows, monthly peak the year ones (two gadgets of one type).
-    periods: ["last_30d", "last_7d", "this_month", "last_12m_over_prev", "this_year"],
+    periods: ["last_30d", "last_7d", "this_month", "last_month", "last_12m_over_prev", "this_year"],
     source: "GET /devices/:id/stats (peak demand) + contract MDI",
   },
   power_factor: { label: "Power factor", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
   fleet_health: {
     label: "Data health",
     // The mockup's Data Health by Meter gadget lists these five (SD1 follow-up).
-    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month"],
+    periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month"],
     source: "GET /data-health",
   },
   energy_balance: { label: "Incomer vs sum of children", periods: P30, source: "GET /nodes/:id/energy-balance" },
@@ -98,8 +96,7 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
     label: "Weather",
     periods: [],
     source: "GET /weather (Open-Meteo, site location)",
-    needsWeather: true,
-    previewBadge: "Preview - needs weather feed",
+    // Live (DEV-008): no Preview badge. The not-configured state comes from GET /weather at runtime.
   },
   itic_scatter: {
     label: "Recent voltage events (ITIC)",
