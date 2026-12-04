@@ -20,6 +20,7 @@ import {
   NewAlarm,
   NewAlarmRule,
   AuditEvent,
+  AuditFilter,
   AuditRecord,
   AuditRepository,
   DuplicateError,
@@ -356,14 +357,29 @@ export class MssqlAuditRepository implements AuditRepository {
     );
   }
 
-  async list(limit: number, beforeId?: string): Promise<AuditRecord[]> {
+  async list(f: AuditFilter): Promise<AuditRecord[]> {
     const rows = await this.db.query<AuditRow>(
       `SELECT TOP (@p1) CAST(id AS varchar(20)) AS id, [time], actor_id, actor_name, action,
               target_type, target_id, detail, ip
          FROM app.audit_event
         WHERE (@p2 IS NULL OR id < @p2)
+          AND (@p3 IS NULL OR [time] >= @p3)
+          AND (@p4 IS NULL OR [time] < @p4)
+          AND (@p5 IS NULL OR action IN (SELECT [value] COLLATE Latin1_General_100_BIN2 FROM OPENJSON(@p5)))
+          AND (@p6 IS NULL OR actor_name = @p6)
+          AND (@p7 IS NULL OR target_type = @p7)
+          AND (@p8 IS NULL OR target_id = @p8)
         ORDER BY id DESC`,
-      [limit, big(beforeId ?? null)],
+      [
+        f.limit,
+        big(f.beforeId ?? null),
+        f.from ?? null,
+        f.to ?? null,
+        f.actions?.length ? json(f.actions) : null,
+        nv(f.actor ?? null),
+        f.targetType ?? null,
+        f.targetId ?? null,
+      ],
     );
     return rows.map((r) => ({
       id: r.id,

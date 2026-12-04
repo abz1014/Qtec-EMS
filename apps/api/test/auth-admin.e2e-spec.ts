@@ -141,6 +141,8 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const { token } = await loginAs('olive');
       expect((await call('GET', '/users', { cookie: token })).statusCode).toBe(403);
       expect((await call('GET', '/audit', { cookie: token })).statusCode).toBe(403);
+      expect((await call('GET', '/audit/export', { cookie: token })).statusCode).toBe(403);
+      expect((await call('GET', '/audit/export')).statusCode).toBe(401);
     });
 
     it("role change and disable revoke the user's sessions", async () => {
@@ -355,6 +357,78 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[2].id));
       expect((await call('GET', '/audit?limit=0', { cookie: adminTok })).statusCode).toBe(400);
       expect((await call('GET', '/audit?before=abc', { cookie: adminTok })).statusCode).toBe(400);
+    });
+
+    it('filters by action, actor, target, period and keeps keyset stable', async () => {
+      const get = async (qs: string) =>
+        AuditPageSchema.parse((await call('GET', `/audit?${qs}`, { cookie: adminTok })).json());
+      const byAction = await get('action=user_create&limit=500');
+      expect(byAction.events.length).toBeGreaterThan(0);
+      expect(new Set(byAction.events.map((e) => e.action))).toEqual(new Set(['user_create']));
+      const two = await get('action=user_create&action=login_ok&limit=500');
+      expect(new Set(two.events.map((e) => e.action))).toEqual(
+        new Set(['user_create', 'login_ok']),
+      );
+      const csv = await get('action=user_create,login_ok&limit=500');
+      expect(csv.events).toHaveLength(two.events.length);
+      const byActor = await get('actor=root&limit=500');
+      expect(byActor.events.length).toBeGreaterThan(0);
+      expect(byActor.events.every((e) => e.actorName === 'root')).toBe(true);
+      const byTarget = await get('targetType=user&limit=500');
+      expect(byTarget.events.every((e) => e.targetType === 'user')).toBe(true);
+      const one = byTarget.events[0];
+      const byId = await get(`targetType=user&targetId=${one.targetId}&limit=500`);
+      expect(byId.events.every((e) => e.targetId === one.targetId)).toBe(true);
+      const future = encodeURIComponent(new Date(Date.now() + 3_600_000).toISOString());
+      expect((await get(`from=${future}`)).events).toEqual([]);
+      expect((await get(`to=${encodeURIComponent('2000-01-01T00:00:00Z')}`)).events).toEqual([]);
+      const p1 = await get('action=user_create&limit=1');
+      expect(p1.events).toHaveLength(1);
+      const p2 = await get(`action=user_create&limit=1&before=${p1.nextBefore}`);
+      expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[0].id));
+      for (const bad of [
+        'from=x',
+        'to=2026-01-01',
+        'limit=501',
+        `from=${future}&to=${encodeURIComponent('2020-01-01T00:00:00Z')}`,
+      ]) {
+        expect((await call('GET', `/audit?${bad}`, { cookie: adminTok })).statusCode).toBe(400);
+      }
+    });
+
+    it('exports CSV with headers, injection prefix, an audit row and honours filters', async () => {
+      await call('POST', '/users', {
+        cookie: adminTok,
+        body: { username: 'csvtest', displayName: '=HYPERLINK("x")', role: 'viewer', password: PW },
+      });
+      const res = await call('GET', '/audit/export?action=user_create&actor=root', {
+        cookie: adminTok,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toContain('text/csv');
+      expect(String(res.headers['content-disposition'])).toMatch(
+        /^attachment; filename="audit-\d{8}\.csv"$/,
+      );
+      const lines = res.body
+        .replace(/^\uFEFF/, '')
+        .trimEnd()
+        .split('\r\n');
+      expect(lines[0]).toBe(
+        'id,time_utc,time_pkt,actor,action,action_label,target_type,target_id,ip,detail',
+      );
+      expect(lines.length).toBeGreaterThan(1);
+      for (const l of lines.slice(1)) expect(l).toContain(',user_create,User created,');
+      expect(lines.some((l) => l.endsWith('+05:00') || l.includes('+05:00,'))).toBe(true);
+      // no cell may begin with a formula character
+      expect(res.body).not.toMatch(/(^|,|\r\n)[=+@]/);
+      const log = AuditPageSchema.parse(
+        (await call('GET', '/audit?action=audit_export&limit=5', { cookie: adminTok })).json(),
+      );
+      expect(log.events[0]).toMatchObject({ action: 'audit_export', actorName: 'root' });
+      expect(log.events[0].detail).toMatchObject({ actions: ['user_create'], actor: 'root' });
+      expect(
+        (await call('GET', '/audit/export?limit=0&from=bad', { cookie: adminTok })).statusCode,
+      ).toBe(400);
     });
   });
 
