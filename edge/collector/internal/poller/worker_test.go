@@ -358,7 +358,7 @@ func TestCounterRowsPerSlowTick(t *testing.T) {
 	time.Sleep(2300 * time.Millisecond)
 	h.stop()
 
-	want := map[string]int64{"e_act_del": 1234567, "e_act_rec": 1000, "e_react_del": 345678, "e_react_rec": 2000, "e_app_del": 1500000}
+	want := map[string]int64{"e_act_del": 1234567, "e_act_rec": 1000, "e_react_del": 345678, "e_react_rec": 2000, "e_app_del": 1500000, "e_app_rec": 1100, "e_app_sum": 1501100}
 	for _, d := range []string{"mtr-10", "mtr-11", "mtr-12", "mtr-13"} {
 		rows := h.sink.counters(d)
 		perTag := map[string][]model.CounterReading{}
@@ -373,7 +373,7 @@ func TestCounterRowsPerSlowTick(t *testing.T) {
 			assert.Equal(t, want[r.TagKey], *r.Value, r.TagKey)
 			assert.Equal(t, r.Time, model.Trunc(r.Time))
 		}
-		require.Len(t, perTag, 5, d)
+		require.Len(t, perTag, 7, d)
 		n := len(perTag["e_act_del"])
 		assert.InDelta(t, 3, n, 1.0, "slow ticks seen by %s", d)
 		for k, rs := range perTag {
