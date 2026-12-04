@@ -8,7 +8,16 @@ import {
   type TrendSeriesResult,
 } from '@qtech-ems/contracts';
 import { json, notFound, type MockHandler } from '../../../handlers/types';
-import { HOUR, bad, data, fxNodes, isoOf, listParam, parseRange } from './fxCommon';
+import {
+  HOUR,
+  bad,
+  data,
+  fxNodes,
+  meteredChildrenOf,
+  isoOf,
+  listParam,
+  parseRange,
+} from './fxCommon';
 
 /**
  * GET /trends (batch), GET /devices/:id/stats and GET /devices/:id/tags/:key/trend from the demo data.
@@ -114,7 +123,7 @@ function resolveNode(id: string): Resolved {
   const meter =
     node.kind === 'meter'
       ? node
-      : nodes.find((c) => c.parentId === id && c.kind === 'meter' && c.isTotal && !c.retired);
+      : meteredChildrenOf(id, nodes).find((c) => c.kind === 'meter' && c.isTotal && !c.retired);
   return meter?.deviceId ? { deviceId: meter.deviceId } : { error: 'no_total_meter' };
 }
 function resolveDevice(id: string): Resolved {

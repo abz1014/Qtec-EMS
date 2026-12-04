@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ALARM_CATEGORIES, AlarmListQuerySchema } from '@qtech-ems/contracts';
 import { getMockupData } from '../demo-data';
 import { ask } from './testUtil';
@@ -28,17 +28,23 @@ const list = async (search: string) =>
   };
 
 describe('fixture alarms', () => {
-  it('counts match the demo data (2 H, 2 M, 2 L, 5 unacknowledged)', async () => {
+  it('counts per AD-B3: active or unacknowledged, per priority (H3 / M2 / L3, unacked 7)', async () => {
     const c = (await ask(alarmsHandler, '/alarms/counts'))!.body;
-    expect(c).toEqual({ high: 2, medium: 2, low: 2, info: 0, unacked: 5, shelved: 0 });
-    const a = D.activeCounts();
-    expect([c.high, c.medium, c.low]).toEqual([a.H, a.M, a.L]);
+    expect(c).toEqual({ high: 3, medium: 2, low: 3, info: 0, unacked: 7, shelved: 0 });
+    // derived independently from the demo rows: (active OR not acknowledged), not shelved/suppressed (none)
+    const rows = D.alarms({ kind: 'alarm' }).filter((a) => a.active || !a.acked);
+    expect(rows.filter((a) => a.priority === 'H')).toHaveLength(3);
+    expect(rows.filter((a) => !a.acked)).toHaveLength(7);
+    // a return-to-normal alarm nobody acknowledged is in the counts, the active-only header (2/2/2) is not
+    expect(rows.some((a) => !a.active && !a.acked)).toBe(true);
+    const active = D.activeCounts();
+    expect([active.H, active.M, active.L]).toEqual([2, 2, 2]);
   });
 
   it('/alarms/active is the W5 shape with the same counts', async () => {
     const r = (await ask(alarmsHandler, '/alarms/active', '?siteId=site1'))!.body;
     expect(r.items).toHaveLength(6);
-    expect(r.counts).toEqual({ high: 2, medium: 2, low: 2, unacknowledged: 5 });
+    expect(r.counts).toEqual({ high: 3, medium: 2, low: 3, unacknowledged: 7 });
     expect(r.items.every((a: Item) => a.state === 'active')).toBe(true);
     expect((await ask(alarmsHandler, '/alarms/active', '?siteId=other'))!.status).toBe(404);
   });
@@ -157,17 +163,21 @@ describe('fixture events', () => {
   });
 });
 
-describe('fixture acknowledgement (last: it changes the shared demo data)', () => {
+describe('fixture acknowledgement (fresh demo data: the shared instance is not touched)', () => {
   it('acknowledging lowers the unacknowledged count and is listed as acknowledged', async () => {
-    const active = (await list('?view=active&limit=100')).items.find(
-      (a) => a.acknowledgedAt === null,
-    )!;
-    const r = await ask(alarmsHandler, `/alarms/${active.id}/ack`, '', 'POST', {});
+    vi.resetModules();
+    const { alarmsHandler: fresh } = await import('./alarms');
+    const active = (
+      (await ask(fresh, '/alarms', '?view=active&limit=100'))!.body.items as Item[]
+    ).find((a) => a.acknowledgedAt === null)!;
+    const r = await ask(fresh, `/alarms/${active.id}/ack`, '', 'POST', {});
     expect(r!.status).toBe(201);
     expect(r!.body.acknowledgedAt).not.toBeNull();
-    expect((await ask(alarmsHandler, '/alarms/counts'))!.body.unacked).toBe(4);
-    expect((await ask(alarmsHandler, '/alarms/nope/ack', '', 'POST', {}))!.status).toBe(404);
-    const bulk = await ask(alarmsHandler, '/alarms/ack', '', 'POST', { ids: ['A-1001'] });
+    expect((await ask(fresh, '/alarms/counts'))!.body.unacked).toBe(6);
+    expect((await ask(fresh, '/alarms/nope/ack', '', 'POST', {}))!.status).toBe(404);
+    const bulk = await ask(fresh, '/alarms/ack', '', 'POST', { ids: ['A-1001'] });
     expect(bulk!.body.acknowledged).toBe(1);
+    // the shared instance used by the other tests is unchanged
+    expect((await ask(alarmsHandler, '/alarms/counts'))!.body.unacked).toBe(7);
   });
 });

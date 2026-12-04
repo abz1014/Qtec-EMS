@@ -65,31 +65,42 @@ export interface FxNode {
   retired: boolean;
 }
 
+const isDiagram = (k: string) => k === 'supply' || k === 'transformer';
+
 /**
- * The mockup tree as contract-shaped nodes, derived from FX1's `fixtureHierarchyDoc()` (the single topology).
- * One adjustment for energy maths: FX1 hangs the incomer and the areas under the transformer, but the
- * contracts planner ignores supply and transformer nodes as contributors, so their children are re-parented
- * to the nearest real ancestor (the site). The supply and transformer nodes stay in the list (diagram only).
+ * The mockup tree as contract-shaped nodes, exactly FX1's `fixtureHierarchyDoc()` (the single topology): the
+ * incomer and the areas hang under the transformer. The contracts planner looks through supply and
+ * transformer nodes itself; use `meteredChildrenOf` for the same look-through elsewhere.
  */
 export function fxNodes(): FxNode[] {
   const d = data();
-  const doc = fixtureHierarchyDoc().nodes;
-  const byId = new Map(doc.map((n) => [n.id, n]));
-  const diagram = (k: string) => k === 'supply' || k === 'transformer';
-  const realParent = (parentId: string | null): string | null => {
-    let p = parentId;
-    while (p !== null && diagram(byId.get(p)!.kind)) p = byId.get(p)!.parentId;
-    return p;
-  };
-  return doc.map((n) => ({
+  return fixtureHierarchyDoc().nodes.map((n) => ({
     id: n.id,
-    parentId: diagram(n.kind) ? n.parentId : realParent(n.parentId),
+    parentId: n.parentId,
     kind: n.kind,
     name: n.name,
     deviceId: n.deviceId ?? null,
     isTotal: n.isTotal,
     retired: !!d.node(n.id)?.retired,
   }));
+}
+
+/**
+ * Children of a node with supply and transformer nodes looked through (same rule as `planNodeEnergy`): a node
+ * under them belongs to the nearest non-diagram ancestor. Diagram nodes are never returned.
+ */
+export function meteredChildrenOf(id: string, nodes: FxNode[] = fxNodes()): FxNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const meteredParent = (n: FxNode): string | null => {
+    let p = n.parentId;
+    for (let hops = 0; p !== null && hops <= nodes.length; hops++) {
+      const parent = byId.get(p);
+      if (!parent || !isDiagram(parent.kind)) return p;
+      p = parent.parentId;
+    }
+    return null;
+  };
+  return nodes.filter((n) => !isDiagram(n.kind) && meteredParent(n) === id);
 }
 
 /** Active (non-retired) meters of the demo data, the incomer first. */

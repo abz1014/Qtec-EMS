@@ -92,18 +92,24 @@ const matchesView = (a: MockupAlarm, view: AlarmView, from: number | null, to: n
   }
 };
 
-/** Alarm counts of the header: active alarms by priority, `unacked` = active and not acknowledged. */
+/**
+ * Alarm counts per AD-B3: per priority, alarms that are active OR unacknowledged (so return-to-normal but
+ * unacknowledged ones count), and NOT suppressed and NOT shelved (the demo data has neither). `unacked` is the
+ * unacknowledged share of that set. The demo data gives H3 / M2 / L3, unacked 7 (the mockup header shows the
+ * active-only 2/2/2; that difference is a documented deviation).
+ */
 export function fxCounts(): AlarmCountsDto {
-  const d = data();
-  const c = d.activeCounts();
+  const counted = data()
+    .alarms({ kind: 'alarm' })
+    .filter((a) => a.active || !a.acked);
+  const by = (p: MockupAlarm['priority']) => counted.filter((a) => a.priority === p).length;
   return {
-    high: c.H,
-    medium: c.M,
-    low: c.L,
-    info: d
-      .alarms({ kind: 'alarm', active: true })
-      .filter((a) => (PRIORITY[a.priority] as string) === 'info').length,
-    unacked: d.alarms({ kind: 'alarm', active: true, acked: false }).length,
+    high: by('H'),
+    medium: by('M'),
+    low: by('L'),
+    // The demo data has no info alarms.
+    info: 0,
+    unacked: counted.filter((a) => !a.acked).length,
     shelved: 0,
   };
 }

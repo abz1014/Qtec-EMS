@@ -6,7 +6,17 @@ import {
   type EnergyBalance,
 } from '@qtech-ems/contracts';
 import { json, type MockHandler } from '../../../handlers/types';
-import { FX_SITE_ID, bad, data, fxNodes, isoOf, missing, parseGrain, parseRange } from './fxCommon';
+import {
+  FX_SITE_ID,
+  bad,
+  data,
+  fxNodes,
+  meteredChildrenOf,
+  isoOf,
+  missing,
+  parseGrain,
+  parseRange,
+} from './fxCommon';
 import { deviceBins } from './energy';
 
 /**
@@ -28,9 +38,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const grain = parseGrain(q);
   const d = data();
 
-  const kids = all.filter(
-    (k) => k.parentId === nodeId && k.kind !== 'supply' && k.kind !== 'transformer' && !k.retired,
-  );
+  const kids = meteredChildrenOf(nodeId, all).filter((k) => !k.retired);
   const totalKid = kids.find((k) => k.kind === 'meter' && k.isTotal && k.deviceId) ?? null;
   const incomer: BalanceSource | null = totalKid
     ? { nodeId: totalKid.id, name: totalKid.name, kind: 'meter', deviceIds: [totalKid.deviceId!] }

@@ -113,6 +113,36 @@ describe('fixture GET /energy/nodes', () => {
   });
 });
 
+describe('raw FX1 tree (incomer and areas under the transformer)', () => {
+  it('/energy/nodes emits the raw parentId and still sums through the transformer', async () => {
+    const e = await nodeEnergy(period('last_7d').q);
+    expect(byId(e, 'm01').parentId).toBe('xfmr');
+    expect(byId(e, 'area-a').parentId).toBe('xfmr');
+    expect(byId(e, 'xfmr').parentId).toBe('utility');
+    expect(byId(e, 'site1')).toMatchObject({ basis: 'total_meter' });
+    expect(byId(e, 'site1').total).toBe(byId(e, 'm01').total);
+    expect(byId(e, 'site1').childrenTotal).not.toBeNull();
+  });
+  it('balance of the site looks through the diagram nodes', async () => {
+    const b = (await ask(balanceHandler, '/nodes/site1/energy-balance', period('last_7d').q))!.body;
+    expect(b.incomer.nodeId).toBe('m01');
+    expect(b.children.map((c: { nodeId: string }) => c.nodeId)).toEqual([
+      'area-a',
+      'area-b',
+      'utilities',
+      'warehouse',
+    ]);
+  });
+  it('a retired device asked for by id answers an empty series and a warning, not zeros', async () => {
+    const q = period('last_7d').q;
+    const e = await nodeEnergy(`${q}&deviceId=m12`);
+    expect(e.devices[0]).toMatchObject({ deviceId: 'm12', series: [], total: null });
+    expect(e.warnings.join(' ')).toMatch(/m12.*retired/);
+    const raw = (await ask(energyHandler, '/energy', `${q}&deviceId=m12&tagKey=e_act_del`))!.body;
+    expect(raw.tags[0].series).toEqual([]);
+  });
+});
+
 describe('fixture GET /nodes/:id/energy-balance', () => {
   it.each(MOCKUP_PRESETS)('%s: sankey legs plus residual equal the incomer', async (preset) => {
     const { q, from, to } = period(preset);

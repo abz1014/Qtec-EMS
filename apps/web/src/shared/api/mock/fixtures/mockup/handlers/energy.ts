@@ -78,6 +78,16 @@ function deviceEnergy(
   };
 }
 
+/** A retired meter: no series at all (never zeros), no total. */
+const retiredDevice = (deviceId: string, tagKey: string): NodeEnergyDevice => ({
+  deviceId,
+  tagKey,
+  unit: supported(tagKey) ? (isReactive(tagKey) ? 'VARh' : 'Wh') : null,
+  series: [],
+  total: null,
+  complete: false,
+});
+
 /** GET /energy/nodes from the demo data and the contracts planner (same rules as the API). */
 function nodeEnergy(q: URLSearchParams): Response {
   const tagKey = q.get('tagKey') ?? 'e_act_del';
@@ -88,9 +98,14 @@ function nodeEnergy(q: URLSearchParams): Response {
   const active = new Set(activeDeviceIds());
   const unknown = filter.find((d) => !data().nodes[d]);
   if (unknown) return missing(`device "${unknown}" not found`);
-  // Retired meters are never counted: their devices are not in the answer.
-  const ids = (filter.length ? filter : [...active]).filter((d) => active.has(d));
-  const devices = ids.map((id) => deviceEnergy(id, tagKey, range.from, range.to, grain));
+  // Retired meters are never counted: absent from the unfiltered answer; asked for by id they answer empty.
+  const ids = filter.length ? filter : [...active];
+  const retired = ids.filter((d) => !active.has(d));
+  const devices = ids.map((id) =>
+    active.has(id)
+      ? deviceEnergy(id, tagKey, range.from, range.to, grain)
+      : retiredDevice(id, tagKey),
+  );
 
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
@@ -127,7 +142,10 @@ function nodeEnergy(q: URLSearchParams): Response {
     }),
     devices,
     unassigned: [],
-    warnings: supported(tagKey) ? [] : [`tag "${tagKey}" is not available in the demo data`],
+    warnings: [
+      ...(supported(tagKey) ? [] : [`tag "${tagKey}" is not available in the demo data`]),
+      ...retired.map((d) => `device "${d}" is retired: no energy is counted`),
+    ],
   };
   return json(out);
 }
@@ -144,7 +162,9 @@ function rawEnergy(q: URLSearchParams): Response {
   for (const id of ids) {
     if (!data().nodes[id]) return bad(`unknown device ${id}`);
     for (const key of keys) {
-      const dev = deviceEnergy(active.has(id) ? id : '', key, range.from, range.to, grain);
+      const dev = active.has(id)
+        ? deviceEnergy(id, key, range.from, range.to, grain)
+        : retiredDevice(id, key);
       tags.push({ deviceId: id, tagKey: key, unit: dev.unit, series: dev.series });
     }
   }
