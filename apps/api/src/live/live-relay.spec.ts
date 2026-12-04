@@ -345,4 +345,36 @@ describe('LiveRelayService alarm publishing and listeners', () => {
     for (let i = 0; i < 3; i++) relay.publish('alarm', { i });
     expect(frames.filter((x) => x.startsWith('event: alarm\n'))).toHaveLength(3);
   });
+
+  it('publish after shutdown sends nothing and starts no timer', () => {
+    jest.useFakeTimers();
+    const { relay, client, frames } = mk();
+    relay.subscribe(client);
+    frames.length = 0;
+    relay.onModuleDestroy();
+    relay.publish('alarm_counts', { type: 'alarm_counts', counts: counts(1) });
+    relay.publish('alarm_counts', { type: 'alarm_counts', counts: counts(2) });
+    relay.publish('alarm', { i: 1 });
+    jest.advanceTimersByTime(5000);
+    expect(frames).toEqual([]);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('counts after an upstream snapshot go through the debounce window (no stale pending value)', () => {
+    jest.useFakeTimers();
+    const { relay, client, frames } = mk();
+    let high = 1;
+    relay.setAlarmCountsProvider(() => counts(high));
+    relay.subscribe(client);
+    frames.length = 0;
+    relay.publish('alarm_counts', { type: 'alarm_counts', counts: counts(5) }); // sent at once
+    relay.publish('alarm_counts', { type: 'alarm_counts', counts: counts(6) }); // waits for the window
+    high = 7;
+    relay.onMessage('snapshot', JSON.stringify({ devices: {} }));
+    jest.advanceTimersByTime(2000);
+    const sent = countFrames(frames);
+    expect(sent[sent.length - 1]).toContain('"high":7');
+    expect(sent.some((f) => f.includes('"high":6'))).toBe(false);
+    relay.onModuleDestroy();
+  });
 });

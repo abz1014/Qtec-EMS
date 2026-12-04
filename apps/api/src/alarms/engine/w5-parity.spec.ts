@@ -1,13 +1,10 @@
 /**
- * W5 parity: the five W5 rule kinds (alarms-lite) reproduce the outcomes of `alarms/alarms.spec.ts`
- * when expressed as engine rules. The adapter below is test-only; B1.10 owns the real mapping.
+ * W5 parity: the five W5 rule kinds (alarms-lite) reproduce the outcomes of the retired W5 evaluator
+ * (`alarms/alarms.spec.ts`, removed in B1.10) when expressed as engine rules through `legacyToEngineRules`.
  */
-import {
-  ALARM_FALLBACKS,
-  ALARM_HYSTERESIS,
-  defaultAlarmRules,
-  type AlarmRule,
-} from '@qtech-ems/contracts';
+import { defaultAlarmRules, type AlarmRule } from '@qtech-ems/contracts';
+import { NO_REFS } from '../device-refs';
+import { legacyToEngineRules } from '../rule-mapper';
 import { AlarmEngineCore } from './engine';
 import type { DeviceInfo, EngineRule, ValueDelta } from './state';
 import { S, T0, d, transitions } from './testkit';
@@ -20,66 +17,11 @@ interface Refs {
   pfMin?: number;
 }
 
+/** The production mapping (rule-mapper.ts), so the W5 cases run against what the host uses. */
 function toEngine(w5: AlarmRule, refs: Refs = {}, device = 'm'): EngineRule {
-  const base = {
-    id: w5.id,
-    name: w5.kind,
-    enabled: w5.enabled,
-    category: 'power_quality' as const,
-    priority: w5.priority,
-    siteId: w5.siteId,
-    deviceIds: [device],
-    delayOnS: w5.raiseDelayS,
-    delayOffS: w5.clearDelayS,
-  };
-  switch (w5.kind) {
-    case 'voltage_ln': {
-      const nominal = w5.params['nominalV'] ?? refs.nominalV ?? ALARM_FALLBACKS.nominalV;
-      const tol = w5.params['tolPct'] ?? refs.tolPct ?? ALARM_FALLBACKS.tolPct;
-      return {
-        ...base,
-        type: 'threshold',
-        tagKey: 'v_ln_avg',
-        phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
-        levels: {
-          lo: { setpoint: nominal * (1 - tol / 100), priority: w5.priority },
-          hi: { setpoint: nominal * (1 + tol / 100), priority: w5.priority },
-        },
-        deadband: { abs: (nominal * ALARM_HYSTERESIS.voltagePct) / 100 },
-        nominal,
-      };
-    }
-    case 'frequency': {
-      const nominal = w5.params['nominalHz'] ?? refs.nominalHz ?? ALARM_FALLBACKS.nominalHz;
-      const tol = w5.params['tolHz'] ?? ALARM_FALLBACKS.tolHz;
-      return {
-        ...base,
-        type: 'threshold',
-        tagKey: 'freq',
-        levels: {
-          lo: { setpoint: nominal - tol, priority: w5.priority },
-          hi: { setpoint: nominal + tol, priority: w5.priority },
-        },
-        deadband: { abs: ALARM_HYSTERESIS.hz },
-      };
-    }
-    case 'power_factor':
-      return {
-        ...base,
-        type: 'pf_min',
-        min: w5.params['min'] ?? refs.pfMin ?? ALARM_FALLBACKS.pfMin,
-        lagOnly: false,
-        deadband: { abs: ALARM_HYSTERESIS.pf },
-      };
-    case 'demand_mdi':
-      return {
-        ...base,
-        type: 'demand_mdi',
-        warnPct: w5.params['pct'] ?? ALARM_FALLBACKS.mdiPct,
-      };
-    case 'comm_loss':
-      return { ...base, type: 'comm_loss' };
-  }
+  const r = legacyToEngineRules(w5, [device], () => ({ ...NO_REFS, ...refs }))[0];
+  if (!r) throw new Error('no engine rule');
+  return r;
 }
 
 const w5Rule = (kind: AlarmRule['kind'], over: Partial<AlarmRule> = {}): AlarmRule => {
