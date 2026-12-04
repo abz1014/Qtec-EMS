@@ -62,14 +62,16 @@ describe('overview / latest / static web e2e', () => {
         [anchor.toISOString()],
       );
       // Counter: k readings at dayStart + 1..k minutes (+1000 Wh each), all inside the current Karachi
-      // day and at least 2 minutes before the anchor; k = 0 right after midnight (nothing to seed).
+      // day and at least 2 minutes before the anchor, plus one reading at dayStart - 1 min (yesterday, so
+      // its interval belongs to yesterday and the device always has a latest e_act_del, even at k = 0).
       const dayStart = karachiDayStart(anchor);
       const minutesSinceDayStart = Math.floor((anchor.getTime() - dayStart.getTime()) / 60_000);
       const k = Math.max(0, Math.min(60, minutesSinceDayStart - 2));
       await c.query(
         `INSERT INTO counter_reading (time, tag_id, value, quality)
-         SELECT $1::timestamptz + make_interval(mins => i), tg.id, 5000 + 1000 * (i - 1), 0
-           FROM generate_series(1, $2::int) AS i
+         SELECT $1::timestamptz + make_interval(mins => CASE WHEN i = 0 THEN -1 ELSE i END),
+                tg.id, 5000 + 1000 * (i - 1), 0
+           FROM generate_series(0, $2::int) AS i
            CROSS JOIN (SELECT id FROM tag WHERE device_id = 'ov-1' AND key = 'e_act_del') tg`,
         [dayStart.toISOString(), k],
       );
