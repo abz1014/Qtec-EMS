@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { describeSource, pruneNested, resolvedDeviceIds, resolveSources } from './resolveSources';
+import {
+  describeSource,
+  isBalanceable,
+  pruneNested,
+  resolvedDeviceIds,
+  resolveSources,
+} from './resolveSources';
+import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { testHierarchy } from './fixtures';
 
 const h = testHierarchy();
@@ -138,5 +145,94 @@ describe('non-metered kinds', () => {
   });
   it('ancestor wins: a node and a meter below the transformer are never summed together', () => {
     expect(pruneNested(['a', 'txm'], withTx)).toEqual(['a']);
+  });
+});
+
+describe('a supply with more than one transformer', () => {
+  type K = 'supply' | 'transformer' | 'meter' | 'area';
+  const mk = (
+    id: string,
+    parentId: string,
+    kind: K,
+    deviceId: string | null = null,
+    isTotal = false,
+  ) => ({
+    id,
+    parentId,
+    kind,
+    name: id.toUpperCase(),
+    deviceId,
+    isTotal,
+    sortOrder: 0,
+    path: `/${id}/`,
+    depth: 1,
+  });
+  const base = [
+    { ...mk('s', 'x', 'area'), parentId: null, kind: 'site' },
+    mk('sup', 's', 'supply'),
+    mk('tx1', 'sup', 'transformer'),
+    mk('i1', 'tx1', 'meter', 'd-i1', true),
+    mk('A', 'tx1', 'area'),
+    mk('a', 'A', 'meter', 'd-a'),
+    mk('tx2', 'sup', 'transformer'),
+    mk('i2', 'tx2', 'meter', 'd-i2', true),
+    mk('B', 'tx2', 'area'),
+    mk('b', 'B', 'meter', 'd-b'),
+  ];
+  const h2 = (extra: ReturnType<typeof mk>[] = [], retired: string[] = []) =>
+    ({
+      siteId: 's',
+      revision: 1,
+      nodes: [...base, ...extra],
+      unassigned: [],
+      retired: retired.map((d) => ({ id: d, name: d, enabled: false, nodeId: d })),
+    }) as unknown as HierarchyResponse;
+
+  it('supply and site are the sum of both incomers (no under-count)', () => {
+    const h = h2();
+    expect(resolveSources(['sup'], h)[0]).toMatchObject({
+      mode: 'sum',
+      deviceIds: ['d-i1', 'd-i2'],
+      meterCount: 2,
+    });
+    expect(resolveSources(['s'], h)[0]).toMatchObject({
+      mode: 'sum',
+      deviceIds: ['d-i1', 'd-i2'],
+    });
+    expect(resolveSources(['tx2'], h)[0]).toMatchObject({ mode: 'total', deviceIds: ['d-i2'] });
+  });
+  it('a transformer without an incomer adds its own meters', () => {
+    const h = h2([mk('tx3', 'sup', 'transformer'), mk('x', 'tx3', 'meter', 'd-x')]);
+    expect(resolveSources(['sup'], h)[0]!.deviceIds).toEqual(['d-i1', 'd-i2', 'd-x']);
+  });
+  it('one transformer plus a direct incomer on the supply: the incomer is the supply', () => {
+    const h = h2([mk('direct', 'sup', 'meter', 'd-direct', true)]);
+    expect(resolveSources(['sup'], h)[0]).toMatchObject({ mode: 'total', deviceIds: ['d-direct'] });
+  });
+  it('a single-transformer supply still reads as one total meter at site level', () => {
+    const one = h2();
+    const only = {
+      ...one,
+      nodes: one.nodes.filter((n) => !['tx2', 'i2', 'B', 'b'].includes(n.id)),
+    };
+    expect(resolveSources(['s'], only)[0]).toMatchObject({ mode: 'total', deviceIds: ['d-i1'] });
+  });
+  it('ancestor wins: a transformer incomer is never summed with the site or supply', () => {
+    const h = h2();
+    expect(pruneNested(['s', 'i1', 'tx2'], h)).toEqual(['s']);
+    expect(pruneNested(['tx1', 'i1', 'b'], h)).toEqual(['tx1', 'b']);
+    const all = resolvedDeviceIds(resolveSources(pruneNested(['sup', 'i1', 'a', 'tx2'], h), h));
+    expect(all).toEqual(['d-i1', 'd-i2']);
+  });
+  it('a retired incomer is never counted: the transformer falls back to what is below it', () => {
+    const h = h2([], ['d-i2']);
+    expect(resolveSources(['sup'], h)[0]!.deviceIds).toEqual(['d-i1', 'd-b']);
+  });
+  it('only meters, areas and the site are balanceable', () => {
+    expect(isBalanceable('site')).toBe(true);
+    expect(isBalanceable('area')).toBe(true);
+    expect(isBalanceable('supply')).toBe(false);
+    expect(isBalanceable('transformer')).toBe(false);
+    expect(isBalanceable('meter')).toBe(false);
   });
 });
