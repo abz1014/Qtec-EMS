@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDashboardDoc, siteMidnight, type GadgetDoc } from '@qtech-ems/contracts';
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
 import { getV2Gadget } from '../registry';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 
@@ -100,17 +101,19 @@ function stubApi(mdi: number | null, devs?: string[]) {
   );
 }
 
-function mount(g: GadgetDoc) {
+function mount(g: GadgetDoc, register?: (k: string, c: unknown) => void) {
   const def = getV2Gadget(g.type)!;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <def.Body
-        doc={g}
-        period={g.period}
-        maximized={false}
-        sources={resolveGadgetSources(g.sources)}
-      />
+      <GadgetCsvContext.Provider value={(register as never) ?? null}>
+        <def.Body
+          doc={g}
+          period={g.period}
+          maximized={false}
+          sources={resolveGadgetSources(g.sources)}
+        />
+      </GadgetCsvContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -233,5 +236,14 @@ describe('energy gadgets', () => {
     await screen.findByTestId('pf-mismatch');
     const d = chart.calls.at(-1)!.data as { lines: Array<{ data: Array<number | null> }> };
     expect(d.lines[0]!.data.every((x) => x === null)).toBe(true);
+  });
+
+  it('the CSV table is registered with the card a few times, not on every render (no render loop)', async () => {
+    stubApi(null, ['a', 'b']);
+    const calls: unknown[] = [];
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }), (_k, c) => calls.push(c));
+    await screen.findByTestId('chart-bar');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls.length).toBeLessThan(12);
   });
 });

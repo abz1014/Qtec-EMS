@@ -3,7 +3,8 @@ import { expect, test } from '@playwright/test';
 
 // D4: the energy and cost gadgets on the three Energy dashboards of the redesign (?ui=v2).
 const PAGES = {
-  annual: '/dashboards/plant-energy/annual?ui=v2',
+  // Fixture mode: the simulated API takes about a minute for 24 monthly stats calls (mock owner follow-up).
+  annual: '/dashboards/plant-energy/annual?ui=v2&fixture=mockup',
   last30: '/dashboards/plant-energy/last30?ui=v2',
   cost: '/dashboards/plant-energy/cost?ui=v2',
 };

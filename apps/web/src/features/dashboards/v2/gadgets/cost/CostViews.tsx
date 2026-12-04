@@ -250,6 +250,10 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     ready && total.data?.configured ? period.current : null,
   );
 
+  // useQueries returns a new array every render: key the per-area energy by value so the memos below hold.
+  const energiesKey = JSON.stringify(parts.map((p) => (p.data ? energyCost(p.data.totals) : null)));
+  const energies = useMemo(() => JSON.parse(energiesKey) as Array<number | null>, [energiesKey]);
+
   const model = useMemo(() => {
     const t = total.data;
     if (!t) return null;
@@ -267,13 +271,10 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
       );
     }
     return areaRows(
-      areas.map((a, i) => {
-        const p = parts[i]?.data;
-        return { name: a.name, energy: p ? energyCost(p.totals) : null };
-      }),
+      areas.map((a, i) => ({ name: a.name, energy: energies[i] ?? null })),
       t.totals,
     );
-  }, [total.data, areas, parts, period]);
+  }, [total.data, areas, energies, period]);
 
   const csv = useMemo(
     () =>

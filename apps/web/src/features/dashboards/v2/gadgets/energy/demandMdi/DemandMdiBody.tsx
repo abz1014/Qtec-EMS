@@ -117,15 +117,23 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
         : null,
     [prevStarts, period],
   );
-  const cur = useBucketStats(ids, curRanges, now);
-  const prev = useBucketStats(ids, prevRanges, now);
+  const curStats = useBucketStats(ids, curRanges, now);
+  const prevStats = useBucketStats(ids, prevRanges, now);
+  // useQueries yields new arrays every render: key the per-meter peaks by value so the memos below hold
+  // (an unstable CSV table would re-register with the card on every render).
+  const curKey = JSON.stringify(curStats.perMeter);
+  const prevKey = JSON.stringify(prevStats.perMeter);
   const model = useMemo(
     () => ({
-      current: combinePeaks(starts, cur.perMeter),
-      previous: prevStarts ? combinePeaks(prevStarts, prev.perMeter) : null,
+      current: combinePeaks(starts, JSON.parse(curKey) as Array<Array<BucketPeak | undefined>>),
+      previous: prevStarts
+        ? combinePeaks(prevStarts, JSON.parse(prevKey) as Array<Array<BucketPeak | undefined>>)
+        : null,
     }),
-    [cur.perMeter, prev.perMeter, starts, prevStarts],
+    [curKey, prevKey, starts, prevStarts],
   );
+  const cur = curStats;
+  const prev = prevStats;
 
   const span = period.current.to - period.current.from;
   const csv = useMemo(

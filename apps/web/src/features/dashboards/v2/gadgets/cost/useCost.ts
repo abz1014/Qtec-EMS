@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { toSiteIso, type CostResponse } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
@@ -91,9 +92,12 @@ export function costTarget(
   return ids.length ? { state: 'ready', ids: [...new Set(ids)] } : { state: 'empty' };
 }
 
-/** `costTarget` for a gadget document, reading the hierarchy. */
+/** `costTarget` for a gadget document, reading the hierarchy. `ids` keeps its identity while its content holds. */
 export function useCostTarget(doc: GadgetDoc, sources: ResolvedGadgetSources) {
   const h = useHierarchy();
   const target = costTarget(doc.sources.length > 0, sources, h.data, !!h.isPending);
-  return { h, target, ids: target.state === 'ready' ? target.ids : [] };
+  const idsKey = target.state === 'ready' ? JSON.stringify(target.ids) : '[]';
+  const ids = useMemo(() => JSON.parse(idsKey) as string[], [idsKey]);
+  const state = target.state;
+  return { h, target: useMemo(() => ({ state }), [state]), ids };
 }
