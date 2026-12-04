@@ -76,16 +76,14 @@ export function resolveGadgetSources(
     const survivors = new Set(pruneNested(sources.map(key), idx));
     kept = sources.filter((s) => survivors.has(key(s)));
   }
-  const retiredIds = hierarchy ? indexHierarchy(hierarchy).retiredDeviceIds : new Set<string>();
   const groups: ResolvedSource[] = kept.map((s) => {
     if (s.kind === 'device')
       return {
         selectionId: s.id,
         label: s.id,
         mode: 'device',
-        // a retired meter is never counted, even as a device source (owner decision 2026-12-04)
-        deviceIds: retiredIds.has(s.id) ? [] : [s.id],
-        meterCount: retiredIds.has(s.id) ? 0 : 1,
+        deviceIds: [s.id],
+        meterCount: 1,
         retiredDeviceIds: [],
       };
     const r = hierarchy ? resolveSources([s.id], hierarchy)[0] : undefined;
