@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 import { settle, watchPage } from './support/watch';
 
 /** Mock mode keeps library items in localStorage, so a reload proves the save path, not React state. */

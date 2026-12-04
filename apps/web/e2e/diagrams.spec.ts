@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';
 

@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { E2E_NOW, expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';
 
@@ -22,6 +22,7 @@ for (const theme of ['light', 'dark'] as const) {
         locale: 'en-GB',
         timezoneId: 'Asia/Karachi',
       });
+      await ctx.clock.install({ time: E2E_NOW }); // own context: the page fixture does not apply
       const page = await ctx.newPage();
       const seen = watchPage(page);
       await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
