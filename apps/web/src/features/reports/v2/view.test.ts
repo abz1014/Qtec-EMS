@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import type { HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
+import { toSiteIso } from '@/features/energy/model';
+import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
+import { energyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/energy';
+import { hierarchyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/hierarchy';
+import { MOCKUP_NOW } from '@/shared/api/mock/fixtures/mockup/demo-data';
+import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
+import { indexHierarchy, pruneNested, resolveSources } from '@/shared/hierarchy';
+import { reportRange } from './periods';
+import { cellText, csvRows, energyView } from './view';
+
+// The frozen mockup clock; every figure below is the energy service's (fixture) answer for the same query.
+const NOW = MOCKUP_NOW - 5 * 3_600_000;
+const range = reportRange('last_30d', NOW)!;
+
+async function build(selection: string[], factor: number | null = 0.4) {
+  const h = (await ask(hierarchyHandler, '/hierarchy'))!.body as HierarchyResponse;
+  const idx = indexHierarchy(h);
+  const q = `?from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}&grain=day&tagKey=e_act_del`;
+  const energy = (await ask(energyHandler, '/energy/nodes', q))!.body as NodeEnergy;
+  const sel = selection.length ? pruneNested(selection, idx) : [idx.root!.id];
+  const sources = resolveSources(sel, idx, { unassigned: h.unassigned });
+  const doc = buildEnergyUsageReport({
+    data: energy,
+    sources,
+    siteId: h.siteId,
+    siteName: 'Demo Plant',
+    generatedBy: 'Tester',
+    now: NOW,
+    preset: '30d',
+    range,
+    rollup: 'day',
+    includeQuality: true,
+    emissionFactorKgPerKwh: factor,
+  });
+  const node = (id: string) => energy.nodes.find((n) => n.nodeId === id)!;
+  return { doc, sources, node, energy, view: energyView(doc, { state: 'unset' }, factor) };
+}
+
+const num = (s: string) => Number(s.replace(/,/g, ''));
+
+describe('Energy Usage report totals equal GET /energy/nodes', () => {
+  it('empty selection is the site total meter', async () => {
+    const { doc, node, view, sources } = await build([]);
+    expect(sources[0]!.mode).toBe('total');
+    const total = node('site1').total as number;
+    expect(total).toBeGreaterThan(0);
+    expect(doc.sources[0]!.total).toBe(Math.round(total * 1000) / 1000);
+    expect(num(view.kpis[0]!.v)).toBe(Math.round(total));
+    expect(view.totalRow).toEqual(['Total', Math.round(total), 100]);
+    // the per-period rows add up to the service's total (to the rounding of each row)
+    const rows = view.rows.reduce((a, r) => a + (r[1] as number), 0);
+    expect(Math.abs(rows - total)).toBeLessThanOrEqual(view.rows.length / 2 + 1);
+    // carbon is energy x factor, in tonnes
+    expect(num(view.kpis[4]!.v)).toBeCloseTo((total * 0.4) / 1000, 1);
+  });
+
+  it("several sources add the nodes' totals once each", async () => {
+    const { doc, node, view } = await build(['area-a', 'area-b', 'utilities']);
+    const sum = ['area-a', 'area-b', 'utilities'].reduce(
+      (a, id) => a + (node(id).total as number),
+      0,
+    );
+    expect(doc.sources.map((s) => s.id)).toEqual(['area-a', 'area-b', 'utilities']);
+    expect(num(view.kpis[0]!.v)).toBe(Math.round(sum));
+    expect(view.sub!.rows.map((r) => r[0])).toEqual(doc.sources.map((s) => s.label));
+    expect(view.sub!.rows.reduce((a, r) => a + (r[1] as number), 0)).toBeCloseTo(sum, -1);
+  });
+
+  it('an ancestor wins: an area and one of its meters is just the area', async () => {
+    const { doc, node, view } = await build(['m02', 'area-a']);
+    expect(doc.sources.map((s) => s.id)).toEqual(['area-a']);
+    expect(num(view.kpis[0]!.v)).toBe(Math.round(node('area-a').total as number));
+    expect(view.sub).toBeUndefined();
+    // the whole site and any area is just the site
+    const site = await build(['site1', 'area-b']);
+    expect(site.doc.sources.map((s) => s.id)).toEqual(['site1']);
+    expect(num(site.view.kpis[0]!.v)).toBe(Math.round(site.node('site1').total as number));
+  });
+
+  it('retired meters are never counted in an area', async () => {
+    const { sources, node, view } = await build(['utilities']);
+    expect(sources[0]!.deviceIds).not.toContain('m12');
+    expect(sources[0]!.retiredDeviceIds).toEqual([]);
+    expect(num(view.kpis[0]!.v)).toBe(Math.round(node('utilities').total as number));
+  });
+
+  it('shows a dash, never zero, when a figure is missing', async () => {
+    const { doc } = await build([], null);
+    const v = energyView(doc, { state: 'unset' }, null);
+    expect(v.kpis[3]).toMatchObject({ l: 'Energy cost', v: '—', n: 'Set tariff in Setup' });
+    expect(v.kpis[4]).toMatchObject({ l: 'Carbon', v: '—' });
+    const withCost = energyView(
+      doc,
+      { state: 'value', total: 1234567, note: 'example tariff' },
+      0.4,
+    );
+    expect(withCost.kpis[3]).toMatchObject({ v: '1,234,567', u: 'PKR', n: 'example tariff' });
+  });
+
+  it('uses the mockup table number format and CSV rows end with the total', async () => {
+    expect(cellText(3.9)).toBe('3.900');
+    expect(cellText(15549)).toBe('15,549');
+    expect(cellText(12.34)).toBe('12.3');
+    expect(cellText(null)).toBe('-');
+    const { view } = await build([]);
+    expect(csvRows(view).at(-1)).toEqual(view.totalRow);
+    expect(view.headers).toEqual(['Period', 'Energy (kWh)', 'Share of total (%)']);
+    expect(view.rows[0]![0]).toBe('04 Nov');
+  });
+});
