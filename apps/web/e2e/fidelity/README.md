@@ -24,6 +24,12 @@ One JSON file per check in `routes/`. `apps/web/e2e/fidelity.spec.ts` runs one t
 
 Pass = element boxes within 4 px per edge, pixel diff at most 3 % with charts masked and at most 8 % unmasked, mask share not above the cap and within 5 points between mockup and app.
 
+## Stricter rules (P2)
+
+- `allow` entries accept only `row`, `box`, `maxMaskedPct`, `maxUnmaskedPct`, `maskCap`, `note`; unknown keys fail. Pixel allowances are capped at 20 %.
+- A config `maskCap` must be justified by an allow entry `{"row": "DEV-nnn", "maskCap": true, "note": "..."}` whose row is Approved, Match or Record only. A Pending or Proposed row waives nothing (box, pixel limit or maskCap).
+- Shapes are validated: `sizes` (array of "WxH"), `mask`, `boxes` (string arrays), `clip` (string), `steps` (array of `{"click": selector}`), `allow` (array).
+
 ## Run it
 
 ```

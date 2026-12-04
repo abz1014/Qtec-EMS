@@ -30,10 +30,20 @@ export function parseDeviations(markdown) {
  * Check every allow entry of one config. Returns the problems (empty = valid); callers fail the run on any.
  * @param {{row:string|number, box?:string, maxMaskedPct?:number, maxUnmaskedPct?:number, note?:string}[]} allow
  */
+export const ALLOW_KEYS = new Set(['row', 'box', 'maxMaskedPct', 'maxUnmaskedPct', 'maskCap', 'note']);
+/** Hard ceiling for a pixel-limit allowance, in percent: a row can justify a bit more, never a different page. */
+export const ALLOW_PIXEL_CEILING_PCT = 20;
+
 export function validateAllow(allow, deviations, where = 'config') {
   const problems = [];
+  if (allow !== undefined && !Array.isArray(allow)) return [`${where}: "allow" must be an array`];
   for (const [i, entry] of (allow ?? []).entries()) {
     const at = `${where} allow[${i}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`${at}: must be an object`);
+      continue;
+    }
+    for (const k of Object.keys(entry)) if (!ALLOW_KEYS.has(k)) problems.push(`${at}: unknown key "${k}" (known: ${[...ALLOW_KEYS].join(', ')})`);
     const id = normalizeRowId(entry?.row);
     if (!id) {
       problems.push(`${at}: "row" must be a deviation id such as "DEV-016" (got ${JSON.stringify(entry?.row)})`);
@@ -43,11 +53,15 @@ export function validateAllow(allow, deviations, where = 'config') {
     if (!row) problems.push(`${at}: ${id} does not exist in docs/redesign/deviations.md`);
     else if (!row.waives) problems.push(`${at}: ${id} has Decision "${row.decision}"; only Approved, Match or Record only rows can waive a failure`);
     if (!entry.note || typeof entry.note !== 'string') problems.push(`${at}: "note" (why this difference is accepted) is required`);
-    if (entry.box === undefined && entry.maxMaskedPct === undefined && entry.maxUnmaskedPct === undefined) {
-      problems.push(`${at}: give "box", "maxMaskedPct" or "maxUnmaskedPct" (an entry that waives nothing is not allowed)`);
+    if (entry.box === undefined && entry.maxMaskedPct === undefined && entry.maxUnmaskedPct === undefined && entry.maskCap === undefined) {
+      problems.push(`${at}: give "box", "maxMaskedPct", "maxUnmaskedPct" or "maskCap": true (an entry that waives nothing is not allowed)`);
     }
+    if (entry.box !== undefined && (typeof entry.box !== 'string' || !entry.box)) problems.push(`${at}: "box" must be a non-empty string such as "tabs#2"`);
+    if (entry.maskCap !== undefined && entry.maskCap !== true) problems.push(`${at}: "maskCap" must be true (it marks the config's own maskCap as justified by this row)`);
     for (const k of ['maxMaskedPct', 'maxUnmaskedPct']) {
-      if (entry[k] !== undefined && !(typeof entry[k] === 'number' && entry[k] > 0 && entry[k] <= 100)) problems.push(`${at}: ${k} must be a number in (0, 100]`);
+      if (entry[k] !== undefined && !(typeof entry[k] === 'number' && entry[k] > 0 && entry[k] <= ALLOW_PIXEL_CEILING_PCT)) {
+        problems.push(`${at}: ${k} must be a number in (0, ${ALLOW_PIXEL_CEILING_PCT}] (hard ceiling)`);
+      }
     }
   }
   return problems;

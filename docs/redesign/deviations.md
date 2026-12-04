@@ -40,7 +40,11 @@ a row in this register is the only way to waive a failure.
 | DEV-014 | Status Table (08), Communications (12) | Separate | B2.4 System Health merged into them | Avoids a duplicate build | B2.4 | Approved |
 | DEV-015 | Routes | `#/` hash routes | History routes, same paths plus redirects | SPA routing | none | Record only |
 | DEV-016 | Kiosk mode | None | `?kiosk=1` hides top bar and library | B5.3 | B5.3 | Approved |
-| DEV-017 | Date ranges: "This week" | Week starts on Sunday | Week starts on Monday (contracts `periods.ts`, PKT) | Contracts and the mockup disagree; owner picks one | Owner decision | Pending owner sign-off |
+| DEV-017 | Date ranges: "This week" | Week starts on Sunday | Week starts on Monday everywhere: periods, weekly reports, calendar pickers (contracts `periods.ts`, PKT) | Contracts and the mockup disagree; owner picked Monday | none | Approved (owner 2026-12-04) |
+| DEV-018 | THD readings | Preview value | "Not measured" when the meter does not report THD (display rule only, no schema change) | Optional meter feature; provisional | M1, D3, G2 | Approved (owner 2026-12-04, provisional) |
+| DEV-019 | Top bar: tab text and health-pill text | #e7efe8 on #377D3F (4.29:1); health pill 3.69:1 | Tab text alpha .88 to .92 (4.55:1 measured); health pill wash changed from white .16 to black .14 so white text reaches 6.32:1 (WCAG AA 4.5:1) | Accessibility (axe color-contrast) | P2 | Approved (owner 2026-12-04) |
+| DEV-020 | Alarm header chip and alarm summary counts | H/M/L counts of active alarms (fixture shows 2/2/2) | Counts follow AD-B3: active or unacknowledged, so cleared-but-unacknowledged alarms are counted; fixture demo shows H3/M2/L3 | Plan B alarm model (AD-B3) | none | Approved (owner 2026-12-04) |
+| DEV-021 | Kit fidelity pages (`/__fidelity/kit-*`) | Real chart bodies | Dev-only pages with placeholder bodies; mask cap 70 % allowed | Frames and headers are what the kit is checked on | none | Record only (orchestrator 2026-12-04) |
 
 ## Referencing a row from a route config
 
