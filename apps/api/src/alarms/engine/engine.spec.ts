@@ -200,7 +200,7 @@ describe('stale', () => {
     id: 'st',
     tagKey: '*',
     maxAgeS: 10,
-    category: 'system',
+    category: 'system_health',
     priority: 'low',
   });
   it('raises from the tick when nothing updated while online, clears on a new value', () => {
@@ -233,7 +233,7 @@ describe('communication loss and live source', () => {
     expect(transitions(e.tick(T0 + 16 * S))).toEqual(['pickup']);
     expect(e.snapshot('sys.comm_lost|m1|on')).toMatchObject({
       priority: 'high',
-      category: 'system',
+      category: 'system_health',
     });
   });
   it('upstream down raises the live source alarm, not comm losses', () => {
@@ -310,7 +310,7 @@ describe('demand MDI from a node total', () => {
     const mdi = rule('demand_mdi', {
       id: 'mdi',
       deviceIds: ['total'],
-      category: 'process',
+      category: 'energy',
       priority: 'medium',
       highPct: 100,
     });
@@ -350,7 +350,7 @@ describe('derived thresholds', () => {
     const load = rule('derived_threshold', {
       id: 'ld',
       metric: 'i_load_pct_max',
-      category: 'process',
+      category: 'energy',
       levels: { hi: { setpoint: 90, priority: 'low' } },
     });
     const f = engineWith([load]);

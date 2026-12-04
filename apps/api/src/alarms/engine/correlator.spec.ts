@@ -140,7 +140,7 @@ describe('incident signature and titles', () => {
     expect(incidentSignature('power_quality', 'threshold', 'v_ln', 'lo')).toBe(
       'power_quality:threshold:v_ln:lo',
     );
-    expect(incidentSignature('system', 'comm_loss', '', '')).toBe('system:comm_loss');
+    expect(incidentSignature('system_health', 'comm_loss', '', '')).toBe('system_health:comm_loss');
   });
   it('titles read naturally', () => {
     const base = { family: '', dir: '' as const, extreme: null };
@@ -169,7 +169,7 @@ describe('incident signature and titles', () => {
       alarmKey: 'a',
       siteId: 's',
       deviceId: 'm1',
-      category: 'system' as const,
+      category: 'system_health' as const,
       ruleType: 'comm_loss' as const,
       ruleName: 'Comm',
       family: '',

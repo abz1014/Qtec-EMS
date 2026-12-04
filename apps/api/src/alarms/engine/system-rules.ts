@@ -41,7 +41,7 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
     id,
     name,
     enabled: true,
-    category: 'system',
+    category: 'system_health',
     priority,
     siteId: input.siteId,
     deviceIds: [],
@@ -81,7 +81,7 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
     {
       ...base(SYSTEM_RULE_IDS.counterReset, 'Counter reset', 'low', {
         deviceIds: all,
-        category: 'system',
+        category: 'diagnostics',
       }),
       type: 'counter_reset',
     },
@@ -114,7 +114,7 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       // M6: the meter's peak demand register dropped by more than 50 %, i.e. it was reset.
       ...base(SYSTEM_RULE_IDS.demandPeakReset, 'Demand peak reset', 'info', {
         deviceIds: all,
-        category: 'system',
+        category: 'diagnostics',
       }),
       type: 'system',
       check: 'demand_peak_reset',
