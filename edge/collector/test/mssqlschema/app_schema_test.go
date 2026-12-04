@@ -65,6 +65,10 @@ var appColumns = []appColumn{
 	{"hierarchy_node", "sort_order", "int", 0, false, false},
 	{"hierarchy_node", "path", "varchar", 850, true, false},
 	{"hierarchy_node", "depth", "int", 0, false, false},
+	// 0011_hierarchy_diagram (task A2a)
+	{"hierarchy_node", "icon", "varchar", 16, true, true},
+	{"hierarchy_node", "rating_kv", "float", 0, false, true},
+	{"hierarchy_node", "rating_kva", "float", 0, false, true},
 	{"hierarchy_revision", "id", "bigint", 0, false, false},
 	{"hierarchy_revision", "site_id", "varchar", 64, true, false},
 	{"hierarchy_revision", "sha256", "char", 64, true, false},
@@ -245,6 +249,21 @@ func TestAppSchemaConstraints(t *testing.T) {
 	mustFail(t, db, "hierarchy_node_parent_fk", node("x", "nope", "area", "", 0, "/s1/x/", 1))
 	mustFail(t, db, "hierarchy_node_path_key", node("x", "s1", "area", "", 0, "/s1/prod/", 1))
 	mustFail(t, db, "hierarchy_node_device_key", node("m10b", "prod", "meter", "mtr-10", 0, "/s1/prod/m10b/", 2))
+
+	// 0011_hierarchy_diagram: non-metered kinds, icon and ratings
+	exec(t, db, node("util", "s1", "supply", "", 0, "/s1/util/", 1))
+	exec(t, db, node("tx", "util", "transformer", "", 0, "/s1/util/tx/", 2))
+	mustFail(t, db, "hierarchy_node_meter_device_check", node("sx", "s1", "supply", "mtr-11", 0, "/s1/sx/", 1))
+	setNode := func(id, set string) string {
+		return fmt.Sprintf(`UPDATE app.hierarchy_node SET %s WHERE site_id = 's1' AND id = '%s'`, set, id)
+	}
+	exec(t, db, setNode("util", "rating_kv = 11, icon = 'building'"))
+	exec(t, db, setNode("tx", "rating_kv = 0.4, rating_kva = 1600"))
+	mustFail(t, db, "hierarchy_node_icon_check", setNode("prod", "icon = 'sofa'"))
+	mustFail(t, db, "hierarchy_node_rating_kv_check", setNode("tx", "rating_kv = 0"))
+	mustFail(t, db, "hierarchy_node_rating_kv_check", setNode("prod", "rating_kv = 11"))
+	mustFail(t, db, "hierarchy_node_rating_kva_check", setNode("util", "rating_kva = 500"))
+	mustFail(t, db, "hierarchy_node_rating_kva_check", setNode("tx", "rating_kva = -1"))
 
 	exec(t, db, usr(uid1, "alice", "engineer"))
 	lib := func(id, kind, scope, doc string) string {

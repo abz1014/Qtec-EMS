@@ -1,4 +1,4 @@
-import { isNonMeteredKind, type HierarchyResponse } from '@qtech-ems/contracts';
+import { isNonMeteredKind, type HierarchyNode, type HierarchyResponse } from '@qtech-ems/contracts';
 import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
 
 /**
@@ -40,6 +40,22 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
 }
 
 /**
+ * Children of a node with supply/transformer levels looked through: a node under them belongs to the
+ * nearest metered ancestor, so site -> supply -> transformer -> incomer resolves like site -> incomer.
+ */
+function meteredChildren(idx: HierarchyIndex, nodeId: string): HierarchyNode[] {
+  const out: HierarchyNode[] = [];
+  const walk = (id: string, depth: number) => {
+    for (const k of idx.children.get(id) ?? []) {
+      if (!isNonMeteredKind(k.kind)) out.push(k);
+      else if (depth < 8) walk(k.id, depth + 1);
+    }
+  };
+  walk(nodeId, 0);
+  return out;
+}
+
+/**
  * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
  * node's total or sum never includes one.
  */
@@ -58,7 +74,7 @@ function collect(
   }
   // Supply and transformer nodes are diagram-only: they measure nothing and never contribute a meter.
   if (isNonMeteredKind(node.kind)) return 'sum';
-  const kids = (idx.children.get(node.id) ?? []).filter((k) => !isNonMeteredKind(k.kind));
+  const kids = meteredChildren(idx, node.id);
   const total = kids.find(
     (k) => k.kind === 'meter' && k.isTotal && k.deviceId && !idx.retiredDeviceIds.has(k.deviceId),
   );
