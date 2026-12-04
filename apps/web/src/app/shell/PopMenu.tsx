@@ -7,6 +7,8 @@ export interface PopItem {
   sep?: boolean;
   /** Shown but inert until the feature lands. */
   disabled?: boolean;
+  /** Tooltip, used to say why an entry is disabled. */
+  title?: string;
 }
 
 /** Mockup `.ctxmenu`: a small popup anchored under its trigger; closes on outside click and Escape. */
@@ -92,6 +94,10 @@ export function PopMenu({
           if (e.key === 'ArrowDown' && !pos) {
             e.preventDefault();
             open();
+          } else if (e.key === 'Escape' && pos) {
+            // Focus can stay here when every entry is disabled.
+            e.preventDefault();
+            close(true);
           }
         }}
         onClick={(e) => {
@@ -121,6 +127,7 @@ export function PopMenu({
                 type="button"
                 role="menuitem"
                 disabled={it.disabled}
+                title={it.title}
                 className={it.danger ? 'danger' : undefined}
                 onClick={() => {
                   close(true);

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../auth';
@@ -126,7 +126,10 @@ describe('redesign shell (?ui=v2)', () => {
   it('has the library with numbered rows, Back to folders, search and collapse', async () => {
     renderAt('/dashboards/plant-energy/summary?ui=v2');
     const lib = await screen.findByRole('complementary', { name: 'Library' });
-    expect(lib.querySelector('.lib-title')).toHaveTextContent('Dashboard Library');
+    // The panel code loads on demand.
+    await waitFor(() =>
+      expect(lib.querySelector('.lib-title')).toHaveTextContent('Dashboard Library'),
+    );
     expect(within(lib).getByText('1 - Plant Summary')).toBeInTheDocument();
     expect(within(lib).getByRole('link', { name: /1 - Plant Summary/ })).toHaveAttribute(
       'aria-current',
