@@ -166,3 +166,49 @@ describe('NodeEnergyService', () => {
     await expect(svc.nodeEnergy({ ...q, deviceIds: ['nope'] })).rejects.toThrow(/not found/);
   });
 });
+
+describe('planNodeEnergy: supply and transformer levels are transparent', () => {
+  const nested = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('util', 'plant', 'supply', { ratingKv: 11 }),
+    n('tx', 'util', 'transformer', { ratingKva: 1600 }),
+    n('inc', 'tx', 'meter', { deviceId: 'd-inc', isTotal: true }),
+    n('area-1', 'tx', 'area'),
+    n('a1-total', 'area-1', 'meter', { deviceId: 'd-a1', isTotal: true }),
+    n('f1', 'area-1', 'feeder'),
+    n('f1-m', 'f1', 'meter', { deviceId: 'd-f1' }),
+    n('area-2', 'tx', 'area'),
+    n('x', 'area-2', 'meter', { deviceId: 'd-x' }),
+    n('y', 'area-2', 'meter', { deviceId: 'd-y' }),
+    n('empty', 'tx', 'area'),
+  ]);
+  const of = (d: string) => (d in amounts ? { total: amounts[d]!, complete: true } : undefined);
+  const plain = planNodeEnergy(tree, of);
+  const withTx = planNodeEnergy(nested, of);
+
+  it('every metered node gets exactly the amount it has without the two diagram nodes', () => {
+    for (const id of plain.keys()) expect(withTx.get(id)).toEqual(plain.get(id));
+    // the incomer under the transformer is still the site Total (a reference), counted once
+    expect(withTx.get('plant')).toMatchObject({
+      basis: 'total_meter',
+      total: 100,
+      childrenTotal: 85,
+    });
+  });
+  it('the diagram nodes themselves are unmeasured and add nothing', () => {
+    expect(withTx.get('util')).toMatchObject({ basis: 'unmeasured', total: null });
+    expect(withTx.get('tx')).toMatchObject({ basis: 'unmeasured', total: null });
+  });
+  it('without a Total meter the site is the sum of the meters under the transformer, once each', () => {
+    const noTotal = layoutHierarchy([
+      n('s', null, 'site'),
+      n('u', 's', 'supply'),
+      n('t', 'u', 'transformer'),
+      n('a', 't', 'meter', { deviceId: 'd-x' }),
+      n('g', 't', 'area'),
+      n('b', 'g', 'meter', { deviceId: 'd-y' }),
+    ]);
+    const p = planNodeEnergy(noTotal, (d) => ({ total: amounts[d]!, complete: true }));
+    expect(p.get('s')).toMatchObject({ basis: 'children_sum', total: 45 });
+  });
+});

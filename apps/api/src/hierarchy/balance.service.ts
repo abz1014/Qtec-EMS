@@ -6,7 +6,7 @@ import type {
   BalanceSummary,
   EnergyBalance,
 } from '@qtech-ems/contracts';
-import { DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE } from '@qtech-ems/contracts';
+import { DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE, isNonMeteredKind } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
@@ -60,6 +60,9 @@ export class BalanceService {
     if (!node) throw new NotFoundException(`node "${nodeId}" not found`);
     if (node.kind === 'meter') {
       throw new BadRequestException('a meter has no child nodes to balance');
+    }
+    if (isNonMeteredKind(node.kind)) {
+      throw new BadRequestException(`"${node.kind}" nodes are not metered and cannot be balanced`);
     }
     const plan = planBalance(nodes, nodeId)!;
     if (plan.children.length === 0) {

@@ -31,15 +31,29 @@ export function planNodeEnergy(
   nodes: readonly NodeLike[],
   amountOf: (deviceId: string) => DeviceAmount | undefined,
 ): Map<string, NodeAmount> {
+  // Supply and transformer nodes are diagram-only: never a contributor, never "unmeasured", and
+  // transparent for aggregation. A node under them belongs to the nearest metered ancestor, so the
+  // site -> supply -> transformer -> incomer layout sums exactly like site -> incomer. (Kept as a literal
+  // check so this module stays free of zod imports.)
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const isDiagram = (n: NodeLike) => n.kind === "supply" || n.kind === "transformer";
+  const meteredParent = (n: NodeLike): string | null => {
+    let p = n.parentId;
+    for (let hops = 0; p !== null && hops <= nodes.length; hops++) {
+      const parent = byId.get(p);
+      if (!parent || !isDiagram(parent)) return p;
+      p = parent.parentId;
+    }
+    return null;
+  };
   const byParent = new Map<string, NodeLike[]>();
   for (const n of nodes) {
-    if (n.parentId === null) continue;
-    // Supply and transformer nodes are diagram-only: never a contributor, never "unmeasured".
-    // (Kept as a literal check so this module stays free of zod imports.)
-    if (n.kind === "supply" || n.kind === "transformer") continue;
-    const list = byParent.get(n.parentId) ?? [];
+    if (isDiagram(n)) continue;
+    const parentId = meteredParent(n);
+    if (parentId === null) continue;
+    const list = byParent.get(parentId) ?? [];
     list.push(n);
-    byParent.set(n.parentId, list);
+    byParent.set(parentId, list);
   }
   const out = new Map<string, NodeAmount>();
 

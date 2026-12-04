@@ -2,15 +2,11 @@
   "_comment": "EXAMPLE ONLY. Hierarchy seed for the emssim demo (meters mtr-10..mtr-13); the supply and transformer nodes are non-metered one-line-diagram nodes (the kVA rating is an example). The EMS is meter-agnostic: real sites define their own areas, feeders and meters in Setup > Hierarchy. Import with: pnpm --filter @qtech-ems/api cli hierarchy import tools/demo/hierarchy.emssim.json --site <siteId>",
   "siteId": "replaced-by-cli-site-flag",
   "nodes": [
-    { "id": "site", "parentId": null, "kind": "site", "name": "Demo site (example)" },
     {
-      "id": "incomer",
-      "parentId": "site",
-      "kind": "meter",
-      "name": "Main incomer (example)",
-      "deviceId": "mtr-10",
-      "isTotal": true,
-      "icon": "building"
+      "id": "site",
+      "parentId": null,
+      "kind": "site",
+      "name": "Demo site (example)"
     },
     {
       "id": "utility",
@@ -27,9 +23,33 @@
       "ratingKv": 0.4,
       "ratingKva": 1600
     },
-    { "id": "area-a", "parentId": "site", "kind": "area", "name": "Area A (example)" },
-    { "id": "area-b", "parentId": "site", "kind": "area", "name": "Area B (example)" },
-    { "id": "feeder-1", "parentId": "area-a", "kind": "feeder", "name": "Feeder 1 (example)" },
+    {
+      "id": "incomer",
+      "parentId": "xfmr",
+      "kind": "meter",
+      "name": "Main incomer (example)",
+      "deviceId": "mtr-10",
+      "isTotal": true,
+      "icon": "building"
+    },
+    {
+      "id": "area-a",
+      "parentId": "xfmr",
+      "kind": "area",
+      "name": "Area A (example)"
+    },
+    {
+      "id": "area-b",
+      "parentId": "xfmr",
+      "kind": "area",
+      "name": "Area B (example)"
+    },
+    {
+      "id": "feeder-1",
+      "parentId": "area-a",
+      "kind": "feeder",
+      "name": "Feeder 1 (example)"
+    },
     {
       "id": "m-11",
       "parentId": "feeder-1",

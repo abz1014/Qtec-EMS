@@ -335,12 +335,66 @@ describe('hierarchy e2e: supply, transformer, icon and ratings', () => {
     node('feed-1', 'plant', 'feeder', { icon: 'pump' }),
     node('f1-meter', 'feed-1', 'meter', { deviceId: 'd-f1', icon: 'motor' }),
   ];
-  const WITH_SUPPLY = [
-    ...BASE,
+  // The mockup layout: site -> Utility 11 kV -> Transformer -> incomer and the existing children.
+  const NESTED = [
+    node('plant', null, 'site'),
     node('utility', 'plant', 'supply', { ratingKv: 11 }),
     node('tx-1', 'utility', 'transformer', { ratingKv: 0.4, ratingKva: 1600, icon: 'generic' }),
+    node('incomer', 'tx-1', 'meter', { deviceId: 'd-inc', isTotal: true, icon: 'building' }),
+    node('feed-1', 'tx-1', 'feeder', { icon: 'pump' }),
+    node('f1-meter', 'feed-1', 'meter', { deviceId: 'd-f1', icon: 'motor' }),
   ];
+  const WITH_SUPPLY = NESTED;
   const revision = async () => (await call('GET', '/hierarchy?siteId=s1')).body.revision as number;
+
+  const totalsUnchanged = async () => {
+    // Save the plain tree, capture, then the nested mockup layout, compare.
+    const plain = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: BASE },
+      ifMatch: String(await revision()),
+    });
+    expect(plain.status).toBe(200);
+    const energyPlain = await call('GET', `/energy/nodes?${DAY1}`);
+    const balancePlain = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
+    expect(energyPlain.status).toBe(200);
+    expect(balancePlain.status).toBe(200);
+    const plantPlain = energyPlain.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'plant');
+    expect(plantPlain).toMatchObject({ basis: 'total_meter', total: 14.4 });
+
+    const nested = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: NESTED },
+      ifMatch: String(plain.body.revision),
+    });
+    expect(nested.status).toBe(200);
+    const energyWith = await call('GET', `/energy/nodes?${DAY1}`);
+    const balanceWith = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
+
+    // The diagram nodes are listed as unmeasured (no energy, no total); every metered node has the
+    // same figures as before (only its parentId differs: it now hangs under the transformer).
+    type N = { nodeId: string; kind: string; parentId: string | null };
+    const isDiagram = (n: N) => n.kind === 'supply' || n.kind === 'transformer';
+    const diagram = energyWith.body.nodes.filter(isDiagram);
+    expect(diagram.map((n: N) => n.nodeId).sort()).toEqual(['tx-1', 'utility']);
+    for (const n of diagram) {
+      expect(n).toMatchObject({ basis: 'unmeasured', total: null, unmeteredTotal: null });
+    }
+    const figures = (nodes: Array<N & Record<string, unknown>>) =>
+      nodes
+        .filter((n) => !isDiagram(n))
+        .map(({ parentId: _p, ...rest }) => rest)
+        .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
+    expect(figures(energyWith.body.nodes)).toEqual(figures(energyPlain.body.nodes));
+    expect(energyWith.body.devices).toEqual(energyPlain.body.devices);
+    expect(balanceWith.body).toEqual(balancePlain.body);
+    // The meters under the transformer count exactly once for the site.
+    expect(energyWith.body.nodes.find((n: N) => n.nodeId === 'plant')).toMatchObject({
+      basis: 'total_meter',
+      total: 14.4,
+      childrenTotal: 8.64,
+    });
+    // A transformer cannot be balanced.
+    expect((await call('GET', `/nodes/tx-1/energy-balance?${DAY1}`)).status).toBe(400);
+  };
 
   it('stores and reads back supply, transformer, ratings and icons; the revision doc keeps them', async () => {
     const put = await call('PUT', '/hierarchy', {
@@ -403,65 +457,44 @@ describe('hierarchy e2e: supply, transformer, icon and ratings', () => {
       'rating_not_allowed',
     );
 
-    const meterUnderTx = await call('PUT', '/hierarchy', {
+    const txUnderSite = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: [...BASE, node('tx-1', 'plant', 'transformer')] },
+      ifMatch: cur,
+    });
+    expect(txUnderSite.status).toBe(422);
+    expect(txUnderSite.body.details.issues.map((i: { code: string }) => i.code)).toContain(
+      'bad_nesting',
+    );
+    const supplyUnderArea = await call('PUT', '/hierarchy', {
       body: {
         siteId: 's1',
-        nodes: [
-          ...BASE.slice(0, 3),
-          node('utility', 'plant', 'supply'),
-          node('tx-1', 'utility', 'transformer'),
-          node('f1-meter', 'tx-1', 'meter', { deviceId: 'd-f1' }),
-        ],
+        nodes: [...BASE, node('ar', 'plant', 'area'), node('utility', 'ar', 'supply')],
       },
       ifMatch: cur,
     });
-    expect(meterUnderTx.status).toBe(422);
-    expect(meterUnderTx.body.details.issues.map((i: { code: string }) => i.code)).toContain(
-      'bad_nesting',
-    );
+    expect(supplyUnderArea.status).toBe(422);
+    // Metered nodes under a transformer are valid (mockup layout).
+    const ok = await call('PUT', '/hierarchy', {
+      body: { siteId: 's1', nodes: NESTED },
+      ifMatch: cur,
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.nodes.find((n: { id: string }) => n.id === 'incomer')).toMatchObject({
+      parentId: 'tx-1',
+      path: '/plant/utility/tx-1/incomer/',
+    });
+    // Rolled back so the next tests start from the stored document of the first test.
     // Out-of-range ratings are a 400 (schema), the DB CHECK is never reached.
     const zero = await call('PUT', '/hierarchy', {
       body: { siteId: 's1', nodes: [...BASE, node('utility', 'plant', 'supply', { ratingKv: 0 })] },
       ifMatch: cur,
     });
     expect(zero.status).toBe(400);
-    expect(await revision()).toBe(Number(cur));
+    expect(await revision()).toBe(ok.body.revision);
   });
 
-  it('adding the two non-metered nodes leaves node energy and balance totals unchanged', async () => {
-    // Save the plain tree, capture, then the tree with supply + transformer, compare.
-    const plain = await call('PUT', '/hierarchy', {
-      body: { siteId: 's1', nodes: BASE },
-      ifMatch: String(await revision()),
-    });
-    expect(plain.status).toBe(200);
-    const energyPlain = await call('GET', `/energy/nodes?${DAY1}`);
-    const balancePlain = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
-    expect(energyPlain.status).toBe(200);
-    expect(balancePlain.status).toBe(200);
-    const plantPlain = energyPlain.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'plant');
-    expect(plantPlain).toMatchObject({ basis: 'total_meter', total: 14.4 });
-
-    const withSupply = await call('PUT', '/hierarchy', {
-      body: { siteId: 's1', nodes: WITH_SUPPLY },
-      ifMatch: String(plain.body.revision),
-    });
-    expect(withSupply.status).toBe(200);
-    const energyWith = await call('GET', `/energy/nodes?${DAY1}`);
-    const balanceWith = await call('GET', `/nodes/plant/energy-balance?${DAY1}`);
-    // The two diagram nodes are listed as unmeasured (no energy, no total); nothing else changes.
-    const isDiagram = (n: { kind: string }) => n.kind === 'supply' || n.kind === 'transformer';
-    const diagram = energyWith.body.nodes.filter(isDiagram);
-    expect(diagram.map((n: { nodeId: string }) => n.nodeId).sort()).toEqual(['tx-1', 'utility']);
-    for (const n of diagram) {
-      expect(n).toMatchObject({ basis: 'unmeasured', total: null, unmeteredTotal: null });
-    }
-    expect({
-      ...energyWith.body,
-      nodes: energyWith.body.nodes.filter((n: { kind: string }) => !isDiagram(n)),
-    }).toEqual(energyPlain.body);
-    expect(balanceWith.body).toEqual(balancePlain.body);
-  });
+  it('putting the incomer and feeders under supply -> transformer leaves node energy and balance totals unchanged', () =>
+    totalsUnchanged());
 
   it('records an audit event for each changed save of these documents', async () => {
     const c = new Client({ connectionString: fixture.dsn });

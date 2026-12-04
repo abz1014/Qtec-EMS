@@ -270,6 +270,8 @@ Mirrors apply to both dialects with the usual type mapping (3.5). Tests: `TestAp
 | `hierarchy_node.rating_kv` | new, nullable `double precision` / `float`; CHECK `> 0` and kind in `supply, transformer` (`hierarchy_node_rating_kv_check`) |
 | `hierarchy_node.rating_kva` | new, nullable `double precision` / `float`; CHECK `> 0` and kind = `transformer` (`hierarchy_node_rating_kva_check`) |
 
+Nesting (contracts `ALLOWED_CHILD_KINDS`, validator): `supply` only under the site, `transformer` only under a `supply`, and areas, feeders and meters may hang under a transformer (site -> supply -> transformer -> incomer, areas). The storage needs no extra constraint (self FK + the validator). Aggregation looks through supply and transformer levels: a node under them belongs to its nearest metered ancestor and is counted once.
+
 `hierarchy_revision.doc` stores the new fields only when present, so the sha256 of documents without them is unchanged.
 Down: refuses (clear error, nothing changed) while any `supply` or `transformer` node exists; otherwise it drops the three columns
 (documented data loss: every icon and rating) and restores the old kind CHECK. Plan B migration numbers shift by one (db/README.md).
