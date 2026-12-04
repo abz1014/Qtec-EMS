@@ -128,7 +128,11 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
     const node = nodeById.get(id);
     let total: number | null;
     let complete: boolean;
-    if (node) {
+    if (s.retiredExcluded) {
+      // Excluded from the selection: no kWh figure beside "not counted in totals".
+      total = null;
+      complete = false;
+    } else if (node) {
       total = node.total;
       complete = node.complete;
     } else {

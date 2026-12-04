@@ -201,6 +201,10 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
   it('inside a multi selection it is excluded and the reason is the retired one', async () => {
     const { doc } = await build(['main', 'util-m1']);
     expect(doc.sources[1]).toMatchObject({ id: 'util-m1', mode: 'empty', meterCount: 0 });
+    expect(doc.sources[1]!.total).toBeNull();
+    expect(doc.sources[1]!.complete).toBe(false);
+    // No grand total exists; every bucket value for the excluded source is empty.
+    expect(doc.buckets.every((b) => b.values[1] === null)).toBe(true);
     expect(doc.notes.join(' ')).toContain('Retired meter: not counted in totals');
     expect(doc.notes.join(' ')).not.toMatch(/no meters below it/);
   });
