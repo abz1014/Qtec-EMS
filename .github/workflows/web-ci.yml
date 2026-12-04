@@ -6,6 +6,8 @@ on:
     paths:
       - 'apps/web/**'
       - 'packages/**'
+      - 'tools/redesign/**'
+      - 'docs/redesign/deviations.md'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'apps/web/**'
       - 'packages/**'
+      - 'tools/redesign/**'
+      - 'docs/redesign/deviations.md'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -92,6 +96,57 @@ jobs:
           path: |
             apps/web/e2e/playwright-report
             apps/web/e2e/test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Fidelity gate (redesign): every apps/web/e2e/fidelity/routes/*.json is compared with the vendored mockup (1 worker, configured
+  # routes only). The harness unit tests block. The Playwright comparison is REPORT-ONLY (step-level continue-on-error, so the PR
+  # check stays green and the diff images are the `fidelity-report` artifact) until the first full page passes it.
+  # TODO(FCI follow-up): drop continue-on-error on the comparison step and make this job a required check (orchestrator flips branch protection).
+  fidelity:
+    runs-on: ubuntu-latest
+    needs: web
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Harness unit tests
+        run: pnpm test:redesign
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install-deps chromium
+
+      - name: Fidelity comparison (report-only)
+        continue-on-error: true
+        run: pnpm fidelity:ci
+
+      - name: Upload fidelity report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fidelity-report
+          path: fidelity-report
           retention-days: 14
           if-no-files-found: ignore
 

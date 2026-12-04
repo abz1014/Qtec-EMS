@@ -4,5 +4,6 @@
   "query": "fixture=mockup&ui=v2",
   "mask": [".g-body"],
   "maskCap": 70,
-  "note": "C1 gadget kit page for Plant Summary (route 01): gadget frames and headers are compared, gadget bodies are masked."
+  "note": "C1 gadget kit page for Plant Summary (route 01): gadget frames and headers are compared, gadget bodies are masked.",
+  "disabled": "C1 kit pages (PR #120) are not on main, and on that branch /__fidelity/<id> still renders without the library panel (box and mask-share mismatches). Remove this key when the kit page matches the mockup frame."
 }
