@@ -156,20 +156,20 @@ describe('redesign shell (?ui=v2)', () => {
     await waitFor(() =>
       expect(lib.querySelector('.lib-title')).toHaveTextContent('Dashboard Library'),
     );
-    expect(within(lib).getByText('1 - Plant Summary')).toBeInTheDocument();
-    expect(within(lib).getByRole('link', { name: /1 - Plant Summary/ })).toHaveAttribute(
+    expect(await within(lib).findByText('1 - Plant Summary')).toBeInTheDocument();
+    expect(await within(lib).findByRole('link', { name: /1 - Plant Summary/ })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    fireEvent.click(within(lib).getByRole('button', { name: /Back/ }));
-    expect(within(lib).getByText('2 - Operations')).toBeInTheDocument();
+    fireEvent.click(await within(lib).findByRole('button', { name: /Back/ }));
+    expect(await within(lib).findByText('2 - Operations')).toBeInTheDocument();
     fireEvent.click(within(lib).getByText('2 - Operations'));
-    fireEvent.change(within(lib).getByRole('searchbox'), { target: { value: 'sankey' } });
-    expect(within(lib).getByText('7 - Plant - Sankey Diagram')).toBeInTheDocument();
+    fireEvent.change(await within(lib).findByRole('searchbox'), { target: { value: 'sankey' } });
+    expect(await within(lib).findByText('7 - Plant - Sankey Diagram')).toBeInTheDocument();
     expect(within(lib).queryByText('1 - Plant Summary')).toBeNull();
     fireEvent.change(within(lib).getByRole('searchbox'), { target: { value: 'zzz' } });
-    expect(within(lib).getByText('No matches')).toBeInTheDocument();
-    fireEvent.click(within(lib).getByRole('button', { name: 'Collapse library panel' }));
+    expect(await within(lib).findByText('No matches')).toBeInTheDocument();
+    fireEvent.click(await within(lib).findByRole('button', { name: 'Collapse library panel' }));
     expect(screen.getByTestId('shell-v2')).toHaveClass('lib-collapsed');
     expect(localStorage.getItem('ems.lib.collapsed')).toBe('1');
   });

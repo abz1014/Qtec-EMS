@@ -141,6 +141,18 @@ export const V2_TABS: { tab: UiTab; label: string; to: string; legacy: string }[
   { tab: 'saved-reports', label: 'SAVED REPORTS', to: '/saved-reports', legacy: '/saved-reports' },
 ];
 
+/**
+ * Route ids that `parseV2Route` accepts although no library row exists for them yet (scaffold X3.S).
+ * B2.3 adds the Alarm library "Incidents" row.
+ */
+export const HIDDEN_ROUTE_IDS: Partial<Record<UiTab, readonly string[]>> = {
+  alarms: ['incidents'],
+};
+
+const ROUTE_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const validRouteId = (id: string | undefined): id is string =>
+  !!id && id !== '.' && id !== '..' && ROUTE_ID_RE.test(id);
+
 export interface V2Route {
   tab: UiTab;
   folder: string | null;
@@ -156,7 +168,12 @@ export interface V2Route {
  * the library panel.
  */
 export function parseV2Route(pathname: string): V2Route | null {
-  const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null; // malformed percent-encoding (URIError)
+  }
   // Dev-only fidelity pages (/__fidelity/<id>, mock builds) render in the Dashboards activity with its library.
   if (parts[0] === '__fidelity')
     return { tab: 'dashboards', folder: null, item: null, id: '__fidelity', meterId: null };
@@ -178,6 +195,21 @@ export function parseV2Route(pathname: string): V2Route | null {
       ? { tab, folder: null, item: 'device', id: 'device', meterId: parts[2] ?? null }
       : null;
   }
+  // Stored documents with open-ended ids: incident detail, saved alarm views, saved trends.
+  const stored =
+    tab === 'alarms' && parts[1] === 'incidents' && parts.length === 3
+      ? 'incidents'
+      : tab === 'alarms' && parts[1] === 'views' && parts.length === 3
+        ? 'views'
+        : tab === 'trends' && parts[1] === 'my' && parts.length === 3
+          ? 'my'
+          : null;
+  if (stored) {
+    const item = parts[2];
+    return validRouteId(item)
+      ? { tab, folder: stored, item, id: `${stored}/${item}`, meterId: null }
+      : null;
+  }
   if (parts.length === 1) {
     return tab === 'saved-reports' || tab === 'whats-new'
       ? { tab, folder: null, item: 'index', id: 'index', meterId: null }
@@ -185,7 +217,8 @@ export function parseV2Route(pathname: string): V2Route | null {
   }
   if (parts.length !== 2) return null;
   const id = parts[1]!;
-  const known = spec.folders[0]!.items.some((x) => x.id === id);
+  const known =
+    spec.folders[0]!.items.some((x) => x.id === id) || !!HIDDEN_ROUTE_IDS[tab]?.includes(id);
   // Saved reports and release notes carry open-ended ids.
   if (!known && tab !== 'saved-reports' && tab !== 'whats-new') return null;
   return { tab, folder: null, item: id, id, meterId: null };
@@ -194,6 +227,11 @@ export function parseV2Route(pathname: string): V2Route | null {
 /** Display name for a parsed route (library item name, else the tab title). */
 export function titleOfRoute(r: V2Route): string {
   const spec = LIBRARY_SPECS[r.tab];
+  // Until the real names come from the library sources (B2.3, B2.5b, B3.4).
+  if (r.tab === 'alarms' && r.id === 'incidents') return 'Incidents';
+  if (r.tab === 'alarms' && r.folder === 'incidents') return 'Incident';
+  if (r.tab === 'alarms' && r.folder === 'views') return 'Alarm view';
+  if (r.tab === 'trends' && r.folder === 'my') return 'Saved trend';
   if (r.tab === 'diagrams' && r.id === 'device') return `Meter ${r.meterId ?? ''}`.trim();
   const folders = spec?.folders.filter((f) => !r.folder || f.id === r.folder) ?? [];
   const found = folders.flatMap((f) => f.items).find((x) => x.id === r.item);
