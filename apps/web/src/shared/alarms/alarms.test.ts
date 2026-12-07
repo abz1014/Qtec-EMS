@@ -174,3 +174,34 @@ describe('highlightedIndexes', () => {
     expect([...highlightedIndexes(items)]).toEqual([0]);
   });
 });
+
+describe('noteAlarm silencing (frame flags)', () => {
+  const silenced = (flags?: {
+    shelvedUntil?: number | string | null;
+    suppressed?: boolean | null;
+  }) => {
+    const s = createAlarmStore();
+    s.getState().noteAlarm('pickup', 'high', flags);
+    return s.getState().lastAlarm?.silenced;
+  };
+  it('a suppressed frame is silenced', () => {
+    expect(silenced({ suppressed: true, shelvedUntil: null })).toBe(true);
+  });
+  it('a frame shelved into the future is silenced', () => {
+    expect(
+      silenced({ shelvedUntil: new Date(Date.now() + 600_000).toISOString(), suppressed: false }),
+    ).toBe(true);
+  });
+  it('a past shelve is not silenced', () => {
+    expect(
+      silenced({ shelvedUntil: new Date(Date.now() - 600_000).toISOString(), suppressed: false }),
+    ).toBe(false);
+  });
+  it('an unparseable shelve end is not silenced', () => {
+    expect(silenced({ shelvedUntil: 'not a date' })).toBe(false);
+  });
+  it('no flags or null flags are not silenced', () => {
+    expect(silenced()).toBe(false);
+    expect(silenced({ shelvedUntil: null, suppressed: false })).toBe(false);
+  });
+});

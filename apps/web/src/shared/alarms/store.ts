@@ -29,6 +29,18 @@ export interface AlarmState {
   setSseUp: (up: boolean) => void;
 }
 
+/** Suppressed, or shelved until a time that is still ahead (a past shelve no longer silences). */
+function isSilenced(flags?: {
+  shelvedUntil?: number | string | null;
+  suppressed?: boolean | null;
+}): boolean {
+  if (flags?.suppressed === true) return true;
+  const until = flags?.shelvedUntil;
+  if (until === null || until === undefined) return false;
+  const t = typeof until === 'number' ? until : Date.parse(until);
+  return Number.isNaN(t) ? false : t > Date.now();
+}
+
 export const createAlarmStore = () =>
   createStore<AlarmState>()((set) => ({
     counts: null,
@@ -41,7 +53,7 @@ export const createAlarmStore = () =>
           seq: (st.lastAlarm?.seq ?? 0) + 1,
           transition,
           priority,
-          silenced: flags?.suppressed === true || (flags?.shelvedUntil ?? null) !== null,
+          silenced: isSilenced(flags),
         },
         lastFrameAt: Date.now(),
       })),

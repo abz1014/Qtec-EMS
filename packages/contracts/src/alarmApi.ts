@@ -252,7 +252,12 @@ export interface AlarmFrame {
   type: "alarm";
   /** pickup, dropout, ack, shelve, ... of the instance in `alarm`; `update` = the instance changed without a transition (priority edit, highlight moved to or from a sibling level). */
   transition: AlarmTransitionKind | "update";
-  alarm: (AlarmDto & AlarmExtremeFields) | AlarmV2Dto;
+  alarm: ((AlarmDto & AlarmExtremeFields) | AlarmV2Dto) & AlarmFrameSilence;
+}
+/** Silencing state of the instance in a frame (AD-B3): a shelve end (ISO) that is still in the future, or suppressed by a parent alarm. Present in v2 frames; optional for W5 shapes. */
+export interface AlarmFrameSilence {
+  shelvedUntil?: string | null;
+  suppressed?: boolean;
 }
 export interface AlarmCountsFrame {
   type: "alarm_counts";
