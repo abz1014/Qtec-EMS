@@ -8,7 +8,6 @@ import { soundStore, useAlarmSound } from '@/shared/alarms/AlarmSound';
 import { useActiveSite } from '@/shared/site';
 import { prefetchRoute } from '@/shared/lazy';
 import { useAuth, ROLE_LABEL } from '../auth';
-import { useTheme } from '../theme';
 import { isV2Tab, rememberTabPath, rememberedTabPath, tabOfPath } from '../uiFlags';
 import { barClock } from './clock';
 import { Ico } from './icons';
@@ -79,7 +78,6 @@ function UserButton() {
 /** The redesign frame: green top bar with tabs, the sliding library panel, and the content area. */
 export function ShellV2() {
   const { pathname, search } = useLocation();
-  const { theme } = useTheme();
   const { sites, site, setSiteId } = useActiveSite();
   const pct = useDataHealth().data?.pct;
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -88,17 +86,6 @@ export function ShellV2() {
   const tab = tabOfPath(pathname);
   const here = useRef(pathname + search);
   here.current = pathname + search;
-
-  // The redesign is light only: ignore a dark choice made in the legacy shell while we are here.
-  useEffect(() => {
-    const root = document.documentElement;
-    const prev = root.dataset.theme;
-    root.dataset.theme = 'light';
-    return () => {
-      root.dataset.theme = prev ?? theme;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     if (tab) rememberTabPath(tab, here.current);

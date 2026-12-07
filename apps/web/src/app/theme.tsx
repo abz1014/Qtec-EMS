@@ -1,53 +1,27 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 
-export type Theme = 'dark' | 'light';
-const KEY = 'qtech-theme';
+/** The app is light only (owner decision 2026-12-03). The dark token blocks stay until the Wave 4 retire PRs. */
+export type Theme = 'light';
+const LEGACY_KEY = 'qtech-theme';
 
-/** Stored choice wins; otherwise light. The OS colour-scheme preference is deliberately ignored. */
+/** Always light. Any stored choice is ignored and the legacy key is cleared once. */
 export function initialTheme(): Theme {
   try {
-    const s = localStorage.getItem(KEY);
-    if (s === 'light' || s === 'dark') return s;
+    localStorage.removeItem(LEGACY_KEY);
   } catch {
     /* storage unavailable */
   }
   return 'light';
 }
 
-const Ctx = createContext<{ theme: Theme; toggle: () => void }>({
-  theme: 'light',
-  toggle: () => {},
-});
+const Ctx = createContext<{ theme: Theme }>({ theme: 'light' });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(initialTheme);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  // Persist only an explicit choice, so an untouched install always starts in light.
-  const toggle = useCallback(
-    () =>
-      setTheme((t) => {
-        const next: Theme = t === 'dark' ? 'light' : 'dark';
-        try {
-          localStorage.setItem(KEY, next);
-        } catch {
-          /* ignore */
-        }
-        return next;
-      }),
-    [],
-  );
-  const value = useMemo(() => ({ theme, toggle }), [theme, toggle]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+    initialTheme();
+    document.documentElement.dataset.theme = 'light';
+  }, []);
+  return <Ctx.Provider value={{ theme: 'light' }}>{children}</Ctx.Provider>;
 }
 
 export const useTheme = () => useContext(Ctx);
