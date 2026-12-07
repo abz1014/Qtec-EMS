@@ -83,7 +83,12 @@ export function PeriodCompareBody({ doc, period: preset, sources }: V2GadgetProp
       />
     );
   if (ids.length === 0) return <SumState kind="empty" message={NO_SOURCES} />;
-  if (!model || !chartData || model.current.every((v) => v === null))
+  // Early on a Monday the new week has no readings yet; the previous week still has something to show.
+  if (
+    !model ||
+    !chartData ||
+    (model.current.every((v) => v === null) && (model.previous ?? []).every((v) => v === null))
+  )
     return <SumState kind="empty" message="No energy readings in this period." />;
   return (
     <div className="chart" data-fidelity="chart">

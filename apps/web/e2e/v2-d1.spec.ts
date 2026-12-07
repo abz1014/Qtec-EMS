@@ -5,7 +5,15 @@ import { expect, test } from '@playwright/test';
 // D1: the Summary gadgets (carbon, period_compare, weather, itic_scatter) on Plant Summary in fixture mode.
 const PAGE = '/dashboards/plant-energy/summary?ui=v2&fixture=mockup';
 
+// The fixture data ends on Thu 03 Dec 2026: freeze the page clock there (as the fidelity runs do) so the week
+// shown has readings whatever day the suite runs (on a Monday, or after the demo week, it has none).
+const FIXTURE_NOW = new Date('2026-12-03T21:16:29+05:00');
+
 test.describe('summary gadgets (D1)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install({ time: FIXTURE_NOW });
+  });
+
   test('desktop: gadgets show the fixture numbers and pass axe', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(PAGE);
