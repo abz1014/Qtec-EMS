@@ -109,8 +109,13 @@ export interface SystemRule extends RuleBase {
 }
 export interface DemandMdiRule extends RuleBase {
   type: 'demand_mdi';
-  /** Default `p_dmd_present`. A node scope resolves to its `isTotal` meter (host). */
+  /** Default `p_dmd_present`. A node scope resolves to its covering incomers (host). */
   tagKey?: string;
+  /**
+   * Sum mode over several incomers: every one of them, `deviceIds` holds the first only (the identity and name of the
+   * alarm). The demand is the sum of their kW; one missing or bad reading makes it unknown, never a partial sum.
+   */
+  sumDeviceIds?: string[];
   warnPct?: number;
   highPct?: number;
   warnPriority?: EnginePriority;
@@ -201,6 +206,8 @@ export interface EvalCtx {
   now: number;
   device: DeviceCache | undefined;
   info: DeviceInfo;
+  /** The units of a sum rule: every source device with its info (demand sum mode only). */
+  sources?: { device: DeviceCache | undefined; info: DeviceInfo }[];
   upstreamUp: boolean;
   /** Samples of one tag inside the buffer (rate of change only). */
   samples: (tagKey: string) => { t: number[]; v: number[] } | undefined;

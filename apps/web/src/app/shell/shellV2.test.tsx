@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../auth';
@@ -49,6 +49,8 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
       if (p.endsWith('/auth/me')) return json(ME);
+      if (p.endsWith('/hierarchy'))
+        return json({ siteId: 's1', revision: 0, nodes: [], unassigned: [], retired: [] });
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
       if (p.endsWith('/data-health'))
         return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });
@@ -213,6 +215,28 @@ describe('redesign shell (?ui=v2)', () => {
   it('serves the new routes: device, whats-new, alarms', async () => {
     renderAt('/diagrams/device/mtr-10?ui=v2');
     expect(await screen.findByRole('heading', { name: 'Meter mtr-10' })).toBeInTheDocument();
+  });
+
+  it('the shell alone owns the body backdrop: night for the ranking page, then plain, then sky', async () => {
+    const router = renderAt('/dashboards/plant-energy/ranking?ui=v2');
+    const body = () => document.getElementById('body')!;
+    await waitFor(() => expect(body().dataset.bg).toBe('night'));
+    await act(async () => {
+      await router.navigate('/trends/energy?ui=v2');
+    });
+    await waitFor(() => expect(body().dataset.bg).toBe('plain'));
+    await act(async () => {
+      await router.navigate('/dashboards/plant-energy/summary?ui=v2');
+    });
+    await waitFor(() => expect(body().dataset.bg).toBe('sky'));
+    await act(async () => {
+      await router.navigate('/dashboards/plant-energy/ranking?ui=v2');
+    });
+    await waitFor(() => expect(body().dataset.bg).toBe('night'));
+    await act(async () => {
+      await router.navigate('/dashboards/plant-energy/annual?ui=v2');
+    });
+    await waitFor(() => expect(body().dataset.bg).toBe('sky'));
   });
 
   it('stays on the legacy shell without the flag', async () => {

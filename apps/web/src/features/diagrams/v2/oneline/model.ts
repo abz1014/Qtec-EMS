@@ -1,4 +1,5 @@
 import type { AlarmDto, AlarmPriority } from '@qtech-ems/contracts';
+import { isCountedAd3, type CountableAlarm } from '@/shared/alarms/counts';
 import { fmtNumber } from '@/shared/lib/format';
 import type { Overview } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
@@ -110,14 +111,8 @@ export function meterBadgesAd3(
   for (const a of items) {
     if (a.deviceId === null || seen.has(a.id)) continue;
     seen.add(a.id);
-    const acked = a.acknowledgedAt !== null;
-    const counts = a.state === 'active' || (a.state === 'cleared' && !acked);
-    if (!counts) continue;
-    const shelved = (a as { shelvedUntil?: string | null }).shelvedUntil;
-    if (shelved && Date.parse(shelved) > now) continue;
-    if ((a as { suppressed?: boolean }).suppressed) continue;
-    const rank = RANK[a.priority];
-    if (!rank) continue; // info
+    if (!isCountedAd3(a as CountableAlarm, now)) continue;
+    const rank = RANK[a.priority] ?? 0;
     const cur = out.get(a.deviceId);
     if (!cur) out.set(a.deviceId, { priority: a.priority, letter: LETTER[a.priority]!, count: 1 });
     else {
@@ -163,4 +158,12 @@ export function voltageAlarmLine(a: AlarmDto, deviceName: string): string {
         ? (a.peakValue / nominal) * 100
         : null;
   return `${deviceName} · ${message}${pct !== null ? ` · ${fmtNumber(pct, 0)} %` : ''}`;
+}
+
+/** Retired meters are excluded everywhere, history included: drop alarms raised by a retired device. */
+export function withoutRetired(
+  items: readonly AlarmDto[],
+  retiredDeviceIds: ReadonlySet<string>,
+): AlarmDto[] {
+  return items.filter((a) => a.deviceId === null || !retiredDeviceIds.has(a.deviceId));
 }

@@ -17,8 +17,8 @@ export function sankeyOption(o: SankeyOpts, C: PresetColors = readPresetColors()
           ': <b>' +
           nf(p.value) +
           '</b> ' +
-          (o.unit || '')
-        : esc(p.name) + ': <b>' + nf(p.value) + '</b> ' + (o.unit || ''),
+          esc(o.unit || '')
+        : esc(p.name) + ': <b>' + nf(p.value) + '</b> ' + esc(o.unit || ''),
   };
   opt.series = [
     {
@@ -34,7 +34,13 @@ export function sankeyOption(o: SankeyOpts, C: PresetColors = readPresetColors()
       links: o.links,
       emphasis: { focus: 'adjacency' },
       lineStyle: { color: 'gradient', opacity: 0.35, curveness: 0.5 },
-      label: { color: '#374151', fontSize: 11 },
+      label: {
+        color: '#374151',
+        fontSize: 11,
+        ...(o.valueLabels
+          ? { formatter: (p: any) => p.name + ' ' + nf(p.value) + (o.unit ? ' ' + o.unit : '') }
+          : {}),
+      },
     },
   ];
   return opt;

@@ -82,6 +82,8 @@ interface Unit {
   insts: Map<string, Inst>;
   /** State of a state-type system check (upstream down, paused, write failures, chattering). */
   sys: { active: boolean; value: number | null } | null;
+  /** Alarm text instead of the rule name (the reason of a rule_unresolved notice). */
+  label?: string;
 }
 
 const EXTREME_EMIT_MS = 5000;
@@ -310,9 +312,21 @@ export class AlarmEngineCore {
     return this.finish(out);
   }
 
-  /** A rule that needs meters (demand) resolved none: raises or clears one info alarm per rule id. */
-  setRuleUnresolved(ruleId: string, unresolved: boolean, now: number): EngineOutput {
+  /**
+   * A rule that needs meters (demand) resolved none: raises or clears one info alarm per rule id. `reason` becomes the
+   * text of the alarm (for example `Pinned meter "m2" is retired`); without it the alarm keeps the generic name.
+   */
+  setRuleUnresolved(
+    ruleId: string,
+    unresolved: boolean,
+    now: number,
+    reason?: string,
+  ): EngineOutput {
     const out = emptyOutput();
+    const rule = this.sysRule('rule_unresolved');
+    if (rule && reason !== undefined) {
+      this.lazyUnit(rule, ruleId).label = reason.charAt(0).toUpperCase() + reason.slice(1);
+    }
     this.setSystemState('rule_unresolved', ruleId, unresolved, now, out);
     return this.finish(out);
   }
@@ -507,15 +521,22 @@ export class AlarmEngineCore {
     const rocMax = new Map<string, number>();
     for (const u of this.units.values()) {
       if (this.isSuppressed(u) || u.lazy) continue;
-      let m = idx.get(u.deviceId);
-      if (!m) {
-        m = new Map();
-        idx.set(u.deviceId, m);
-      }
-      for (const tag of tagsOf(u.rule)) {
-        const l = m.get(tag);
-        if (l) l.push(u);
-        else m.set(tag, [u]);
+      const tags = tagsOf(u.rule);
+      const sources =
+        u.rule.type === 'demand_mdi' && u.rule.sumDeviceIds
+          ? [...new Set([u.deviceId, ...u.rule.sumDeviceIds])]
+          : [u.deviceId];
+      for (const dev of sources) {
+        let m = idx.get(dev);
+        if (!m) {
+          m = new Map();
+          idx.set(dev, m);
+        }
+        for (const tag of tags) {
+          const l = m.get(tag);
+          if (l) l.push(u);
+          else m.set(tag, [u]);
+        }
       }
       if (u.rule.type === 'stale') timeUnits.push(u);
       if (u.rule.type === 'comm_loss') commUnits.push(u);
@@ -553,6 +574,13 @@ export class AlarmEngineCore {
     ctx.now = now;
     ctx.device = this.live.get(u.deviceId);
     ctx.info = this.info.get(u.deviceId) ?? NO_INFO;
+    ctx.sources =
+      u.rule.type === 'demand_mdi' && u.rule.sumDeviceIds
+        ? u.rule.sumDeviceIds.map((id) => ({
+            device: this.live.get(id),
+            info: this.info.get(id) ?? NO_INFO,
+          }))
+        : undefined;
     ctx.upstreamUp = this.upstreamUp;
     this.curDevice = u.deviceId;
     const r = u.rule;
@@ -956,7 +984,7 @@ export class AlarmEngineCore {
       episode: inst.episode,
       ruleId: r.id,
       ruleType: r.type,
-      ruleName: r.name,
+      ruleName: u.label ?? r.name,
       siteId: r.siteId,
       deviceId: u.deviceId,
       level: inst.level,

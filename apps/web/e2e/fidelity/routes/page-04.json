@@ -1,0 +1,5 @@
+{
+  "ref": "04",
+  "query": "fixture=mockup&ui=v2",
+  "note": "D4: Energy dashboard cost. Gadget bodies are charts and are masked; the period_compare gadgets come from D1."
+}
