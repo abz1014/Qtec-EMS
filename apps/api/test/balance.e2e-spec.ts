@@ -30,7 +30,7 @@ describe('energy balance e2e', () => {
         `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
            ('b-inc', 's1', 'Incomer', 'generic', 50, 'tcp1', true),
            ('b-f1', 's1', 'Feeder one', 'generic', 51, 'tcp1', true),
-           ('b-f2', 's1', 'Feeder two', 'generic', 52, 'tcp1', false)`, // f2 is retired: still counts
+           ('b-f2', 's1', 'Feeder two', 'generic', 52, 'tcp1', false)`, // f2 is retired: never counted (owner decision 2026-12-04)
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
@@ -116,18 +116,19 @@ describe('energy balance e2e', () => {
     expect(r.body.warnings).toEqual(['device "mtr-10" has no tag "e_act_del"']);
     expect(r.body.incomer).toMatchObject({ deviceIds: ['b-inc'] });
     expect(r.body.series).toHaveLength(1);
-    // Twice the e_import numbers (14.4 / 8.64 / 4.32 kWh): they come from the e_act_del counters.
+    // Twice the e_import numbers (14.4 / 8.64 kWh; the retired f2 is not counted): they come from the
+    // e_act_del counters. children = f1 only: 17.28, residual 28.8 - 17.28 = 11.52.
     expect(r.body.series[0]).toMatchObject({
       incomerKwh: 28.8,
-      childrenKwh: 25.92,
-      residualKwh: 2.88,
-      byChild: [17.28, 8.64, null],
+      childrenKwh: 17.28,
+      residualKwh: 11.52,
+      byChild: [17.28, null],
     });
     expect(r.body.series[0].quality).not.toBe('missing');
     expect(r.body.summary.quality).not.toBe('missing');
   });
 
-  it('incomer = sum of feeders, residual 10 % (retired meter included)', async () => {
+  it('incomer = sum of feeders, residual 40 % (the retired meter is not counted)', async () => {
     const r = await get(`/nodes/plant/energy-balance?${DAY1}&tagKey=e_import`);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
@@ -141,8 +142,7 @@ describe('energy balance e2e', () => {
       r.body.children.map((c: { nodeId: string; kind: string }) => [c.nodeId, c.kind]),
     ).toEqual([
       ['feed-1', 'children_sum'],
-      ['f2-meter', 'meter'],
-      ['lonely', 'children_sum'],
+      ['lonely', 'children_sum'], // f2-meter is retired: not a child at all
     ]);
     // lonely's meter (mtr-10) has a tag but no readings: no warning, the bucket is just partial.
     expect(r.body.warnings).toEqual([]);
@@ -150,18 +150,18 @@ describe('energy balance e2e', () => {
       {
         ts: '2025-03-10T19:00:00.000Z',
         incomerKwh: 14.4,
-        childrenKwh: 12.96, // 8.64 + 4.32
-        residualKwh: 1.44,
-        residualPct: 10,
-        byChild: [8.64, 4.32, null],
+        childrenKwh: 8.64, // f1 only: the retired f2 (4.32) is not counted
+        residualKwh: 5.76,
+        residualPct: 40,
+        byChild: [8.64, null],
         quality: 'partial', // 'lonely' is metered but has no data
       },
     ]);
     expect(r.body.summary).toMatchObject({
       incomerKwh: 14.4,
-      childrenKwh: 12.96,
-      residualKwh: 1.44,
-      residualPct: 10,
+      childrenKwh: 8.64,
+      residualKwh: 5.76,
+      residualPct: 40,
       coveredBuckets: 1,
       totalBuckets: 1,
     });
@@ -172,7 +172,7 @@ describe('energy balance e2e', () => {
       '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-10T21:00:00Z&grain=hour&tagKey=e_import',
     );
     expect(h.body.series).toHaveLength(2);
-    expect(h.body.series[0]).toMatchObject({ incomerKwh: 0.6, childrenKwh: 0.54, residualPct: 10 });
+    expect(h.body.series[0]).toMatchObject({ incomerKwh: 0.6, childrenKwh: 0.36, residualPct: 40 });
 
     const sub = await get(`/nodes/feed-1/energy-balance?${DAY1}&tagKey=e_import`);
     expect(sub.status).toBe(200);
@@ -190,7 +190,7 @@ describe('energy balance e2e', () => {
     expect(none.body.summary.quality).toBe('missing');
   });
 
-  it('a day where a feeder has a gap is flagged partial and the residual absorbs it', async () => {
+  it('a day where a feeder has no data is flagged partial and the residual absorbs it', async () => {
     const r = await get(
       '/nodes/plant/energy-balance?from=2025-03-11T19:00:00Z&to=2025-03-12T19:00:00Z&grain=day&tagKey=e_import',
     );
@@ -199,7 +199,7 @@ describe('energy balance e2e', () => {
       childrenKwh: 8.64,
       residualKwh: 5.76,
       residualPct: 40,
-      byChild: [8.64, null, null],
+      byChild: [8.64, null],
       quality: 'partial',
     });
   });
@@ -212,9 +212,9 @@ describe('energy balance e2e', () => {
     expect(node('plant')).toMatchObject({
       basis: 'total_meter',
       total: 14.4, // the Total meter, not 14.4 + its feeders
-      childrenTotal: 12.96,
-      unmeteredTotal: 1.44,
-      unmeteredPct: 10,
+      childrenTotal: 8.64, // the retired f2 is not counted
+      unmeteredTotal: 5.76,
+      unmeteredPct: 40,
     });
     expect(node('feed-1')).toMatchObject({ basis: 'children_sum', total: 8.64 });
     const dev = (id: string) => r.body.devices.find((x: { deviceId: string }) => x.deviceId === id);

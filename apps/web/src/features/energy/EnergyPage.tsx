@@ -90,7 +90,7 @@ export function siteTotal<
     isTotal: boolean;
     deviceId: string | null;
   },
->(nodes: readonly T[], rootId: string): T | null {
+>(nodes: readonly T[], rootId: string, retired: ReadonlySet<string> = new Set()): T | null {
   const layout = makeNodeLayout(
     nodes.map((n) => ({
       id: n.nodeId,
@@ -99,6 +99,7 @@ export function siteTotal<
       deviceId: n.deviceId,
       isTotal: n.isTotal,
     })),
+    retired,
   )(rootId);
   const pick = layout.ownTotal ?? (layout.parts.length === 1 ? layout.parts[0]!.inc : null);
   return pick ? (nodes.find((n) => n.nodeId === pick.id) ?? null) : null;
@@ -155,13 +156,15 @@ export function EnergyPage() {
     const nodes = node.data?.nodes ?? [];
     const root = nodes.find((n) => n.parentId === null);
     if (!root) return null;
-    const total = siteTotal(nodes, root.nodeId);
+    // a retired (disabled) meter is never the Total line
+    const retired = new Set((devices.data ?? []).filter((d) => !d.enabled).map((d) => d.id));
+    const total = siteTotal(nodes, root.nodeId, retired);
     // Meters that are not a Total meter at any level: the children whose shares make 100 %.
     const placed = new Set(
       nodes.filter((n) => n.kind === 'meter' && n.deviceId && !n.isTotal).map((n) => n.deviceId!),
     );
     return { root, total: total ?? null, placed };
-  }, [node.data]);
+  }, [node.data, devices.data]);
   const meters = useMemo(
     () =>
       (devices.data ?? [])
