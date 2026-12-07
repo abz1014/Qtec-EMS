@@ -99,6 +99,18 @@ export const QUEUE_HARD_CAP = 100_000;
 export const QUEUE_STEP_CAP = 400_000;
 /** History `extreme` steps one waiting job may hold; past it the last one is overwritten with the newest peak. */
 export const MAX_EXTREME_HISTORY = 16;
+
+/** The three limits above, injectable so tests can use small ones. Production keeps the defaults. */
+export interface QueueLimits {
+  hardCap: number;
+  stepCap: number;
+  maxExtreme: number;
+}
+export const DEFAULT_QUEUE_LIMITS: Readonly<QueueLimits> = {
+  hardCap: QUEUE_HARD_CAP,
+  stepCap: QUEUE_STEP_CAP,
+  maxExtreme: MAX_EXTREME_HISTORY,
+};
 /** A new peak is a history row only when it beats the last queued one by this fraction of |extreme - setpoint|. */
 const EXTREME_HISTORY_FRACTION = 0.02;
 const MAX_ATTEMPTS = 6;
@@ -232,6 +244,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** Pick-up writes not stored yet, by alarm id: acks wait for their own entry only. */
   private pendingCreates = new Map<string, { done: Promise<void>; resolve: () => void }>();
   /** The waiting job of each alarm id (state changes join it). */
+  /** Queue ceilings (tests set small ones before queuing anything). */
+  limits: QueueLimits = { ...DEFAULT_QUEUE_LIMITS };
   private alarmJobs = new Map<string, Job>();
   /**
    * Alarm ids whose pick-up was refused or evicted at the ceiling: the row does not exist, so every later step for
@@ -1217,7 +1231,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         }
         // at the limit the last history step goes and the new peak is queued at the end: nothing behind it
         // (a silent update of an older value, say) can store a lower peak afterwards
-        if (seen >= MAX_EXTREME_HISTORY) {
+        if (seen >= this.limits.maxExtreme) {
           net = 0;
           this.extremesMerged += 1;
         } else removeAt = -1;
@@ -1348,7 +1362,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   private overCeiling(): boolean {
-    return this.queue.length >= QUEUE_HARD_CAP || this.stepsQueued >= QUEUE_STEP_CAP;
+    return this.queue.length >= this.limits.hardCap || this.stepsQueued >= this.limits.stepCap;
   }
 
   /**
