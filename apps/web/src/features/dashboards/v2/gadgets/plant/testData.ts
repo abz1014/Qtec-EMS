@@ -45,9 +45,12 @@ export function nodeEnergy(
   totals: Record<string, number | null>,
   buckets: number[] = [],
   per: Record<string, Array<number | null>> = {},
+  retired: ReadonlySet<string> = new Set(),
 ): NodeEnergy {
-  const plan = planNodeEnergy(nodes, (d) =>
-    d in totals ? { total: totals[d]!, complete: true } : undefined,
+  const plan = planNodeEnergy(
+    nodes,
+    (d) => (d in totals ? { total: totals[d]!, complete: true } : undefined),
+    { retired },
   );
   return {
     siteId: 'site',

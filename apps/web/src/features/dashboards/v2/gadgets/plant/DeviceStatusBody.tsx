@@ -64,7 +64,8 @@ const COLS: Col[] = [
     k: 'al',
     h: 'Active alarms',
     num: true,
-    td: (r) => (r.alarms ? <span className="pl-alm">{r.alarms}</span> : '0'),
+    td: (r) =>
+      r.alarms === null ? '—' : r.alarms ? <span className="pl-alm">{r.alarms}</span> : '0',
   },
 ];
 
@@ -111,13 +112,14 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
       today,
       health: health.data?.devices ?? [],
       parentOf,
-      alarmsByDevice: byDevice,
+      alarmsByDevice: alarms.isError ? null : byDevice,
     });
   }, [
     devices.data,
     overview.data,
     h.index,
     alarms.data,
+    alarms.isError,
     doc.sources.length,
     sources.groups,
     today,
@@ -156,7 +158,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
               csvNum(r.Hz, 2),
               csvNum(r.kWh, 0),
               csvNum(r.dq, 1),
-              r.alarms,
+              r.alarms ?? '',
             ]),
             filename: 'meter-status',
           }
@@ -189,7 +191,17 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
         <b>{rows.length}</b> active meters &middot; <span className="pl-dot online" />
         <b>{on}</b> online &middot; <span className="pl-dot offline" />
         <b>{rows.length - on}</b> offline &middot; <span className="pl-dot alarm" />
-        <b>{al}</b> in alarm <em>Live, updated {updated} (PKT)</em>
+        <b>{alarms.isError ? '—' : al}</b> in alarm <em>Live, updated {updated} (PKT)</em>
+        {(alarms.isError || health.isError) && (
+          <em role="alert">
+            {' '}
+            Unavailable:{' '}
+            {[alarms.isError && 'alarms', health.isError && 'data quality']
+              .filter(Boolean)
+              .join(', ')}
+            .
+          </em>
+        )}
       </div>
       <div className="pl-st-wrap">
         <table className="pl-tbl">

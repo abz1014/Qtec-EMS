@@ -5,6 +5,7 @@ import type { V2GadgetProps } from '../registry';
 import { byDayCharts } from './charts';
 import { buildByDay, indexNodes, leafMeters, type DayUnit } from './model';
 import { PlantState, csvNum, num, useResolvedPeriod } from './shared';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -33,6 +34,8 @@ export function RankingByDayBody(props: V2GadgetProps) {
   const period = useResolvedPeriod(doc, preset, 'last_7d');
   const { picks, waiting } = usePicks(props);
   const { query, node, energy } = usePlantEnergy(period, 'day');
+  const h = useHierarchy();
+  const retired = h.index?.retiredDeviceIds;
 
   const model = useMemo(() => {
     if (!node) return null;
@@ -47,9 +50,9 @@ export function RankingByDayBody(props: V2GadgetProps) {
             deviceIds: g?.deviceIds ?? [],
           };
         })
-      : leafMeters(ix);
+      : leafMeters(ix, retired);
     return buildByDay(energy, period.buckets, units, period.now);
-  }, [node, energy, picks, sources.groups, period.buckets, period.now]);
+  }, [node, energy, picks, sources.groups, retired, period.buckets, period.now]);
 
   const charts = useMemo(() => (model ? byDayCharts(model, readPresetColors()) : null), [model]);
 

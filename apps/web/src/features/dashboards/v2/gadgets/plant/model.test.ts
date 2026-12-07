@@ -23,6 +23,7 @@ import {
   type StatusRow,
 } from './model';
 import { mixHex, palette } from './shared';
+import { siteBalance } from './model';
 import { PRESET_BUILDERS, readPresetColors } from '@/design/charts/presets';
 import { byDayCharts } from './charts';
 import { MIXED, TREE, node, nodeEnergy, type N } from './testData';
@@ -37,7 +38,8 @@ const TOTALS = { inc: 1000, a1: 300, a2: 200, b1: 400 };
 describe('node look-through', () => {
   const ix = indexNodes(nodeEnergy(TREE, TOTALS).nodes);
   it('reads the children of every transformer under the supply', () => {
-    expect(meteredKids(ix, 'site').map((n) => n.nodeId)).toEqual(['inc', 'areaA', 'areaB']);
+    // the incomer is not a contributor
+    expect(meteredKids(ix, 'site').map((n) => n.nodeId)).toEqual(['areaA', 'areaB']);
   });
   it('leaf meters leave out the incomer and any meter that has a meter below it', () => {
     expect(leafMeters(ix).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
@@ -73,9 +75,17 @@ describe('two transformers', () => {
   });
   it('names both incomers in the flow root and keeps them out of the meters', () => {
     const f = buildFlow(nodeEnergy(TWO, T2), null);
-    expect(f.rootName).toBe('Main Incomer + Second Incomer');
+    // two parts measure the site: the root is the site, not either incomer (planBalance `single` rule)
+    expect(f.rootName).toBe('Plant');
     expect(f.nodes.map((n) => n.name)).not.toContain('Second Incomer');
-    // NOTE: site total and residual leg follow the planner (P1 merged); only the structure is asserted.
+    expect(f.inc).toBe(1450);
+    expect(f.metered).toBe(900);
+    expect(f.loss).toBe(550);
+    expect(f.links.find((l) => l.target === 'Unmetered / losses')?.value).toBe(550);
+  });
+  it('two incomers: the incomer line sums both and the loss is incomer minus the rows', () => {
+    const r = rankAreas(nodeEnergy(TWO, T2), null);
+    expect(r.incomer).toMatchObject({ name: 'Plant', kwh: 1450, lossKwh: 550 });
   });
   it('mixed: TX1 with an incomer and TX2 without still lists every area and meter once', () => {
     // the planner now sums per transformer (P1, #140 merged); only the structure is asserted here
@@ -270,14 +280,11 @@ describe('heat maps', () => {
     expect(peakHeat(pts, 'W', days).data[0]![2]).toBeCloseTo(0.15);
     expect(heatFromPoints([[t0, null]], days).data).toEqual([]);
   });
-  it('tells the three maps apart by option, trend link and title', () => {
-    const base = { options: {}, trendId: 'energy-meter', title: 'Site Energy by Hour and Day' };
-    expect(heatViewOf(base)).toBe('energy');
-    expect(
-      heatViewOf({ ...base, trendId: 'demand-mdi', title: 'Peak Demand by Hour and Day' }),
-    ).toBe('peak');
-    expect(heatViewOf({ ...base, title: 'Energy by Area (hour x day)' })).toBe('by_area');
-    expect(heatViewOf({ ...base, options: { view: 'peak' } })).toBe('peak');
+  it('tells the three maps apart by options.view (default: site energy)', () => {
+    expect(heatViewOf({ options: {} })).toBe('energy');
+    expect(heatViewOf({ options: { view: 'peak' } })).toBe('peak');
+    expect(heatViewOf({ options: { view: 'by_area' } })).toBe('by_area');
+    expect(heatViewOf({ options: { view: 'bogus' } })).toBe('energy');
   });
 });
 
@@ -430,4 +437,145 @@ describe('palette', () => {
 
 it('week and day maths do not depend on the machine time zone', () => {
   expect(resolvePeriod('this_week_over_last', NOW).buckets[0]).toBe(siteMidnight(2026, 10, 30));
+});
+
+/** The legs that leave the root plus the residual leg add up to the incomer: what is drawn decides the residual. */
+function expectBalanced(f: ReturnType<typeof buildFlow>) {
+  const legs = f.links.filter(
+    (l) => l.source === f.rootName && !f.nodes.find((n) => n.name === l.target)?.loss,
+  );
+  const residual = f.links.find((l) => f.nodes.find((n) => n.name === l.target)?.loss)?.value ?? 0;
+  expect(f.inc).not.toBeNull();
+  expect(legs.reduce((s, l) => s + l.value, 0) + residual).toBeCloseTo(f.inc!, 6);
+  expect(f.loss).toBeGreaterThanOrEqual(0);
+  expect(f.metered).toBeCloseTo(
+    legs.reduce((s, l) => s + l.value, 0),
+    6,
+  );
+}
+
+describe('retired meters are never counted', () => {
+  const RET = new Set(['r1', 'r2', 'rt']);
+  /** tx1 also holds a retired meter, Area A a retired meter, and tx1 a retired Total. */
+  const WITH: N[] = [
+    ...TREE,
+    node('r1', 'tx1', 'meter', 'Retired on TX1', 'r1'),
+    node('r2', 'areaA', 'meter', 'Retired in area', 'r2'),
+    node('rt', 'tx1', 'meter', 'Retired Total', 'rt', true),
+  ];
+  const T = { ...TOTALS, r1: 70, r2: 50, rt: 999 };
+  const E = nodeEnergy(WITH, T, [], {}, RET);
+
+  it('the ranking is the sum of the live children', () => {
+    const r = rankAreas(E, null, RET);
+    expect(r.rows.map((x) => x.name)).toEqual(['Area B', 'Area A']);
+    expect(r.total).toBe(900);
+    expect(r.incomer).toMatchObject({ name: 'Main Incomer', kwh: 1000, lossKwh: 100 });
+  });
+  it('the sankey legs plus the residual are the incomer', () => {
+    const f = buildFlow(E, null, RET);
+    expect(f.nodes.map((n) => n.name)).not.toContain('Retired on TX1');
+    expect(f.nodes.map((n) => n.name)).not.toContain('Retired in area');
+    expect(f.nodes.map((n) => n.name)).not.toContain('Retired Total');
+    expect(f.inc).toBe(1000);
+    expect(f.loss).toBe(100);
+    expectBalanced(f);
+    // Area A is its two live meters, the retired one is not a leg below it
+    expect(f.links.filter((l) => l.source === 'Area A').map((l) => l.value)).toEqual([300, 200]);
+  });
+  it('the meters of the by-day ranking leave out retired meters', () => {
+    expect(leafMeters(indexNodes(E.nodes), RET).map((u) => u.id)).toEqual(['a1', 'a2', 'b1']);
+  });
+  it('a retired Total never becomes the incomer: without a live one the site is the sum of its children', () => {
+    const noInc = WITH.filter((n) => n.id !== 'inc');
+    const e = nodeEnergy(
+      noInc,
+      { a1: 300, a2: 200, b1: 400, r1: 70, r2: 50, rt: 999 },
+      [],
+      {},
+      RET,
+    );
+    expect(siteBalance(e, RET)).toBeNull();
+    const r = rankAreas(e, null, RET);
+    expect(r.incomer).toBeNull();
+    expect(r.total).toBe(900);
+  });
+  it('without the retired set the same data would count them (the API keeps those nodes)', () => {
+    const r = rankAreas(nodeEnergy(WITH, T), null);
+    expect(r.rows.length).toBeGreaterThan(2);
+  });
+});
+
+describe('the residual follows what is drawn', () => {
+  it('two live Totals under one parent: only the first counts, never a negative loss', () => {
+    const nodes = [...TREE, node('inc3', 'tx1', 'meter', 'Second Total', 'inc3', true)];
+    const e = nodeEnergy(nodes, { ...TOTALS, inc3: 5000 });
+    const f = buildFlow(e, null);
+    expect(f.rootName).toBe('Main Incomer');
+    expect(f.nodes.map((n) => n.name)).not.toContain('Second Total');
+    expect(f.inc).toBe(1000);
+    expect(f.loss).toBe(100);
+    expectBalanced(f);
+    expect(rankAreas(e, null).rows.map((x) => x.name)).toEqual(['Area B', 'Area A']);
+  });
+  it('legs that exceed the incomer state no loss at all instead of a negative one', () => {
+    const f = buildFlow(nodeEnergy(TREE, { ...TOTALS, inc: 800 }), null);
+    expect(f.inc).toBe(800);
+    expect(f.loss).toBeNull();
+    expect(f.links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
+  });
+  it('a leg without a reading is not drawn and is not part of the metered sum', () => {
+    const f = buildFlow(nodeEnergy(TREE, { inc: 1000, a1: 300, a2: 200 }), null);
+    expect(f.metered).toBe(500);
+    expect(f.loss).toBe(500);
+    expectBalanced(f);
+  });
+  it('the mixed TX1/TX2 site keeps 500 unmetered and names the site, not the incomer', () => {
+    const f = buildFlow(nodeEnergy(MIXED, TOTALS), null);
+    expect(f.rootName).toBe('Plant');
+    expect(f.loss).toBe(500);
+    expectBalanced(f);
+  });
+  it('the single-incomer site is named after its incomer', () => {
+    expect(buildFlow(nodeEnergy(TREE, TOTALS), null).rootName).toBe('Main Incomer');
+  });
+});
+
+describe('sankey picks', () => {
+  const e = nodeEnergy(TREE, TOTALS);
+  it('a device pick is listed with its energy, an unreadable one is named, none is dropped silently', () => {
+    const f = buildFlow(e, [
+      { id: 'a1', label: 'A one', deviceIds: ['a1'] },
+      { id: 'unassigned:u9', label: 'Spare meter', deviceIds: ['u9'] },
+    ]);
+    expect(f.devices.map((d) => [d.label, d.kwh])).toEqual([['A <b>one</b>', 300]]);
+    expect(f.skipped).toEqual(['Spare meter']);
+    expect(f.inc).toBeNull();
+    expect(f.rows).toContainEqual(['', 'A <b>one</b>', 300]);
+  });
+  it('an unassigned device with readings is shown by its name', () => {
+    const f = buildFlow(nodeEnergy(TREE, { ...TOTALS, u9: 12 }), [
+      { id: 'unassigned:u9', label: 'Spare meter', deviceIds: ['u9'] },
+    ]);
+    expect(f.devices).toEqual([{ label: 'Spare meter', kwh: 12 }]);
+  });
+  it('the ranking labels a device by its name, not its id', () => {
+    const r = rankAreas(nodeEnergy(TREE, { ...TOTALS, u9: 12 }), [
+      { id: 'unassigned:u9', label: 'Spare meter', deviceIds: ['u9'] },
+    ]);
+    expect(r.rows.map((x) => x.name)).toEqual(['Spare meter']);
+  });
+});
+
+describe('status table with a failed source', () => {
+  it('shows no alarm count (null) when the alarm service failed, not 0', () => {
+    const rows = buildStatus({
+      devices: [{ id: 'm1', name: 'M' }],
+      overview: [{ id: 'm1', online: true, last_seen: null, values: {}, today_kwh: null }],
+      health: [],
+      parentOf: new Map(),
+      alarmsByDevice: null,
+    });
+    expect(rows[0]).toMatchObject({ alarms: null, state: 'online', dq: null, kWh: null });
+  });
 });

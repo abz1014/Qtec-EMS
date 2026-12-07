@@ -16,7 +16,16 @@ export function usePicks({ doc, sources }: Pick<V2GadgetProps, 'doc' | 'sources'
   const explicit = doc.sources.length > 0;
   const picks = useMemo<PickedNode[] | null>(
     () =>
-      explicit ? (sources.groups ?? []).map((g) => ({ id: g.selectionId, label: g.label })) : null,
+      explicit
+        ? (sources.groups ?? [])
+            // a node with nothing measurable below it, or a retired meter inside a multi-source pick, adds no row
+            .filter((g) => g.mode !== 'empty' && !g.retiredExcluded)
+            .map((g) => ({
+              id: g.selectionId,
+              label: g.label,
+              deviceIds: g.mode === 'device' ? g.deviceIds : [],
+            }))
+        : null,
     [explicit, sources.groups],
   );
   return { picks, waiting: explicit && !h.data };

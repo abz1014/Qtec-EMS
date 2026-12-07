@@ -4,6 +4,7 @@ import { PresetChart, type BarOpts, type PieOpts } from '@/design/charts/presets
 import type { V2GadgetProps } from '../registry';
 import { rankAreas } from './model';
 import { PlantState, csvNum, num, palette, useResolvedPeriod } from './shared';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -14,7 +15,12 @@ export function RankingBody(props: V2GadgetProps) {
   const period = useResolvedPeriod(doc, preset, 'last_7d');
   const { picks, waiting } = usePicks(props);
   const { query, node } = usePlantEnergy(period, period.grain);
-  const model = useMemo(() => (node ? rankAreas(node, picks) : null), [node, picks]);
+  const h = useHierarchy();
+  const retired = h.index?.retiredDeviceIds;
+  const model = useMemo(
+    () => (node ? rankAreas(node, picks, retired) : null),
+    [node, picks, retired],
+  );
 
   const charts = useMemo(() => {
     if (!model) return null;

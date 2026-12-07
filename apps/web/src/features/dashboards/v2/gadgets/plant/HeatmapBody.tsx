@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
-import { toSiteIso, type GadgetDoc, type ResolvedPeriod } from '@qtech-ems/contracts';
+import {
+  HeatmapOptionsSchema,
+  toSiteIso,
+  type GadgetDoc,
+  type ResolvedPeriod,
+} from '@qtech-ems/contracts';
 import { PresetChart, readPresetColors, type HeatmapOpts } from '@/design/charts/presets';
 import { useTrend } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
@@ -11,7 +16,6 @@ import {
   heatCsvRows,
   heatDays,
   indexNodes,
-  isIncomer,
   meteredKids,
   peakHeat,
   HOUR_LABELS,
@@ -24,20 +28,10 @@ import './plant.css';
 
 export type HeatView = 'energy' | 'peak' | 'by_area';
 
-/**
- * Which of the three heat maps a `heatmap` gadget is. The scaffold's schema has no option for it yet, so an
- * `options.view` is honoured when present and otherwise the system dashboards are told apart by their trend
- * link (peak demand) and title (by area). Everything else is the site energy map.
- *
- * TODO(X2.0 follow-up): that PR adds `options.view` to the contracts and the system dashboards; once it is in,
- * drop the trend-link/title fallback.
- */
-export function heatViewOf(doc: Pick<GadgetDoc, 'options' | 'trendId' | 'title'>): HeatView {
-  const v = (doc.options as { view?: unknown } | null | undefined)?.view;
-  if (v === 'energy' || v === 'peak' || v === 'by_area') return v;
-  if (doc.trendId === 'demand-mdi') return 'peak';
-  if (/\barea\b/i.test(doc.title)) return 'by_area';
-  return 'energy';
+/** Which of the three heat maps a `heatmap` gadget is: `options.view` (schema default: site energy). */
+export function heatViewOf(doc: Pick<GadgetDoc, 'options'>): HeatView {
+  const parsed = HeatmapOptionsSchema.safeParse(doc.options ?? {});
+  return parsed.success ? parsed.data.view : 'energy';
 }
 
 /** The mockup's per-view tweaks: tight grid, 10 px day labels (the page draws its own scale strip). */
@@ -120,7 +114,8 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
     if (!node || !h.data) return null;
     const ix = indexNodes(node.nodes);
     // The devices behind a node come from the shared resolver (total meter, else the sum below it).
-    const devicesOf = (id: string) => resolveSources([id], h.data!)[0]?.deviceIds ?? [];
+    const devicesOf = (id: string) =>
+      resolveSources([id], h.data!, { aloneRetired: false })[0]?.deviceIds ?? [];
     let areas: Array<{ id: string; name: string; deviceIds: string[] }>;
     if (view === 'by_area') {
       areas = picks
@@ -130,9 +125,11 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
             deviceIds: sources.groups?.find((g) => g.selectionId === p.id)?.deviceIds ?? [],
           }))
         : ix.root
-          ? meteredKids(ix, ix.root.nodeId)
-              .filter((k) => !isIncomer(k))
-              .map((k) => ({ id: k.nodeId, name: k.name, deviceIds: devicesOf(k.nodeId) }))
+          ? meteredKids(ix, ix.root.nodeId, h.index?.retiredDeviceIds).map((k) => ({
+              id: k.nodeId,
+              name: k.name,
+              deviceIds: devicesOf(k.nodeId),
+            }))
           : [];
     } else {
       // empty selection = the site total
@@ -143,7 +140,7 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
       ...a,
       model: energyHeat(energy, a.deviceIds, days, pFrom, to, now),
     }));
-  }, [node, h.data, view, picks, sources, energy, days, pFrom, to, now]);
+  }, [node, h.data, h.index, view, picks, sources, energy, days, pFrom, to, now]);
 
   const csv = useMemo(
     () =>

@@ -7,7 +7,8 @@
  * A missing value stays null: it is never drawn or summed as zero.
  */
 import {
-  isNonMeteredKind,
+  makeNodeLayout,
+  planBalance,
   siteParts,
   startOfSiteDay,
   type NodeEnergy,
@@ -61,16 +62,34 @@ export function indexNodes(nodes: readonly NodeEnergyNode[]): NodeIndex {
   return { byId, kids, root };
 }
 
+const NO_RETIRED: ReadonlySet<string> = new Set();
+
+/** The shared planner layout (supply/transformer looked through per child, retired meters never used). */
+function layoutOf(ix: NodeIndex, retired: ReadonlySet<string>) {
+  const like = [...ix.byId.values()].map((n) => ({
+    id: n.nodeId,
+    parentId: n.parentId,
+    kind: n.kind,
+    deviceId: n.deviceId,
+    isTotal: n.isTotal,
+  }));
+  return makeNodeLayout(like, retired);
+}
+
 /**
- * Children of a node with supply and transformer nodes looked through per direct child: a child under a
- * transformer belongs to the nearest metered ancestor, so site > supply > transformer > areas reads as
- * site > areas, for every transformer.
+ * The contributing nodes below `id` (areas, feeders, meters): supply and transformer nodes looked through per
+ * direct child, retired meters never counted, incomers (Total meters) never a contributor. This is the shared
+ * `makeNodeLayout`, so the gadgets agree with the energy and balance plans.
  */
-export function meteredKids(ix: NodeIndex, id: string, depth = 0): NodeEnergyNode[] {
+export function meteredKids(
+  ix: NodeIndex,
+  id: string,
+  retired: ReadonlySet<string> = NO_RETIRED,
+): NodeEnergyNode[] {
   const out: NodeEnergyNode[] = [];
-  for (const k of ix.kids.get(id) ?? []) {
-    if (!isNonMeteredKind(k.kind)) out.push(k);
-    else if (depth < 8) out.push(...meteredKids(ix, k.nodeId, depth + 1));
+  for (const k of layoutOf(ix, retired)(id).flat) {
+    const n = ix.byId.get(k.id);
+    if (n && !isIncomer(n)) out.push(n);
   }
   return out;
 }
@@ -96,8 +115,62 @@ export interface AreaRanking {
 }
 
 export interface PickedNode {
+  /** The selection id: a node id, `unassigned:<device>` or `retired:<node>`. */
   id: string;
   label: string;
+  /** The devices a device pick reads (a meter node, an unassigned device); empty for an area. */
+  deviceIds?: readonly string[];
+}
+
+/** What the incomer and the contributors of the whole site are, from the shared balance plan. */
+export interface SiteBalance {
+  /** Name of the single incomer; the site's own name when several parts measure it (planBalance `single`). */
+  name: string;
+  /** Energy of the incomer (every device behind it); null when one of them has no reading. */
+  kwh: number | null;
+  /** What the site is split into: contributors below it, incomers and retired meters left out. */
+  children: NodeEnergyNode[];
+}
+
+/**
+ * The incomer and the children of the whole site, from `planBalance`. Null when the site has no incomer
+ * (measured as the sum of its children) or no tree. The incomer is the Total meter, or the sum of the parts
+ * when several transformers each carry their own measure.
+ */
+export function siteBalance(
+  data: NodeEnergy,
+  retired: ReadonlySet<string> = NO_RETIRED,
+): SiteBalance | null {
+  const ix = indexNodes(data.nodes);
+  if (!ix.root) return null;
+  const plan = planBalance(
+    data.nodes.map((n) => ({
+      id: n.nodeId,
+      parentId: n.parentId,
+      kind: n.kind,
+      deviceId: n.deviceId,
+      isTotal: n.isTotal,
+      name: n.name,
+    })),
+    ix.root.nodeId,
+    { retired },
+  );
+  if (!plan?.incomer) return null;
+  const amounts = new Map(data.devices.map((d) => [d.deviceId, d.total]));
+  let kwh: number | null = 0;
+  for (const id of plan.incomer.deviceIds) {
+    const v = amounts.get(id);
+    if (v === undefined || v === null) {
+      kwh = null;
+      break;
+    }
+    kwh += v;
+  }
+  const children = plan.children.flatMap((c) => {
+    const n = ix.byId.get(c.nodeId);
+    return n && !isIncomer(n) ? [n] : [];
+  });
+  return { name: plan.incomer.name, kwh, children };
 }
 
 /**
@@ -105,39 +178,40 @@ export interface PickedNode {
  * transformer looked through, without the incomer; with picks, one row per selected node or device. The
  * incomer line ("of Main Incomer X kWh; unmetered / losses ...") appears only for the whole-site ranking.
  */
-export function rankAreas(data: NodeEnergy, picks: readonly PickedNode[] | null): AreaRanking {
+export function rankAreas(
+  data: NodeEnergy,
+  picks: readonly PickedNode[] | null,
+  retired: ReadonlySet<string> = NO_RETIRED,
+): AreaRanking {
   const ix = indexNodes(data.nodes);
   const rows: RankRow[] = [];
   const add = (id: string, name: string, v: number | null) => {
     if (v !== null) rows.push({ id, name, value: v, order: rows.length });
   };
+  const bal = picks ? null : siteBalance(data, retired);
   if (picks) {
     for (const p of picks) {
       const n = ix.byId.get(p.id);
       if (n) add(n.nodeId, n.name, n.total);
       else {
-        const d = data.devices.find((x) => x.deviceId === p.id);
+        const dev = p.deviceIds?.[0] ?? p.id;
+        const d = data.devices.find((x) => x.deviceId === dev);
         if (d) add(p.id, p.label, d.total);
       }
     }
-  } else if (ix.root) {
-    for (const k of meteredKids(ix, ix.root.nodeId))
-      if (!isIncomer(k)) add(k.nodeId, k.name, k.total);
-  }
+  } else if (bal) for (const k of bal.children) add(k.nodeId, k.name, k.total);
+  else if (ix.root)
+    for (const k of meteredKids(ix, ix.root.nodeId, retired)) add(k.nodeId, k.name, k.total);
   rows.sort((a, b) => a.value - b.value);
   const total = rows.reduce((s, r) => s + r.value, 0);
   let incomer: AreaRanking['incomer'] = null;
-  if (!picks && ix.root && ix.root.basis === 'total_meter' && ix.root.total !== null) {
-    const names = meteredKids(ix, ix.root.nodeId)
-      .filter(isIncomer)
-      .map((n) => n.name);
-    const kwh = ix.root.total;
-    const loss = ix.root.unmeteredTotal ?? kwh - total;
+  if (bal && bal.kwh !== null) {
+    const loss = bal.kwh - total;
     incomer = {
-      name: names.join(' + ') || ix.root.name,
-      kwh,
+      name: bal.name,
+      kwh: bal.kwh,
       lossKwh: loss,
-      lossPct: kwh > 0 ? (100 * loss) / kwh : 0,
+      lossPct: bal.kwh > 0 ? (100 * loss) / bal.kwh : 0,
     };
   }
   return { rows, total, incomer };
@@ -155,13 +229,21 @@ export interface DayUnit {
  * The meters of the plant: placed, non-total meter nodes that have no meter below them, so no meter is ever
  * counted together with its own ancestor. (The incomer is a reference to the site total, not a load.)
  */
-export function leafMeters(ix: NodeIndex): DayUnit[] {
+export function leafMeters(ix: NodeIndex, retired: ReadonlySet<string> = NO_RETIRED): DayUnit[] {
   const out: DayUnit[] = [];
-  for (const n of ix.byId.values()) {
-    if (n.kind !== 'meter' || n.isTotal || !n.deviceId) continue;
-    if (meteredKids(ix, n.nodeId).some((k) => k.kind === 'meter')) continue;
-    out.push({ id: n.nodeId, name: n.name, deviceIds: [n.deviceId] });
-  }
+  const seen = new Set<string>();
+  const visit = (id: string, depth: number) => {
+    if (depth > 12) return;
+    for (const k of meteredKids(ix, id, retired)) {
+      if (seen.has(k.nodeId)) continue;
+      seen.add(k.nodeId);
+      if (k.kind !== 'meter') visit(k.nodeId, depth + 1);
+      else if (!k.deviceId) continue;
+      else if (meteredKids(ix, k.nodeId, retired).length) visit(k.nodeId, depth + 1);
+      else out.push({ id: k.nodeId, name: k.name, deviceIds: [k.deviceId] });
+    }
+  };
+  if (ix.root) visit(ix.root.nodeId, 0);
   return out;
 }
 
@@ -307,6 +389,10 @@ export interface Flow {
   metered: number;
   loss: number | null;
   rootName: string;
+  /** Picked sources with nothing to draw (no reading, or not in the tree): named, never dropped silently. */
+  skipped: string[];
+  /** Picked meters and unassigned devices: no tree to draw, listed with their energy under the chart. */
+  devices: Array<{ label: string; kwh: number }>;
 }
 
 const LOSS = 'Unmetered / losses';
@@ -319,7 +405,11 @@ const LOSS = 'Unmetered / losses';
  * a top-level source and there is NO residual "Unmetered / losses" leg: that leg needs the incomer of the whole
  * site, which a partial selection does not have.
  */
-export function buildFlow(data: NodeEnergy, picks: readonly PickedNode[] | null): Flow {
+export function buildFlow(
+  data: NodeEnergy,
+  picks: readonly PickedNode[] | null,
+  retired: ReadonlySet<string> = NO_RETIRED,
+): Flow {
   const ix = indexNodes(data.nodes);
   const used = new Map<string, number>();
   const unique = (name: string) => {
@@ -330,10 +420,12 @@ export function buildFlow(data: NodeEnergy, picks: readonly PickedNode[] | null)
   const nodes: Flow['nodes'] = [];
   const links: Flow['links'] = [];
   const rows: Flow['rows'] = [];
+  const skipped: string[] = [];
+  const devices: Flow['devices'] = [];
   const walk = (n: NodeEnergyNode, label: string, depth: number) => {
     if (depth > 8) return;
-    for (const k of meteredKids(ix, n.nodeId)) {
-      if (isIncomer(k) || k.total === null || k.total <= 0) continue;
+    for (const k of meteredKids(ix, n.nodeId, retired)) {
+      if (k.total === null || k.total <= 0) continue;
       const name = unique(k.name);
       nodes.push({ name, depth: depth + 1, from: label });
       links.push({ source: label, target: name, value: k.total });
@@ -341,42 +433,70 @@ export function buildFlow(data: NodeEnergy, picks: readonly PickedNode[] | null)
       walk(k, name, depth + 1);
     }
   };
+  const empty = (rootName: string): Flow => ({
+    nodes,
+    links,
+    rows,
+    inc: null,
+    metered: 0,
+    loss: null,
+    rootName,
+    skipped,
+    devices,
+  });
   const root = ix.root;
   if (picks) {
     for (const p of picks) {
       const n = ix.byId.get(p.id);
-      if (!n || n.total === null || n.total <= 0) continue;
-      const name = unique(n.name);
-      nodes.push({ name, depth: 0, from: null });
-      walk(n, name, 0);
+      if (n) {
+        if (n.total === null || n.total <= 0) {
+          skipped.push(p.label);
+          continue;
+        }
+        const name = unique(n.name);
+        const before = links.length;
+        nodes.push({ name, depth: 0, from: null });
+        walk(n, name, 0);
+        if (links.length === before) {
+          // a meter (nothing below it) has no flow to draw: list it with its energy
+          nodes.pop();
+          devices.push({ label: n.name, kwh: n.total });
+          rows.push(['', n.name, n.total]);
+        }
+        continue;
+      }
+      // a device pick (a meter, an unassigned device): its own energy, no tree below it
+      const dev = data.devices.find((d) => d.deviceId === (p.deviceIds?.[0] ?? p.id));
+      if (dev && dev.total !== null && dev.total > 0) {
+        devices.push({ label: p.label, kwh: dev.total });
+        rows.push(['', p.label, dev.total]);
+      } else skipped.push(p.label);
     }
-    return { nodes, links, rows, inc: null, metered: 0, loss: null, rootName: '' };
+    return empty('');
   }
-  if (!root) return { nodes, links, rows, inc: null, metered: 0, loss: null, rootName: '' };
-  const incomers = meteredKids(ix, root.nodeId).filter(isIncomer);
-  const rootName = unique(
-    root.basis === 'total_meter' && incomers.length
-      ? incomers.map((n) => n.name).join(' + ')
-      : root.name,
-  );
+  if (!root) return empty('');
+  const bal = siteBalance(data, retired);
+  const rootName = unique(bal ? bal.name : root.name);
   nodes.push({ name: rootName, depth: 0, from: null });
   walk(root, rootName, 0);
-  const metered = meteredKids(ix, root.nodeId)
-    .filter((k) => !isIncomer(k))
-    .reduce((s, k) => s + (k.total ?? 0), 0);
+  // what is drawn decides the residual: the incomer minus the legs that leave it
+  const metered = links.filter((l) => l.source === rootName).reduce((s, l) => s + l.value, 0);
   let inc: number | null = null;
   let loss: number | null = null;
-  if (root.basis === 'total_meter' && root.total !== null) {
-    inc = root.total;
-    loss = root.unmeteredTotal ?? root.total - metered;
-    if (loss > 0) {
-      const name = unique(LOSS);
-      nodes.push({ name, depth: 1, from: rootName, loss: true });
-      links.push({ source: rootName, target: name, value: loss });
-      rows.push([rootName, name, loss]);
+  if (bal && bal.kwh !== null) {
+    inc = bal.kwh;
+    const residual = Math.round((bal.kwh - metered) * 1e6) / 1e6;
+    if (residual >= 0) {
+      loss = residual;
+      if (residual > 0) {
+        const name = unique(LOSS);
+        nodes.push({ name, depth: 1, from: rootName, loss: true });
+        links.push({ source: rootName, target: name, value: residual });
+        rows.push([rootName, name, residual]);
+      }
     }
   } else if (root.total !== null) inc = root.total;
-  return { nodes, links, rows, inc, metered, loss, rootName };
+  return { nodes, links, rows, inc, metered, loss, rootName, skipped, devices };
 }
 
 /* ---------- 8. status table ---------- */
@@ -389,7 +509,8 @@ export interface StatusRow {
   parent: string;
   state: MeterTone;
   online: boolean;
-  alarms: number;
+  /** Active alarms (H+M+L); null when the alarm service did not answer. */
+  alarms: number | null;
   lastSeen: string | null;
   kW: number | null;
   V: number | null;
@@ -419,7 +540,8 @@ export interface StatusInput {
   today?: ReadonlyMap<string, { kwh: number | null }> | undefined;
   health: ReadonlyArray<{ id: string; pct: number }>;
   parentOf: ReadonlyMap<string, string>;
-  alarmsByDevice: ReadonlyMap<string, number>;
+  /** Active alarms per device; null when the alarm service failed (the column shows a dash, not 0). */
+  alarmsByDevice: ReadonlyMap<string, number> | null;
 }
 
 /**
@@ -432,7 +554,7 @@ export function buildStatus(i: StatusInput): StatusRow[] {
   return i.devices.map((d) => {
     const o = ov.get(d.id);
     const online = !!o?.online;
-    const alarms = i.alarmsByDevice.get(d.id) ?? 0;
+    const alarms = i.alarmsByDevice ? (i.alarmsByDevice.get(d.id) ?? 0) : null;
     const v = o?.values ?? {};
     const phases = ['i_a', 'i_b', 'i_c'].map((k) => good(v[k]));
     const A =
@@ -445,7 +567,7 @@ export function buildStatus(i: StatusInput): StatusRow[] {
       id: d.id,
       name: d.name,
       parent: i.parentOf.get(d.id) ?? '',
-      state: !online ? 'offline' : alarms > 0 ? 'alarm' : 'online',
+      state: !online ? 'offline' : alarms !== null && alarms > 0 ? 'alarm' : 'online',
       online,
       alarms,
       lastSeen: o?.last_seen ?? null,

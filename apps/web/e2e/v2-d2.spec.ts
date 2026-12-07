@@ -62,7 +62,53 @@ test.describe('v2 plant gadgets', () => {
     const text = await (await import('node:fs/promises')).readFile((await dl.path())!, 'utf8');
     expect(text.split('\n')[0]).toContain('Rank (ascending)');
     expect(text.split('\n').length).toBeGreaterThan(2);
+    // the rows are the children: their kWh add up to the total the gadget states
+    const head = (await page.locator('.pl-total').first().textContent()) ?? '';
+    const shown = Number((/Total: ([\d,]+) kWh/.exec(head)?.[1] ?? 'NaN').replaceAll(',', ''));
+    const kwh = text
+      .trim()
+      .split('\n')
+      .slice(1)
+      .map((l) => Number(l.split(',')[2]));
+    expect(Math.abs(kwh.reduce((x, y) => x + y, 0) - shown)).toBeLessThanOrEqual(1);
   });
+
+  test('sankey: the legs plus the unmetered leg are the incomer', async ({ page }) => {
+    await page.goto(`${PAGES[2][1]}${BASE}`);
+    const note = (await page.locator('.pl-note').textContent()) ?? '';
+    const n = (re: RegExp) => Number((re.exec(note)?.[1] ?? 'NaN').replaceAll(',', ''));
+    const inc = n(/Incomer ([\d,]+) kWh/);
+    expect(inc).toBeGreaterThan(0);
+    expect(Math.abs(n(/areas ([\d,]+) kWh/) + n(/losses ([\d,]+) kWh/) - inc)).toBeLessThanOrEqual(
+      1,
+    );
+  });
+
+  for (const [name, path, body, csv, nth] of [
+    ['ranking', PAGES[0][1], '.pl-rank', 'area-energy-ranking.csv', 0],
+    ['ranking by day', PAGES[0][1], '.pl-rank', 'meter-energy-ranking-by-day.csv', 1],
+    ['heat map', PAGES[1][1], '.pl-hm', 'site-energy-heatmap.csv', 0],
+    ['sankey', PAGES[2][1], '.pl-sk', 'plant-energy-sankey.csv', 0],
+    ['status', PAGES[3][1], '.pl-st', 'meter-status.csv', 0],
+  ] as const) {
+    test(`${name}: Maximize, Export CSV and Open in Trends work`, async ({ page }) => {
+      await page.goto(`${path}${BASE}`);
+      const card = page.locator('.gadget', { has: page.locator(body) }).nth(nth);
+      await expect(card.locator(body)).toBeVisible();
+      await card.getByRole('button', { name: 'Maximize' }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await card.getByRole('button', { name: 'Gadget menu' }).click();
+      const [dl] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('menuitem', { name: 'Export CSV' }).click(),
+      ]);
+      expect(dl.suggestedFilename()).toBe(csv);
+      await card.getByRole('button', { name: 'Gadget menu' }).click();
+      await page.getByRole('menuitem', { name: 'Open in Trends' }).click();
+      await expect(page).toHaveURL(/\/trends\//);
+    });
+  }
 
   test('status table: sorts by a column and opens the meter page', async ({ page }) => {
     await page.goto(`${PAGES[3][1]}${BASE}`);

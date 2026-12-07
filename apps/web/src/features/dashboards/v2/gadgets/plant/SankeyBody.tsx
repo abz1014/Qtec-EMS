@@ -4,6 +4,7 @@ import { PresetChart, readPresetColors, type SankeyOpts } from '@/design/charts/
 import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
 import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -14,10 +15,15 @@ const SANKEY_OPTION = { series: [{ right: 170, layoutIterations: 0 }] };
 /** Plant Energy Flow: the incomer feeding the areas and their meters, with the unmetered / losses leg. */
 export function SankeyBody(props: V2GadgetProps) {
   const { doc, period: preset } = props;
+  const h = useHierarchy();
+  const retired = h.index?.retiredDeviceIds;
   const period = useResolvedPeriod(doc, preset, 'last_30d');
   const { picks, waiting } = usePicks(props);
   const { query, node } = usePlantEnergy(period, 'day');
-  const flow = useMemo(() => (node ? buildFlow(node, picks) : null), [node, picks]);
+  const flow = useMemo(
+    () => (node ? buildFlow(node, picks, retired) : null),
+    [node, picks, retired],
+  );
 
   const data = useMemo<SankeyOpts | null>(() => {
     if (!flow) return null;
@@ -65,22 +71,37 @@ export function SankeyBody(props: V2GadgetProps) {
         onRetry={() => void query.refetch()}
       />
     );
-  if (!flow || !data || flow.links.length === 0)
-    return <PlantState kind="empty" message="No energy readings in this period." />;
+  if (!flow || !data || (flow.links.length === 0 && flow.devices.length === 0))
+    return (
+      <PlantState
+        kind="empty"
+        message={
+          flow?.skipped.length
+            ? `No energy readings in this period for ${flow.skipped.join(', ')}.`
+            : 'No energy readings in this period.'
+        }
+      />
+    );
   return (
     <div className="pl-sk">
-      <div className="pl-sk-chart">
-        <div className="pl-fill" data-fidelity="chart">
-          <PresetChart
-            preset="sankey"
-            height="100%"
-            data={data}
-            option={SANKEY_OPTION}
-            ariaLabel={`${doc.title}: energy flow from ${flow.rootName || 'the selected nodes'} to areas and meters`}
-          />
+      {flow.links.length > 0 && (
+        <div className="pl-sk-chart">
+          <div className="pl-fill" data-fidelity="chart">
+            <PresetChart
+              preset="sankey"
+              height="100%"
+              data={data}
+              option={SANKEY_OPTION}
+              ariaLabel={`${doc.title}: energy flow from ${flow.rootName || 'the selected nodes'} to areas and meters`}
+            />
+          </div>
         </div>
-      </div>
+      )}
       <div className="pl-note">
+        {flow.devices.length > 0 && (
+          <div>Meters: {flow.devices.map((d) => `${d.label} ${num(d.kwh)} kWh`).join('; ')}.</div>
+        )}
+        {flow.skipped.length > 0 && <div>No readings: {flow.skipped.join(', ')}.</div>}
         {flow.inc !== null && flow.loss !== null ? (
           <>
             <b>

@@ -44,7 +44,15 @@ const defs = new Map<GadgetType, V2GadgetDefinition>();
 let loaded = false;
 
 export function registerV2Gadget(def: V2GadgetDefinition): void {
+  // load the groups first, so a later lazy load never replaces what is registered here
+  ensureRegistered();
   defs.set(def.type, def);
+}
+
+/** Test only: forget every registration, so the next lookup loads the groups afresh. */
+export function resetV2GadgetsForTest(): void {
+  defs.clear();
+  loaded = false;
 }
 
 /** Group modules register lazily on first lookup (they import this file, so no registration at import time). */

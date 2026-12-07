@@ -230,7 +230,12 @@ describe('heat maps', () => {
     const h = serve();
     renderBody(
       HeatmapBody,
-      { type: 'heatmap', title: 'Energy by Area (hour x day)', period: 'last_30d' },
+      {
+        type: 'heatmap',
+        title: 'Energy by Area (hour x day)',
+        options: { view: 'by_area' },
+        period: 'last_30d',
+      },
       h,
     );
     expect(await screen.findByText('Area A')).toBeInTheDocument();
@@ -253,7 +258,7 @@ describe('heat maps', () => {
       {
         type: 'heatmap',
         title: 'Peak Demand by Hour and Day',
-        trendId: 'demand-mdi',
+        options: { view: 'peak' },
         period: 'last_30d',
       },
       h,
@@ -268,7 +273,7 @@ describe('heat maps', () => {
     const h = serve({ nodes: TREE.filter((n) => n.id !== 'inc') });
     renderBody(
       HeatmapBody,
-      { type: 'heatmap', title: 'Peak', trendId: 'demand-mdi', period: 'last_30d' },
+      { type: 'heatmap', title: 'Peak', options: { view: 'peak' }, period: 'last_30d' },
       h,
     );
     expect(await screen.findByText(/needs a single total meter/)).toBeInTheDocument();
@@ -286,6 +291,38 @@ describe('Plant Energy Flow', () => {
       1000,
     );
     expect(screen.getByText(/metered areas 900 kWh/)).toHaveTextContent('(10.0 %)');
+  });
+  it('says so when there is no energy in the period', async () => {
+    const h = serve({ totals: {} });
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    expect(await screen.findByText(/No energy readings/)).toBeInTheDocument();
+  });
+  it('shows an error with Retry when the energy service fails', async () => {
+    const h = serve();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 }),
+      ),
+    );
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+  it('a picked meter is listed with its energy under the chart, not dropped', async () => {
+    const h = serve();
+    renderBody(
+      SankeyBody,
+      {
+        type: 'sankey',
+        title: 'Plant Energy Flow',
+        period: 'last_30d',
+        sources: [{ kind: 'node', id: 'b1' }],
+      },
+      h,
+    );
+    expect(await screen.findByText(/Meters: B one 400 kWh/)).toBeInTheDocument();
   });
 });
 
@@ -412,6 +449,26 @@ describe('Meter Status', () => {
     await screen.findByRole('table');
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+  });
+  it('shows a dash, not 0, when the alarm service fails', async () => {
+    const h = serve({ overview: [ov('inc', true, 500), ov('a1', true, 120)] });
+    const ok = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/alarms/active')
+          ? new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 })
+          : ok(input, init),
+      ),
+    );
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    expect(await screen.findByText(/Unavailable: alarms/)).toBeInTheDocument();
+    const row = screen.getByText('Main Incomer').closest('tr')!;
+    expect(within(row).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   });
 });
 

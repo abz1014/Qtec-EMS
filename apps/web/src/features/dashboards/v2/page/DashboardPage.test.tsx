@@ -34,14 +34,18 @@ vi.mock('@/shared/library/useLibrary', () => ({
 vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true, status: 'authenticated' }) }));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+let client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 // the ranking gadget body (registered for real) reads energy through TanStack Query
 const wrap = (ui: ReactNode, url = '/') => (
   <QueryClientProvider client={client}>
     <MemoryRouter initialEntries={[url]}>{ui}</MemoryRouter>
   </QueryClientProvider>
 );
-const mount = (docId: string, url = '/') => render(wrap(<DashboardPage docId={docId} />, url));
+// a fresh client per mount; a rerender within one test keeps its client
+const mount = (docId: string, url = '/') => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(wrap(<DashboardPage docId={docId} />, url));
+};
 
 describe('DashboardPage', () => {
   it('a stored dashboard shows the Private line and an enabled card Edit', () => {
