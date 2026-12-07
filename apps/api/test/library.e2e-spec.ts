@@ -187,6 +187,55 @@ describe('library e2e', () => {
     ).toBe(204);
   });
 
+  it('stores trend and alarm_view docs; invalid docs are 400 with formatIssues text; role matrix; audited', async () => {
+    const trend = {
+      schemaVersion: 1,
+      series: [{ source: { kind: 'device', id: 'd1' }, tagKey: 'p_total' }],
+    };
+    const view = { schemaVersion: 1, view: 'active', priority: ['high'] };
+    const post = (kind: string, d: unknown, who = 'u-operator', scope = 'private') =>
+      call(who, 'POST', '/library/items', { body: { kind, scope, name: `${kind} item`, doc: d } });
+    for (const [kind, good, bad] of [
+      ['trend', trend, { ...trend, series: [] }],
+      ['alarm_view', view, { ...view, view: 'nope' }],
+    ] as const) {
+      const ok = await post(kind, good);
+      expect(ok.status).toBe(201);
+      expect(ok.body).toMatchObject({ kind, scope: 'private', revision: 1, schemaVersion: 1 });
+      const badRes = await post(kind, bad);
+      expect(badRes.status).toBe(400);
+      expect(badRes.body.message).toMatch(/^doc: \S+/);
+      expect((await post(kind, { foo: 1 })).status).toBe(400);
+      expect((await post(kind, good, 'u-viewer')).status).toBe(403);
+      expect((await post(kind, good, 'u-operator', 'shared')).status).toBe(403);
+      const sh = await post(kind, good, 'u-engineer', 'shared');
+      expect(sh.status).toBe(201);
+      const put = await call('u-engineer', 'PUT', `/library/items/${sh.body.id}`, {
+        body: { doc: bad },
+        ifMatch: 1,
+      });
+      expect(put.status).toBe(400);
+      expect(put.body.message).toMatch(/^doc: /);
+      const upd = await call('u-engineer', 'PUT', `/library/items/${sh.body.id}`, {
+        body: { doc: good },
+        ifMatch: 1,
+      });
+      expect(upd.status).toBe(200);
+      expect(upd.body.revision).toBe(2);
+      expect(
+        (await call('u-engineer', 'DELETE', `/library/items/${sh.body.id}`, { ifMatch: 2 })).status,
+      ).toBe(204);
+      const events = await app.get(AuditRepository).list({ limit: 200 });
+      const mine = events.filter((e) => e.targetId === sh.body.id).map((e) => e.action);
+      expect(mine).toEqual(
+        expect.arrayContaining(['library_create', 'library_update', 'library_delete']),
+      );
+    }
+    // A mismatching kind: a trend doc is not a valid alarm view and vice versa.
+    expect((await post('alarm_view', trend)).status).toBe(400);
+    expect((await post('trend', view)).status).toBe(400);
+  });
+
   it('list groups System / Shared / My per user; private items are invisible to others', async () => {
     const op = await call('u-operator', 'GET', '/library?kind=dashboard');
     expect(op.status).toBe(200);

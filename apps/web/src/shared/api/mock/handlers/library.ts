@@ -1,13 +1,20 @@
 import {
+  ALARM_VIEW_SCHEMA_VERSION,
+  AlarmViewDocSchema,
   CreateLibraryItemRequestSchema,
+  DASHBOARD_SCHEMA_VERSION,
   DashboardDocSchema,
   EnergyUsageReportDocSchema,
   REPORT_SCHEMA_VERSION,
+  TREND_SCHEMA_VERSION,
+  TrendDocSchema,
   RenameLibraryItemRequestSchema,
   hasPermission,
   type LibraryItem,
   type LibraryItemSummary,
+  type LibraryKind,
 } from '@qtech-ems/contracts';
+import type { z } from 'zod';
 import { isFixtureMode } from '../fixtureMode';
 import { mockUser } from './auth';
 import { json, notFound, type MockHandler } from './types';
@@ -187,8 +194,19 @@ function save(items: Stored[]): void {
 const err = (status: number, error: string, message: string, details?: unknown) =>
   json({ statusCode: status, error, message, ...(details ? { details } : {}) }, status);
 
-const docSchema = (kind: string) =>
-  kind === 'report' ? EnergyUsageReportDocSchema : DashboardDocSchema;
+/** Mirrors apps/api/src/library/doc-validators.ts: one schema and stored version per kind. */
+const DOC_VALIDATORS: Record<LibraryKind, { version: number; schema: z.ZodType }> = {
+  dashboard: { version: DASHBOARD_SCHEMA_VERSION, schema: DashboardDocSchema },
+  report: { version: REPORT_SCHEMA_VERSION, schema: EnergyUsageReportDocSchema },
+  trend: { version: TREND_SCHEMA_VERSION, schema: TrendDocSchema },
+  alarm_view: { version: ALARM_VIEW_SCHEMA_VERSION, schema: AlarmViewDocSchema },
+};
+
+/** Same text as the API's formatIssues: `path: message; ...`, without the offending values. */
+const formatIssues = (e: z.ZodError): string =>
+  e.issues.map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`).join('; ');
+
+const docSchema = (kind: LibraryKind) => DOC_VALIDATORS[kind].schema;
 
 const withEtag = (item: LibraryItem, status = 200) =>
   new Response(JSON.stringify(item), {
@@ -277,11 +295,11 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
   }
   if (method === 'PUT') {
     const doc = docSchema(cur.kind).safeParse((body as { doc?: unknown } | undefined)?.doc);
-    if (!doc.success) return err(400, 'Bad Request', `doc: ${doc.error.message}`);
+    if (!doc.success) return err(400, 'Bad Request', `doc: ${formatIssues(doc.error)}`);
     items[idx] = { ...cur, doc: doc.data, revision: cur.revision + 1, updatedAt: now };
   } else {
     const ch = RenameLibraryItemRequestSchema.safeParse(body);
-    if (!ch.success) return err(400, 'Bad Request', ch.error.message);
+    if (!ch.success) return err(400, 'Bad Request', formatIssues(ch.error));
     items[idx] = {
       ...cur,
       name: ch.data.name ?? cur.name,
@@ -296,12 +314,12 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
 
 function create(body: unknown): Response {
   const parsed = CreateLibraryItemRequestSchema.safeParse(body);
-  if (!parsed.success) return err(400, 'Bad Request', parsed.error.message);
+  if (!parsed.success) return err(400, 'Bad Request', formatIssues(parsed.error));
   const b = parsed.data;
   const denied = mayWrite({ scope: b.scope });
   if (denied) return denied;
   const doc = docSchema(b.kind).safeParse(b.doc);
-  if (!doc.success) return err(400, 'Bad Request', `doc: ${doc.error.message}`);
+  if (!doc.success) return err(400, 'Bad Request', `doc: ${formatIssues(doc.error)}`);
   const now = new Date().toISOString();
   const item: Stored = {
     id: crypto.randomUUID(),
@@ -312,7 +330,7 @@ function create(body: unknown): Response {
     ownerName: mockUser().displayName,
     name: b.name,
     folder: b.folder,
-    schemaVersion: b.kind === 'report' ? REPORT_SCHEMA_VERSION : 1,
+    schemaVersion: DOC_VALIDATORS[b.kind].version,
     revision: 1,
     createdAt: now,
     updatedAt: now,

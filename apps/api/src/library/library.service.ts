@@ -7,10 +7,6 @@ import {
 } from '@nestjs/common';
 import {
   CreateLibraryItemRequestSchema,
-  DASHBOARD_SCHEMA_VERSION,
-  DashboardDocSchema,
-  EnergyUsageReportDocSchema,
-  REPORT_SCHEMA_VERSION,
   RenameLibraryItemRequestSchema,
   UpdateLibraryItemRequestSchema,
   hasPermission,
@@ -31,6 +27,7 @@ import { AuditService } from '../auth/audit.service';
 import type { AuthUser, AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { docSchemaVersion, validateLibraryDoc } from './doc-validators';
 import { SYSTEM_ITEMS, findSystemItem } from './system';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -51,8 +48,7 @@ export const toSummary = (r: LibraryRecord): LibraryItemSummary => ({
   updatedAt: r.updatedAt.toISOString(),
 });
 
-const schemaVersionOf = (kind: LibraryKind): number =>
-  kind === 'report' ? REPORT_SCHEMA_VERSION : DASHBOARD_SCHEMA_VERSION;
+const schemaVersionOf = docSchemaVersion;
 
 const toItem = (r: LibraryRecord): LibraryItem => ({ ...toSummary(r), doc: r.doc });
 
@@ -122,7 +118,7 @@ export class LibraryService {
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const b = parsed.data;
     this.requireWrite(b.scope, actor);
-    const doc = this.validateDoc(b.kind, b.doc);
+    const doc = validateLibraryDoc(b.kind, b.doc);
     const siteId = await this.hierarchy.resolveSite(b.siteId);
     const rec = await this.repo.create({
       kind: b.kind,
@@ -148,7 +144,7 @@ export class LibraryService {
     const parsed = UpdateLibraryItemRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const cur = await this.writable(id, actor);
-    const doc = this.validateDoc(cur.kind, parsed.data.doc);
+    const doc = validateLibraryDoc(cur.kind, parsed.data.doc);
     const res = await this.repo.updateDoc(cur.id, expected, doc, schemaVersionOf(cur.kind));
     const rec = this.settle(res);
     await this.record(req, 'library_update', rec, { revision: rec.revision });
@@ -208,16 +204,6 @@ export class LibraryService {
     if (!hasPermission(actor.role, 'library.write.private')) {
       throw new ForbiddenException('Your role cannot save library items');
     }
-  }
-
-  /** The document must match its kind: DashboardDoc for dashboards, EnergyUsageReportDoc for report runs. */
-  private validateDoc(kind: LibraryKind, doc: unknown): unknown {
-    const r =
-      kind === 'report'
-        ? EnergyUsageReportDocSchema.safeParse(doc)
-        : DashboardDocSchema.safeParse(doc);
-    if (!r.success) throw new BadRequestException(`doc: ${formatIssues(r.error)}`);
-    return r.data;
   }
 
   private settle(res: LibraryWriteResult): LibraryRecord {
