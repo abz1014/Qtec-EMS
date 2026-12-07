@@ -67,12 +67,8 @@ export function DemandSourceField({
   const choices = useMemo(() => meterChoices(index, nodeId), [index, nodeId]);
   const listed = choices.some((c) => c.deviceId === value.deviceId);
   const stale = value.mode === 'meter' && value.deviceId !== '' && !listed;
-  const errId = `${name}-err`;
   return (
-    <fieldset
-      className="m-0 grid min-w-0 gap-2 border-0 p-0"
-      aria-describedby={error ? errId : undefined}
-    >
+    <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
       <legend className="p-0 text-xs font-semibold text-muted">Demand source</legend>
       <label className="flex items-center gap-2 text-sm">
         <input
@@ -99,6 +95,7 @@ export function DemandSourceField({
       {value.mode === 'meter' && (
         <Field
           label="Meter"
+          error={error}
           hint={
             choices.length === 0
               ? 'No live meter under this node.'
@@ -123,11 +120,6 @@ export function DemandSourceField({
             ))}
           </Select>
         </Field>
-      )}
-      {error && (
-        <span id={errId} role="alert" className="q-err">
-          {error}
-        </span>
       )}
     </fieldset>
   );

@@ -4,8 +4,9 @@ import { settle, watchPage } from './support/watch';
 
 /**
  * Demand source on the alarm rules page (/setup/alarms), mock build: sum all incomers (default) or pin one
- * meter, the picker (live meters under the rule node, by name), saving through PATCH, the API's 400 and the
- * unresolved warning. Run on its own port: E2E_PORT=4871 pnpm exec playwright test demand-source --workers=1.
+ * meter, the picker (live meters under the rule node, by name), saving through PATCH and the saved message,
+ * the read-only viewer, axe, and fixture mode. The API 400 and the unresolved warning are covered in vitest.
+ * Run on its own port: E2E_PORT=4871 pnpm exec playwright test demand-source --workers=1.
  */
 const FROZEN = new Date('2026-12-03T21:16:29+05:00');
 test.beforeEach(async ({ page }) => {

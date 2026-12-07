@@ -18,7 +18,7 @@ import { errorText } from '@/features/account/errors';
 import { PRIORITY_META } from '@/features/alarms/model';
 import { api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
-import { useHierarchy } from '@/shared/hierarchy';
+import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { DemandRulesSection, UnresolvedLine } from './DemandRules';
 import '../setup.css';
@@ -76,6 +76,7 @@ function RuleCard({
   rule,
   scopeName,
   unresolved,
+  index,
   readOnly,
   saved,
   onSaved,
@@ -84,6 +85,7 @@ function RuleCard({
   scopeName: string;
   /** Why the engine cannot evaluate the rule (API `unresolvedReason`), if it cannot. */
   unresolved?: string;
+  index: HierarchyIndex | null;
   readOnly: string | null;
   /** True when this rule was just saved: the saved rule remounts (new updatedAt) and must still say so. */
   saved: boolean;
@@ -173,7 +175,7 @@ function RuleCard({
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
         <p className="m-0 text-sm text-muted">{KIND_HELP[rule.kind]}</p>
-        {unresolved && <UnresolvedLine reason={unresolved} />}
+        {unresolved && <UnresolvedLine reason={unresolved} index={index} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input
@@ -423,16 +425,26 @@ export function AlarmRulesPage() {
           key={`${r.id}-${r.updatedAt}`}
           rule={r}
           scopeName={nameOf(r.scopeNodeId)}
+          index={h.index}
           unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
           readOnly={readOnly}
           saved={savedRuleId === r.id}
           onSaved={(on) => setSavedRuleId(on ? r.id : null)}
         />
       ))}
+      {siteId && all.isPending && <Skeleton height={80} />}
+      {all.isError && (
+        <p role="alert" className="m-0 text-sm text-bad-text">
+          Could not load the demand rules.
+        </p>
+      )}
       {siteId && all.data && (
         <DemandRulesSection
           siteId={siteId}
           rules={all.data.rules}
+          siteDemandOn={rules.some(
+            (r) => r.kind === 'demand_mdi' && r.scopeNodeId === null && r.enabled,
+          )}
           nodes={nodes}
           index={h.index}
           nameOf={nameOf}

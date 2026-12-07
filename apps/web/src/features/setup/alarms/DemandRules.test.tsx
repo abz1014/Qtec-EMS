@@ -162,7 +162,7 @@ describe('demand source on the alarm rules page', () => {
   });
 
   it('shows unresolvedReason on a demand rule whose pinned meter is retired', async () => {
-    const reason = 'Pinned meter "mtr-9" is retired';
+    const reason = 'Pinned meter "Old Chiller" is retired';
     const { qc } = backend('engineer');
     // a stored rule pinned to a meter that was retired later: the mock reports why it cannot be read
     mockRuleDocs().push({
@@ -219,6 +219,132 @@ describe('demand source on the alarm rules page', () => {
       name: 'Demand vs contract MDI rule, Whole site',
     });
     expect(within(row).getByText(reason, { exact: false })).toBeInTheDocument();
+  });
+
+  it('keeps "Saved." after the refetch returns revision 2 and the card remounts', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const before = await card();
+    fireEvent.change(within(before).getByRole('combobox', { name: 'Priority' }), {
+      target: { value: 'medium' },
+    });
+    fireEvent.click(within(before).getByRole('button', { name: /Save demand rule/ }));
+    await waitFor(() => expect(mockRuleDocs()[0]!.revision).toBe(2));
+    await waitFor(() => expect(before.isConnected).toBe(false));
+    const after = await card();
+    expect(within(after).getByRole('combobox', { name: 'Priority' })).toHaveValue('medium');
+    expect(within(after).getByText('Saved.')).toBeInTheDocument();
+  });
+
+  it('clears a pinned meter that is not under the new scope in the add form', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const add = await screen.findByRole('region', { name: 'Add a demand rule' });
+    fireEvent.click(within(add).getByRole('radio', { name: 'Specific meter' }));
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter' }), {
+      target: { value: 'mtr-11' },
+    });
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Applies to' }), {
+      target: { value: 'util' },
+    });
+    expect(within(add).getByRole('combobox', { name: 'Meter' })).toHaveValue('');
+    // a pin that is still under the new scope is kept
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter' }), {
+      target: { value: 'mtr-12' },
+    });
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Applies to' }), {
+      target: { value: '' },
+    });
+    expect(within(add).getByRole('combobox', { name: 'Meter' })).toHaveValue('mtr-12');
+  });
+
+  it('puts a 400 that is not about the pinned meter in the card message, not on the field', async () => {
+    const { qc } = backend('engineer', (method) =>
+      method === 'PATCH'
+        ? json({ statusCode: 400, error: 'Bad Request', message: 'priority is invalid' }, 400)
+        : undefined,
+    );
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter' }), {
+      target: { value: 'mtr-11' },
+    });
+    fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
+    const alert = await within(c).findByRole('alert');
+    expect(alert).toHaveTextContent('priority is invalid');
+    const group = within(c).getByRole('group', { name: 'Demand source' });
+    expect(within(group).queryByRole('alert')).toBeNull();
+    expect(within(c).getByRole('combobox', { name: 'Meter' })).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('marks the meter select invalid and described by the pin error', async () => {
+    const { qc } = backend('engineer', (method) =>
+      method === 'PATCH'
+        ? json(
+            { statusCode: 400, error: 'Bad Request', message: 'pinned meter "mtr-11" is retired' },
+            400,
+          )
+        : undefined,
+    );
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter' }), {
+      target: { value: 'mtr-11' },
+    });
+    fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
+    const err = await within(c).findByText('pinned meter "mtr-11" is retired');
+    const select = within(c).getByRole('combobox', { name: 'Meter' });
+    expect(select).toHaveAttribute('aria-invalid', 'true');
+    expect(select.getAttribute('aria-describedby')).toContain(err.id);
+  });
+
+  it('after a 409 keeps the message and reloads the rule', async () => {
+    let first = true;
+    const { qc, calls } = backend('engineer', (method) => {
+      if (method !== 'PATCH' || !first) return undefined;
+      first = false;
+      return json(
+        {
+          statusCode: 409,
+          error: 'Conflict',
+          message: 'The rule changed',
+          details: { currentRevision: 5 },
+        },
+        409,
+      );
+    });
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Priority' }), {
+      target: { value: 'low' },
+    });
+    const listsBefore = calls.filter((x) => x.path === '/alarms/rules').length;
+    fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
+    expect(await screen.findByText('The rule changed')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(calls.filter((x) => x.path === '/alarms/rules').length).toBeGreaterThan(listsBefore),
+    );
+    expect(screen.getByText('The rule changed')).toBeInTheDocument();
+  });
+
+  it('hints at duplicate alarms while the W5 site demand rule is on', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    expect(await screen.findByText(/turn it off to avoid duplicate alarms/)).toBeInTheDocument();
+  });
+
+  it('shows an error line when the demand rules cannot be loaded', async () => {
+    const { qc } = backend('engineer');
+    const orig = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('include=all')
+        ? json({ statusCode: 500, error: 'Internal', message: 'boom' }, 500)
+        : orig(input, init),
+    );
+    wrap(qc, <AlarmRulesPage />);
+    expect(await screen.findByText('Could not load the demand rules.')).toBeInTheDocument();
   });
 
   it.each(['viewer', 'operator'] as const)(

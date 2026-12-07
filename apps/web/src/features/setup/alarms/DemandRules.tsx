@@ -12,6 +12,7 @@ import { ApiError, api } from '@/shared/api/client';
 import type { HierarchyIndex } from '@/shared/hierarchy';
 import {
   DemandSourceField,
+  meterChoices,
   SUM_SOURCE,
   fromDocSource,
   sameSource,
@@ -38,13 +39,32 @@ function parsePct(text: string): number | undefined | null {
 
 /** The pinned meter problem shown to the user: the API's 400 text on the Demand source field. */
 const sourceError = (e: unknown, src: DemandSourceValue): string | null =>
-  e instanceof ApiError && e.status === 400 && src.mode === 'meter' ? errorText(e) : null;
+  e instanceof ApiError &&
+  e.status === 400 &&
+  src.mode === 'meter' &&
+  /pinned meter|source applies/i.test(errorText(e))
+    ? errorText(e)
+    : null;
+
+/** The API's reason with a quoted device id replaced by the meter's name when the hierarchy knows it. */
+export function friendlyReason(reason: string, index: HierarchyIndex | null): string {
+  return reason.replace(/"([^"]+)"/g, (m, id: string) => {
+    const name = index?.deviceNames.get(id);
+    return name ? `"${name}"` : m;
+  });
+}
 
 /** Warning line for a rule the engine cannot evaluate (`unresolvedReason` from the API). */
-export function UnresolvedLine({ reason }: { reason: string }) {
+export function UnresolvedLine({
+  reason,
+  index,
+}: {
+  reason: string;
+  index: HierarchyIndex | null;
+}) {
   return (
     <p className="m-0 rounded-md bg-warn-bg px-3 py-2 text-sm text-warn-text" data-unresolved>
-      <b>Not being checked.</b> {reason}
+      <b>Not being checked.</b> {friendlyReason(reason, index)}
     </p>
   );
 }
@@ -54,9 +74,14 @@ function DemandRuleCard({
   scopeName,
   index,
   readOnly,
+  note,
+  setNote,
 }: {
   rule: AlarmRuleV2Dto;
   scopeName: string;
+  /** Saved / error message, kept by the section: the card remounts when a save bumps its revision. */
+  note: { ok: boolean; text: string } | null;
+  setNote: (n: { ok: boolean; text: string } | null) => void;
   index: HierarchyIndex | null;
   readOnly: string | null;
 }) {
@@ -68,7 +93,6 @@ function DemandRuleCard({
   const [warn, setWarn] = useState(toText(rule.doc['warnPct']));
   const [high, setHigh] = useState(toText(rule.doc['highPct']));
   const [source, setSource] = useState<DemandSourceValue>(initialSource);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [srcErr, setSrcErr] = useState<string | null>(null);
 
   const warnN = parsePct(warn);
@@ -116,24 +140,27 @@ function DemandRuleCard({
       return api.patchAlarmRule(rule.id, patch, rule.revision);
     },
     onSuccess: () => {
-      setMsg({ ok: true, text: 'Saved.' });
+      setNote({ ok: true, text: 'Saved.' });
       void qc.invalidateQueries({ queryKey: ['alarms'] });
     },
     onError: (e) => {
       const s = sourceError(e, source);
       setSrcErr(s);
-      if (!s) setMsg({ ok: false, text: errorText(e) });
+      if (!s) setNote({ ok: false, text: errorText(e) });
+      // A stale revision: reload the rule so the next save uses the new one.
+      if (e instanceof ApiError && e.status === 409)
+        void qc.invalidateQueries({ queryKey: ['alarms'] });
     },
   });
   const del = useMutation({
     mutationFn: () => api.deleteAlarmRule(rule.id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['alarms'] }),
-    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+    onError: (e) => setNote({ ok: false, text: errorText(e) }),
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
+    setNote(null);
     setSrcErr(null);
     if (reason) return;
     save.mutate();
@@ -150,7 +177,7 @@ function DemandRuleCard({
       }
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
-        {rule.unresolvedReason && <UnresolvedLine reason={rule.unresolvedReason} />}
+        {rule.unresolvedReason && <UnresolvedLine reason={rule.unresolvedReason} index={index} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input
@@ -221,12 +248,12 @@ function DemandRuleCard({
           disabled={!!readOnly}
           error={srcErr ?? undefined}
         />
-        {msg && (
+        {note && (
           <p
-            role={msg.ok ? 'status' : 'alert'}
-            className={`m-0 text-sm ${msg.ok ? 'text-muted' : 'text-bad-text'}`}
+            role={note.ok ? 'status' : 'alert'}
+            className={`m-0 text-sm ${note.ok ? 'text-muted' : 'text-bad-text'}`}
           >
-            {msg.text}
+            {note.text}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
@@ -323,6 +350,12 @@ function AddDemandRule({
               onChange={(e) => {
                 setScope(e.target.value);
                 setSrcErr(null);
+                if (
+                  !meterChoices(index, e.target.value || null).some(
+                    (c) => c.deviceId === source.deviceId,
+                  )
+                )
+                  setSource((v) => ({ ...v, deviceId: '' }));
               }}
             >
               <option value="">Whole site</option>
@@ -390,8 +423,11 @@ export function DemandRulesSection({
   index,
   nameOf,
   readOnly,
+  siteDemandOn,
 }: {
   siteId: string;
+  /** An enabled W5 site-wide demand rule exists. */
+  siteDemandOn: boolean;
   rules: AlarmRuleV2Dto[];
   nodes: { id: string; name: string }[];
   index: HierarchyIndex | null;
@@ -402,6 +438,7 @@ export function DemandRulesSection({
     () => rules.filter((r) => r.type === 'demand_mdi' && !r.legacy && !r.builtIn),
     [rules],
   );
+  const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string } | null>>({});
   return (
     <section aria-labelledby="demand-rules-h" className="grid gap-4">
       <h2 id="demand-rules-h" className="m-0 text-lg font-semibold tracking-tight">
@@ -411,6 +448,12 @@ export function DemandRulesSection({
         These rules read the demand of a supply, transformer, area or the whole site. They add up
         all incomers by default, or read one meter you choose.
       </p>
+      {siteDemandOn && (
+        <p className="m-0 text-sm text-muted">
+          The site demand rule above also checks the whole site; turn it off to avoid duplicate
+          alarms.
+        </p>
+      )}
       {demand.map((r) => (
         <DemandRuleCard
           key={`${r.id}-${r.revision}`}
@@ -418,6 +461,8 @@ export function DemandRulesSection({
           scopeName={nameOf(r.scopeNodeId)}
           index={index}
           readOnly={readOnly}
+          note={notes[r.id] ?? null}
+          setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
         />
       ))}
       <AddDemandRule siteId={siteId} nodes={nodes} index={index} readOnly={readOnly} />
