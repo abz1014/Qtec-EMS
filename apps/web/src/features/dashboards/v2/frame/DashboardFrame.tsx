@@ -11,7 +11,7 @@ import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
-import { TariffBadgeProbe } from '../gadgets/cost/TariffBadgeProbe';
+import { useTariffPreviewBadge } from '../gadgets/cost/useTariffPreviewBadge';
 import { getV2Gadget } from '../gadgets/registry';
 
 /** Library id of a system dashboard (`sys-<folder>-<item>`, SD1); other ids are stored items as they are. */
@@ -95,55 +95,52 @@ function GadgetCell({
   const hasPeriods = (g.periods?.length ?? 0) > 0;
   const def = getV2Gadget(g.type);
   // Preview badge of the cost gadgets while the tariff is unset (a document badge wins).
-  const [tariffBadge, setTariffBadge] = useState<string | undefined>();
+  const tariffBadge = useTariffPreviewBadge(!!def?.previewWhenTariffUnset && !g.badge);
   const badge = g.badge ?? tariffBadge;
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
   return (
-    <>
-      {def?.previewWhenTariffUnset && !g.badge && <TariffBadgeProbe onChange={setTariffBadge} />}
-      <GadgetCard
-        title={g.title}
-        {...(badge ? { badge } : {})}
-        // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
-        {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
-        {...(sub
-          ? {
-              subtitle: (range: string) =>
-                fillSubtitle(
-                  sub,
-                  period,
-                  // a gadget without a period list has no card period: the range comes from its doc period
-                  range || (period ? periodRangeText(period, now ?? Date.now()) : ''),
-                  now ?? Date.now(),
-                ),
-            }
-          : {})}
-        periods={g.periods ?? []}
-        {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
-        {...(g.trendId ? { trendId: g.trendId } : {})}
-        {...(now != null ? { now } : {})}
-        {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
-        {...(editDisabledReason ? { editDisabledReason } : {})}
-        {...(def?.toCsv
-          ? {
-              toCsv: (p: PeriodPreset | null) =>
-                def.toCsv!({ doc: g, period: p, sources: sources() }),
-            }
-          : {})}
-        {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
-      >
-        {(p, info) => (
-          <Body
-            g={g}
-            period={p}
-            maximized={info.maximized}
-            hierarchy={hierarchy}
-            hierarchyState={hierarchyState}
-          />
-        )}
-      </GadgetCard>
-    </>
+    <GadgetCard
+      title={g.title}
+      {...(badge ? { badge } : {})}
+      // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
+      {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
+      {...(sub
+        ? {
+            subtitle: (range: string) =>
+              fillSubtitle(
+                sub,
+                period,
+                // a gadget without a period list has no card period: the range comes from its doc period
+                range || (period ? periodRangeText(period, now ?? Date.now()) : ''),
+                now ?? Date.now(),
+              ),
+          }
+        : {})}
+      periods={g.periods ?? []}
+      {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
+      {...(g.trendId ? { trendId: g.trendId } : {})}
+      {...(now != null ? { now } : {})}
+      {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
+      {...(editDisabledReason ? { editDisabledReason } : {})}
+      {...(def?.toCsv
+        ? {
+            toCsv: (p: PeriodPreset | null) =>
+              def.toCsv!({ doc: g, period: p, sources: sources() }),
+          }
+        : {})}
+      {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
+    >
+      {(p, info) => (
+        <Body
+          g={g}
+          period={p}
+          maximized={info.maximized}
+          hierarchy={hierarchy}
+          hierarchyState={hierarchyState}
+        />
+      )}
+    </GadgetCard>
   );
 }
 
