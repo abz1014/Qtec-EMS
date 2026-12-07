@@ -243,13 +243,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private touchJobs = new Map<string, { job: Job; value: { v: number | null } }>();
   /** Pick-up writes not stored yet, by alarm id: acks wait for their own entry only. */
   private pendingCreates = new Map<string, { done: Promise<void>; resolve: () => void }>();
+  /** Queue ceilings (tests set small ones before queuing anything: `Object.assign(host.limits, ...)`). */
+  readonly limits: QueueLimits = { ...DEFAULT_QUEUE_LIMITS };
   /** The waiting job of each alarm id (state changes join it). */
-  /** Queue ceilings (tests set small ones before queuing anything). */
-  limits: QueueLimits = { ...DEFAULT_QUEUE_LIMITS };
   private alarmJobs = new Map<string, Job>();
   /**
    * Alarm ids whose pick-up was refused or evicted at the ceiling: the row does not exist, so every later step for
-   * the id is dropped (counted) instead of queued. Cleared with the episode (its drop-out, or when its meta is dropped).
+   * the id is dropped (counted) instead of queued. Cleared only when the episode's meta is replaced (`newMeta`) or dropped (`dropMeta`).
    */
   private unstored = new Set<string>();
   private coalesced = 0;
@@ -809,6 +809,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
     const old = this.meta.get(s.key);
     if (old) this.idToKey.delete(old.id);
+    // a row that never reached the database cannot be superseded (and its mark is spent with its meta)
+    const oldStored = old !== undefined && !this.unstored.has(old.id);
+    if (old) this.unstored.delete(old.id);
     const m: Meta = {
       id: randomUUID(),
       episode: s.episode,
@@ -818,7 +821,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       ruleRevision: entry?.revision ?? old?.ruleRevision ?? 1,
       ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
       ack: null,
-      ...(old && old.id !== undefined ? { supersedes: old.id } : {}),
+      ...(old && oldStored ? { supersedes: old.id } : {}),
       persisted: { extreme: null, priority: s.priority, lastValue: null, chattering: false },
     };
     this.setMeta(s.key, s.ruleId, s.deviceId, m);
@@ -987,7 +990,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           async () => {
             const res = await this.instances.pickup(input);
             if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
-            if (prev && prev !== res.alarm.id) {
+            if (prev && prev !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
               await this.instances.ack(
                 prev,
@@ -1211,7 +1214,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   ): void {
     const step: Step = { kind, label, run };
     if (this.unstored.has(id)) {
-      if (kind === 'dropout') this.unstored.delete(id); // the episode is over
       this.dropWrite(label);
       return;
     }

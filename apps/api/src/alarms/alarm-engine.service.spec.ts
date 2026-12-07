@@ -21,7 +21,7 @@ const CAP = 20;
 const STEPCAP = 60;
 const XMAX = 4;
 const small = (f: { host: AlarmEngineService }): void => {
-  f.host.limits = { hardCap: CAP, stepCap: STEPCAP, maxExtreme: XMAX };
+  Object.assign(f.host.limits, { hardCap: CAP, stepCap: STEPCAP, maxExtreme: XMAX });
 };
 
 const T0 = Date.UTC(2026, 11, 4, 8, 0, 0);
@@ -1185,7 +1185,7 @@ describe('AlarmEngineService', () => {
       expect(f.host.queued()).toBe(CAP);
       expect(f.host.droppedWrites()).toBe(3);
       expect(h.stepsQueued).toBe(CAP - 1);
-      expect(h.unstored.has('gone')).toBe(false); // cleared with the episode's drop-out
+      expect(h.unstored.has('gone')).toBe(true); // cleared only with its meta (newMeta, dropMeta)
       release();
       await f.host.flush(60_000);
     }, 60_000);
@@ -1209,6 +1209,24 @@ describe('AlarmEngineService', () => {
       release();
       await f.host.flush(60_000);
     }, 60_000);
+
+    it('the mark of an evicted episode is cleared when a new episode of the same key replaces the meta', async () => {
+      const f = await make();
+      small(f);
+      const h = f.host as any;
+      await step(f, 'm1', 'v_an', 150); // pick-up of episode 1
+      const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+      const oldId = h.meta.get(snap.key).id as string;
+      h.unstored.add(oldId); // as after an eviction
+      await step(f, 'm1', 'v_an', 90); // drop-out
+      await step(f, 'm1', 'v_an', 150); // episode 2 of the same key: new meta
+      const newId = h.meta.get(snap.key).id as string;
+      expect(newId).not.toBe(oldId);
+      expect(h.unstored.has(oldId)).toBe(false);
+      // and the new pick-up does not try to supersede a row that was never stored
+      await f.host.flush();
+      expect(f.instances['ack']).not.toHaveBeenCalledWith(oldId, expect.anything(), null);
+    });
 
     it('a whole closed episode is evictable whatever its last step is', async () => {
       const f = await make();
