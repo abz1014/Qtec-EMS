@@ -29,7 +29,8 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
       if (p.endsWith('/auth/me')) return json(ME);
-      if (p.endsWith('/hierarchy')) return json({ nodes: [], retired: [] });
+      if (p.endsWith('/hierarchy'))
+        return json({ siteId: 's1', revision: 0, nodes: [], unassigned: [], retired: [] });
       return json({});
     }),
   );
@@ -90,6 +91,8 @@ describe('X3.S route parsing', () => {
     expect(parseV2Route(`/alarms/views/${'a'.repeat(64)}`)).not.toBeNull();
     expect(parseV2Route('/alarms/incidents/a b')).toBeNull();
     expect(parseV2Route('/alarms/other/x')).toBeNull();
+    expect(() => parseV2Route('/alarms/views/%E0')).not.toThrow();
+    expect(parseV2Route('/alarms/views/%E0')).toBeNull();
   });
   it('leaves existing results unchanged', () => {
     expect(parseV2Route('/alarms/active')).toMatchObject({ id: 'active' });
@@ -102,8 +105,15 @@ describe('X3.S route parsing', () => {
     const rows = (t: 'alarms' | 'trends') =>
       LIBRARY_SPECS[t]!.folders.flatMap((f) => f.items.map((x) => x.id));
     expect(rows('alarms')).toEqual(['active', 'unacked', 'history', 'priority', 'events']);
-    expect(rows('trends')).not.toContain('incidents');
-    expect(rows('trends').some((id) => id.startsWith('my'))).toBe(false);
+    expect(rows('trends')).toEqual([
+      'site-load',
+      'site-voltage',
+      'current-phase',
+      'pf-reactive',
+      'demand-mdi',
+      'energy-meter',
+      'new',
+    ]);
   });
 });
 

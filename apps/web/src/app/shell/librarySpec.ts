@@ -168,7 +168,12 @@ export interface V2Route {
  * the library panel.
  */
 export function parseV2Route(pathname: string): V2Route | null {
-  const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null; // malformed percent-encoding (URIError)
+  }
   // Dev-only fidelity pages (/__fidelity/<id>, mock builds) render in the Dashboards activity with its library.
   if (parts[0] === '__fidelity')
     return { tab: 'dashboards', folder: null, item: null, id: '__fidelity', meterId: null };
