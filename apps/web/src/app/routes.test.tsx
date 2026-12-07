@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from './auth';
@@ -96,6 +96,72 @@ describe('legacy redirects', () => {
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(to);
   });
+});
+
+/**
+ * Cutover table: every legacy URL in both modes. The mode is the per-tab sessionStorage override that `?ui=`
+ * sets, so the asserted location is exactly the redirect target (pathname plus search).
+ */
+describe('legacy redirects per UI mode', () => {
+  const cases: [from: string, v1: string, v2: string][] = [
+    ['/', '/dashboards', '/dashboards/plant-energy/summary'],
+    ['/meters', '/diagrams', '/diagrams/one-line'],
+    ['/meters/m7', '/diagrams/devices/m7', '/diagrams/device/m7'],
+    ['/meters/a%20b', '/diagrams/devices/a%20b', '/diagrams/device/a%20b'],
+    ['/energy', '/trends/energy', '/trends/energy-meter'],
+    ['/energy?meters=a,b', '/trends/energy', '/trends/energy-meter?meters=a,b'],
+    ['/events', '/alarms/events', '/alarms/events'],
+    ['/trends', '/trends/energy', '/trends/site-load'],
+    ['/nope', '/dashboards', '/dashboards/plant-energy/summary'],
+    ['/dashboards', '/dashboards', '/dashboards/plant-energy/summary'],
+    ['/dashboards/abc123', '/dashboards/abc123', '/dashboards/my/abc123'],
+    ['/dashboards/abc123/gadgets/g1', '/dashboards/abc123/gadgets/g1', '/dashboards/my/abc123'],
+    [
+      '/dashboards/plant-summary/gadgets/g1',
+      '/dashboards/plant-summary/gadgets/g1',
+      '/dashboards/plant-energy/summary',
+    ],
+    ['/dashboards/plant-summary', '/dashboards/plant-summary', '/dashboards/plant-energy/summary'],
+    ['/diagrams', '/diagrams', '/diagrams/one-line'],
+    [
+      '/diagrams/devices/mtr-10?tab=energy',
+      '/diagrams/devices/mtr-10?tab=energy',
+      '/diagrams/device/mtr-10?tab=ed',
+    ],
+    [
+      '/diagrams/devices/mtr-10?tab=pq&x=1',
+      '/diagrams/devices/mtr-10?tab=pq&x=1',
+      '/diagrams/device/mtr-10?tab=pq&x=1',
+    ],
+    [
+      '/diagrams/devices/mtr-10?tab=bogus',
+      '/diagrams/devices/mtr-10?tab=bogus',
+      '/diagrams/device/mtr-10',
+    ],
+    [
+      '/trends/power?meters=mtr-10&qty=v&at=2026-12-03T10:00:00.000Z',
+      '/trends/power?meters=mtr-10&qty=v&at=2026-12-03T10:00:00.000Z',
+      '/trends/new?meters=mtr-10&qty=v&at=2026-12-03T10:00:00.000Z',
+    ],
+    [
+      '/trends/energy?meters=a,b&preset=7d',
+      '/trends/energy?meters=a,b&preset=7d',
+      '/trends/energy-meter?meters=a,b&preset=7d',
+    ],
+    ['/reports', '/reports', '/reports/energy-usage'],
+  ];
+  afterEach(() => sessionStorage.clear());
+  for (const mode of ['v1', 'v2'] as const) {
+    it.each(cases)(`${mode}: %s`, async (from, v1, v2) => {
+      sessionStorage.clear();
+      sessionStorage.setItem('qtech-ui', mode);
+      const router = renderAt(from);
+      const want = mode === 'v1' ? v1 : v2;
+      await waitFor(() =>
+        expect(router.state.location.pathname + router.state.location.search).toBe(want),
+      );
+    });
+  }
 });
 
 describe('new routes', () => {

@@ -1,5 +1,6 @@
 import { Navigate, type RouteObject } from 'react-router-dom';
 import { V2Switch } from '@/app/shell/V2Switch';
+import { ToV2Device } from '@/app/shell/V2Redirects';
 import { lazyPage } from '@/shared/lazy';
 
 const DiagramsLanding = lazyPage(() => import('./landing/DiagramsLanding'), 'DiagramsLanding', [
@@ -15,5 +16,5 @@ export const diagramsRoutes: RouteObject[] = [
       <V2Switch v1={<DiagramsLanding />} v2={<Navigate to="/diagrams/one-line" replace />} />
     ),
   },
-  { path: '/diagrams/devices/:id', element: <DevicePage /> },
+  { path: '/diagrams/devices/:id', element: <V2Switch v1={<DevicePage />} v2={<ToV2Device />} /> },
 ];

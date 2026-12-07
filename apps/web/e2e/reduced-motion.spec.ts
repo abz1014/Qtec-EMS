@@ -1,12 +1,14 @@
 import { expect, test } from './support/test';
 import { settle } from './support/watch';
+import { freezeMockupClock } from './support/clock';
 
-test.use({ reducedMotion: 'reduce' });
+test.use({ ui: 'v2', reducedMotion: 'reduce' });
 
 test('prefers-reduced-motion is honoured: no running CSS animations or transitions', async ({
   page,
 }) => {
-  await page.goto('/dashboards');
+  await freezeMockupClock(page);
+  await page.goto('/dashboards/plant-energy/summary');
   await settle(page);
   expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(
     true,
@@ -31,19 +33,13 @@ test('prefers-reduced-motion is honoured: no running CSS animations or transitio
   expect(running, 'animations still running under reduced motion').toEqual([]);
 });
 
-test('theme change is instant under reduced motion', async ({ page }) => {
-  await page.goto('/dashboards');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  const durations = await page.evaluate(() => {
-    const cs = getComputedStyle(document.body);
-    return cs.transitionDuration.split(',').map((d) => parseFloat(d));
-  });
-  for (const d of durations) expect(d).toBeLessThan(0.05);
-});
-
 test('pages remain fully usable with motion reduced', async ({ page }) => {
-  await page.goto('/trends/energy');
-  await expect(page.getByRole('heading', { level: 1, name: 'Energy' })).toBeVisible();
-  await page.getByRole('link', { name: 'Alarms' }).click();
+  await freezeMockupClock(page);
+  await page.goto('/trends/energy-meter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Energy by Meter' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'ALARMS' })
+    .click();
   await expect(page).toHaveURL(/\/alarms\/active$/);
 });

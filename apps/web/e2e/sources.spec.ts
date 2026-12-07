@@ -1,6 +1,9 @@
 import { expect, test } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// /dev/sources belongs to no tab, so it always renders in ShellV1 whatever the mode; v1 states that.
+test.use({ ui: 'v1' });
+
 test('mock mode renders the sources picker and resolves a selection', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/dev/sources');

@@ -3,6 +3,9 @@ import { expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** A17: Diagrams landing and every device tab, both themes, desktop and phone, no overflow. */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots';
 mkdirSync(SHOTS, { recursive: true });

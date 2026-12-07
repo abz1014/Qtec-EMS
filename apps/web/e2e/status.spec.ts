@@ -1,108 +1,80 @@
-import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from './support/test';
+import { freezeMockupClock } from './support/clock';
 import { settle, watchPage } from './support/watch';
 
+test.use({ ui: 'v2' });
+
 /**
- * W3: one meter state. Workshop (mtr-13, offline in the mock) must read the same on the header, Plant
- * Summary, Diagrams, the device page and Events/Logs: same state, same since-time, stable across reloads,
- * with the matching "Communication lost" event, and no energy for it where it was never measured.
+ * W3: one meter state, in the redesign (the legacy version is status-v1.spec.ts). Workshop (mtr-13) is offline
+ * in the mock and unassigned in the demo hierarchy, so the test places it first. Then the single "Communication
+ * failed" event, the Meter List card and the device page banner must all show the same last-seen time, the list
+ * counts exactly one offline meter, and the header data health reads the same on every page.
+ * The mock lives in the page, so every step after the save navigates inside the app (no reload).
  */
-const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w3';
-mkdirSync(SHOTS, { recursive: true });
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const health = async (page: Page) =>
+  (await page.getByRole('link', { name: /data health/ }).textContent())?.trim();
 
-const hhmm = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-GB', {
-    timeZone: 'Asia/Karachi',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+/** "03 Dec" and "06:55" out of "03 Dec, 06:55", "03 Dec 2026 06:55" or the like. */
+const stamp = (text: string | null | undefined) => {
+  const m = /(\d{2} \w{3})\D+(?:\d{4}\D+)?(\d{2}:\d{2})/.exec(text ?? '');
+  return m ? `${m[1]} ${m[2]}` : undefined;
+};
 
-const sinceOf = (text: string | null | undefined) =>
-  /since (?:\d{2} \w{3} )?(\d{2}:\d{2})/.exec(text ?? '')?.[1];
-
-async function go(page: Page, path: string) {
-  await page.goto(path);
-  await page.locator('main#main').waitFor();
-  await settle(page);
-}
-
-/** What each page says about Workshop. */
-async function observe(page: Page) {
-  const out: Record<string, string | null> = {};
-
-  await go(page, '/dashboards');
-  out.headerOffline = await page
-    .getByRole('status')
-    .filter({ hasText: 'Offline meters' })
-    .first()
-    .textContent();
-  const row = page
-    .getByRole('article', { name: 'Meters online' })
-    .locator('li', { hasText: 'Workshop' });
-  await row.waitFor();
-  out.dashboards = await row.textContent();
-  await page.screenshot({ path: `${SHOTS}/status-dashboards.png`, fullPage: true });
-
-  await go(page, '/diagrams?view=tree');
-  const card = page.getByRole('link', { name: /Workshop/ }).first();
-  await card.waitFor();
-  out.diagrams = await card.textContent();
-  await page.screenshot({ path: `${SHOTS}/status-diagrams.png`, fullPage: true });
-
-  await go(page, '/diagrams/devices/mtr-13');
-  const header = page.locator('header').filter({ hasText: 'Meter ID' });
-  await expect(header).toContainText(/Comm fail since/);
-  out.device = await header.textContent();
-  await page.screenshot({ path: `${SHOTS}/status-device.png`, fullPage: true });
-
-  await go(page, '/diagrams/devices/mtr-13?tab=logs');
-  const logLost = page.getByRole('list', { name: 'Device events' }).locator('li', {
-    hasText: 'Communication lost',
-  });
-  await expect(logLost).toHaveCount(1);
-  out.logsIso = await logLost.locator('time').getAttribute('dateTime');
-  await page.screenshot({ path: `${SHOTS}/status-device-logs.png`, fullPage: true });
-
-  await go(page, '/alarms/events');
-  const lost = page
-    .locator('li', { hasText: 'Communication lost' })
-    .filter({ hasText: 'Workshop' });
-  await expect(lost).toHaveCount(1);
-  out.eventsIso = await lost.locator('time').first().getAttribute('dateTime');
-  await page.screenshot({ path: `${SHOTS}/status-events.png`, fullPage: true });
-  return out;
-}
-
-test('Workshop reads the same on header, dashboards, diagrams, device page and events', async ({
-  page,
-}) => {
+test('Workshop reads the same on the events log, Meter List and device page', async ({ page }) => {
+  await freezeMockupClock(page);
   const seen = watchPage(page);
-  const a = await observe(page);
 
-  expect(a.headerOffline).toMatch(/Offline meters\s*1/);
-  expect(a.dashboards).toMatch(/Comm fail since/);
-  expect(a.diagrams).toMatch(/Offline/);
-  expect(a.diagrams).toMatch(/Comm fail since/);
+  await page.goto('/setup/hierarchy');
+  await settle(page);
+  await page.getByRole('button', { name: 'Place Workshop' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved as revision 2.')).toBeVisible();
 
-  // the same instant on every page, and it is the Communication lost event's time
-  const since = sinceOf(a.dashboards);
-  expect(since).toBeTruthy();
-  expect(sinceOf(a.diagrams)).toBe(since);
-  expect(sinceOf(a.device)).toBe(since);
-  expect(a.logsIso).toBe(a.eventsIso);
-  expect(hhmm(a.eventsIso!)).toBe(since);
+  // Events: one "Communication failed" for mtr-13.
+  await nav(page).getByRole('link', { name: 'ALARMS', exact: true }).click();
+  await page
+    .getByRole('link', { name: /System Events|Events/ })
+    .first()
+    .click();
+  const lost = page.locator('li, tr').filter({ hasText: 'Communication failed: mtr-13' });
+  await expect(lost).toHaveCount(1);
+  const eventTime = stamp(await lost.textContent());
+  expect(eventTime).toBeTruthy();
+  const healthEvents = await health(page);
+  expect(healthEvents).toMatch(/\d+%/);
 
-  // it never says "never connected" for a meter that has a since-time
-  for (const t of [a.dashboards, a.diagrams, a.device]) expect(t).not.toMatch(/never connected/i);
+  // Meter List: Workshop is the one offline meter and its last-seen is the event time.
+  await nav(page).getByRole('link', { name: 'DIAGRAMS', exact: true }).click();
+  await page.getByRole('link', { name: /Meter List/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Meter List' })).toBeVisible();
+  await expect(page.getByText('Offline', { exact: true })).toHaveCount(1);
+  const card = page.getByRole('link', { name: /Workshop/ }).first();
+  await expect(card).toContainText('Offline');
+  await expect(card).toContainText(/Last seen/);
+  expect(stamp(await card.textContent())).toBe(eventTime);
+  expect(await health(page)).toBe(healthEvents);
 
-  // stable across a reload (the old mock moved by a minute each time)
-  await page.reload();
-  const b = await observe(page);
-  expect(sinceOf(b.dashboards)).toBe(since);
-  expect(sinceOf(b.diagrams)).toBe(since);
-  expect(sinceOf(b.device)).toBe(since);
-  expect(b.eventsIso).toBe(a.eventsIso);
+  // Device page: the banner carries the same time.
+  await card.click();
+  const banner = page.getByRole('status').filter({ hasText: 'Meter offline - last seen' });
+  await expect(banner).toHaveCount(1);
+  expect(stamp(await banner.textContent())).toBe(eventTime);
+  expect(await health(page)).toBe(healthEvents);
 
   expect(seen.consoleEntries.filter((e) => e.kind !== 'console-warning')).toEqual([]);
+});
+
+test('the Communication failed time is stable across a reload', async ({ page }) => {
+  await freezeMockupClock(page);
+  const read = async () => {
+    await page.goto('/alarms/events');
+    await settle(page);
+    const lost = page.locator('li, tr').filter({ hasText: 'Communication failed: mtr-13' });
+    await expect(lost).toHaveCount(1);
+    return stamp(await lost.textContent());
+  };
+  const a = await read();
+  await page.reload();
+  expect(await read()).toBe(a);
 });

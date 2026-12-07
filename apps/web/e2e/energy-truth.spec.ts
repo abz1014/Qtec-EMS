@@ -1,6 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { E2E_NOW, expect, test, type Page } from './support/test';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** W1: the Main Incomer's energy today is one number on every page. */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w1';
 mkdirSync(SHOTS, { recursive: true });

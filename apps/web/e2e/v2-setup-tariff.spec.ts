@@ -85,6 +85,8 @@ test.describe('K2 tariff', () => {
 });
 
 test.describe('K2 weather location', () => {
+  // Deliberate: this describe keeps the ticking fixture clock from support/test (no freezeMockupClock), so the
+  // weather "Updated N min ago" text and the test fetch move with time as they do in production.
   test('engineer sets a location and the test fetch shows conditions', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(WEATHER);

@@ -14,6 +14,10 @@ const SiteSettingsPage = lazyPage(() => import('./settings/SiteSettingsPage'), '
 const AlarmRulesPage = lazyPage(() => import('./alarms/AlarmRulesPage'), 'AlarmRulesPage');
 const SetupLayout = lazyPage(() => import('./SetupLayout'), 'SetupLayout', ['/setup']);
 
+/**
+ * R13: hierarchy, settings, alarms and users have no v2 page yet, so they keep the legacy `SetupLayout` frame
+ * (inside the v2 shell) until Wave 4. Do not widen this list without a v2 page behind it.
+ */
 /** Setup pages of the redesign: they render without the legacy sub-navigation (R1b, K2 own the entries). */
 const isV2SetupPage = (pathname: string) =>
   /^\/setup\/?$|^\/setup\/(audit|tariff|weather)\/?$/.test(pathname);

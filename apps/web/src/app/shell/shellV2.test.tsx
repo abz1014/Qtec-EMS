@@ -12,6 +12,10 @@ vi.mock('@/features/dashboards/DashboardsPage', () => ({
 }));
 vi.mock('@/features/trends/PowerTrendsPage', () => ({ PowerTrendsPage: () => <h1>Power</h1> }));
 vi.mock('@/features/energy/EnergyPage', () => ({ EnergyPage: () => <h1>Energy page</h1> }));
+vi.mock('@/features/account/AccountPage', () => ({ AccountPage: () => <h1>Account page</h1> }));
+vi.mock('@/features/setup/hierarchy/HierarchyPage', () => ({
+  HierarchyPage: () => <h1>Hierarchy page</h1>,
+}));
 
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -210,8 +214,8 @@ describe('redesign shell (?ui=v2)', () => {
   });
 
   it('hosts legacy pages without the library until their tab is ported', async () => {
-    renderAt('/trends/energy?ui=v2');
-    expect(await screen.findByRole('heading', { name: 'Energy page' })).toBeInTheDocument();
+    renderAt('/setup/hierarchy?ui=v2');
+    expect(await screen.findByRole('heading', { name: 'Hierarchy page' })).toBeInTheDocument();
     expect(screen.getByTestId('shell-v2')).toHaveClass('no-lib');
   });
 
@@ -225,7 +229,7 @@ describe('redesign shell (?ui=v2)', () => {
     const body = () => document.getElementById('body')!;
     await waitFor(() => expect(body().dataset.bg).toBe('night'));
     await act(async () => {
-      await router.navigate('/trends/energy?ui=v2');
+      await router.navigate('/account?ui=v2');
     });
     await waitFor(() => expect(body().dataset.bg).toBe('plain'));
     await act(async () => {

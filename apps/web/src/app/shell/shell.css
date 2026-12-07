@@ -591,6 +591,40 @@
   }
 }
 
+/*
+ * Narrow screens (X3.1a, A8): below 1280 px the one-row bar (brand + 7 tabs + status cluster, up to 1070 px
+ * with local fonts, more with wider ones) has too little headroom and was clipped, so the tab row sits on its own second row and scrolls sideways inside the top bar.
+ * 1280 px and wider (including 1366 and 1920) keep the single row untouched.
+ */
+@media (max-width: 1279px) {
+  .ems-v2 #topbar {
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .ems-v2 .tabs {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 0;
+    height: 36px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .ems-v2 .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ems-v2 .tab {
+    flex: none;
+  }
+}
+/* Phones: the first row keeps the logo and the status cluster; the wordmark and the clock are dropped. */
+@media (max-width: 767px) {
+  .ems-v2 .brand-name,
+  .ems-v2 .tb-clock {
+    display: none;
+  }
+}
+
 /* Legacy (v1) pages hosted inside the new frame until their tab is ported. */
 .ems-v2 .ems-legacy {
   max-width: 1840px;

@@ -1,6 +1,9 @@
 import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /**
  * W5: alarms-lite. Pushing a mock meter's voltage below 207 V raises a High alarm within 15 s, the header
  * counter goes up, the operator acknowledges it, and it clears when the voltage is restored. Runs in both

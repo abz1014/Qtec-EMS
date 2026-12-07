@@ -1,6 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
+import { freezeMockupClock } from './support/clock';
+
+// No v2 page for alarm rules yet (R13): it renders inside the v2 shell.
+test.use({ ui: 'v2' });
 
 /**
  * Demand source on the alarm rules page (/setup/alarms), mock build: sum all incomers (default) or pin one
@@ -8,9 +12,8 @@ import { settle, watchPage } from './support/watch';
  * the read-only viewer, axe, and fixture mode. The API 400 and the unresolved warning are covered in vitest.
  * Run on its own port: E2E_PORT=4871 pnpm exec playwright test demand-source --workers=1.
  */
-const FROZEN = new Date('2026-12-03T21:16:29+05:00');
 test.beforeEach(async ({ page }) => {
-  await page.clock.setSystemTime(FROZEN);
+  await freezeMockupClock(page);
 });
 
 const site = (page: Page) =>

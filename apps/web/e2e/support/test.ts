@@ -11,8 +11,18 @@ import { test as base } from '@playwright/test';
  */
 export const E2E_NOW = new Date(process.env.E2E_NOW_ISO ?? '2026-12-15T07:00:00Z'); // 12:00 PKT
 
-export const test = base.extend({
-  page: async ({ page }, provide) => {
+/**
+ * Redesign specs freeze the clock with `support/clock.ts` (`freezeMockupClock`); the ticking clock installed here
+ * is kept for the legacy specs and for pages that need it on purpose.
+ *
+ * `ui` pins the UI mode of every page in the spec (the same per-tab override `?ui=v1|v2` writes into
+ * sessionStorage). Until Wave 4 deletes v1, every spec states its mode: `test.use({ ui: 'v1' })` or
+ * `test.use({ ui: 'v2' })`, never the default.
+ */
+export const test = base.extend<{ ui: 'v1' | 'v2' | undefined }>({
+  ui: [undefined, { option: true }],
+  page: async ({ page, ui }, provide) => {
+    if (ui) await page.addInitScript((v) => sessionStorage.setItem('qtech-ui', v), ui);
     await page.clock.install({ time: E2E_NOW });
     await provide(page);
   },

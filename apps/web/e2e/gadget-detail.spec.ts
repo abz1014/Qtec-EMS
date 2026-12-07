@@ -3,6 +3,9 @@ import { expect, test, type Page } from './support/test';
 import { THEMES, THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/detail';
 mkdirSync(SHOTS, { recursive: true });
 
