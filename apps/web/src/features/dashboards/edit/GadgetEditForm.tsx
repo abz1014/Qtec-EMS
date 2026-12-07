@@ -13,10 +13,11 @@ import {
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { Button, Dialog, Field, Select, TextInput } from '@/design';
-import { SourcesPicker, useHierarchy } from '@/shared/hierarchy';
+import { SourcesPicker, SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
 import { getGadgetDefinition, listGadgetDefinitions } from '../gadgets/registry';
 import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
 import { normalizePeriodCompare } from './periodRules';
+import { balanceablePickerTree, isBalanceType } from './pickerNodes';
 import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
 import './edit.css';
 
@@ -215,7 +216,17 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
           <fieldset className="ed-sources">
             <legend>Sources</legend>
             <p className="q-hint">Leave empty to read every enabled meter.</p>
-            <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
+            {isBalanceType(draft.type) && hierarchy ? (
+              // A balance needs a metered total: supply and transformer nodes are not offered.
+              <SourcesPickerView
+                hierarchy={balanceablePickerTree(hierarchy)}
+                value={value}
+                onChange={setSelection}
+                label="Gadget sources"
+              />
+            ) : (
+              <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
+            )}
           </fieldset>
         </div>
         {error && (
