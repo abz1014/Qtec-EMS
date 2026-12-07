@@ -9,6 +9,7 @@ import {
   type GadgetDoc,
 } from '@qtech-ems/contracts';
 import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { getV2Gadget } from '../registry';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 
@@ -24,7 +25,8 @@ vi.mock('@/design/charts/presets', () => ({
   readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
 }));
 vi.mock('@/app/auth/AuthProvider', () => ({ useCan: () => perm.canSetup }));
-vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+const hier = vi.hoisted(() => ({ value: { data: undefined } as Record<string, unknown> }));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => hier.value }));
 
 const NOW = siteMidnight(2026, 11, 3) + 21 * 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -104,6 +106,7 @@ function mount(g: GadgetDoc, register?: (k: string, c: unknown) => void) {
 beforeEach(() => {
   chart.calls.length = 0;
   perm.canSetup = true;
+  hier.value = { data: undefined };
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
 });
@@ -113,14 +116,14 @@ afterEach(() => {
 });
 
 describe('cost gadgets', () => {
-  it('tariff not set: sample stacked bars, the Setup link and a Preview badge when the card has none', async () => {
+  it('tariff not set: sample stacked bars and the Setup link; the Preview badge is the card header draws it', async () => {
     const calls = stub(false);
     mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_stacked' } }));
     expect(await screen.findByTestId('chart-stackedBar')).toBeTruthy();
     expect(
       screen.getByRole('link', { name: 'Set tariff rates in Setup' }).getAttribute('href'),
     ).toBe('/setup/tariff');
-    expect(screen.getByText('Preview — needs tariff setup')).toBeTruthy();
+    expect(screen.queryByText('Preview — needs tariff setup')).toBeNull();
     const data = chart.calls.at(-1)!.data as { series: Array<{ data: number[] }> };
     expect(data.series).toHaveLength(4);
     expect(data.series[0]!.data.every((v) => v > 0)).toBe(true);
@@ -128,10 +131,10 @@ describe('cost gadgets', () => {
     expect(calls[0]!.searchParams.has('nodeIds')).toBe(false); // empty selection = the site total
   });
 
-  it('tariff not set: plain text without settings.write, and no second badge when the card has one', async () => {
+  it('tariff not set: plain text without settings.write', async () => {
     stub(false);
     perm.canSetup = false;
-    mount(doc({ type: 'cost_total', period: 'last_7d', badge: 'Preview — needs tariff setup' }));
+    mount(doc({ type: 'cost_total', period: 'last_7d' }));
     await screen.findByTestId('chart-stackedBar');
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.getByText(/Set tariff rates in Setup/)).toBeTruthy();
@@ -206,6 +209,43 @@ describe('cost gadgets', () => {
     mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
     await screen.findByTestId('chart-stackedBar');
     expect(reported.find((c) => c)!.filename).toBe('energy-cost-by-day');
+  });
+
+  it.each(['by_day_stacked', 'by_component', 'by_area'] as const)(
+    'a failed hierarchy request with sources selected shows an error with Retry (%s)',
+    async (view) => {
+      const calls = stub(true);
+      const refetch = vi.fn();
+      hier.value = { data: undefined, isError: true, error: new Error('hierarchy down'), refetch };
+      mount(
+        doc({
+          type: 'cost_total',
+          period: 'last_7d',
+          options: { view },
+          sources: [{ kind: 'device', id: 'x' }],
+        }),
+      );
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('hierarchy down');
+      expect(screen.queryByText(/no meters in the hierarchy/)).toBeNull();
+      screen.getByRole('button', { name: 'Retry' }).click();
+      expect(refetch).toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it('by_area registers its CSV table a few times, not on every render (no render loop)', async () => {
+    stub(true);
+    hier.value = { data: testHierarchy(), isError: false, isPending: false };
+    const calls: unknown[] = [];
+    mount(
+      doc({ type: 'cost_total', period: 'last_month', options: { view: 'by_area' } }),
+      (_k, c) => calls.push(c),
+    );
+    await screen.findByTestId('chart-hbar');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.length).toBeLessThan(12);
   });
 
   it('shows an error with Retry when GET /cost fails', async () => {
