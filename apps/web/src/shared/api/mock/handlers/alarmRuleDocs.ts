@@ -1,10 +1,13 @@
 import {
+  ALARM_KIND_INFO,
   AlarmRuleDocSchema,
   AlarmRulePatchSchema,
+  incomerDeviceIds,
   type AlarmRuleV2Dto,
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { indexHierarchy } from '@/shared/hierarchy/model';
+import { MOCK_SITE, mockRules } from '../alarms';
 import { mockRuleDocs, setMockRuleDocs } from '../alarmRuleDocs';
 import { isFixtureMode } from '../fixtureMode';
 import { fixtureHierarchy } from '../fixtures/mockup/handlers/hierarchy';
@@ -16,7 +19,27 @@ const bad = (message: string, status = 400) =>
     { statusCode: status, error: status === 422 ? 'Unprocessable Entity' : 'Bad Request', message },
     status,
   );
-const SITE = 'site1';
+const SITE = MOCK_SITE;
+
+/** The API's `formatIssues`: zod issues as "path: message", without the offending values. */
+const formatIssues = (err: { issues: { path: PropertyKey[]; message: string }[] }): string =>
+  err.issues.map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`).join('; ');
+
+/** The API's 409 text for a stale If-Match. */
+const conflict = (currentRevision: number) =>
+  json(
+    {
+      statusCode: 409,
+      error: 'Conflict',
+      message: `rule was changed by someone else (current revision ${currentRevision}); reload and retry`,
+      details: { currentRevision },
+    },
+    409,
+  );
+
+const DEMAND_422 =
+  'the demand rule applies to the whole site or to a node (pin one meter with `source`)';
+const NOT_DEMAND_400 = 'source applies to demand_mdi rule documents only';
 const currentHierarchy = (): HierarchyResponse =>
   isFixtureMode() ? fixtureHierarchy() : mockHierarchy();
 
@@ -45,7 +68,8 @@ function pinProblem(nodeId: string | null, deviceId: string): string | null {
   ]);
   if (!known.has(deviceId)) return `pinned meter "${deviceId}" does not exist in the site`;
   if (idx.retiredDeviceIds.has(deviceId)) return `pinned meter "${deviceId}" is retired`;
-  if (!meterIdsUnder(h, nodeId).has(deviceId))
+  // A whole-site rule accepts any live device of the site, placed or not (the API's rule).
+  if (nodeId !== null && !meterIdsUnder(h, nodeId).has(deviceId))
     return `pinned meter "${deviceId}" is not under the rule node`;
   return null;
 }
@@ -58,8 +82,72 @@ function present(r: AlarmRuleV2Dto): AlarmRuleV2Dto {
   const { unresolvedReason: _drop, ...rest } = r;
   void _drop;
   const src = sourceOf(r.doc);
-  const why = src?.mode === 'meter' ? pinProblem(r.scopeNodeId, src.deviceId) : null;
+  const why =
+    src?.mode === 'meter'
+      ? pinProblem(r.scopeNodeId, src.deviceId)
+      : r.type === 'demand_mdi'
+        ? noIncomer(r.scopeNodeId)
+        : null;
   return why ? { ...rest, unresolvedReason: why.replace(/^pinned/, 'Pinned') } : rest;
+}
+
+/** The API's reason when a demand rule in sum mode has no incomer to read, or null. */
+function noIncomer(nodeId: string | null): string | null {
+  const h = currentHierarchy();
+  const idx = indexHierarchy(h);
+  const start = nodeId ?? idx.root?.id ?? null;
+  const ids =
+    start && idx.byId.has(start) ? incomerDeviceIds(h.nodes, start, idx.retiredDeviceIds) : [];
+  return ids.length > 0 ? null : 'no incomer (Total meter) measures the rule node';
+}
+
+/** A few of the API's built-in rules (read-only here: the mock lists them, it does not edit them). */
+const BUILT_IN: { id: string; name: string; type: string; priority: AlarmRuleV2Dto['priority'] }[] =
+  [
+    { id: 'sys.comm_lost', name: 'Meter communication lost', type: 'comm_loss', priority: 'high' },
+    { id: 'sys.stale', name: 'Stale values', type: 'stale', priority: 'low' },
+    {
+      id: 'sys.data_health',
+      name: 'Data health below 90 % (1 h)',
+      type: 'data_health',
+      priority: 'medium',
+    },
+    { id: 'sys.counter_reset', name: 'Counter reset', type: 'counter_reset', priority: 'low' },
+  ];
+
+/** What `GET /alarms/rules?include=all` returns: rule documents, the W5 rules (`legacy`) and the built-in rules. */
+function allRules(): AlarmRuleV2Dto[] {
+  const w5: AlarmRuleV2Dto[] = mockRules().map((r) => ({
+    id: r.id,
+    siteId: r.siteId,
+    name: ALARM_KIND_INFO[r.kind].label,
+    type: r.kind,
+    category: r.kind === 'demand_mdi' ? 'energy' : 'general',
+    enabled: r.enabled,
+    priority: r.priority,
+    scopeNodeId: r.scopeNodeId,
+    doc: { kind: r.kind, params: r.params, raiseDelayS: r.raiseDelayS, clearDelayS: r.clearDelayS },
+    revision: 1,
+    builtIn: false,
+    legacy: true,
+    updatedAt: r.updatedAt,
+  }));
+  const builtIn: AlarmRuleV2Dto[] = BUILT_IN.map((b) => ({
+    id: b.id,
+    siteId: SITE,
+    name: b.name,
+    type: b.type,
+    category: 'general',
+    enabled: true,
+    priority: b.priority,
+    scopeNodeId: null,
+    doc: { schemaVersion: 1, builtIn: true, id: b.id, type: b.type, name: b.name },
+    revision: 0,
+    builtIn: true,
+    legacy: false,
+    updatedAt: null,
+  }));
+  return [...mockRuleDocs(), ...w5, ...builtIn].map(present);
 }
 
 const nodeOfScope = (doc: { scope: { kind: string; id?: string } }): string | null =>
@@ -73,15 +161,14 @@ export const alarmRuleDocsHandler: MockHandler = ({ path, method, url, body, hea
   if (!path.startsWith('/alarms/rules')) return undefined;
   if (path === '/alarms/rules' && method === 'GET') {
     if (url.searchParams.get('include') !== 'all') return undefined;
-    return json({ siteId: SITE, rules: mockRuleDocs().map(present) });
+    return json({ siteId: SITE, rules: allRules() });
   }
   if (path === '/alarms/rules' && method === 'POST') {
     if (typeof body !== 'object' || body === null || !('type' in body)) return undefined;
     const parsed = AlarmRuleDocSchema.safeParse(body);
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const d = parsed.data;
-    if (d.type === 'demand_mdi' && d.scope.kind === 'devices')
-      return bad('the demand rule applies to the whole site or to a node', 422);
+    if (d.type === 'demand_mdi' && d.scope.kind === 'devices') return bad(DEMAND_422, 422);
     if (d.type === 'demand_mdi' && d.source?.mode === 'meter') {
       const why = pinProblem(nodeOfScope(d), d.source.deviceId);
       if (why) return bad(why);
@@ -114,35 +201,29 @@ export const alarmRuleDocsHandler: MockHandler = ({ path, method, url, body, hea
   const stale = () => {
     const m = headers.get('If-Match');
     return m !== null && Number(m.replace(/"/g, '')) !== cur.revision
-      ? json(
-          {
-            statusCode: 409,
-            error: 'Conflict',
-            message: 'The rule changed',
-            details: { currentRevision: cur.revision },
-          },
-          409,
-        )
+      ? conflict(cur.revision)
       : null;
   };
   if (method === 'GET') return json(present(cur));
   if (method === 'DELETE') {
+    const clash = stale();
+    if (clash) return clash;
     setMockRuleDocs(mockRuleDocs().filter((r) => r.id !== id));
     return json({ ok: true });
   }
   if (method === 'PATCH') {
     const parsed = AlarmRulePatchSchema.safeParse(body ?? {});
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const p = parsed.data;
     if (p.source !== undefined) {
-      if (cur.type !== 'demand_mdi') return bad('source applies to demand rules only');
+      if (cur.type !== 'demand_mdi') return bad(NOT_DEMAND_400);
       if (p.source.mode === 'meter') {
         const why = pinProblem(cur.scopeNodeId, p.source.deviceId);
         if (why) return bad(why);
       }
     }
-    const conflict = stale();
-    if (conflict) return conflict;
+    const clash = stale();
+    if (clash) return clash;
     const doc = { ...cur.doc };
     if (p.enabled !== undefined) doc['enabled'] = p.enabled;
     if (p.priority !== undefined) doc['priority'] = p.priority;
@@ -160,14 +241,16 @@ export const alarmRuleDocsHandler: MockHandler = ({ path, method, url, body, hea
   }
   if (method === 'PUT') {
     const parsed = AlarmRuleDocSchema.safeParse(body);
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const d = parsed.data;
+    if (d.type !== cur.type) return bad('the rule type cannot change', 422);
+    if (d.type === 'demand_mdi' && d.scope.kind === 'devices') return bad(DEMAND_422, 422);
     if (d.type === 'demand_mdi' && d.source?.mode === 'meter') {
       const why = pinProblem(nodeOfScope(d), d.source.deviceId);
       if (why) return bad(why);
     }
-    const conflict = stale();
-    if (conflict) return conflict;
+    const clash = stale();
+    if (clash) return clash;
     const next: AlarmRuleV2Dto = {
       ...cur,
       name: d.name,

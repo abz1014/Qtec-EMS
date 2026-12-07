@@ -16,11 +16,12 @@ import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { PRIORITY_META } from '@/features/alarms/model';
-import { api } from '@/shared/api/client';
+import { ApiError, api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { DemandRulesSection, UnresolvedLine } from './DemandRules';
+import { DeleteRuleButton } from './DeleteRuleButton';
 import '../setup.css';
 
 /** Plain-language label, unit and hint of every rule parameter. */
@@ -76,6 +77,7 @@ function RuleCard({
   rule,
   scopeName,
   unresolved,
+  revision,
   index,
   readOnly,
   saved,
@@ -85,6 +87,8 @@ function RuleCard({
   scopeName: string;
   /** Why the engine cannot evaluate the rule (API `unresolvedReason`), if it cannot. */
   unresolved?: string;
+  /** Revision from the document list; sent as If-Match when the rule is deleted. */
+  revision?: number;
   index: HierarchyIndex | null;
   readOnly: string | null;
   /** True when this rule was just saved: the saved rule remounts (new updatedAt) and must still say so. */
@@ -143,11 +147,23 @@ function RuleCard({
     onError: (e) => setMsg({ ok: false, text: errorText(e) }),
   });
   const del = useMutation({
-    mutationFn: () => api.deleteAlarmRule(rule.id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['alarms'] }),
-    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+    mutationFn: () => api.deleteAlarmRule(rule.id, revision),
+    onSuccess: () => {
+      onSaved(false);
+      void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
+    onError: (e) => {
+      setMsg({ ok: false, text: errorText(e) });
+      if (e instanceof ApiError && e.status === 409)
+        void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
   });
 
+  /** The first edit after a save or an error clears the card's note. */
+  const touch = () => {
+    if (msg) setMsg(null);
+    onSaved(false);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
@@ -182,7 +198,10 @@ function RuleCard({
               type="checkbox"
               checked={enabled}
               disabled={!!readOnly}
-              onChange={(e) => setEnabled(e.target.checked)}
+              onChange={(e) => {
+                touch();
+                setEnabled(e.target.checked);
+              }}
               className="h-4 w-4 accent-[var(--brand)]"
               id={`${idp}-on`}
             />
@@ -192,7 +211,10 @@ function RuleCard({
             <Select
               value={priority}
               disabled={!!readOnly}
-              onChange={(e) => setPriority(e.target.value as AlarmPriority)}
+              onChange={(e) => {
+                touch();
+                setPriority(e.target.value as AlarmPriority);
+              }}
             >
               {ALARM_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
@@ -210,7 +232,10 @@ function RuleCard({
                   value={params[n] ?? ''}
                   readOnly={!!readOnly}
                   placeholder="Automatic"
-                  onChange={(e) => setParams((p) => ({ ...p, [n]: e.target.value }))}
+                  onChange={(e) => {
+                    touch();
+                    setParams((p) => ({ ...p, [n]: e.target.value }));
+                  }}
                 />
               </Field>
             );
@@ -224,7 +249,10 @@ function RuleCard({
               inputMode="numeric"
               value={raise}
               readOnly={!!readOnly}
-              onChange={(e) => setRaise(e.target.value)}
+              onChange={(e) => {
+                touch();
+                setRaise(e.target.value);
+              }}
             />
           </Field>
           <Field
@@ -236,7 +264,10 @@ function RuleCard({
               inputMode="numeric"
               value={clear}
               readOnly={!!readOnly}
-              onChange={(e) => setClear(e.target.value)}
+              onChange={(e) => {
+                touch();
+                setClear(e.target.value);
+              }}
             />
           </Field>
         </div>
@@ -265,16 +296,13 @@ function RuleCard({
             {save.isPending ? 'Saving...' : 'Save rule'}
           </Button>
           {rule.scopeNodeId !== null && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => del.mutate()}
-              disabled={del.isPending}
+            <DeleteRuleButton
+              ruleLabel={`The ${info.label} rule (${scopeName})`}
+              ariaLabel={`Delete ${info.label} rule, ${scopeName}`}
+              pending={del.isPending}
               disabledReason={readOnly ?? undefined}
-              aria-label={`Delete ${info.label} rule, ${scopeName}`}
-            >
-              Delete rule
-            </Button>
+              onConfirm={() => del.mutate()}
+            />
           )}
         </div>
       </form>
@@ -427,6 +455,7 @@ export function AlarmRulesPage() {
           scopeName={nameOf(r.scopeNodeId)}
           index={h.index}
           unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
+          revision={all.data?.rules.find((x) => x.id === r.id)?.revision}
           readOnly={readOnly}
           saved={savedRuleId === r.id}
           onSaved={(on) => setSavedRuleId(on ? r.id : null)}
