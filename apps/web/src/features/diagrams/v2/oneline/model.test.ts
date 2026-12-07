@@ -160,3 +160,42 @@ describe('voltage alarms', () => {
     ).toBe('M1 · Voltage low (phase L2) · 94 %');
   });
 });
+
+describe('AD-B3 predicate is the shared one', () => {
+  it('badges agree with isCountedAd3 in every combination', async () => {
+    const { isCountedAd3 } = await import('@/shared/alarms/counts');
+    const now = Date.parse('2026-12-04T00:00:00Z');
+    let counted = 0;
+    let skipped = 0;
+    for (const state of ['active', 'cleared'] as const)
+      for (const acknowledgedAt of [null, 't'])
+        for (const suppressed of [false, true])
+          for (const shelvedUntil of [null, '2026-12-05T00:00:00Z', '2026-12-03T00:00:00Z'])
+            for (const priority of ['high', 'info'] as const) {
+              const a = {
+                ...alarm({ id: 'x', state, acknowledgedAt, deviceId: 'm' }),
+                suppressed,
+                shelvedUntil,
+                priority,
+              } as unknown as AlarmDto;
+              const want = isCountedAd3(a, now);
+              expect(meterBadgesAd3([a], now).has('m'), JSON.stringify(a)).toBe(want);
+              if (want) counted += 1;
+              else skipped += 1;
+            }
+    expect(counted).toBeGreaterThan(0);
+    expect(skipped).toBeGreaterThan(0);
+  });
+
+  it('info never counts; a past shelf does; a future shelf, suppression and acked-normal do not', async () => {
+    const { isCountedAd3 } = await import('@/shared/alarms/counts');
+    const now = Date.parse('2026-12-04T00:00:00Z');
+    const base = { priority: 'high', state: 'active' };
+    expect(isCountedAd3({ ...base, priority: 'info' }, now)).toBe(false);
+    expect(isCountedAd3({ ...base, shelvedUntil: '2026-12-03T00:00:00Z' }, now)).toBe(true);
+    expect(isCountedAd3({ ...base, shelvedUntil: '2026-12-05T00:00:00Z' }, now)).toBe(false);
+    expect(isCountedAd3({ ...base, suppressed: true }, now)).toBe(false);
+    expect(isCountedAd3({ ...base, state: 'cleared', acknowledgedAt: 't' }, now)).toBe(false);
+    expect(isCountedAd3({ ...base, state: 'cleared' }, now)).toBe(true);
+  });
+});

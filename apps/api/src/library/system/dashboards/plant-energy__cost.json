@@ -14,7 +14,6 @@
       "period": "last_7d",
       "periods": ["last_7d", "last_30d", "this_month"],
       "trendId": "energy-meter",
-      "badge": "Preview — needs tariff setup",
       "options": { "view": "by_day_stacked" }
     },
     {
@@ -27,7 +26,6 @@
       "period": "last_month",
       "periods": ["last_month", "last_30d", "this_month"],
       "trendId": "energy-meter",
-      "badge": "Preview — needs tariff setup",
       "options": { "view": "by_component" }
     },
     {
@@ -40,7 +38,6 @@
       "period": "last_7d",
       "periods": ["last_7d", "last_30d", "this_month"],
       "trendId": "energy-meter",
-      "badge": "Preview — needs tariff setup",
       "options": { "view": "by_day_grouped" }
     },
     {
@@ -53,7 +50,6 @@
       "period": "last_month",
       "periods": ["last_month", "last_30d", "this_month"],
       "trendId": "energy-meter",
-      "badge": "Preview — needs tariff setup",
       "options": { "view": "by_area" }
     }
   ]

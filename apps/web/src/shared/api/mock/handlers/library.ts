@@ -8,6 +8,7 @@ import {
   type LibraryItem,
   type LibraryItemSummary,
 } from '@qtech-ems/contracts';
+import { isFixtureMode } from '../fixtureMode';
 import { mockUser } from './auth';
 import { json, notFound, type MockHandler } from './types';
 
@@ -134,15 +135,45 @@ export const DEMO_SHARED: Stored = {
   doc: DashboardDocSchema.parse(DEMO_DOC),
 };
 
+/**
+ * Fixture mode only: the mockup's "Copy of Plant Summary" (route `/dashboards/my/copy-summary`), a private
+ * copy of the built-in Plant Summary, so that page exists for the fidelity check.
+ */
+const COPY_SUMMARY_ID = 'copy-summary';
+function fixtureCopy(): Stored | null {
+  const src = systemItem('sys-plant-energy-summary');
+  if (!src) return null;
+  const now = '2026-12-03T00:00:00.000Z';
+  return {
+    ...src,
+    id: COPY_SUMMARY_ID,
+    scope: 'private',
+    siteId: SITE,
+    ownerId: mockUser().id,
+    ownerName: mockUser().displayName,
+    name: 'Copy of Plant Summary',
+    folder: '',
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+    doc: { ...(src.doc as object), id: COPY_SUMMARY_ID, name: 'Copy of Plant Summary' },
+  };
+}
+function withFixtureCopy(items: Stored[]): Stored[] {
+  if (!isFixtureMode() || items.some((i) => i.id === COPY_SUMMARY_ID)) return items;
+  const copy = fixtureCopy();
+  return copy ? [...items, copy] : items;
+}
+
 let memory: Stored[] = [DEMO_SHARED];
 function load(): Stored[] {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    return raw ? (JSON.parse(raw) as Stored[]) : [DEMO_SHARED];
+    return withFixtureCopy(raw ? (JSON.parse(raw) as Stored[]) : [DEMO_SHARED]);
   } catch {
     /* fall back to memory */
   }
-  return memory;
+  return withFixtureCopy(memory);
 }
 function save(items: Stored[]): void {
   memory = items;

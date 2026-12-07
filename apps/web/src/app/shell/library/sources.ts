@@ -32,7 +32,7 @@ export function buildSource(tab: UiTab, stored: StoredLibrary): LibrarySource | 
     case 'reports':
       return buildReportsSource();
     case 'saved-reports':
-      return buildSavedReportsSource();
+      return buildSavedReportsSource(stored);
     case 'whats-new':
       return buildWhatsNewSource();
     default:
@@ -40,13 +40,14 @@ export function buildSource(tab: UiTab, stored: StoredLibrary): LibrarySource | 
   }
 }
 
-/** Library source for a tab. Only the dashboards tab reads stored items today. */
+/** Library source for a tab. The dashboards and saved-reports tabs read stored items (kind `dashboard` / `report`). */
 export function useLibrarySource(tab: UiTab): LibrarySource | null {
+  const kind = tab === 'saved-reports' ? 'report' : 'dashboard';
   const q = useQuery({
-    queryKey: libraryKey('dashboard'),
-    queryFn: ({ signal }) => api.library({ kind: 'dashboard' }, signal),
+    queryKey: libraryKey(kind),
+    queryFn: ({ signal }) => api.library({ kind }, signal),
     staleTime: 10_000,
-    enabled: tab === 'dashboards',
+    enabled: tab === 'dashboards' || tab === 'saved-reports',
   });
   return buildSource(
     tab,

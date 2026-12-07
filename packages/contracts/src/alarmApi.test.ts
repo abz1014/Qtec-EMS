@@ -109,3 +109,50 @@ describe("request schemas", () => {
     ).toBe(false);
   });
 });
+
+describe("demand rule source", () => {
+  const base = {
+    schemaVersion: 1,
+    type: "demand_mdi",
+    name: "MDI",
+    priority: "high",
+    scope: { kind: "all" },
+  };
+  it("is optional: a rule without it keeps meaning sum", () => {
+    const r = AlarmRuleDocSchema.parse(base);
+    expect((r as { source?: unknown }).source).toBeUndefined();
+    expect(AlarmRuleDocSchema.parse({ ...base, source: { mode: "sum" } })).toMatchObject({
+      source: { mode: "sum" },
+    });
+  });
+  it("accepts a pinned meter and rejects malformed sources", () => {
+    expect(
+      AlarmRuleDocSchema.parse({ ...base, source: { mode: "meter", deviceId: "d-1" } }),
+    ).toMatchObject({ source: { mode: "meter", deviceId: "d-1" } });
+    for (const source of [
+      { mode: "meter" },
+      { mode: "meter", deviceId: "" },
+      { mode: "sum", deviceId: "d-1" },
+      { mode: "avg" },
+    ]) {
+      expect(AlarmRuleDocSchema.safeParse({ ...base, source }).success).toBe(false);
+    }
+  });
+  it("is only valid on demand_mdi documents", () => {
+    const threshold = {
+      schemaVersion: 1,
+      type: "threshold",
+      name: "T",
+      priority: "high",
+      scope: { kind: "all" },
+      tagKey: "v_an",
+      levels: { hi: { setpoint: 250, priority: "high" } },
+      source: { mode: "sum" },
+    };
+    expect(AlarmRuleDocSchema.safeParse(threshold).success).toBe(false);
+  });
+  it("PATCH accepts source alone", () => {
+    expect(AlarmRulePatchSchema.safeParse({ source: { mode: "sum" } }).success).toBe(true);
+    expect(AlarmRulePatchSchema.safeParse({}).success).toBe(false);
+  });
+});
