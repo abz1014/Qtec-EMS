@@ -1,0 +1,483 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentType } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  resolvePeriod,
+  siteMidnight,
+  type GadgetDoc,
+  type HierarchyResponse,
+  type TrendPoint,
+} from '@qtech-ems/contracts';
+import { gadgetDoc, stubApi, type Routes } from '@/features/dashboards/gadgets/test-utils';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { getV2Gadget, type V2GadgetProps } from '../registry';
+import { DeviceStatusBody } from './DeviceStatusBody';
+import { HeatmapBody } from './HeatmapBody';
+import { RankingBody } from './RankingBody';
+import { RankingByDayBody } from './RankingByDayBody';
+import { SankeyBody } from './SankeyBody';
+import { TREE, nodeEnergy, type N } from './testData';
+
+// The charts are canvas: stand in a node that carries the preset and its data.
+vi.mock('@/design/charts/presets', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts/presets')>()),
+  PresetChart: (p: { preset: string; data: unknown; ariaLabel?: string }) => (
+    <div
+      role="img"
+      aria-label={p.ariaLabel}
+      data-preset={p.preset}
+      data-chart={JSON.stringify(p.data)}
+    />
+  ),
+}));
+
+// Thursday 03 Dec 2026, 21:16 in Pakistan.
+const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
+const HOUR = 3_600_000;
+const TOTALS = { inc: 1000, a1: 300, a2: 200, b1: 400 };
+
+const hierarchy = (nodes: N[], retired: string[] = []): HierarchyResponse => ({
+  siteId: 'site',
+  revision: 1,
+  nodes: nodes.map((n, i) => ({
+    ...n,
+    sortOrder: i,
+    path: `/${n.id}/`,
+    depth: 0,
+  })) as HierarchyResponse['nodes'],
+  unassigned: [],
+  retired: retired.map((id) => ({ id, name: id, enabled: false, nodeId: id })),
+});
+
+const devices = (ids: string[], enabled: Record<string, boolean> = {}) =>
+  ids.map((id, i) => ({
+    id,
+    name: TREE.find((n) => n.id === id)?.name ?? id,
+    template: 't',
+    unit_id: i + 1,
+    connection: 'c',
+    enabled: enabled[id] ?? true,
+  }));
+
+interface World {
+  nodes?: N[];
+  totals?: Record<string, number | null>;
+  hourly?: boolean;
+  trend?: { unit: string | null; resolution: '1m' | '1h' | '1d'; points: TrendPoint[] };
+  devs?: ReturnType<typeof devices>;
+  overview?: unknown[];
+  alarms?: unknown[];
+}
+
+function serve(w: World = {}) {
+  const nodes = w.nodes ?? TREE;
+  const totals = w.totals ?? TOTALS;
+  const routes: Routes = {
+    '/hierarchy': () => hierarchy(nodes),
+    '/energy/nodes': (u) => {
+      const from = Date.parse(String(u.searchParams.get('from')).replace('+05:00', 'Z')) - 5 * HOUR;
+      const hours: number[] = [];
+      const step = u.searchParams.get('grain') === 'hour' ? HOUR : 24 * HOUR;
+      for (let t = from; t < NOW; t += step) hours.push(t);
+      const per = Object.fromEntries(
+        Object.keys(totals).map((id) => [id, hours.map((_, i) => 1 + i)]),
+      );
+      return nodeEnergy(nodes, totals, hours, per);
+    },
+    '/devices/inc/tags/p_total/trend': () => ({
+      deviceId: 'inc',
+      tagKey: 'p_total',
+      from: '',
+      to: '',
+      ...w.trend,
+    }),
+    '/devices': () => w.devs ?? devices(['inc', 'a1', 'a2', 'b1']),
+    '/overview': () => ({ generated_at: '', devices: w.overview ?? [] }),
+    '/data-health': () => ({ devices: [{ id: 'a1', pct: 98.5, lastGood: null }] }),
+    '/alarms/active': () => ({
+      siteId: 'site',
+      items: w.alarms ?? [],
+      counts: { high: 0, medium: 0, low: 0, unacknowledged: 0 },
+    }),
+  };
+  calls = stubApi(routes);
+  return hierarchy(nodes);
+}
+let calls: URL[] = [];
+
+function renderBody(
+  Body: ComponentType<V2GadgetProps>,
+  over: Partial<GadgetDoc> & Pick<GadgetDoc, 'type'>,
+  h: HierarchyResponse,
+) {
+  const doc = gadgetDoc(over);
+  const props: V2GadgetProps = {
+    doc,
+    period: doc.period ?? null,
+    maximized: false,
+    sources: resolveGadgetSources(doc.sources, h),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Body {...props} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const chart = async (preset: string, nth = 0) => {
+  const els = await screen.findAllByRole('img');
+  const el = els.filter((e) => e.getAttribute('data-preset') === preset)[nth]!;
+  return JSON.parse(el.getAttribute('data-chart')!) as Record<string, never>;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+
+describe('registration', () => {
+  it('registers the five plant types', () => {
+    for (const t of ['ranking', 'ranking_by_day', 'heatmap', 'sankey', 'device_status'])
+      expect(getV2Gadget(t)?.Body, t).toBeDefined();
+  });
+});
+
+describe('Area Energy Ranking', () => {
+  it('ranks the areas, states the incomer line and does not add the incomer to the total', async () => {
+    const h = serve();
+    renderBody(
+      RankingBody,
+      { type: 'ranking', title: 'Area Energy Ranking', period: 'last_7d' },
+      h,
+    );
+    expect(await screen.findByText(/Total: 900 kWh/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/of Main Incomer 1,000 kWh; unmetered \/ losses 100 kWh/),
+    ).toHaveTextContent('(10.0 %)');
+    const bar = await chart('bar');
+    expect(bar['categories']).toEqual(['Area B', 'Area A']);
+    const d = await chart('donut');
+    expect((d['data'] as unknown as Array<{ value: number }>).map((x) => x.value)).toEqual([
+      400, 500,
+    ]);
+  });
+  it('an empty selection is the whole site, an explicit pick ranks only that node', async () => {
+    const h = serve();
+    renderBody(
+      RankingBody,
+      { type: 'ranking', title: 'R', period: 'last_7d', sources: [{ kind: 'node', id: 'areaA' }] },
+      h,
+    );
+    expect(await screen.findByText(/Total: 500 kWh/)).toBeInTheDocument();
+    expect(screen.queryByText(/Main Incomer/)).toBeNull();
+  });
+  it('shows an error with Retry when the energy request fails', async () => {
+    serve();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 }),
+      ),
+    );
+    renderBody(RankingBody, { type: 'ranking', title: 'R', period: 'last_7d' }, hierarchy(TREE));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+  it('states no unmetered energy when the areas exceed the incomer', async () => {
+    const h = serve({ totals: { ...TOTALS, inc: 800 } });
+    renderBody(RankingBody, { type: 'ranking', title: 'R', period: 'last_7d' }, h);
+    const el = await screen.findByText(/of Main Incomer 800 kWh/);
+    expect(el.textContent).not.toMatch(/unmetered|-/);
+  });
+});
+
+describe('Meter Energy Ranking by Day', () => {
+  it('stacks a series per meter, horizontally, and counts meters and days', async () => {
+    const h = serve();
+    renderBody(RankingByDayBody, { type: 'ranking_by_day', title: 'By day', period: 'last_7d' }, h);
+    expect(await screen.findByText(/3 meters, 7 days/)).toBeInTheDocument();
+    const c = await chart('stackedBar');
+    const series = c['series'] as unknown as Array<{ name: string; data: number[] }>;
+    // the incomer is a reference to the site total, never a series next to the meters it feeds
+    expect(series.map((s) => s.name)).toEqual(['A <b>one</b>', 'A two', 'B one']);
+    expect((c['yAxis'] as unknown as { inverse: boolean }).inverse).toBe(true);
+    expect((c['xAxis'] as unknown as { type: string }).type).toBe('value');
+    expect(c['categories']).toHaveLength(7);
+  });
+});
+
+describe('heat maps', () => {
+  it('site energy: one map over the site total meter', async () => {
+    const h = serve();
+    renderBody(
+      HeatmapBody,
+      {
+        type: 'heatmap',
+        title: 'Site Energy by Hour and Day',
+        trendId: 'site-load',
+        period: 'last_30d',
+      },
+      h,
+    );
+    const c = await chart('heatmap');
+    expect(c['yLabels']).toHaveLength(24);
+    expect((c['data'] as unknown as unknown[]).length).toBeGreaterThan(0);
+    expect(c['unit']).toBe('kWh');
+    // dates run Monday-agnostic day by day up to today
+    expect((c['xLabels'] as unknown as string[]).at(-1)).toBe('03 Dec');
+  });
+  it('energy by area: a small map per area, titled with the area name', async () => {
+    const h = serve();
+    renderBody(
+      HeatmapBody,
+      {
+        type: 'heatmap',
+        title: 'Energy by Area (hour x day)',
+        options: { view: 'by_area' },
+        period: 'last_30d',
+      },
+      h,
+    );
+    expect(await screen.findByText('Area A')).toBeInTheDocument();
+    expect(screen.getByText('Area B')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(2));
+  });
+  it('peak demand: the highest reading per hour of the site total meter, in kW', async () => {
+    const t0 = siteMidnight(2026, 11, 2);
+    const h = serve({
+      trend: {
+        unit: 'kW',
+        resolution: '1h',
+        points: [
+          { ts: new Date(t0 + 14 * HOUR).toISOString(), avg: 400, min: 380, max: 455, nGood: 60 },
+        ],
+      },
+    });
+    renderBody(
+      HeatmapBody,
+      {
+        type: 'heatmap',
+        title: 'Peak Demand by Hour and Day',
+        options: { view: 'peak' },
+        period: 'last_30d',
+      },
+      h,
+    );
+    const c = await chart('heatmap');
+    expect(c['data']).toEqual([[28, 14, 455]]);
+    expect(c['unit']).toBe('kW');
+    const call = calls.find((u) => u.pathname.endsWith('/devices/inc/tags/p_total/trend'));
+    expect(call?.searchParams.get('maxPoints')).toBe('800');
+  });
+  it('peak demand without one total meter says so instead of drawing a sum', async () => {
+    const h = serve({ nodes: TREE.filter((n) => n.id !== 'inc') });
+    renderBody(
+      HeatmapBody,
+      { type: 'heatmap', title: 'Peak', options: { view: 'peak' }, period: 'last_30d' },
+      h,
+    );
+    expect(await screen.findByText(/needs a single total meter/)).toBeInTheDocument();
+  });
+});
+
+describe('Plant Energy Flow', () => {
+  it('draws incomer to areas to meters with the unmetered leg and the balance sentence', async () => {
+    const h = serve();
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    const c = await chart('sankey');
+    const links = c['links'] as unknown as Array<{ source: string; target: string; value: number }>;
+    expect(links.find((l) => l.target === 'Unmetered / losses')?.value).toBe(100);
+    expect(links.filter((l) => l.source === 'Main Incomer').reduce((s, l) => s + l.value, 0)).toBe(
+      1000,
+    );
+    expect(screen.getByText(/metered areas 900 kWh/)).toHaveTextContent('(10.0 %)');
+  });
+  it('says so when there is no energy in the period', async () => {
+    const h = serve({ totals: {} });
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    expect(await screen.findByText(/No energy readings/)).toBeInTheDocument();
+  });
+  it('shows an error with Retry when the energy service fails', async () => {
+    const h = serve();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 }),
+      ),
+    );
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+  it('a picked meter is listed with its energy under the chart, not dropped', async () => {
+    const h = serve();
+    renderBody(
+      SankeyBody,
+      {
+        type: 'sankey',
+        title: 'Plant Energy Flow',
+        period: 'last_30d',
+        sources: [{ kind: 'node', id: 'b1' }],
+      },
+      h,
+    );
+    expect(await screen.findByText(/Meters: B one 400 kWh/)).toBeInTheDocument();
+  });
+});
+
+describe('Meter Status', () => {
+  const ov = (id: string, online: boolean, kw: number) => ({
+    id,
+    name: id,
+    online,
+    last_seen: new Date(NOW - 2 * HOUR).toISOString(),
+    values: { p_total: { value: kw, quality: 0, time: '', unit: 'kW' } },
+    today_kwh: 10,
+    today_complete: true,
+  });
+  it('lists the enabled meters only, counts states and links each to its device page', async () => {
+    const h = serve({
+      devs: devices(['inc', 'a1', 'a2', 'b1'], { b1: false }),
+      overview: [ov('inc', true, 500), ov('a1', true, 120), ov('a2', false, 0)],
+      alarms: [
+        {
+          id: 'x',
+          deviceId: 'a1',
+          priority: 'high',
+          state: 'active',
+          acknowledgedAt: null,
+          kind: 'voltage_ln',
+        },
+      ],
+    });
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    const table = await screen.findByRole('table');
+    // retired meter b1 is not listed
+    expect(within(table).queryByText('B one')).toBeNull();
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
+    const sum = screen.getByRole('status');
+    expect(sum).toHaveTextContent('3 active meters');
+    expect(sum).toHaveTextContent('1 in alarm');
+    expect(sum).toHaveTextContent('1 offline');
+    const row = within(table).getByText('A two').closest('tr')!;
+    expect(row).toHaveClass('offline');
+    // an offline meter shows dashes, not its last reading
+    expect(within(row).getAllByText('—').length).toBeGreaterThanOrEqual(5);
+    expect(within(table).getByRole('link', { name: 'A <b>one</b>' })).toHaveAttribute(
+      'href',
+      '/diagrams/device/a1',
+    );
+  });
+  it('an area pick lists every enabled meter below it', async () => {
+    const h = serve({
+      overview: [
+        ov('inc', true, 500),
+        ov('a1', true, 120),
+        ov('a2', true, 300),
+        ov('b1', true, 50),
+      ],
+    });
+    renderBody(
+      DeviceStatusBody,
+      {
+        type: 'device_status',
+        title: 'Meter Status',
+        period: 'today',
+        sources: [{ kind: 'node', id: 'areaA' }],
+      },
+      h,
+    );
+    const table = await screen.findByRole('table');
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3));
+    expect(within(table).queryByText('B one')).toBeNull();
+    expect(within(table).queryByText('Main Incomer')).toBeNull();
+  });
+  it('sorts by a column and marks the sorted header', async () => {
+    const h = serve({
+      overview: [
+        ov('inc', true, 500),
+        ov('a1', true, 120),
+        ov('a2', true, 300),
+        ov('b1', true, 50),
+      ],
+    });
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    const table = await screen.findByRole('table');
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(5));
+    fireEvent.click(within(table).getByRole('button', { name: 'Sort by kW' }));
+    const order = () =>
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.getAttribute('data-id'));
+    expect(order()).toEqual(['b1', 'a1', 'a2', 'inc']);
+    expect(within(table).getByRole('button', { name: 'Sort by kW' }).closest('th')).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    fireEvent.click(within(table).getByRole('button', { name: 'Sort by kW' }));
+    expect(order()).toEqual(['inc', 'a2', 'a1', 'b1']);
+  });
+  it('renders a meter name with markup as text', async () => {
+    const h = serve({
+      devs: [
+        {
+          id: 'x',
+          name: '<img src=x onerror=alert(1)>',
+          template: 't',
+          unit_id: 1,
+          connection: 'c',
+          enabled: true,
+        },
+      ],
+      overview: [ov('x', true, 1)],
+    });
+    const { container } = renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    await screen.findByRole('table');
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+  });
+  it('shows a dash, not 0, when the alarm service fails', async () => {
+    const h = serve({ overview: [ov('inc', true, 500), ov('a1', true, 120)] });
+    const ok = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/alarms/active')
+          ? new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 })
+          : ok(input, init),
+      ),
+    );
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    expect(await screen.findByText(/Unavailable: alarms/)).toBeInTheDocument();
+    const row = screen.getByText('Main Incomer').closest('tr')!;
+    expect(within(row).getAllByRole('cell').at(-1)).toHaveTextContent('—');
+  });
+});
+
+it('reads the period the card passes (Monday weeks do not enter the plant presets)', () => {
+  expect(resolvePeriod('last_7d', NOW).buckets).toHaveLength(7);
+});
