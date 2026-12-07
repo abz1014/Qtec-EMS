@@ -13,7 +13,6 @@ import {
   buildThd,
   commEvents,
   countedByKind,
-  isCountedAd3,
   fmtDuration,
   healthColour,
   healthRows,
@@ -23,6 +22,7 @@ import {
   pointLabel,
   proratedTotal,
 } from './model';
+import { isCountedAd3 } from '@/shared/alarms/counts';
 
 // 2026-12-03 00:00 PKT
 const DAY0 = Date.UTC(2026, 11, 2, 19);
