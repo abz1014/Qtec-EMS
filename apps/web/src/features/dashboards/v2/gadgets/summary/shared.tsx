@@ -28,7 +28,7 @@ export function useResolvedPeriod(
  * publishes its table here and `lazyCsv` returns an object whose fields read the latest table when the export
  * (or the maximize table) actually uses them.
  */
-const published = new Map<string, GadgetCsv>();
+export const published = new Map<string, GadgetCsv>();
 const csvKey = (docId: string, period: PeriodPreset | null) => `${docId}|${period ?? ''}`;
 
 export function usePublishCsv(docId: string, period: PeriodPreset | null, csv: GadgetCsv | null) {
@@ -36,6 +36,10 @@ export function usePublishCsv(docId: string, period: PeriodPreset | null, csv: G
   useEffect(() => {
     if (csv) published.set(key, csv);
     else published.delete(key);
+    // Drop the table when the body goes away (or its key changes) so the map does not keep stale data.
+    return () => {
+      if (published.get(key) === csv) published.delete(key);
+    };
   }, [key, csv]);
 }
 
