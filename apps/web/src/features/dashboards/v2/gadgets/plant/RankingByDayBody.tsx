@@ -9,6 +9,24 @@ import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
 
+/** The mockup's per-view tweaks of the stacked bars (grid leaves room for the legend) and of the donut. */
+const BARS_OPTION = {
+  grid: { left: 8, right: 22, top: 8, bottom: 62 },
+  legend: { bottom: 2, left: 'center', itemGap: 14 },
+  series: [{ barMaxWidth: 26 }],
+};
+const DONUT_OPTION = {
+  series: [
+    {
+      radius: ['38%', '58%'],
+      label: {
+        formatter: (q: { name: string; percent: number }) =>
+          `${q.name.split(' ')[0]}  ${q.percent.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`,
+      },
+    },
+  ],
+};
+
 /** Meter Energy Ranking by Day: stacked horizontal bars (a series per meter) and a donut of the day totals. */
 export function RankingByDayBody(props: V2GadgetProps) {
   const { doc, sources, period: preset } = props;
@@ -79,6 +97,7 @@ export function RankingByDayBody(props: V2GadgetProps) {
               preset="stackedBar"
               height="100%"
               data={charts.bars}
+              option={BARS_OPTION}
               ariaLabel={`${doc.title}: energy per meter and day`}
             />
           </div>
@@ -89,6 +108,7 @@ export function RankingByDayBody(props: V2GadgetProps) {
               preset="donut"
               height="100%"
               data={charts.donut}
+              option={DONUT_OPTION}
               ariaLabel={`${doc.title}: share of each day`}
             />
           </div>

@@ -17,7 +17,7 @@ import {
   HOUR_LABELS,
   type HeatModel,
 } from './model';
-import { PlantState, mixHex, useResolvedPeriod } from './shared';
+import { PlantState, mixHex, num, useResolvedPeriod } from './shared';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -39,6 +39,12 @@ export function heatViewOf(doc: Pick<GadgetDoc, 'options' | 'trendId' | 'title'>
   if (/\barea\b/i.test(doc.title)) return 'by_area';
   return 'energy';
 }
+
+/** The mockup's per-view tweaks: tight grid, 10 px day labels (the page draws its own scale strip). */
+const HEAT_OPTION = {
+  grid: { top: 4, bottom: 2, left: 4 },
+  xAxis: { axisLabel: { fontSize: 10 } },
+};
 
 const ramp = (kind: 'energy' | 'peak') => {
   const C = readPresetColors();
@@ -67,15 +73,33 @@ function HeatChart({
       max: model.max,
       unit,
       colors: ramp(kind),
+      scale: 'hidden',
     }),
     [model, kind, unit],
   );
   return (
-    <div className="pl-hm-chart">
-      <div className="pl-fill" data-fidelity="chart">
-        <PresetChart preset="heatmap" height="100%" data={data} ariaLabel={label} />
+    <>
+      <div className="pl-hm-chart">
+        <div className="pl-fill" data-fidelity="chart">
+          <PresetChart
+            preset="heatmap"
+            height="100%"
+            data={data}
+            option={HEAT_OPTION}
+            ariaLabel={label}
+          />
+        </div>
       </div>
-    </div>
+      <div className="pl-scale">
+        <span>
+          {num(model.min, 0)} {unit}
+        </span>
+        <i style={{ background: `linear-gradient(90deg,${ramp(kind).join(',')})` }} />
+        <span>
+          {num(model.max, 0)} {unit}
+        </span>
+      </div>
+    </>
   );
 }
 

@@ -89,6 +89,7 @@ export function RankingBody(props: V2GadgetProps) {
               preset="bar"
               height="100%"
               data={charts.bar}
+              option={{ series: [{ barMaxWidth: 150, barCategoryGap: '12%' }] }}
               ariaLabel={`${doc.title}: energy per area, ascending`}
             />
           </div>

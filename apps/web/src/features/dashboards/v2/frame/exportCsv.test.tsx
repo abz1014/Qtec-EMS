@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { safeParseDashboardDoc, siteMidnight } from '@qtech-ems/contracts';
 import { DashboardGrid } from './DashboardFrame';
-import { registerV2Gadget } from '../gadgets/registry';
+import { getV2Gadget, registerV2Gadget } from '../gadgets/registry';
 
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 const downloads = vi.hoisted(() => ({ calls: [] as unknown[][] }));
@@ -19,6 +19,7 @@ const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
 describe('Export CSV', () => {
   it('passes the selected period (not the default) to toCsv', () => {
     const toCsv = vi.fn(() => ({ headers: ['a'], rows: [[1]], filename: 'x' }));
+    getV2Gadget('heatmap'); // load the groups first: they register lazily and would replace the stub below
     registerV2Gadget({ type: 'heatmap', Body: () => <div>body</div>, toCsv });
     const doc = safeParseDashboardDoc({
       id: 'd',

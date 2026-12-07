@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { DashboardPage } from './DashboardPage';
@@ -32,12 +34,14 @@ vi.mock('@/shared/library/useLibrary', () => ({
 vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true, status: 'authenticated' }) }));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 
-const mount = (docId: string, url = '/') =>
-  render(
-    <MemoryRouter initialEntries={[url]}>
-      <DashboardPage docId={docId} />
-    </MemoryRouter>,
-  );
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+// the ranking gadget body (registered for real) reads energy through TanStack Query
+const wrap = (ui: ReactNode, url = '/') => (
+  <QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={[url]}>{ui}</MemoryRouter>
+  </QueryClientProvider>
+);
+const mount = (docId: string, url = '/') => render(wrap(<DashboardPage docId={docId} />, url));
 
 describe('DashboardPage', () => {
   it('a stored dashboard shows the Private line and an enabled card Edit', () => {
@@ -80,11 +84,7 @@ describe('save conflicts and revision', () => {
   it('sends the revision the draft started from, not a later one', () => {
     const view = makeDirty();
     current = { ...item('private'), revision: 5 };
-    view.rerender(
-      <MemoryRouter initialEntries={['/?edit=1']}>
-        <DashboardPage docId="u-1" />
-      </MemoryRouter>,
-    );
+    view.rerender(wrap(<DashboardPage docId="u-1" />, '/?edit=1'));
     lib.mutate.mockReset();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ id: 'u-1', revision: 1 });

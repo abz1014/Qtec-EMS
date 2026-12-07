@@ -8,6 +8,9 @@ import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
 
+/** The mockup keeps 170 px free on the right for the labels and lays the nodes out in tree order. */
+const SANKEY_OPTION = { series: [{ right: 170, layoutIterations: 0 }] };
+
 /** Plant Energy Flow: the incomer feeding the areas and their meters, with the unmetered / losses leg. */
 export function SankeyBody(props: V2GadgetProps) {
   const { doc, period: preset } = props;
@@ -36,6 +39,7 @@ export function SankeyBody(props: V2GadgetProps) {
           : l,
       ),
       unit: 'kWh',
+      valueLabels: true,
     };
   }, [flow]);
 
@@ -71,6 +75,7 @@ export function SankeyBody(props: V2GadgetProps) {
             preset="sankey"
             height="100%"
             data={data}
+            option={SANKEY_OPTION}
             ariaLabel={`${doc.title}: energy flow from ${flow.rootName || 'the selected nodes'} to areas and meters`}
           />
         </div>
