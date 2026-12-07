@@ -3,6 +3,8 @@ import { toSiteIso } from '@qtech-ems/contracts';
 import { PresetChart } from '@/design/charts/presets';
 import { useAlarmHistory, useDevices } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
+import { indexHierarchy } from '@/shared/hierarchy/model';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import type { V2GadgetProps } from '../../registry';
 import { SumState, usePublishCsv, useResolvedPeriod } from '../shared';
 import { eventDurationS, eventMagnitudePct, toIticPoints, type VoltageEvent } from './model';
@@ -35,25 +37,25 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
     () => new Map((devices.data ?? []).map((d) => [d.id, d.name])),
     [devices.data],
   );
-  // TODO(#159): switch from `d.enabled` to the device retired flag once #159 lands.
-  const enabledIds = useMemo(
-    () => new Set((devices.data ?? []).filter((d) => d.enabled).map((d) => d.id)),
-    [devices.data],
+  // Retired meters never count anywhere: the same rule as resolveSources, through the shared hierarchy index.
+  const hierarchy = useHierarchy();
+  const retiredIds = useMemo(
+    () => (hierarchy.data ? indexHierarchy(hierarchy.data).retiredDeviceIds : new Set<string>()),
+    [hierarchy.data],
   );
   const events = useMemo<VoltageEvent[]>(() => {
     const all = (history.data?.pages ?? []).flatMap((p) => p.items) as VoltageEvent[];
     // No sources in the document = every meter's events (the mockup lists them all); otherwise the chosen meters.
-    // Retired (disabled) meters never count, so with no sources only the enabled ones are kept.
-    const scope =
-      doc.sources.length > 0 && sources.deviceIds ? new Set(sources.deviceIds) : enabledIds;
+    // With no sources every meter's events are kept, minus the retired ones.
+    const scope = doc.sources.length > 0 && sources.deviceIds ? new Set(sources.deviceIds) : null;
     return all.filter(
       (a) =>
         Date.parse(a.startedAt) >= period.current.from &&
         Date.parse(a.startedAt) < period.current.to &&
-        (a.deviceId === null || scope.has(a.deviceId)) &&
-        (a.deviceId === null || enabledIds.has(a.deviceId)),
+        (a.deviceId === null ||
+          ((scope === null || scope.has(a.deviceId)) && !retiredIds.has(a.deviceId))),
     );
-  }, [history.data, doc.sources.length, sources.deviceIds, enabledIds, period]);
+  }, [history.data, doc.sources.length, sources.deviceIds, retiredIds, period]);
   const nameOf = (id: string | null) => (id ? (names.get(id) ?? id) : 'Site');
   const points = useMemo(
     () => toIticPoints(events, period.current.from, period.current.to, nameOf),
@@ -91,7 +93,8 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
       />
     );
   if (!siteId && !siteLoading) return <SumState kind="empty" message="No site selected." />;
-  if (siteLoading || devices.isPending || history.isPending) return <SumState kind="loading" />;
+  if (siteLoading || devices.isPending || hierarchy.isPending || history.isPending)
+    return <SumState kind="loading" />;
   const truncated = history.hasNextPage && pages >= MAX_PAGES;
   return (
     <>
