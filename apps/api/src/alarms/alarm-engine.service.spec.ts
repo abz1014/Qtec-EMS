@@ -867,51 +867,117 @@ describe('AlarmEngineService', () => {
       expect(f.host.queued()).toBe(0);
     });
 
-    it('a burst over the hard cap loses no pick-up and keeps real times; only intermediate writes give way', async () => {
+    it('at the absolute ceiling a pick-up evicts the oldest closed-episode job (counted); with none left it is refused', async () => {
       const f = await make();
       const release = await gate(f);
       const h = f.host as any;
-      const picked = new Map<string, number>();
-      const dropped = new Map<string, number>();
-      const n = QUEUE_HARD_CAP + 50;
+      const ran: string[] = [];
+      const closed = 10;
+      const n = QUEUE_HARD_CAP - 1; // plus the gate job = at the ceiling
       for (let i = 0; i < n; i++) {
         const id = `alarm-${i}`;
-        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void picked.set(id, 1_000 + i), {
+        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void ran.push(id), {
+          creates: id,
+        });
+        if (i < closed)
+          h.enqueueState(id, 'dropout', `dropout ${id}`, async () => void ran.push(`${id}-end`));
+      }
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      expect(f.host.droppedWrites()).toBe(0);
+      // the next 15 pick-ups: ten evict the closed episodes, five are refused
+      for (let i = 0; i < 15; i++) {
+        const id = `late-${i}`;
+        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void ran.push(id), {
           creates: id,
         });
       }
-      // behind the cap: a create is accepted, a coalesced drop-out joins its alarm's job, a lone ack is dropped
-      expect(f.host.queued()).toBe(n + 1);
-      expect(f.host.droppedWrites()).toBe(0);
-      h.enqueueState(
-        'alarm-3',
-        'dropout',
-        'dropout alarm-3',
-        async () => void dropped.set('alarm-3', 9_999),
-      );
-      h.enqueueState('late', 'ack', 'ack late', async () => undefined);
-      h.enqueueState(
-        'late-create',
-        'pickup',
-        'pickup late',
-        async () => void picked.set('late-create', 7),
-        {
-          creates: 'late-create',
-        },
-      );
-      expect(f.host.droppedWrites()).toBe(1);
-      expect(f.host.queued()).toBe(n + 2);
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      expect(f.host.droppedWrites()).toBe(15);
+      // an incident open is held to the same ceiling
+      (f.host as any).enqueue('incident open x', async () => void ran.push('incident'));
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      expect(f.host.droppedWrites()).toBe(16);
       release();
       await f.host.flush(60_000);
       expect(f.host.queued()).toBe(0);
-      expect(picked.size).toBe(n + 1);
-      expect(picked.get('alarm-0')).toBe(1_000);
-      expect(picked.get(`alarm-${n - 1}`)).toBe(1_000 + n - 1);
-      expect(dropped.get('alarm-3')).toBe(9_999);
-      expect(f.host.writeStats()).toMatchObject({ queued: 0, dropped: 1, deadLetters: 0 });
+      expect(ran).not.toContain('alarm-0');
+      expect(ran).toContain(`alarm-${closed}`);
+      expect(ran).toContain('late-0');
+      expect(ran).not.toContain('late-14');
+      expect(ran).not.toContain('incident');
+      expect(f.host.writeStats()).toMatchObject({ queued: 0, dropped: 16, deadLetters: 0 });
     }, 60_000);
 
-    it('past the step limit the oldest intermediate step gives way, never the pick-up or the drop-out', async () => {
+    it('an evicted pick-up releases the waiters of its row', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      for (let i = 0; i < QUEUE_HARD_CAP - 1; i++) {
+        const id = `alarm-${i}`;
+        h.enqueueState(id, 'pickup', `p${i}`, async () => undefined, { creates: id });
+        if (i === 0) h.enqueueState(id, 'dropout', 'd0', async () => undefined);
+      }
+      let settledFirst = false;
+      void f.host.settle(['alarm-0'], 60_000).then(() => (settledFirst = true));
+      h.enqueueState('late', 'pickup', 'late', async () => undefined, { creates: 'late' });
+      await new Promise((r) => setImmediate(r));
+      expect(settledFirst).toBe(true);
+      release();
+      await f.host.flush(60_000);
+    }, 60_000);
+
+    it('ack is never dropped, shelve and suppress toggles collapse to the net state, nothing is trimmed by age', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      const add = (kind: string, tag = kind) =>
+        h.enqueueState('a', kind, tag, async () => void ran.push(tag));
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (let i = 0; i < 40; i++) add('ack', `ack${i}`);
+      for (let i = 0; i < 30; i++) {
+        add('shelve', `shelve${i}`);
+        add('unshelve', `unshelve${i}`);
+        add('suppress', `suppress${i}`);
+        add('unsuppress', `unsuppress${i}`);
+      }
+      add('shelve', 'shelve-last');
+      add('dropout');
+      expect(f.host.droppedWrites()).toBe(0);
+      release();
+      await f.host.flush();
+      expect(ran.filter((x) => x.startsWith('ack'))).toHaveLength(40);
+      expect(ran.filter((x) => /shelve/.test(x))).toEqual(['shelve-last']);
+      expect(ran.filter((x) => /suppress/.test(x))).toEqual(['unsuppress29']);
+      expect(ran[0]).toBe('pickup');
+      expect(ran[ran.length - 1]).toBe('dropout');
+    });
+
+    it('a replaceable step is replaced by the newer one and lands behind an ack that came in between', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      const add = (kind: string, tag: string) =>
+        h.enqueueState('a', kind, tag, async () => void ran.push(tag));
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      add('refresh', 'refresh1');
+      add('chattering', 'chat1');
+      add('ack', 'ack');
+      add('refresh', 'refresh2');
+      add('extreme_silent', 'silent1');
+      add('extreme_silent', 'silent2');
+      add('chattering', 'chat2');
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack', 'refresh2', 'silent2', 'chat2']);
+    });
+
+    it('extreme steps are not replaced: every one keeps its history row', async () => {
       const f = await make();
       const release = await gate(f);
       const h = f.host as any;
@@ -919,15 +985,116 @@ describe('AlarmEngineService', () => {
       h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
         creates: 'a',
       });
-      for (let i = 0; i < 40; i++)
-        h.enqueueState('a', 'ack', `ack${i}`, async () => void ran.push(`ack${i}`));
-      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
-      expect(f.host.droppedWrites()).toBeGreaterThan(0);
+      for (const v of ['x1', 'x2', 'x3'])
+        h.enqueueState('a', 'extreme', v, async () => void ran.push(v));
       release();
       await f.host.flush();
-      expect(ran[0]).toBe('pickup');
-      expect(ran[ran.length - 1]).toBe('dropout');
-      expect(ran.length).toBeLessThanOrEqual(25);
+      expect(ran).toEqual(['pickup', 'x1', 'x2', 'x3']);
+    });
+
+    it('a transient failure in the middle of a job resumes at that step, earlier steps do not run again', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      let fails = 2;
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => {
+        ran.push('ack-try');
+        if (fails-- > 0) throw new Error('deadlock');
+      });
+      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack-try', 'ack-try', 'ack-try', 'dropout']);
+      expect(f.host.deadLettered()).toBe(0);
+    });
+
+    it('the pick-up releases the waiters of its row as soon as it is stored, not at the end of the job', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      let openAck!: () => void;
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      h.enqueueState('a', 'ack', 'ack', () => new Promise<void>((r) => (openAck = r)));
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await new Promise((r) => setTimeout(r, 20)); // the pick-up is stored, the ack hangs
+      expect(settled).toBe(true);
+      openAck();
+      await f.host.flush();
+    });
+
+    it('a dead-lettered pick-up also releases its waiters', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      h.enqueueState(
+        'a',
+        'pickup',
+        'pickup',
+        async () => {
+          throw Object.assign(new Error('bad'), { code: '22P02' });
+        },
+        { creates: 'a' },
+      );
+      h.enqueueState('a', 'ack', 'ack', () => new Promise<void>(() => undefined));
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(settled).toBe(true);
+    });
+
+    it('incident writes interleave with coalesced alarm steps in queue order', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueue('incident open', async () => void ran.push('incident open'));
+      h.enqueueState('a', 'ack', 'ack', async () => void ran.push('ack')); // joins the waiting job, ahead of the incident
+      h.enqueueState('b', 'pickup', 'pickup b', async () => void ran.push('pickup b'), {
+        creates: 'b',
+      });
+      h.enqueue('incident close', async () => void ran.push('incident close'));
+      h.enqueueState('b', 'dropout', 'dropout b', async () => void ran.push('dropout b'));
+      expect(f.host.queued()).toBe(1 + 4); // gate, job a, incident open, job b, incident close
+      release();
+      await f.host.flush();
+      expect(ran).toEqual([
+        'pickup',
+        'ack',
+        'incident open',
+        'pickup b',
+        'dropout b',
+        'incident close',
+      ]);
+    });
+
+    it('a setRules reload while a job waits keeps the job and its pending create', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => void ran.push('ack'));
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.queued()).toBe(2);
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack']);
+      expect(settled).toBe(true);
     });
 
     it('a failing step is dead-lettered alone, the later steps of the alarm still run', async () => {

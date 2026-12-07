@@ -1184,19 +1184,17 @@ components:
           required: [queued, coalesced, dropped, deadLetters]
           properties:
             queued:
-              {
-                type: integer,
-                description: Jobs waiting,
-                at most one per alarm plus value refreshes,
-              }
-            coalesced: { type: integer, description: State changes merged into a waiting job }
+              type: integer
+              description: 'Jobs waiting: one per alarm id (one episode) plus value refreshes and incident writes'
+            coalesced:
+              type: integer
+              description: 'State changes merged into a waiting job'
             dropped:
-              {
-                type: integer,
-                description: Intermediate writes dropped at the safety limit (never a pick-up),
-              }
+              type: integer
+              description: 'Writes lost at the absolute queue ceiling: closed-episode jobs evicted, or a new job refused when none could be evicted'
             deadLetters:
-              { type: integer, description: Writes given up (retries used up or a permanent error) }
+              type: integer
+              description: 'Writes given up (retries used up or a permanent error)'
     Quality:
       type: integer
       enum: [0, 1, 2, 3, 4]

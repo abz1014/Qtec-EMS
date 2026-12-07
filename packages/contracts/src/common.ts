@@ -20,9 +20,10 @@ export interface Health {
 }
 
 /**
- * Alarm write queue counters since start. `queued` jobs wait (at most one per alarm plus value refreshes),
- * `coalesced` state changes were merged into a waiting job, `dropped` intermediate writes gave way at the
- * safety limit (a pick-up never does), `deadLetters` writes were given up (retries used up or a permanent error).
+ * Alarm write queue counters since start. `queued` jobs wait (one per alarm id, i.e. per episode, plus value
+ * refreshes and incident writes), `coalesced` state changes were merged into a waiting job, `dropped` writes were
+ * lost at the absolute queue ceiling (a closed-episode job evicted, or a new job refused), `deadLetters` writes were
+ * given up (retries used up or a permanent error).
  */
 export interface AlarmWriteStats {
   queued: number;
