@@ -122,7 +122,8 @@ export function mockTopology(): TopologyDto {
   }
 
   const connections: TopologyConnectionDto[] = [...byConnection.keys()].sort().map((id, i) => {
-    const type = TOPOLOGY_CONNECTION_TYPES[i % 3]!;
+    // the mockup's connections are all Modbus TCP gateways; the engine mock cycles the types to show each line style
+    const type = isFixtureMode() ? 'modbus_tcp' : TOPOLOGY_CONNECTION_TYPES[i % 3]!;
     const devices = byConnection
       .get(id)!
       .sort((a, b) => a.unitId - b.unitId || a.id.localeCompare(b.id));

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TopologyDto } from '@qtech-ems/contracts';
+import { initMockAuth } from './auth';
 import { topologyHandler } from './topology';
 
 const ask = async (path = '/topology', search = ''): Promise<{ status: number; body: unknown }> => {
@@ -60,6 +61,45 @@ describe('mock topology handler', () => {
       });
       expect(devices.reduce((n, d) => n + d.activeAlarms, 0)).toBeGreaterThan(0);
       expect(t.collector.online).toBe(true);
+    } finally {
+      sessionStorage.removeItem('ems.fixture');
+    }
+  });
+
+  it.each(['viewer', 'operator'] as const)(
+    '%s gets endpoint === null on every connection',
+    async (role) => {
+      sessionStorage.setItem('ems.mock.role', role);
+      try {
+        initMockAuth();
+        const t = (await ask()).body as TopologyDto;
+        expect(t.connections.length).toBeGreaterThan(0);
+        expect(t.connections.every((c) => c.endpoint === null)).toBe(true);
+      } finally {
+        sessionStorage.removeItem('ems.mock.role');
+        initMockAuth();
+      }
+    },
+  );
+
+  it('an engineer sees the endpoint of every connection', async () => {
+    sessionStorage.setItem('ems.mock.role', 'engineer');
+    try {
+      initMockAuth();
+      const t = (await ask()).body as TopologyDto;
+      expect(t.connections.every((c) => c.endpoint !== null)).toBe(true);
+    } finally {
+      sessionStorage.removeItem('ems.mock.role');
+      initMockAuth();
+    }
+  });
+
+  it('fixture mode: every connection is a Modbus TCP gateway, as in the mockup', async () => {
+    vi.stubEnv('VITE_MOCK', '1');
+    sessionStorage.setItem('ems.fixture', 'mockup');
+    try {
+      const t = (await ask()).body as TopologyDto;
+      expect(t.connections.every((c) => c.type === 'modbus_tcp')).toBe(true);
     } finally {
       sessionStorage.removeItem('ems.fixture');
     }

@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { buildCommsModel, endpointText, TYPE_DASH, TYPE_LABEL } from './model';
+import { genTopology } from './testData';
+
+const NOW = Date.UTC(2026, 11, 7, 10, 0, 0);
+const none = new Map<string, boolean>();
+
+describe('comms model', () => {
+  it('marks a meter ok, attention (alarm or bad data) or offline', () => {
+    const t = genTopology(1, 3, { offline: (id) => id === 'dev-1-3', now: NOW });
+    t.connections[0]!.devices[0]!.activeAlarms = 2;
+    t.connections[0]!.devices[1]!.worstQuality = 'bad_value';
+    const m = buildCommsModel(t, none, NOW);
+    const [a, b, c] = m.connections[0]!.devices;
+    expect(a).toMatchObject({ status: 'attention', tag: '2 alarms' });
+    expect(b).toMatchObject({ status: 'attention', tag: 'Bad value' });
+    expect(c).toMatchObject({ status: 'offline', tag: 'Offline' });
+    expect(c!.sub).toContain('3h 0m ago');
+    expect(m.connections[0]!.level).toBe('warn');
+    expect(m.collector.level).toBe('warn');
+  });
+
+  it('an offline frame from the live stream turns the meter offline before the API catches up', () => {
+    const t = genTopology(1, 2, { now: NOW });
+    const m = buildCommsModel(t, new Map([['dev-1-2', false]]), NOW);
+    expect(m.connections[0]!.devices[1]!.status).toBe('offline');
+    expect(m.connections[0]!.devices[0]!.status).toBe('ok');
+    // a live online flag never revives a meter the API reports offline
+    const t2 = genTopology(1, 1, { offline: () => true, now: NOW });
+    expect(buildCommsModel(t2, new Map([['dev-1-1', true]]), NOW).onlineCount).toBe(0);
+  });
+
+  it('levels: all online ok, none online bad, empty connection warns; collector bad when nothing answers', () => {
+    const t = genTopology(2, 2, { offline: (id) => id.startsWith('dev-2'), now: NOW });
+    t.connections.push({
+      id: 'empty',
+      type: 'unknown',
+      endpoint: null,
+      online: false,
+      devices: [],
+    });
+    const m = buildCommsModel(t, none, NOW);
+    expect(m.connections.map((c) => c.level)).toEqual(['ok', 'bad', 'warn']);
+    expect(m.connections[2]!.sub).toMatch(/No meters/);
+    const all = buildCommsModel(genTopology(1, 2, { offline: () => true, now: NOW }), none, NOW);
+    expect(all.collector.level).toBe('bad');
+  });
+
+  it('never-connected meter says so; types come from the data', () => {
+    const t = genTopology(1, 1, { type: 'modbus_rtu', offline: () => true, now: NOW });
+    t.connections[0]!.devices[0]!.lastSeen = null;
+    const m = buildCommsModel(t, none, NOW);
+    expect(m.connections[0]!.devices[0]!.sub).toContain('never connected');
+    expect(m.connections[0]!.typeLabel).toBe('Modbus RTU');
+    expect(m.types).toEqual(['modbus_rtu']);
+  });
+
+  it('each connection type has its own line style and label', () => {
+    const dashes = Object.values(TYPE_DASH);
+    expect(new Set(dashes).size).toBe(dashes.length);
+    const labels = Object.values(TYPE_LABEL);
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it('formats endpoints', () => {
+    expect(endpointText(null)).toBe('');
+    expect(endpointText({ host: '192.0.2.1', port: 502, serialPort: null, baud: null })).toBe(
+      '192.0.2.1:502',
+    );
+    expect(endpointText({ host: null, port: null, serialPort: 'COM3', baud: 9600 })).toBe(
+      'COM3 at 9600 baud',
+    );
+  });
+});
