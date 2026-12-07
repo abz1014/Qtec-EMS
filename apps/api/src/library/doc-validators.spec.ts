@@ -73,6 +73,19 @@ describe('library doc validators', () => {
     }
   });
 
+  it('a trend doc is not an alarm view and an alarm view is not a trend (400)', () => {
+    const trend = {
+      schemaVersion: 1,
+      series: [{ source: { kind: 'device', id: 'd1' }, tagKey: 'p' }],
+    };
+    const view = { schemaVersion: 1, view: 'active' };
+    expect(() => validateLibraryDoc('alarm_view', trend)).toThrow(BadRequestException);
+    expect(() => validateLibraryDoc('trend', view)).toThrow(BadRequestException);
+    expect(() => validateLibraryDoc('alarm_view', { ...view, foo: 1 })).toThrow(
+      BadRequestException,
+    );
+  });
+
   it('fills defaults for trend and alarm_view', () => {
     expect(
       validateLibraryDoc('trend', {
@@ -80,7 +93,7 @@ describe('library doc validators', () => {
         series: [{ source: { kind: 'device', id: 'd1' }, tagKey: 'p_total' }],
       }),
     ).toMatchObject({ period: 'last_24h', live: false });
-    expect(validateLibraryDoc('alarm_view', { schemaVersion: 1 })).toMatchObject({
+    expect(validateLibraryDoc('alarm_view', { schemaVersion: 1, view: 'active' })).toMatchObject({
       view: 'active',
       shelved: 'exclude',
     });

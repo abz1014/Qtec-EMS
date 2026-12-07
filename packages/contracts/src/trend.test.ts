@@ -65,6 +65,10 @@ describe("TrendDoc custom window", () => {
     expect(TrendDocSchema.safeParse({ ...doc, period: "window", window: w }).success).toBe(true);
     expect(TrendDocSchema.safeParse({ ...doc, period: "today", window: w }).success).toBe(true);
   });
+  it("rejects unknown keys (an alarm view is not a trend)", () => {
+    expect(TrendDocSchema.safeParse({ ...doc, foo: 1 }).success).toBe(false);
+    expect(TrendDocSchema.safeParse({ schemaVersion: 1, view: "active" }).success).toBe(false);
+  });
   it("requires window when period is window", () => {
     const r = TrendDocSchema.safeParse({ ...doc, period: "window" });
     expect(r.success).toBe(false);

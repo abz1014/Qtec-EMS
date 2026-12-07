@@ -32,6 +32,11 @@ describe('mock library doc validation', () => {
     expect(post('alarm_view', view).status).toBe(201);
   });
 
+  it('a trend doc is not an alarm view and vice versa (400)', () => {
+    expect(post('alarm_view', trend).status).toBe(400);
+    expect(post('trend', view).status).toBe(400);
+  });
+
   it('answers 400 with formatIssues text for an invalid doc of each kind', async () => {
     for (const [kind, bad] of [
       ['dashboard', { foo: 1 }],

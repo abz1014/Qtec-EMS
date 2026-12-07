@@ -387,7 +387,8 @@ export const ALARM_VIEW_PERIODS = ["last_24h", "last_7d", "this_week", "last_30d
 /** A saved alarm view (library kind `alarm_view`): a named filter of the alarm list. */
 export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
   schemaVersion: /* @__PURE__ */ z.literal(ALARM_VIEW_SCHEMA_VERSION),
-  view: /* @__PURE__ */ z.enum(ALARM_VIEWS).default("active"),
+  /** Required (no default): the discriminating field, so a doc of another kind never validates as an alarm view. */
+  view: /* @__PURE__ */ z.enum(ALARM_VIEWS),
   priority: /* @__PURE__ */ z
     .array(/* @__PURE__ */ z.enum(ALARM_PRIORITIES_V2))
     .max(4)
@@ -412,7 +413,7 @@ export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
   shelved: /* @__PURE__ */ z
     .enum(["include", "only", "exclude"])
     .default("exclude"),
-});
+}).strict();
 export type AlarmViewDoc = z.infer<typeof AlarmViewDocSchema>;
 
 // ------------------------------------------------------------------------------------------- rule documents

@@ -55,7 +55,7 @@ export const TrendDocSchema = /* @__PURE__ */ z.object({
     })
     .default({}),
   showQuality: /* @__PURE__ */ z.boolean().default(false),
-}).refine((d) => d.period !== "window" || d.window !== undefined, {
+}).strict().refine((d) => d.period !== "window" || d.window !== undefined, {
   message: "window is required when period is window",
   path: ["window"],
 });
