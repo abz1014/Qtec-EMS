@@ -27,6 +27,18 @@ describe('fixture session role', () => {
     expect(sessionStorage.getItem('ems.mock.role')).toBeNull();
     expect(sessionStorage.getItem('ems.mock.role.fixture')).toBeNull();
   });
+  it('fixture=mockup, then mockRole=operator, then fixture=off keeps operator', async () => {
+    await loadWith('?fixture=mockup');
+    expect(sessionStorage.getItem('ems.mock.role')).toBe('admin');
+    // the auth handler stores a ?mockRole= choice; the fixture session sees the param and drops its marker
+    sessionStorage.setItem('ems.mock.role', 'operator');
+    vi.resetModules();
+    await loadWith('?fixture=mockup&mockRole=operator');
+    vi.resetModules();
+    await loadWith('?fixture=off');
+    expect(sessionStorage.getItem('ems.mock.role')).toBe('operator');
+    expect(sessionStorage.getItem('ems.mock.role.fixture')).toBeNull();
+  });
   it('?fixture=off keeps a role the user chose', async () => {
     sessionStorage.setItem('ems.mock.role', 'operator');
     await loadWith('?fixture=off');

@@ -71,6 +71,9 @@ beforeEach(() => {
             ],
           },
         });
+      // the header's polled fallback reads the server's AD-B3 counts
+      if (p.endsWith('/alarms/counts'))
+        return json({ high: 2, medium: 3, low: 4, info: 0, unacked: 9, shelved: 0 });
       if (p.endsWith('/alarms/active'))
         return json({
           counts: { high: 2, medium: 3, low: 4 },

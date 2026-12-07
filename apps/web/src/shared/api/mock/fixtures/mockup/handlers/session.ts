@@ -27,7 +27,11 @@ function defaultAdminRole(): void {
   }
   if (!isFixtureMode()) return;
   try {
-    if (new URLSearchParams(location.search).get('mockRole')) return;
+    if (new URLSearchParams(location.search).get('mockRole')) {
+      // A role the user chose: it is no longer the fixture's default, so `?fixture=off` must keep it.
+      sessionStorage.removeItem(FIXTURE_ROLE_KEY);
+      return;
+    }
     if (sessionStorage.getItem(ROLE_KEY) === null) {
       sessionStorage.setItem(ROLE_KEY, 'admin');
       sessionStorage.setItem(FIXTURE_ROLE_KEY, '1');

@@ -5,7 +5,6 @@ import { ask } from './testUtil';
 import { alarmsHandler } from './alarms';
 import { eventsHandler, fxEvents } from './events';
 import { isoOf } from './fxCommon';
-import { countAlarmsAd3 } from '../../../../../alarms/counts';
 
 const D = getMockupData();
 type Item = {
@@ -44,11 +43,9 @@ describe('fixture alarms', () => {
 
   it('/alarms/active is the W5 shape with the same counts', async () => {
     const r = (await ask(alarmsHandler, '/alarms/active', '?siteId=site1'))!.body;
-    // AD-B3 set: active plus returned-to-normal unacknowledged, so a client count of the list is H3 / M2 / L3 (DEV-020)
-    expect(r.items).toHaveLength(8);
+    expect(r.items).toHaveLength(6);
     expect(r.counts).toEqual({ high: 3, medium: 2, low: 3, unacknowledged: 7 });
-    expect(countAlarmsAd3(r.items)).toMatchObject({ high: 3, medium: 2, low: 3 });
-    expect(r.items.filter((a: Item) => a.state === 'active')).toHaveLength(6);
+    expect(r.items.every((a: Item) => a.state === 'active')).toBe(true);
     expect((await ask(alarmsHandler, '/alarms/active', '?siteId=other'))!.status).toBe(404);
   });
 

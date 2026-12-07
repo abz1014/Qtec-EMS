@@ -133,12 +133,7 @@ export const alarmsHandler: MockHandler = ({ path, method, url, body }) => {
   if (path === '/alarms/counts' && method === 'GET') return json(fxCounts());
 
   if (path === '/alarms/active' && method === 'GET') {
-    // AD-B3 set (active or returned-to-normal unacknowledged): the header counts the list client-side while the stream is
-    // down, so an active-only list gave 2/2/2 instead of DEV-020's 3/2/3.
-    const items = d
-      .alarms({ kind: 'alarm' })
-      .filter((a) => a.active || !a.acked)
-      .map(toAlarmDto);
+    const items = d.alarms({ kind: 'alarm', active: true }).map(toAlarmDto);
     const c = fxCounts();
     return json({
       siteId: FX_SITE_ID,

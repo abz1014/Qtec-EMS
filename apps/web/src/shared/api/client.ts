@@ -8,6 +8,7 @@ import type {
   AlarmRulesV2Response,
   AlarmRuleUpdate,
   AlarmRulesResponse,
+  AlarmCountsDto,
   AlarmsActiveResponse,
   CreateLibraryItemRequest,
   HierarchyDoc,
@@ -249,6 +250,9 @@ export const api = {
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   alarmsActive: (siteId?: string, signal?: AbortSignal) =>
     request<AlarmsActiveResponse>('/alarms/active', { siteId }, { signal }),
+  /** Server-side AD-B3 counts (active or returned-to-normal unacknowledged; shelved and suppressed excluded). */
+  alarmCounts: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmCountsDto>('/alarms/counts', { siteId }, { signal }),
   alarmHistory: (
     q: {
       siteId?: string;
