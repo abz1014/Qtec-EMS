@@ -1,4 +1,9 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "allowJs": true }
+  "compilerOptions": {
+    "allowJs": true,
+    // The contracts package is consumed as source through "paths" (same mapping as jest.e2e.config.js), so rootDir must span the monorepo.
+    // This config is only used for type-checking and by ts-jest (in-memory), never for emitted build output.
+    "rootDir": "../.."
+  }
 }
