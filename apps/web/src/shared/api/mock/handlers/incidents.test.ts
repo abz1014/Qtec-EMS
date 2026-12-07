@@ -14,8 +14,7 @@ describe('X3.S mock stubs', () => {
     expect(call(incidentsHandler, '/incidents/abc')!.status).toBe(404);
     expect(call(incidentsHandler, '/alarms/active')).toBeUndefined();
   });
-  it('topology falls through', () => {
-    expect(call(topologyHandler, '/topology')).toBeUndefined();
+  it('topology ignores other paths (its own tests are in topology.test.ts)', () => {
     expect(call(topologyHandler, '/devices')).toBeUndefined();
   });
 });

@@ -17,6 +17,7 @@ import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { OverviewModule } from './overview/overview.module';
 import { SettingsModule } from './settings/settings.module';
+import { TopologyModule } from './topology/topology.module';
 import { WeatherModule } from './weather/weather.module';
 
 @Module({})
@@ -39,6 +40,7 @@ export class AppModule {
         AlarmsModule,
         CostModule,
         WeatherModule,
+        TopologyModule,
       ],
       controllers: [HealthController],
       providers: [
