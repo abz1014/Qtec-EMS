@@ -1,0 +1,5 @@
+{
+  "ref": "x-priority",
+  "query": "fixture=mockup&ui=v2",
+  "note": "Alarms v2 By Priority page (L1), chart masked. Counts follow AD-B3 (DEV-020)."
+}

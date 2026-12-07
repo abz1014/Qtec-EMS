@@ -105,7 +105,9 @@ export class AlarmsService {
     const cold = rows.filter((r) => !this.host.liveOf(r.id));
     // stored rows report the per-key count (the engine's number after a restart), like live alarms do
     const perKey = cold.length
-      ? await this.instances.occurrenceCounts(siteId)
+      ? await this.instances.occurrenceCounts(siteId, {
+          deviceIds: [...new Set(cold.map((r) => r.deviceId))],
+        })
       : new Map<string, number>();
     const picks = cold.length
       ? await this.instances.pickupCounts(cold.map((r) => r.id))

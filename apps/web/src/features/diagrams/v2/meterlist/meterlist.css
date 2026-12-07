@@ -1,0 +1,91 @@
+/* Meter list (port of mockup css/views/diagrams.css, "meter list"). Prefix .ml- */
+.ml-scroll {
+  height: 100%;
+  overflow: auto;
+}
+.ml-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+  padding: 4px 2px 8px;
+}
+.ml-card {
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  background: #fff;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: none;
+  display: block;
+}
+.ml-card:hover {
+  border-color: var(--brand);
+  box-shadow: var(--sh);
+}
+.ml-card:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.ml-card.off {
+  background: #f7f8f9;
+}
+.ml-card.off .ml-ico {
+  filter: grayscale(1) opacity(0.5);
+}
+.ml-card-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ml-card-h > div {
+  flex: 1;
+  min-width: 0;
+}
+.ml-card-n {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ml-card-a {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ml-card-g {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.ml-card-g span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted-2);
+}
+.ml-card-g b {
+  font-size: 16px;
+  color: #1c46d6;
+  font-variant-numeric: tabular-nums;
+}
+.ml-card.off .ml-card-g b.ml-kw {
+  color: var(--muted-2);
+}
+.ml-card-l {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ml-retired-h {
+  margin: 8px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ml-card.retired {
+  cursor: pointer;
+  background: #f7f8f9;
+}
+.ml-empty {
+  padding: 24px;
+  color: var(--muted);
+}
