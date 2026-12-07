@@ -13,7 +13,7 @@ import {
   toIticPoints,
   type VoltageEvent,
 } from './itic/model';
-import { lazyCsv, usePublishCsv } from './shared';
+import { lazyCsv, published, usePublishCsv } from './shared';
 import { WeatherBody } from './weather/WeatherBody';
 import { CarbonBody } from './carbon/CarbonBody';
 import { IticBody } from './itic/IticBody';
@@ -61,6 +61,7 @@ const q = {
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
   },
+  hier: { isPending: false, data: undefined as unknown },
   site: { siteId: 's1' as string | undefined, isLoading: false },
 };
 vi.mock('@/shared/api/queries', async (orig) => ({
@@ -73,6 +74,7 @@ vi.mock('@/shared/api/queries', async (orig) => ({
 vi.mock('@/design/charts/presets', () => ({
   PresetChart: ({ ariaLabel }: { ariaLabel?: string }) => <div role="img" aria-label={ariaLabel} />,
 }));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => q.hier }));
 vi.mock('@/shared/site', () => ({ useActiveSite: () => q.site }));
 
 // Thursday 03 Dec 2026, 21:16 in Pakistan.
@@ -355,6 +357,34 @@ describe('csv hand-over', () => {
   });
 });
 
+describe('csv hand-over lifecycle', () => {
+  it('clears the published table when the body unmounts', async () => {
+    function Pub({ csv }: { csv: { headers: string[]; rows: number[][] } }) {
+      usePublishCsv('doc-unmount', 'last_7d', csv);
+      return null;
+    }
+    const csv = { headers: ['a'], rows: [[1]] };
+    const { unmount } = render(<Pub csv={csv} />);
+    await waitFor(() => expect(published.has('doc-unmount|last_7d')).toBe(true));
+    unmount();
+    expect(published.has('doc-unmount|last_7d')).toBe(false);
+  });
+  it('does not republish on an unrelated re-render with the same table', async () => {
+    const set = vi.spyOn(published, 'set');
+    const csv = { headers: ['a'], rows: [[1]] };
+    function Pub({ n }: { n: number }) {
+      usePublishCsv('doc-stable', null, csv);
+      return <span>{n}</span>;
+    }
+    const { rerender } = render(<Pub n={1} />);
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    rerender(<Pub n={2} />);
+    rerender(<Pub n={3} />);
+    expect(set).toHaveBeenCalledTimes(1);
+    set.mockRestore();
+  });
+});
+
 describe('registration', () => {
   it('registers the four types of the group', () => {
     register();
@@ -482,8 +512,15 @@ describe('IticBody', () => {
     q.devices.data = [
       { id: 'd1', name: 'Feeder 1', enabled: true },
       { id: 'd2', name: 'Feeder 2', enabled: true },
-      { id: 'old', name: 'Retired', enabled: false },
+      { id: 'old', name: 'Retired', enabled: true },
     ];
+    q.hier.data = {
+      siteId: 's1',
+      revision: 1,
+      nodes: [],
+      unassigned: [],
+      retired: [{ id: 'old' }],
+    };
     q.history.data = {
       pages: [{ items: [event('1', 'd1'), event('2', 'd2'), event('3', 'old')] }],
     };
@@ -495,7 +532,7 @@ describe('IticBody', () => {
       .getByRole('img', { name: /voltage events on the ITIC envelope/ })
       .getAttribute('aria-label');
 
-  it('with no sources keeps the events of enabled meters only', async () => {
+  it('excludes a retired meter (hierarchy retired list) with no sources', async () => {
     wrap(body([], null));
     expect(await screen.findByRole('img', { name: /2 voltage events/ })).toBeTruthy();
   });

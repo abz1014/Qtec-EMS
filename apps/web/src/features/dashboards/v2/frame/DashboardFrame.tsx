@@ -11,6 +11,7 @@ import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
+import { useTariffPreviewBadge } from '../gadgets/cost/useTariffPreviewBadge';
 import { getV2Gadget } from '../gadgets/registry';
 
 /** Library id of a system dashboard (`sys-<folder>-<item>`, SD1); other ids are stored items as they are. */
@@ -92,13 +93,18 @@ function GadgetCell({
   // A saved change of the document's default period (after an edit) resets the view choice.
   useEffect(() => setPeriod(initial), [initial]);
   const hasPeriods = (g.periods?.length ?? 0) > 0;
+  // A gadget with a period but no picker still shows its range line (the mockup does); weather has none.
+  const showRange = g.type !== 'weather';
   const def = getV2Gadget(g.type);
+  // Preview badge of the cost gadgets while the tariff is unset (a document badge wins).
+  const tariffBadge = useTariffPreviewBadge(!!def?.previewWhenTariffUnset && !g.badge);
+  const badge = g.badge ?? tariffBadge;
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
   return (
     <GadgetCard
       title={g.title}
-      {...(g.badge ? { badge: g.badge } : {})}
+      {...(badge ? { badge } : {})}
       // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
       {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
       {...(sub
@@ -114,7 +120,8 @@ function GadgetCell({
           }
         : {})}
       periods={g.periods ?? []}
-      {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
+      {...((hasPeriods || showRange) && period ? { period } : {})}
+      {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
       {...(g.trendId ? { trendId: g.trendId } : {})}
       {...(now != null ? { now } : {})}
       {...(onEdit ? { onEdit: () => onEdit(g) } : {})}

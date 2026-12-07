@@ -3,7 +3,7 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
-import { useHierarchyData } from './useHierarchyData';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { alignBatch, LIVE_MS, useNow, useTrendBatch } from './batch';
 import {
   axisLabel,
@@ -41,8 +41,8 @@ export const QTY: Record<string, Qty> = {
 
 /** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
-  const h = useHierarchyData();
-  return useMemo(() => builderMeters(h), [h]);
+  const h = useHierarchy();
+  return useMemo(() => builderMeters(h.data), [h.data]);
 }
 
 /** The first selection: the total meter plus the next two (mockup). */
@@ -80,7 +80,7 @@ export function TrendBuilder() {
     .slice(0, BUILDER_MAX_SERIES);
   const period = (shown?.period ?? 'last_24h') as Exclude<TrendPeriodId, 'window'>;
   const ticking = period === 'last_24h' || period === 'today';
-  const now = useNow(ticking && q.live ? LIVE_MS : null);
+  const now = useNow(ticking ? LIVE_MS : null);
   const range = useMemo(
     () => trendRange(period, now, null),
     // eslint-disable-next-line react-hooks/exhaustive-deps

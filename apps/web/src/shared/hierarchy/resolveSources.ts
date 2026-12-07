@@ -1,4 +1,9 @@
-import { isNonMeteredKind, type HierarchyNode, type HierarchyResponse } from '@qtech-ems/contracts';
+import {
+  isNonMeteredKind,
+  totalNodeIdsCovering,
+  type HierarchyNode,
+  type HierarchyResponse,
+} from '@qtech-ems/contracts';
 import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
 
 /**
@@ -144,46 +149,13 @@ export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] 
 }
 
 /**
- * The total meters that already measure `nodeId` without being its ancestor. A total meter under node N
- * measures N only, so it covers N's other direct children and everything below them; ticking it together
- * with one of those would count that energy twice. Every ancestor of `nodeId` is checked (not just the
- * nearest) and a retired total covers nothing. A later total under the same parent is a duplicate of the first live one (the one `collect` reads) and is
- * covered by it; otherwise a total does not cover a sibling total, but does cover
- * totals nested deeper below N (f1's own total under the incomer's transformer). Uses only direct
- * children and parent links (no look-through), so it holds however supply/transformer nodes are resolved.
+ * The total meter NODES that already measure `nodeId` without being its ancestor (a Total under node N covers N's
+ * other direct children and everything below them; every ancestor is checked, a retired Total covers nothing, a
+ * later live Total under the same parent is a duplicate of the first). The rules live in one place, shared with the
+ * API: `totalNodeIdsCovering` in `@qtech-ems/contracts`.
  */
 export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] {
-  const node = idx.byId.get(nodeId);
-  if (!node) return [];
-  const isTotal = node.kind === 'meter' && node.isTotal;
-  const out: string[] = [];
-  const live = (k: HierarchyNode) =>
-    k.kind === 'meter' && k.isTotal && !!k.deviceId && !idx.retiredDeviceIds.has(k.deviceId);
-  if (isTotal) {
-    // Two live totals under one parent are duplicate meters of that node: resolveSources reads the first
-    // one, so a later sibling total is covered by an earlier one (parallel feeds are separate nodes).
-    for (const k of idx.children.get(node.parentId ?? '') ?? []) {
-      if (k.id === nodeId) break;
-      if (live(k)) out.push(k.id);
-    }
-  }
-  let p = node.parentId;
-  while (p !== null) {
-    for (const k of idx.children.get(p) ?? []) {
-      if (
-        k.kind === 'meter' &&
-        k.isTotal &&
-        k.id !== nodeId &&
-        // a total never covers a sibling total (two incomers of one transformer, say)
-        !(isTotal && k.parentId === node.parentId) &&
-        k.deviceId &&
-        !idx.retiredDeviceIds.has(k.deviceId)
-      )
-        out.push(k.id);
-    }
-    p = idx.byId.get(p)?.parentId ?? null;
-  }
-  return out;
+  return totalNodeIdsCovering([...idx.byId.values()], nodeId, idx.retiredDeviceIds);
 }
 
 /** True when two selected sources measure the same thing (nested, or a total meter plus what it covers). */

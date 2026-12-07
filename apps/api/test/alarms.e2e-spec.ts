@@ -586,6 +586,37 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       ).toBe(422);
     });
 
+    it('a demand rule pins a meter that must exist (400), and sum is the default', async () => {
+      const demand = {
+        type: 'demand_mdi',
+        name: 'MDI',
+        priority: 'high',
+        scope: { kind: 'all' },
+        siteId: 's1',
+      };
+      expect(
+        (
+          await eng.post('/alarms/rules', {
+            ...demand,
+            source: { mode: 'meter', deviceId: 'ghost' },
+          })
+        ).status,
+      ).toBe(400);
+      expect((await eng.post('/alarms/rules', { ...demand, source: { mode: 'avg' } })).status).toBe(
+        400,
+      );
+      const ok = await eng.post('/alarms/rules', { ...demand, source: { mode: 'sum' } });
+      expect(ok.status).toBe(201);
+      expect(
+        (
+          await eng.patch(`/alarms/rules/${ok.body.id}`, {
+            source: { mode: 'meter', deviceId: 'ghost' },
+          })
+        ).status,
+      ).toBe(400);
+      expect((await eng.del(`/alarms/rules/${ok.body.id}`)).status).toBe(200);
+    });
+
     it('PATCH changes enabled and priority with If-Match, built-in rules included (audited)', async () => {
       const off = await eng.patch(`/alarms/rules/${docRuleId}`, { enabled: false }, 1);
       expect(off.status).toBe(200);
