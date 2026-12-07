@@ -212,6 +212,9 @@ paths:
         absent) adds every incomer covering the rule's node; a pinned meter must exist, belong to the rule's site, not be
         retired and sit under the rule's node (400 otherwise). Audited.
         Optional `If-Match` revision (412-style conflict is a 409).
+        400: invalid body, a malformed `If-Match`, `siteId` missing for a built-in rule when several sites exist, or
+        a `siteId` that is not the site of a uuid rule. 422: a built-in rule of a site other than the first one (by id);
+        the engine evaluates built-in rules for that site only, so the override would be stored and never applied.
       parameters:
         - name: id
           in: path
@@ -220,7 +223,7 @@ paths:
         - name: siteId
           in: query
           required: false
-          description: Needed for a built-in rule (sys.*) when more than one site exists.
+          description: Needed for a built-in rule (sys.*) when more than one site exists; must match the site of a uuid rule.
           schema: { type: string }
       requestBody:
         required: true
@@ -233,6 +236,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
     put:
       summary: Change a rule (engineer)
       parameters:
@@ -1178,6 +1182,26 @@ components:
         db: { type: string, enum: [up, down] }
         live: { type: string, enum: [up, down] }
         version: { type: string }
+        alarmWrites:
+          type: object
+          description: Alarm engine write queue since start (absent when the engine is not running)
+          required: [queued, coalesced, extremesMerged, dropped, deadLetters]
+          properties:
+            queued:
+              type: integer
+              description: 'Jobs waiting: one per alarm id (one episode) plus value refreshes and incident writes'
+            coalesced:
+              type: integer
+              description: 'State changes merged into a waiting job'
+            extremesMerged:
+              type: integer
+              description: 'New peaks that got no history row of their own (inside the deadband, or past the per-job limit: the last waiting row is overwritten with the newest peak)'
+            dropped:
+              type: integer
+              description: 'Writes lost at the absolute queue ceiling: closed-episode jobs evicted, or a new job refused when none could be evicted'
+            deadLetters:
+              type: integer
+              description: 'Writes given up (retries used up or a permanent error)'
     Quality:
       type: integer
       enum: [0, 1, 2, 3, 4]
