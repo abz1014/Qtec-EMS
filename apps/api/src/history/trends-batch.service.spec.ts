@@ -27,6 +27,10 @@ const nodes = layoutHierarchy([
   n('area-3', 'plant', 'area'),
   n('a3-total', 'area-3', 'meter', { deviceId: 'd-old', isTotal: true }),
   n('tx', 'plant', 'transformer', { ratingKva: 1000 }),
+  // a retired total listed before a live one: the live one is the area's Total
+  n('area-4', 'plant', 'area'),
+  n('a4-old', 'area-4', 'meter', { deviceId: 'd-old', isTotal: true }),
+  n('a4-live', 'area-4', 'meter', { deviceId: 'd-x', isTotal: true }),
 ]);
 
 const DEVICES = ['d-inc', 'd-a1', 'd-x', 'd-old'].map((id) => ({
@@ -132,6 +136,13 @@ describe('TrendsBatchService', () => {
       'no_total_meter',
     ]);
     expect(r.series.every((s) => s.points.length === 0 && s.deviceId === null)).toBe(true);
+  });
+
+  it('takes the first LIVE total child when a retired total comes first', async () => {
+    const { svc } = build();
+    const r = await svc.batch(q('node:area-4:p_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: 'd-x' });
+    expect(r.series[0]!.error).toBeUndefined();
   });
 
   it('a retired device stays readable as a device source (history)', async () => {

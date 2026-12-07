@@ -4,7 +4,7 @@
  * hierarchy. Time is driven by hand (`host.now`, `host.tick`) and by jest fake timers where the queue sleeps.
  */
 import type { AlarmV2Dto } from '@qtech-ems/contracts';
-import { AlarmEngineService, TICK_MS } from './alarm-engine.service';
+import { AlarmEngineService, QUEUE_HARD_CAP, TICK_MS } from './alarm-engine.service';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
 
@@ -58,6 +58,16 @@ interface Fixture {
   now: { t: number };
 }
 
+const INC_ID = '66666666-6666-4666-8666-666666666666';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** What the uuid columns do: a malformed id is a permanent Postgres error (22P02), not a quiet no-op. */
+const uuidArg = (v: unknown): void => {
+  if (typeof v === 'string' && UUID_RE.test(v)) return;
+  throw Object.assign(new Error(`invalid input syntax for type uuid: "${String(v)}"`), {
+    code: '22P02',
+  });
+};
+
 async function make(
   opts: {
     rules?: unknown[];
@@ -72,13 +82,22 @@ async function make(
   const published: Fixture['published'] = [];
   const log: string[] = [];
   const instances: Record<string, jest.Mock> = {};
-  const mk = (name: string, impl: (...a: any[]) => unknown) => {
+  const mk = (
+    name: string,
+    impl: (...a: any[]) => unknown,
+    ids: (a: any[]) => unknown[] = (a) => [a[0]],
+  ) => {
     instances[name] = jest.fn(async (...a: unknown[]) => {
       log.push(`write:${name}`);
+      ids(a).forEach(uuidArg);
       return impl(...a);
     });
   };
-  mk('pickup', (i: { id: string }) => ({ kind: 'opened', alarm: { id: i.id } }));
+  mk(
+    'pickup',
+    (i: { id: string }) => ({ kind: 'opened', alarm: { id: i.id } }),
+    (a) => [a[0].id],
+  );
   for (const n of [
     'dropout',
     'touch',
@@ -96,9 +115,12 @@ async function make(
   instances['list'] = jest.fn(async () => ({ items: [], next: null }));
   const incidents: Record<string, jest.Mock> = {
     listOpen: jest.fn(async () => opts.openIncidents ?? []),
-    close: jest.fn(async () => null),
-    create: jest.fn(async () => null),
-    attach: jest.fn(async () => null),
+    close: jest.fn(async (id: unknown) => uuidArg(id)),
+    create: jest.fn(async (i: { id?: unknown }) => uuidArg(i.id)),
+    attach: jest.fn(async (inc: unknown, alarm: unknown) => {
+      uuidArg(inc);
+      uuidArg(alarm);
+    }),
   };
   const devices = opts.devices ?? ['m1'];
   const hierarchyRepo = {
@@ -520,8 +542,8 @@ describe('AlarmEngineService', () => {
     });
 
     it('closes incidents left open (incidents are not restored)', async () => {
-      const f = await make({ openIncidents: [{ id: 'inc-1', siteId: 's1' }] });
-      expect(f.incidents['close']).toHaveBeenCalledWith('inc-1', expect.any(Date));
+      const f = await make({ openIncidents: [{ id: INC_ID, siteId: 's1' }] });
+      expect(f.incidents['close']).toHaveBeenCalledWith(INC_ID, expect.any(Date));
     });
 
     it('closes a W5 row without a level on a levelled rule and opens exactly one fresh row', async () => {
@@ -566,6 +588,26 @@ describe('AlarmEngineService', () => {
         expect.objectContaining({ by: 'system' }),
         null,
       );
+    });
+
+    it('clears a restored "no meters" notice whose rule now resolves', async () => {
+      const f = await make({
+        activeRows: [
+          row({
+            id: '55555555-5555-4555-8555-555555555555',
+            kind: 'system',
+            ruleId: systemRuleUuid('sys.rule_unresolved'),
+            deviceId: 'gone-rule',
+            level: '',
+            category: 'system_health',
+            priority: 'info',
+            tagKey: null,
+          }),
+        ],
+      });
+      const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.rule_unresolved');
+      expect(s?.state).not.toBe('active_unacked');
+      expect(s?.state).not.toBe('active_acked');
     });
 
     it('announces that evaluation was paused, then clears the notice after the grace period', async () => {
@@ -642,6 +684,44 @@ describe('AlarmEngineService', () => {
     expect(f.host.deadLettered()).toBe(1);
   });
 
+  it('dead-letters a permanent database error at once (no retries) and logs it', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const f = await make();
+    const errSpy = jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined);
+    const attempts = jest.fn(async () => {
+      throw Object.assign(new Error('invalid input syntax for type uuid: "inc-1"'), {
+        code: '22P02',
+      });
+    });
+    (f.host as any).enqueue('bad id', attempts);
+    let ran = false;
+    (f.host as any).enqueue('after', async () => {
+      ran = true;
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(attempts).toHaveBeenCalledTimes(1);
+    expect(ran).toBe(true);
+    expect(f.host.deadLettered()).toBe(1);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('dead-lettered at once'));
+    // a transient error is still retried
+    const flaky = jest
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }))
+      .mockResolvedValue(undefined);
+    (f.host as any).enqueue('flaky', flaky);
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(flaky).toHaveBeenCalledTimes(2);
+    expect(f.host.deadLettered()).toBe(1);
+  });
+
+  it('the fake repositories reject a non-uuid id like the database does', async () => {
+    const f = await make();
+    await expect(f.incidents['create']!({ id: 'inc-1' })).rejects.toMatchObject({ code: '22P02' });
+    await expect(f.instances['dropout']!('nope', new Date(), 1)).rejects.toMatchObject({
+      code: '22P02',
+    });
+  });
+
   it('lets an ack wait for the pick-up write of the same alarm', async () => {
     const f = await make();
     let release!: () => void;
@@ -673,6 +753,50 @@ describe('AlarmEngineService', () => {
     expect(
       alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Rule has no meters to evaluate'),
     ).toBe(true);
+  });
+
+  it('settle waits for the pick-up of that alarm only, not for the whole queue', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    const id = userFrames(f)[0]!.alarm.id;
+    (f.host as any).enqueue('stuck', () => new Promise(() => undefined));
+    await Promise.race([
+      f.host.settle([id], 5000),
+      new Promise((_, rej) =>
+        setTimeout(() => rej(new Error('settle waited for the queue')), 1000),
+      ),
+    ]);
+    expect(f.instances['pickup']).toHaveBeenCalled();
+  });
+
+  it('a running touch is not overwritten by a newer value (flag on the job)', async () => {
+    const f = await make();
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    f.instances['touch']!.mockClear();
+    let release!: () => void;
+    f.instances['touch']!.mockImplementationOnce(
+      () => new Promise<null>((r) => (release = () => r(null))),
+    );
+    f.feed('m1', 'v_an', 160);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    await new Promise((r) => setImmediate(r)); // the first touch is running now
+    f.feed('m1', 'v_an', 170);
+    f.host.flushDeltas();
+    f.host.touchValues();
+    release();
+    await f.host.flush();
+    expect(f.instances['touch']!.mock.calls.map((c) => c[1])).toEqual([160, 170]);
+  });
+
+  it('drops and counts state changes past the hard cap instead of growing without bound', async () => {
+    const f = await make();
+    (f.host as any).enqueue('stuck', () => new Promise(() => undefined));
+    for (let i = 0; i < QUEUE_HARD_CAP + 5; i++)
+      (f.host as any).enqueue(`w${i}`, async () => undefined);
+    expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+    expect(f.host.droppedWrites()).toBeGreaterThanOrEqual(5);
   });
 
   it('polls collector events with a cursor and feeds the engine', async () => {

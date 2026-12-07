@@ -160,3 +160,52 @@ describe('Energy usage report', () => {
     expect(reportCsv(doc)).not.toContain('Data quality notes');
   });
 });
+
+describe('Energy usage report: retired meters (owner decision 2026-12-04)', () => {
+  // util-m1 (mtr-12) is treated as retired; the numbers come from the same mock energy service
+  const base = mockHierarchy();
+  const h = {
+    ...base,
+    retired: [{ id: 'mtr-12', name: 'HVAC Plant', enabled: false, nodeId: 'util-m1' }],
+  };
+  const range = reportRange('7d', Date.now())!;
+  const build = async (ids: string[]) => {
+    const data = await ask(
+      `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
+    );
+    const sources = resolveSources(ids, h);
+    const doc = buildEnergyUsageReport({
+      data,
+      sources,
+      siteId: 'site1',
+      siteName: 'S',
+      generatedBy: 'T',
+      now: Date.now(),
+      preset: '7d',
+      range,
+      rollup: 'day',
+      includeQuality: true,
+    });
+    return { data, doc };
+  };
+
+  it('a single retired meter shows its own history, labelled retired', async () => {
+    const { data, doc } = await build(['util-m1']);
+    const own = data.devices.find((d) => d.deviceId === 'mtr-12')!.total as number;
+    expect(own).toBeGreaterThan(0);
+    expect(doc.sources[0]).toMatchObject({ id: 'util-m1', mode: 'device', meterCount: 1 });
+    expect(doc.sources[0]!.total).toBeCloseTo(own, 3);
+    expect(doc.notes.join(' ')).toContain('retired meter, showing its own history');
+  });
+
+  it('inside a multi selection it is excluded and the reason is the retired one', async () => {
+    const { doc } = await build(['main', 'util-m1']);
+    expect(doc.sources[1]).toMatchObject({ id: 'util-m1', mode: 'empty', meterCount: 0 });
+    expect(doc.sources[1]!.total).toBeNull();
+    expect(doc.sources[1]!.complete).toBe(false);
+    // No grand total exists; every bucket value for the excluded source is empty.
+    expect(doc.buckets.every((b) => b.values[1] === null)).toBe(true);
+    expect(doc.notes.join(' ')).toContain('Retired meter: not counted in totals');
+    expect(doc.notes.join(' ')).not.toMatch(/no meters below it/);
+  });
+});

@@ -1,6 +1,6 @@
-import { V2Placeholder } from '@/app/shell/V2Page';
+import { SetupHome } from './SetupHome/SetupHome';
 
-/** Scaffold stub (X2.0). Owner: R1b. Replace the body; never re-create this file. */
+/** Setup home (R1b): the mockup's four cards plus the extra tiles. */
 export function SetupHomeEntry() {
-  return <V2Placeholder />;
+  return <SetupHome />;
 }

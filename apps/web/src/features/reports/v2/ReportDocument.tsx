@@ -1,0 +1,217 @@
+import { useMemo, type ReactNode } from 'react';
+import { EChart } from '@/design/charts';
+import {
+  barOption,
+  hbarOption,
+  lineOption,
+  readPresetColors,
+  stackedBarOption,
+  type BarOpts,
+} from '@/design/charts/presets';
+import logo from '@/assets/logo-qtech-mark.png';
+import { PreviewBadge } from '@/design/gadget';
+import { cellText, type Cell, type ReportChart, type ReportMeta, type ReportView } from './view';
+import './reports-v2.css';
+
+/**
+ * The mockup chart preset as an ECharts option, drawn by the all-modules `EChart`. (`PresetChart` creates its
+ * instance before its lazy chart modules are registered, so a bar or line series is never laid out the first
+ * time a page uses it: a kit follow-up, see the PR.)
+ */
+function Chart({ chart, label }: { chart: ReportChart; label: string }) {
+  const option = useMemo(() => {
+    const C = readPresetColors();
+    if (chart.kind === 'hbar')
+      return hbarOption(
+        { categories: chart.categories, values: chart.values, unit: chart.unit },
+        C,
+      );
+    const data: BarOpts = {
+      categories: chart.categories,
+      series: chart.series,
+      yName: chart.yName,
+      ...(chart.unit ? { unit: chart.unit } : {}),
+      ...(chart.legend === false ? { legend: false } : {}),
+      ...(chart.limit ? { limit: chart.limit } : {}),
+    };
+    return chart.kind === 'line'
+      ? lineOption(data, C)
+      : chart.kind === 'stackedBar'
+        ? stackedBarOption(data, C)
+        : barOption(data, C);
+  }, [chart]);
+  return (
+    <div role="img" aria-label={label}>
+      <EChart option={option} height={300} />
+    </div>
+  );
+}
+
+function Table({
+  headers,
+  rows,
+  totalRow,
+  label,
+}: {
+  headers: string[];
+  rows: Cell[][];
+  totalRow?: Cell[];
+  label: string;
+}) {
+  const numeric = (i: number) => i > 0 && typeof (rows[0] ?? [])[i] === 'number';
+  const td = (c: Cell, k: string) => (
+    <td key={k} className={typeof c === 'number' ? 'num' : undefined}>
+      {cellText(c)}
+    </td>
+  );
+  return (
+    <table className="rep-tbl" aria-label={label}>
+      <thead>
+        <tr>
+          {headers.map((h, i) => (
+            <th key={h} scope="col" className={numeric(i) ? 'num' : undefined}>
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, ri) => (
+          <tr key={ri}>{r.map((c, i) => td(c, `${ri}-${i}`))}</tr>
+        ))}
+        {rows.length === 0 && (
+          <tr>
+            <td colSpan={headers.length}>No data for the selected period.</td>
+          </tr>
+        )}
+      </tbody>
+      {totalRow && (
+        <tfoot>
+          <tr>{totalRow.map((c, i) => td(c, `t-${i}`))}</tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
+/** One report: toolbar (not printed), then the printable document (mockup `renderReport`). */
+export function ReportDocument({
+  meta,
+  view,
+  toolbar,
+  above,
+}: {
+  meta: ReportMeta;
+  view: ReportView;
+  /** Buttons left to right: `back` first, then Save (optional), Export CSV and Print. */
+  toolbar: { back?: { label: string; onClick: () => void }; save?: ReactNode; onCsv: () => void };
+  above?: ReactNode;
+}) {
+  const title = `${meta.title} Report`;
+  return (
+    <div className="rep-gen">
+      {above}
+      <div className="rep-toolbar rep-noprint">
+        {toolbar.back && (
+          <button type="button" className="btn-ghost" onClick={toolbar.back.onClick}>
+            {toolbar.back.label}
+          </button>
+        )}
+        <span className="rep-spacer" />
+        {toolbar.save}
+        <button type="button" className="btn-ghost" onClick={toolbar.onCsv}>
+          Export CSV
+        </button>
+        <button type="button" className="rep-primary" onClick={() => window.print()}>
+          Print
+        </button>
+      </div>
+      <article className="rep-doc" aria-label={title}>
+        <div className="rep-dochead">
+          <div className="rep-brand">
+            <img src={logo} alt="" width={34} height={34} />
+            <span>Q-Tech EMS</span>
+          </div>
+          <div className="rep-docmeta">
+            <div>{meta.siteName}</div>
+            <div>{meta.generatedText}</div>
+          </div>
+        </div>
+        <div className="rep-docbody">
+          <div className="rep-titlerow">
+            <h1 className="rep-h1">{title}</h1>
+            {meta.preview && <PreviewBadge>Preview</PreviewBadge>}
+          </div>
+          <dl className="rep-params">
+            {(
+              [
+                ['Sources', meta.sourcesText],
+                ['Period', meta.periodText],
+                ['Rollup', meta.rollupText],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="rep-kpis">
+            {view.kpis.map((k) => (
+              <div className="rep-kpi" key={k.l}>
+                <div className="rep-kl">{k.l}</div>
+                <div className="rep-kv">
+                  <span>{k.v}</span> <small>{k.u}</small>
+                </div>
+                <div className="rep-kn">{k.n || '\u00a0'}</div>
+              </div>
+            ))}
+          </div>
+          <div className="rep-chart">
+            <Chart chart={view.chart} label={`${title} chart`} />
+          </div>
+          <div
+            className="rep-tblwrap"
+            tabIndex={0}
+            role="group"
+            aria-label={`${meta.title} table, scrollable`}
+          >
+            <Table
+              headers={view.headers}
+              rows={view.rows}
+              totalRow={view.totalRow}
+              label={`${meta.title} table`}
+            />
+          </div>
+          {view.sub && (
+            <>
+              <h3 className="rep-h3">{view.sub.title}</h3>
+              <div
+                className="rep-tblwrap"
+                tabIndex={0}
+                role="group"
+                aria-label={`${view.sub.title}, scrollable`}
+              >
+                <Table headers={view.sub.headers} rows={view.sub.rows} label={view.sub.title} />
+              </div>
+            </>
+          )}
+          {view.notes.length > 0 && (
+            <>
+              <h3 className="rep-h3">Data quality notes</h3>
+              <ul className="rep-notes">
+                {view.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+        <div className="rep-docfoot">
+          <span>Generated by Q-Tech EMS</span>
+          <span>{meta.preview ? 'Preview: sample data' : 'Times in Pakistan Time (PKT)'}</span>
+        </div>
+      </article>
+    </div>
+  );
+}

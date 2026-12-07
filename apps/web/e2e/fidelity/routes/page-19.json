@@ -1,0 +1,6 @@
+{
+  "ref": "19",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content", "gadget", "gadget-header", "gadget-title"],
+  "note": "R1a: What's New from the build-time release notes."
+}
