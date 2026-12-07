@@ -137,6 +137,29 @@ describe('DashboardGrid', () => {
     expect(screen.queryByText('until 21:16')).toBeNull();
   });
 
+  it('a gadget with a period but no period list and no subtitle shows the range and no picker', () => {
+    const doc = safeParseDashboardDoc({
+      id: 'd',
+      name: 'D',
+      schemaVersion: 1,
+      gadgets: [
+        { id: 'g1', type: 'quantity_trend', title: 'THD', span: 6, period: 'last_7d' },
+        { id: 'g2', type: 'weather', title: 'Wx', span: 6 },
+      ],
+    }).data!;
+    const { container } = render(
+      <MemoryRouter>
+        <DashboardGrid doc={doc} now={NOW} />
+      </MemoryRouter>,
+    );
+    const [thd, wx] = [...container.querySelectorAll('.gadget')] as HTMLElement[];
+    expect(within(thd!).queryByRole('combobox', { name: 'Period' })).toBeNull();
+    expect(thd!.querySelector('.g-sub')?.textContent).toMatch(/\d{4}.*Pakistan Time/);
+    expect((thd!.querySelector('.g-sub') as HTMLElement).hidden).toBe(false);
+    // weather never shows a range line
+    expect((wx!.querySelector('.g-sub') as HTMLElement).hidden).toBe(true);
+  });
+
   it('renders a registered v2 body instead of the placeholder', () => {
     registerV2Gadget({ type: 'carbon', Body: () => <div>carbon body</div> });
     expect(getV2Gadget('carbon')).toBeDefined();

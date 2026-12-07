@@ -120,4 +120,20 @@ describe('save conflicts and revision', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/deleted elsewhere/);
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   });
+
+  it('Reload with an unreadable current document shows an error and does not adopt its revision', async () => {
+    makeDirty();
+    failWith({ currentRevision: 9 });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    lib.refetch.mockImplementation(async () => {
+      current = { ...item('private'), revision: 9, doc: { nonsense: true } as never };
+      return { data: current };
+    });
+    lib.mutate.mockReset();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(await screen.findByText('Dashboard not found')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(lib.mutate).not.toHaveBeenCalled();
+  });
 });

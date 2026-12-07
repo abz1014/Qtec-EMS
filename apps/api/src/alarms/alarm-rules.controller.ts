@@ -75,6 +75,9 @@ export class AlarmRulesController {
           type: rule.type,
           name: rule.name,
           scopeNodeId: rule.scopeNodeId,
+          ...(parsed.data.type === 'demand_mdi'
+            ? { source: parsed.data.source ?? { mode: 'sum' } }
+            : {}),
         },
       });
       return rule;
@@ -114,7 +117,14 @@ export class AlarmRulesController {
         action: 'alarm_rule_update',
         targetType: 'alarm_rule',
         targetId: rule.id,
-        detail: { type: rule.type, name: rule.name, revision: rule.revision },
+        detail: {
+          type: rule.type,
+          name: rule.name,
+          revision: rule.revision,
+          ...(parsed.data.type === 'demand_mdi'
+            ? { source: parsed.data.source ?? { mode: 'sum' } }
+            : {}),
+        },
       });
       return rule;
     }
@@ -150,7 +160,7 @@ export class AlarmRulesController {
       actor,
       this.siteOf(q),
     );
-    const onlyEnabled = parsed.data.priority === undefined;
+    const onlyEnabled = parsed.data.priority === undefined && parsed.data.source === undefined;
     const action = onlyEnabled
       ? parsed.data.enabled
         ? 'alarm_rule_enable'
@@ -169,6 +179,9 @@ export class AlarmRulesController {
           : {}),
         ...(parsed.data.priority !== undefined
           ? { priority: { from: before.priority, to: rule.priority } }
+          : {}),
+        ...(parsed.data.source !== undefined
+          ? { source: { from: before.doc?.['source'] ?? { mode: 'sum' }, to: parsed.data.source } }
           : {}),
       },
     });

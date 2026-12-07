@@ -206,7 +206,11 @@ paths:
     patch:
       summary: Enable or disable a rule and change its priority (engineer; audited; also built-in rules)
       description: |
-        Body `{enabled?, priority?}`. A built-in rule (id like `sys.comm_lost`) is stored as an override row.
+        Body `{enabled?, priority?, source?}`. A built-in rule (id like `sys.comm_lost`) is stored as an override row.
+        `source` (`{mode: 'sum'}` or `{mode: 'meter', deviceId}`) applies to demand_mdi rule documents only (400 on any
+        other rule). The same field is part of the demand_mdi rule document of POST and PUT. Sum (default, also when
+        absent) adds every incomer covering the rule's node; a pinned meter must exist, belong to the rule's site, not be
+        retired and sit under the rule's node (400 otherwise). Audited.
         Optional `If-Match` revision (412-style conflict is a 409).
       parameters:
         - name: id
