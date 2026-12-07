@@ -3,6 +3,9 @@ import type {
   AlarmHistoryPage,
   AlarmRule,
   AlarmRuleCreate,
+  AlarmRulePatch,
+  AlarmRuleV2Dto,
+  AlarmRulesV2Response,
   AlarmRuleUpdate,
   AlarmRulesResponse,
   AlarmsActiveResponse,
@@ -272,6 +275,26 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
+    }),
+  /** The v2 list: rule documents (demand rules with `doc.source`) and built-in rules, with `unresolvedReason`. */
+  alarmRulesAll: (siteId?: string, signal?: AbortSignal) =>
+    request<AlarmRulesV2Response>('/alarms/rules', { siteId, include: 'all' }, { signal }),
+  /** A rule document (`type: 'demand_mdi'` and `source` for a demand rule). 400 names a bad pinned meter. */
+  createAlarmRuleDoc: (doc: unknown) =>
+    request<AlarmRuleV2Dto>('/alarms/rules', undefined, send('POST', doc)),
+  /** Replaces the document of a document rule; `revision` goes in If-Match. */
+  replaceAlarmRuleDoc: (id: string, doc: unknown, revision: number) =>
+    request<AlarmRuleV2Dto>(`/alarms/rules/${enc(id)}`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(doc),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
+    }),
+  /** `enabled`, `priority` and (demand rules) `source` of any rule. */
+  patchAlarmRule: (id: string, body: AlarmRulePatch, revision: number) =>
+    request<AlarmRuleV2Dto>(`/alarms/rules/${enc(id)}`, undefined, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
     }),
   deleteAlarmRule: (id: string) =>
     request<{ ok: boolean }>(`/alarms/rules/${enc(id)}`, undefined, send('DELETE')),

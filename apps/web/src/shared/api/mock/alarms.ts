@@ -9,6 +9,7 @@ import {
   type AlarmKind,
   type AlarmRule,
 } from '@qtech-ems/contracts';
+import { resetMockRuleDocs } from './alarmRuleDocs';
 import * as engine from './engine';
 
 /**
@@ -117,6 +118,7 @@ function init(): void {
 
 /** Test helper: back to the seeded state. */
 export function resetMockAlarms(): void {
+  resetMockRuleDocs();
   ready = false;
   pending = new Map();
   recovering = new Map();
