@@ -333,3 +333,52 @@ describe('planNodeEnergy: own Total plus transformer incomers', () => {
     expect(p.total).toBe(100 + 55);
   });
 });
+
+describe('NodeEnergyService: a second live Total under one parent is a duplicate', () => {
+  const T0 = new Date('2025-03-10T19:00:00Z');
+  const dup = layoutHierarchy([
+    n('plant', null, 'site'),
+    n('t1', 'plant', 'meter', { deviceId: 'd-t1', isTotal: true }),
+    n('t2', 'plant', 'meter', { deviceId: 'd-t2', isTotal: true }),
+    n('m', 'plant', 'meter', { deviceId: 'd-m' }),
+  ]);
+  const ids: Record<string, number> = { 'd-t1': 1, 'd-t2': 2, 'd-m': 3 };
+  const rec = (tag: number, wh: number): EnergyRecord => ({
+    tag_id: tag,
+    ts: T0,
+    energy: String(wh),
+    n_ok: '60',
+    n_gap: '0',
+    n_reset: '0',
+    minutes: '60',
+    expected_minutes: '60',
+    complete: true,
+  });
+
+  it('childrenTotal and unmeteredTotal ignore the duplicate (no negative unmetered part)', async () => {
+    const hist = {
+      listDevices: async () =>
+        Object.keys(ids).map((id) => ({ id, name: id, enabled: true, unit_id: ids[id] })),
+      findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
+        pairs.map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
+      energy: async () => [rec(1, 100_000), rec(2, 100_000), rec(3, 40_000)],
+    } as unknown as HistoryRepository;
+    const repo = {
+      siteExists: async () => true,
+      listSiteIds: async () => ['s1'],
+      getCurrent: async () => ({ revision: 1, nodes: dup }),
+    } as unknown as HierarchyRepository;
+    const r = await new NodeEnergyService(repo, hist).nodeEnergy({
+      tagKey: 'e_act_del',
+      from: T0,
+      to: new Date(T0.getTime() + 3_600_000),
+      grain: 'hour',
+      deviceIds: [],
+    });
+    expect(r.nodes.find((x) => x.nodeId === 'plant')).toMatchObject({
+      total: 100,
+      childrenTotal: 40,
+      unmeteredTotal: 60,
+    });
+  });
+});

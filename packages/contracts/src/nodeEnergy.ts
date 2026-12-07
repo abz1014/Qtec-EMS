@@ -79,13 +79,24 @@ export function makeNodeLayout(
     kids.find(
       (k) => k.kind === "meter" && k.isTotal && k.deviceId && !isRetired(k),
     ) ?? null;
+  /**
+   * A live Total that is not the chosen one: two live Totals under one parent are duplicates of that node, only the
+   * first counts (it is never a contributor, so it cannot make the node's "unmetered" part negative).
+   */
+  const isDuplicateTotal = (k: NodeLike, skip: NodeLike | null) =>
+    skip !== null &&
+    k !== skip &&
+    k.kind === "meter" &&
+    k.isTotal &&
+    !!k.deviceId &&
+    !isRetired(k);
   /** Contributors below `id` for a parent that is already measured by an incomer: no nested incomers. */
   const leavesBelow = (id: string, skip: NodeLike | null, seen: Set<string>): NodeLike[] => {
     if (seen.has(id)) return [];
     seen.add(id);
     const out: NodeLike[] = [];
     for (const k of kidsOf(id)) {
-      if (k === skip || isRetired(k)) continue;
+      if (k === skip || isRetired(k) || isDuplicateTotal(k, skip)) continue;
       if (!isDiagram(k)) out.push(k);
       else out.push(...leavesBelow(k.id, totalMeter(kidsOf(k.id)), seen));
     }
@@ -96,7 +107,7 @@ export function makeNodeLayout(
     seen.add(id);
     const out: NodePart[] = [];
     for (const k of kidsOf(id)) {
-      if (k === skip || isRetired(k)) continue;
+      if (k === skip || isRetired(k) || isDuplicateTotal(k, skip)) continue;
       if (!isDiagram(k)) out.push({ inc: null, leaves: [k] });
       else {
         const inc = totalMeter(kidsOf(k.id));
@@ -161,7 +172,7 @@ export function incomerDeviceIds(
  * - a retired Total covers nothing;
  * - two live Totals under one parent are duplicates of that node: the first live one counts and covers the later
  *   one (parallel feeds are separate nodes);
- * - otherwise a Total does not cover a sibling Total (two incomers of one transformer), and different
+ * - otherwise a Total does not cover a sibling Total, and different
  *   transformers never cover each other.
  * Uses direct children and parent links only. Children keep the order of `nodes`.
  */
@@ -196,7 +207,7 @@ export function totalNodeIdsCovering(
       if (
         k.id !== nodeId &&
         live(k) &&
-        // a total never covers a sibling total (two incomers of one transformer, say)
+        // a total never covers a sibling total
         !(isTotal && k.parentId === node.parentId)
       )
         out.push(k.id);
