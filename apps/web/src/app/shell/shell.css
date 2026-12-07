@@ -592,11 +592,11 @@
 }
 
 /*
- * Narrow screens (X3.1a, A8): below 1100 px the one-row bar needs up to 1070 px (brand + 7 tabs + status
- * cluster) and was clipped, so the tab row sits on its own second row and scrolls sideways inside the top bar.
- * 1100 px and wider (including 1366 and 1920) keep the single row untouched.
+ * Narrow screens (X3.1a, A8): below 1280 px the one-row bar (brand + 7 tabs + status cluster, up to 1070 px
+ * with local fonts, more with wider ones) has too little headroom and was clipped, so the tab row sits on its own second row and scrolls sideways inside the top bar.
+ * 1280 px and wider (including 1366 and 1920) keep the single row untouched.
  */
-@media (max-width: 1099px) {
+@media (max-width: 1279px) {
   .ems-v2 #topbar {
     height: auto;
     flex-wrap: wrap;
