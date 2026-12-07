@@ -58,8 +58,9 @@ function nodeEnergy(q: URLSearchParams) {
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
   );
-  // like the API: historical energy keeps retired meters (DOC-003)
-  const plan = planNodeEnergy(nodes, (d) => amounts.get(d));
+  // like the API: retired meters are never counted (owner decision 2026-12-04)
+  const retired = new Set(h.retired.map((d) => d.id));
+  const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter(Boolean));
   const out: NodeEnergy = {
     siteId: filter.length > 0 ? null : h.siteId,

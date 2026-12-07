@@ -28,11 +28,6 @@ export interface SiteDir {
   loadedAt: number;
 }
 
-/** The hook P1 adds to `HierarchyService`: in-process, called after a successful save or import. */
-interface HierarchySavedHook {
-  onSaved?: (listener: () => void) => () => void;
-}
-
 const isEnabled = (dir: SiteDir, id: string): boolean => dir.devices.get(id)?.enabled === true;
 
 @Injectable()
@@ -49,12 +44,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    // TODO(P1): `HierarchyService.onSaved` is added by P1 (W1 polish A). Until it is on main this finds no hook and
-    // the cache falls back to SCOPE_CACHE_TTL_MS; the shim below is then the whole integration. Remove the cast once
-    // P1 has merged.
-    const hook = (this.hierarchy as unknown as HierarchySavedHook).onSaved;
-    if (typeof hook === 'function')
-      this.unsubscribe = hook.call(this.hierarchy, () => this.invalidate());
+    this.unsubscribe = this.hierarchy.onSaved(() => this.invalidate());
   }
 
   onModuleDestroy(): void {
@@ -133,7 +123,8 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
    * The total meter of a node (or of the site when null): its own meter, else the single `isTotal` meter below it,
    * looking through supply and transformer nodes (site -> supply -> transformer -> incomer). null when there is none
    * or when it is ambiguous (several totals).
-   * TODO(P1): replace with the contracts node layout helper (makeNodeLayout, #140) once it is on main.
+   * Not `makeNodeLayout` (#140): that helper sums the incomers of a supply with several transformers, a rule needs one
+   * meter, so several totals stay ambiguous here (see the follow-up in the PR notes).
    */
   totalMeter(dir: SiteDir, nodeId: string | null): string | null {
     const node = nodeId

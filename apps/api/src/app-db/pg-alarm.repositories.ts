@@ -564,7 +564,11 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     return out;
   }
 
-  async occurrenceCounts(siteId: string): Promise<Map<string, number>> {
+  async occurrenceCounts(
+    siteId: string,
+    opts: { deviceIds?: readonly string[] } = {},
+  ): Promise<Map<string, number>> {
+    const byDevice = opts.deviceIds !== undefined;
     const rows = await this.db.query<{
       rule_id: string | null;
       device_id: string;
@@ -572,8 +576,9 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
       n: string;
     }>(
       `SELECT rule_id::text AS rule_id, device_id, level, COUNT(*) AS n FROM alarm
-        WHERE site_id = $1 GROUP BY rule_id, device_id, level`,
-      [siteId],
+        WHERE site_id = $1${byDevice ? ' AND device_id = ANY($2::text[])' : ''}
+        GROUP BY rule_id, device_id, level`,
+      byDevice ? [siteId, [...(opts.deviceIds ?? [])]] : [siteId],
     );
     return new Map(rows.map((r) => [`${r.rule_id ?? ''}|${r.device_id}|${r.level}`, Number(r.n)]));
   }

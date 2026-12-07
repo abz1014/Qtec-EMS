@@ -1,0 +1,197 @@
+import type { EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import { siteDate } from '@/design/gadget';
+import { sitePartsOf } from '@/features/energy/model';
+import type { EnergyGrain } from '@/shared/api/types';
+
+export type Cell = string | number | null;
+
+export interface ReportKpi {
+  l: string;
+  v: string;
+  u: string;
+  n?: string;
+}
+
+export type ReportChart =
+  | {
+      kind: 'bar' | 'line' | 'stackedBar';
+      categories: string[];
+      series: { name: string; data: (number | null)[]; color?: string }[];
+      yName: string;
+      unit?: string;
+      limit?: { value: number; label: string };
+      legend?: boolean;
+    }
+  | { kind: 'hbar'; categories: string[]; values: number[]; unit: string };
+
+/** What a report document shows: the same shape for the real Energy Usage and for the sample bodies. */
+export interface ReportView {
+  kpis: ReportKpi[];
+  chart: ReportChart;
+  headers: string[];
+  rows: Cell[][];
+  totalRow?: Cell[];
+  sub?: { title: string; headers: string[]; rows: Cell[][] };
+  /** Plain-language data-quality notes (retired meters, gaps); empty when everything is complete. */
+  notes: string[];
+}
+
+export interface ReportMeta {
+  title: string;
+  preview: boolean;
+  siteName: string;
+  /** "Generated 03 Dec 2026 21:16 (Pakistan Time)" */
+  generatedText: string;
+  sourcesText: string;
+  periodText: string;
+  rollupText: string;
+}
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+
+/** Bucket label of the report tables and charts: "09:00", "04 Nov", "Nov" (mockup `labelOf`). */
+export function bucketText(
+  ms: number,
+  grain: EnergyGrain,
+  opts: { multiDay?: boolean; multiYear?: boolean } = {},
+): string {
+  const p = sitePartsOf(ms);
+  if (grain === 'hour')
+    return opts.multiDay ? `${p2(p.d)} ${MON[p.m]} ${p2(p.h)}:00` : `${p2(p.h)}:00`;
+  if (grain === 'day') return `${p2(p.d)} ${MON[p.m]}`;
+  return opts.multiYear ? `${MON[p.m]} ${p.y}` : MON[p.m]!;
+}
+
+export const rollupText = (g: EnergyGrain) =>
+  g === 'hour' ? 'Hourly' : g === 'day' ? 'Daily' : 'Monthly';
+
+/** "Thu 03 Dec 2026 21:16" in site time, for the Generated line and Saved Reports. */
+export function dateTimeText(ms: number): string {
+  const p = sitePartsOf(ms);
+  return `${siteDate(ms)} ${p2(p.h)}:${p2(new Date(ms + 5 * 3_600_000).getUTCMinutes())}`;
+}
+
+/** Table cell text of the mockup: integers plain, others to 3 decimals under 10 and 1 above. */
+export function cellText(c: Cell): string {
+  if (c === null) return '-';
+  if (typeof c === 'string') return c;
+  const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
+  return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+}
+
+export const kwhText = (v: number | null, dp = 0): string =>
+  v === null
+    ? '—'
+    : v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+
+/** What the Energy cost tile shows. */
+export type CostTile =
+  | { state: 'value'; total: number; note: string }
+  | { state: 'unset' }
+  /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
+  | { state: 'na' }
+  | { state: 'loading' };
+
+const sumOrNull = (xs: (number | null)[]): number | null => {
+  const some = xs.filter((x): x is number => x !== null);
+  return some.length ? some.reduce((a, b) => a + b, 0) : null;
+};
+
+/**
+ * Display model of a saved or generated Energy Usage document. Totals are the energy service's own numbers
+ * (`sources[].total`, one per selected source; an ancestor wins so sources never overlap); the per-period
+ * column only adds the sources' bucket values. Retired meters never reach the document (the resolver drops them).
+ */
+export function energyView(
+  doc: EnergyUsageReportDoc,
+  cost: CostTile,
+  factorKgPerKwh: number | null | undefined,
+  /** True when the ticked sources overlapped; they were pruned (ancestor wins), so the total is right and a note says so. */
+  overlap = false,
+): ReportView {
+  const grain = doc.rollup;
+  const from = Date.parse(doc.period.from);
+  const to = Date.parse(doc.period.to);
+  const multiDay = grain === 'hour' && to - from > 86_400_000;
+  const multiYear = grain === 'month' && sitePartsOf(from).y !== sitePartsOf(to - 1).y;
+  let bins = doc.buckets.map((b) => ({
+    label: bucketText(Date.parse(b.ts), grain, { multiDay, multiYear }),
+    v: sumOrNull(b.values),
+  }));
+  while (bins.length > 0 && bins[bins.length - 1]!.v === null) bins = bins.slice(0, -1);
+
+  const total = sumOrNull(doc.sources.map((s) => s.total));
+  const peak = bins.reduce<{ label: string; v: number } | null>(
+    (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
+    null,
+  );
+  const unitWord = grain;
+  const factor = factorKgPerKwh ?? doc.emissionFactorKgPerKwh ?? null;
+  const kpis: ReportKpi[] = [
+    { l: 'Total energy', v: kwhText(total), u: 'kWh' },
+    {
+      l: `Average per ${unitWord}`,
+      v: kwhText(total !== null && bins.length ? total / bins.length : total === null ? null : 0),
+      u: 'kWh',
+    },
+    { l: `Highest ${unitWord}`, v: peak ? kwhText(peak.v) : '-', u: 'kWh', n: peak?.label ?? '' },
+    cost.state === 'value'
+      ? { l: 'Energy cost', v: kwhText(cost.total), u: 'PKR', n: cost.note }
+      : {
+          l: 'Energy cost',
+          v: cost.state === 'loading' ? '…' : '—',
+          u: 'PKR',
+          n:
+            cost.state === 'unset'
+              ? 'Set tariff in Setup'
+              : cost.state === 'na'
+                ? 'Not available for unassigned meters'
+                : '',
+        },
+    {
+      l: 'Carbon',
+      v: factor && total !== null ? kwhText((total * factor) / 1000, 1) : '—',
+      u: 'tCO2e',
+      n: factor ? '' : 'No emission factor set',
+    },
+  ];
+
+  const view: ReportView = {
+    kpis,
+    chart: {
+      kind: 'bar',
+      categories: bins.map((b) => b.label),
+      series: [{ name: 'Energy', data: bins.map((b) => b.v) }],
+      yName: 'kWh',
+      unit: 'kWh',
+      legend: false,
+    },
+    headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
+    rows: bins.map((b) => [
+      b.label,
+      Math.round(b.v ?? 0),
+      total ? +((100 * (b.v ?? 0)) / total).toFixed(1) : 0,
+    ]),
+    totalRow: ['Total', Math.round(total ?? 0), 100],
+    notes: overlap
+      ? [
+          ...doc.notes,
+          'Some selected meters are already included in a parent total and were counted once.',
+        ]
+      : doc.notes,
+  };
+  if (doc.sources.length > 1)
+    view.sub = {
+      title: 'By source',
+      headers: ['Source', 'Energy (kWh)'],
+      rows: doc.sources.map((s) => [s.label, s.total === null ? null : Math.round(s.total)]),
+    };
+  return view;
+}
+
+/** Rows of a view as CSV rows (the total row last). */
+export const csvRows = (v: ReportView): Cell[][] => [
+  ...v.rows,
+  ...(v.totalRow ? [v.totalRow] : []),
+];

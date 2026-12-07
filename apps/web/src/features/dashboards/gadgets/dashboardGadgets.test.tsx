@@ -487,3 +487,29 @@ describe('W4 density helpers', () => {
     ]);
   });
 });
+
+describe('energy_balance on a non-metered node', () => {
+  it('shows an empty state and never calls the balance endpoint', async () => {
+    const h = testHierarchy();
+    h.nodes.push({
+      id: 'tx',
+      parentId: 's',
+      kind: 'transformer',
+      name: 'TX1',
+      deviceId: null,
+      isTotal: false,
+      sortOrder: 99,
+      path: '/tx/',
+      depth: 1,
+    });
+    const calls = stubApi({
+      '/hierarchy': () => h,
+      '/nodes/tx/energy-balance': () => {
+        throw new Error('must not be requested');
+      },
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 'tx' }] }));
+    expect(await screen.findByText(/has no meter/)).toBeInTheDocument();
+    expect(calls.some((u) => u.pathname.includes('energy-balance'))).toBe(false);
+  });
+});

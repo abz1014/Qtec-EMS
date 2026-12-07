@@ -1,0 +1,7 @@
+{
+  "ref": "x-copy-summary",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content"],
+  "limits": { "maskedMaxPct": 3, "unmaskedMaxPct": 8 },
+  "note": "D5: stored private copy of Plant Summary (Private chip line + grid). Gadget bodies come from D1/D4; until both merge they are masked placeholders, so only the masked limit gates here."
+}

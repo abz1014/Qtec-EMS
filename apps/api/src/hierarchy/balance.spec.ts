@@ -76,7 +76,11 @@ describe('BalanceService numbers', () => {
   });
   const tagIds: Record<string, number> = { 'd-inc': 1, 'd-a1': 2, 'd-x': 3, 'd-y': 4, 'd-m': 5 };
 
-  const make = (rows: EnergyRecord[], unitOf: (d: string) => string = () => 'Wh') => {
+  const make = (
+    rows: EnergyRecord[],
+    unitOf: (d: string) => string = () => 'Wh',
+    disabled: string[] = [],
+  ) => {
     const hist = {
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs
@@ -89,7 +93,7 @@ describe('BalanceService numbers', () => {
             is_counter: true,
           })),
       energy: async () => rows,
-      listDevices: async () => [],
+      listDevices: async () => disabled.map((id) => ({ id, name: id, enabled: false })),
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,
@@ -123,6 +127,29 @@ describe('BalanceService numbers', () => {
     ]);
     expect(r.summary).toMatchObject({ residualPct: 5, coveredBuckets: 1, quality: 'good' });
     expect(r.warnings).toEqual(['child "empty" has no meter below it']);
+  });
+
+  it('a retired (disabled) meter is never counted, past periods included (owner decision 2026-12-04)', async () => {
+    // d-x and d-y (area-2) are retired: area-2 has nothing left, the incomer is compared with area-1 and m only
+    const r = await make(
+      [
+        rec(1, T0, 100_000),
+        rec(2, T0, 40_000),
+        rec(3, T0, 25_000),
+        rec(4, T0, 25_000),
+        rec(5, T0, 5_000),
+      ],
+      () => 'Wh',
+      ['d-x', 'd-y'],
+    ).balance('plant', q);
+    expect(r.series[0]).toMatchObject({ incomerKwh: 100, childrenKwh: 45, residualKwh: 55 });
+    expect(r.children.find((c) => c.nodeId === 'area-2')).toMatchObject({ kind: 'unmeasured' });
+    // a retired incomer is ignored too: nothing is left to compare with
+    const noInc = await make([rec(1, T0, 100_000), rec(2, T0, 40_000)], () => 'Wh', [
+      'd-inc',
+    ]).balance('plant', q);
+    expect(noInc.incomer).toBeNull();
+    expect(noInc.series[0]!.residualKwh).toBeNull();
   });
 
   it('marks a bucket partial when a child is missing or incomplete, missing without an incomer', async () => {
