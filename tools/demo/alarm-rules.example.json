@@ -1,0 +1,45 @@
+{
+  "_comment": "EXAMPLE ONLY. Alarm rule documents (AlarmRuleDocSchema, schemaVersion 1) for the demo, created by seed-demo.ps1 -Steps AlarmRules through POST /api/v1/alarms/rules. Scope 'all' = every enabled meter. Rules are matched by name, so re-running the step skips the ones that already exist. Replace the tags and setpoints with your own.",
+  "rules": [
+    {
+      "type": "threshold",
+      "name": "Demo: phase voltage high",
+      "priority": "high",
+      "tagKey": "v_an",
+      "unit": "V",
+      "nominal": 230,
+      "levels": {
+        "hi": { "setpoint": 245, "priority": "medium" },
+        "hihi": { "setpoint": 253, "priority": "high" },
+        "lo": { "setpoint": 215, "priority": "medium" },
+        "lolo": { "setpoint": 207, "priority": "high" }
+      },
+      "deadband": { "pct": 1 },
+      "delayOnS": 5,
+      "delayOffS": 10
+    },
+    {
+      "type": "pf_min",
+      "name": "Demo: power factor low",
+      "priority": "medium",
+      "min": 0.9,
+      "lagOnly": true,
+      "minLoadKw": 5,
+      "delayOnS": 60,
+      "delayOffS": 60
+    },
+    {
+      "type": "stale",
+      "name": "Demo: voltage reading stale",
+      "priority": "low",
+      "tagKey": "v_an",
+      "maxAgeS": 60
+    },
+    {
+      "type": "comm_loss",
+      "name": "Demo: meter communication lost",
+      "priority": "high",
+      "delayOnS": 10
+    }
+  ]
+}
