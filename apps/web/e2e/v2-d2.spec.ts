@@ -1,11 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 // D2: the plant gadgets (ranking, ranking by day, heat maps, sankey, status table) on the redesign shell, in
 // fixture mode (the mockup's demo plant).
 const BASE = '?ui=v2&fixture=mockup';
-// The fixture plant's data ends at this instant (as in the reference shots).
-const CLOCK = new Date('2026-12-03T21:16:29+05:00');
 const PAGES = [
   ['ranking', '/dashboards/plant-energy/ranking', '.pl-rank'],
   ['heatmaps', '/dashboards/plant-energy/heatmaps', '.pl-hm, .pl-mult'],
@@ -15,7 +14,7 @@ const PAGES = [
 
 test.describe('v2 plant gadgets', () => {
   test.beforeEach(async ({ page }) => {
-    await page.clock.install({ time: CLOCK });
+    await freezeMockupClock(page);
   });
 
   for (const [name, path, body] of PAGES) {

@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { freezeMockupClock } from './support/clock';
 import { expect, test, type Page } from './support/test';
 
 // K2: Setup > Tariff and Setup > Weather location (redesign shell, mock API).
@@ -17,6 +18,10 @@ async function noOverflow(page: Page) {
 }
 
 test.describe('K2 tariff', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
   test('engineer sets TOU rates and sees last month cost', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(TARIFF);

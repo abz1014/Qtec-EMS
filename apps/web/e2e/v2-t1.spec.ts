@@ -1,15 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 // T1: the redesign trends tab (system trends, builder, alarm window link). Runs on the mockup demo site, whose
-// data ends at 03 Dec 2026 14:00 PKT, so every test pins the browser clock there.
-const NOW = new Date('2026-12-03T09:00:00Z');
+// data ends on 03 Dec 2026, so every test pins the browser clock there (support/clock.ts).
 const FROM = Date.UTC(2026, 11, 3, 7, 36); // 12:36 PKT
 const TO = Date.UTC(2026, 11, 3, 9, 36); // 14:36 PKT
 const url = (path: string) => `${path}${path.includes('?') ? '&' : '?'}ui=v2&fixture=mockup`;
 
 test.beforeEach(async ({ page }) => {
-  await page.clock.install({ time: NOW });
+  await freezeMockupClock(page);
 });
 
 const canvas = (page: Page) => page.locator('#content canvas').first();
@@ -36,7 +36,7 @@ test.describe('trends v2', () => {
     await page.goto(url('/trends/site-load'));
     await expect(page.getByRole('heading', { level: 2, name: 'Site Load' })).toBeVisible();
     await expect(page.locator('.g-sub')).toHaveText(
-      '02 Dec 2026 15:00 – 03 Dec 2026 14:00 (Pakistan Time)',
+      '02 Dec 2026 22:00 – 03 Dec 2026 21:16 (Pakistan Time)',
     );
     await expect(canvas(page)).toBeVisible();
     await expect(page.locator('.trends-chip').first()).toContainText('Site load');
@@ -108,7 +108,7 @@ test.describe('trends v2', () => {
     await expect(canvas(page)).toBeVisible();
     // Leaving the window for a preset period works and the link is no longer applied.
     await period.selectOption('last_24h');
-    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 15:00');
+    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 22:00');
   });
 
   test('bad values in the link are ignored', async ({ page }) => {

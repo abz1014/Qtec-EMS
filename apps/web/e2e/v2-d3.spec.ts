@@ -1,13 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 // D3: the operations gadgets (Site Now, load profile, power quality, balance, data health) in fixture mode.
-const CLOCK = new Date('2026-12-03T21:16:29+05:00');
 const url = (item: string) => `/dashboards/operations/${item}?ui=v2&fixture=mockup`;
 
 async function open(page: Page, item: string, width = 1366, height = 768) {
   await page.setViewportSize({ width, height });
-  await page.clock.install({ time: CLOCK });
+  await freezeMockupClock(page);
   await page.goto(url(item));
 }
 async function clean(page: Page) {
