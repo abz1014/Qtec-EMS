@@ -217,3 +217,23 @@ describe('stored occurrence counts', () => {
     expect(dto.occurrences).toBe(4);
   });
 });
+
+describe('stored occurrence counts', () => {
+  it('limits the count query to the devices on the page', async () => {
+    const occurrenceCounts = jest.fn(async (_s: string, _o: unknown) => new Map([['|m1|', 4]]));
+    const svc = new AlarmsService(
+      { occurrenceCounts, pickupCounts: async () => new Map() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        liveOf: () => undefined,
+        names: () => ({ deviceName: () => null, nodePath: () => null, knownDevice: () => true }),
+      } as never,
+    );
+    const [dto] = await (svc as any).toDtos('s1', [rec('threshold'), rec('frequency')]);
+    expect(occurrenceCounts).toHaveBeenCalledWith('s1', { deviceIds: ['m1'] });
+    expect(dto.occurrences).toBe(4);
+  });
+});
