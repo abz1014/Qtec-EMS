@@ -1,9 +1,12 @@
 import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { safeParseDashboardDoc, siteMidnight, type DashboardDoc } from '@qtech-ems/contracts';
 import { DashboardGrid } from './DashboardFrame';
 import { registerV2Gadget } from '../gadgets/registry';
+
+const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const hier = vi.hoisted(() => ({
   state: { data: undefined as unknown, isPending: false, isError: false },
@@ -26,9 +29,11 @@ const doc = (id: string): DashboardDoc =>
 const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
 const wrap = (d: DashboardDoc) =>
   render(
-    <MemoryRouter>
-      <DashboardGrid doc={d} now={NOW} />
-    </MemoryRouter>,
+    <QueryClientProvider client={qc()}>
+      <MemoryRouter>
+        <DashboardGrid doc={d} now={NOW} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 
 describe('hierarchy failure', () => {

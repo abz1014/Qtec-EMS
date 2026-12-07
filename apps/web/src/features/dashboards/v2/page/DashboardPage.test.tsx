@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { DashboardPage } from './DashboardPage';
+
+const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const item = (scope: 'private' | 'system') => ({
   id: scope === 'system' ? 'sys-plant-energy-summary' : 'u-1',
@@ -34,9 +37,11 @@ vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data:
 
 const mount = (docId: string, url = '/') =>
   render(
-    <MemoryRouter initialEntries={[url]}>
-      <DashboardPage docId={docId} />
-    </MemoryRouter>,
+    <QueryClientProvider client={qc()}>
+      <MemoryRouter initialEntries={[url]}>
+        <DashboardPage docId={docId} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 
 describe('DashboardPage', () => {
@@ -81,9 +86,11 @@ describe('save conflicts and revision', () => {
     const view = makeDirty();
     current = { ...item('private'), revision: 5 };
     view.rerender(
-      <MemoryRouter initialEntries={['/?edit=1']}>
-        <DashboardPage docId="u-1" />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter initialEntries={['/?edit=1']}>
+          <DashboardPage docId="u-1" />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     lib.mutate.mockReset();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -112,5 +119,21 @@ describe('save conflicts and revision', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/deleted elsewhere/);
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+  });
+
+  it('Reload with an unreadable current document shows an error and does not adopt its revision', async () => {
+    makeDirty();
+    failWith({ currentRevision: 9 });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    lib.refetch.mockImplementation(async () => {
+      current = { ...item('private'), revision: 9, doc: { nonsense: true } as never };
+      return { data: current };
+    });
+    lib.mutate.mockReset();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(await screen.findByText('Dashboard not found')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(lib.mutate).not.toHaveBeenCalled();
   });
 });

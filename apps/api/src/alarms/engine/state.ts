@@ -287,7 +287,7 @@ export interface AlarmCounts {
   shelved: number;
 }
 export type EngineFrame =
-  | { type: 'alarm'; transition: AlarmTransitionKind; alarm: InstanceSnapshot }
+  | { type: 'alarm'; transition: AlarmTransitionKind | 'update'; alarm: InstanceSnapshot }
   | { type: 'alarm_counts'; counts: AlarmCounts };
 
 export interface EngineOutput {

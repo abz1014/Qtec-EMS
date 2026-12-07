@@ -99,5 +99,18 @@ export function useCostTarget(doc: GadgetDoc, sources: ResolvedGadgetSources) {
   const idsKey = target.state === 'ready' ? JSON.stringify(target.ids) : '[]';
   const ids = useMemo(() => JSON.parse(idsKey) as string[], [idsKey]);
   const state = target.state;
-  return { h, target: useMemo(() => ({ state }), [state]), ids };
+  // A failed hierarchy request with sources selected is an error (with Retry), not "no meters to price".
+  const failed = doc.sources.length > 0 && h.isError;
+  return {
+    h,
+    target: useMemo(() => ({ state }), [state]),
+    ids,
+    failed: failed
+      ? {
+          message:
+            h.error instanceof Error ? h.error.message : 'The hierarchy could not be loaded.',
+          retry: () => void h.refetch(),
+        }
+      : null,
+  };
 }

@@ -125,11 +125,13 @@ export function makeNodeLayout(
 }
 
 /**
- * The incomers (Total meters) that together measure a node, for demand: a meter node is its own device; a node
- * with its own Total is that Total (incomers below it are part of it, never added again); otherwise every incomer
- * of the supplies and transformers below it is summed, and a metered area or feeder contributes its own Total.
- * Plain meters without a Total are not incomers. Retired devices are never returned (a retired Total or incomer
- * is skipped). Unique, sorted. Empty when nothing measures the node as a whole.
+ * The meters that together measure a node as a whole, for demand. Same per-child rule as the energy plan and the
+ * balance plan: a meter node is its own device; a node with its own Total is that Total (everything below it is
+ * part of it, never added again); otherwise one share per direct child, supplies and transformers looked
+ * through: the child's incomer when it has one, else what is measured below it (a metered area or feeder
+ * contributes its own Total, an unmetered one the sum of its live plain meters, recursively). An ancestor and its
+ * descendants never count together. Retired devices are never returned. Unique, sorted. Empty when nothing is
+ * metered below the node.
  */
 export function incomerDeviceIds(
   nodes: readonly NodeLike[],
@@ -155,7 +157,7 @@ export function incomerDeviceIds(
     }
     for (const part of layout.parts) {
       if (part.inc?.deviceId) out.add(part.inc.deviceId);
-      else for (const leaf of part.leaves) if (leaf.kind !== "meter") visit(leaf.id, seen);
+      else for (const leaf of part.leaves) visit(leaf.id, seen);
     }
   };
   visit(nodeId, new Set());

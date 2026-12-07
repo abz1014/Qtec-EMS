@@ -105,6 +105,7 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
             lines: [{ name: 'Power factor', data: model.pf, color: C.series[1]! }],
             yName: 'kWh',
             y2Name: 'Power factor',
+            y2Axis: { min: 0.7, max: 1, interval: 0.05 },
             unit: '',
           }}
         />

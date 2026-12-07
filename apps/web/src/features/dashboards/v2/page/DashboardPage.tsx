@@ -104,8 +104,16 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const reload = async () => {
     const r = await q.refetch();
     const parsed = r.data ? safeParseDashboardDoc(r.data.doc) : null;
-    if (r.data && parsed?.success)
-      setSession({ doc: parsed.data, base: parsed.data, revision: r.data.revision });
+    if (!r.data || !parsed?.success) {
+      // Keep the stale revision: adopting the new one without its document would let Save overwrite it.
+      setError(
+        r.data
+          ? 'The current version of this dashboard could not be read, so it cannot be edited here.'
+          : 'Could not reload this dashboard.',
+      );
+      return;
+    }
+    setSession({ doc: parsed.data, base: parsed.data, revision: r.data.revision });
     setError(null);
     setConflictRev(undefined);
   };

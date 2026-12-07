@@ -4,6 +4,7 @@ import { HierarchyRepository } from '../app-db/app.repositories';
 import { HistoryRepository, TrendRecord } from './history.repository';
 import { TrendService } from './trend.service';
 import {
+  TRENDS_BATCH_CONCURRENCY,
   TrendsBatchService,
   mapLimit,
   parseTrendsBatchQuery,
@@ -55,6 +56,7 @@ const rec = (i: number, avg: number | null): TrendRecord => ({
 function build(
   values: Record<string, (number | null)[]> = {},
   tree: { nodes: typeof nodes; devices: typeof DEVICES } = { nodes, devices: DEVICES },
+  units: Record<string, string> = {},
 ) {
   const tagIds = new Map<string, number>();
   const trendCalls: { tag: number; maxPoints: number }[] = [];
@@ -65,7 +67,7 @@ function build(
       if (key === 'missing' || key === 'i_b') return null;
       const k = `${dev}/${key}`;
       if (!tagIds.has(k)) tagIds.set(k, tagIds.size + 1);
-      return { id: tagIds.get(k)!, unit: key.startsWith('v') ? 'V' : 'W' };
+      return { id: tagIds.get(k)!, unit: units[k] ?? (key.startsWith('v') ? 'V' : 'W') };
     }),
     trend: jest.fn(async (tag: number, _f: Date, _t: Date, maxPoints: number) => {
       trendCalls.push({ tag, maxPoints });
@@ -130,15 +132,18 @@ describe('TrendsBatchService', () => {
     expect(r.series[0]).toMatchObject({ deviceId: 'd-x', unit: 'W' });
   });
 
-  it('excludes retired total meters, non-metered nodes and totals-less nodes', async () => {
+  it('excludes retired total meters and non-metered nodes', async () => {
     const { svc } = build();
-    const r = await svc.batch(q('node:area-3:p_total,node:tx:p_total,node:area-2:p_total'));
-    expect(r.series.map((s) => s.error)).toEqual([
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
-    ]);
+    const r = await svc.batch(q('node:area-3:p_total,node:tx:p_total'));
+    expect(r.series.map((s) => s.error)).toEqual(['no_total_meter', 'no_total_meter']);
     expect(r.series.every((s) => s.points.length === 0 && s.deviceId === null)).toBe(true);
+  });
+
+  it('an unmetered area reads the sum of its live plain meters (same rule as the energy plan)', async () => {
+    const { svc } = build();
+    const r = await svc.batch(q('node:area-2:p_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: 'd-x' });
+    expect(r.series[0]!.error).toBeUndefined();
   });
 
   it('takes the first LIVE total child when a retired total comes first', async () => {
@@ -256,7 +261,7 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     });
     const r = await svc.batch(q('node:site:p_total,node:sup:p_total'));
     for (const series of r.series) {
-      expect(series).toMatchObject({ deviceId: null, unit: 'W', note: 'sum of 2 incomers' });
+      expect(series).toMatchObject({ deviceId: null, unit: 'W', note: 'sum of 2 meters' });
       expect(series.points.map((p) => p.avg)).toEqual([110, null]); // a missing part is null, never a partial sum
       expect(series.points[0]).toMatchObject({ min: null, max: null, nGood: 6 });
     }
@@ -292,6 +297,40 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     const r = await svc.batch(q('node:site:p_total'));
     expect(r.series[0]).toMatchObject({ deviceId: 'd-i1' });
     expect(r.series[0]!.points.map((p) => p.avg)).toEqual([100, 200]);
+  });
+
+  it('incomers that report different units are not added: the series falls back to the plain read', async () => {
+    const { svc } = build(
+      values,
+      { nodes: twoTransformers, devices: [dev('d-i1'), dev('d-i2')] },
+      { 'd-i2/p_total': 'kW' },
+    );
+    const r = await svc.batch(q('node:site:p_total'));
+    expect(r.series[0]).not.toHaveProperty('note');
+    expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
+  });
+
+  it('reads many incomers with at most TRENDS_BATCH_CONCURRENCY queries in flight', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `d-x${i}`);
+    const tree = layoutHierarchy([
+      n('site', null, 'site'),
+      ...ids.map((d, i) => n(`t${i}`, 'site', 'transformer')),
+      ...ids.map((d, i) => n(`i${i}`, `t${i}`, 'meter', { deviceId: d, isTotal: true })),
+    ]);
+    const { svc, history } = build({}, { nodes: tree, devices: ids.map((d) => dev(d)) });
+    let live = 0;
+    let peak = 0;
+    const inner = (history.trend as jest.Mock).getMockImplementation()!;
+    (history.trend as jest.Mock).mockImplementation(async (...a: unknown[]) => {
+      live++;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 2));
+      live--;
+      return inner(...a);
+    });
+    const r = await svc.batch(q('node:site:p_total'));
+    expect(r.series[0]).toMatchObject({ note: 'sum of 10 meters' });
+    expect(peak).toBeLessThanOrEqual(TRENDS_BATCH_CONCURRENCY);
   });
 
   it('a single direct Total behaves as before', async () => {

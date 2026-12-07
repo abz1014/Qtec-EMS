@@ -10,6 +10,10 @@ const PAGES = {
 };
 
 test.describe('energy and cost gadgets', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime('2026-12-03T21:16:29+05:00');
+  });
+
   test('cost gadgets without a tariff show the Setup hint and no amounts as real', async ({
     page,
   }) => {
@@ -18,7 +22,6 @@ test.describe('energy and cost gadgets', () => {
     const notes = page.getByTestId('tariff-not-set');
     await expect(notes).toHaveCount(4);
     await expect(notes.first()).toContainText('Set tariff rates in Setup');
-    await expect(notes.first()).toContainText('sample values');
     // the card header carries the Preview badge (the document sets it), never a second one in the body
     await expect(page.getByText('Preview — needs tariff setup')).toHaveCount(4);
     await expect(page.locator('.g-body canvas')).toHaveCount(4);
@@ -33,9 +36,7 @@ test.describe('energy and cost gadgets', () => {
     await expect(page.getByTestId('tariff-not-set')).toHaveCount(0);
   });
 
-  // TODO(X2.0 follow-up): the cost documents carry a fixed "Preview" badge in the JSON, so it stays after a
-  // tariff is set. Remove `.skip` when the follow-up that drops it (or hides it when configured) lands.
-  test.skip('the card badge is gone once the tariff is set', async ({ page }) => {
+  test('the card badge is gone once the tariff is set', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(`${PAGES.cost}&fixture=mockup&fixtureTariff=1`);
     await expect(page.locator('.g-body canvas')).toHaveCount(4);

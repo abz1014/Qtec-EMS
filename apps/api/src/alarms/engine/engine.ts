@@ -324,10 +324,30 @@ export class AlarmEngineCore {
   ): EngineOutput {
     const out = emptyOutput();
     const rule = this.sysRule('rule_unresolved');
-    if (rule && reason !== undefined) {
-      this.lazyUnit(rule, ruleId).label = reason.charAt(0).toUpperCase() + reason.slice(1);
+    // alarms already active before this call: when their text changes they are re-stored and re-published
+    let renamed: Inst[] = [];
+    if (rule) {
+      // the text follows the current reason: a changed reason replaces it, none (or a resolved rule) resets it
+      const before = this.units.get(`${rule.id}|${ruleId}`);
+      const next =
+        unresolved && reason !== undefined
+          ? reason.charAt(0).toUpperCase() + reason.slice(1)
+          : undefined;
+      if (before && before.label !== next) {
+        renamed = [...before.insts.values()].filter((i) => isActiveState(i.state));
+      }
+      if (next !== undefined) this.lazyUnit(rule, ruleId).label = next;
+      else if (before) delete before.label;
     }
     this.setSystemState('rule_unresolved', ruleId, unresolved, now, out);
+    if (unresolved) {
+      for (const inst of renamed) {
+        if (!isActiveState(inst.state)) continue;
+        const alarm = this.snap(inst);
+        out.commands.push({ kind: 'upsert', instance: alarm, transition: null });
+        out.frames.push({ type: 'alarm', transition: 'update', alarm });
+      }
+    }
     return this.finish(out);
   }
 

@@ -4,9 +4,25 @@
  * hierarchy. Time is driven by hand (`host.now`, `host.tick`) and by jest fake timers where the queue sleeps.
  */
 import type { AlarmV2Dto } from '@qtech-ems/contracts';
-import { AlarmEngineService, QUEUE_HARD_CAP, TICK_MS } from './alarm-engine.service';
+import {
+  AlarmEngineService,
+  DEFAULT_QUEUE_LIMITS,
+  MAX_EXTREME_HISTORY,
+  QUEUE_HARD_CAP,
+  QUEUE_STEP_CAP,
+  TICK_MS,
+} from './alarm-engine.service';
+
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
+
+/** Small queue limits for the ceiling tests (production: 100k jobs, 400k steps, 16 extremes). */
+const CAP = 20;
+const STEPCAP = 60;
+const XMAX = 4;
+const small = (f: { host: AlarmEngineService }): void => {
+  Object.assign(f.host.limits, { hardCap: CAP, stepCap: STEPCAP, maxExtreme: XMAX });
+};
 
 const T0 = Date.UTC(2026, 11, 4, 8, 0, 0);
 const RULE_ID = '11111111-1111-4111-8111-111111111111';
@@ -76,6 +92,8 @@ async function make(
     devices?: string[];
     nodes?: unknown[];
     noWait?: boolean;
+    /** Devices that have no demand tag at all (never report `p_dmd_present`). */
+    noDemandTag?: string[];
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
   } = {},
@@ -168,7 +186,14 @@ async function make(
     { get: jest.fn(async () => ({ v: 1 })), put: jest.fn() } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
-    { listTags: jest.fn(async () => []), eventsSince: jest.fn(async () => []) } as never,
+    {
+      listTags: jest.fn(async (id: string) =>
+        opts.noDemandTag?.includes(id)
+          ? []
+          : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
+      ),
+      eventsSince: jest.fn(async () => []),
+    } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
   );
@@ -592,6 +617,115 @@ describe('AlarmEngineService', () => {
       );
     });
 
+    it('a restored rule_unresolved alarm stores its new text when the reason changes after the restart', async () => {
+      const rowId = '55555555-5555-4555-8555-555555555555';
+      const unresolvedRule = (source?: unknown) =>
+        ruleRec({
+          kind: 'demand_mdi',
+          doc: {
+            schemaVersion: 1,
+            id: RULE_ID,
+            type: 'demand_mdi',
+            name: 'Demand',
+            enabled: true,
+            priority: 'high',
+            scope: { kind: 'all' },
+            delayOnS: 0,
+            delayOffS: 0,
+            ...(source ? { source } : {}),
+          },
+        });
+      const f = await make({
+        rules: [unresolvedRule()],
+        devices: ['m1'],
+        nodes: [],
+        activeRows: [
+          row({
+            id: rowId,
+            kind: 'system',
+            ruleId: systemRuleUuid('sys.rule_unresolved'),
+            deviceId: RULE_ID,
+            level: '',
+            category: 'system_health',
+            priority: 'info',
+            tagKey: null,
+            detail: { ruleName: 'No incomer (Total meter) measures the rule node' },
+          }),
+        ],
+      });
+      expect(f.host.liveOf(rowId)).toBeDefined();
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      f.instances['pickup']!.mockClear();
+      f.setRules([unresolvedRule({ mode: 'meter', deviceId: 'ghost' })]);
+      f.saved();
+      await f.host.requestRebuild();
+      await f.host.flush();
+      const calls = f.instances['pickup']!.mock.calls.map(
+        (c) => c[0] as { id: string; detail: { ruleName: string } },
+      );
+      expect(calls.some((c) => c.id === rowId)).toBe(true);
+      expect(calls.find((c) => c.id === rowId)!.detail.ruleName).toBe(
+        'Pinned meter "ghost" does not exist in the site',
+      );
+    });
+
+    it('a failed tag lookup is not cached: the next rebuild asks again', async () => {
+      const f = await make({
+        rules: [
+          ruleRec({
+            kind: 'demand_mdi',
+            doc: {
+              schemaVersion: 1,
+              id: RULE_ID,
+              type: 'demand_mdi',
+              name: 'D',
+              enabled: true,
+              priority: 'high',
+              scope: { kind: 'all' },
+              delayOnS: 0,
+              delayOffS: 0,
+            },
+          }),
+        ],
+        devices: ['m1'],
+        nodes: [
+          {
+            id: 'site',
+            parentId: null,
+            kind: 'site',
+            name: 'site',
+            deviceId: null,
+            isTotal: false,
+            sortOrder: 0,
+            path: '/site/',
+            depth: 0,
+          },
+          {
+            id: 'i',
+            parentId: 'site',
+            kind: 'meter',
+            name: 'i',
+            deviceId: 'm1',
+            isTotal: true,
+            sortOrder: 0,
+            path: '/site/i/',
+            depth: 0,
+          },
+        ],
+      });
+      const listTags = (f.host as any).history.listTags as jest.Mock;
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      (f.host as any).tagKeysCache.clear();
+      listTags.mockReset();
+      listTags.mockRejectedValueOnce(new Error('db blip'));
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThanOrEqual(1);
+      const n = listTags.mock.calls.length;
+      listTags.mockResolvedValue([{ key: 'p_dmd_present', unit: 'kW', meta: {} }]);
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThan(n); // asked again, not served from a cache
+    });
+
     it('clears a restored "no meters" notice whose rule now resolves', async () => {
       const f = await make({
         activeRows: [
@@ -798,16 +932,16 @@ describe('AlarmEngineService', () => {
     const unresolved = (f: Fixture) =>
       f.host.engine.snapshots().some((x) => x.ruleId === 'sys.rule_unresolved');
 
-    it('sums every incomer by default (no source field = sum), no rule_unresolved', async () => {
+    it('sums every incomer and the unmetered plain meter by default (no source field = sum), no rule_unresolved', async () => {
       const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
-      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2', 'm3'] });
       expect(unresolved(f)).toBe(false);
       const g = await make({
         rules: [demand({ mode: 'sum' })],
         devices: ['m1', 'm2', 'm3'],
         nodes: tree,
       });
-      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
     });
 
     it('leaves a retired incomer out of the sum', async () => {
@@ -818,7 +952,7 @@ describe('AlarmEngineService', () => {
         nodes: tree,
       });
       expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
-      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(engineRule(f).sumDeviceIds).toEqual(['m1', 'm3']);
     });
 
     it('meter mode reads the pinned meter only', async () => {
@@ -855,6 +989,40 @@ describe('AlarmEngineService', () => {
       ).toBe(true);
     });
 
+    it('the alarm text follows a changed reason and falls back to the generic name', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm2' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      const retire = (ids: string[]) =>
+        f.hierarchyRepo.listSiteDevices.mockImplementation(async () =>
+          ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, enabled: !ids.includes(id) })),
+        );
+      retire(['m2']);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m2" is retired');
+      // the pin is removed (sum) while every incomer is retired: still unresolved, other reason
+      retire(['m1', 'm2', 'm3']);
+      f.setRules([demand()]);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).not.toContain('pinned meter');
+      const live = f.host.engine.snapshots().filter((x) => x.ruleId === 'sys.rule_unresolved');
+      expect(live).toHaveLength(1);
+      expect(live[0].ruleName).not.toMatch(/pinned meter/i);
+      // the new text is stored and published, not only held in the engine
+      await f.host.flush();
+      const stored = f.instances['pickup']!.mock.calls.map(
+        (c) => (c[0] as { detail: { ruleName: string }; ruleId: string }).detail.ruleName,
+      ).filter((n) => /meter|incomer/i.test(n));
+      expect(stored[0]).toBe('Pinned meter "m2" is retired');
+      expect(stored[stored.length - 1]).not.toMatch(/pinned meter/i);
+      expect(alarmFrames(f, 'system').map((x) => x.transition)).toContain('update');
+    });
+
     it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
       const f = await make({
         rules: [demand({ mode: 'meter', deviceId: 'ghost' })],
@@ -863,6 +1031,77 @@ describe('AlarmEngineService', () => {
       });
       expect(unresolved(f)).toBe(true);
       expect(f.host.unresolvedReason(RULE_ID)).toMatch(/does not exist in the site/);
+    });
+
+    it('a pinned meter moved out of the rule node later fires rule_unresolved, not the sum', async () => {
+      const scoped = ruleRec({
+        kind: 'demand_mdi',
+        doc: {
+          schemaVersion: 1,
+          id: RULE_ID,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'high',
+          scope: { kind: 'node', id: 't1', includeDescendants: true },
+          source: { mode: 'meter', deviceId: 'm1' },
+          delayOnS: 0,
+          delayOffS: 0,
+        },
+      });
+      const f = await make({ rules: [scoped], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
+      expect(unresolved(f)).toBe(false);
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      // the meter is moved under the other transformer
+      f.hierarchyRepo.getCurrent.mockImplementation(async () => ({
+        revision: 2,
+        nodes: tree.map((x) =>
+          x.id === 'i1' ? { ...x, parentId: 't2', path: '/site/t2/i1/' } : x,
+        ),
+      }));
+      f.saved();
+      await f.host.requestRebuild();
+      expect(engineRule(f).deviceIds).toEqual([]);
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m1" is not under the rule node');
+    });
+
+    it('a summed source that never reports the demand tag fires rule_unresolved naming the meter', async () => {
+      const f = await make({
+        rules: [demand()],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m2'],
+      });
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m2" has no demand reading (p_dmd_present)',
+      );
+      // the rule still evaluates (its reading is unknown), only the cause is named
+      expect(engineRule(f)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
+    });
+
+    it('a source that is merely offline or stale is not unresolved: that is the comm-loss and stale alarms', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      f.feed('m1', 'p_dmd_present', 100);
+      // m2 and m3 never delivered a value (offline): unknown demand for the evaluation, nothing unresolved
+      await f.host.tick(f.now.t + TICK_MS);
+      expect(unresolved(f)).toBe(false);
+      expect(f.host.unresolvedReason(RULE_ID)).toBeNull();
+    });
+
+    it('a single pinned meter without the demand tag is named too', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm1' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m1'],
+      });
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m1" has no demand reading (p_dmd_present)',
+      );
     });
 
     it('has no reason while the rule resolves', async () => {
@@ -908,11 +1147,653 @@ describe('AlarmEngineService', () => {
 
   it('drops and counts state changes past the hard cap instead of growing without bound', async () => {
     const f = await make();
+    small(f);
     (f.host as any).enqueue('stuck', () => new Promise(() => undefined));
-    for (let i = 0; i < QUEUE_HARD_CAP + 5; i++)
-      (f.host as any).enqueue(`w${i}`, async () => undefined);
-    expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+    for (let i = 0; i < CAP + 5; i++) (f.host as any).enqueue(`w${i}`, async () => undefined);
+    expect(f.host.queued()).toBe(CAP);
     expect(f.host.droppedWrites()).toBeGreaterThanOrEqual(5);
+  });
+
+  it('the production queue limits are 100k jobs, 400k steps and 16 history extremes', async () => {
+    expect(QUEUE_HARD_CAP).toBe(100_000);
+    expect(QUEUE_STEP_CAP).toBe(400_000);
+    expect(MAX_EXTREME_HISTORY).toBe(16);
+    const f = await make();
+    expect(f.host.limits).toEqual({ hardCap: 100_000, stepCap: 400_000, maxExtreme: 16 });
+    expect(DEFAULT_QUEUE_LIMITS).toEqual(f.host.limits);
+  });
+
+  describe('per-alarm coalescing of the write queue', () => {
+    /** Blocks the queue head until `release()`: everything queued meanwhile waits. */
+    const gate = async (f: Fixture) => {
+      await f.host.flush();
+      let release!: () => void;
+      const open = new Promise<void>((r) => (release = r));
+      (f.host as any).enqueue('gate', () => open);
+      await new Promise((r) => setImmediate(r)); // the gate job is running now
+      return release;
+    };
+
+    it('keeps one job per alarm: pick-up, ack and drop-out are merged, each with its real time', async () => {
+      const f = await make();
+      const release = await gate(f);
+      for (const n of ['pickup', 'ack', 'dropout', 'recordExtreme']) f.instances[n]!.mockClear();
+      await step(f, 'm1', 'v_an', 150); // pick-up
+      const tPick = f.now.t;
+      await step(f, 'm1', 'v_an', 160);
+      await step(f, 'm1', 'v_an', 170);
+      const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+      (f.host as any).handle(f.host.engine.ack(snap.key, f.now.t + 500));
+      const tAck = f.now.t + 500;
+      await step(f, 'm1', 'v_an', 90); // drop-out
+      const tDrop = f.now.t;
+      // one job for the alarm, however many changes happened
+      const alarmId = (f.host as any).meta.get(snap.key).id as string;
+      const jobs = (f.host as any).queue.filter((j: { alarmId?: string }) => j.alarmId === alarmId);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].steps.map((x: { kind: string }) => x.kind)).toEqual(
+        expect.arrayContaining(['pickup', 'ack', 'dropout']),
+      );
+      expect(f.host.coalescedWrites()).toBeGreaterThanOrEqual(2);
+      expect(f.instances['pickup']).not.toHaveBeenCalled();
+      f.log.length = 0;
+      release();
+      await f.host.flush();
+      const writes = f.log.filter((l) => /^write:(pickup|ack|dropout)$/.test(l));
+      expect(writes).toEqual(['write:pickup', 'write:ack', 'write:dropout']);
+      expect((f.instances['pickup']!.mock.calls[0]![0] as { at: Date }).at.getTime()).toBe(tPick);
+      expect((f.instances['ack']!.mock.calls[0]![1] as { at: Date }).at.getTime()).toBe(tAck);
+      expect(f.instances['dropout']!.mock.calls[0]![1].getTime()).toBe(tDrop);
+      // the latest extreme is stored once, not once per change
+      expect(f.instances['recordExtreme']!.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('a change that arrives while the alarm job runs opens a new job behind it (order kept)', async () => {
+      const f = await make();
+      await step(f, 'm1', 'v_an', 150);
+      await f.host.flush();
+      let release!: () => void;
+      f.instances['pickup']!.mockClear();
+      f.instances['dropout']!.mockImplementationOnce(
+        () => new Promise<null>((r) => (release = () => r(null))),
+      );
+      const jobsOf = () =>
+        (f.host as any).queue.filter((j: { alarmId?: string }) => j.alarmId !== undefined).length;
+      await step(f, 'm1', 'v_an', 90); // drop-out starts and hangs
+      await new Promise((r) => setImmediate(r));
+      expect(jobsOf()).toBe(1);
+      await step(f, 'm1', 'v_an', 150); // the next episode: a new alarm, a new job
+      expect(jobsOf()).toBe(2);
+      release();
+      await f.host.flush();
+      expect(f.instances['pickup']).toHaveBeenCalledTimes(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('at the absolute ceiling a pick-up evicts the oldest closed-episode job (counted); with none left it is refused', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      const closed = 10;
+      const n = CAP - 1; // plus the gate job = at the ceiling
+      for (let i = 0; i < n; i++) {
+        const id = `alarm-${i}`;
+        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void ran.push(id), {
+          creates: id,
+        });
+        if (i < closed)
+          h.enqueueState(id, 'dropout', `dropout ${id}`, async () => void ran.push(`${id}-end`));
+      }
+      expect(f.host.queued()).toBe(CAP);
+      expect(f.host.droppedWrites()).toBe(0);
+      // the next 15 pick-ups: ten evict the closed episodes, five are refused
+      for (let i = 0; i < 15; i++) {
+        const id = `late-${i}`;
+        h.enqueueState(id, 'pickup', `pickup ${id}`, async () => void ran.push(id), {
+          creates: id,
+        });
+      }
+      expect(f.host.queued()).toBe(CAP);
+      expect(f.host.droppedWrites()).toBe(15);
+      // an incident open is held to the same ceiling
+      (f.host as any).enqueue('incident open x', async () => void ran.push('incident'));
+      expect(f.host.queued()).toBe(CAP);
+      expect(f.host.droppedWrites()).toBe(16);
+      release();
+      await f.host.flush(60_000);
+      expect(f.host.queued()).toBe(0);
+      expect(ran).not.toContain('alarm-0');
+      expect(ran).toContain(`alarm-${closed}`);
+      expect(ran).toContain('late-0');
+      expect(ran).not.toContain('late-14');
+      expect(ran).not.toContain('incident');
+      expect(f.host.writeStats()).toMatchObject({ queued: 0, dropped: 16, deadLetters: 0 });
+    }, 60_000);
+
+    it('an evicted pick-up releases the waiters of its row', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      for (let i = 0; i < CAP - 1; i++) {
+        const id = `alarm-${i}`;
+        h.enqueueState(id, 'pickup', `p${i}`, async () => undefined, { creates: id });
+        if (i === 0) h.enqueueState(id, 'dropout', 'd0', async () => undefined);
+      }
+      let settledFirst = false;
+      void f.host.settle(['alarm-0'], 60_000).then(() => (settledFirst = true));
+      h.enqueueState('late', 'pickup', 'late', async () => undefined, { creates: 'late' });
+      await new Promise((r) => setImmediate(r));
+      expect(settledFirst).toBe(true);
+      release();
+      await f.host.flush(60_000);
+    }, 60_000);
+
+    it('ack is never dropped, suppress toggles collapse to the net state, shelve toggles stay (audit rows), nothing is trimmed by age', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      const add = (kind: string, tag = kind) =>
+        h.enqueueState('a', kind, tag, async () => void ran.push(tag));
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (let i = 0; i < 40; i++) add('ack', `ack${i}`);
+      for (let i = 0; i < 30; i++) {
+        add('shelve', `shelve${i}`);
+        add('unshelve', `unshelve${i}`);
+        add('suppress', `suppress${i}`);
+        add('unsuppress', `unsuppress${i}`);
+      }
+      add('shelve', 'shelve-last');
+      add('dropout');
+      expect(f.host.droppedWrites()).toBe(0);
+      release();
+      await f.host.flush();
+      expect(ran.filter((x) => x.startsWith('ack'))).toHaveLength(40);
+      expect(ran.filter((x) => /shelve/.test(x))).toHaveLength(61);
+      expect(ran.filter((x) => /^(shelve|unshelve)/.test(x)).slice(0, 2)).toEqual([
+        'shelve0',
+        'unshelve0',
+      ]);
+      expect(ran.filter((x) => /suppress/.test(x))).toEqual(['unsuppress29']);
+      expect(ran[0]).toBe('pickup');
+      expect(ran[ran.length - 1]).toBe('dropout');
+    });
+
+    it('a replaceable step is replaced by the newer one and lands behind an ack that came in between', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      const add = (kind: string, tag: string) =>
+        h.enqueueState('a', kind, tag, async () => void ran.push(tag));
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      add('refresh', 'refresh1');
+      add('chattering', 'chat1');
+      add('ack', 'ack');
+      add('refresh', 'refresh2');
+      add('extreme_silent', 'silent1');
+      add('extreme_silent', 'silent2');
+      add('chattering', 'chat2');
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack', 'refresh2', 'silent2', 'chat2']);
+    });
+
+    it('extreme steps are not replaced: every one keeps its history row', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (const v of ['x1', 'x2', 'x3'])
+        h.enqueueState('a', 'extreme', v, async () => void ran.push(v));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'x1', 'x2', 'x3']);
+    });
+
+    it('a job with a drop-out only (its pick-up already stored) is never evicted, a whole closed episode is', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      // first in the queue: a drop-out only job, then whole closed episodes
+      h.enqueueState('only-end', 'dropout', 'only-end', async () => void ran.push('only-end'));
+      for (let i = 0; i < CAP - 2; i++) {
+        const id = `c${i}`;
+        h.enqueueState(id, 'pickup', id, async () => void ran.push(id), { creates: id });
+        if (i === 0)
+          h.enqueueState(id, 'dropout', `${id}-end`, async () => void ran.push(`${id}-end`));
+      }
+      expect(f.host.queued()).toBe(CAP);
+      h.enqueueState('late', 'pickup', 'late', async () => void ran.push('late'), {
+        creates: 'late',
+      });
+      expect(f.host.droppedWrites()).toBe(1);
+      release();
+      await f.host.flush(60_000);
+      expect(ran).toContain('only-end');
+      expect(ran).not.toContain('c0');
+      expect(ran).toContain('late');
+    }, 60_000);
+
+    it('new peaks inside the deadband are a silent update, a clearly higher one is a history row', async () => {
+      const f = await make();
+      const release = await gate(f);
+      await step(f, 'm1', 'v_an', 150); // pick-up
+      f.instances['recordExtreme']!.mockClear();
+      for (const v of [151, 152, 153, 160, 161, 175]) await step(f, 'm1', 'v_an', v, 6000);
+      const calls = () => f.instances['recordExtreme']!.mock.calls;
+      release();
+      await f.host.flush();
+      const rows = calls().filter(
+        (c) => (c[2] as { transition?: boolean } | undefined)?.transition !== false,
+      );
+      const silent = calls().filter(
+        (c) => (c[2] as { transition?: boolean } | undefined)?.transition === false,
+      );
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(silent.length).toBeGreaterThanOrEqual(1);
+      expect(f.host.writeStats().extremesMerged).toBeGreaterThanOrEqual(1);
+      // the last value stored is the true final peak
+      const lastCall = calls()[calls().length - 1]!;
+      expect((lastCall[1] as { value: number }).value).toBe(175);
+    });
+
+    it('past MAX_EXTREME_HISTORY history steps the last waiting one is overwritten with the newest peak', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (let i = 1; i <= 40; i++)
+        h.enqueueState('a', 'extreme', `x${i}`, async () => void ran.push(`x${i}`));
+      expect(f.host.writeStats().extremesMerged).toBe(40 - XMAX);
+      release();
+      await f.host.flush();
+      const xs = ran.filter((x) => x.startsWith('x'));
+      expect(xs).toHaveLength(XMAX);
+      expect(xs[xs.length - 1]).toBe('x40'); // the final peak, in place of the last one
+      expect(xs[0]).toBe('x1');
+    });
+
+    it('the total step budget bounds the queue: over it a step is refused unless a closed episode can be evicted', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      h.stepsQueued = STEPCAP; // as if the queue held that many steps
+      h.enqueueState('refused', 'pickup', 'pickup', async () => undefined, { creates: 'refused' });
+      expect(f.host.droppedWrites()).toBe(1);
+      h.stepsQueued = 0;
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      h.stepsQueued = STEPCAP;
+      h.enqueueState('a', 'extreme', 'x', async () => undefined); // a net new step: refused
+      expect(f.host.droppedWrites()).toBe(2);
+      // a replacement adds nothing: it is not held to the ceiling
+      h.enqueueState('a', 'refresh', 'r1', async () => undefined); // refused (new)
+      expect(f.host.droppedWrites()).toBe(3);
+      h.stepsQueued = 0;
+      h.enqueueState('a', 'refresh', 'r1', async () => undefined);
+      h.stepsQueued = STEPCAP;
+      h.enqueueState('a', 'refresh', 'r2', async () => undefined); // replaces r1
+      expect(f.host.droppedWrites()).toBe(3);
+      h.enqueueState('a', 'ack', 'ack', async () => undefined); // an ack joins past the ceiling too
+      expect(f.host.droppedWrites()).toBe(3);
+      h.enqueueState('a', 'dropout', 'dropout', async () => undefined); // a drop-out may still join
+      expect(h.alarmJobs.get('a').steps.map((x: { label: string }) => x.label)).toEqual([
+        'pickup',
+        'r2',
+        'ack',
+        'dropout',
+      ]);
+      h.stepsQueued = 4;
+      release();
+      await f.host.flush();
+      expect(h.stepsQueued).toBe(0);
+    });
+
+    it('at the extreme limit a newer peak goes behind a silent update, so the stored peak never rolls back', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const stored: number[] = [];
+      const ex = (kind: string, v: number) =>
+        h.enqueueState('a', kind, `x${v}`, async () => void stored.push(v));
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      for (let v = 1; v <= XMAX; v++) ex('extreme', v);
+      ex('extreme_silent', 17); // inside the deadband
+      ex('extreme', 30); // a clearly higher peak, the limit is reached
+      release();
+      await f.host.flush();
+      expect(stored[stored.length - 1]).toBe(30);
+      expect(Math.max(...stored)).toBe(30);
+      expect(stored).not.toContain(XMAX); // the last history step made room for it
+    });
+
+    it('a drop-out and an ack are never refused, even when they open a job past the ceiling', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      for (let i = 0; i < CAP - 1; i++) {
+        const id = `p${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      expect(f.host.queued()).toBe(CAP);
+      h.enqueueState('old1', 'dropout', 'dropout old1', async () => void ran.push('dropout old1'));
+      h.enqueueState('old2', 'ack', 'ack old2', async () => void ran.push('ack old2'));
+      h.enqueueState('p0', 'dropout', 'dropout p0', async () => void ran.push('dropout p0')); // joins
+      expect(f.host.droppedWrites()).toBe(0);
+      expect(f.host.queued()).toBe(CAP + 2);
+      release();
+      await f.host.flush(60_000);
+      expect(ran.sort()).toEqual(['ack old2', 'dropout old1', 'dropout p0']);
+    }, 60_000);
+
+    it('after a refused pick-up the later drop-out and ack of that episode are dropped, not queued', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      for (let i = 0; i < CAP - 1; i++) {
+        const id = `p${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      expect(f.host.queued()).toBe(CAP);
+      h.enqueueState('gone', 'pickup', 'gone', async () => undefined, { creates: 'gone' });
+      expect(f.host.droppedWrites()).toBe(1);
+      h.enqueueState('gone', 'ack', 'ack gone', async () => undefined);
+      h.enqueueState('gone', 'dropout', 'dropout gone', async () => undefined);
+      expect(f.host.queued()).toBe(CAP);
+      expect(f.host.droppedWrites()).toBe(3);
+      expect(h.stepsQueued).toBe(CAP - 1);
+      expect(h.unstored.has('gone')).toBe(true); // cleared only with its meta (newMeta, dropMeta)
+      release();
+      await f.host.flush(60_000);
+    }, 60_000);
+
+    it('an evicted episode drops its later steps too', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      h.enqueueState('e0', 'pickup', 'e0', async () => undefined, { creates: 'e0' });
+      h.enqueueState('e0', 'dropout', 'e0-end', async () => undefined);
+      for (let i = 1; i < CAP - 1; i++) {
+        const id = `e${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      h.enqueueState('late', 'pickup', 'late', async () => undefined, { creates: 'late' });
+      expect(f.host.droppedWrites()).toBe(1); // e0 evicted
+      h.enqueueState('e0', 'ack', 'ack e0', async () => undefined);
+      expect(f.host.droppedWrites()).toBe(2);
+      expect(f.host.queued()).toBe(CAP);
+      release();
+      await f.host.flush(60_000);
+    }, 60_000);
+
+    it('the mark of an evicted episode is cleared when a new episode of the same key replaces the meta', async () => {
+      const f = await make();
+      small(f);
+      const h = f.host as any;
+      await step(f, 'm1', 'v_an', 150); // pick-up of episode 1
+      const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+      const oldId = h.meta.get(snap.key).id as string;
+      h.unstored.add(oldId); // as after an eviction
+      await step(f, 'm1', 'v_an', 90); // drop-out
+      await step(f, 'm1', 'v_an', 150); // episode 2 of the same key: new meta
+      const newId = h.meta.get(snap.key).id as string;
+      expect(newId).not.toBe(oldId);
+      expect(h.unstored.has(oldId)).toBe(false);
+      // and the new pick-up does not try to supersede a row that was never stored
+      await f.host.flush();
+      expect(f.instances['ack']).not.toHaveBeenCalledWith(oldId, expect.anything(), null);
+    });
+
+    describe('a changed alarm text is re-stored through the queue as a refresh step', () => {
+      const renamed = async (f: Fixture) => {
+        const h = f.host as any;
+        const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+        h.onUpsert(
+          { kind: 'upsert', instance: { ...snap, ruleName: 'Renamed' }, transition: null },
+          false,
+        );
+        return { h, snap, id: h.meta.get(snap.key).id as string };
+      };
+
+      it('joins the waiting job of the alarm', async () => {
+        const f = await make();
+        const release = await gate(f);
+        await step(f, 'm1', 'v_an', 150); // pick-up waits behind the gate
+        const queued = f.host.queued();
+        const { h, id } = await renamed(f);
+        expect(f.host.queued()).toBe(queued);
+        expect(h.alarmJobs.get(id).steps.map((x: { kind: string }) => x.kind)).toEqual([
+          'pickup',
+          'refresh',
+        ]);
+        f.instances['pickup']!.mockClear();
+        release();
+        await f.host.flush();
+        const names = f.instances['pickup']!.mock.calls.map(
+          (c) => (c[0] as { detail: { ruleName: string } }).detail.ruleName,
+        );
+        expect(names[names.length - 1]).toBe('Renamed');
+      });
+
+      it('opens a new job when none waits', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        const before = f.host.queued();
+        const { h, id } = await renamed(f);
+        expect(f.host.queued()).toBe(before + 1);
+        expect(h.alarmJobs.get(id).steps.map((x: { kind: string }) => x.kind)).toEqual(['refresh']);
+        release();
+        await f.host.flush();
+      });
+
+      it('is dropped (counted) for an alarm id whose row was never stored', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+        const h = f.host as any;
+        h.unstored.add(h.meta.get(snap.key).id);
+        const before = f.host.queued();
+        const dropped = f.host.droppedWrites();
+        await renamed(f);
+        expect(f.host.queued()).toBe(before);
+        expect(f.host.droppedWrites()).toBe(dropped + 1);
+        release();
+        await f.host.flush();
+      });
+
+      it('respects the ceiling: refused when the queue is full and nothing can be evicted', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        small(f);
+        const h = f.host as any;
+        for (let i = 0; i < CAP - 1; i++) {
+          const id = `p${i}`;
+          h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+        }
+        expect(f.host.queued()).toBe(CAP);
+        const dropped = f.host.droppedWrites();
+        await renamed(f);
+        expect(f.host.queued()).toBe(CAP);
+        expect(f.host.droppedWrites()).toBe(dropped + 1);
+        release();
+        await f.host.flush();
+      });
+    });
+
+    it('a whole closed episode is evictable whatever its last step is', async () => {
+      const f = await make();
+      small(f);
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('e0', 'pickup', 'e0', async () => void ran.push('e0'), { creates: 'e0' });
+      h.enqueueState('e0', 'dropout', 'e0-end', async () => void ran.push('e0-end'));
+      h.enqueueState('e0', 'chattering', 'e0-chat', async () => void ran.push('e0-chat'));
+      for (let i = 1; i < CAP - 1; i++) {
+        const id = `e${i}`;
+        h.enqueueState(id, 'pickup', id, async () => void ran.push(id), { creates: id });
+      }
+      h.enqueueState('late', 'pickup', 'late', async () => void ran.push('late'), {
+        creates: 'late',
+      });
+      expect(f.host.droppedWrites()).toBe(1);
+      release();
+      await f.host.flush(60_000);
+      expect(ran).not.toContain('e0');
+      expect(ran).toContain('late');
+    }, 60_000);
+
+    it('a transient failure in the middle of a job resumes at that step, earlier steps do not run again', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      let fails = 2;
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => {
+        ran.push('ack-try');
+        if (fails-- > 0) throw new Error('deadlock');
+      });
+      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack-try', 'ack-try', 'ack-try', 'dropout']);
+      expect(f.host.deadLettered()).toBe(0);
+    });
+
+    it('the pick-up releases the waiters of its row as soon as it is stored, not at the end of the job', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      let openAck!: () => void;
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      h.enqueueState('a', 'ack', 'ack', () => new Promise<void>((r) => (openAck = r)));
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await new Promise((r) => setTimeout(r, 20)); // the pick-up is stored, the ack hangs
+      expect(settled).toBe(true);
+      openAck();
+      await f.host.flush();
+    });
+
+    it('a dead-lettered pick-up also releases its waiters', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      h.enqueueState(
+        'a',
+        'pickup',
+        'pickup',
+        async () => {
+          throw Object.assign(new Error('bad'), { code: '22P02' });
+        },
+        { creates: 'a' },
+      );
+      h.enqueueState('a', 'ack', 'ack', () => new Promise<void>(() => undefined));
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(settled).toBe(true);
+    });
+
+    it('incident writes interleave with coalesced alarm steps in queue order', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueue('incident open', async () => void ran.push('incident open'));
+      h.enqueueState('a', 'ack', 'ack', async () => void ran.push('ack')); // joins the waiting job, ahead of the incident
+      h.enqueueState('b', 'pickup', 'pickup b', async () => void ran.push('pickup b'), {
+        creates: 'b',
+      });
+      h.enqueue('incident close', async () => void ran.push('incident close'));
+      h.enqueueState('b', 'dropout', 'dropout b', async () => void ran.push('dropout b'));
+      expect(f.host.queued()).toBe(1 + 4); // gate, job a, incident open, job b, incident close
+      release();
+      await f.host.flush();
+      expect(ran).toEqual([
+        'pickup',
+        'ack',
+        'incident open',
+        'pickup b',
+        'dropout b',
+        'incident close',
+      ]);
+    });
+
+    it('a setRules reload while a job waits keeps the job and its pending create', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => void ran.push('ack'));
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.queued()).toBe(2);
+      let settled = false;
+      void f.host.settle(['a'], 60_000).then(() => (settled = true));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'ack']);
+      expect(settled).toBe(true);
+    });
+
+    it('a failing step is dead-lettered alone, the later steps of the alarm still run', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      h.enqueueState('a', 'ack', 'ack', async () => {
+        throw Object.assign(new Error('bad'), { code: '22P02' });
+      });
+      h.enqueueState('a', 'dropout', 'dropout', async () => void ran.push('dropout'));
+      release();
+      await f.host.flush();
+      expect(ran).toEqual(['pickup', 'dropout']);
+      expect(f.host.deadLettered()).toBe(1);
+    });
   });
 
   it('polls collector events with a cursor and feeds the engine', async () => {
