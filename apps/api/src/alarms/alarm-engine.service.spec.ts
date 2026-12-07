@@ -1079,15 +1079,90 @@ describe('AlarmEngineService', () => {
       h.stepsQueued = 0;
       h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
       h.stepsQueued = QUEUE_STEP_CAP;
-      h.enqueueState('a', 'ack', 'ack', async () => undefined); // joins: refused
+      h.enqueueState('a', 'extreme', 'x', async () => undefined); // a net new step: refused
       expect(f.host.droppedWrites()).toBe(2);
+      // a replacement adds nothing: it is not held to the ceiling
+      h.enqueueState('a', 'refresh', 'r1', async () => undefined); // refused (new)
+      expect(f.host.droppedWrites()).toBe(3);
+      h.stepsQueued = 0;
+      h.enqueueState('a', 'refresh', 'r1', async () => undefined);
+      h.stepsQueued = QUEUE_STEP_CAP;
+      h.enqueueState('a', 'refresh', 'r2', async () => undefined); // replaces r1
+      expect(f.host.droppedWrites()).toBe(3);
+      h.enqueueState('a', 'ack', 'ack', async () => undefined); // an ack joins past the ceiling too
+      expect(f.host.droppedWrites()).toBe(3);
       h.enqueueState('a', 'dropout', 'dropout', async () => undefined); // a drop-out may still join
-      expect(h.alarmJobs.get('a').steps).toHaveLength(2);
-      h.stepsQueued = 2;
+      expect(h.alarmJobs.get('a').steps.map((x: { label: string }) => x.label)).toEqual([
+        'pickup',
+        'r2',
+        'ack',
+        'dropout',
+      ]);
+      h.stepsQueued = 4;
       release();
       await f.host.flush();
       expect(h.stepsQueued).toBe(0);
     });
+
+    it('at the extreme limit a newer peak goes behind a silent update, so the stored peak never rolls back', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const stored: number[] = [];
+      const ex = (kind: string, v: number) =>
+        h.enqueueState('a', kind, `x${v}`, async () => void stored.push(v));
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      for (let v = 1; v <= MAX_EXTREME_HISTORY; v++) ex('extreme', v);
+      ex('extreme_silent', 17); // inside the deadband
+      ex('extreme', 30); // a clearly higher peak, the limit is reached
+      release();
+      await f.host.flush();
+      expect(stored[stored.length - 1]).toBe(30);
+      expect(Math.max(...stored)).toBe(30);
+      expect(stored).not.toContain(16); // the last history step made room for it
+    });
+
+    it('a drop-out and an ack are never refused, even when they open a job past the ceiling', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      for (let i = 0; i < QUEUE_HARD_CAP - 1; i++) {
+        const id = `p${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      h.enqueueState('old1', 'dropout', 'dropout old1', async () => void ran.push('dropout old1'));
+      h.enqueueState('old2', 'ack', 'ack old2', async () => void ran.push('ack old2'));
+      h.enqueueState('p0', 'dropout', 'dropout p0', async () => void ran.push('dropout p0')); // joins
+      expect(f.host.droppedWrites()).toBe(0);
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP + 2);
+      release();
+      await f.host.flush(60_000);
+      expect(ran.sort()).toEqual(['ack old2', 'dropout old1', 'dropout p0']);
+    }, 60_000);
+
+    it('a whole closed episode is evictable whatever its last step is', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('e0', 'pickup', 'e0', async () => void ran.push('e0'), { creates: 'e0' });
+      h.enqueueState('e0', 'dropout', 'e0-end', async () => void ran.push('e0-end'));
+      h.enqueueState('e0', 'chattering', 'e0-chat', async () => void ran.push('e0-chat'));
+      for (let i = 1; i < QUEUE_HARD_CAP - 1; i++) {
+        const id = `e${i}`;
+        h.enqueueState(id, 'pickup', id, async () => void ran.push(id), { creates: id });
+      }
+      h.enqueueState('late', 'pickup', 'late', async () => void ran.push('late'), {
+        creates: 'late',
+      });
+      expect(f.host.droppedWrites()).toBe(1);
+      release();
+      await f.host.flush(60_000);
+      expect(ran).not.toContain('e0');
+      expect(ran).toContain('late');
+    }, 60_000);
 
     it('a transient failure in the middle of a job resumes at that step, earlier steps do not run again', async () => {
       const f = await make();

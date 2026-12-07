@@ -1047,6 +1047,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const at = new Date(s.extremeAt ?? t.at);
         // a history row only for a peak that clearly beats the last one queued; the others are a silent update
         const last = m.historyExtreme;
+        // Scale of the deadband. A peak exactly at the setpoint AND at 0 gives scale 0: any difference from the last
+        // queued peak then counts (kept on purpose: the first such change is a row, nothing to compare with).
         const scale = Math.abs(value - (s.setpoint ?? 0)) || Math.abs(value);
         if (last === undefined || Math.abs(value - last) >= EXTREME_HISTORY_FRACTION * scale) {
           m.historyExtreme = value;
@@ -1172,10 +1174,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /**
    * State change of one alarm id (one episode). At most one job per alarm id waits in the queue; further changes
    * join it as steps, in order, each keeping its own times (a pick-up its real pick-up time, a drop-out its real
-   * end time). Never dropped: pick-up, drop-out, ack, extreme. Latest-state kinds (refresh, chattering, silent
-   * extreme) replace their earlier step, and shelve/unshelve and suppress/unsuppress collapse to the latest of
-   * the pair (the net state). Jobs are per episode, so the queue is bounded only by the absolute ceiling
-   * (`QUEUE_HARD_CAP`, see `makeRoom`). A job that already started is not
+   * end time). Latest-state kinds (refresh, chattering, silent extreme) replace their earlier step, suppress and
+   * unsuppress collapse to the latest of the pair, and past `MAX_EXTREME_HISTORY` a new peak replaces the last
+   * history step (moved to the end). These add nothing and never meet the ceiling. A drop-out or an ack is never
+   * refused, even opening a job past the ceiling: they are bounded by the number of stored alarms and a drop-out
+   * is what makes an episode evictable. Every other new job or step is subject to the absolute ceiling
+   * (`QUEUE_HARD_CAP`, `QUEUE_STEP_CAP`, see `makeRoom`). A job that already started is not
    * touched, the next change opens a new job behind it. `creates` marks the pick-up: acks wait for it (`settle`).
    */
   private enqueueState(
@@ -1188,33 +1192,43 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const step: Step = { kind, label, run };
     const hit = this.alarmJobs.get(id);
     if (hit && hit.waiting && hit.steps) {
-      this.coalesced += 1;
-      // over the step ceiling only a drop-out (it makes the episode evictable) may still join
-      if (kind !== 'dropout') {
-        if (!this.makeRoom(true)) return;
-        if (this.alarmJobs.get(id) !== hit) return; // the room made was this very job's (a closed episode)
-      }
-      if (kind === 'extreme') {
-        const waiting = hit.steps.filter((x, n) => n >= hit.next && x.kind === 'extreme');
-        if (waiting.length >= MAX_EXTREME_HISTORY) {
-          // keep the true final peak (value, time, phase) in the last history step
-          const last = waiting[waiting.length - 1]!;
-          last.label = step.label;
-          last.run = step.run;
-          this.extremesMerged += 1;
-          return;
-        }
-      }
+      // A step that replaces or overwrites a waiting one adds nothing: only a net new step meets the ceiling.
       const group = TOGGLE_GROUP[kind];
-      if (REPLACEABLE.has(kind) || group) {
+      let net = 1;
+      let removeAt = -1;
+      if (kind === 'extreme') {
+        let seen = 0;
+        for (let i = hit.next; i < hit.steps.length; i++) {
+          if (hit.steps[i]!.kind === 'extreme') {
+            seen += 1;
+            removeAt = i;
+          }
+        }
+        // at the limit the last history step goes and the new peak is queued at the end: nothing behind it
+        // (a silent update of an older value, say) can store a lower peak afterwards
+        if (seen >= MAX_EXTREME_HISTORY) {
+          net = 0;
+          this.extremesMerged += 1;
+        } else removeAt = -1;
+      } else if (REPLACEABLE.has(kind) || group) {
         for (let i = hit.steps.length - 1; i >= hit.next; i--) {
           const k = hit.steps[i]!.kind;
           if (k === kind || (group !== undefined && TOGGLE_GROUP[k] === group)) {
-            hit.steps.splice(i, 1);
-            this.stepsQueued -= 1;
+            removeAt = i;
+            net = 0;
             break;
           }
         }
+      }
+      // drop-out and ack are never refused (bounded by the number of stored alarms)
+      if (net > 0 && kind !== 'dropout' && kind !== 'ack') {
+        if (!this.makeRoom(true)) return;
+        if (this.alarmJobs.get(id) !== hit) return; // the room made was this very job's (a closed episode)
+      }
+      this.coalesced += 1;
+      if (removeAt >= 0) {
+        hit.steps.splice(removeAt, 1);
+        this.stepsQueued -= 1;
       }
       hit.steps.push(step);
       this.stepsQueued += 1;
@@ -1224,7 +1238,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
       return;
     }
-    if (!this.makeRoom()) return;
+    if (kind !== 'dropout' && kind !== 'ack' && !this.makeRoom()) return;
     this.stepsQueued += 1;
     const job: Job = {
       label,
@@ -1349,8 +1363,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Removes the oldest waiting job that holds both a pick-up and a drop-out (a whole, closed episode); false when
-   * there is none. A job with a drop-out only (its pick-up is already stored) is never evicted.
+   * Removes the oldest waiting job that holds both a pick-up and a drop-out (a whole, closed episode, whatever
+   * else it holds); false when there is none. A job with a drop-out only (its pick-up is already stored) is never evicted.
    */
   private evictClosedEpisode(): boolean {
     const i = this.queue.findIndex(
@@ -1358,7 +1372,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         j.waiting &&
         j.steps !== undefined &&
         j.steps.some((x) => x.kind === 'pickup') &&
-        j.steps[j.steps.length - 1]?.kind === 'dropout',
+        j.steps.some((x) => x.kind === 'dropout'),
     );
     if (i < 0) return false;
     const [job] = this.queue.splice(i, 1) as [Job];
