@@ -280,6 +280,45 @@ describe('demand rule source (sum or one pinned meter)', () => {
   });
 });
 
+describe('PUT audits the demand source', () => {
+  const setup = () => {
+    const record = jest.fn(async () => undefined);
+    const rule = { id: RULE, type: 'demand_mdi', name: 'D', revision: 3 };
+    const replaceDoc = jest.fn(async () => rule);
+    const ctl = new AlarmRulesController({ replaceDoc } as Any, { record } as Any);
+    return { record, replaceDoc, ctl, req: { user: { username: 'eng' } } as Any };
+  };
+  const body = (source?: unknown) => ({
+    type: 'demand_mdi',
+    name: 'D',
+    priority: 'high',
+    scope: { kind: 'all' },
+    ...(source ? { source } : {}),
+  });
+
+  it('records the pinned meter', async () => {
+    const { record, ctl, req } = setup();
+    const source = { mode: 'meter', deviceId: 'm2' };
+    await ctl.update(RULE, body(source), undefined, req);
+    expect(record).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'alarm_rule_update',
+        detail: expect.objectContaining({ source }),
+      }),
+    );
+  });
+
+  it('records sum when the document has no source', async () => {
+    const { record, ctl, req } = setup();
+    await ctl.update(RULE, body(), undefined, req);
+    expect(record).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ detail: expect.objectContaining({ source: { mode: 'sum' } }) }),
+    );
+  });
+});
+
 describe('unresolvedReason on the rule DTO', () => {
   const rec = {
     id: RULE,

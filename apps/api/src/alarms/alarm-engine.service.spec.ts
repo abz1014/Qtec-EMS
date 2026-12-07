@@ -92,6 +92,8 @@ async function make(
     devices?: string[];
     nodes?: unknown[];
     noWait?: boolean;
+    /** Devices that have no demand tag at all (never report `p_dmd_present`). */
+    noDemandTag?: string[];
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
   } = {},
@@ -184,7 +186,14 @@ async function make(
     { get: jest.fn(async () => ({ v: 1 })), put: jest.fn() } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
-    { listTags: jest.fn(async () => []), eventsSince: jest.fn(async () => []) } as never,
+    {
+      listTags: jest.fn(async (id: string) =>
+        opts.noDemandTag?.includes(id)
+          ? []
+          : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
+      ),
+      eventsSince: jest.fn(async () => []),
+    } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
   );
@@ -608,6 +617,115 @@ describe('AlarmEngineService', () => {
       );
     });
 
+    it('a restored rule_unresolved alarm stores its new text when the reason changes after the restart', async () => {
+      const rowId = '55555555-5555-4555-8555-555555555555';
+      const unresolvedRule = (source?: unknown) =>
+        ruleRec({
+          kind: 'demand_mdi',
+          doc: {
+            schemaVersion: 1,
+            id: RULE_ID,
+            type: 'demand_mdi',
+            name: 'Demand',
+            enabled: true,
+            priority: 'high',
+            scope: { kind: 'all' },
+            delayOnS: 0,
+            delayOffS: 0,
+            ...(source ? { source } : {}),
+          },
+        });
+      const f = await make({
+        rules: [unresolvedRule()],
+        devices: ['m1'],
+        nodes: [],
+        activeRows: [
+          row({
+            id: rowId,
+            kind: 'system',
+            ruleId: systemRuleUuid('sys.rule_unresolved'),
+            deviceId: RULE_ID,
+            level: '',
+            category: 'system_health',
+            priority: 'info',
+            tagKey: null,
+            detail: { ruleName: 'No incomer (Total meter) measures the rule node' },
+          }),
+        ],
+      });
+      expect(f.host.liveOf(rowId)).toBeDefined();
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      f.instances['pickup']!.mockClear();
+      f.setRules([unresolvedRule({ mode: 'meter', deviceId: 'ghost' })]);
+      f.saved();
+      await f.host.requestRebuild();
+      await f.host.flush();
+      const calls = f.instances['pickup']!.mock.calls.map(
+        (c) => c[0] as { id: string; detail: { ruleName: string } },
+      );
+      expect(calls.some((c) => c.id === rowId)).toBe(true);
+      expect(calls.find((c) => c.id === rowId)!.detail.ruleName).toBe(
+        'Pinned meter "ghost" does not exist in the site',
+      );
+    });
+
+    it('a failed tag lookup is not cached: the next rebuild asks again', async () => {
+      const f = await make({
+        rules: [
+          ruleRec({
+            kind: 'demand_mdi',
+            doc: {
+              schemaVersion: 1,
+              id: RULE_ID,
+              type: 'demand_mdi',
+              name: 'D',
+              enabled: true,
+              priority: 'high',
+              scope: { kind: 'all' },
+              delayOnS: 0,
+              delayOffS: 0,
+            },
+          }),
+        ],
+        devices: ['m1'],
+        nodes: [
+          {
+            id: 'site',
+            parentId: null,
+            kind: 'site',
+            name: 'site',
+            deviceId: null,
+            isTotal: false,
+            sortOrder: 0,
+            path: '/site/',
+            depth: 0,
+          },
+          {
+            id: 'i',
+            parentId: 'site',
+            kind: 'meter',
+            name: 'i',
+            deviceId: 'm1',
+            isTotal: true,
+            sortOrder: 0,
+            path: '/site/i/',
+            depth: 0,
+          },
+        ],
+      });
+      const listTags = (f.host as any).history.listTags as jest.Mock;
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      (f.host as any).tagKeysCache.clear();
+      listTags.mockReset();
+      listTags.mockRejectedValueOnce(new Error('db blip'));
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThanOrEqual(1);
+      const n = listTags.mock.calls.length;
+      listTags.mockResolvedValue([{ key: 'p_dmd_present', unit: 'kW', meta: {} }]);
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThan(n); // asked again, not served from a cache
+    });
+
     it('clears a restored "no meters" notice whose rule now resolves', async () => {
       const f = await make({
         activeRows: [
@@ -814,16 +932,16 @@ describe('AlarmEngineService', () => {
     const unresolved = (f: Fixture) =>
       f.host.engine.snapshots().some((x) => x.ruleId === 'sys.rule_unresolved');
 
-    it('sums every incomer by default (no source field = sum), no rule_unresolved', async () => {
+    it('sums every incomer and the unmetered plain meter by default (no source field = sum), no rule_unresolved', async () => {
       const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
-      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2', 'm3'] });
       expect(unresolved(f)).toBe(false);
       const g = await make({
         rules: [demand({ mode: 'sum' })],
         devices: ['m1', 'm2', 'm3'],
         nodes: tree,
       });
-      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
     });
 
     it('leaves a retired incomer out of the sum', async () => {
@@ -834,7 +952,7 @@ describe('AlarmEngineService', () => {
         nodes: tree,
       });
       expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
-      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(engineRule(f).sumDeviceIds).toEqual(['m1', 'm3']);
     });
 
     it('meter mode reads the pinned meter only', async () => {
@@ -871,6 +989,40 @@ describe('AlarmEngineService', () => {
       ).toBe(true);
     });
 
+    it('the alarm text follows a changed reason and falls back to the generic name', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm2' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      const retire = (ids: string[]) =>
+        f.hierarchyRepo.listSiteDevices.mockImplementation(async () =>
+          ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, enabled: !ids.includes(id) })),
+        );
+      retire(['m2']);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m2" is retired');
+      // the pin is removed (sum) while every incomer is retired: still unresolved, other reason
+      retire(['m1', 'm2', 'm3']);
+      f.setRules([demand()]);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).not.toContain('pinned meter');
+      const live = f.host.engine.snapshots().filter((x) => x.ruleId === 'sys.rule_unresolved');
+      expect(live).toHaveLength(1);
+      expect(live[0].ruleName).not.toMatch(/pinned meter/i);
+      // the new text is stored and published, not only held in the engine
+      await f.host.flush();
+      const stored = f.instances['pickup']!.mock.calls.map(
+        (c) => (c[0] as { detail: { ruleName: string }; ruleId: string }).detail.ruleName,
+      ).filter((n) => /meter|incomer/i.test(n));
+      expect(stored[0]).toBe('Pinned meter "m2" is retired');
+      expect(stored[stored.length - 1]).not.toMatch(/pinned meter/i);
+      expect(alarmFrames(f, 'system').map((x) => x.transition)).toContain('update');
+    });
+
     it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
       const f = await make({
         rules: [demand({ mode: 'meter', deviceId: 'ghost' })],
@@ -879,6 +1031,77 @@ describe('AlarmEngineService', () => {
       });
       expect(unresolved(f)).toBe(true);
       expect(f.host.unresolvedReason(RULE_ID)).toMatch(/does not exist in the site/);
+    });
+
+    it('a pinned meter moved out of the rule node later fires rule_unresolved, not the sum', async () => {
+      const scoped = ruleRec({
+        kind: 'demand_mdi',
+        doc: {
+          schemaVersion: 1,
+          id: RULE_ID,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'high',
+          scope: { kind: 'node', id: 't1', includeDescendants: true },
+          source: { mode: 'meter', deviceId: 'm1' },
+          delayOnS: 0,
+          delayOffS: 0,
+        },
+      });
+      const f = await make({ rules: [scoped], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
+      expect(unresolved(f)).toBe(false);
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      // the meter is moved under the other transformer
+      f.hierarchyRepo.getCurrent.mockImplementation(async () => ({
+        revision: 2,
+        nodes: tree.map((x) =>
+          x.id === 'i1' ? { ...x, parentId: 't2', path: '/site/t2/i1/' } : x,
+        ),
+      }));
+      f.saved();
+      await f.host.requestRebuild();
+      expect(engineRule(f).deviceIds).toEqual([]);
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m1" is not under the rule node');
+    });
+
+    it('a summed source that never reports the demand tag fires rule_unresolved naming the meter', async () => {
+      const f = await make({
+        rules: [demand()],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m2'],
+      });
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m2" has no demand reading (p_dmd_present)',
+      );
+      // the rule still evaluates (its reading is unknown), only the cause is named
+      expect(engineRule(f)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
+    });
+
+    it('a source that is merely offline or stale is not unresolved: that is the comm-loss and stale alarms', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      f.feed('m1', 'p_dmd_present', 100);
+      // m2 and m3 never delivered a value (offline): unknown demand for the evaluation, nothing unresolved
+      await f.host.tick(f.now.t + TICK_MS);
+      expect(unresolved(f)).toBe(false);
+      expect(f.host.unresolvedReason(RULE_ID)).toBeNull();
+    });
+
+    it('a single pinned meter without the demand tag is named too', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm1' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m1'],
+      });
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m1" has no demand reading (p_dmd_present)',
+      );
     });
 
     it('has no reason while the rule resolves', async () => {
@@ -1342,6 +1565,88 @@ describe('AlarmEngineService', () => {
       // and the new pick-up does not try to supersede a row that was never stored
       await f.host.flush();
       expect(f.instances['ack']).not.toHaveBeenCalledWith(oldId, expect.anything(), null);
+    });
+
+    describe('a changed alarm text is re-stored through the queue as a refresh step', () => {
+      const renamed = async (f: Fixture) => {
+        const h = f.host as any;
+        const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+        h.onUpsert(
+          { kind: 'upsert', instance: { ...snap, ruleName: 'Renamed' }, transition: null },
+          false,
+        );
+        return { h, snap, id: h.meta.get(snap.key).id as string };
+      };
+
+      it('joins the waiting job of the alarm', async () => {
+        const f = await make();
+        const release = await gate(f);
+        await step(f, 'm1', 'v_an', 150); // pick-up waits behind the gate
+        const queued = f.host.queued();
+        const { h, id } = await renamed(f);
+        expect(f.host.queued()).toBe(queued);
+        expect(h.alarmJobs.get(id).steps.map((x: { kind: string }) => x.kind)).toEqual([
+          'pickup',
+          'refresh',
+        ]);
+        f.instances['pickup']!.mockClear();
+        release();
+        await f.host.flush();
+        const names = f.instances['pickup']!.mock.calls.map(
+          (c) => (c[0] as { detail: { ruleName: string } }).detail.ruleName,
+        );
+        expect(names[names.length - 1]).toBe('Renamed');
+      });
+
+      it('opens a new job when none waits', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        const before = f.host.queued();
+        const { h, id } = await renamed(f);
+        expect(f.host.queued()).toBe(before + 1);
+        expect(h.alarmJobs.get(id).steps.map((x: { kind: string }) => x.kind)).toEqual(['refresh']);
+        release();
+        await f.host.flush();
+      });
+
+      it('is dropped (counted) for an alarm id whose row was never stored', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        const snap = f.host.engine.snapshots().find((x) => x.ruleId === RULE_ID)!;
+        const h = f.host as any;
+        h.unstored.add(h.meta.get(snap.key).id);
+        const before = f.host.queued();
+        const dropped = f.host.droppedWrites();
+        await renamed(f);
+        expect(f.host.queued()).toBe(before);
+        expect(f.host.droppedWrites()).toBe(dropped + 1);
+        release();
+        await f.host.flush();
+      });
+
+      it('respects the ceiling: refused when the queue is full and nothing can be evicted', async () => {
+        const f = await make();
+        await step(f, 'm1', 'v_an', 150);
+        await f.host.flush();
+        const release = await gate(f);
+        small(f);
+        const h = f.host as any;
+        for (let i = 0; i < CAP - 1; i++) {
+          const id = `p${i}`;
+          h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+        }
+        expect(f.host.queued()).toBe(CAP);
+        const dropped = f.host.droppedWrites();
+        await renamed(f);
+        expect(f.host.queued()).toBe(CAP);
+        expect(f.host.droppedWrites()).toBe(dropped + 1);
+        release();
+        await f.host.flush();
+      });
     });
 
     it('a whole closed episode is evictable whatever its last step is', async () => {
