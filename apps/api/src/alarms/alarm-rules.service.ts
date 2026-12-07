@@ -31,7 +31,7 @@ import { AlarmEngineService } from './alarm-engine.service';
 import { SYSTEM_RULE_IDS, buildSystemRules } from './engine/system-rules';
 import { isSystemRuleId } from './engine-map';
 import { LEGACY_CATEGORY, ensureSeeded } from './rule-seed';
-import { ScopeResolver } from './scope-resolver';
+import { ScopeResolver, type SiteDir } from './scope-resolver';
 
 const W5_PRIORITY = (p: AlarmPriorityV2): AlarmRule['priority'] => (p === 'info' ? 'low' : p);
 
@@ -140,9 +140,30 @@ export class AlarmRulesService {
       const bad = doc.scope.ids.find((d) => !dir.devices.has(d));
       if (bad) throw new UnprocessableEntityException(`device "${bad}" not found`);
     }
-    if (doc.type === 'demand_mdi' && doc.scope.kind !== 'all') {
-      throw new UnprocessableEntityException('the demand rule applies to the whole site only');
+    if (doc.type === 'demand_mdi' && doc.scope.kind === 'devices') {
+      throw new UnprocessableEntityException(
+        'the demand rule applies to the whole site or to a node (pin one meter with `source`)',
+      );
     }
+    this.checkDemandSource(dir, doc);
+  }
+
+  /** A pinned meter of a demand rule must exist, belong to the site, not be retired and sit under the rule node (400). */
+  private checkDemandSource(dir: SiteDir, doc: AlarmRuleDoc): void {
+    if (doc.type !== 'demand_mdi' || doc.source?.mode !== 'meter') return;
+    const why = this.resolver.pinProblem(
+      dir,
+      doc.scope.kind === 'node' ? doc.scope.id : null,
+      doc.source.deviceId,
+    );
+    if (why) throw new BadRequestException(why);
+  }
+
+  /** The rule DTO with `unresolvedReason` while the engine cannot evaluate the rule (no meter resolved). */
+  private v2(rec: AlarmRuleRecord): AlarmRuleV2Dto {
+    const dto = toV2Rule(rec);
+    const reason = this.host.unresolvedReason(dto.id);
+    return reason === null ? dto : { ...dto, unresolvedReason: reason };
   }
 
   // ---------------------------------------------------------------------------------------------- reads
@@ -166,7 +187,7 @@ export class AlarmRulesService {
     return {
       siteId: site,
       rules: [
-        ...all.filter((r) => !r.isSystemOverride).map(toV2Rule),
+        ...all.filter((r) => !r.isSystemOverride).map((r) => this.v2(r)),
         ...builtInRules(
           site,
           all.filter((r) => r.isSystemOverride),
@@ -187,7 +208,7 @@ export class AlarmRulesService {
     }
     const r = await this.rules.get(id);
     if (!r || r.isSystemOverride) throw new NotFoundException(`rule "${id}" not found`);
-    return toV2Rule(r);
+    return this.v2(r);
   }
 
   // --------------------------------------------------------------------------------------------- writes
@@ -248,7 +269,7 @@ export class AlarmRulesService {
       at: new Date(),
     });
     await this.host.requestRebuild();
-    return toV2Rule(rec);
+    return this.v2(rec);
   }
 
   private async existing(id: string): Promise<AlarmRuleRecord> {
@@ -319,7 +340,7 @@ export class AlarmRulesService {
     );
     const rec = this.written(res, id);
     await this.host.requestRebuild();
-    return toV2Rule(rec);
+    return this.v2(rec);
   }
 
   /** `PATCH`: enabled and priority of a user rule or a built-in rule. */
@@ -338,6 +359,9 @@ export class AlarmRulesService {
     }
     if (before.builtIn) {
       if (!isBuiltInKey(id)) throw new NotFoundException(`rule "${id}" not found`);
+      if (body.source !== undefined) {
+        throw new BadRequestException('source applies to demand_mdi rule documents only');
+      }
       // The engine evaluates the built-in rules for one site only (the first by id) until multi-site built-ins
       // exist. An override for another site would be stored and never applied: refuse it instead of lying.
       const primary = [...(await this.resolver.siteIds())].sort()[0];
@@ -362,12 +386,22 @@ export class AlarmRulesService {
       return { rule: await this.get(id, siteId), before };
     }
     const cur = await this.existing(id);
+    if (body.source !== undefined) {
+      if (cur.legacy || cur.kind !== 'demand_mdi') {
+        throw new BadRequestException('source applies to demand_mdi rule documents only');
+      }
+      this.checkDemandSource(await this.resolver.directory(cur.siteId), {
+        ...(cur.doc as unknown as Extract<AlarmRuleDoc, { type: 'demand_mdi' }>),
+        source: body.source,
+      });
+    }
     const doc = cur.legacy
       ? undefined
       : {
           ...cur.doc,
           ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
           ...(body.priority !== undefined ? { priority: body.priority } : {}),
+          ...(body.source !== undefined ? { source: body.source } : {}),
         };
     const res = await this.rules.update(
       id,
@@ -381,7 +415,7 @@ export class AlarmRulesService {
     );
     const rec = this.written(res, id);
     await this.host.requestRebuild();
-    return { rule: toV2Rule(rec), before };
+    return { rule: this.v2(rec), before };
   }
 
   async remove(id: string, expected: number | null): Promise<AlarmRuleV2Dto> {
@@ -392,7 +426,7 @@ export class AlarmRulesService {
     const res = await this.rules.softDelete(id, expected, new Date());
     this.written(res, id);
     await this.host.requestRebuild();
-    return toV2Rule(cur);
+    return this.v2(cur);
   }
 
   private written(

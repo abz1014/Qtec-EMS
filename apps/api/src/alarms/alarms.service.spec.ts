@@ -70,7 +70,7 @@ describe('W5 alarm endpoints', () => {
   });
 });
 
-describe('total meter look-through', () => {
+describe('covering incomers (demand sum)', () => {
   const node = (id: string, parentId: string | null, kind: string, over = {}) => ({
     id,
     parentId,
@@ -102,21 +102,119 @@ describe('total meter look-through', () => {
       node('tr', 'sup', 'transformer'),
       node('in', 'tr', 'meter', { deviceId: 'inc', isTotal: true }),
     ]);
-    expect(r.totalMeter(d, null)).toBe('inc');
+    expect(r.coveringTotals(d, null)).toEqual(['inc']);
   });
-  it('is null without a total or with two', () => {
+  it('is empty without an incomer', () => {
     expect(
-      r.totalMeter(dir([node('site', null, 'site'), node('a', 'site', 'area')]), null),
-    ).toBeNull();
+      r.coveringTotals(dir([node('site', null, 'site'), node('a', 'site', 'area')]), null),
+    ).toEqual([]);
+  });
+  it('sums two transformers and no site total', () => {
     const two = dir(
       [
         node('site', null, 'site'),
-        node('a', 'site', 'meter', { deviceId: 'inc', isTotal: true }),
-        node('b', 'site', 'meter', { deviceId: 'inc2', isTotal: true }),
+        node('sup', 'site', 'supply'),
+        node('t1', 'sup', 'transformer'),
+        node('t2', 'sup', 'transformer'),
+        node('i1', 't1', 'meter', { deviceId: 'inc', isTotal: true }),
+        node('i2', 't2', 'meter', { deviceId: 'inc2', isTotal: true }),
       ],
       ['inc', 'inc2'],
     );
-    expect(r.totalMeter(two, null)).toBeNull();
+    expect(r.coveringTotals(two, null)).toEqual(['inc', 'inc2']);
+    expect(r.coveringTotals(two, 'sup')).toEqual(['inc', 'inc2']);
+    expect(r.coveringTotals(two, 't1')).toEqual(['inc']);
+  });
+  it('counts a nested total once: the node own Total wins over the incomers below it', () => {
+    const d = dir(
+      [
+        node('site', null, 'site'),
+        node('tot', 'site', 'meter', { deviceId: 'main', isTotal: true }),
+        node('t1', 'site', 'transformer'),
+        node('i1', 't1', 'meter', { deviceId: 'inc', isTotal: true }),
+      ],
+      ['main', 'inc'],
+    );
+    expect(r.coveringTotals(d, null)).toEqual(['main']);
+    // the same incomer reached twice (area with its own Total under a transformer) is one entry
+    const nested = dir(
+      [
+        node('site', null, 'site'),
+        node('t1', 'site', 'transformer'),
+        node('i1', 't1', 'meter', { deviceId: 'inc', isTotal: true }),
+        node('a', 't1', 'area'),
+        node('at', 'a', 'meter', { deviceId: 'area', isTotal: true }),
+      ],
+      ['inc', 'area'],
+    );
+    expect(r.coveringTotals(nested, null)).toEqual(['inc']);
+  });
+  it('leaves a retired incomer out', () => {
+    const nodes = [
+      node('site', null, 'site'),
+      node('t1', 'site', 'transformer'),
+      node('t2', 'site', 'transformer'),
+      node('i1', 't1', 'meter', { deviceId: 'inc', isTotal: true }),
+      node('i2', 't2', 'meter', { deviceId: 'inc2', isTotal: true }),
+    ];
+    const d = { ...(dir(nodes, ['inc']) as object), retiredIds: ['inc2'] } as never;
+    expect(r.coveringTotals(d, null)).toEqual(['inc']);
+  });
+  it('a single direct Total behaves as before', () => {
+    const d = dir([
+      node('site', null, 'site'),
+      node('a', 'site', 'meter', { deviceId: 'inc', isTotal: true }),
+    ]);
+    expect(r.coveringTotals(d, null)).toEqual(['inc']);
+    expect(r.demandSources(d, null, undefined)).toEqual({ ids: ['inc'], mode: 'sum' });
+  });
+  it('a pinned meter must exist, be enabled and sit under the node; no fallback to the sum', () => {
+    const nodes = [
+      node('site', null, 'site'),
+      node('t1', 'site', 'transformer'),
+      node('t2', 'site', 'transformer'),
+      node('i1', 't1', 'meter', { deviceId: 'inc', isTotal: true, path: '/site/t1/i1/' }),
+      node('i2', 't2', 'meter', { deviceId: 'inc2', isTotal: true, path: '/site/t2/i2/' }),
+    ].map((n, k) => ({ ...n, path: n.path === `/${n.id}/` ? `/${n.id}/` : n.path, k }));
+    const d = dir(nodes as never, ['inc', 'inc2']);
+    expect(r.demandSources(d, null, { mode: 'meter', deviceId: 'inc2' })).toEqual({
+      ids: ['inc2'],
+      mode: 'meter',
+    });
+    expect(r.demandSources(d, null, { mode: 'meter', deviceId: 'ghost' }).unresolved).toMatch(
+      /does not exist/,
+    );
+    const retired = {
+      ...(d as object),
+      devices: new Map([
+        ['inc', { id: 'inc', enabled: true }],
+        ['inc2', { id: 'inc2', enabled: false }],
+      ]),
+    } as never;
+    expect(r.demandSources(retired, null, { mode: 'meter', deviceId: 'inc2' })).toMatchObject({
+      ids: [],
+      unresolved: expect.stringMatching(/retired/),
+    });
+  });
+});
+
+describe('stored occurrence counts', () => {
+  it('limits the count query to the devices on the page', async () => {
+    const occurrenceCounts = jest.fn(async (_s: string, _o: unknown) => new Map([['|m1|', 4]]));
+    const svc = new AlarmsService(
+      { occurrenceCounts, pickupCounts: async () => new Map() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        liveOf: () => undefined,
+        names: () => ({ deviceName: () => null, nodePath: () => null, knownDevice: () => true }),
+      } as never,
+    );
+    const [dto] = await (svc as any).toDtos('s1', [rec('threshold'), rec('frequency')]);
+    expect(occurrenceCounts).toHaveBeenCalledWith('s1', { deviceIds: ['m1'] });
+    expect(dto.occurrences).toBe(4);
   });
 });
 

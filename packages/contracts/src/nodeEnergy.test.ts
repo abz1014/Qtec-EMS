@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { planBalance, planNodeEnergy, type BalanceNode } from "./nodeEnergy";
+import {
+  incomerDeviceIds,
+  totalNodeIdsCovering,
+  planBalance,
+  planNodeEnergy,
+  type BalanceNode,
+  type NodeLike,
+} from "./nodeEnergy";
 
 type K = "site" | "supply" | "transformer" | "meter" | "area" | "feeder";
 const n = (
@@ -100,5 +107,128 @@ describe("retired meters in the planner", () => {
     expect(planBalance(withOwnTotal, "s", retired("B"))!.children.map((c) => c.nodeId)).toEqual([
       "a",
     ]);
+  });
+});
+
+describe("incomerDeviceIds", () => {
+  const node = (
+    id: string,
+    parentId: string | null,
+    kind: string,
+    over: Partial<NodeLike> = {},
+  ): NodeLike => ({ id, parentId, kind: kind as NodeLike["kind"], deviceId: null, isTotal: false, ...over });
+  const inc = (id: string, parent: string, deviceId: string): NodeLike =>
+    node(id, parent, "meter", { deviceId, isTotal: true });
+
+  it("sums two transformers with no site total", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("t1", "site", "transformer"),
+      node("t2", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+      inc("i2", "t2", "d2"),
+    ];
+    expect(incomerDeviceIds(nodes, "site")).toEqual(["d1", "d2"]);
+    expect(incomerDeviceIds(nodes, "t2")).toEqual(["d2"]);
+  });
+  it("counts a nested total once: the node own Total wins over incomers below", () => {
+    const nodes = [
+      node("site", null, "site"),
+      inc("main", "site", "d-main"),
+      node("t1", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+    ];
+    expect(incomerDeviceIds(nodes, "site")).toEqual(["d-main"]);
+  });
+  it("leaves out a retired incomer, and a retired Total", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("t1", "site", "transformer"),
+      node("t2", "site", "transformer"),
+      inc("i1", "t1", "d1"),
+      inc("i2", "t2", "d2"),
+    ];
+    expect(incomerDeviceIds(nodes, "site", new Set(["d2"]))).toEqual(["d1"]);
+    expect(incomerDeviceIds(nodes, "site", new Set(["d1", "d2"]))).toEqual([]);
+  });
+  it("a single direct Total, a meter node and a node without incomers", () => {
+    const nodes = [
+      node("site", null, "site"),
+      inc("i1", "site", "d1"),
+      node("area", "site", "area"),
+      node("m", "area", "meter", { deviceId: "d-m" }),
+    ];
+    expect(incomerDeviceIds(nodes, "site")).toEqual(["d1"]);
+    expect(incomerDeviceIds(nodes, "m")).toEqual(["d-m"]);
+    expect(incomerDeviceIds(nodes, "area")).toEqual([]);
+  });
+});
+
+describe("totalNodeIdsCovering (rules settled in the web review) and incomerDeviceIds agree", () => {
+  const node = (
+    id: string,
+    parentId: string | null,
+    kind: string,
+    over: Partial<NodeLike> = {},
+  ): NodeLike => ({ id, parentId, kind: kind as NodeLike["kind"], deviceId: null, isTotal: false, ...over });
+  const tot = (id: string, parent: string, deviceId: string): NodeLike =>
+    node(id, parent, "meter", { deviceId, isTotal: true });
+  // site -> supply -> tx1 -> { i1 (total), f1 -> { t1 (total), m1 } }
+  //                -> tx2 -> { i2 (total), f3 -> m3 }
+  const multi: NodeLike[] = [
+    node("s", null, "site"),
+    node("sup", "s", "supply"),
+    node("tx1", "sup", "transformer"),
+    tot("i1", "tx1", "d-i1"),
+    node("f1", "tx1", "feeder"),
+    tot("t1", "f1", "d-t1"),
+    node("m1", "f1", "meter", { deviceId: "d-m1" }),
+    node("tx2", "sup", "transformer"),
+    tot("i2", "tx2", "d-i2"),
+    node("f3", "tx2", "feeder"),
+    node("m3", "f3", "meter", { deviceId: "d-m3" }),
+  ];
+
+  it("a Total covers every descendant of its node, deeper Totals included; every ancestor counts", () => {
+    expect(totalNodeIdsCovering(multi, "m1").sort()).toEqual(["i1", "t1"]);
+    expect(totalNodeIdsCovering(multi, "t1")).toEqual(["i1"]);
+    expect(totalNodeIdsCovering(multi, "f1")).toEqual(["i1"]);
+  });
+  it("different transformers never cover each other; sibling Totals do not cover each other", () => {
+    expect(totalNodeIdsCovering(multi, "f3")).toEqual(["i2"]);
+    expect(totalNodeIdsCovering(multi, "m3")).toEqual(["i2"]);
+    expect(totalNodeIdsCovering(multi, "i1")).toEqual([]);
+    expect(totalNodeIdsCovering(multi, "i2")).toEqual([]);
+    expect(totalNodeIdsCovering(multi, "s")).toEqual([]);
+  });
+  it("two live sibling Totals are duplicates: the first live one counts, in both directions", () => {
+    const three: NodeLike[] = [...multi, tot("ia", "tx2", "d-ia"), tot("ib", "tx2", "d-ib")];
+    expect(totalNodeIdsCovering(three, "ia")).toEqual(["i2"]);
+    expect(totalNodeIdsCovering(three, "ib")).toEqual(["i2", "ia"]);
+    // the downward read takes the first live Total only, so duplicates are not summed
+    expect(incomerDeviceIds(three, "tx2")).toEqual(["d-i2"]);
+    expect(incomerDeviceIds(three, "s")).toEqual(["d-i1", "d-i2"]);
+    // a retired first Total is not live: the next one becomes the reading, in both directions
+    const retired = new Set(["d-i2"]);
+    expect(totalNodeIdsCovering(three, "ib", retired)).toEqual(["ia"]);
+    expect(incomerDeviceIds(three, "tx2", retired)).toEqual(["d-ia"]);
+  });
+  it("a retired Total covers nothing", () => {
+    const retired = new Set(["d-i1"]);
+    expect(totalNodeIdsCovering(multi, "m1", retired)).toEqual(["t1"]);
+    expect(totalNodeIdsCovering(multi, "f3", retired)).toEqual(["i2"]);
+    // the node falls back to what is below it: the feeder Total stands in for the retired incomer
+    expect(incomerDeviceIds(multi, "s", retired)).toEqual(["d-i2", "d-t1"]);
+  });
+  it("no incomer returned for a node is covered by another incomer returned for it", () => {
+    for (const n of multi) {
+      if (n.kind === "meter") continue;
+      const devs = incomerDeviceIds(multi, n.id);
+      const nodeOf = (d: string) => multi.find((m) => m.deviceId === d)!.id;
+      const ids = new Set(devs.map(nodeOf));
+      for (const id of ids) {
+        for (const c of totalNodeIdsCovering(multi, id)) expect(ids.has(c)).toBe(false);
+      }
+    }
   });
 });

@@ -76,6 +76,8 @@ async function make(
     devices?: string[];
     nodes?: unknown[];
     noWait?: boolean;
+    /** Devices of the site that are retired (disabled by collector sync). */
+    retired?: string[];
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -127,7 +129,7 @@ async function make(
     listSiteIds: jest.fn(async () => ['s1']),
     getCurrent: jest.fn(async () => ({ revision: 1, nodes: opts.nodes ?? [] })),
     listSiteDevices: jest.fn(async () =>
-      devices.map((id) => ({ id, name: `Meter ${id}`, enabled: true })),
+      devices.map((id) => ({ id, name: `Meter ${id}`, enabled: !opts.retired?.includes(id) })),
     ),
   };
   const savedListeners = new Set<() => void>();
@@ -753,6 +755,120 @@ describe('AlarmEngineService', () => {
     expect(
       alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Rule has no meters to evaluate'),
     ).toBe(true);
+  });
+
+  describe('demand rule sources (sum of incomers or one pinned meter)', () => {
+    const node = (id: string, parentId: string | null, kind: string, over = {}) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      deviceId: null,
+      isTotal: false,
+      sortOrder: 0,
+      path: `/${id}/`,
+      depth: 0,
+      ...over,
+    });
+    const tree = [
+      node('site', null, 'site', { path: '/site/' }),
+      node('t1', 'site', 'transformer', { path: '/site/t1/' }),
+      node('t2', 'site', 'transformer', { path: '/site/t2/' }),
+      node('i1', 't1', 'meter', { deviceId: 'm1', isTotal: true, path: '/site/t1/i1/' }),
+      node('i2', 't2', 'meter', { deviceId: 'm2', isTotal: true, path: '/site/t2/i2/' }),
+      node('x', 'site', 'meter', { deviceId: 'm3', path: '/site/x/' }),
+    ];
+    const demand = (source?: unknown) =>
+      ruleRec({
+        kind: 'demand_mdi',
+        doc: {
+          schemaVersion: 1,
+          id: RULE_ID,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'high',
+          scope: { kind: 'all' },
+          delayOnS: 0,
+          delayOffS: 0,
+          ...(source ? { source } : {}),
+        },
+      });
+    const engineRule = (f: Fixture) => (f.host as any).engineRules.get(RULE_ID);
+    const unresolved = (f: Fixture) =>
+      f.host.engine.snapshots().some((x) => x.ruleId === 'sys.rule_unresolved');
+
+    it('sums every incomer by default (no source field = sum), no rule_unresolved', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2'] });
+      expect(unresolved(f)).toBe(false);
+      const g = await make({
+        rules: [demand({ mode: 'sum' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2'] });
+    });
+
+    it('leaves a retired incomer out of the sum', async () => {
+      const f = await make({
+        rules: [demand()],
+        devices: ['m1', 'm2', 'm3'],
+        retired: ['m2'],
+        nodes: tree,
+      });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+    });
+
+    it('meter mode reads the pinned meter only', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm2' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m2'] });
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(unresolved(f)).toBe(false);
+    });
+
+    it('a pinned meter that is retired later fires rule_unresolved, with the reason, and does not fall back to the sum', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm2' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      const warn = jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      f.hierarchyRepo.listSiteDevices.mockImplementation(async () =>
+        ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, enabled: id !== 'm2' })),
+      );
+      f.saved();
+      await f.host.requestRebuild();
+      expect(engineRule(f).deviceIds).toEqual([]);
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(unresolved(f)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('pinned meter "m2" is retired'));
+      // the reason is the text of the alarm and is exposed for the rule DTO
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m2" is retired');
+      expect(
+        alarmFrames(f, 'system').some((x) => x.alarm.ruleName === 'Pinned meter "m2" is retired'),
+      ).toBe(true);
+    });
+
+    it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'ghost' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toMatch(/does not exist in the site/);
+    });
+
+    it('has no reason while the rule resolves', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(f.host.unresolvedReason(RULE_ID)).toBeNull();
+    });
   });
 
   it('settle waits for the pick-up of that alarm only, not for the whole queue', async () => {

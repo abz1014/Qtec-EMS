@@ -335,6 +335,44 @@ describe('demand MDI from a node total', () => {
   });
 });
 
+describe('demand MDI summed over several incomers', () => {
+  const sumRule = () =>
+    rule('demand_mdi', {
+      id: 'mdi',
+      deviceIds: ['a'],
+      sumDeviceIds: ['a', 'b'],
+      category: 'energy',
+    });
+
+  it('sums the kW of every incomer and reacts to a change on any of them', () => {
+    const e = engineWith([sumRule()]);
+    e.setDeviceInfo({ a: { contractMdiKw: 1000 }, b: {} });
+    e.ingest([d('a', 'p_dmd_present', 500)], T0);
+    expect(e.snapshot('mdi|a|warn')).toBeUndefined(); // b has no reading yet: unknown, no partial sum
+    e.ingest([d('b', 'p_dmd_present', 450)], T0 + S);
+    expect(e.snapshot('mdi|a|warn')).toMatchObject({ state: 'active_unacked', lastValue: 95 });
+    e.ingest([d('b', 'p_dmd_present', 100)], T0 + 2 * S); // only b changed
+    expect(e.snapshot('mdi|a|warn')?.state).toBe('rtn_unacked');
+  });
+
+  it('a bad reading on one incomer makes the demand unknown (holds the state)', () => {
+    const e = engineWith([sumRule()]);
+    e.setDeviceInfo({ a: { contractMdiKw: 1000 }, b: {} });
+    e.ingest([d('a', 'p_dmd_present', 600), d('b', 'p_dmd_present', 400)], T0);
+    expect(e.snapshot('mdi|a|warn')?.state).toBe('active_unacked');
+    e.ingest([{ ...d('b', 'p_dmd_present', 0), q: 3 }], T0 + S);
+    expect(e.snapshot('mdi|a|warn')?.state).toBe('active_unacked');
+  });
+
+  it('meter mode and a single incomer read that one device only', () => {
+    const e = engineWith([rule('demand_mdi', { id: 'mdi', deviceIds: ['b'] })]);
+    e.setDeviceInfo({ b: { contractMdiKw: 1000 } });
+    e.ingest([d('a', 'p_dmd_present', 900), d('b', 'p_dmd_present', 920)], T0);
+    expect(e.snapshot('mdi|b|warn')).toMatchObject({ lastValue: 92 });
+    expect(e.snapshot('mdi|a|warn')).toBeUndefined();
+  });
+});
+
 describe('derived thresholds', () => {
   it('voltage unbalance from phase voltages and load percent from rated current', () => {
     const unb = rule('derived_threshold', {
