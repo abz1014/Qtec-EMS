@@ -49,6 +49,8 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
       if (p.endsWith('/auth/me')) return json(ME);
+      if (p.endsWith('/hierarchy'))
+        return json({ siteId: 's1', revision: 0, nodes: [], unassigned: [], retired: [] });
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
       if (p.endsWith('/data-health'))
         return json({ pct: 91.2, goodSlots: 1, expectedSlots: 1, devices: [] });

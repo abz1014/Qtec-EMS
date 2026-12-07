@@ -6,7 +6,11 @@ import { indexHierarchy } from './model';
 
 export const hierarchyKey = (siteId?: string) => ['hierarchy', siteId ?? 'default'] as const;
 
-/** Cached GET /hierarchy. `index` is memoised lookup tables for the response. */
+/** A reply that is a hierarchy: `nodes` and `retired` are arrays (a partial or stubbed answer is not). */
+const isHierarchy = (d: HierarchyResponse | undefined): d is HierarchyResponse =>
+  !!d && Array.isArray(d.nodes) && Array.isArray(d.retired);
+
+/** Cached GET /hierarchy. `index` is memoised lookup tables for the response; `data` is undefined for a malformed reply. */
 export function useHierarchy(siteId?: string, opts: { enabled?: boolean } = {}) {
   const q = useQuery({
     queryKey: hierarchyKey(siteId),
@@ -14,8 +18,9 @@ export function useHierarchy(siteId?: string, opts: { enabled?: boolean } = {}) 
     staleTime: 60_000,
     enabled: opts.enabled ?? true,
   });
-  const index = useMemo(() => (q.data ? indexHierarchy(q.data) : null), [q.data]);
-  return { ...q, index };
+  const data = isHierarchy(q.data) ? q.data : undefined;
+  const index = useMemo(() => (data ? indexHierarchy(data) : null), [data]);
+  return { ...q, data, index };
 }
 
 /**
