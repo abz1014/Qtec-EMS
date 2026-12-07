@@ -1,9 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { safeParseDashboardDoc, siteMidnight } from '@qtech-ems/contracts';
 import { DashboardGrid } from './DashboardFrame';
 import { registerV2Gadget, resetV2GadgetsForTest } from '../gadgets/registry';
+
+const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 const downloads = vi.hoisted(() => ({ calls: [] as unknown[][] }));
@@ -37,9 +40,11 @@ describe('Export CSV', () => {
       ],
     }).data!;
     render(
-      <MemoryRouter>
-        <DashboardGrid doc={doc} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={doc} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
       target: { value: 'yesterday' },

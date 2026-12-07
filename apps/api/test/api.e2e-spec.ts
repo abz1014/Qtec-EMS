@@ -38,7 +38,19 @@ describe('API e2e', () => {
   it('GET /health is ok', async () => {
     const r = await get('/health');
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ status: 'ok', db: 'up', live: 'down', version: expect.any(String) });
+    expect(r.body).toEqual({
+      status: 'ok',
+      db: 'up',
+      live: 'down',
+      version: expect.any(String),
+      alarmWrites: {
+        queued: expect.any(Number),
+        coalesced: expect.any(Number),
+        extremesMerged: expect.any(Number),
+        dropped: expect.any(Number),
+        deadLetters: expect.any(Number),
+      },
+    });
   });
 
   it('GET /devices lists devices', async () => {
@@ -145,6 +157,13 @@ describe('API e2e with unreachable database', () => {
       db: 'down',
       live: 'down',
       version: expect.any(String),
+      alarmWrites: {
+        queued: expect.any(Number),
+        coalesced: expect.any(Number),
+        extremesMerged: expect.any(Number),
+        dropped: expect.any(Number),
+        deadLetters: expect.any(Number),
+      },
     });
   });
 

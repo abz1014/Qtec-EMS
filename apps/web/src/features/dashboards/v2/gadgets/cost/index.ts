@@ -7,9 +7,11 @@ export function register(): void {
   registerV2Gadget({
     type: 'cost_total',
     Body: CostTotalBody,
+    previewWhenTariffUnset: true,
   });
   registerV2Gadget({
     type: 'cost_breakdown',
     Body: CostBreakdownBody,
+    previewWhenTariffUnset: true,
   });
 }

@@ -45,3 +45,8 @@
 .en-warn {
   color: #8a5a00;
 }
+.en-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

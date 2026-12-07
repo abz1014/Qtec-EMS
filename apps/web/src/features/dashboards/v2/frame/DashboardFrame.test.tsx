@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -10,6 +11,8 @@ import {
 import { GADGET_PERIOD_LABELS } from '@/design/gadget/periodText';
 import { DashboardGrid, dashboardDocId, fillSubtitle } from './DashboardFrame';
 import { getV2Gadget, registerV2Gadget } from '../gadgets/registry';
+
+const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const hier = vi.hoisted(() => ({
   state: { data: undefined as unknown, isPending: false, isError: false },
@@ -58,9 +61,11 @@ describe('DashboardGrid', () => {
     '%s renders every gadget card with its title and periods, bodies as placeholders',
     (_id, doc) => {
       const { container } = render(
-        <MemoryRouter>
-          <DashboardGrid doc={doc} now={NOW} />
-        </MemoryRouter>,
+        <QueryClientProvider client={qc()}>
+          <MemoryRouter>
+            <DashboardGrid doc={doc} now={NOW} />
+          </MemoryRouter>
+        </QueryClientProvider>,
       );
       const cards = [...container.querySelectorAll('.gadget')];
       expect(cards).toHaveLength(doc.gadgets.length);
@@ -84,10 +89,12 @@ describe('DashboardGrid', () => {
     const live = DOCS.find((d) => d.id === 'sys-operations-live')!;
     const status = DOCS.find((d) => d.id === 'sys-plant-energy-status')!;
     render(
-      <MemoryRouter>
-        <DashboardGrid doc={live} now={NOW} />
-        <DashboardGrid doc={status} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={live} now={NOW} />
+          <DashboardGrid doc={status} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(
       screen.getByText(/Live, refreshed every 5 s - 03 Dec 2026 \(Pakistan Time\)/),
@@ -116,9 +123,11 @@ describe('DashboardGrid', () => {
       ],
     }).data!;
     render(
-      <MemoryRouter>
-        <DashboardGrid doc={doc} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={doc} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(screen.getByText('until 21:16')).toBeTruthy();
     fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
@@ -128,14 +137,41 @@ describe('DashboardGrid', () => {
     expect(screen.queryByText('until 21:16')).toBeNull();
   });
 
+  it('a gadget with a period but no period list and no subtitle shows the range and no picker', () => {
+    const doc = safeParseDashboardDoc({
+      id: 'd',
+      name: 'D',
+      schemaVersion: 1,
+      gadgets: [
+        { id: 'g1', type: 'quantity_trend', title: 'THD', span: 6, period: 'last_7d' },
+        { id: 'g2', type: 'weather', title: 'Wx', span: 6 },
+      ],
+    }).data!;
+    const { container } = render(
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={doc} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const [thd, wx] = [...container.querySelectorAll('.gadget')] as HTMLElement[];
+    expect(within(thd!).queryByRole('combobox', { name: 'Period' })).toBeNull();
+    expect(thd!.querySelector('.g-sub')?.textContent).toMatch(/\d{4}.*Pakistan Time/);
+    expect((thd!.querySelector('.g-sub') as HTMLElement).hidden).toBe(false);
+    // weather never shows a range line
+    expect((wx!.querySelector('.g-sub') as HTMLElement).hidden).toBe(true);
+  });
+
   it('renders a registered v2 body instead of the placeholder', () => {
     registerV2Gadget({ type: 'carbon', Body: () => <div>carbon body</div> });
     expect(getV2Gadget('carbon')).toBeDefined();
     const summary = DOCS.find((d) => d.id === 'sys-plant-energy-summary')!;
     render(
-      <MemoryRouter>
-        <DashboardGrid doc={summary} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={summary} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(screen.getByText('carbon body')).toBeTruthy();
   });
@@ -147,9 +183,11 @@ describe('hierarchy wait', () => {
     registerV2Gadget({ type: 'carbon', Body: () => <div>carbon body</div> });
     hier.state = { data: undefined, isPending: true, isError: false };
     render(
-      <MemoryRouter>
-        <DashboardGrid doc={summary()} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={summary()} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(screen.queryByText('carbon body')).toBeNull();
     hier.state = { data: undefined, isPending: false, isError: false };

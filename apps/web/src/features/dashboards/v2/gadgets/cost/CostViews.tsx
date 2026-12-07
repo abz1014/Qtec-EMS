@@ -47,8 +47,8 @@ const csvMeta = (configured: boolean, header: string[], filename: string) => ({
 });
 
 /** Notes over the plot: the tariff state, then the K1 warnings of a configured answer, then `extra`. */
-function CostNotes({ cost, doc, extra }: { cost: CostResponse; doc: GadgetDoc; extra?: string }) {
-  if (!cost.configured) return <TariffNotSet withBadge={!doc.badge} />;
+function CostNotes({ cost, extra }: { cost: CostResponse; extra?: string }) {
+  if (!cost.configured) return <TariffNotSet />;
   const text = [...cost.warnings, ...(extra ? [extra] : [])].join(' ');
   if (!text) return null;
   return (
@@ -74,18 +74,16 @@ function costState(queries: Q[]) {
 /** The note is absolutely placed over the strip above the plot, so the chart stays the direct child of the card body. */
 function Wrapped({
   cost,
-  doc,
   extra,
   children,
 }: {
   cost: CostResponse;
-  doc: GadgetDoc;
   extra?: string;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <CostNotes cost={cost} doc={doc} {...(extra ? { extra } : {})} />
+      <CostNotes cost={cost} {...(extra ? { extra } : {})} />
       {children}
     </>
   );
@@ -105,7 +103,7 @@ export function DayCostView({
   stacked,
 }: ViewProps & { stacked: boolean }) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { target, ids } = useCostTarget(doc, sources);
+  const { target, ids, failed } = useCostTarget(doc, sources);
   const grain = period.grain === 'month' ? 'month' : 'day';
   const q = useCost({
     nodeIds: ids,
@@ -146,6 +144,7 @@ export function DayCostView({
   }, [buckets, cost, grain]);
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([q]);
@@ -166,7 +165,7 @@ export function DayCostView({
     unit: 'PKR',
   };
   return (
-    <Wrapped cost={cost} doc={doc}>
+    <Wrapped cost={cost}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset={stacked ? 'stackedBar' : 'groupedBar'}
@@ -182,7 +181,7 @@ export function DayCostView({
 /** The four components of the period total as a pie (mockup `pie`). Also the Plant Summary breakdown. */
 export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { target, ids } = useCostTarget(doc, sources);
+  const { target, ids, failed } = useCostTarget(doc, sources);
   const q = useCost({
     nodeIds: ids,
     range: target.state === 'ready' ? period.current : null,
@@ -206,6 +205,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
   }, [totals, cost]);
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([q]);
@@ -216,7 +216,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
     return <EnState kind="empty" message={NO_AMOUNT} />;
   const C = readPresetColors();
   return (
-    <Wrapped cost={cost} doc={doc}>
+    <Wrapped cost={cost}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="pie"
@@ -241,7 +241,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
  */
 export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   const period = useResolvedPeriod(doc, preset, fallback);
-  const { h, target, ids } = useCostTarget(doc, sources);
+  const { h, target, ids, failed } = useCostTarget(doc, sources);
   const areas = useMemo(() => (h.data ? areaNodes(h.data, ids) : []), [h.data, ids]);
   const ready = target.state === 'ready';
   const total = useCost({ nodeIds: ids, range: ready ? period.current : null, grain: 'total' });
@@ -288,6 +288,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   );
   usePublishCsv(doc.id, preset, csv);
 
+  if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
   if (target.state === 'loading') return <EnState kind="loading" />;
   if (target.state === 'empty') return <EnState kind="empty" message={NO_SOURCE} />;
   const state = costState([h, total, ...(total.data?.configured ? parts : [])]);
@@ -302,7 +303,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
       ? undefined
       : `The areas add up to ${Math.round(model.overBy).toLocaleString('en-PK')} PKR more energy cost than the site meter.`;
   return (
-    <Wrapped cost={total.data} doc={doc} {...(over ? { extra: over } : {})}>
+    <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="hbar"

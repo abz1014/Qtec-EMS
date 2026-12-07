@@ -114,6 +114,97 @@ export function makeNodeLayout(
 }
 
 /**
+ * The incomers (Total meters) that together measure a node, for demand: a meter node is its own device; a node
+ * with its own Total is that Total (incomers below it are part of it, never added again); otherwise every incomer
+ * of the supplies and transformers below it is summed, and a metered area or feeder contributes its own Total.
+ * Plain meters without a Total are not incomers. Retired devices are never returned (a retired Total or incomer
+ * is skipped). Unique, sorted. Empty when nothing measures the node as a whole.
+ */
+export function incomerDeviceIds(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const layoutOf = makeNodeLayout(nodes, retired);
+  const out = new Set<string>();
+  const visit = (id: string, seen: Set<string>): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const n = byId.get(id);
+    if (!n) return;
+    if (n.kind === "meter") {
+      if (n.deviceId && !retired.has(n.deviceId)) out.add(n.deviceId);
+      return;
+    }
+    const layout = layoutOf(id);
+    if (layout.ownTotal?.deviceId) {
+      out.add(layout.ownTotal.deviceId);
+      return;
+    }
+    for (const part of layout.parts) {
+      if (part.inc?.deviceId) out.add(part.inc.deviceId);
+      else for (const leaf of part.leaves) if (leaf.kind !== "meter") visit(leaf.id, seen);
+    }
+  };
+  visit(nodeId, new Set());
+  return [...out].sort();
+}
+
+/**
+ * The Total meter NODES that already measure `nodeId` without being its ancestor (the inverse question of
+ * `incomerDeviceIds`): a Total under node N measures N as a whole, so it covers every other direct child of N and
+ * everything below them, deeper Totals included; selecting it together with one of those would count that energy
+ * twice. Every ancestor of `nodeId` is checked, not just the nearest. Rules settled in review:
+ * - a retired Total covers nothing;
+ * - two live Totals under one parent are duplicates of that node: the first live one counts and covers the later
+ *   one (parallel feeds are separate nodes);
+ * - otherwise a Total does not cover a sibling Total (two incomers of one transformer), and different
+ *   transformers never cover each other.
+ * Uses direct children and parent links only. Children keep the order of `nodes`.
+ */
+export function totalNodeIdsCovering(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const children = new Map<string, NodeLike[]>();
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const list = children.get(n.parentId) ?? [];
+    list.push(n);
+    children.set(n.parentId, list);
+  }
+  const node = byId.get(nodeId);
+  if (!node) return [];
+  const isTotal = node.kind === "meter" && node.isTotal;
+  const live = (k: NodeLike) =>
+    k.kind === "meter" && k.isTotal && !!k.deviceId && !retired.has(k.deviceId);
+  const out: string[] = [];
+  if (isTotal) {
+    for (const k of children.get(node.parentId ?? "") ?? []) {
+      if (k.id === nodeId) break;
+      if (live(k)) out.push(k.id);
+    }
+  }
+  let p = node.parentId;
+  while (p !== null) {
+    for (const k of children.get(p) ?? []) {
+      if (
+        k.id !== nodeId &&
+        live(k) &&
+        // a total never covers a sibling total (two incomers of one transformer, say)
+        !(isTotal && k.parentId === node.parentId)
+      )
+        out.push(k.id);
+    }
+    p = byId.get(p)?.parentId ?? null;
+  }
+  return out;
+}
+
+/**
  * Energy of every node from the devices' amounts. Pure. Hierarchy-aware: a meter flagged Total under
  * a node IS that node's amount (a reference); it is never added to the node's other children, so
  * nothing is counted twice. Without a Total meter the node is the sum of its measured children.
