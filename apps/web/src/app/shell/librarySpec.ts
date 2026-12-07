@@ -201,3 +201,14 @@ export function titleOfRoute(r: V2Route): string {
   if (r.tab === 'setup') return 'Setup';
   return spec?.title ?? r.tab;
 }
+
+/**
+ * Backdrop of the shell body (`#body[data-bg]`, mockup `ctx.bg`): the Consumption Ranking dashboard (page 05) is
+ * drawn on the night plant, other redesign pages on the sky, legacy pages on plain. The shell alone sets it.
+ */
+export function bodyBackground(route: V2Route | null): 'sky' | 'plain' | 'night' {
+  if (!route) return 'plain';
+  return route.tab === 'dashboards' && route.folder === 'plant-energy' && route.item === 'ranking'
+    ? 'night'
+    : 'sky';
+}

@@ -42,12 +42,16 @@ export function fillSubtitle(
 
 function Body({ g, period, maximized, hierarchy, hierarchyState }: BodyArgs) {
   const def = getV2Gadget(g.type);
-  const sources = useMemo(() => resolveGadgetSources(g.sources, hierarchy), [g.sources, hierarchy]);
+  const sources = useMemo(
+    () => resolveGadgetSources(g.sources, hierarchy, { allMeters: def?.allMeters }),
+    [g.sources, hierarchy, def?.allMeters],
+  );
   // Bodies wait for the hierarchy: without it the sources resolve to every meter and a parent meter and its
-  // sub-meters would be summed for a moment. With no sources a failed hierarchy only costs the site-total name.
+  // sub-meters would be summed. When it fails to load every gadget shows the error: with no hierarchy the sources
+  // resolve to all enabled meters, which double counts. Only fleet gadgets (`allMeters`) read every meter by design.
   if (hierarchyState === 'pending')
     return <div data-fidelity="chart" className="chart" aria-busy="true" />;
-  if (hierarchyState === 'error' && g.sources.length > 0)
+  if (hierarchyState === 'error' && !def?.allMeters)
     return (
       <div className="chart" role="alert">
         Could not load the site hierarchy.
@@ -95,6 +99,8 @@ function GadgetCell({
     <GadgetCard
       title={g.title}
       {...(g.badge ? { badge: g.badge } : {})}
+      // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
+      {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
       {...(sub
         ? {
             subtitle: (range: string) =>
