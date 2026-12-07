@@ -197,6 +197,9 @@ describe('noteAlarm silencing (frame flags)', () => {
       silenced({ shelvedUntil: new Date(Date.now() - 600_000).toISOString(), suppressed: false }),
     ).toBe(false);
   });
+  it('an unparseable shelve end is not silenced', () => {
+    expect(silenced({ shelvedUntil: 'not a date' })).toBe(false);
+  });
   it('no flags or null flags are not silenced', () => {
     expect(silenced()).toBe(false);
     expect(silenced({ shelvedUntil: null, suppressed: false })).toBe(false);

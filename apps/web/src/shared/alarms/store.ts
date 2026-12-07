@@ -38,7 +38,7 @@ function isSilenced(flags?: {
   const until = flags?.shelvedUntil;
   if (until === null || until === undefined) return false;
   const t = typeof until === 'number' ? until : Date.parse(until);
-  return Number.isNaN(t) ? true : t > Date.now();
+  return Number.isNaN(t) ? false : t > Date.now();
 }
 
 export const createAlarmStore = () =>
