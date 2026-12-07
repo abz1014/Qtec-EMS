@@ -17,9 +17,10 @@ import { Button, Field, Panel, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { PRIORITY_META } from '@/features/alarms/model';
 import { api } from '@/shared/api/client';
-import { useAlarmRules, useSiteSettings } from '@/shared/api/queries';
+import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
+import { DemandRulesSection, UnresolvedLine } from './DemandRules';
 import '../setup.css';
 
 /** Plain-language label, unit and hint of every rule parameter. */
@@ -74,12 +75,15 @@ function parseDelay(text: string): number | null {
 function RuleCard({
   rule,
   scopeName,
+  unresolved,
   readOnly,
   saved,
   onSaved,
 }: {
   rule: AlarmRule;
   scopeName: string;
+  /** Why the engine cannot evaluate the rule (API `unresolvedReason`), if it cannot. */
+  unresolved?: string;
   readOnly: string | null;
   /** True when this rule was just saved: the saved rule remounts (new updatedAt) and must still say so. */
   saved: boolean;
@@ -169,6 +173,7 @@ function RuleCard({
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
         <p className="m-0 text-sm text-muted">{KIND_HELP[rule.kind]}</p>
+        {unresolved && <UnresolvedLine reason={unresolved} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input
@@ -367,6 +372,7 @@ function AddRule({
 export function AlarmRulesPage() {
   const { site, siteId, isLoading } = useActiveSite();
   const q = useAlarmRules(siteId);
+  const all = useAlarmRulesAll(siteId);
   const settings = useSiteSettings(siteId);
   const h = useHierarchy(siteId);
   const [savedRuleId, setSavedRuleId] = useState<string | null>(null);
@@ -417,11 +423,22 @@ export function AlarmRulesPage() {
           key={`${r.id}-${r.updatedAt}`}
           rule={r}
           scopeName={nameOf(r.scopeNodeId)}
+          unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
           readOnly={readOnly}
           saved={savedRuleId === r.id}
           onSaved={(on) => setSavedRuleId(on ? r.id : null)}
         />
       ))}
+      {siteId && all.data && (
+        <DemandRulesSection
+          siteId={siteId}
+          rules={all.data.rules}
+          nodes={nodes}
+          index={h.index}
+          nameOf={nameOf}
+          readOnly={readOnly}
+        />
+      )}
       {siteId && q.data && (
         <AddRule siteId={siteId} nodes={nodes} existing={rules} readOnly={readOnly} />
       )}

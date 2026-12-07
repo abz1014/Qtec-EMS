@@ -335,6 +335,15 @@ export function useAlarmRules(siteId: string | undefined) {
   });
 }
 
+/** v2 rule list (`include=all`): rule documents with `doc` and `unresolvedReason`. */
+export function useAlarmRulesAll(siteId: string | undefined) {
+  return useQuery({
+    queryKey: ['alarms', 'rules', 'all', siteId ?? null] as const,
+    queryFn: ({ signal }) => api.alarmRulesAll(siteId, signal),
+    enabled: siteId !== undefined,
+  });
+}
+
 /** Acknowledge one alarm (operator or above); refreshes every alarm list afterwards. */
 export function useAckAlarm() {
   const qc = useQueryClient();

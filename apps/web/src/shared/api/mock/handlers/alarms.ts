@@ -30,6 +30,7 @@ import {
   mockRules,
   setMockRules,
 } from '../alarms';
+import { alarmRuleDocsHandler } from './alarmRuleDocs';
 import { currentMockRole } from './auth';
 import { json, notFound, type MockHandler } from './types';
 
@@ -390,7 +391,8 @@ export function createAlarmsV2Handler(source: AlarmsV2Source, ackAlways = false)
 const w5V2Handler = createAlarmsV2Handler(w5AlarmsSource);
 
 /** v2 alarm API first, then the W5 endpoints (`/alarms/active`, `/history`, `/rules`, single ack). */
-export const alarmsHandler: MockHandler = (ctx) => w5V2Handler(ctx) ?? legacyAlarmsHandler(ctx);
+export const alarmsHandler: MockHandler = (ctx) =>
+  w5V2Handler(ctx) ?? alarmRuleDocsHandler(ctx) ?? legacyAlarmsHandler(ctx);
 
 // ----------------------------------------------------------------------------------------- fixture mode
 
