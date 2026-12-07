@@ -1,6 +1,9 @@
 import { expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 const html = (page: import('@playwright/test').Page) => page.locator('html');
 
 test('defaults to light regardless of the system preference', async ({ browser }) => {

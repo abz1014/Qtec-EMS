@@ -44,6 +44,37 @@ export const ROUTES: AppRoute[] = [
   { name: 'login', path: '/login', heading: 'Sign in', signedOut: true },
 ];
 
+/**
+ * Redesign (v2) routes, for specs run with `test.use({ ui: 'v2' })`. Headings are the page `<h1>`, read from the
+ * rendered pages (several are `sr-only`). Pages with no v2 version (hierarchy, settings, alarm rules, users,
+ * account) render their legacy content inside the v2 shell until Wave 4.
+ */
+export const V2_ROUTES: AppRoute[] = [
+  { name: 'whats-new', path: '/whats-new', heading: "What's New" },
+  { name: 'plant-summary', path: '/dashboards/plant-energy/summary', heading: 'Plant Summary' },
+  { name: 'one-line', path: '/diagrams/one-line', heading: 'One-line Diagram' },
+  { name: 'device', path: '/diagrams/device/mtr-10', heading: 'Meter mtr-10' },
+  { name: 'device-2', path: '/diagrams/device/mtr-11', heading: 'Meter mtr-11' },
+  { name: 'comms', path: '/diagrams/comms', heading: 'Communications' },
+  { name: 'site-load', path: '/trends/site-load', heading: 'Site Load' },
+  { name: 'energy-by-meter', path: '/trends/energy-meter', heading: 'Energy by Meter' },
+  { name: 'trend-builder', path: '/trends/new', heading: 'New trend' },
+  { name: 'alarms-active', path: '/alarms/active', heading: 'Active' },
+  { name: 'alarms-history', path: '/alarms/history', heading: 'History' },
+  { name: 'alarms-events', path: '/alarms/events', heading: 'System Events' },
+  { name: 'energy-usage', path: '/reports/energy-usage', heading: 'Energy Usage' },
+  { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
+  { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },
+  { name: 'setup-tariff', path: '/setup/tariff', heading: 'Tariff' },
+  { name: 'setup-weather', path: '/setup/weather', heading: 'Weather location' },
+  // Legacy content inside the v2 shell (no v2 page yet).
+  { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
+  { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
+  { name: 'setup-alarms', path: '/setup/alarms', heading: 'Alarm rules' },
+  { name: 'setup-users', path: '/setup/users', heading: 'Users', minRole: 'admin' },
+  { name: 'account', path: '/account', heading: 'My account' },
+];
+
 export const NAV_LABELS = [
   'Dashboards',
   'Diagrams',
@@ -52,6 +83,17 @@ export const NAV_LABELS = [
   'Reports',
   'Saved Reports',
   'Setup',
+] as const;
+
+/** v2 top-tab labels, in order (`V2_TABS` in app/shell/librarySpec.ts). */
+export const V2_NAV_LABELS = [
+  "WHAT'S NEW",
+  'DASHBOARDS',
+  'DIAGRAMS',
+  'TRENDS',
+  'ALARMS',
+  'REPORTS',
+  'SAVED REPORTS',
 ] as const;
 
 export const THEMES = ['light', 'dark'] as const;

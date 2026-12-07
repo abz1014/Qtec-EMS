@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /**
  * W8: trends-lite. Overlay several meters on one chart, export exactly the points shown, and open the
  * chart from an event, centred on it. Both themes, desktop and phone width.

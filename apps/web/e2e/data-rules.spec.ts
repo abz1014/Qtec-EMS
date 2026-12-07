@@ -1,5 +1,8 @@
 import { E2E_NOW, expect, test, type Page } from './support/test';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** Data rules: an empty meter list is the site total, nothing is added twice, retired meters never count. */
 test.use({ reducedMotion: 'reduce' });
 

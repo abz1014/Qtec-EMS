@@ -3,6 +3,9 @@ import { E2E_NOW, expect, test } from './support/test';
 import { THEME_KEY } from './support/routes';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** W7: the auto-drawn single-line on /diagrams, both themes, desktop and phone. */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w7';
 mkdirSync(SHOTS, { recursive: true });

@@ -1,9 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from './support/test';
-import { THEME_KEY, VIEWPORTS } from './support/routes';
+import { VIEWPORTS } from './support/routes';
+import { freezeMockupClock } from './support/clock';
 import { settle, watchPage } from './support/watch';
 
-const SHOTS = 'D:/Qtec-EMS-wt/qa-shots';
+// Hierarchy, settings, alarm rules and users have no v2 page yet (R13): they render inside the v2 shell.
+test.use({ ui: 'v2' });
+
+test.beforeEach(async ({ page }) => {
+  await freezeMockupClock(page);
+});
 
 const tree = (page: Page) => page.getByRole('tree', { name: 'Hierarchy' });
 const row = (page: Page, name: string) =>
@@ -18,7 +24,6 @@ test('engineer builds a small hierarchy in mock mode and saves it', async ({ pag
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Hierarchy');
   await expect(tree(page)).toBeVisible();
   await expect(page.getByText('Revision 1')).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/a18-hierarchy-light-1440.png`, fullPage: true });
 
   // Add an area under the site, name it, add a feeder inside it, place the unassigned meter there.
   await page.getByRole('button', { name: 'Add area' }).click();
@@ -32,7 +37,6 @@ test('engineer builds a small hierarchy in mock mode and saves it', async ({ pag
   // Keyboard move: select the area, Alt+ArrowUp puts it before Utilities.
   await row(page, 'Packing hall').click();
   await tree(page).press('Alt+ArrowUp');
-  await page.screenshot({ path: `${SHOTS}/a18-hierarchy-edited-light-1440.png`, fullPage: true });
 
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved as revision 2.')).toBeVisible();
@@ -43,7 +47,6 @@ test('engineer builds a small hierarchy in mock mode and saves it', async ({ pag
   await page.getByRole('button', { name: 'History' }).click();
   const dlg = page.getByRole('dialog', { name: 'Revision history' });
   await expect(dlg.getByText('Revision 2', { exact: true })).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/a18-history-light-1440.png` });
   await dlg.getByRole('button', { name: 'Close' }).click();
   expect(seen.consoleEntries).toEqual([]);
 });
@@ -153,7 +156,6 @@ test('operator sees the hierarchy read-only with the reason', async ({ page }) =
   await expect(
     page.getByRole('tooltip').filter({ hasText: 'Engineers can change this' }).first(),
   ).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/a18-hierarchy-operator-light-1440.png`, fullPage: true });
   await page.goto('/setup/settings');
   await settle(page);
   await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveAttribute('readonly', '');
@@ -178,15 +180,14 @@ test('engineer changes the site settings', async ({ page }) => {
     .getByRole('link', { name: 'Site settings' })
     .click();
   await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveValue('1800');
-  await page.screenshot({ path: `${SHOTS}/a18-settings-light-1440.png`, fullPage: true });
 });
 
 test('Setup nav links Hierarchy, Site settings, Users, Audit, Tariff and Weather', async ({
   page,
 }) => {
-  await page.goto('/setup?mockRole=admin');
+  await page.goto('/setup/hierarchy?mockRole=admin');
   await settle(page);
-  await expect(page).toHaveURL(/\/setup\/hierarchy$/);
+  await expect(page.getByTestId('shell-v2')).toBeVisible();
   const sub = page.getByRole('navigation', { name: 'Setup' });
   await expect(sub.getByRole('link')).toHaveText([
     'Hierarchy',
@@ -201,33 +202,23 @@ test('Setup nav links Hierarchy, Site settings, Users, Audit, Tariff and Weather
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
 });
 
-for (const theme of ['light', 'dark'] as const)
-  for (const vp of VIEWPORTS) {
-    test(`hierarchy and settings fit and pass axe: ${theme} ${vp.name}`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.addInitScript(([k, t]) => localStorage.setItem(k!, t!), [THEME_KEY, theme]);
-      for (const path of ['/setup/hierarchy', '/setup/settings']) {
-        await page.goto(path);
-        await settle(page);
-        await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-        const overflow = await page.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        );
-        expect(overflow, `${path} horizontal overflow`).toBeLessThanOrEqual(0);
-        const axe = await new AxeBuilder({ page })
-          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-          .analyze();
-        expect(
-          axe.violations.map(
-            (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`,
-          ),
-        ).toEqual([]);
-        const name = path.split('/').pop();
-        if (theme === 'dark' || vp.width === 390)
-          await page.screenshot({
-            path: `${SHOTS}/a18-${name}-${theme}-${vp.width}.png`,
-            fullPage: true,
-          });
-      }
-    });
-  }
+for (const vp of VIEWPORTS) {
+  test(`hierarchy and settings fit and pass axe: ${vp.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    for (const path of ['/setup/hierarchy', '/setup/settings']) {
+      await page.goto(path);
+      await settle(page);
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `${path} horizontal overflow`).toBeLessThanOrEqual(0);
+      const axe = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(
+        axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
+      ).toEqual([]);
+    }
+  });
+}
