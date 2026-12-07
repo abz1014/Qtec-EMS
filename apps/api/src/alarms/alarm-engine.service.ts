@@ -233,6 +233,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private pendingCreates = new Map<string, { done: Promise<void>; resolve: () => void }>();
   /** The waiting job of each alarm id (state changes join it). */
   private alarmJobs = new Map<string, Job>();
+  /**
+   * Alarm ids whose pick-up was refused or evicted at the ceiling: the row does not exist, so every later step for
+   * the id is dropped (counted) instead of queued. Cleared with the episode (its drop-out, or when its meta is dropped).
+   */
+  private unstored = new Set<string>();
   private coalesced = 0;
   private extremesMerged = 0;
   /** Steps still waiting in all alarm jobs (see `QUEUE_STEP_CAP`). */
@@ -775,6 +780,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private dropMeta(key: string, id: string): void {
     this.meta.delete(key);
+    this.unstored.delete(id);
     this.idToKey.delete(id);
     this.published.delete(key);
     const g = key.slice(0, key.lastIndexOf('|'));
@@ -1190,6 +1196,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     opts: { creates?: string } = {},
   ): void {
     const step: Step = { kind, label, run };
+    if (this.unstored.has(id)) {
+      if (kind === 'dropout') this.unstored.delete(id); // the episode is over
+      this.dropWrite(label);
+      return;
+    }
     const hit = this.alarmJobs.get(id);
     if (hit && hit.waiting && hit.steps) {
       // A step that replaces or overwrites a waiting one adds nothing: only a net new step meets the ceiling.
@@ -1238,7 +1249,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
       return;
     }
-    if (kind !== 'dropout' && kind !== 'ack' && !this.makeRoom()) return;
+    if (kind !== 'dropout' && kind !== 'ack' && !this.makeRoom()) {
+      // a refused pick-up: the row will never exist, so neither will anything after it
+      if (kind === 'pickup') this.unstored.add(id);
+      return;
+    }
     this.stepsQueued += 1;
     const job: Job = {
       label,
@@ -1379,6 +1394,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.stepsQueued -= job.steps!.length - job.next;
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     this.settled(job.creates);
+    if (job.alarmId) this.unstored.add(job.alarmId); // a later ack must not open a job for a row that is gone
     this.dropWrite(`evicted closed episode ${job.label}`);
     return true;
   }

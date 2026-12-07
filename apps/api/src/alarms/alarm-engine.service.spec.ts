@@ -1074,7 +1074,7 @@ describe('AlarmEngineService', () => {
       const release = await gate(f);
       const h = f.host as any;
       h.stepsQueued = QUEUE_STEP_CAP; // as if the queue held that many steps
-      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      h.enqueueState('refused', 'pickup', 'pickup', async () => undefined, { creates: 'refused' });
       expect(f.host.droppedWrites()).toBe(1);
       h.stepsQueued = 0;
       h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
@@ -1140,6 +1140,46 @@ describe('AlarmEngineService', () => {
       release();
       await f.host.flush(60_000);
       expect(ran.sort()).toEqual(['ack old2', 'dropout old1', 'dropout p0']);
+    }, 60_000);
+
+    it('after a refused pick-up the later drop-out and ack of that episode are dropped, not queued', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      for (let i = 0; i < QUEUE_HARD_CAP - 1; i++) {
+        const id = `p${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      h.enqueueState('gone', 'pickup', 'gone', async () => undefined, { creates: 'gone' });
+      expect(f.host.droppedWrites()).toBe(1);
+      h.enqueueState('gone', 'ack', 'ack gone', async () => undefined);
+      h.enqueueState('gone', 'dropout', 'dropout gone', async () => undefined);
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      expect(f.host.droppedWrites()).toBe(3);
+      expect(h.stepsQueued).toBe(QUEUE_HARD_CAP - 1);
+      expect(h.unstored.has('gone')).toBe(false); // cleared with the episode's drop-out
+      release();
+      await f.host.flush(60_000);
+    }, 60_000);
+
+    it('an evicted episode drops its later steps too', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      h.enqueueState('e0', 'pickup', 'e0', async () => undefined, { creates: 'e0' });
+      h.enqueueState('e0', 'dropout', 'e0-end', async () => undefined);
+      for (let i = 1; i < QUEUE_HARD_CAP - 1; i++) {
+        const id = `e${i}`;
+        h.enqueueState(id, 'pickup', id, async () => undefined, { creates: id });
+      }
+      h.enqueueState('late', 'pickup', 'late', async () => undefined, { creates: 'late' });
+      expect(f.host.droppedWrites()).toBe(1); // e0 evicted
+      h.enqueueState('e0', 'ack', 'ack e0', async () => undefined);
+      expect(f.host.droppedWrites()).toBe(2);
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      release();
+      await f.host.flush(60_000);
     }, 60_000);
 
     it('a whole closed episode is evictable whatever its last step is', async () => {
