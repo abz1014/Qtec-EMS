@@ -382,6 +382,7 @@ export const AlarmRulePatchSchema = /* @__PURE__ */ z
 export type AlarmRulePatch = z.infer<typeof AlarmRulePatchSchema>;
 
 export const ALARM_VIEW_SCHEMA_VERSION = 1 as const;
+export const ALARM_VIEW_PERIODS = ["last_24h", "last_7d", "this_week", "last_30d", "this_month", "all"] as const;
 
 /** A saved alarm view (library kind `alarm_view`): a named filter of the alarm list. */
 export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
@@ -405,6 +406,9 @@ export const AlarmViewDocSchema = /* @__PURE__ */ z.object({
     .default([]),
   nodeId: /* @__PURE__ */ z.string().min(1).max(64).nullable().default(null),
   q: /* @__PURE__ */ z.string().trim().max(200).default(""),
+  /** History period of the toolbar (ids as `HISTORY_PERIODS` in the web alarm model). */
+  period: /* @__PURE__ */ z.enum(ALARM_VIEW_PERIODS).default("last_30d"),
+  pageSize: /* @__PURE__ */ z.number().int().min(10).max(100).optional(),
   shelved: /* @__PURE__ */ z
     .enum(["include", "only", "exclude"])
     .default("exclude"),

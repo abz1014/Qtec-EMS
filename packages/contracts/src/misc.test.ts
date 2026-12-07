@@ -167,3 +167,20 @@ describe("THD and kVAh quantity keys (M1)", () => {
     expect(kvahFromVah(null)).toBeNull();
   });
 });
+
+describe("AlarmViewDoc period and pageSize", () => {
+  it("defaults period to last_30d with no pageSize, and accepts every toolbar period", () => {
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1 });
+    expect(v.period).toBe("last_30d");
+    expect(v.pageSize).toBeUndefined();
+    for (const period of ["last_24h", "last_7d", "this_week", "last_30d", "this_month", "all"]) {
+      expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, period, pageSize: 50 }).success).toBe(true);
+    }
+  });
+  it("rejects unknown periods and out-of-range page sizes", () => {
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, period: "today" }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, pageSize: 5 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, pageSize: 101 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, pageSize: 25.5 }).success).toBe(false);
+  });
+});

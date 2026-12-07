@@ -51,10 +51,17 @@ describe('library doc validators', () => {
   });
 
   it('rejects an invalid doc of each kind with 400 and formatIssues text', () => {
+    const secret = 'hunter2-secret';
+    const bad: Record<string, unknown> = {
+      dashboard: { id: 'x', name: 'x', schemaVersion: 1, gadgets: secret },
+      report: { schemaVersion: 1, template: secret },
+      trend: { schemaVersion: 1, series: secret },
+      alarm_view: { schemaVersion: 1, view: secret },
+    };
     for (const kind of LIBRARY_KINDS) {
       let err: unknown;
       try {
-        validateLibraryDoc(kind, { schemaVersion: 99, secret: 'hunter2' });
+        validateLibraryDoc(kind, bad[kind]);
       } catch (e) {
         err = e;
       }
@@ -62,7 +69,7 @@ describe('library doc validators', () => {
       const e = err as BadRequestException;
       expect(e.getStatus()).toBe(400);
       expect(e.message).toMatch(/^doc: \S+: /);
-      expect(e.message).not.toContain('hunter2');
+      expect(e.message).not.toContain(secret);
     }
   });
 

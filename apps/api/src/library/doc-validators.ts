@@ -23,6 +23,7 @@ interface DocValidator {
 
 /**
  * One validator per library kind; the Record type makes a new kind fail to compile until it is registered.
+ * Updates restamp the stored schemaVersion from here, so a future v2 must make `parse` accept or migrate v1 docs.
  */
 export const DOC_VALIDATORS: Record<LibraryKind, DocValidator> = {
   dashboard: {

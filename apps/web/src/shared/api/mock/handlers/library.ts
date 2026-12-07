@@ -260,7 +260,7 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
   if (sys) {
     if (method === 'GET') return withEtag(sys);
     if (['PUT', 'PATCH', 'DELETE'].includes(method))
-      return err(403, 'Forbidden', 'System dashboards are read-only; copy it to My Dashboards');
+      return err(403, 'Forbidden', 'System library items are read-only');
     return undefined;
   }
   const items = load();
@@ -296,7 +296,13 @@ export const libraryHandler: MockHandler = ({ path, method, body, headers, url }
   if (method === 'PUT') {
     const doc = docSchema(cur.kind).safeParse((body as { doc?: unknown } | undefined)?.doc);
     if (!doc.success) return err(400, 'Bad Request', `doc: ${formatIssues(doc.error)}`);
-    items[idx] = { ...cur, doc: doc.data, revision: cur.revision + 1, updatedAt: now };
+    items[idx] = {
+      ...cur,
+      doc: doc.data,
+      schemaVersion: DOC_VALIDATORS[cur.kind].version,
+      revision: cur.revision + 1,
+      updatedAt: now,
+    };
   } else {
     const ch = RenameLibraryItemRequestSchema.safeParse(body);
     if (!ch.success) return err(400, 'Bad Request', formatIssues(ch.error));

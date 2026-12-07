@@ -58,3 +58,22 @@ describe("alarm window", () => {
     expect(alarmTrendWindow(1_000_000_000, null, 1_000_900_000).to).toBe(1_000_900_000);
   });
 });
+
+describe("TrendDoc custom window", () => {
+  const w = { from: "2026-12-01T00:00:00+05:00", to: "2026-12-02T00:00:00+05:00" };
+  it("accepts period window with a valid window", () => {
+    expect(TrendDocSchema.safeParse({ ...doc, period: "window", window: w }).success).toBe(true);
+    expect(TrendDocSchema.safeParse({ ...doc, period: "today", window: w }).success).toBe(true);
+  });
+  it("requires window when period is window", () => {
+    const r = TrendDocSchema.safeParse({ ...doc, period: "window" });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(["window"]);
+  });
+  it("rejects from >= to, non-ISO values and unknown periods", () => {
+    expect(TrendDocSchema.safeParse({ ...doc, period: "window", window: { from: w.to, to: w.from } }).success).toBe(false);
+    expect(TrendDocSchema.safeParse({ ...doc, period: "window", window: { from: w.from, to: w.from } }).success).toBe(false);
+    expect(TrendDocSchema.safeParse({ ...doc, period: "window", window: { from: "yesterday", to: w.to } }).success).toBe(false);
+    expect(TrendDocSchema.safeParse({ ...doc, period: "fortnight" }).success).toBe(false);
+  });
+});
