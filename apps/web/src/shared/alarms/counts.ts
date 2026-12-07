@@ -1,7 +1,8 @@
 import type { AlarmCountsDto } from '@qtech-ems/contracts';
 
 export interface CountableAlarm {
-  priority: string;
+  /** Absent is treated as a counted, non-info alarm by `isCountedAd3`; `countAlarmsAd3` tallies no bucket for it. */
+  priority?: string;
   state: string;
   acknowledgedAt?: string | null;
   /** ISO time until which the alarm is shelved. */

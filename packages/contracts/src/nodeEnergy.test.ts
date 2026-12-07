@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   incomerDeviceIds,
   totalNodeIdsCovering,
+  makeNodeLayout,
   planBalance,
   planNodeEnergy,
   type BalanceNode,
@@ -267,5 +268,50 @@ describe("totalNodeIdsCovering (rules settled in the web review) and incomerDevi
         for (const c of totalNodeIdsCovering(multi, id)) expect(ids.has(c)).toBe(false);
       }
     }
+  });
+});
+
+describe("a second live Total under one parent is a duplicate, never a contributor", () => {
+  const tree = [
+    n("site", null, "site"),
+    n("t1", "site", "meter", "D1", true),
+    n("t2", "site", "meter", "D2", true),
+    n("m", "site", "meter", "D3"),
+  ];
+  const amounts: Record<string, number> = { D1: 100, D2: 100, D3: 40 };
+  const of = (d: string) => (d in amounts ? { total: amounts[d]!, complete: true } : undefined);
+
+  it("makeNodeLayout: the first live Total is the node, the duplicate is left out entirely", () => {
+    const l = makeNodeLayout(tree)("site");
+    expect(l.ownTotal?.id).toBe("t1");
+    expect(l.flat.map((x) => x.id)).toEqual(["m"]);
+    expect(l.parts.flatMap((p) => p.leaves.map((x) => x.id))).toEqual(["m"]);
+  });
+  it("makeNodeLayout: a retired first Total hands the role to the next live one", () => {
+    const l = makeNodeLayout(tree, new Set(["D1"]))("site");
+    expect(l.ownTotal?.id).toBe("t2");
+    expect(l.flat.map((x) => x.id)).toEqual(["m"]);
+  });
+  it("makeNodeLayout: also below a supply/transformer node", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("tx", "site", "transformer"),
+      n("i1", "tx", "meter", "D1", true),
+      n("i2", "tx", "meter", "D2", true),
+      n("m", "tx", "meter", "D3"),
+    ];
+    const l = makeNodeLayout(nodes)("site");
+    expect(l.parts).toHaveLength(1);
+    expect(l.parts[0]!.inc?.id).toBe("i1");
+    expect(l.flat.map((x) => x.id)).toEqual(["m"]);
+  });
+  it("planNodeEnergy: the unmetered part is not negative", () => {
+    const e = planNodeEnergy(tree, of).get("site")!;
+    expect(e).toMatchObject({ basis: "total_meter", total: 100, childrenTotal: 40, unmeteredTotal: 60 });
+  });
+  it("planBalance: the duplicate is neither a child nor a second incomer", () => {
+    const b = planBalance(tree, "site")!;
+    expect(b.incomer?.deviceIds).toEqual(["D1"]);
+    expect(b.children.map((c) => c.nodeId)).toEqual(["m"]);
   });
 });

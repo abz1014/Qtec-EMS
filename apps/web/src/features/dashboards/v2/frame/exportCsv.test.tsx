@@ -1,10 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { safeParseDashboardDoc, siteMidnight } from '@qtech-ems/contracts';
 import { DashboardGrid } from './DashboardFrame';
-import { registerV2Gadget } from '../gadgets/registry';
+import { registerV2Gadget, resetV2GadgetsForTest } from '../gadgets/registry';
 
 const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -20,6 +20,7 @@ const NOW = siteMidnight(2026, 11, 3) + (21 * 60 + 16) * 60_000;
 // TODO(D1-D4): once a v2 gadget body with toCsv is registered, add a Playwright download test in
 // e2e/v2-dashboards.spec.ts (placeholders have no CSV, so Export CSV is disabled in the browser today).
 describe('Export CSV', () => {
+  afterEach(() => resetV2GadgetsForTest()); // the stub below must not leak into other tests
   it('passes the selected period (not the default) to toCsv', () => {
     const toCsv = vi.fn(() => ({ headers: ['a'], rows: [[1]], filename: 'x' }));
     registerV2Gadget({ type: 'heatmap', Body: () => <div>body</div>, toCsv });

@@ -11,6 +11,7 @@ import {
   type EnergyBalance,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
+import { isCountedAd3 } from '@/shared/alarms/counts';
 import { isThdReported } from '@/shared/metrics/thd';
 
 export const HOUR = 3_600_000;
@@ -504,21 +505,6 @@ export function peakDemand(
 
 export const mdiGauge = (pct: number): 'ok' | 'warn' | 'crit' =>
   pct >= 100 * LIMITS.mdiCrit ? 'crit' : pct >= 100 * LIMITS.mdiWarn ? 'warn' : 'ok';
-
-/** An alarm counts toward the AD-B3 totals: active or returned-to-normal-unacknowledged, not suppressed, not shelved. */
-export function isCountedAd3(
-  a: Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
-    priority?: string;
-    shelvedUntil?: string | null;
-    suppressed?: boolean;
-  },
-  now = Date.now(),
-): boolean {
-  if (a.priority === 'info') return false; // AD-B3 / DEV-020: info is its own bucket, outside H/M/L
-  const live = a.state === 'active' || (a.state === 'cleared' && !a.acknowledgedAt);
-  if (!live || a.suppressed) return false;
-  return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
-}
 
 /** Alarms per kind, counting only the AD-B3 set (same predicate as the counts the server and header use). */
 export function countedByKind(
