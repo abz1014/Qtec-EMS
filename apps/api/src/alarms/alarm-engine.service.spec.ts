@@ -4,7 +4,13 @@
  * hierarchy. Time is driven by hand (`host.now`, `host.tick`) and by jest fake timers where the queue sleeps.
  */
 import type { AlarmV2Dto } from '@qtech-ems/contracts';
-import { AlarmEngineService, QUEUE_HARD_CAP, TICK_MS } from './alarm-engine.service';
+import {
+  AlarmEngineService,
+  MAX_EXTREME_HISTORY,
+  QUEUE_HARD_CAP,
+  QUEUE_STEP_CAP,
+  TICK_MS,
+} from './alarm-engine.service';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
 
@@ -926,7 +932,7 @@ describe('AlarmEngineService', () => {
       await f.host.flush(60_000);
     }, 60_000);
 
-    it('ack is never dropped, shelve and suppress toggles collapse to the net state, nothing is trimmed by age', async () => {
+    it('ack is never dropped, suppress toggles collapse to the net state, shelve toggles stay (audit rows), nothing is trimmed by age', async () => {
       const f = await make();
       const release = await gate(f);
       const h = f.host as any;
@@ -949,7 +955,11 @@ describe('AlarmEngineService', () => {
       release();
       await f.host.flush();
       expect(ran.filter((x) => x.startsWith('ack'))).toHaveLength(40);
-      expect(ran.filter((x) => /shelve/.test(x))).toEqual(['shelve-last']);
+      expect(ran.filter((x) => /shelve/.test(x))).toHaveLength(61);
+      expect(ran.filter((x) => /^(shelve|unshelve)/.test(x)).slice(0, 2)).toEqual([
+        'shelve0',
+        'unshelve0',
+      ]);
       expect(ran.filter((x) => /suppress/.test(x))).toEqual(['unsuppress29']);
       expect(ran[0]).toBe('pickup');
       expect(ran[ran.length - 1]).toBe('dropout');
@@ -990,6 +1000,93 @@ describe('AlarmEngineService', () => {
       release();
       await f.host.flush();
       expect(ran).toEqual(['pickup', 'x1', 'x2', 'x3']);
+    });
+
+    it('a job with a drop-out only (its pick-up already stored) is never evicted, a whole closed episode is', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      // first in the queue: a drop-out only job, then whole closed episodes
+      h.enqueueState('only-end', 'dropout', 'only-end', async () => void ran.push('only-end'));
+      for (let i = 0; i < QUEUE_HARD_CAP - 2; i++) {
+        const id = `c${i}`;
+        h.enqueueState(id, 'pickup', id, async () => void ran.push(id), { creates: id });
+        if (i === 0)
+          h.enqueueState(id, 'dropout', `${id}-end`, async () => void ran.push(`${id}-end`));
+      }
+      expect(f.host.queued()).toBe(QUEUE_HARD_CAP);
+      h.enqueueState('late', 'pickup', 'late', async () => void ran.push('late'), {
+        creates: 'late',
+      });
+      expect(f.host.droppedWrites()).toBe(1);
+      release();
+      await f.host.flush(60_000);
+      expect(ran).toContain('only-end');
+      expect(ran).not.toContain('c0');
+      expect(ran).toContain('late');
+    }, 60_000);
+
+    it('new peaks inside the deadband are a silent update, a clearly higher one is a history row', async () => {
+      const f = await make();
+      const release = await gate(f);
+      await step(f, 'm1', 'v_an', 150); // pick-up
+      f.instances['recordExtreme']!.mockClear();
+      for (const v of [151, 152, 153, 160, 161, 175]) await step(f, 'm1', 'v_an', v, 6000);
+      const calls = () => f.instances['recordExtreme']!.mock.calls;
+      release();
+      await f.host.flush();
+      const rows = calls().filter(
+        (c) => (c[2] as { transition?: boolean } | undefined)?.transition !== false,
+      );
+      const silent = calls().filter(
+        (c) => (c[2] as { transition?: boolean } | undefined)?.transition === false,
+      );
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(silent.length).toBeGreaterThanOrEqual(1);
+      expect(f.host.writeStats().extremesMerged).toBeGreaterThanOrEqual(1);
+      // the last value stored is the true final peak
+      const lastCall = calls()[calls().length - 1]!;
+      expect((lastCall[1] as { value: number }).value).toBe(175);
+    });
+
+    it('past MAX_EXTREME_HISTORY history steps the last waiting one is overwritten with the newest peak', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      const ran: string[] = [];
+      h.enqueueState('a', 'pickup', 'pickup', async () => void ran.push('pickup'), {
+        creates: 'a',
+      });
+      for (let i = 1; i <= 40; i++)
+        h.enqueueState('a', 'extreme', `x${i}`, async () => void ran.push(`x${i}`));
+      expect(f.host.writeStats().extremesMerged).toBe(40 - MAX_EXTREME_HISTORY);
+      release();
+      await f.host.flush();
+      const xs = ran.filter((x) => x.startsWith('x'));
+      expect(xs).toHaveLength(MAX_EXTREME_HISTORY);
+      expect(xs[xs.length - 1]).toBe('x40'); // the final peak, in place of the last one
+      expect(xs[0]).toBe('x1');
+    });
+
+    it('the total step budget bounds the queue: over it a step is refused unless a closed episode can be evicted', async () => {
+      const f = await make();
+      const release = await gate(f);
+      const h = f.host as any;
+      h.stepsQueued = QUEUE_STEP_CAP; // as if the queue held that many steps
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      expect(f.host.droppedWrites()).toBe(1);
+      h.stepsQueued = 0;
+      h.enqueueState('a', 'pickup', 'pickup', async () => undefined, { creates: 'a' });
+      h.stepsQueued = QUEUE_STEP_CAP;
+      h.enqueueState('a', 'ack', 'ack', async () => undefined); // joins: refused
+      expect(f.host.droppedWrites()).toBe(2);
+      h.enqueueState('a', 'dropout', 'dropout', async () => undefined); // a drop-out may still join
+      expect(h.alarmJobs.get('a').steps).toHaveLength(2);
+      h.stepsQueued = 2;
+      release();
+      await f.host.flush();
+      expect(h.stepsQueued).toBe(0);
     });
 
     it('a transient failure in the middle of a job resumes at that step, earlier steps do not run again', async () => {

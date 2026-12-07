@@ -95,6 +95,12 @@ const QUEUE_CAP = 50_000;
  * dropped and counted.
  */
 export const QUEUE_HARD_CAP = 100_000;
+/** Ceiling of the steps waiting in all jobs together: jobs are bounded by the cap above, this bounds memory. */
+export const QUEUE_STEP_CAP = 400_000;
+/** History `extreme` steps one waiting job may hold; past it the last one is overwritten with the newest peak. */
+export const MAX_EXTREME_HISTORY = 16;
+/** A new peak is a history row only when it beats the last queued one by this fraction of |extreme - setpoint|. */
+const EXTREME_HISTORY_FRACTION = 0.02;
 const MAX_ATTEMPTS = 6;
 const FAILING_AFTER_ATTEMPTS = 3;
 const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
@@ -112,6 +118,8 @@ interface Meta {
   ack: LiveMeta['ack'];
   /** Row of the previous, cleared-and-unacknowledged occurrence of this key: closed once this pick-up is stored. */
   supersedes?: string;
+  /** Last extreme queued as a history row (the deadband of the next one is measured from it). */
+  historyExtreme?: number;
   /** What the database already holds (decides which writes a change needs). */
   persisted: {
     extreme: number | null;
@@ -143,17 +151,18 @@ type StepKind =
   | 'chattering';
 
 /**
- * Latest-state steps: a newer one of the same kind replaces the waiting one. `extreme` is not one of them: each
- * one writes a history row.
+ * Suppress/unsuppress collapse to their net state: only the latest step of the pair waits. Shelve/unshelve do not:
+ * a collapsed pair would write no audit row for the operator's shelve.
  */
-/** Toggle pairs collapse to their net state: only the latest step of a group waits. */
 const TOGGLE_GROUP: Partial<Record<StepKind, string>> = {
-  shelve: 'shelve',
-  unshelve: 'shelve',
   suppress: 'suppress',
   unsuppress: 'suppress',
 };
 
+/**
+ * Latest-state steps: a newer one of the same kind replaces the waiting one. `extreme` is not one of them: each
+ * one writes a history row (its number per job is bounded by `MAX_EXTREME_HISTORY` and the deadband instead).
+ */
 const REPLACEABLE: ReadonlySet<StepKind> = new Set(['extreme_silent', 'refresh', 'chattering']);
 
 interface Step {
@@ -225,6 +234,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** The waiting job of each alarm id (state changes join it). */
   private alarmJobs = new Map<string, Job>();
   private coalesced = 0;
+  private extremesMerged = 0;
+  /** Steps still waiting in all alarm jobs (see `QUEUE_STEP_CAP`). */
+  private stepsQueued = 0;
   private droppedState = 0;
   private deadLetters = 0;
   /** Rules that need meters (demand) and found none, as engine rule ids (info alarm each). */
@@ -1033,9 +1045,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         m.persisted.extreme = value;
         const phase = dbPhase(s.extremePhase);
         const at = new Date(s.extremeAt ?? t.at);
-        this.enqueueState(id, 'extreme', `extreme ${key}`, async () => {
-          await this.instances.recordExtreme(this.meta.get(key)?.id ?? id, { value, phase, at });
-        });
+        // a history row only for a peak that clearly beats the last one queued; the others are a silent update
+        const last = m.historyExtreme;
+        const scale = Math.abs(value - (s.setpoint ?? 0)) || Math.abs(value);
+        if (last === undefined || Math.abs(value - last) >= EXTREME_HISTORY_FRACTION * scale) {
+          m.historyExtreme = value;
+          this.enqueueState(id, 'extreme', `extreme ${key}`, async () => {
+            await this.instances.recordExtreme(this.meta.get(key)?.id ?? id, { value, phase, at });
+          });
+        } else {
+          this.extremesMerged += 1;
+          this.enqueueState(id, 'extreme_silent', `extreme ${key}`, async () => {
+            await this.instances.recordExtreme(
+              this.meta.get(key)?.id ?? id,
+              { value, phase, at },
+              { transition: false },
+            );
+          });
+        }
         break;
       }
       case 'suppress':
@@ -1162,17 +1189,35 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const hit = this.alarmJobs.get(id);
     if (hit && hit.waiting && hit.steps) {
       this.coalesced += 1;
+      // over the step ceiling only a drop-out (it makes the episode evictable) may still join
+      if (kind !== 'dropout') {
+        if (!this.makeRoom(true)) return;
+        if (this.alarmJobs.get(id) !== hit) return; // the room made was this very job's (a closed episode)
+      }
+      if (kind === 'extreme') {
+        const waiting = hit.steps.filter((x, n) => n >= hit.next && x.kind === 'extreme');
+        if (waiting.length >= MAX_EXTREME_HISTORY) {
+          // keep the true final peak (value, time, phase) in the last history step
+          const last = waiting[waiting.length - 1]!;
+          last.label = step.label;
+          last.run = step.run;
+          this.extremesMerged += 1;
+          return;
+        }
+      }
       const group = TOGGLE_GROUP[kind];
       if (REPLACEABLE.has(kind) || group) {
         for (let i = hit.steps.length - 1; i >= hit.next; i--) {
           const k = hit.steps[i]!.kind;
           if (k === kind || (group !== undefined && TOGGLE_GROUP[k] === group)) {
             hit.steps.splice(i, 1);
+            this.stepsQueued -= 1;
             break;
           }
         }
       }
       hit.steps.push(step);
+      this.stepsQueued += 1;
       if (opts.creates && !hit.creates) {
         hit.creates = opts.creates;
         this.registerCreate(opts.creates);
@@ -1180,6 +1225,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (!this.makeRoom()) return;
+    this.stepsQueued += 1;
     const job: Job = {
       label,
       type: 'write',
@@ -1194,6 +1240,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const st = job.steps![job.next]!;
           await st.run();
           job.next += 1;
+          this.stepsQueued -= 1;
           // acks wait for the row: it exists as soon as the pick-up is stored, not when the whole job ends
           if (st.kind === 'pickup') this.settled(job.creates);
         }
@@ -1255,6 +1302,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** A finished (or given up) job leaves the queue. */
   private finish(job: Job): void {
     this.queue.shift();
+    if (job.steps) this.stepsQueued -= job.steps.length - job.next;
     this.settled(job.creates);
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
@@ -1270,33 +1318,51 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return this.coalesced;
   }
 
-  /**
-   * Room for one more job. At the soft cap value refreshes go first. At the absolute ceiling (every kind of job,
-   * pick-ups and incident opens included) the oldest waiting job of a closed episode is evicted; with none to evict
-   * the new job is dropped. Both are counted as dropped.
-   */
-  private makeRoom(): boolean {
-    if (this.queue.length < QUEUE_CAP) return true;
-    const i = this.queue.findIndex((j, n) => j.type === 'touch' && !(n === 0 && this.draining));
-    if (i >= 0) {
-      const [dropped] = this.queue.splice(i, 1);
-      for (const [k, e] of this.touchJobs) if (e.job === dropped) this.touchJobs.delete(k);
-      this.log.warn('alarm write queue is full, dropped a value refresh');
-      return true;
-    }
-    if (this.queue.length < QUEUE_HARD_CAP) return true;
-    if (this.evictClosedEpisode()) return true;
-    this.dropWrite('queue hard cap');
-    return false;
+  private overCeiling(): boolean {
+    return this.queue.length >= QUEUE_HARD_CAP || this.stepsQueued >= QUEUE_STEP_CAP;
   }
 
-  /** Removes the oldest waiting job whose alarm episode is over (it ends in a drop-out); false when there is none. */
+  /**
+   * Room for one more job (or, with `step`, one more step of a waiting job). At the soft cap value refreshes go
+   * first. At the absolute ceiling (jobs `QUEUE_HARD_CAP` or steps `QUEUE_STEP_CAP`; pick-ups and incident opens
+   * included) the oldest waiting self-contained job (pick-up and drop-out both in it) is evicted; with none to evict
+   * the new job or step is dropped. Both are counted as dropped. An evicted episode never reaches the database, so
+   * later writes that reference its id (an ack, a re-pick-up of the same row) are dead-lettered as permanent errors;
+   * the start-up restore reconciles what is stored.
+   */
+  private makeRoom(step = false): boolean {
+    if (!step && this.queue.length >= QUEUE_CAP) {
+      const i = this.queue.findIndex((j, n) => j.type === 'touch' && !(n === 0 && this.draining));
+      if (i >= 0) {
+        const [dropped] = this.queue.splice(i, 1);
+        for (const [k, e] of this.touchJobs) if (e.job === dropped) this.touchJobs.delete(k);
+        this.log.warn('alarm write queue is full, dropped a value refresh');
+      }
+    }
+    while (this.overCeiling()) {
+      if (!this.evictClosedEpisode()) {
+        this.dropWrite('queue ceiling');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Removes the oldest waiting job that holds both a pick-up and a drop-out (a whole, closed episode); false when
+   * there is none. A job with a drop-out only (its pick-up is already stored) is never evicted.
+   */
   private evictClosedEpisode(): boolean {
     const i = this.queue.findIndex(
-      (j) => j.waiting && j.steps !== undefined && j.steps[j.steps.length - 1]?.kind === 'dropout',
+      (j) =>
+        j.waiting &&
+        j.steps !== undefined &&
+        j.steps.some((x) => x.kind === 'pickup') &&
+        j.steps[j.steps.length - 1]?.kind === 'dropout',
     );
     if (i < 0) return false;
     const [job] = this.queue.splice(i, 1) as [Job];
+    this.stepsQueued -= job.steps!.length - job.next;
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     this.settled(job.creates);
     this.dropWrite(`evicted closed episode ${job.label}`);
@@ -1343,6 +1409,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             // only the failing step goes; the later steps of the same alarm still run
             if (job.steps[job.next]?.kind === 'pickup') this.settled(job.creates);
             job.next += 1;
+            this.stepsQueued -= 1;
             job.attempts = 0;
             continue;
           }
@@ -1381,10 +1448,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Write-behind queue figures for System Health (`GET /health`). */
-  writeStats(): { queued: number; coalesced: number; dropped: number; deadLetters: number } {
+  writeStats(): {
+    queued: number;
+    coalesced: number;
+    extremesMerged: number;
+    dropped: number;
+    deadLetters: number;
+  } {
     return {
       queued: this.queue.length,
       coalesced: this.coalesced,
+      extremesMerged: this.extremesMerged,
       dropped: this.droppedState,
       deadLetters: this.deadLetters,
     };

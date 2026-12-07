@@ -1181,7 +1181,7 @@ components:
         alarmWrites:
           type: object
           description: Alarm engine write queue since start (absent when the engine is not running)
-          required: [queued, coalesced, dropped, deadLetters]
+          required: [queued, coalesced, extremesMerged, dropped, deadLetters]
           properties:
             queued:
               type: integer
@@ -1189,6 +1189,9 @@ components:
             coalesced:
               type: integer
               description: 'State changes merged into a waiting job'
+            extremesMerged:
+              type: integer
+              description: 'New peaks that got no history row of their own (inside the deadband, or past the per-job limit: the last waiting row is overwritten with the newest peak)'
             dropped:
               type: integer
               description: 'Writes lost at the absolute queue ceiling: closed-episode jobs evicted, or a new job refused when none could be evicted'

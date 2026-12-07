@@ -21,13 +21,16 @@ export interface Health {
 
 /**
  * Alarm write queue counters since start. `queued` jobs wait (one per alarm id, i.e. per episode, plus value
- * refreshes and incident writes), `coalesced` state changes were merged into a waiting job, `dropped` writes were
+ * refreshes and incident writes), `coalesced` state changes were merged into a waiting job, `extremesMerged` new
+ * peaks did not get a history row of their own (inside the deadband, or past the per-job limit: the last waiting row
+ * is overwritten with the newest peak), `dropped` writes were
  * lost at the absolute queue ceiling (a closed-episode job evicted, or a new job refused), `deadLetters` writes were
  * given up (retries used up or a permanent error).
  */
 export interface AlarmWriteStats {
   queued: number;
   coalesced: number;
+  extremesMerged: number;
   dropped: number;
   deadLetters: number;
 }

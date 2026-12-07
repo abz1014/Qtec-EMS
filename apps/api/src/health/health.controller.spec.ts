@@ -7,12 +7,18 @@ describe('GET /health: alarm write queue (System Health)', () => {
 
   it('reports queued, coalesced, dropped and dead-lettered writes', async () => {
     const alarms = {
-      writeStats: () => ({ queued: 3, coalesced: 41, dropped: 2, deadLetters: 1 }),
+      writeStats: () => ({
+        queued: 3,
+        coalesced: 41,
+        extremesMerged: 5,
+        dropped: 2,
+        deadLetters: 1,
+      }),
     };
     const body = await new HealthController(db, live, alarms as never).health(reply);
     expect(body).toMatchObject({
       status: 'ok',
-      alarmWrites: { queued: 3, coalesced: 41, dropped: 2, deadLetters: 1 },
+      alarmWrites: { queued: 3, coalesced: 41, extremesMerged: 5, dropped: 2, deadLetters: 1 },
     });
   });
 
