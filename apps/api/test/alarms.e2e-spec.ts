@@ -615,6 +615,17 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       expect((await eng.patch('/alarms/rules/sys.nope?siteId=s1', { enabled: false })).status).toBe(
         404,
       );
+      // a uuid rule belongs to one site: a different siteId is a 400; built-ins exist for the first site only (422)
+      expect(
+        (await eng.patch(`/alarms/rules/${docRuleId}?siteId=s2`, { enabled: true })).status,
+      ).toBe(400);
+      expect(
+        (await eng.patch('/alarms/rules/sys.comm_lost?siteId=s2', { enabled: false })).status,
+      ).toBe(422);
+      const audited = await pg.query(
+        `SELECT detail FROM app.audit_event WHERE action = 'alarm_rule_update' AND target_id = 'sys.comm_lost'`,
+      );
+      expect(audited.rows.some((r) => r.detail.siteId === 's1')).toBe(true);
 
       const actions = await pg.query(
         `SELECT action FROM app.audit_event WHERE action IN ('alarm_rule_enable','alarm_rule_disable','alarm_rule_update')`,

@@ -1,0 +1,5 @@
+/* One token for the AA-contrast brand text on a brand tint (#2F6B36 on --brand-bg is 6.2:1; --brand-dark is 4.4:1).
+   Pending a DEV row; move into tokens.css when the kit owner takes it. */
+.ems-v2 {
+  --brand-text-on-tint: #2f6b36;
+}

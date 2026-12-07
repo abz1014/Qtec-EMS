@@ -101,4 +101,17 @@ describe('resolveCostDevices: supply with more than one transformer', () => {
     expect(r.deviceIds).toEqual(['d-i1', 'd-b']);
     expect(r.warnings.join()).toContain('d-i2');
   });
+  it('no warning when a live site Total sits above a retired incomer', () => {
+    const t = n('t', 'site', 'meter', 'd-t', true);
+    const r = resolveCostDevices([...base, t], [{ id: 'd-i2' }], []);
+    expect(r.deviceIds).toEqual(['d-t']);
+    expect(r.warnings).toEqual([]);
+  });
+  it('warns once per retired incomer that really fell back, and for a retired site Total', () => {
+    const t = n('t', 'site', 'meter', 'd-t', true);
+    const r = resolveCostDevices([...base, t], [{ id: 'd-t' }, { id: 'd-i1' }], []);
+    expect(r.deviceIds).toEqual(['d-a', 'd-i2']);
+    expect(r.warnings.filter((w) => w.includes('d-t'))).toHaveLength(1);
+    expect(r.warnings.filter((w) => w.includes('d-i1'))).toHaveLength(1);
+  });
 });

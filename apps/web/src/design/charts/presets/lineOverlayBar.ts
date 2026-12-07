@@ -15,7 +15,15 @@ export function lineOverlayBarOption(
   opt.yAxis = [valAxis(C, o.yName, {})];
   const dual = !!o.y2Name;
   if (dual) {
-    opt.yAxis.push(valAxis(C, o.y2Name, { splitLine: { show: false }, position: 'right' }));
+    opt.yAxis.push(
+      valAxis(C, o.y2Name, {
+        splitLine: { show: false },
+        position: 'right',
+        ...(o.y2Axis?.min != null ? { min: o.y2Axis.min } : {}),
+        ...(o.y2Axis?.max != null ? { max: o.y2Axis.max } : {}),
+        ...(o.y2Axis?.interval != null ? { interval: o.y2Axis.interval } : {}),
+      }),
+    );
     opt.grid.right = 40;
   }
   const b = barSeries({ series: o.bars, colors: o.colors }, C, false);

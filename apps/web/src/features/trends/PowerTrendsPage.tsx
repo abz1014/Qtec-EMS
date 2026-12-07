@@ -23,6 +23,7 @@ import {
   unassignedKey,
   useHierarchy,
   type ResolvedSource,
+  RETIRED_NOT_COUNTED,
 } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime, fmtSiteTime } from '@/shared/lib/time';
@@ -155,12 +156,18 @@ export function PowerTrendsPage() {
     const specs: SeriesSpec[] = [];
     const skipped: string[] = [];
     for (const s of resolved) {
-      if (s.deviceIds.length === 0) skipped.push(`${s.label}: no meters`);
+      if (s.deviceIds.length === 0)
+        skipped.push(`${s.label}: ${s.retiredExcluded ? RETIRED_NOT_COUNTED : 'no meters'}`);
       else if (s.deviceIds.length > 1 && !q.additive)
         skipped.push(`${s.label}: a group of ${s.meterCount} meters can only be summed for power`);
       else if (s.deviceIds.length > MAX_GROUP_METERS)
         skipped.push(`${s.label}: more than ${MAX_GROUP_METERS} meters, pick a smaller group`);
-      else specs.push({ id: s.selectionId, name: s.label, deviceIds: s.deviceIds });
+      else
+        specs.push({
+          id: s.selectionId,
+          name: s.retiredDeviceIds.length > 0 ? `${s.label} (retired)` : s.label,
+          deviceIds: s.deviceIds,
+        });
     }
     return { specs, skipped };
   }, [resolved, q.additive]);

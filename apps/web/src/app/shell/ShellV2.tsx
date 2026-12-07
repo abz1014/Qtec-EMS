@@ -16,7 +16,7 @@ import { readCollapsed, writeCollapsed } from './library/collapsed';
 
 // Loaded on demand to keep the entry chunk inside its size budget.
 const LibraryV2 = lazy(() => import('./LibraryV2').then((m) => ({ default: m.LibraryV2 })));
-import { LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
+import { bodyBackground, LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
 
@@ -195,7 +195,7 @@ export function ShellV2() {
             <UserButton />
           </div>
         </header>
-        <div id="body" data-bg={route ? 'sky' : 'plain'}>
+        <div id="body" data-bg={bodyBackground(route)}>
           <aside id="library" aria-label="Library">
             {showLib && route && (
               <Suspense fallback={null}>

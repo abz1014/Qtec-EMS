@@ -4,11 +4,10 @@
  * whatever the engineer called them.
  */
 import {
-  isNonMeteredKind,
+  makeNodeLayout,
   parseDashboardDoc,
   type DashboardDoc,
   type GadgetDoc,
-  type HierarchyNode,
 } from '@qtech-ems/contracts';
 import { indexHierarchy, resolveSources } from '@/shared/hierarchy';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
@@ -68,22 +67,15 @@ export function buildPlantSummary({ hierarchy, contractMdiKw }: PlantSummaryInpu
   const idx = indexHierarchy(hierarchy!);
   const root = idx.root!;
   const site = [{ kind: 'node' as const, id: root.id }];
-  // supply and transformer levels are looked through: what hangs below them is below the site. A level
-  // that has an incomer and nothing else is a source itself (it resolves to that incomer), so it does not
-  // drop out and the shares add up to the site.
-  const lookThrough = (id: string, depth = 0): HierarchyNode[] =>
-    (idx.children.get(id) ?? []).flatMap((n) => {
-      if (!isNonMeteredKind(n.kind) || depth >= 8) return [n];
-      const kids = idx.children.get(n.id) ?? [];
-      const onlyIncomer =
-        kids.some((k) => k.kind === 'meter' && k.isTotal) &&
-        kids.every((k) => k.kind === 'meter' && k.isTotal);
-      return onlyIncomer ? [n] : lookThrough(n.id, depth + 1);
-    });
-  const below = lookThrough(root.id)
-    .filter((n) => !(n.kind === 'meter' && n.isTotal))
-    .slice(0, 200)
-    .map((n) => ({ kind: 'node' as const, id: n.id }));
+  // The shared layout (same as the API plans): supply and transformer levels are looked through per direct
+  // child, retired incomers are ignored. An incomer part with nothing else below it is a source itself
+  // (its transformer, which resolves to that incomer), so it does not drop out and the shares add up.
+  const retired = new Set(hierarchy!.retired.map((d) => d.id));
+  const parts = makeNodeLayout(hierarchy!.nodes, retired)(root.id).parts;
+  const belowNodes: { id: string }[] = parts.flatMap((p) =>
+    p.inc && p.leaves.length === 0 && p.inc.parentId !== null ? [{ id: p.inc.parentId }] : p.leaves,
+  );
+  const below = belowNodes.slice(0, 200).map((n) => ({ kind: 'node' as const, id: n.id }));
 
   const gadgets: GadgetDoc[] = [
     gadget({

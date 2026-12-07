@@ -33,6 +33,7 @@ vi.mock('echarts/charts', () => ({
 }));
 
 import { PresetChart, PRESET_BUILDERS, type PresetName } from './index';
+import { mergeOption } from './mergeOption';
 
 let roCallback: (() => void) | undefined;
 class FakeRO {
@@ -167,5 +168,119 @@ describe('tooltip formatters escape user-derived text', () => {
     html(fmt('heatmap', { ...DATA.heatmap, xLabels: [evil] } as never)({ value: [0, 0, 1] }));
     html(fmt('bar', DATA.bar)([{ axisValueLabel: evil, marker: '', seriesName: 's', value: 1 }]));
     html(fmt('bar', DATA.bar)([{ axisValueLabel: 'a', marker: '', seriesName: evil, value: 1 }]));
+  });
+});
+
+describe('units are escaped too', () => {
+  const evil = '<b onclick=x>';
+  type Fmt = (p: unknown) => string;
+  const fmt = (preset: PresetName, data: unknown) =>
+    (PRESET_BUILDERS[preset] as (d: unknown) => { tooltip: { formatter: Fmt } })(data).tooltip
+      .formatter as Fmt;
+  const ok = (s: string) => {
+    expect(s).not.toContain('<b onclick');
+    expect(s).toContain('&lt;b onclick=x&gt;');
+  };
+  it('pie, sankey, heatmap and axis tooltips', () => {
+    ok(
+      fmt('pie', { ...DATA.pie, unit: evil } as never)({
+        marker: '',
+        name: 'a',
+        value: 1,
+        percent: 1,
+      }),
+    );
+    ok(
+      fmt('sankey', { ...DATA.sankey, unit: evil } as never)({
+        dataType: 'node',
+        name: 'a',
+        value: 1,
+      }),
+    );
+    ok(fmt('heatmap', { ...DATA.heatmap, unit: evil } as never)({ value: [0, 0, 1] }));
+    ok(
+      fmt('bar', { ...DATA.bar, unit: evil } as never)([
+        { axisValueLabel: 'a', marker: '', seriesName: 's', value: 1 },
+      ]),
+    );
+  });
+});
+
+describe('preset options (kit additions)', () => {
+  const build = (p: PresetName, d: unknown) =>
+    (PRESET_BUILDERS[p] as (x: unknown) => Record<string, any>)(d); // eslint-disable-line @typescript-eslint/no-explicit-any
+  it('hbar: axis max and a label suffix', () => {
+    const o = build('hbar', { ...DATA.hbar, axisMax: 100, labelSuffix: ' %' });
+    expect(o.xAxis.max).toBe(100);
+    expect(o.series[0].label.formatter({ value: 5 })).toMatch(/5 %$/);
+    expect(build('hbar', DATA.hbar).xAxis.max).toBeUndefined();
+  });
+  it('lineOverlayBar: y2 axis range and step', () => {
+    const o = build('lineOverlayBar', {
+      ...DATA.lineOverlayBar,
+      y2Name: 'PF',
+      y2Axis: { min: 0, max: 1, interval: 0.25 },
+    });
+    expect(o.yAxis[1]).toMatchObject({ min: 0, max: 1, interval: 0.25 });
+  });
+  it('sankey: value labels', () => {
+    const o = build('sankey', { ...DATA.sankey, valueLabels: true, unit: 'kWh' });
+    expect(o.series[0].label.formatter({ name: 'a', value: 1200 })).toContain('kWh');
+    expect(build('sankey', DATA.sankey).series[0].label.formatter).toBeUndefined();
+  });
+  it('heatmap: hidden or labelled colour scale', () => {
+    expect(build('heatmap', { ...DATA.heatmap, scale: 'hidden' }).visualMap.show).toBe(false);
+    expect(build('heatmap', DATA.heatmap).visualMap.show).toBeUndefined();
+    expect(
+      build('heatmap', { ...DATA.heatmap, scaleText: ['9 kW', '1 kW'] }).visualMap.text,
+    ).toEqual(['9 kW', '1 kW']);
+  });
+  it('mergeOption merges objects and series by index', () => {
+    const base = {
+      grid: { top: 8, left: 8 },
+      series: [{ type: 'bar', barMaxWidth: 20 }, { type: 'line' }],
+    };
+    const m = mergeOption(base, { grid: { top: 4 }, series: [{ barMaxWidth: 12 }] });
+    expect(m.grid).toEqual({ top: 4, left: 8 });
+    expect(m.series[0]).toEqual({ type: 'bar', barMaxWidth: 12 });
+    expect(m.series[1]).toEqual({ type: 'line' });
+    expect(base.grid.top).toBe(8);
+  });
+  it('PresetChart applies option overrides to the chart', async () => {
+    render(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 1 } }} />);
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    expect((inst.setOption.mock.calls.at(-1)![0] as { grid: { top: number } }).grid.top).toBe(1);
+  });
+});
+
+describe('option overrides: safety and stability', () => {
+  it('ignores override items beyond the base length', () => {
+    const m = mergeOption(
+      { series: [{ type: 'bar' }] },
+      { series: [{ barMaxWidth: 5 }, { type: 'line' }] },
+    );
+    expect(m.series).toEqual([{ type: 'bar', barMaxWidth: 5 }]);
+  });
+  it('skips __proto__, constructor and prototype keys', () => {
+    const evil = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":1},"ok":1}',
+    );
+    const m = mergeOption({ a: 1 }, evil);
+    expect(m.ok).toBe(1);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.keys(m).sort()).toEqual(['a', 'ok']);
+    expect(Object.getPrototypeOf(m)).toBe(Object.prototype);
+  });
+  it('an inline option literal does not re-apply the option on every render', async () => {
+    const { rerender } = render(
+      <PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />,
+    );
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    const n = inst.setOption.mock.calls.length;
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />);
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 3 } }} />);
+    expect(inst.setOption.mock.calls.length).toBe(n);
+    rerender(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 4 } }} />);
+    await waitFor(() => expect(inst.setOption.mock.calls.length).toBe(n + 1));
   });
 });

@@ -977,7 +977,7 @@ export function RatingField({
  * Load icon of a node on the one-line diagram: an ARIA radio group of previews (`Default` clears it).
  * Roving tabindex (checked = 0, others = -1); arrow keys move and select, Home/End jump.
  */
-function IconPicker({
+export function IconPicker({
   value,
   disabled,
   onChange,
@@ -992,10 +992,8 @@ function IconPicker({
     { key: '', label: 'Default' },
     ...HIERARCHY_ICONS.map((i) => ({ key: i, label: ICON_LABEL[i] })),
   ];
-  const current = Math.max(
-    0,
-    options.findIndex((o) => o.key === (value ?? '')),
-  );
+  // an unknown stored value matches no option: none is checked and the first stays focusable
+  const current = options.findIndex((o) => o.key === (value ?? ''));
   const pick = (i: number) => {
     const o = options[(i + options.length) % options.length]!;
     onChange(o.key === '' ? undefined : o.key);
@@ -1033,7 +1031,7 @@ function IconPicker({
               aria-checked={checked}
               aria-label={o.label}
               title={o.label}
-              tabIndex={checked ? 0 : -1}
+              tabIndex={checked || (current < 0 && i === 0) ? 0 : -1}
               disabled={disabled}
               onClick={() => onChange(o.key === '' ? undefined : o.key)}
               onKeyDown={(e) => onKey(e, i)}

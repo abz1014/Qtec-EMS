@@ -1,0 +1,74 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from '@playwright/test';
+
+// Dashboards page in the redesign shell (?ui=v2): built-in read-only, copy, edit, maximize, open in Trends.
+const SUMMARY = '/dashboards/plant-energy/summary?ui=v2';
+
+test.describe('dashboards v2', () => {
+  test('built-in dashboard: card Edit is disabled with the reason; no Private line', async ({
+    page,
+  }) => {
+    await page.goto(SUMMARY);
+    await expect(page.locator('.gadget').first()).toBeVisible();
+    await expect(page.locator('.pl-private')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    const edit = page.getByRole('menuitem', {
+      name: /^Edit \(Built-in dashboard: copy it to edit\)/,
+    });
+    await expect(edit).toBeDisabled();
+  });
+
+  test('copy -> edit -> save -> reload keeps the change', async ({ page }) => {
+    await page.goto(SUMMARY);
+    await page.getByRole('button', { name: 'More actions for Plant Summary' }).click();
+    await page.getByRole('menuitem', { name: 'Copy to My Dashboards' }).click();
+    await expect(page).toHaveURL(/\/dashboards\/my\/[^/?]+/);
+    await expect(page.locator('.pl-private .pl-chip')).toHaveText('Private');
+    const first = page.locator('.gadget .g-title').first();
+    const original = (await first.textContent())!;
+
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await expect(page).toHaveURL(/edit=1/);
+    await page.getByRole('button', { name: `Edit ${original}` }).click();
+    const title = page.getByLabel('Title');
+    await title.fill('Renamed gadget');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'unsaved changes' })).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page).not.toHaveURL(/edit=1/);
+    await expect(page.locator('.gadget .g-title').first()).toHaveText('Renamed gadget');
+
+    await page.reload();
+    await expect(page.locator('.gadget .g-title').first()).toHaveText('Renamed gadget');
+  });
+
+  test('Maximize opens a dialog that traps focus and closes on Escape', async ({ page }) => {
+    await page.goto(SUMMARY);
+    const opener = page.getByRole('button', { name: 'Maximize' }).first();
+    await opener.click();
+    const dlg = page.getByRole('dialog');
+    await expect(dlg).toBeVisible();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    await expect(dlg).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test('Open in Trends goes to the gadget trend', async ({ page }) => {
+    await page.goto(SUMMARY);
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    await page.getByRole('menuitem', { name: 'Open in Trends' }).click();
+    await expect(page).toHaveURL(/\/trends\//);
+  });
+
+  test('page has no axe violations', async ({ page }) => {
+    await page.goto(SUMMARY);
+    await expect(page.locator('.gadget').first()).toBeVisible();
+    const res = await new AxeBuilder({ page }).include('.ems-grid').analyze();
+    expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  });
+});
