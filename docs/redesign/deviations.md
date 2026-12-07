@@ -32,7 +32,7 @@ a row in this register is the only way to waive a failure.
 | DEV-006 | ITIC scatter | Sample points | Points from voltage alarms (duration = cleared - raised, magnitude = `extreme_value`), mockup note kept; events under about 5 s missing | Meter limit | none | Match (owner agreed) |
 | DEV-007 | Cost tiles and Cost dashboard | Sample PKR + Preview badge | Real cost via K1/K2 once tariff rates are set; until then "Set tariff rates in Setup", badge and sample values | Rates are user-configurable | K1/K2 | Match; real data once tariff set |
 | DEV-008 | Weather tile | Sample values + badge | Real Open-Meteo data every 15 min from the Setup location; greyed offline | Owner decision | W1 | Match; real data |
-| DEV-009 | THD "(not measured)" | Preview | Same until B1.3 and PM5500 soak sign-off | Meter template | B1.3 | Match |
+| DEV-009 | THD "(not measured)" | Preview | Same until B1.3 and PM5500 soak sign-off (the title and badge are superseded by DEV-036) | Meter template | B1.3 | Match |
 | DEV-010 | Utility 11 kV and Transformer 11/0.4 kV | Always shown | From hierarchy kinds `supply`/`transformer`; hidden on unconfigured sites | Meter-agnostic | A2 | Match in the demo |
 | DEV-011 | Temperature beside the utility supply | 19 C | From the weather feed | Owner decision | W1 | Match; real data |
 | DEV-012 | Reports other than Energy Usage | Preview | Same until B5.4/B5.5 | Engine not built | B5 | Match |

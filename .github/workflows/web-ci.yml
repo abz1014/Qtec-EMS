@@ -12,16 +12,10 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/web-ci.yml'
+  # No path filter on pull_request / merge_group: the workflow always starts, so the required check `fidelity-gate` always
+  # reports. The `changes` job decides whether the heavy jobs run (same path list as `push` above).
   pull_request:
-    paths:
-      - 'apps/web/**'
-      - 'packages/**'
-      - 'tools/redesign/**'
-      - 'docs/redesign/deviations.md'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.github/workflows/web-ci.yml'
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -32,7 +26,32 @@ permissions:
   contents: read
 
 jobs:
+  # Path filter for pull_request and merge_group (workflow-level filters would leave required checks "Expected" forever).
+  # Keep this list identical to the `push` paths above. push and workflow_dispatch always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.f.outputs.web }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "merge_group" ]; then echo "web=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -Eq '^(apps/web/|packages/|tools/redesign/|docs/redesign/deviations\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.github/workflows/web-ci\.yml$)'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
+
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,6 +76,8 @@ jobs:
       - run: pnpm --filter @qtech-ems/web bench
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -100,12 +121,17 @@ jobs:
           if-no-files-found: ignore
 
   # Fidelity gate (redesign): every apps/web/e2e/fidelity/routes/*.json is compared with the vendored mockup (1 worker, configured
-  # routes only). The harness unit tests block. The Playwright comparison is REPORT-ONLY (step-level continue-on-error, so the PR
-  # check stays green and the diff images are the `fidelity-report` artifact) until the first full page passes it.
-  # TODO(FCI follow-up): drop continue-on-error on the comparison step and make this job a required check (orchestrator flips branch protection).
+  # routes only). The harness unit tests and the Playwright comparison BLOCK (X3.0). Diff images are the `fidelity-report` artifact.
+  # The required check for branch protection is `fidelity-gate` (below), never `fidelity` itself: `fidelity` is skipped when a PR
+  # touches no web paths, and a skipped required job would block the merge.
+  #
+  # FALLBACK RULE (de-escalation): two flaky failures in one week (a red `fidelity` run that goes green on re-run with no code change)
+  # put the check back to report-only: the orchestrator removes `fidelity-gate` from branch protection, a ticket is opened, and the
+  # cause is fixed before it is required again. Real misses are fixed or cited to an Approved DEV row; thresholds are never widened.
   fidelity:
     runs-on: ubuntu-latest
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.web == 'true'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -137,8 +163,7 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @qtech-ems/web exec playwright install-deps chromium
 
-      - name: Fidelity comparison (report-only)
-        continue-on-error: true
+      - name: Fidelity comparison
         run: pnpm fidelity:ci
 
       - name: Upload fidelity report
@@ -150,6 +175,28 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Required check. Always runs: passes when `fidelity` was skipped (no web paths changed), mirrors `fidelity` otherwise.
+  fidelity-gate:
+    name: fidelity-gate
+    if: ${{ always() }}
+    needs: [changes, web, fidelity]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror fidelity
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WEB: ${{ needs.web.result }}
+          FIDELITY: ${{ needs.fidelity.result }}
+        run: |
+          echo "changes=$CHANGES web=$WEB fidelity=$FIDELITY"
+          # `fidelity` is skipped both when no web path changed and when `web` failed: only the first is a pass.
+          case "$WEB" in success|skipped) ;; *) echo "web job did not pass"; exit 1 ;; esac
+          [ "$CHANGES" = "success" ] || { echo "path filter job failed"; exit 1; }
+          case "$FIDELITY" in
+            success|skipped) exit 0 ;;
+            *) echo "fidelity did not pass"; exit 1 ;;
+          esac
+
   # QA loop suite (@qa): routes x themes x viewports. Findings are real (contrast, layout, console...), so the
   # checks are NOT weakened; the suite steps are report-only (step-level continue-on-error, so the PR check stays green) until the findings are fixed.
   # TODO(A20 follow-up): remove the continue-on-error lines below so this job blocks once the QA loop has cleared the findings.
@@ -158,6 +205,8 @@ jobs:
   # The signed-out login page runs in every shard (cheap). Screenshots of scrolled regions come from the engineer shard.
   qa:
     name: qa (${{ matrix.role }})
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

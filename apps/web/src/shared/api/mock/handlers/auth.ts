@@ -12,6 +12,7 @@ import {
   type UserDto,
 } from '@qtech-ems/contracts';
 import { json, type MockHandler } from './types';
+import { isFixtureMode } from '../fixtureMode';
 
 /**
  * Mock sign-in. Mock mode boots already signed in as an engineer.
@@ -60,7 +61,13 @@ export function initMockAuth(): void {
 export const mockUser = () => me().user;
 
 const me = (): MeResponse => ({
-  user: { id: `u-${role}`, username: role, displayName: `Mock ${role}`, role },
+  // Fixture mode shows the mockup's user ("DU" avatar), whatever the role.
+  user: {
+    id: `u-${role}`,
+    username: role,
+    displayName: isFixtureMode() ? 'Demo User' : `Mock ${role}`,
+    role,
+  },
   permissions: permissionsForRole(role),
   authEnabled: true,
 });

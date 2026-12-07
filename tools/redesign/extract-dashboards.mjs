@@ -78,8 +78,11 @@ const OPTIONS_BY_POSITION = {
  * "Preview - needs tariff setup" badge while the tariff is not configured.
  */
 const NO_BADGE_TYPES = new Set(['weather', 'cost_total', 'cost_breakdown']);
-// The THD gadget keeps the mockup's title "THD (not measured)" and its Preview badge: titles equal the mockup
-// (system.spec.ts) and the body shows "Not measured" for a meter without THD (owner rule, DEV-018).
+// DEV-036 (owner approved 2026-12-07): the mockup's THD gadget is titled "THD (not measured)" with a Preview badge. Ours is
+// titled "THD" with no badge; the body shows "Not measured" per meter that does not measure THD (DEV-018). The mockup title
+// stays the key in TYPE_BY_TITLE; this map renames it in the extracted JSON.
+const TITLE_OVERRIDES = { 'THD (not measured)': 'THD' };
+const NO_BADGE_TITLES = new Set(['THD (not measured)']);
 
 /** Options by gadget title where the title alone decides the variant (SD1 follow-ups). */
 const OPTIONS_BY_TITLE = {
@@ -212,7 +215,7 @@ export async function buildDashboards() {
         const g = {
           id: `g${i + 1}`,
           type,
-          title: opts.title,
+          title: TITLE_OVERRIDES[opts.title] ?? opts.title,
           span: spanFor(w, cols),
           sources: [],
           cell,
@@ -221,7 +224,7 @@ export async function buildDashboards() {
         if (period) g.period = period;
         if (periods.length) g.periods = periods;
         if (opts.trendId) g.trendId = opts.trendId;
-        if (opts.badge && !NO_BADGE_TYPES.has(type)) g.badge = opts.badge;
+        if (opts.badge && !NO_BADGE_TYPES.has(type) && !NO_BADGE_TITLES.has(opts.title)) g.badge = opts.badge;
         let subtitle;
         if (typeof opts.subtitle === 'string') subtitle = opts.subtitle;
         else if (typeof opts.subtitle === 'function') {
