@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { v2DashboardPath, v2DevicePath, withQuery } from './legacyLinks';
+import { PLANT_SUMMARY_ID as PS } from '@/features/dashboards/plantSummary';
+import { PLANT_SUMMARY_ID, v2DashboardPath, v2DevicePath, withQuery } from './legacyLinks';
 
 describe('v2DevicePath', () => {
   it.each([
@@ -30,8 +31,12 @@ describe('v2DashboardPath', () => {
     ['abc123', '/dashboards/my/abc123'],
     ['abc123/', '/dashboards/my/abc123'],
     ['abc123/gadgets/g1', '/dashboards/my/abc123'],
+    ['plant-summary', '/dashboards/plant-energy/summary'],
+    ['plant-summary/gadgets/g1', '/dashboards/plant-energy/summary'],
     ['a/b', '/dashboards/plant-energy/summary'],
     ['a/b/c/d', '/dashboards/plant-energy/summary'],
     ['a/other/g', '/dashboards/plant-energy/summary'],
   ])('%j -> %s', (splat, to) => expect(v2DashboardPath(splat)).toBe(to));
 });
+
+it('PLANT_SUMMARY_ID matches the dashboards feature', () => expect(PLANT_SUMMARY_ID).toBe(PS));

@@ -1,0 +1,67 @@
+import { expect, test } from './support/test';
+import { NAV_LABELS } from './support/routes';
+
+// Menu sheet of the legacy shell (ShellV1): deleted in Wave 4, kept so the rollback path stays covered.
+test.use({ ui: 'v1', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+test('desktop nav is hidden and the menu button opens a full navigation list', async ({ page }) => {
+  await page.goto('/dashboards');
+  const button = page.getByRole('button', { name: 'Open menu' });
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  // The tab-pill nav lives in the desktop bar, which is display:none below md.
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+
+  await button.tap();
+  await expect(page.getByRole('button', { name: 'Close menu' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  const nav = page.locator('#mobile-nav').getByRole('navigation', { name: 'Main' });
+  for (const label of NAV_LABELS)
+    await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
+});
+
+test('choosing an activity navigates and closes the menu', async ({ page }) => {
+  await page.goto('/dashboards');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.locator('#mobile-nav').getByRole('link', { name: 'Alarms' }).tap();
+  await expect(page).toHaveURL(/\/alarms\/active$/);
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
+test('tapping the link of the page you are already on closes the menu', async ({ page }) => {
+  await page.goto('/dashboards');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.locator('#mobile-nav').getByRole('link', { name: 'Dashboards' }).tap();
+  await expect(page).toHaveURL(/\/dashboards$/);
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+});
+
+test('menu button toggles closed again', async ({ page }) => {
+  await page.goto('/reports');
+  await page.getByRole('button', { name: 'Open menu' }).tap();
+  await page.getByRole('button', { name: 'Close menu' }).tap();
+  await expect(page.locator('#mobile-nav')).toHaveCount(0);
+});
+
+test('phone header is one compact bar; full status lives in the menu sheet', async ({ page }) => {
+  await page.goto('/dashboards');
+  const chip = page.getByRole('button', { name: /show status details/ });
+  await expect(chip).toBeVisible();
+  const box = await page.locator('header').first().boundingBox();
+  expect(box!.height).toBeLessThan(60);
+  await chip.tap();
+  const sheet = page.locator('#mobile-nav');
+  await expect(sheet.getByText('Offline meters')).toBeVisible();
+  await expect(sheet.getByText('Data health')).toBeVisible();
+  await expect(sheet.getByText('PKT')).toBeVisible();
+});

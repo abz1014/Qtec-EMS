@@ -16,6 +16,11 @@ const CASES: [from: string, v1: string, v2: string][] = [
   ['/alarms', '/alarms/active', '/alarms/active'],
   ['/no/such/page', '/dashboards', '/dashboards/plant-energy/summary'],
   ['/dashboards/abc123/gadgets/g1', '/dashboards/abc123/gadgets/g1', '/dashboards/my/abc123'],
+  [
+    '/dashboards/plant-summary/gadgets/g1',
+    '/dashboards/plant-summary/gadgets/g1',
+    '/dashboards/plant-energy/summary',
+  ],
   ['/reports', '/reports', '/reports/energy-usage'],
   [
     '/diagrams/devices/mtr-10?tab=energy',

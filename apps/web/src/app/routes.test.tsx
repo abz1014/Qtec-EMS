@@ -116,6 +116,12 @@ describe('legacy redirects per UI mode', () => {
     ['/dashboards', '/dashboards', '/dashboards/plant-energy/summary'],
     ['/dashboards/abc123', '/dashboards/abc123', '/dashboards/my/abc123'],
     ['/dashboards/abc123/gadgets/g1', '/dashboards/abc123/gadgets/g1', '/dashboards/my/abc123'],
+    [
+      '/dashboards/plant-summary/gadgets/g1',
+      '/dashboards/plant-summary/gadgets/g1',
+      '/dashboards/plant-energy/summary',
+    ],
+    ['/dashboards/plant-summary', '/dashboards/plant-summary', '/dashboards/plant-energy/summary'],
     ['/diagrams', '/diagrams', '/diagrams/one-line'],
     [
       '/diagrams/devices/mtr-10?tab=energy',

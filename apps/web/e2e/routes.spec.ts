@@ -68,6 +68,8 @@ test.describe('v2 mode', () => {
     await freezeMockupClock(page);
     await page.goto('/diagrams/device/does-not-exist');
     await expect(page.getByTestId('shell-v2')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Meter not found' })).toBeVisible();
+    await expect(page.getByText('No active meter "does-not-exist" in the hierarchy')).toBeVisible();
     await expect(page.getByText('Unexpected Application Error')).toHaveCount(0);
   });
 });

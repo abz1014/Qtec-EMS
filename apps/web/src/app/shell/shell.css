@@ -592,17 +592,14 @@
 }
 
 /*
- * Phones (X3.1a, A8): the tab row sits on its own second row and scrolls sideways inside the top bar instead of
- * being cut off. The first row keeps the logo and the status cluster (the wordmark and the clock are dropped).
+ * Narrow screens (X3.1a, A8): below 1100 px the one-row bar needs up to 1070 px (brand + 7 tabs + status
+ * cluster) and was clipped, so the tab row sits on its own second row and scrolls sideways inside the top bar.
+ * 1100 px and wider (including 1366 and 1920) keep the single row untouched.
  */
-@media (max-width: 767px) {
+@media (max-width: 1099px) {
   .ems-v2 #topbar {
     height: auto;
     flex-wrap: wrap;
-  }
-  .ems-v2 .brand-name,
-  .ems-v2 .tb-clock {
-    display: none;
   }
   .ems-v2 .tabs {
     order: 3;
@@ -618,6 +615,13 @@
   }
   .ems-v2 .tab {
     flex: none;
+  }
+}
+/* Phones: the first row keeps the logo and the status cluster; the wordmark and the clock are dropped. */
+@media (max-width: 767px) {
+  .ems-v2 .brand-name,
+  .ems-v2 .tb-clock {
+    display: none;
   }
 }
 

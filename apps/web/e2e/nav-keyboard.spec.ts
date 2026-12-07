@@ -83,3 +83,12 @@ test('focused top tab shows a visible focus indicator', async ({ page }) => {
     (style.outlineStyle !== 'none' && style.outlineWidth >= 2) || style.shadow !== 'none',
   ).toBe(true);
 });
+
+test('Setup (the gear in the top bar, not a tab) is reachable and activatable by keyboard', async ({
+  page,
+}) => {
+  await gotoShell(page, '/dashboards/plant-energy/summary');
+  await tabUntil(page, 'Setup', 40);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/setup$/);
+});

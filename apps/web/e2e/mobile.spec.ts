@@ -69,6 +69,15 @@ test('no horizontal page scroll on any activity at 390 px', async ({ page }) => 
   }
 });
 
+test('the sign-in page has no horizontal overflow at 390 px', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('ems.mock.out', '1'));
+  await page.goto('/login');
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+  const o = await overflow(page);
+  expect(o.doc).toBeLessThanOrEqual(0);
+  expect(o.body).toBeLessThanOrEqual(0);
+});
+
 test.describe('390 px: no horizontal page overflow', () => {
   for (const route of V2_ROUTES) {
     test(`${route.name} (${route.path})`, async ({ page }) => {

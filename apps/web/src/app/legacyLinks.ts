@@ -3,6 +3,8 @@
  * pairs in `routes.tsx` and the feature route files, so an old bookmark lands on the v2 page in one hop.
  */
 
+/** Same value as `PLANT_SUMMARY_ID` in features/dashboards/plantSummary.ts (a test keeps them equal). */
+export const PLANT_SUMMARY_ID = 'plant-summary';
 const PLANT_SUMMARY = '/dashboards/plant-energy/summary';
 
 /** Legacy device tab -> v2 device tab. Anything not listed is dropped. */
@@ -39,6 +41,8 @@ export function v2DevicePath(id: string, search: string): string {
  */
 export function v2DashboardPath(splat: string): string {
   const seg = splat.split('/').filter(Boolean);
+  // The v1 Plant Summary is a system dashboard, not a stored one: it is Plant Summary in v2 too.
+  if (seg[0] === PLANT_SUMMARY_ID) return PLANT_SUMMARY;
   if (seg.length === 1 || (seg.length === 3 && seg[1] === 'gadgets'))
     return `/dashboards/my/${encodeURIComponent(seg[0]!)}`;
   return PLANT_SUMMARY;
