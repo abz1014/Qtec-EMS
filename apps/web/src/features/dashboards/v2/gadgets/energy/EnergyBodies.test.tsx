@@ -174,6 +174,12 @@ describe('energy gadgets', () => {
     };
     expect(d.bars[0]!.data[0]).toBe(800);
     expect(d.lines[0]!.data[0]).toBe(0.8); // 800 / sqrt(800² + 600²)
+    // the mockup's fixed PF axis, not an autoscale
+    expect((chart.calls.at(-1)!.data as { y2Axis?: unknown }).y2Axis).toEqual({
+      min: 0.7,
+      max: 1,
+      interval: 0.05,
+    });
   });
 
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
