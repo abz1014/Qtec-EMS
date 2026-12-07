@@ -196,8 +196,13 @@ export class TrendsBatchService {
     const meter =
       node.kind === 'meter' && node.deviceId
         ? node
-        : (ctx.children.get(node.id) ?? []).find(
-            (c) => c.kind === 'meter' && c.isTotal && c.deviceId,
+        : // the first LIVE total child (a retired one is skipped, like collect() and makeNodeLayout)
+          (ctx.children.get(node.id) ?? []).find(
+            (c) =>
+              c.kind === 'meter' &&
+              c.isTotal &&
+              c.deviceId &&
+              ctx.devices.get(c.deviceId)?.enabled === true,
           );
     const deviceId = meter?.deviceId;
     if (!deviceId) return { error: 'no_total_meter' };

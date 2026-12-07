@@ -1,0 +1,7 @@
+{
+  "ref": "21",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "content"],
+  "limits": { "maskedMaxPct": 3, "unmaskedMaxPct": 8 },
+  "note": "D5: dashboards page with the library collapsed to the rail (Plant Summary frame). Unmasked limit needs D1+D4 bodies (rule 10)."
+}

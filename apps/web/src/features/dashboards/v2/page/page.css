@@ -1,0 +1,27 @@
+/* Dashboard page extras (mockup css/views/dash-plant.css: copy of plant summary). */
+.pl-private {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pl-chip {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--brand-dark);
+  background: var(--brand-bg);
+  border: 1px solid var(--brand-light);
+  padding: 1px 9px;
+  border-radius: var(--r-pill);
+}
+.d5-edit {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 2px 8px;
+}

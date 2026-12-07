@@ -1,6 +1,6 @@
-import { V2Placeholder } from '@/app/shell/V2Page';
+import { DevicePageV2 } from './device/DevicePageV2';
 
-/** Scaffold stub (X2.0). Owner: G2 (device page). Replace the body; never re-create this file. */
+/** Device page (G2). Scaffold stub replaced; owner: G2. */
 export function DeviceEntry() {
-  return <V2Placeholder />;
+  return <DevicePageV2 />;
 }

@@ -80,10 +80,43 @@ describe('library sources split', () => {
       const spec = LIBRARY_SPECS[tab]!;
       expect(src.spec).toBe(spec);
       const items = src.folders().flatMap((f) => f.items);
-      expect(items.map((i) => i.id)).toEqual(spec.folders.flatMap((f) => f.items.map((i) => i.id)));
+      // Saved Reports lists the mockup sample runs only in the mock build; against a real API it lists
+      // nothing until the dispatcher passes the stored runs (R1a).
+      const expected =
+        tab === 'saved-reports' ? [] : spec.folders.flatMap((f) => f.items.map((i) => i.id));
+      expect(items.map((i) => i.id)).toEqual(expected);
       expect(items.every((i) => i.system === true)).toBe(true);
     }
     expect(buildSource('setup', null)).toBeNull();
+  });
+});
+
+describe('saved-reports source', () => {
+  const run = (id: string, name: string, at: string) => ({
+    id,
+    kind: 'report' as const,
+    scope: 'private' as const,
+    siteId: 's',
+    ownerId: 'u',
+    ownerName: 'U',
+    name,
+    folder: 'Energy Usage',
+    schemaVersion: 1,
+    revision: 2,
+    createdAt: at,
+    updatedAt: at,
+  });
+  it('lists the stored runs passed by the dispatcher, newest first', () => {
+    const src = buildSource('saved-reports', {
+      mine: [
+        run('r1', 'Older', '2026-11-01T00:00:00Z'),
+        run('r2', 'Newer', '2026-12-01T00:00:00Z'),
+      ],
+      shared: [],
+    })!;
+    const items = src.folders().flatMap((f) => f.items);
+    expect(items.map((i) => i.id)).toEqual(['r2', 'r1']);
+    expect(items[0]).toMatchObject({ apiId: 'r2', revision: 2 });
   });
 });
 

@@ -1,0 +1,536 @@
+/** Pure data mapping of the operations gadgets. Missing data stays null and is never drawn or summed as 0. */
+import {
+  QUANTITY_KEYS,
+  SITE_OFFSET_MS,
+  phaseUnbalancePct,
+  siteParts,
+  thdCurrent,
+  thdVoltage,
+  type AlarmDto,
+  type BalanceBucket,
+  type EnergyBalance,
+  type TrendBatchResponse,
+} from '@qtech-ems/contracts';
+import { isThdReported } from '@/shared/metrics/thd';
+
+export const HOUR = 3_600_000;
+export const DAY = 24 * HOUR;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Example limits of the mockup (`EMS.config.limits`). They are configuration, not measurements; a gadget
+ * option (`QuantityTrendOptions.limit`) overrides the one that applies.
+ */
+export const LIMITS = {
+  vUnbPct: 2,
+  iUnbPct: 10,
+  pf: 0.9,
+  hzTol: 0.5,
+  vThdPct: 8,
+  mdiWarn: 0.85,
+  mdiCrit: 0.9,
+  dqOk: 99,
+  dqWarn: 95,
+} as const;
+
+/** "5 Dec 14:00" (hourly points) or "5 Dec" (daily points), in site time. */
+export function pointLabel(ts: number, resolution: '1m' | '1h' | '1d'): string {
+  const p = siteParts(ts);
+  const day = `${p.d} ${MONTHS[p.m]}`;
+  if (resolution === '1d') return day;
+  const mi = Math.floor((ts + SITE_OFFSET_MS) / 60_000) % 60;
+  return `${day} ${p2(p.h)}:${p2(mi)}`;
+}
+
+/** "45 min" or "2 h 5 min". */
+export function fmtDuration(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** Power factor from active and reactive energy of the same window (energy-weighted); null when unknown. */
+export function pfOfEnergy(kwh: number | null, kvarh: number | null): number | null {
+  if (kwh === null || kvarh === null || !(kwh || kvarh)) return null;
+  return kwh / Math.sqrt(kwh * kwh + kvarh * kvarh);
+}
+
+/* ---------- trend points ---------- */
+
+type TrendSeries = TrendBatchResponse['series'][number];
+type TPoint = TrendSeries['points'][number];
+
+const good = (p: TPoint, f: 'avg' | 'min' | 'max' = 'avg'): number | null => {
+  const v = p[f];
+  return p.nGood > 0 && v !== null && Number.isFinite(v) ? v : null;
+};
+
+/** Hourly bins of a series over [from, to): average of the averages and the highest max of each site hour. */
+export function hourBins(
+  points: readonly TPoint[],
+  from: number,
+  count: number,
+): { avg: (number | null)[]; max: (number | null)[] } {
+  const sum = new Array<number>(count).fill(0);
+  const n = new Array<number>(count).fill(0);
+  const max = new Array<number | null>(count).fill(null);
+  for (const p of points) {
+    const i = Math.floor((Date.parse(p.ts) - from) / HOUR);
+    if (i < 0 || i >= count) continue;
+    const a = good(p);
+    if (a === null) continue;
+    sum[i]! += a;
+    n[i]! += 1;
+    const m = good(p, 'max') ?? a;
+    max[i] = max[i] === null ? m : Math.max(max[i]!, m);
+  }
+  return {
+    avg: sum.map((s, i) => (n[i]! > 0 ? s / n[i]! : null)),
+    max,
+  };
+}
+
+/** The highest point (and its time) of a series; null when there is no good point. */
+export function peakOf(points: readonly TPoint[]): { v: number; at: number } | null {
+  let best: { v: number; at: number } | null = null;
+  for (const p of points) {
+    const v = good(p, 'max') ?? good(p);
+    if (v !== null && (best === null || v > best.v)) best = { v, at: Date.parse(p.ts) };
+  }
+  return best;
+}
+
+/* ---------- 24 h load profile ---------- */
+
+export interface ProfileModel {
+  labels: string[];
+  load: (number | null)[];
+  peak: (number | null)[];
+  previous: (number | null)[];
+  /** Highest value drawn (hourly peak or the limit), for the axis. */
+  top: number;
+}
+
+/**
+ * Hourly bins of the meters a gadget reads, added together per hour (power is additive). One meter: its own
+ * average and highest reading. Several (a node without a total meter, e.g. two transformers): the sum of the
+ * hourly averages, which is also the peak, since maxima of different meters are not simultaneous. An hour a
+ * meter has no good reading for is null for the whole sum (a partial sum would read as a real, lower load).
+ */
+export function sumHourBins(
+  perDevice: readonly (readonly TPoint[])[],
+  from: number,
+): { avg: (number | null)[]; max: (number | null)[] } {
+  const bins = perDevice.map((pts) => hourBins(pts, from, 24));
+  if (bins.length === 0) return { avg: new Array(24).fill(null), max: new Array(24).fill(null) };
+  if (bins.length === 1) return bins[0]!;
+  const avg = Array.from({ length: 24 }, (_, h) => {
+    let sum = 0;
+    for (const b of bins) {
+      const v = b.avg[h];
+      if (v === null || v === undefined) return null;
+      sum += v;
+    }
+    return sum;
+  });
+  return { avg, max: avg };
+}
+
+/** Hour bins of the day starting at `from` (current, hourly peak) and of the same hours a day earlier. */
+export function buildProfile(
+  current: readonly (readonly TPoint[])[],
+  previous: readonly (readonly TPoint[])[],
+  from: number,
+  mdi: number | null,
+): ProfileModel {
+  const c = sumHourBins(current, from);
+  const p = sumHourBins(previous, from - DAY);
+  const peaks = c.max.filter((v): v is number => v !== null);
+  return {
+    labels: Array.from({ length: 24 }, (_, i) => `${p2(siteParts(from + i * HOUR).h)}:00`),
+    load: c.avg,
+    peak: c.max,
+    previous: p.avg,
+    top: Math.max(mdi ?? 0, ...peaks, 0),
+  };
+}
+
+/** Axis maximum the mockup uses: 10 % above the highest value, rounded up to 100. */
+export const profileAxisMax = (top: number): number => Math.ceil((top * 1.1) / 100) * 100 || 100;
+
+/* ---------- quantity trends ---------- */
+
+export type Quantity = 'v_unbalance' | 'i_unbalance' | 'pf' | 'freq' | 'thd';
+
+export const QUANTITY_TAGS: Record<Exclude<Quantity, 'thd'>, string> = {
+  v_unbalance: '~v_unbalance',
+  i_unbalance: '~i_unbalance',
+  pf: 'pf_total',
+  freq: 'freq',
+};
+
+/** Tag keys read for THD: every voltage and current THD tag, so the quantity rules can fall back. */
+export const THD_TAGS: readonly string[] = [...QUANTITY_KEYS.thd_v, ...QUANTITY_KEYS.thd_i];
+
+export interface QLine {
+  name: string;
+  data: (number | null)[];
+  dashed?: boolean;
+}
+export interface QuantityModel {
+  categories: string[];
+  lines: QLine[];
+  unit: string;
+  yName: string;
+  yAxis: Record<string, number>;
+  /** Resolution the API answered at. */
+  resolution: '1m' | '1h' | '1d';
+  /** Computed-series note from the API, when it sent one. */
+  note: string | null;
+}
+
+const limitLine = (name: string, n: number, v: number): QLine => ({
+  name,
+  data: new Array<number | null>(n).fill(v),
+  dashed: true,
+});
+
+const byTs = (s: TrendSeries) => new Map(s.points.map((p) => [Date.parse(p.ts), good(p)]));
+
+/**
+ * One line per device for unbalance, power factor and frequency (intensive quantities: never summed across
+ * meters). `names` maps series index to the line name.
+ */
+export function buildQuantity(
+  kind: Exclude<Quantity, 'thd'>,
+  res: TrendBatchResponse,
+  names: readonly string[],
+  limit?: number,
+): QuantityModel {
+  const live = res.series.filter((s) => !s.error);
+  const axis = live[0]?.points.map((p) => Date.parse(p.ts)) ?? [];
+  const categories = axis.map((t) => pointLabel(t, res.resolution));
+  const lines: QLine[] = res.series.map((s, i) => {
+    const m = byTs(s);
+    return { name: names[i] ?? s.tagKey, data: axis.map((t) => m.get(t) ?? null) };
+  });
+  const n = axis.length;
+  const note = live.find((s) => s.note)?.note ?? null;
+  const values = lines.flatMap((l) => l.data.filter((v): v is number => v !== null));
+  if (kind === 'pf') {
+    lines.push(limitLine(`Minimum ${limit ?? LIMITS.pf}`, n, limit ?? LIMITS.pf));
+    const lo = values.length ? Math.floor(Math.min(...values) * 20) / 20 : 0.8;
+    return {
+      categories,
+      lines,
+      unit: '',
+      yName: 'Power factor',
+      yAxis: { min: Math.min(lo, limit ?? LIMITS.pf), max: 1 },
+      resolution: res.resolution,
+      note,
+    };
+  }
+  if (kind === 'freq') {
+    const nom = values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : 50;
+    const tol = limit ?? LIMITS.hzTol;
+    lines.push(limitLine(`Upper limit ${nom + tol}`, n, nom + tol));
+    lines.push(limitLine(`Lower limit ${nom - tol}`, n, nom - tol));
+    return {
+      categories,
+      lines,
+      unit: 'Hz',
+      yName: 'Frequency (Hz)',
+      yAxis: { min: nom - tol - 0.1, max: nom + tol + 0.1 },
+      resolution: res.resolution,
+      note,
+    };
+  }
+  const lim = limit ?? (kind === 'i_unbalance' ? LIMITS.iUnbPct : LIMITS.vUnbPct);
+  lines.push(limitLine(`Limit ${lim} %`, n, lim));
+  return {
+    categories,
+    lines,
+    unit: '%',
+    yName: `${kind === 'i_unbalance' ? 'Current' : 'Voltage'} unbalance (%)`,
+    yAxis: { min: 0, max: Math.ceil(lim * 1.25) },
+    resolution: res.resolution,
+    note,
+  };
+}
+
+export interface ThdModel {
+  /** False when the meter reports no THD in the range: the gadget shows "Not measured". */
+  measured: boolean;
+  quantity: QuantityModel | null;
+}
+
+/**
+ * THD of one meter (owner rule, DEV-018): voltage and current THD follow the quantity rules of the contracts
+ * (`thdVoltage`, `thdCurrent`). A meter without THD tags, or with no good value in the range, is
+ * "not measured": no model, never a zero.
+ */
+export function buildThd(res: TrendBatchResponse, limit?: number): ThdModel {
+  const byKey = new Map(res.series.filter((s) => !s.error).map((s) => [s.tagKey, byTs(s)]));
+  const first = res.series.find((s) => !s.error);
+  const axis = first?.points.map((p) => Date.parse(p.ts)) ?? [];
+  const v: (number | null)[] = [];
+  const i: (number | null)[] = [];
+  for (const t of axis) {
+    const rec: Record<string, number | null> = {};
+    for (const [k, m] of byKey) rec[k] = m.get(t) ?? null;
+    v.push(thdVoltage(rec));
+    i.push(thdCurrent(rec));
+  }
+  if (!isThdReported(v) && !isThdReported(i)) return { measured: false, quantity: null };
+  const lim = limit ?? LIMITS.vThdPct;
+  const lines: QLine[] = [];
+  if (isThdReported(v)) lines.push({ name: 'Voltage THD', data: v });
+  if (isThdReported(i)) lines.push({ name: 'Current THD', data: i });
+  lines.push(limitLine(`Limit ${lim} %`, axis.length, lim));
+  const top = Math.max(lim, ...[...v, ...i].filter((x): x is number => x !== null));
+  return {
+    measured: true,
+    quantity: {
+      categories: axis.map((t) => pointLabel(t, res.resolution)),
+      lines,
+      unit: '%',
+      yName: 'THD (%)',
+      yAxis: { min: 0, max: Math.ceil(top * 1.25) },
+      resolution: res.resolution,
+      note: null,
+    },
+  };
+}
+
+/** Live unbalance of phase values (voltage `v_an..`, current `i_a..`), null when a phase is missing. */
+export const liveUnbalance = (
+  values: Record<string, { value: number | null } | undefined>,
+  keys: readonly string[],
+): number | null => phaseUnbalancePct(keys.map((k) => values[k]?.value));
+
+/* ---------- energy balance ---------- */
+
+export interface BalanceModel {
+  labels: string[];
+  incomer: (number | null)[];
+  children: (number | null)[];
+  lossPct: (number | null)[];
+  incomerName: string;
+  incomerKwh: number | null;
+  childrenKwh: number | null;
+  lossKwh: number | null;
+  lossPctTotal: number | null;
+}
+
+const dayLabelOf = (ts: number) => {
+  const p = siteParts(ts);
+  return `${p.d} ${MONTHS[p.m]}`;
+};
+
+/** Chart and headline of `GET /nodes/:id/energy-balance` (incomer against the sum of its children). */
+export function buildBalance(b: EnergyBalance): BalanceModel {
+  const s = b.summary;
+  const labelOf = (x: BalanceBucket) => {
+    const t = Date.parse(x.ts);
+    return b.grain === 'hour' ? `${dayLabelOf(t)} ${p2(siteParts(t).h)}:00` : dayLabelOf(t);
+  };
+  return {
+    labels: b.series.map(labelOf),
+    incomer: b.series.map((x) => x.incomerKwh),
+    children: b.series.map((x) => x.childrenKwh),
+    lossPct: b.series.map((x) => (x.residualPct === null ? null : +x.residualPct.toFixed(2))),
+    incomerName: b.incomer?.name ?? 'Incomer',
+    incomerKwh: s.incomerKwh,
+    childrenKwh: s.childrenKwh,
+    lossKwh: s.residualKwh,
+    lossPctTotal: s.residualPct,
+  };
+}
+
+export interface AreaRow {
+  id: string;
+  name: string;
+  meters: number;
+  /** Sum of the meters below the area. */
+  sumKwh: number | null;
+  /** The area's own energy (its total meter). */
+  areaKwh: number | null;
+  diffKwh: number | null;
+  share: number | null;
+}
+
+/** One row of "Balance by Area" from the area's own balance (total meter against the meters below it). */
+export function areaRow(
+  child: { nodeId: string; name: string; deviceIds: string[] },
+  bal: EnergyBalance | null,
+  incomerKwh: number | null,
+  /** A child that is itself a meter has no balance of its own: its energy from the parent's balance. */
+  ownKwh: number | null = null,
+): AreaRow {
+  if (!bal)
+    return {
+      id: child.nodeId,
+      name: child.name,
+      meters: child.deviceIds.length,
+      sumKwh: ownKwh,
+      areaKwh: ownKwh,
+      diffKwh: ownKwh === null ? null : 0,
+      share: ownKwh !== null && incomerKwh ? (100 * ownKwh) / incomerKwh : null,
+    };
+  const meters = new Set(bal.children.flatMap((c) => c.deviceIds)).size;
+  // An area without a total meter is the sum of what is metered below it: its energy equals that sum.
+  const below = bal.series.reduce<number | null>(
+    (a, b) => (b.childrenKwh === null ? a : (a ?? 0) + b.childrenKwh),
+    null,
+  );
+  const sum = bal.incomer ? bal.summary.childrenKwh : below;
+  const area = bal.incomer ? bal.summary.incomerKwh : below;
+  const diff =
+    area !== null && sum !== null ? (Math.abs(area - sum) < 0.005 ? 0 : area - sum) : null;
+  return {
+    id: child.nodeId,
+    name: child.name,
+    meters,
+    sumKwh: sum,
+    areaKwh: area,
+    diffKwh: diff,
+    share: area !== null && incomerKwh ? (100 * area) / incomerKwh : null,
+  };
+}
+
+/* ---------- data health ---------- */
+
+export interface HealthRow {
+  id: string;
+  name: string;
+  pct: number;
+}
+
+/** Meters sorted worst first; retired or unknown meters (no name) are never listed. */
+export function healthRows(
+  devices: readonly { id: string; pct: number }[],
+  names: ReadonlyMap<string, string>,
+): HealthRow[] {
+  return devices
+    .filter((d) => names.has(d.id) && Number.isFinite(d.pct))
+    .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }))
+    .sort((a, b) => a.pct - b.pct);
+}
+
+export const healthColour = (pct: number): 'ok' | 'warn' | 'bad' =>
+  pct >= LIMITS.dqOk ? 'ok' : pct >= LIMITS.dqWarn ? 'warn' : 'bad';
+
+/* ---------- alarm summary ---------- */
+
+export interface CommEvent {
+  id: string;
+  at: number;
+  deviceId: string | null;
+  active: boolean;
+  /** Outage length so far (active) or until it cleared. */
+  durationMs: number;
+}
+
+/** Communication-loss alarms of a period as a timeline, newest first. */
+export function commEvents(items: readonly AlarmDto[], now: number): CommEvent[] {
+  return items
+    .filter((a) => a.kind === 'comm_loss')
+    .map((a) => {
+      const at = Date.parse(a.startedAt);
+      const end = a.clearedAt ? Date.parse(a.clearedAt) : now;
+      return {
+        id: a.id,
+        at,
+        deviceId: a.deviceId,
+        active: a.state === 'active',
+        durationMs: Math.max(0, end - at),
+      };
+    })
+    .sort((a, b) => b.at - a.at);
+}
+
+/* ---------- Site Now ---------- */
+
+/** Hour-bucket starts of the site day that starts at `from`. */
+export const dayHours = (from: number): number[] =>
+  Array.from({ length: 24 }, (_, i) => from + i * HOUR);
+
+/**
+ * Total of hourly values up to `cutoff`: whole hours before it plus the elapsed share of the hour it falls in.
+ * Gaps (null) are skipped. Used for "vs yesterday at the same time".
+ */
+export function proratedTotal(
+  values: readonly (number | null)[],
+  from: number,
+  cutoff: number,
+): number | null {
+  let total = 0;
+  let any = false;
+  values.forEach((v, i) => {
+    if (v === null) return;
+    const start = from + i * HOUR;
+    const share = Math.min(1, Math.max(0, (cutoff - start) / HOUR));
+    if (share <= 0) return;
+    total += v * share;
+    any = true;
+  });
+  return any ? total : null;
+}
+
+/**
+ * Highest demand of a day from the hourly bins of the meters it is read from. One meter: its highest point.
+ * Several (a node without a total meter): the highest hourly average of their sum, since the maxima of
+ * different meters are not simultaneous.
+ */
+export function peakDemand(
+  perDevice: readonly (readonly TPoint[])[],
+  from: number,
+): { v: number; at: number } | null {
+  if (perDevice.length === 0) return null;
+  if (perDevice.length === 1) return peakOf(perDevice[0]!);
+  const bins = perDevice.map((pts) => hourBins(pts, from, 24).avg);
+  let best: { v: number; at: number } | null = null;
+  for (let h = 0; h < 24; h++) {
+    let sum = 0;
+    let ok = true;
+    for (const b of bins) {
+      if (b[h] === null) ok = false;
+      else sum += b[h]!;
+    }
+    if (ok && (best === null || sum > best.v)) best = { v: sum, at: from + h * HOUR };
+  }
+  return best;
+}
+
+export const mdiGauge = (pct: number): 'ok' | 'warn' | 'crit' =>
+  pct >= 100 * LIMITS.mdiCrit ? 'crit' : pct >= 100 * LIMITS.mdiWarn ? 'warn' : 'ok';
+
+/** An alarm counts toward the AD-B3 totals: active or returned-to-normal-unacknowledged, not suppressed, not shelved. */
+export function isCountedAd3(
+  a: Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
+    priority?: string;
+    shelvedUntil?: string | null;
+    suppressed?: boolean;
+  },
+  now = Date.now(),
+): boolean {
+  if (a.priority === 'info') return false; // AD-B3 / DEV-020: info is its own bucket, outside H/M/L
+  const live = a.state === 'active' || (a.state === 'cleared' && !a.acknowledgedAt);
+  if (!live || a.suppressed) return false;
+  return !(a.shelvedUntil && Date.parse(a.shelvedUntil) > now);
+}
+
+/** Alarms per kind, counting only the AD-B3 set (same predicate as the counts the server and header use). */
+export function countedByKind(
+  items: readonly (Pick<AlarmDto, 'state' | 'acknowledgedAt'> & {
+    kind: string;
+    priority?: string;
+    shelvedUntil?: string | null;
+    suppressed?: boolean;
+  })[],
+  now = Date.now(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of items) if (isCountedAd3(a, now)) out.set(a.kind, (out.get(a.kind) ?? 0) + 1);
+  return out;
+}

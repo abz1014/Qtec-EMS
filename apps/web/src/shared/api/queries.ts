@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { ALARM_POLL_FALLBACK_MS, useAlarmStore } from '@/shared/alarms';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -278,15 +279,22 @@ export function useEnergyBalance(p: BalanceParams | null) {
   });
 }
 
-/** Alarm polling period. The API evaluates every 2 s; 5 s keeps the header counters well inside 15 s. */
-export const ALARM_REFETCH_MS = 5_000;
+/**
+ * Poll interval of alarm lists: 15 s until the live stream is up AND has delivered at least one `alarm`
+ * frame on this connection (`lastAlarm` is cleared when the stream drops), then off. A stream that is up
+ * but silent (an API that publishes no alarm frames yet) must not stop the lists from refreshing.
+ */
+export function useAlarmListPoll(): number | false {
+  return useAlarmStore((s) => (s.sseUp && s.lastAlarm !== null ? false : ALARM_POLL_FALLBACK_MS));
+}
 
-/** Active alarms and the High/Medium/Low counts of the site. */
+/** Active alarms and the High/Medium/Low counts of the site; polling per `useAlarmListPoll`. */
 export function useActiveAlarms(siteId: string | undefined) {
+  const refetchInterval = useAlarmListPoll();
   return useQuery({
     queryKey: ['alarms', 'active', siteId ?? null] as const,
     queryFn: ({ signal }) => api.alarmsActive(siteId, signal),
-    refetchInterval: ALARM_REFETCH_MS,
+    refetchInterval,
     enabled: siteId !== undefined,
   });
 }
@@ -299,10 +307,14 @@ export interface AlarmHistoryFilters {
   deviceId?: string;
   acknowledged?: boolean;
   from?: string;
+  to?: string;
 }
 
 /** Cursor-paged alarm history, newest first. */
-export function useAlarmHistory(f: AlarmHistoryFilters, opts: { refetchMs?: number | false } = {}) {
+export function useAlarmHistory(
+  f: AlarmHistoryFilters,
+  opts: { refetchMs?: number | false; staleTime?: number } = {},
+) {
   return useInfiniteQuery({
     queryKey: ['alarms', 'history', f] as const,
     initialPageParam: undefined as string | undefined,
@@ -310,6 +322,7 @@ export function useAlarmHistory(f: AlarmHistoryFilters, opts: { refetchMs?: numb
       api.alarmHistory({ ...f, limit: 50, cursor: pageParam }, signal),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: opts.refetchMs ?? false,
+    ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
     enabled: f.siteId !== undefined,
   });
 }

@@ -80,7 +80,11 @@ export function sourceUnits(ctx: GadgetContext, devices: Device[]): SourceUnit[]
       id: g.selectionId,
       name: single ? (names.get(g.deviceIds[0] ?? '') ?? g.label) : g.label,
       deviceIds: ids,
-      note: single ? null : describeSource({ ...g, meterCount: ids.length }),
+      note: single
+        ? g.retiredDeviceIds.length > 0
+          ? 'retired meter'
+          : null
+        : describeSource({ ...g, meterCount: ids.length }),
     };
   });
 }

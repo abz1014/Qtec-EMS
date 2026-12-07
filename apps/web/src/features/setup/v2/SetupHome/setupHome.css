@@ -1,0 +1,78 @@
+/* Extra Setup tiles (DEV-013): below the mockup's four cards so those keep their boxes. */
+.set-tiles {
+  max-width: 1400px;
+  margin: 8px auto 0;
+}
+.set-tiles-h {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #394350;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.set-tilegrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+.set-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgb(255 255 255 / 0.92);
+  border: 1px solid var(--hairline);
+  border-top: 3px solid var(--brand);
+  border-radius: var(--r-sm);
+  padding: 10px 14px;
+  color: var(--ink);
+  text-decoration: none;
+  min-width: 0;
+}
+a.set-tile:hover,
+a.set-tile:focus-visible {
+  border-color: var(--brand);
+  background: #fff;
+}
+.set-tile.preview {
+  border-top-color: var(--line-solid);
+  color: var(--muted);
+}
+.set-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.set-tile-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.set-tile-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-dark);
+  overflow-wrap: anywhere;
+}
+.set-tile-value.unset {
+  color: var(--muted);
+  font-weight: 400;
+}
+.set-tile.preview .set-tile-value {
+  color: var(--muted);
+  font-weight: 400;
+}
+.set-tile-desc {
+  font-size: 12px;
+  color: var(--muted);
+}
+a.btn-ghost {
+  text-decoration: none;
+  color: inherit;
+  display: inline-block;
+}
+
+.ems-v2 .set-mini {
+  padding: 1px 8px;
+  font-size: 11px;
+}
