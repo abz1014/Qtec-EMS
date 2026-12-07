@@ -148,9 +148,11 @@ describe('DashboardGrid', () => {
       ],
     }).data!;
     const { container } = render(
-      <MemoryRouter>
-        <DashboardGrid doc={doc} now={NOW} />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc()}>
+        <MemoryRouter>
+          <DashboardGrid doc={doc} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     const [thd, wx] = [...container.querySelectorAll('.gadget')] as HTMLElement[];
     expect(within(thd!).queryByRole('combobox', { name: 'Period' })).toBeNull();
