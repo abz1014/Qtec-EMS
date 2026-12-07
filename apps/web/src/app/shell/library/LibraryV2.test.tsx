@@ -151,7 +151,7 @@ describe('LibraryV2 (data-driven)', () => {
     );
     await user.clear(screen.getByRole('textbox', { name: 'Rename Night shift' }));
     await user.type(screen.getByRole('textbox', { name: 'Rename Night shift' }), 'Renamed');
-    user.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     const p = calls.find((c) => c.method === 'PATCH')!;
     expect(p.ifMatch).toBe('3');
@@ -167,7 +167,7 @@ describe('LibraryV2 (data-driven)', () => {
       within(await openMenu(user, 'Night shift')).getByRole('menuitem', { name: 'Rename' }),
     );
     await user.type(screen.getByRole('textbox', { name: 'Rename Night shift' }), 'Night shift x');
-    user.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed elsewhere/);
   });
 
