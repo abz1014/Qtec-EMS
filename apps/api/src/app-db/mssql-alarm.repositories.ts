@@ -592,7 +592,19 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
     return out;
   }
 
-  async occurrenceCounts(siteId: string): Promise<Map<string, number>> {
+  async occurrenceCounts(
+    siteId: string,
+    opts: { deviceIds?: readonly string[] } = {},
+  ): Promise<Map<string, number>> {
+    const params: unknown[] = [siteId];
+    let devices = '';
+    if (opts.deviceIds !== undefined) {
+      devices =
+        ' AND ' +
+        (opts.deviceIds.length
+          ? MS.inList('device_id', opts.deviceIds, (v) => (params.push(v), `@p${params.length}`))
+          : '1 = 0');
+    }
     const rows = await this.db.query<{
       rule_id: string | null;
       device_id: string;
@@ -600,8 +612,8 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
       n: number;
     }>(
       `SELECT rule_id AS rule_id, device_id, level, COUNT(*) AS n FROM app.alarm
-        WHERE site_id = @p1 GROUP BY rule_id, device_id, level`,
-      [siteId],
+        WHERE site_id = @p1${devices} GROUP BY rule_id, device_id, level`,
+      params as never,
     );
     return new Map(rows.map((r) => [`${r.rule_id ?? ''}|${r.device_id}|${r.level}`, Number(r.n)]));
   }

@@ -16,7 +16,7 @@ function pieLike(o: PieOpts, donut: boolean, C: PresetColors): Opt {
       ': <b>' +
       nf(p.value) +
       '</b> ' +
-      (o.unit || '') +
+      esc(o.unit || '') +
       ' (' +
       p.percent +
       '%)',

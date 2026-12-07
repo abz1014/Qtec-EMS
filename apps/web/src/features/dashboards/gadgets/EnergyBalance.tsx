@@ -1,7 +1,13 @@
 import { z } from 'zod';
-import { toSiteIso, type BalanceQuality, type EnergyBalance } from '@qtech-ems/contracts';
+import {
+  isNonMeteredKind,
+  toSiteIso,
+  type BalanceQuality,
+  type EnergyBalance,
+} from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
 import { useEnergyBalance } from '@/shared/api/queries';
+import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
@@ -50,8 +56,12 @@ export function toBalanceData(b: EnergyBalance): BalanceData {
 function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
   const node = ctx.gadget.sources.find((s) => s.kind === 'node');
   const { period } = ctx;
+  const { data: hierarchy, isPending: hierarchyPending } = useHierarchy(ctx.siteId ?? undefined);
+  // A supply or transformer has no meter: the API refuses it, so it is an empty state, never a request.
+  const kind = node ? hierarchy?.nodes.find((n) => n.id === node.id)?.kind : undefined;
+  const nonMetered = kind !== undefined && isNonMeteredKind(kind);
   const q = useEnergyBalance(
-    node
+    node && !nonMetered && !hierarchyPending
       ? {
           nodeId: node.id,
           siteId: ctx.siteId ?? undefined,
@@ -63,6 +73,12 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
       : null,
   );
   if (!node) return { state: 'empty', reason: 'Choose a site or area node to balance.' };
+  if (hierarchyPending) return { state: 'loading' };
+  if (nonMetered)
+    return {
+      state: 'empty',
+      reason: 'This node has no meter. Choose a site, area or feeder to balance.',
+    };
   const state = lifecycle([q]);
   if (state) return state;
   const b = q.data!;

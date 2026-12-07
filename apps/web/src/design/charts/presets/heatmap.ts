@@ -16,7 +16,7 @@ export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors
       ': <b>' +
       nf(p.value[2]) +
       '</b> ' +
-      (o.unit || ''),
+      esc(o.unit || ''),
   };
   opt.xAxis = {
     type: 'category',
@@ -37,6 +37,8 @@ export function heatmapOption(o: HeatmapOpts, C: PresetColors = readPresetColors
   opt.visualMap = {
     min: o.min != null ? o.min : Math.min(...vals),
     max: o.max != null ? o.max : Math.max(...vals),
+    ...(o.scale === 'hidden' ? { show: false } : {}),
+    ...(o.scaleText ? { text: o.scaleText } : {}),
     calculable: false,
     orient: 'horizontal',
     left: 'center',

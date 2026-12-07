@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import {
+  bucketStarts,
+  resolvePeriod,
+  siteMidnight,
+  type CostComponents,
+} from '@qtech-ems/contracts';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { areaNodes, areaRows, sampleBuckets, sumComponents, sumParts } from './model';
+import { costTarget } from './useCost';
+
+const NOW = siteMidnight(2026, 11, 3) + 21 * 3_600_000;
+
+describe('cost model', () => {
+  it('parts sum to the total; a null part counts as 0, all null is null', () => {
+    const c = { offpeak: 100, peak: 50, mdi: null, fixed: 5 } as CostComponents;
+    expect(sumParts(c)).toBe(155);
+    expect(
+      sumParts({ offpeak: null, peak: null, mdi: null, fixed: null } as CostComponents),
+    ).toBeNull();
+  });
+
+  it('sample buckets are deterministic, skip the future and sum like the parts', () => {
+    const p = resolvePeriod('last_7d', NOW);
+    const starts = bucketStarts(p.current.from, p.current.to, 'day');
+    const a = sampleBuckets(starts, 'day', NOW);
+    expect(a).toEqual(sampleBuckets(starts, 'day', NOW));
+    expect(a.every((b) => Date.parse(b.ts) < NOW)).toBe(true);
+    for (const b of a) expect(b.total).toBe(b.offpeak! + b.peak! + b.mdi! + b.fixed!);
+    const t = sumComponents(a);
+    expect(t.total).toBe(a.reduce((s, b) => s + b.total!, 0));
+    expect(t.offpeak! + t.peak! + t.mdi! + t.fixed!).toBe(t.total);
+  });
+
+  it('cost by area: areas count energy only, MDI and fixed are one Site charges row, remainder is energy', () => {
+    const site = { offpeak: 600, peak: 400, mdi: 300, fixed: 50 };
+    const r = areaRows(
+      [
+        { name: 'A', energy: 500 },
+        { name: 'B', energy: 300 },
+        { name: 'C', energy: null },
+      ],
+      site,
+    );
+    expect(r.rows).toEqual([
+      { name: 'A', value: 500 },
+      { name: 'B', value: 300 },
+      { name: 'Site charges', value: 350 },
+      { name: 'Unmetered / losses', value: 200 },
+    ]);
+    // every row adds up to the site total cost: no MDI or fixed charge is counted per area
+    expect(r.rows.reduce((s, x) => s + x.value, 0)).toBe(sumParts({ ...site } as CostComponents));
+    expect(r.overBy).toBeNull();
+  });
+
+  it('cost by area: areas above the site energy give a note value instead of a dropped row', () => {
+    const r = areaRows([{ name: 'A', energy: 1200 }], {
+      offpeak: 600,
+      peak: 400,
+      mdi: null,
+      fixed: null,
+    });
+    expect(r.rows).toEqual([{ name: 'A', value: 1200 }]);
+    expect(r.overBy).toBe(200);
+    expect(
+      areaRows([{ name: 'A', energy: 1000 }], { offpeak: 600, peak: 400, mdi: 0, fixed: 0 }).rows,
+    ).toEqual([{ name: 'A', value: 1000 }]);
+  });
+
+  it('areas are the children of the node, without the total meter and retired meters', () => {
+    const h = testHierarchy();
+    expect(areaNodes(h, []).map((a) => a.name)).toEqual(['Alpha', 'Beta']);
+    expect(areaNodes(h, ['a']).map((a) => a.name)).toEqual(['Feeder One', 'Meter Two']);
+    // several selected nodes are the areas themselves
+    expect(areaNodes(h, ['a', 'b']).map((a) => a.id)).toEqual(['a', 'b']);
+  });
+
+  it('GET /cost target: empty selection = site total only when nothing was selected', () => {
+    const h = testHierarchy();
+    const t = (sel: Parameters<typeof resolveGadgetSources>[0], hier = h, pending = false) =>
+      costTarget(sel.length > 0, resolveGadgetSources(sel, hier), hier, pending);
+    expect(t([])).toEqual({ state: 'ready', ids: ['s'] });
+    expect(costTarget(false, resolveGadgetSources([]), undefined, true)).toEqual({
+      state: 'ready',
+      ids: [],
+    });
+    // ancestor wins
+    expect(
+      t([
+        { kind: 'node', id: 'a' },
+        { kind: 'node', id: 'm1' },
+      ]),
+    ).toEqual({ state: 'ready', ids: ['a'] });
+    expect(t([{ kind: 'device', id: 'd5' }])).toEqual({ state: 'ready', ids: ['b1'] });
+  });
+
+  it('GET /cost target: a selection waits for the hierarchy and never falls back to the site total', () => {
+    const h = testHierarchy();
+    const sel = [{ kind: 'device' as const, id: 'd5' }];
+    expect(costTarget(true, resolveGadgetSources(sel), undefined, true)).toEqual({
+      state: 'loading',
+    });
+    expect(costTarget(true, resolveGadgetSources(sel), undefined, false)).toEqual({
+      state: 'empty',
+    });
+    // a device that is not in the tree, an unknown node and an empty node are all skipped
+    expect(t2(h, [{ kind: 'device', id: 'nope' }])).toEqual({ state: 'empty' });
+    expect(t2(h, [{ kind: 'node', id: 'gone' }])).toEqual({ state: 'empty' });
+    expect(
+      t2(h, [
+        { kind: 'device', id: 'nope' },
+        { kind: 'node', id: 'b' },
+      ]),
+    ).toEqual({ state: 'ready', ids: ['b'] });
+  });
+});
+
+const t2 = (h: ReturnType<typeof testHierarchy>, sel: Parameters<typeof resolveGadgetSources>[0]) =>
+  costTarget(true, resolveGadgetSources(sel, h), h, false);
