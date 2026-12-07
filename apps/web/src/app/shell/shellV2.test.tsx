@@ -135,7 +135,7 @@ describe('redesign shell (?ui=v2)', () => {
       'aria-current',
       'page',
     );
-    expect(await screen.findByRole('heading', { name: 'Site Load' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Site Load' })).toBeInTheDocument();
   });
 
   it('shows site, H/M/L alarm counts, data health and the PKT clock', async () => {

@@ -124,7 +124,7 @@ export interface HierarchyResponse {
   nodes: HierarchyNode[];
   /** Enabled devices of the site not placed in the tree (the virtual "Unassigned" folder). */
   unassigned: HierarchyDeviceRef[];
-  /** Placed devices that are disabled ("Retired" badge); still part of historical balance. */
+  /** Placed devices that are disabled ("Retired" badge); never counted in any total, past periods included (owner 2026-12-04). */
   retired: HierarchyRetiredDevice[];
 }
 
