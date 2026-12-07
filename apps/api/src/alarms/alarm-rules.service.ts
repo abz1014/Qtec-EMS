@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -330,8 +331,21 @@ export class AlarmRulesService {
     siteId?: string,
   ): Promise<{ rule: AlarmRuleV2Dto; before: AlarmRuleV2Dto }> {
     const before = await this.get(id, siteId);
+    if (!before.builtIn && siteId !== undefined && siteId !== before.siteId) {
+      throw new BadRequestException(
+        `rule "${id}" belongs to site "${before.siteId}", not "${siteId}"`,
+      );
+    }
     if (before.builtIn) {
       if (!isBuiltInKey(id)) throw new NotFoundException(`rule "${id}" not found`);
+      // The engine evaluates the built-in rules for one site only (the first by id) until multi-site built-ins
+      // exist. An override for another site would be stored and never applied: refuse it instead of lying.
+      const primary = [...(await this.resolver.siteIds())].sort()[0];
+      if (before.siteId !== primary) {
+        throw new UnprocessableEntityException(
+          `built-in rules are only evaluated for site "${primary}" for now; changing them for site "${before.siteId}" would have no effect`,
+        );
+      }
       if (expected !== null && expected !== before.revision) {
         throw new ConflictException({
           message: `rule was changed by someone else (current revision ${before.revision})`,

@@ -32,6 +32,8 @@ export interface V2GadgetProps {
 export interface V2GadgetDefinition {
   type: GadgetType;
   Body: ComponentType<V2GadgetProps>;
+  /** A fleet gadget (meters online, events): reads every enabled meter, so it needs no hierarchy to render. */
+  allMeters?: boolean;
   /** Tabular data for Export CSV and the maximize table. */
   toCsv?: (p: Omit<V2GadgetProps, 'maximized'>) => GadgetCsv | null;
   /** Content of the maximize overlay instead of chart + table. */

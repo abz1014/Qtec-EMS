@@ -1,0 +1,6 @@
+{
+  "ref": "18",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content"],
+  "note": "R1a: Energy Usage report after Generate report (last 30 days, site total). Charts masked."
+}

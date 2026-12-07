@@ -883,7 +883,7 @@ paths:
         Computed from the counter tag `tagKey` (default `e_act_del`, Wh or kWh) with the same buckets
         as /energy. `residualPct` is (incomer - children) / incomer * 100. `quality` is `good`,
         `partial` (a contributor missing or incomplete) or `missing` (no residual). Retired
-        (disabled) devices still count. Type: `EnergyBalance` in `@qtech-ems/contracts`.
+        (disabled) devices are never counted, past periods included (owner decision 2026-12-04). Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path

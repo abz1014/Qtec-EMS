@@ -19,7 +19,7 @@ export function axisTooltip(unit?: string): Opt {
           ': <b>' +
           nf(Array.isArray(p.value) ? p.value[1] : p.value) +
           '</b> ' +
-          (unit || '');
+          esc(unit || '');
       });
       return s;
     },

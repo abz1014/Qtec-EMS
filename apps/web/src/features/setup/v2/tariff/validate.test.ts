@@ -68,6 +68,11 @@ describe('tariff validation', () => {
     expect(parseRate('')).toEqual({ value: null });
     expect(parseRate('0')).toEqual({ value: 0 });
     expect(parseRate('1,250')).toEqual({ value: 1250 });
+    expect(parseRate('12.5')).toEqual({ value: 12.5 });
+    expect(parseRate('1,250.75')).toEqual({ value: 1250.75 });
+    expect(parseRate('.5')).toEqual({ value: 0.5 });
+    for (const bad of ['3,2', '1,25', '0x1F', '1e3', '1.2.3', '1,2,3', '5.', '.', '1 000', '+5'])
+      expect(parseRate(bad).error, bad).toBeDefined();
     expect(parseRate('-1').error).toBeDefined();
     expect(parseRate('abc').error).toBeDefined();
     expect(parseRate('2000000').error).toBeDefined();

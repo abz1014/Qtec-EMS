@@ -1,0 +1,181 @@
+/* Summary gadgets (mockup css/views/dash-summary.css). Class names carry a sum- prefix. */
+.sum-kpi {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 0 8px;
+}
+.sum-kpi-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.sum-kpi-icon {
+  width: clamp(56px, 7vw, 130px);
+  aspect-ratio: 1;
+  flex: none;
+}
+.sum-kpi-val {
+  font-size: clamp(22px, 2.3vw, 32px);
+  color: #4a5560;
+  white-space: nowrap;
+}
+.sum-kpi-val span {
+  font-weight: 600;
+}
+.sum-kpi-cap {
+  font-size: clamp(22px, 2.4vw, 46px);
+  color: #7d8793;
+  font-weight: 500;
+  margin-top: 8px;
+  text-align: center;
+  white-space: nowrap;
+}
+.sum-kpi-note {
+  font-size: 10.5px;
+  color: var(--muted-2);
+  margin-top: 4px;
+}
+
+.sum-wx {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 6px 0;
+  font-size: 13px;
+  color: #2d3640;
+  overflow: hidden;
+}
+.sum-wx[data-offline='true'] {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+.sum-wx-bar {
+  height: 5px;
+  background: linear-gradient(90deg, #8ad0ea 0 25%, #1ea7d8 25% 100%);
+  margin-bottom: 8px;
+  border-radius: 2px;
+}
+.sum-wx-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sum-wx-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  align-items: center;
+  text-align: center;
+  min-height: 0;
+}
+.sum-wx-cond svg {
+  max-width: 100%;
+}
+.sum-wx-cond div {
+  font-size: 15px;
+}
+.sum-wx-big {
+  font-size: clamp(44px, 4vw, 62px);
+  font-weight: 500;
+  color: #237a35;
+  line-height: 1;
+}
+.sum-wx-big small {
+  font-size: 20px;
+  color: #237a35;
+  vertical-align: top;
+  margin-left: 2px;
+}
+.sum-wx-feels {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.sum-wx-wind div {
+  font-size: 12px;
+}
+.sum-wx-note {
+  font-weight: 600;
+  margin: 4px 0 6px;
+}
+.sum-wx-note.warm {
+  color: #8a1c8a;
+}
+.sum-wx-note.cool {
+  color: #1c5a8a;
+}
+.sum-wx-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+.sum-wx-day {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.sum-wx-hl b {
+  font-size: 15px;
+  color: #1d6b2e;
+}
+.sum-wx-rain {
+  color: #1a4fc4;
+  font-weight: 600;
+  margin-top: 3px;
+}
+.sum-wx-off-note {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 2px 0 4px;
+  color: var(--muted-2);
+}
+.sum-itic-note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  font-size: 10.5px;
+  color: var(--muted-2);
+  text-align: center;
+}
+.sum-state {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-2);
+}
+.sum-state a {
+  color: var(--brand-dark);
+  font-weight: 600;
+}
+.sum-retry {
+  border: 1px solid var(--line, #d5dae1);
+  background: #fff;
+  border-radius: 4px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+@media (max-height: 800px) {
+  .sum-wx-cond svg {
+    height: 56px;
+  }
+  .sum-wx-wind svg {
+    height: 62px;
+    width: 62px;
+  }
+  .sum-wx {
+    font-size: 12px;
+  }
+}
