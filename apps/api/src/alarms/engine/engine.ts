@@ -324,8 +324,14 @@ export class AlarmEngineCore {
   ): EngineOutput {
     const out = emptyOutput();
     const rule = this.sysRule('rule_unresolved');
-    if (rule && reason !== undefined) {
-      this.lazyUnit(rule, ruleId).label = reason.charAt(0).toUpperCase() + reason.slice(1);
+    if (rule) {
+      // the text follows the current reason: a changed reason replaces it, none (or a resolved rule) resets it
+      if (unresolved && reason !== undefined) {
+        this.lazyUnit(rule, ruleId).label = reason.charAt(0).toUpperCase() + reason.slice(1);
+      } else {
+        const u = this.units.get(`${rule.id}|${ruleId}`);
+        if (u) delete u.label;
+      }
     }
     this.setSystemState('rule_unresolved', ruleId, unresolved, now, out);
     return this.finish(out);

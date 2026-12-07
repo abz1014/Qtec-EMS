@@ -220,9 +220,15 @@ export class TrendsBatchService {
     const direct = this.resolve(s.source, ctx);
     if (ids.length === 1 && !('error' in direct)) return null; // a single direct Total: as before
     try {
-      const results = await Promise.all(ids.map((id) => this.trends.trend(id, s.tagKey, tq)));
+      // bounded like the series themselves: a node can have many incomers
+      const results = await mapLimit(ids, TRENDS_BATCH_CONCURRENCY, (id) =>
+        this.trends.trend(id, s.tagKey, tq),
+      );
       const unit = results[0]!.unit;
-      if (unit === null || !ADDITIVE_UNITS.has(unit)) return null;
+      // adding kW to kvar (or one unit to none) is meaningless: every incomer must report the same additive unit
+      if (unit === null || !ADDITIVE_UNITS.has(unit) || results.some((r) => r.unit !== unit)) {
+        return null;
+      }
       return {
         deviceId: ids.length === 1 ? ids[0]! : null,
         unit,

@@ -160,7 +160,44 @@ describe("incomerDeviceIds", () => {
     ];
     expect(incomerDeviceIds(nodes, "site")).toEqual(["d1"]);
     expect(incomerDeviceIds(nodes, "m")).toEqual(["d-m"]);
-    expect(incomerDeviceIds(nodes, "area")).toEqual([]);
+    // an unmetered area is the sum of its plain meters (same as the energy plan)
+    expect(incomerDeviceIds(nodes, "area")).toEqual(["d-m"]);
+    expect(incomerDeviceIds([node("site", null, "site"), node("empty", "site", "area")], "empty")).toEqual([]);
+  });
+  it("mixed tree: a transformer incomer plus a sibling unmetered area of plain meters sums both", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("t1", "site", "transformer"),
+      inc("inc1", "t1", "d-inc1"),
+      node("area", "site", "area"),
+      node("p1", "area", "meter", { deviceId: "d-p1" }),
+      node("p2", "area", "meter", { deviceId: "d-p2" }),
+      node("sub", "area", "area"),
+      node("p3", "sub", "meter", { deviceId: "d-p3" }),
+    ];
+    const all = ["d-inc1", "d-p1", "d-p2", "d-p3"];
+    expect(incomerDeviceIds(nodes, "site")).toEqual(all);
+    // the transformer incomer measures t1 alone; the area is not below it
+    expect(incomerDeviceIds(nodes, "t1")).toEqual(["d-inc1"]);
+    // a retired plain meter is left out
+    expect(incomerDeviceIds(nodes, "site", new Set(["d-p2"]))).toEqual(["d-inc1", "d-p1", "d-p3"]);
+    // a metered sub-area contributes its own Total once, not its meters
+    const metered = [...nodes, inc("subt", "sub", "d-subt")];
+    expect(incomerDeviceIds(metered, "site")).toEqual(["d-inc1", "d-p1", "d-p2", "d-subt"]);
+    // the same devices as the balance plan and the energy plan use for this node
+    const bp = planBalance(
+      nodes.map((x) => ({ ...x, name: x.id })),
+      "site",
+    );
+    expect([...(bp?.incomer?.deviceIds ?? [])].sort()).toEqual(all);
+  });
+  it("an own Total is the whole node: plain meters beside it are not added", () => {
+    const nodes = [
+      node("site", null, "site"),
+      inc("tot", "site", "d-tot"),
+      node("p", "site", "meter", { deviceId: "d-p" }),
+    ];
+    expect(incomerDeviceIds(nodes, "site")).toEqual(["d-tot"]);
   });
 });
 

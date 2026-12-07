@@ -550,7 +550,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         .map((r) => [r.id, why.get(r.id)] as const),
     );
     for (const [id, reason] of nowUnresolved) {
-      if (this.unresolved.has(id)) continue;
+      if (this.unresolved.has(id)) {
+        // still unresolved: only the text changes (a pinned meter retired, then the pin removed, ...)
+        if (this.unresolved.get(id) !== reason) {
+          this.log.warn(
+            `demand rule "${id}" is not evaluated: ${reason ?? 'no incomer (Total meter) found in the hierarchy'}`,
+          );
+          this.handle(this.engine.setRuleUnresolved(id, true, now, reason));
+        }
+        continue;
+      }
       this.log.warn(
         `demand rule "${id}" is not evaluated: ${reason ?? 'no incomer (Total meter) found in the hierarchy'}`,
       );

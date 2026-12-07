@@ -798,16 +798,16 @@ describe('AlarmEngineService', () => {
     const unresolved = (f: Fixture) =>
       f.host.engine.snapshots().some((x) => x.ruleId === 'sys.rule_unresolved');
 
-    it('sums every incomer by default (no source field = sum), no rule_unresolved', async () => {
+    it('sums every incomer and the unmetered plain meter by default (no source field = sum), no rule_unresolved', async () => {
       const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
-      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'], sumDeviceIds: ['m1', 'm2', 'm3'] });
       expect(unresolved(f)).toBe(false);
       const g = await make({
         rules: [demand({ mode: 'sum' })],
         devices: ['m1', 'm2', 'm3'],
         nodes: tree,
       });
-      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2'] });
+      expect(engineRule(g)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
     });
 
     it('leaves a retired incomer out of the sum', async () => {
@@ -818,7 +818,7 @@ describe('AlarmEngineService', () => {
         nodes: tree,
       });
       expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
-      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(engineRule(f).sumDeviceIds).toEqual(['m1', 'm3']);
     });
 
     it('meter mode reads the pinned meter only', async () => {
@@ -855,6 +855,32 @@ describe('AlarmEngineService', () => {
       ).toBe(true);
     });
 
+    it('the alarm text follows a changed reason and falls back to the generic name', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm2' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+      });
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      const retire = (ids: string[]) =>
+        f.hierarchyRepo.listSiteDevices.mockImplementation(async () =>
+          ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, enabled: !ids.includes(id) })),
+        );
+      retire(['m2']);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m2" is retired');
+      // the pin is removed (sum) while every incomer is retired: still unresolved, other reason
+      retire(['m1', 'm2', 'm3']);
+      f.setRules([demand()]);
+      f.saved();
+      await f.host.requestRebuild();
+      expect(f.host.unresolvedReason(RULE_ID)).not.toContain('pinned meter');
+      const live = f.host.engine.snapshots().filter((x) => x.ruleId === 'sys.rule_unresolved');
+      expect(live).toHaveLength(1);
+      expect(live[0].ruleName).not.toMatch(/pinned meter/i);
+    });
+
     it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
       const f = await make({
         rules: [demand({ mode: 'meter', deviceId: 'ghost' })],
@@ -863,6 +889,41 @@ describe('AlarmEngineService', () => {
       });
       expect(unresolved(f)).toBe(true);
       expect(f.host.unresolvedReason(RULE_ID)).toMatch(/does not exist in the site/);
+    });
+
+    it('a pinned meter moved out of the rule node later fires rule_unresolved, not the sum', async () => {
+      const scoped = ruleRec({
+        kind: 'demand_mdi',
+        doc: {
+          schemaVersion: 1,
+          id: RULE_ID,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'high',
+          scope: { kind: 'node', id: 't1', includeDescendants: true },
+          source: { mode: 'meter', deviceId: 'm1' },
+          delayOnS: 0,
+          delayOffS: 0,
+        },
+      });
+      const f = await make({ rules: [scoped], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      expect(engineRule(f)).toMatchObject({ deviceIds: ['m1'] });
+      expect(unresolved(f)).toBe(false);
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      // the meter is moved under the other transformer
+      f.hierarchyRepo.getCurrent.mockImplementation(async () => ({
+        revision: 2,
+        nodes: tree.map((x) =>
+          x.id === 'i1' ? { ...x, parentId: 't2', path: '/site/t2/i1/' } : x,
+        ),
+      }));
+      f.saved();
+      await f.host.requestRebuild();
+      expect(engineRule(f).deviceIds).toEqual([]);
+      expect(engineRule(f).sumDeviceIds).toBeUndefined();
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m1" is not under the rule node');
     });
 
     it('has no reason while the rule resolves', async () => {
