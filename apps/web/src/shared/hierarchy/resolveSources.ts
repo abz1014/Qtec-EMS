@@ -21,12 +21,22 @@ export interface ResolvedSource {
   deviceIds: string[];
   /** Number of meters behind the value (`deviceIds.length`). */
   meterCount: number;
-  /** Subset of deviceIds whose device is retired (still part of history). */
+  /**
+   * Retired meters among `deviceIds`. Only a selection that is exactly one retired meter reads it (its own
+   * history); in any other selection or total retired meters are never counted, so this is empty.
+   */
   retiredDeviceIds: string[];
+  /** A retired meter was picked but not read: it never counts inside a multi-source selection or a total. */
+  retiredExcluded?: boolean;
 }
 
 /** "sum of 3 meters", "total meter", "meter", "no meters". */
-export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): string {
+export const RETIRED_NOT_COUNTED = 'Retired meter: not counted in totals';
+
+export function describeSource(
+  s: Pick<ResolvedSource, 'mode' | 'meterCount'> & { retiredExcluded?: boolean },
+): string {
+  if (s.retiredExcluded) return RETIRED_NOT_COUNTED;
   switch (s.mode) {
     case 'device':
       return 'meter';
@@ -40,8 +50,9 @@ export function describeSource(s: Pick<ResolvedSource, 'mode' | 'meterCount'>): 
 }
 
 /**
- * Retired meters are history only: reading one directly (selecting it, or a `retired:` id) works, but a
- * node's total or sum never includes one.
+ * Retired meters are never counted (owner decision 2026-12-04): not in a node's total or sum, and not when
+ * selected directly (a `retired:` id or the meter node itself resolves to nothing). Same rule as the API
+ * energy, balance and cost services.
  *
  * Supply and transformer nodes measure nothing themselves and are looked through **per direct child**:
  * each child contributes its own measure (a meter itself, an area's total meter or sum, a transformer's
@@ -55,14 +66,12 @@ function collect(
   idx: HierarchyIndex,
   nodeId: string,
   out: string[],
-  direct = true,
   depth = 0,
 ): 'total' | 'sum' | 'device' {
   const node = idx.byId.get(nodeId);
   if (!node) return 'sum';
   if (node.kind === 'meter') {
-    if (node.deviceId && (direct || !idx.retiredDeviceIds.has(node.deviceId)))
-      out.push(node.deviceId);
+    if (node.deviceId && !idx.retiredDeviceIds.has(node.deviceId)) out.push(node.deviceId);
     return 'device';
   }
   const kids = idx.children.get(node.id) ?? [];
@@ -76,8 +85,8 @@ function collect(
   if (depth > 8) return 'sum';
   // site -> supply -> transformer -> incomer reads as "total meter", like site -> incomer.
   if (kids.length === 1 && isNonMeteredKind(kids[0]!.kind))
-    return collect(idx, kids[0]!.id, out, false, depth + 1);
-  for (const k of kids) collect(idx, k.id, out, false, depth + 1);
+    return collect(idx, kids[0]!.id, out, depth + 1);
+  for (const k of kids) collect(idx, k.id, out, depth + 1);
   return 'sum';
 }
 
@@ -93,11 +102,13 @@ export function isBalanceable(kind: HierarchyNode['kind']): boolean {
 export function resolveSources(
   selection: readonly string[],
   hierarchy: HierarchyResponse | HierarchyIndex,
-  extra?: { unassigned?: HierarchyResponse['unassigned'] },
+  extra?: { unassigned?: HierarchyResponse['unassigned']; aloneRetired?: boolean },
 ): ResolvedSource[] {
   const idx = 'byId' in hierarchy ? hierarchy : indexHierarchy(hierarchy);
   const unassigned = 'byId' in hierarchy ? extra?.unassigned : hierarchy.unassigned;
   const names = new Map((unassigned ?? []).map((d) => [d.id, d.name]));
+  // a selection that is exactly one retired meter reads that meter's own history; anywhere else it is excluded
+  const alone = extra?.aloneRetired ?? selection.length === 1;
   return selection.map((raw): ResolvedSource => {
     const make = (id: string, label: string, mode: ResolvedMode, ids: string[]): ResolvedSource => {
       const deviceIds = [...new Set(ids)];
@@ -117,6 +128,10 @@ export function resolveSources(
     const id = raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
     const node = idx.byId.get(id);
     if (!node) return make(raw, raw, 'unknown', []);
+    if (node.kind === 'meter' && node.deviceId && idx.retiredDeviceIds.has(node.deviceId)) {
+      if (alone) return make(raw, node.name, 'device', [node.deviceId]);
+      return { ...make(raw, node.name, 'empty', []), retiredExcluded: true };
+    }
     const ids: string[] = [];
     const mode = collect(idx, id, ids);
     return make(raw, node.name, mode, ids);
@@ -126,6 +141,57 @@ export function resolveSources(
 /** All distinct device ids across resolved sources. */
 export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] {
   return [...new Set(sources.flatMap((s) => s.deviceIds))];
+}
+
+/**
+ * The total meters that already measure `nodeId` without being its ancestor. A total meter under node N
+ * measures N only, so it covers N's other direct children and everything below them; ticking it together
+ * with one of those would count that energy twice. Every ancestor of `nodeId` is checked (not just the
+ * nearest) and a retired total covers nothing. A later total under the same parent is a duplicate of the first live one (the one `collect` reads) and is
+ * covered by it; otherwise a total does not cover a sibling total, but does cover
+ * totals nested deeper below N (f1's own total under the incomer's transformer). Uses only direct
+ * children and parent links (no look-through), so it holds however supply/transformer nodes are resolved.
+ */
+export function coveringTotalIds(idx: HierarchyIndex, nodeId: string): string[] {
+  const node = idx.byId.get(nodeId);
+  if (!node) return [];
+  const isTotal = node.kind === 'meter' && node.isTotal;
+  const out: string[] = [];
+  const live = (k: HierarchyNode) =>
+    k.kind === 'meter' && k.isTotal && !!k.deviceId && !idx.retiredDeviceIds.has(k.deviceId);
+  if (isTotal) {
+    // Two live totals under one parent are duplicate meters of that node: resolveSources reads the first
+    // one, so a later sibling total is covered by an earlier one (parallel feeds are separate nodes).
+    for (const k of idx.children.get(node.parentId ?? '') ?? []) {
+      if (k.id === nodeId) break;
+      if (live(k)) out.push(k.id);
+    }
+  }
+  let p = node.parentId;
+  while (p !== null) {
+    for (const k of idx.children.get(p) ?? []) {
+      if (
+        k.kind === 'meter' &&
+        k.isTotal &&
+        k.id !== nodeId &&
+        // a total never covers a sibling total (two incomers of one transformer, say)
+        !(isTotal && k.parentId === node.parentId) &&
+        k.deviceId &&
+        !idx.retiredDeviceIds.has(k.deviceId)
+      )
+        out.push(k.id);
+    }
+    p = idx.byId.get(p)?.parentId ?? null;
+  }
+  return out;
+}
+
+/** True when two selected sources measure the same thing (nested, or a total meter plus what it covers). */
+export function selectionOverlaps(
+  selection: readonly string[],
+  hierarchy: HierarchyResponse | HierarchyIndex,
+): boolean {
+  return pruneNested(selection, hierarchy).length < new Set(selection).size;
 }
 
 /**
@@ -143,12 +209,13 @@ export function pruneNested(
     raw.startsWith(RETIRED_PREFIX) ? raw.slice(RETIRED_PREFIX.length) : raw;
   const chosen = new Set(selection.map(nodeOf));
   const covered = (raw: string): boolean => {
-    let p = idx.byId.get(nodeOf(raw))?.parentId ?? null;
+    const id = nodeOf(raw);
+    let p = idx.byId.get(id)?.parentId ?? null;
     while (p !== null) {
       if (chosen.has(p)) return true;
       p = idx.byId.get(p)?.parentId ?? null;
     }
-    return false;
+    return coveringTotalIds(idx, id).some((t) => chosen.has(t));
   };
   return [...new Set(selection)].filter(
     (raw) => raw.startsWith(UNASSIGNED_PREFIX) || !covered(raw),

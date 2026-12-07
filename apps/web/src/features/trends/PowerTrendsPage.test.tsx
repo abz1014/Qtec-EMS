@@ -69,7 +69,7 @@ const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
 
 let calls: URL[] = [];
-function setup(search = '') {
+function setup(search = '', h: typeof hierarchy = hierarchy) {
   calls = [];
   lastOption = null;
   vi.stubGlobal(
@@ -78,9 +78,14 @@ function setup(search = '') {
       const u = new URL(String(input), 'http://localhost');
       calls.push(u);
       if (u.pathname.endsWith('/sites')) return json([{ id: 's', name: 'S' }]);
-      if (u.pathname.endsWith('/hierarchy')) return json(hierarchy);
+      if (u.pathname.endsWith('/hierarchy')) return json(h);
       if (u.pathname.endsWith('/devices'))
-        return json([dev('a', 'Main Incomer'), dev('b', 'Compressor'), dev('c', 'HVAC Plant')]);
+        return json([
+          dev('a', 'Main Incomer'),
+          dev('b', 'Compressor'),
+          dev('c', 'HVAC Plant'),
+          { id: 'r', name: 'Old Chiller', enabled: false },
+        ]);
       const tags = /\/devices\/([^/]+)\/tags$/.exec(u.pathname);
       if (tags)
         return json(
@@ -124,6 +129,46 @@ function setup(search = '') {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const withRetired = {
+  ...hierarchy,
+  nodes: [
+    ...hierarchy.nodes,
+    {
+      id: 'm-r',
+      parentId: 'site',
+      kind: 'meter',
+      name: 'Old Chiller',
+      deviceId: 'r',
+      isTotal: false,
+      sortOrder: 3,
+      path: '/s/r/',
+      depth: 1,
+    },
+  ],
+  retired: [{ id: 'r', name: 'Old Chiller', enabled: false, nodeId: 'm-r' }],
+} as typeof hierarchy;
+
+describe('PowerTrendsPage: retired meters', () => {
+  it('a single retired pick reads that meter on its own and is labelled retired', async () => {
+    setup('?meters=r', withRetired);
+    await screen.findByTestId('chart');
+    expect(await screen.findByRole('list', { name: 'Legend' })).toHaveTextContent(
+      'Old Chiller (retired)',
+    );
+    expect(calls.some((u) => u.pathname.endsWith('/devices/r/tags/p_total/trend'))).toBe(true);
+    expect(screen.queryByText(/no meters/)).toBeNull();
+  });
+  it('inside a multi selection the retired meter is left out, with the retired reason', async () => {
+    setup('?meters=b,r', withRetired);
+    await screen.findByTestId('chart');
+    expect(
+      await screen.findByText(/Old Chiller: Retired meter: not counted in totals/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no meters/)).toBeNull();
+    expect(calls.some((u) => u.pathname.includes('/devices/r/'))).toBe(false);
+  });
+});
 
 describe('PowerTrendsPage', () => {
   it('overlays the first two meters by default over yesterday, with a legend and latest values', async () => {

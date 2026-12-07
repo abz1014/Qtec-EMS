@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -94,6 +94,38 @@ describe('DashboardGrid', () => {
     ).toBeTruthy();
     expect(screen.getByText(/kWh today since 00:00 \(Pakistan Time\)/)).toBeTruthy();
     expect(screen.queryByText(/\{(range|start|end)\}/)).toBeNull();
+  });
+
+  it('subtitle and CSV follow the selected period, not the default', () => {
+    const toCsv = vi.fn(() => ({ headers: ['a'], rows: [[1]], filename: 'x' }));
+    registerV2Gadget({ type: 'ranking', Body: () => <div>rank</div>, toCsv });
+    const doc = safeParseDashboardDoc({
+      id: 'd',
+      name: 'D',
+      schemaVersion: 1,
+      gadgets: [
+        {
+          id: 'g1',
+          type: 'ranking',
+          title: 'Ranked',
+          span: 6,
+          period: 'today',
+          periods: ['today', 'yesterday'],
+          subtitle: 'until {end}',
+        },
+      ],
+    }).data!;
+    render(
+      <MemoryRouter>
+        <DashboardGrid doc={doc} now={NOW} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('until 21:16')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
+      target: { value: 'yesterday' },
+    });
+    expect(screen.getByText('until 00:00')).toBeTruthy();
+    expect(screen.queryByText('until 21:16')).toBeNull();
   });
 
   it('renders a registered v2 body instead of the placeholder', () => {

@@ -447,7 +447,10 @@ export abstract class AlarmInstanceRepository {
    */
   abstract pickupCounts(ids: readonly string[]): Promise<Map<string, number>>;
   /** Stored occurrence rows per alarm key of a site, key `${ruleId ?? ''}|${deviceId}|${level}` (engine start-up). */
-  abstract occurrenceCounts(siteId: string): Promise<Map<string, number>>;
+  abstract occurrenceCounts(
+    siteId: string,
+    opts?: { deviceIds?: readonly string[] },
+  ): Promise<Map<string, number>>;
   /** Active rows of a site (engine start-up state). */
   abstract listActive(siteId: string): Promise<AlarmInstanceRecord[]>;
   /** Views of the alarm list; keyset `(last_pickup_at, id)` newest first. */

@@ -1,0 +1,5 @@
+{
+  "ref": "x-events",
+  "query": "fixture=mockup&ui=v2",
+  "note": "Alarms v2 System Events page (L1). Counts follow AD-B3 (DEV-020)."
+}

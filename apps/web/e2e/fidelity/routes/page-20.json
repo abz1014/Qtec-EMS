@@ -1,0 +1,5 @@
+{
+  "ref": "20",
+  "query": "fixture=mockup&ui=v2&fixtureTariff=1",
+  "note": "R1b Setup home (route 20): the mockup's four cards (Hierarchy, Site settings, Alarm rules, Users) are compared. The extra tiles sit below the grid, outside the viewport."
+}
