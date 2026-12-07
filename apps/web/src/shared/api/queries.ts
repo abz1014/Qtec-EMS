@@ -307,10 +307,14 @@ export interface AlarmHistoryFilters {
   deviceId?: string;
   acknowledged?: boolean;
   from?: string;
+  to?: string;
 }
 
 /** Cursor-paged alarm history, newest first. */
-export function useAlarmHistory(f: AlarmHistoryFilters, opts: { refetchMs?: number | false } = {}) {
+export function useAlarmHistory(
+  f: AlarmHistoryFilters,
+  opts: { refetchMs?: number | false; staleTime?: number } = {},
+) {
   return useInfiniteQuery({
     queryKey: ['alarms', 'history', f] as const,
     initialPageParam: undefined as string | undefined,
@@ -318,6 +322,7 @@ export function useAlarmHistory(f: AlarmHistoryFilters, opts: { refetchMs?: numb
       api.alarmHistory({ ...f, limit: 50, cursor: pageParam }, signal),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: opts.refetchMs ?? false,
+    ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
     enabled: f.siteId !== undefined,
   });
 }
