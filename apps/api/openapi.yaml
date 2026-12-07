@@ -1183,10 +1183,20 @@ components:
           description: Alarm engine write queue since start (absent when the engine is not running)
           required: [queued, coalesced, dropped, deadLetters]
           properties:
-            queued: { type: integer, description: Jobs waiting, at most one per alarm plus value refreshes }
+            queued:
+              {
+                type: integer,
+                description: Jobs waiting,
+                at most one per alarm plus value refreshes,
+              }
             coalesced: { type: integer, description: State changes merged into a waiting job }
-            dropped: { type: integer, description: Intermediate writes dropped at the safety limit (never a pick-up) }
-            deadLetters: { type: integer, description: Writes given up (retries used up or a permanent error) }
+            dropped:
+              {
+                type: integer,
+                description: Intermediate writes dropped at the safety limit (never a pick-up),
+              }
+            deadLetters:
+              { type: integer, description: Writes given up (retries used up or a permanent error) }
     Quality:
       type: integer
       enum: [0, 1, 2, 3, 4]
