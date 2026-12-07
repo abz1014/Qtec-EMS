@@ -83,8 +83,12 @@ export function RankingBody(props: V2GadgetProps) {
         Total: {num(model.total)} kWh{' '}
         {inc && (
           <small>
-            of {inc.name} {num(inc.kwh)} kWh; unmetered / losses {num(inc.lossKwh)} kWh (
-            {num(inc.lossPct, 1)} %)
+            of {inc.name} {num(inc.kwh)} kWh
+            {inc.lossKwh !== null && (
+              <>
+                ; unmetered / losses {num(inc.lossKwh)} kWh ({num(inc.lossPct, 1)} %)
+              </>
+            )}
           </small>
         )}
       </div>

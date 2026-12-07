@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // D2: the plant gadgets (ranking, ranking by day, heat maps, sankey, status table) on the redesign shell, in
 // fixture mode (the mockup's demo plant).
@@ -37,17 +37,33 @@ test.describe('v2 plant gadgets', () => {
     }
   }
 
-  test('ranking: the areas plus the unmetered energy add up to the incomer', async ({ page }) => {
+  /** The CSV the gadget card exports, as rows of cells. */
+  async function csvRows(page: Page, nth = 0): Promise<string[][]> {
+    await page.getByRole('button', { name: 'Gadget menu' }).nth(nth).click();
+    const [dl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('menuitem', { name: 'Export CSV' }).click(),
+    ]);
+    const text = await (await import('node:fs/promises')).readFile((await dl.path())!, 'utf8');
+    return text
+      .trim()
+      .split('\n')
+      .map((l) => l.split(','));
+  }
+
+  // The expected numbers below are the fixture plant's, at the frozen clock (the reference shots 05 and 07).
+  // They do not come from the gadgets: a wrong incomer, a counted retired meter or a double count breaks them.
+  test('ranking: the fixture plant, last 7 days (84,185 in, 80,896 metered, 3,290 unmetered)', async ({
+    page,
+  }) => {
     await page.goto(`${PAGES[0][1]}${BASE}`);
-    const text = (await page.locator('.pl-total').first().textContent()) ?? '';
-    const n = (re: RegExp) => Number((re.exec(text)?.[1] ?? 'NaN').replaceAll(',', ''));
-    const total = n(/Total: ([\d,]+) kWh/);
-    const incomer = n(/Main Incomer ([\d,]+) kWh/);
-    const loss = n(/losses ([\d,]+) kWh/);
-    expect(total).toBeGreaterThan(0);
-    // rounded to whole kWh in the text: allow 1 kWh
-    expect(Math.abs(total + loss - incomer)).toBeLessThanOrEqual(1);
+    await expect(page.locator('.pl-total').first()).toHaveText(
+      /Total: 80,896 kWh\s*of Main Incomer 84,185 kWh; unmetered \/ losses 3,290 kWh \(3\.9 %\)/,
+    );
     await expect(page.locator('.pl-total').nth(1)).toContainText('10 meters, 7 days');
+    const rows = (await csvRows(page)).slice(1);
+    expect(rows.map((r) => r[1])).toEqual(['Warehouse', 'Utilities', 'Area A', 'Area B']);
+    expect(rows.map((r) => Number(r[3]))).toEqual([7.31, 26.77, 29.15, 36.77]);
   });
 
   test('Export CSV of the ranking downloads the table the gadget shows', async ({ page }) => {
@@ -62,26 +78,100 @@ test.describe('v2 plant gadgets', () => {
     const text = await (await import('node:fs/promises')).readFile((await dl.path())!, 'utf8');
     expect(text.split('\n')[0]).toContain('Rank (ascending)');
     expect(text.split('\n').length).toBeGreaterThan(2);
-    // the rows are the children: their kWh add up to the total the gadget states
-    const head = (await page.locator('.pl-total').first().textContent()) ?? '';
-    const shown = Number((/Total: ([\d,]+) kWh/.exec(head)?.[1] ?? 'NaN').replaceAll(',', ''));
-    const kwh = text
-      .trim()
-      .split('\n')
-      .slice(1)
-      .map((l) => Number(l.split(',')[2]));
-    expect(Math.abs(kwh.reduce((x, y) => x + y, 0) - shown)).toBeLessThanOrEqual(1);
   });
 
-  test('sankey: the legs plus the unmetered leg are the incomer', async ({ page }) => {
+  const SANKEY_LEGS = [
+    ['Main Incomer', 'Area A', 108250],
+    ['Main Incomer', 'Area B', 138756],
+    ['Main Incomer', 'Utilities', 105116],
+    ['Main Incomer', 'Warehouse', 27389],
+    ['Main Incomer', 'Unmetered / losses', 15311],
+  ] as const;
+  const legsOf = (rows: string[][]) =>
+    rows
+      .slice(1)
+      .filter((r) => r[0] === 'Main Incomer')
+      .map((r) => [r[0], r[1], Math.round(Number(r[2]))]);
+
+  test('sankey: the fixture plant, last 30 days (394,823 in, 379,511 metered, 15,311 unmetered)', async ({
+    page,
+  }) => {
     await page.goto(`${PAGES[2][1]}${BASE}`);
-    const note = (await page.locator('.pl-note').textContent()) ?? '';
-    const n = (re: RegExp) => Number((re.exec(note)?.[1] ?? 'NaN').replaceAll(',', ''));
-    const inc = n(/Incomer ([\d,]+) kWh/);
-    expect(inc).toBeGreaterThan(0);
-    expect(Math.abs(n(/areas ([\d,]+) kWh/) + n(/losses ([\d,]+) kWh/) - inc)).toBeLessThanOrEqual(
-      1,
+    await expect(page.locator('.pl-note')).toContainText(
+      'Main Incomer 394,823 kWh = metered areas 379,511 kWh + unmetered / losses 15,311 kWh (3.9 %)',
     );
+    const rows = await csvRows(page);
+    expect(legsOf(rows)).toEqual(SANKEY_LEGS.map((l) => [...l]));
+    const under = (p: string) =>
+      rows
+        .slice(1)
+        .filter((r) => r[0] === p)
+        .reduce((s, r) => s + Number(r[2]), 0);
+    expect(Math.abs(under('Utilities') - 105116)).toBeLessThan(1);
+  });
+
+  test('sankey: a retired meter in the energy answer is not drawn and not counted', async ({
+    page,
+  }) => {
+    // Wrap whatever fetch the fixture mode installs: add a retired meter (99,999 kWh) under Utilities to
+    // /hierarchy (retired list) and /energy/nodes (a node and a device), as the real API returns them.
+    await page.addInitScript(() => {
+      let inner: typeof fetch = window.fetch.bind(window);
+      const wrapped: typeof fetch = async (input, init) => {
+        const res = await inner(input, init);
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes('/hierarchy') && !url.includes('/hierarchy/')) {
+          const j = await res.clone().json();
+          j.retired = [
+            ...(j.retired ?? []),
+            { id: 'ghost', name: 'Ghost (retired)', enabled: false, nodeId: 'ghost-node' },
+          ];
+          return new Response(JSON.stringify(j), { status: 200, headers: res.headers });
+        }
+        if (url.includes('/energy/nodes')) {
+          const j = await res.clone().json();
+          const parent = j.nodes.find((n: { name: string }) => n.name === 'Utilities');
+          if (parent) {
+            j.nodes.push({
+              nodeId: 'ghost-node',
+              parentId: parent.nodeId,
+              kind: 'meter',
+              name: 'Ghost (retired)',
+              deviceId: 'ghost',
+              isTotal: false,
+              basis: 'meter',
+              total: 99999,
+              complete: true,
+              childrenTotal: null,
+              unmeteredTotal: null,
+              unmeteredPct: null,
+            });
+            j.devices.push({
+              deviceId: 'ghost',
+              tagKey: j.tagKey,
+              unit: j.unit,
+              total: 99999,
+              complete: true,
+              series: [],
+            });
+          }
+          return new Response(JSON.stringify(j), { status: 200, headers: res.headers });
+        }
+        return res;
+      };
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        get: () => wrapped,
+        set: (f: typeof fetch) => {
+          inner = f.bind(window);
+        },
+      });
+    });
+    await page.goto(`${PAGES[2][1]}${BASE}`);
+    await expect(page.locator('.pl-note')).toContainText('Main Incomer 394,823 kWh');
+    const rows = await csvRows(page);
+    expect(rows.flat().join(' ')).not.toContain('Ghost');
+    expect(legsOf(rows)).toEqual(SANKEY_LEGS.map((l) => [...l]));
   });
 
   for (const [name, path, body, csv, nth] of [

@@ -189,6 +189,12 @@ describe('Area Energy Ranking', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
+  it('states no unmetered energy when the areas exceed the incomer', async () => {
+    const h = serve({ totals: { ...TOTALS, inc: 800 } });
+    renderBody(RankingBody, { type: 'ranking', title: 'R', period: 'last_7d' }, h);
+    const el = await screen.findByText(/of Main Incomer 800 kWh/);
+    expect(el.textContent).not.toMatch(/unmetered|-/);
+  });
 });
 
 describe('Meter Energy Ranking by Day', () => {

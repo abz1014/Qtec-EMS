@@ -524,6 +524,16 @@ describe('the residual follows what is drawn', () => {
     expect(f.loss).toBeNull();
     expect(f.links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
   });
+  it('ranking rows above the incomer state no loss, never a negative one', () => {
+    const r = rankAreas(nodeEnergy(TREE, { ...TOTALS, inc: 800 }), null);
+    expect(r.incomer).toMatchObject({
+      name: 'Main Incomer',
+      kwh: 800,
+      lossKwh: null,
+      lossPct: null,
+    });
+    expect(r.total).toBe(900);
+  });
   it('a leg without a reading is not drawn and is not part of the metered sum', () => {
     const f = buildFlow(nodeEnergy(TREE, { inc: 1000, a1: 300, a2: 200 }), null);
     expect(f.metered).toBe(500);

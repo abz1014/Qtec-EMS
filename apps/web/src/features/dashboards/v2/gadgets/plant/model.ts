@@ -3,7 +3,10 @@
  *
  * Data rules: an empty selection is the site total; an ancestor and its descendant are never summed (node
  * totals come from the energy planner, which already treats a Total meter as a reference); retired meters
- * are never counted (the API leaves them out); supply and transformer nodes are looked through, per child.
+ * are never counted: the real API keeps retired meter nodes with their own totals (only the fixture drops
+ * them), so the tree comes from the shared `makeNodeLayout` with the hierarchy's retired set. Supply and
+ * transformer nodes are looked through, per child. A second live Total under one parent is dropped here with an
+ * `isIncomer` filter, pending a contracts fix (tracked separately).
  * A missing value stays null: it is never drawn or summed as zero.
  */
 import {
@@ -111,7 +114,8 @@ export interface AreaRanking {
   rows: RankRow[];
   total: number;
   /** Set when the site has total (incomer) meters and the ranking shows the whole site. */
-  incomer: { name: string; kwh: number; lossKwh: number; lossPct: number } | null;
+  /** `lossKwh` / `lossPct` are null when the rows exceed the incomer: no loss is stated, never a negative one. */
+  incomer: { name: string; kwh: number; lossKwh: number | null; lossPct: number | null } | null;
 }
 
 export interface PickedNode {
@@ -206,12 +210,13 @@ export function rankAreas(
   const total = rows.reduce((s, r) => s + r.value, 0);
   let incomer: AreaRanking['incomer'] = null;
   if (bal && bal.kwh !== null) {
-    const loss = bal.kwh - total;
+    // rows above the incomer (a reading missing on one side): no loss is stated rather than a negative one
+    const loss = Math.round((bal.kwh - total) * 1e6) / 1e6;
     incomer = {
       name: bal.name,
       kwh: bal.kwh,
-      lossKwh: loss,
-      lossPct: bal.kwh > 0 ? (100 * loss) / bal.kwh : 0,
+      lossKwh: loss >= 0 ? loss : null,
+      lossPct: loss >= 0 && bal.kwh > 0 ? (100 * loss) / bal.kwh : null,
     };
   }
   return { rows, total, incomer };
