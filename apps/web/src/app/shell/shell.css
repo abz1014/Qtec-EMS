@@ -591,6 +591,36 @@
   }
 }
 
+/*
+ * Phones (X3.1a, A8): the tab row sits on its own second row and scrolls sideways inside the top bar instead of
+ * being cut off. The first row keeps the logo and the status cluster (the wordmark and the clock are dropped).
+ */
+@media (max-width: 767px) {
+  .ems-v2 #topbar {
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .ems-v2 .brand-name,
+  .ems-v2 .tb-clock {
+    display: none;
+  }
+  .ems-v2 .tabs {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 0;
+    height: 36px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .ems-v2 .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ems-v2 .tab {
+    flex: none;
+  }
+}
+
 /* Legacy (v1) pages hosted inside the new frame until their tab is ported. */
 .ems-v2 .ems-legacy {
   max-width: 1840px;

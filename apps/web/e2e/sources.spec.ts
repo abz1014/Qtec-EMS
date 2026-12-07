@@ -1,6 +1,9 @@
 import { expect, test } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// No v2 version: the picker preview renders inside the v2 shell.
+test.use({ ui: 'v2' });
+
 test('mock mode renders the sources picker and resolves a selection', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/dev/sources');

@@ -1,6 +1,9 @@
 import { expect, test } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** Mock mode keeps library items in localStorage, so a reload proves the save path, not React state. */
 test('save as -> edit -> reload keeps the dashboard (engineer, shared)', async ({ page }) => {
   const seen = watchPage(page);

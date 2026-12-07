@@ -9,11 +9,13 @@ import { HEADER_PRIORITIES, countsSentence, priorityHref, worstPriority } from '
 export function MobileStatusChip({ counts }: { counts: HeaderCounts | null }) {
   const worst = worstPriority(counts);
   const meta = worst ? HEADER_PRIORITIES.find(([k]) => k === worst.key)! : null;
+  const text = meta ? `${meta[1]} ${worst!.n}` : counts ? '0' : '—';
   return (
     <Link
       to={worst ? priorityHref(worst.key) : '/alarms/active'}
       className={`chip tb-alarm-chip ${meta ? `p-${meta[1]}` : 'p-0'}`}
-      aria-label={countsSentence(counts)}
+      // WCAG 2.5.3: the accessible name starts with the visible text.
+      aria-label={`${text}: ${countsSentence(counts)}`}
       title={countsSentence(counts)}
       data-testid="alarm-chip-mobile"
     >

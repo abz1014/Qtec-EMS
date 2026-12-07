@@ -2,6 +2,9 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 
+// Screen deleted in Wave 4: stays on the legacy UI until then.
+test.use({ ui: 'v1' });
+
 /** W6: Energy usage report. Screenshots and the PDF go to qa-shots/w6. */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w6';
 mkdirSync(SHOTS, { recursive: true });
