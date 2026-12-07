@@ -213,7 +213,7 @@
   font-weight: 600;
   padding: 1px 8px;
   border-radius: var(--r-pill);
-  color: #fff;
+  color: #111;
   background: var(--p-lo);
 }
 .dv-prio.p-high {
