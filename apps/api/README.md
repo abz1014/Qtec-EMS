@@ -172,3 +172,18 @@ available). The tests create a throwaway database, apply `db/migrations` with
 ```sh
 DATABASE_URL=postgres://postgres:***@127.0.0.1:5433/postgres pnpm --filter @qtech-ems/api test:e2e
 ```
+
+To get the same server as CI without installing PostgreSQL, run the CI image in Docker (throwaway
+password, host port 5432) and point `DATABASE_URL` at it (needs `psql` on `PATH`):
+
+```sh
+docker run --rm -d --name ems-e2e-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 timescale/timescaledb:2.32.1-pg17
+DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' PGPASSWORD=postgres \
+  pnpm --filter @qtech-ems/api test:e2e
+docker stop ems-e2e-pg
+```
+
+Build the contracts package first on a fresh checkout (`pnpm --filter @qtech-ems/contracts build`;
+`pnpm -r build` does it in order). To type-check the e2e specs without a database:
+`pnpm --filter @qtech-ems/api exec tsc -p tsconfig.e2e.json --noEmit`. ts-jest does not report
+`rootDir` (TS6059) errors, which is why CI never hit the failure that plain `tsc` showed.
