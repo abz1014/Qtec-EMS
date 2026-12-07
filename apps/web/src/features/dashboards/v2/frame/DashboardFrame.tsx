@@ -7,7 +7,7 @@ import {
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
-import { periodRangeText } from '@/design/gadget/periodText';
+import { periodRangeText, periodSubtitle } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
@@ -112,7 +112,10 @@ function GadgetCell({
                 now ?? Date.now(),
               ),
           }
-        : {})}
+        : g.period && !hasPeriods
+          ? // no period list (no dropdown) still shows the doc period's range line, as the mockup card does
+            { subtitle: () => periodSubtitle(g.period!, now ?? Date.now()) }
+          : {})}
       periods={g.periods ?? []}
       {...(hasPeriods && period ? { period, onPeriodChange: setPeriod } : {})}
       {...(g.trendId ? { trendId: g.trendId } : {})}
