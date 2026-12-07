@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 // D4: the energy and cost gadgets on the three Energy dashboards of the redesign (?ui=v2).
 const PAGES = {
@@ -11,7 +12,7 @@ const PAGES = {
 
 test.describe('energy and cost gadgets', () => {
   test.beforeEach(async ({ page }) => {
-    await page.clock.setFixedTime('2026-12-03T21:16:29+05:00');
+    await freezeMockupClock(page);
   });
 
   test('cost gadgets without a tariff show the Setup hint and no amounts as real', async ({

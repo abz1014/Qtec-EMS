@@ -1,11 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 // G1: the redesign one-line diagram (fixture mode: the mockup's plant, deterministic live values).
 const PAGE = '/diagrams/one-line?fixture=mockup&ui=v2';
 const TWO = `${PAGE}&fixtureTransformers=2`;
 
 test.describe('v2 one-line diagram', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
   test.afterEach(async ({ page }) => {
     // the two-transformer switch is remembered for the tab: clear it
     await page.evaluate(() => sessionStorage.clear()).catch(() => undefined);

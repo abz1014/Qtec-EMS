@@ -1,10 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 import { settle } from './support/watch';
 
 const Q = 'fixture=mockup&ui=v2';
 
 test.describe('G2 meter list and device page', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
   test('list opens a device, every tab renders, THD is Not measured', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(`/diagrams/meter-list?${Q}`);

@@ -1,17 +1,17 @@
 import AxeBuilder from '@axe-core/playwright';
+import { freezeMockupClock } from './support/clock';
 import { expect, test, type Page } from './support/test';
 
 // R1a: Reports v2 (Energy Usage real, five Preview templates), Saved Reports, What's New. Fixture mode is the
 // mockup's demo data at its frozen clock (21:16 PKT, Thu 3 Dec 2026).
 test.use({ reducedMotion: 'reduce' });
-const NOW = new Date('2026-12-03T16:16:29Z');
 const Q = 'fixture=mockup&ui=v2';
 
 const kwh = (s: string) => Number(s.replace(/[^\d.]/g, ''));
 
 async function open(page: Page, path: string, size = { width: 1366, height: 768 }) {
   await page.setViewportSize(size);
-  await page.clock.setFixedTime(NOW);
+  await freezeMockupClock(page);
   await page.goto(`${path}?${Q}`);
 }
 

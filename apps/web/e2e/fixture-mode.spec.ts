@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { freezeMockupClock } from './support/clock';
 
 /**
  * Fixture mode (`?fixture=mockup`, mock builds only): the mock API serves the mockup's demo site. FX1 covers
@@ -6,6 +7,10 @@ import { expect, test } from '@playwright/test';
  * data-health % come from FX2 handlers (alarms, health) and are checked there.
  */
 test.describe('fixture mode (mockup topology)', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
   test('header shows the mockup site; API answers with the mockup data', async ({ page }) => {
     await page.goto('/dashboards/plant-energy/summary?ui=v2&fixture=mockup');
     await expect(page.getByTestId('shell-v2')).toBeVisible();

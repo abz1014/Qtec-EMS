@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { freezeMockupClock } from './support/clock';
 import { expect, test, type Page } from './support/test';
 
 /**
@@ -11,6 +12,10 @@ const card = (page: Page) => page.locator('.gadget');
 const rows = (page: Page) => page.locator('.alarms-tbl tbody tr[data-id]');
 
 test.describe('alarms v2', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
   test('Active lists the six active alarms with the AD-B3 summary', async ({ page }) => {
     await page.goto(`/alarms/active?${Q}`);
     await expect(
