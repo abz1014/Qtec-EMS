@@ -47,8 +47,8 @@ const csvMeta = (configured: boolean, header: string[], filename: string) => ({
 });
 
 /** Notes over the plot: the tariff state, then the K1 warnings of a configured answer, then `extra`. */
-function CostNotes({ cost, doc, extra }: { cost: CostResponse; doc: GadgetDoc; extra?: string }) {
-  if (!cost.configured) return <TariffNotSet withBadge={!doc.badge} />;
+function CostNotes({ cost, extra }: { cost: CostResponse; extra?: string }) {
+  if (!cost.configured) return <TariffNotSet />;
   const text = [...cost.warnings, ...(extra ? [extra] : [])].join(' ');
   if (!text) return null;
   return (
@@ -74,18 +74,16 @@ function costState(queries: Q[]) {
 /** The note is absolutely placed over the strip above the plot, so the chart stays the direct child of the card body. */
 function Wrapped({
   cost,
-  doc,
   extra,
   children,
 }: {
   cost: CostResponse;
-  doc: GadgetDoc;
   extra?: string;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <CostNotes cost={cost} doc={doc} {...(extra ? { extra } : {})} />
+      <CostNotes cost={cost} {...(extra ? { extra } : {})} />
       {children}
     </>
   );
@@ -167,7 +165,7 @@ export function DayCostView({
     unit: 'PKR',
   };
   return (
-    <Wrapped cost={cost} doc={doc}>
+    <Wrapped cost={cost}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset={stacked ? 'stackedBar' : 'groupedBar'}
@@ -218,7 +216,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
     return <EnState kind="empty" message={NO_AMOUNT} />;
   const C = readPresetColors();
   return (
-    <Wrapped cost={cost} doc={doc}>
+    <Wrapped cost={cost}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="pie"
@@ -305,7 +303,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
       ? undefined
       : `The areas add up to ${Math.round(model.overBy).toLocaleString('en-PK')} PKR more energy cost than the site meter.`;
   return (
-    <Wrapped cost={total.data} doc={doc} {...(over ? { extra: over } : {})}>
+    <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="hbar"

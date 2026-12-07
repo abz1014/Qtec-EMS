@@ -38,6 +38,8 @@ export interface V2GadgetDefinition {
   toCsv?: (p: Omit<V2GadgetProps, 'maximized'>) => GadgetCsv | null;
   /** Content of the maximize overlay instead of chart + table. */
   detail?: (p: Omit<V2GadgetProps, 'maximized'>) => ReactNode;
+  /** The card header shows the Preview badge while no tariff rates are set (cost gadgets). */
+  previewWhenTariffUnset?: boolean;
 }
 
 const defs = new Map<GadgetType, V2GadgetDefinition>();

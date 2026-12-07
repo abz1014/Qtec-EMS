@@ -22,7 +22,6 @@ test.describe('energy and cost gadgets', () => {
     const notes = page.getByTestId('tariff-not-set');
     await expect(notes).toHaveCount(4);
     await expect(notes.first()).toContainText('Set tariff rates in Setup');
-    await expect(notes.first()).toContainText('sample values');
     // the card header carries the Preview badge (the document sets it), never a second one in the body
     await expect(page.getByText('Preview — needs tariff setup')).toHaveCount(4);
     await expect(page.locator('.g-body canvas')).toHaveCount(4);

@@ -116,14 +116,14 @@ afterEach(() => {
 });
 
 describe('cost gadgets', () => {
-  it('tariff not set: sample stacked bars, the Setup link and a Preview badge when the card has none', async () => {
+  it('tariff not set: sample stacked bars and the Setup link; the Preview badge is the card header draws it', async () => {
     const calls = stub(false);
     mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_stacked' } }));
     expect(await screen.findByTestId('chart-stackedBar')).toBeTruthy();
     expect(
       screen.getByRole('link', { name: 'Set tariff rates in Setup' }).getAttribute('href'),
     ).toBe('/setup/tariff');
-    expect(screen.getByText('Preview — needs tariff setup')).toBeTruthy();
+    expect(screen.queryByText('Preview — needs tariff setup')).toBeNull();
     const data = chart.calls.at(-1)!.data as { series: Array<{ data: number[] }> };
     expect(data.series).toHaveLength(4);
     expect(data.series[0]!.data.every((v) => v > 0)).toBe(true);
@@ -131,10 +131,10 @@ describe('cost gadgets', () => {
     expect(calls[0]!.searchParams.has('nodeIds')).toBe(false); // empty selection = the site total
   });
 
-  it('tariff not set: plain text without settings.write, and no second badge when the card has one', async () => {
+  it('tariff not set: plain text without settings.write', async () => {
     stub(false);
     perm.canSetup = false;
-    mount(doc({ type: 'cost_total', period: 'last_7d', badge: 'Preview — needs tariff setup' }));
+    mount(doc({ type: 'cost_total', period: 'last_7d' }));
     await screen.findByTestId('chart-stackedBar');
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.getByText(/Set tariff rates in Setup/)).toBeTruthy();
