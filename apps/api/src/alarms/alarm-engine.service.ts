@@ -40,6 +40,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { HistoryRepository } from '../history/history.repository';
 import { LiveRelayService } from '../live/live-relay.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
+import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
 import { NO_REFS, refsFromTags, type DeviceRefs } from './device-refs';
@@ -87,6 +88,7 @@ const LEVELLED_RULES: ReadonlySet<string> = new Set([
 ]);
 const REFS_TTL_MS = 5 * 60_000;
 const QUEUE_CAP = 50_000;
+export const QUEUE_HARD_CAP = 100_000;
 const MAX_ATTEMPTS = 6;
 const FAILING_AFTER_ATTEMPTS = 3;
 const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
@@ -125,6 +127,8 @@ interface Job {
   label: string;
   /** touch = live value refresh (coalesced, droppable); write = everything else. */
   type: 'touch' | 'write';
+  /** Still waiting in the queue (not started): a touch job in this state can take a newer value. */
+  waiting: boolean;
   /** Alarm row a pick-up job creates (acks wait for it). */
   creates?: string;
   run: () => Promise<void>;
@@ -172,11 +176,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private eventCursor = { time: new Date(0).toISOString(), id: NIL_UUID };
 
   private queue: Job[] = [];
-  private touchJobs = new Map<
-    string,
-    { job: Job; value: { v: number | null }; running: boolean }
-  >();
-  private pendingCreates = new Set<string>();
+  private touchJobs = new Map<string, { job: Job; value: { v: number | null } }>();
+  /** Pick-up writes not stored yet, by alarm id: acks wait for their own entry only. */
+  private pendingCreates = new Map<string, { done: Promise<void>; resolve: () => void }>();
+  private droppedState = 0;
   private deadLetters = 0;
   /** Rules that need meters (demand) and found none, as engine rule ids (info alarm each). */
   private unresolved = new Set<string>();
@@ -675,6 +678,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       toClose.push({ row, reason: 'closed at start-up: the engine did not take it over' });
     }
     for (const { row, reason } of toClose) await this.closeRow(row, reason, now);
+    // a restored "no meters" notice whose rule now resolves (or no longer exists) is cleared
+    for (const s of this.engine.snapshots()) {
+      if (
+        s.ruleId === 'sys.rule_unresolved' &&
+        isActiveState(s.state) &&
+        !this.unresolved.has(s.deviceId)
+      ) {
+        this.handle(this.engine.setRuleUnresolved(s.deviceId, false, now));
+      }
+    }
     for (const siteId of siteIds) {
       for (const inc of await this.incidents.listOpen(siteId)) {
         await this.incidents.close(inc.id, new Date(now));
@@ -1072,11 +1085,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     run: () => Promise<unknown>,
     opts: { creates?: string } = {},
   ): void {
-    this.makeRoom();
-    if (opts.creates) this.pendingCreates.add(opts.creates);
+    if (!this.makeRoom()) return;
+    if (opts.creates) {
+      let resolve!: () => void;
+      const done = new Promise<void>((r) => (resolve = r));
+      this.pendingCreates.set(opts.creates, { done, resolve });
+    }
     this.queue.push({
       label,
       type: 'write',
+      waiting: true,
       ...(opts.creates ? { creates: opts.creates } : {}),
       run: async () => void (await run()),
       attempts: 0,
@@ -1087,19 +1105,19 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** One refresh per alarm waits in the queue; a newer value replaces the waiting one. */
   private enqueueTouch(key: string, id: string, v: number | null): void {
     const hit = this.touchJobs.get(key);
-    if (hit && !hit.running && this.queue.includes(hit.job)) {
+    if (hit && hit.job.waiting) {
       hit.value.v = v;
       return;
     }
-    this.makeRoom();
+    if (!this.makeRoom()) return;
     const value = { v };
-    const entry = { job: undefined as unknown as Job, value, running: false };
+    const entry = { job: undefined as unknown as Job, value };
     entry.job = {
       label: `touch ${key}`,
       type: 'touch',
+      waiting: true,
       attempts: 0,
       run: async () => {
-        entry.running = true;
         await this.instances.touch(id, value.v);
         if (this.touchJobs.get(key) === entry) this.touchJobs.delete(key);
       },
@@ -1109,17 +1127,40 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.kick();
   }
 
-  /** At the cap, value refreshes go first; pick-ups, drop-outs and acks are never dropped. */
-  private makeRoom(): void {
-    if (this.queue.length < QUEUE_CAP) return;
+  private settled(id: string | undefined): void {
+    if (!id) return;
+    this.pendingCreates.get(id)?.resolve();
+    this.pendingCreates.delete(id);
+  }
+
+  /** Writes dropped because the queue hit its hard cap (counted, logged). */
+  droppedWrites(): number {
+    return this.droppedState;
+  }
+
+  /**
+   * At the soft cap, value refreshes go first. Past the hard cap (the database has been unreachable for a long time)
+   * the newest state change is dropped: the queue stays ordered for the rows already queued, memory stays bounded,
+   * and the rows that missed a write are reconciled by the next start-up restore. Dropped writes are counted
+   * (`droppedWrites`) and logged; the write-failure alarm is already up in that situation.
+   */
+  private makeRoom(): boolean {
+    if (this.queue.length < QUEUE_CAP) return true;
     const i = this.queue.findIndex((j, n) => j.type === 'touch' && !(n === 0 && this.draining));
     if (i >= 0) {
       const [dropped] = this.queue.splice(i, 1);
       for (const [k, e] of this.touchJobs) if (e.job === dropped) this.touchJobs.delete(k);
       this.log.warn('alarm write queue is full, dropped a value refresh');
-    } else {
-      this.log.error('alarm write queue is full of state changes: growing past the cap');
+    } else if (this.queue.length >= QUEUE_HARD_CAP) {
+      this.droppedState += 1;
+      if (this.droppedState === 1 || this.droppedState % 1000 === 0) {
+        this.log.error(
+          `alarm write queue at its hard cap: ${this.droppedState} state changes dropped`,
+        );
+      }
+      return false;
     }
+    return true;
   }
 
   private kick(): void {
@@ -1136,25 +1177,32 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private async drain(): Promise<void> {
     while (this.queue.length > 0) {
       const job = this.queue[0]!;
+      job.waiting = false;
       try {
         await job.run();
         this.queue.shift();
-        if (job.creates) this.pendingCreates.delete(job.creates);
+        this.settled(job.creates);
         if (this.writeFailing && this.queue.length === 0) {
           this.writeFailing = false;
           this.handle(this.engine.setWriteFailures(false, this.now()));
         }
       } catch (e) {
         job.attempts += 1;
+        const permanent = isPermanentDbError(e);
         this.log.warn(
           `alarm write "${job.label}" failed (${job.attempts}): ${(e as Error).message}`,
         );
-        if (job.attempts >= MAX_ATTEMPTS) {
-          // dead letter: a write that can never succeed must not hold up everything behind it
-          this.log.error(`alarm write "${job.label}" dead-lettered after ${job.attempts} attempts`);
+        if (permanent || job.attempts >= MAX_ATTEMPTS) {
+          // dead letter: a write that can never succeed must not hold up everything behind it. A data or
+          // constraint error (bad input, violated constraint) cannot succeed on a retry, so it goes at once.
+          this.log.error(
+            permanent
+              ? `alarm write "${job.label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}`
+              : `alarm write "${job.label}" dead-lettered after ${job.attempts} attempts`,
+          );
           this.queue.shift();
           this.deadLetters += 1;
-          if (job.creates) this.pendingCreates.delete(job.creates);
+          this.settled(job.creates);
           for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
           continue;
         }
@@ -1184,8 +1232,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** Waits (bounded) until the rows with these ids exist when their pick-up is still queued (ack right after a pick-up). */
   async settle(ids: readonly string[], timeoutMs = 5000): Promise<void> {
-    if (!ids.some((i) => this.pendingCreates.has(i))) return;
-    await this.flush(timeoutMs);
+    const waits = ids.flatMap((i) => this.pendingCreates.get(i)?.done ?? []);
+    if (waits.length === 0) return;
+    await Promise.race([Promise.all(waits), sleep(timeoutMs)]);
   }
 
   /** Writes waiting in the queue (tests, health). */
