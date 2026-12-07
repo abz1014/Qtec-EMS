@@ -170,7 +170,7 @@ export function incomerDeviceIds(
  * - a retired Total covers nothing;
  * - two live Totals under one parent are duplicates of that node: the first live one counts and covers the later
  *   one (parallel feeds are separate nodes);
- * - otherwise a Total does not cover a sibling Total (two incomers of one transformer), and different
+ * - otherwise a Total does not cover a sibling Total, and different
  *   transformers never cover each other.
  * Uses direct children and parent links only. Children keep the order of `nodes`.
  */
@@ -205,7 +205,7 @@ export function totalNodeIdsCovering(
       if (
         k.id !== nodeId &&
         live(k) &&
-        // a total never covers a sibling total (two incomers of one transformer, say)
+        // a total never covers a sibling total
         !(isTotal && k.parentId === node.parentId)
       )
         out.push(k.id);
