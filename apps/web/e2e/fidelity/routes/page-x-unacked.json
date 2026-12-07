@@ -1,0 +1,5 @@
+{
+  "ref": "x-unacked",
+  "query": "fixture=mockup&ui=v2",
+  "note": "Alarms v2 Unacknowledged page (L1). Counts follow AD-B3 (DEV-020)."
+}

@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import { EMPTY_TARIFF, type AlarmRule, type HierarchyResponse } from '@qtech-ems/contracts';
+import { ruleRows, tariffRows, tileModels, treeRows, userStatus, usersForCard } from './model';
+
+const node = (id: string, parentId: string | null, kind: string, depth: number, extra = {}) => ({
+  id,
+  parentId,
+  kind,
+  name: id,
+  deviceId: null,
+  isTotal: false,
+  sortOrder: 0,
+  path: `/${id}/`,
+  depth,
+  ...extra,
+});
+const H = {
+  siteId: 's',
+  revision: 1,
+  nodes: [
+    node('site', null, 'site', 0),
+    node('sup', 'site', 'supply', 1),
+    node('trf', 'sup', 'transformer', 2),
+    node('inc', 'trf', 'meter', 3, { isTotal: true, deviceId: 'd1' }),
+    node('m1', 'trf', 'meter', 3, { deviceId: 'd2' }),
+    node('m2', 'trf', 'meter', 3, { deviceId: 'd3' }),
+  ],
+  unassigned: [],
+  retired: [{ id: 'd3', name: 'm2', enabled: false, nodeId: 'm2' }],
+} as unknown as HierarchyResponse;
+
+describe('treeRows', () => {
+  it('drops the site root, labels utility and incomer, flags retired and offline', () => {
+    const rows = treeRows(H, new Set(['d2']));
+    expect(rows.map((r) => [r.type, r.depth])).toEqual([
+      ['utility', 0],
+      ['transformer', 1],
+      ['incomer', 2],
+      ['meter', 2],
+      ['meter', 2],
+    ]);
+    expect(rows[2]!.isTotal).toBe(true);
+    expect(rows[3]!.offline).toBe(true);
+    expect(rows[4]!.retired).toBe(true);
+  });
+});
+
+describe('tariffRows', () => {
+  it('reads Not set for an empty tariff', () => {
+    expect(tariffRows(EMPTY_TARIFF).map((r) => r.rate)).toEqual([
+      'Not set',
+      'Not set',
+      'Not set',
+      'Not set',
+    ]);
+  });
+  it('formats rates and the peak window', () => {
+    const rows = tariffRows({
+      ...EMPTY_TARIFF,
+      peakWindows: [{ startHour: 18, endHour: 22 }],
+      peakRatePerKwh: 41,
+      offPeakRatePerKwh: 32,
+      mdiRatePerKw: 1250,
+      fixedChargePerMonth: 150000,
+    });
+    expect(rows[1]).toMatchObject({ window: '18:00 - 22:00', rate: '41 PKR/kWh' });
+    expect(rows[3]!.rate).toBe('150,000 PKR');
+  });
+});
+
+describe('ruleRows', () => {
+  const rule = (
+    kind: AlarmRule['kind'],
+    params = {},
+    priority: AlarmRule['priority'] = 'high',
+  ): AlarmRule => ({
+    id: kind,
+    siteId: 's',
+    kind,
+    scopeNodeId: null,
+    enabled: true,
+    priority,
+    params,
+    raiseDelayS: 300,
+    clearDelayS: 10,
+    updatedAt: '',
+  });
+  it('words each condition and keeps the kind order', () => {
+    const rows = ruleRows(
+      [rule('comm_loss'), rule('demand_mdi', { pct: 90 }), rule('voltage_ln', { tolPct: 10 })],
+      1100,
+    );
+    expect(rows.map((r) => r.rule)).toEqual(['Voltage L-N', 'Demand / MDI', 'Communication loss']);
+    expect(rows[0]!.condition).toBe('Outside 90 % to 110 % of nominal');
+    expect(rows[1]!.condition).toBe('Above 90 % of 1,100 kW (990 kW)');
+    expect(rows[2]!.condition).toBe('No reply for 5 min');
+  });
+  it('says so when the contract MDI is not set', () => {
+    expect(ruleRows([rule('demand_mdi')], null)[0]!.condition).toContain('not set');
+  });
+});
+
+describe('userStatus', () => {
+  it('disabled, locked, active', () => {
+    expect(userStatus({ disabled: true, lockedUntil: null })).toBe('Disabled');
+    expect(userStatus({ disabled: false, lockedUntil: '2999-01-01T00:00:00Z' })).toBe('Locked');
+    expect(userStatus({ disabled: false, lockedUntil: null })).toBe('Active');
+  });
+});
+
+describe('usersForCard', () => {
+  it('lists active accounts first and at most four', () => {
+    const u = (id: string, disabled = false) => ({ id, disabled, lockedUntil: null });
+    const out = usersForCard([u('a', true), u('b'), u('c'), u('d'), u('e'), u('f')]);
+    expect(out.map((x) => x.id)).toEqual(['b', 'c', 'd', 'e']);
+  });
+});
+
+describe('tileModels', () => {
+  const base = {
+    supplyNames: [],
+    tariff: EMPTY_TARIFF,
+    weather: null,
+    loaded: { supply: true, tariff: true, weather: true },
+  };
+  it('unset values read Not set and link to the pages', () => {
+    const t = tileModels(base);
+    expect(t.map((x) => x.id)).toEqual(['supply', 'tariff', 'weather', 'audit', 'security', 'kpi']);
+    expect(t.find((x) => x.id === 'tariff')).toMatchObject({
+      value: 'Not set',
+      state: 'not_set',
+      to: '/setup/tariff',
+    });
+    expect(t.find((x) => x.id === 'weather')).toMatchObject({
+      value: 'Not set',
+      to: '/setup/weather',
+    });
+    expect(t.find((x) => x.id === 'supply')).toMatchObject({
+      to: '/setup/hierarchy',
+      value: 'Not set',
+    });
+  });
+  it('shows current values', () => {
+    const t = tileModels({
+      supplyNames: ['Utility 11 kV', 'Transformer 11/0.4 kV'],
+      tariff: { ...EMPTY_TARIFF, offPeakRatePerKwh: 32 },
+      weather: { name: 'Lahore', latitude: 31.5, longitude: 74.3 },
+      loaded: { supply: true, tariff: true, weather: true },
+    });
+    expect(t.find((x) => x.id === 'tariff')!.value).toBe('Off-peak 32 PKR/kWh');
+    expect(t.find((x) => x.id === 'weather')!.value).toBe('Lahore');
+    expect(t.find((x) => x.id === 'supply')!.value).toBe('Utility 11 kV > Transformer 11/0.4 kV');
+  });
+  it('audit is admin only; security and KPI inputs are previews without a link', () => {
+    const t = tileModels(base);
+    expect(t.find((x) => x.id === 'audit')!.permission).toBe('audit.read');
+    for (const id of ['security', 'kpi'] as const) {
+      expect(t.find((x) => x.id === id)).toMatchObject({ state: 'preview', to: null });
+    }
+  });
+  it('a loading value shows a dash, not Not set', () => {
+    expect(
+      tileModels({ ...base, loaded: { supply: false, tariff: false, weather: false } })[1]!.value,
+    ).toBe('—');
+  });
+});

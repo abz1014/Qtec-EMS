@@ -1,0 +1,6 @@
+{
+  "ref": "x-saved-reports",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content", "gadget", "gadget-header", "gadget-title"],
+  "note": "R1a: Saved Reports list with the four fixture runs."
+}
