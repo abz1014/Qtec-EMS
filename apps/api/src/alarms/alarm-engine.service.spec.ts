@@ -76,6 +76,8 @@ async function make(
     devices?: string[];
     nodes?: unknown[];
     noWait?: boolean;
+    /** Devices that have no demand tag at all (never report `p_dmd_present`). */
+    noDemandTag?: string[];
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
   } = {},
@@ -168,7 +170,14 @@ async function make(
     { get: jest.fn(async () => ({ v: 1 })), put: jest.fn() } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
-    { listTags: jest.fn(async () => []), eventsSince: jest.fn(async () => []) } as never,
+    {
+      listTags: jest.fn(async (id: string) =>
+        opts.noDemandTag?.includes(id)
+          ? []
+          : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
+      ),
+      eventsSince: jest.fn(async () => []),
+    } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
   );
@@ -879,6 +888,14 @@ describe('AlarmEngineService', () => {
       const live = f.host.engine.snapshots().filter((x) => x.ruleId === 'sys.rule_unresolved');
       expect(live).toHaveLength(1);
       expect(live[0].ruleName).not.toMatch(/pinned meter/i);
+      // the new text is stored and published, not only held in the engine
+      await f.host.flush();
+      const stored = f.instances['pickup']!.mock.calls.map(
+        (c) => (c[0] as { detail: { ruleName: string }; ruleId: string }).detail.ruleName,
+      ).filter((n) => /meter|incomer/i.test(n));
+      expect(stored[0]).toBe('Pinned meter "m2" is retired');
+      expect(stored[stored.length - 1]).not.toMatch(/pinned meter/i);
+      expect(alarmFrames(f, 'system').map((x) => x.transition)).toContain('update');
     });
 
     it('a pinned meter that is not in the site any more also fires rule_unresolved', async () => {
@@ -924,6 +941,42 @@ describe('AlarmEngineService', () => {
       expect(engineRule(f).sumDeviceIds).toBeUndefined();
       expect(unresolved(f)).toBe(true);
       expect(f.host.unresolvedReason(RULE_ID)).toBe('pinned meter "m1" is not under the rule node');
+    });
+
+    it('a summed source that never reports the demand tag fires rule_unresolved naming the meter', async () => {
+      const f = await make({
+        rules: [demand()],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m2'],
+      });
+      expect(unresolved(f)).toBe(true);
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m2" has no demand reading (p_dmd_present)',
+      );
+      // the rule still evaluates (its reading is unknown), only the cause is named
+      expect(engineRule(f)).toMatchObject({ sumDeviceIds: ['m1', 'm2', 'm3'] });
+    });
+
+    it('a source that is merely offline or stale is not unresolved: that is the comm-loss and stale alarms', async () => {
+      const f = await make({ rules: [demand()], devices: ['m1', 'm2', 'm3'], nodes: tree });
+      f.feed('m1', 'p_dmd_present', 100);
+      // m2 and m3 never delivered a value (offline): unknown demand for the evaluation, nothing unresolved
+      await f.host.tick(f.now.t + TICK_MS);
+      expect(unresolved(f)).toBe(false);
+      expect(f.host.unresolvedReason(RULE_ID)).toBeNull();
+    });
+
+    it('a single pinned meter without the demand tag is named too', async () => {
+      const f = await make({
+        rules: [demand({ mode: 'meter', deviceId: 'm1' })],
+        devices: ['m1', 'm2', 'm3'],
+        nodes: tree,
+        noDemandTag: ['m1'],
+      });
+      expect(f.host.unresolvedReason(RULE_ID)).toBe(
+        'meter "Meter m1" has no demand reading (p_dmd_present)',
+      );
     });
 
     it('has no reason while the rule resolves', async () => {

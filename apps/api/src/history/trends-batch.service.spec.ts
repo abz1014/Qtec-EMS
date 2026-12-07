@@ -261,7 +261,7 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     });
     const r = await svc.batch(q('node:site:p_total,node:sup:p_total'));
     for (const series of r.series) {
-      expect(series).toMatchObject({ deviceId: null, unit: 'W', note: 'sum of 2 incomers' });
+      expect(series).toMatchObject({ deviceId: null, unit: 'W', note: 'sum of 2 meters' });
       expect(series.points.map((p) => p.avg)).toEqual([110, null]); // a missing part is null, never a partial sum
       expect(series.points[0]).toMatchObject({ min: null, max: null, nGood: 6 });
     }
@@ -329,7 +329,7 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
       return inner(...a);
     });
     const r = await svc.batch(q('node:site:p_total'));
-    expect(r.series[0]).toMatchObject({ note: 'sum of 10 incomers' });
+    expect(r.series[0]).toMatchObject({ note: 'sum of 10 meters' });
     expect(peak).toBeLessThanOrEqual(TRENDS_BATCH_CONCURRENCY);
   });
 

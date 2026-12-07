@@ -112,6 +112,8 @@ interface Meta {
     priority: EnginePriority;
     lastValue: number | null;
     chattering: boolean;
+    /** The alarm text stored with it (it changes for `rule_unresolved`: the reason). */
+    ruleName?: string;
   };
 }
 
@@ -163,6 +165,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private dbToEngine = new Map<string, string[]>();
   private dirs = new Map<string, SiteDir>();
   private refsCache = new Map<string, { at: number; refs: DeviceRefs }>();
+  private tagKeysCache = new Map<string, { at: number; keys: ReadonlySet<string> }>();
 
   private pending: ValueDelta[] = [];
   private flushHandle: NodeJS.Immediate | undefined;
@@ -411,6 +414,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return this.rebuildP;
   }
 
+  /** Whether the device has this tag at all (offline or stale is another matter). A failed lookup says yes. */
+  private async hasTag(deviceId: string, key: string, now: number): Promise<boolean> {
+    const hit = this.tagKeysCache.get(deviceId);
+    if (hit && now - hit.at < REFS_TTL_MS) return hit.keys.has(key);
+    try {
+      const keys = new Set((await this.history.listTags(deviceId)).map((t) => t.key));
+      this.tagKeysCache.set(deviceId, { at: now, keys });
+      return keys.has(key);
+    } catch (e) {
+      this.log.warn(`tag lookup failed for ${deviceId}: ${(e as Error).message}`);
+      return true;
+    }
+  }
+
   private async refsOf(deviceId: string, now: number): Promise<DeviceRefs> {
     const hit = this.refsCache.get(deviceId);
     if (hit && now - hit.at < REFS_TTL_MS) return hit.refs;
@@ -549,6 +566,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         .filter((r) => r.type === 'demand_mdi' && r.enabled && r.deviceIds.length === 0)
         .map((r) => [r.id, why.get(r.id)] as const),
     );
+    // a summed source that never reports the demand tag would keep the demand unknown for ever: say so, with its name
+    for (const r of all) {
+      if (r.type !== 'demand_mdi' || !r.enabled || nowUnresolved.has(r.id)) continue;
+      const tag = r.tagKey ?? 'p_dmd_present';
+      for (const dev of r.sumDeviceIds ?? r.deviceIds) {
+        if (await this.hasTag(dev, tag, now)) continue;
+        const name = [...dirs.values()].map((d) => d.devices.get(dev)?.name).find(Boolean) ?? dev;
+        nowUnresolved.set(r.id, `meter "${name}" has no demand reading (${tag})`);
+        break;
+      }
+    }
     for (const [id, reason] of nowUnresolved) {
       if (this.unresolved.has(id)) {
         // still unresolved: only the text changes (a pinned meter retired, then the pin removed, ...)
@@ -922,6 +950,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           extreme: s.extremeValue,
           priority: s.priority,
           lastValue: s.lastValue,
+          ruleName: s.ruleName,
         };
         const prev = m.supersedes;
         m.supersedes = undefined;
@@ -1024,9 +1053,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       default:
         // no transition: a priority edit or a new extreme between two extreme frames
         if (isActiveState(s.state)) {
-          if (s.priority !== m.persisted.priority) {
+          if (
+            s.priority !== m.persisted.priority ||
+            (m.persisted.ruleName !== undefined && s.ruleName !== m.persisted.ruleName)
+          ) {
             const input = this.pickupInput(s, m, s.lastPickupAt ?? this.now());
             m.persisted.priority = s.priority;
+            m.persisted.ruleName = s.ruleName;
             this.enqueue(`refresh ${key}`, async () => {
               await this.instances.pickup({ ...input, id: this.meta.get(key)?.id ?? id });
             });

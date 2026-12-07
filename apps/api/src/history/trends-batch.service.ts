@@ -233,7 +233,7 @@ export class TrendsBatchService {
         deviceId: ids.length === 1 ? ids[0]! : null,
         unit,
         points: ids.length === 1 ? results[0]!.points : sumPoints(results.map((r) => r.points)),
-        ...(ids.length > 1 ? { note: `sum of ${ids.length} incomers` } : {}),
+        ...(ids.length > 1 ? { note: `sum of ${ids.length} meters` } : {}),
       };
     } catch (e) {
       if (e instanceof NotFoundException) return null;
