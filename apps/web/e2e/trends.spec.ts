@@ -18,7 +18,7 @@ async function pointCount(page: Page): Promise<number> {
   return Number(await page.getByTestId('point-count').innerText());
 }
 
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   for (const vp of VIEWPORTS) {
     test(`overlay two meters and export CSV (${theme}, ${vp.name})`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });

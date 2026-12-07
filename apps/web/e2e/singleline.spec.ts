@@ -10,7 +10,7 @@ test.use({ ui: 'v1' });
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w7';
 mkdirSync(SHOTS, { recursive: true });
 
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   for (const vp of [
     { name: '1440', width: 1440, height: 900 },
     { name: '390', width: 390, height: 844 },
@@ -103,7 +103,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 /** Alarm badge on a meter node: highest priority colour, links to that meter's active alarms. */
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   test(`single-line alarm badge ${theme} 390`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 390, height: 844 });

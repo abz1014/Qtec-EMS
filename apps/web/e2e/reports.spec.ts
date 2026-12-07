@@ -161,7 +161,7 @@ test('prints on A4 without clipping, in light colours even from dark mode', asyn
   await ctx.close();
 });
 
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   for (const vp of [
     { name: '1440', width: 1440, height: 900 },
     { name: '390', width: 390, height: 844 },

@@ -1,50 +1,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
-import { ThemeProvider, initialTheme, useTheme } from './theme';
-
-function media(dark: boolean) {
-  vi.stubGlobal('matchMedia', () => ({ matches: dark }));
-}
+import { render } from '@testing-library/react';
+import { ThemeProvider, initialTheme } from './theme';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   localStorage.clear();
+  delete document.documentElement.dataset.theme;
 });
 
-describe('initialTheme', () => {
-  it('defaults to light', () => {
-    media(false);
+describe('light-only theme', () => {
+  it('is light by default', () => {
     expect(initialTheme()).toBe('light');
   });
-  it('ignores OS dark preference when nothing is stored', () => {
-    media(true);
-    expect(initialTheme()).toBe('light');
-  });
-  it('stored dark wins', () => {
-    media(false);
+  it('ignores a stored dark choice and clears it', () => {
     localStorage.setItem('qtech-theme', 'dark');
-    expect(initialTheme()).toBe('dark');
-  });
-  it('toggle persists the explicit choice', () => {
-    media(true);
-    const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
-    expect(result.current.theme).toBe('light');
-    act(() => result.current.toggle());
-    expect(result.current.theme).toBe('dark');
-    expect(localStorage.getItem('qtech-theme')).toBe('dark');
-    expect(initialTheme()).toBe('dark');
-  });
-  it('stored choice beats system preference', () => {
-    media(true);
-    localStorage.setItem('qtech-theme', 'light');
     expect(initialTheme()).toBe('light');
+    expect(localStorage.getItem('qtech-theme')).toBeNull();
+  });
+  it('provider forces data-theme=light despite a stored dark choice', () => {
+    localStorage.setItem('qtech-theme', 'dark');
+    document.documentElement.dataset.theme = 'dark';
+    render(<ThemeProvider>x</ThemeProvider>);
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(localStorage.getItem('qtech-theme')).toBeNull();
   });
   it('survives unavailable storage', () => {
-    media(false);
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new Error('blocked');
     });
     expect(initialTheme()).toBe('light');
-    vi.restoreAllMocks();
   });
 });
