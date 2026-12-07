@@ -795,6 +795,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             priority: r.priority,
             lastValue: r.lastValue,
             chattering: r.chattering,
+            ...(typeof r.detail?.['ruleName'] === 'string'
+              ? { ruleName: r.detail['ruleName'] }
+              : {}),
           },
         });
       }
@@ -873,7 +876,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
       ack: null,
       ...(old && oldStored ? { supersedes: old.id } : {}),
-      persisted: { extreme: null, priority: s.priority, lastValue: null, chattering: false },
+      persisted: {
+        extreme: null,
+        priority: s.priority,
+        lastValue: null,
+        chattering: false,
+        ruleName: s.ruleName,
+      },
     };
     this.setMeta(s.key, s.ruleId, s.deviceId, m);
     return m;

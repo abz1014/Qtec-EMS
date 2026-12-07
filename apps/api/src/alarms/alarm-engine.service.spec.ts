@@ -617,6 +617,115 @@ describe('AlarmEngineService', () => {
       );
     });
 
+    it('a restored rule_unresolved alarm stores its new text when the reason changes after the restart', async () => {
+      const rowId = '55555555-5555-4555-8555-555555555555';
+      const unresolvedRule = (source?: unknown) =>
+        ruleRec({
+          kind: 'demand_mdi',
+          doc: {
+            schemaVersion: 1,
+            id: RULE_ID,
+            type: 'demand_mdi',
+            name: 'Demand',
+            enabled: true,
+            priority: 'high',
+            scope: { kind: 'all' },
+            delayOnS: 0,
+            delayOffS: 0,
+            ...(source ? { source } : {}),
+          },
+        });
+      const f = await make({
+        rules: [unresolvedRule()],
+        devices: ['m1'],
+        nodes: [],
+        activeRows: [
+          row({
+            id: rowId,
+            kind: 'system',
+            ruleId: systemRuleUuid('sys.rule_unresolved'),
+            deviceId: RULE_ID,
+            level: '',
+            category: 'system_health',
+            priority: 'info',
+            tagKey: null,
+            detail: { ruleName: 'No incomer (Total meter) measures the rule node' },
+          }),
+        ],
+      });
+      expect(f.host.liveOf(rowId)).toBeDefined();
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      f.instances['pickup']!.mockClear();
+      f.setRules([unresolvedRule({ mode: 'meter', deviceId: 'ghost' })]);
+      f.saved();
+      await f.host.requestRebuild();
+      await f.host.flush();
+      const calls = f.instances['pickup']!.mock.calls.map(
+        (c) => c[0] as { id: string; detail: { ruleName: string } },
+      );
+      expect(calls.some((c) => c.id === rowId)).toBe(true);
+      expect(calls.find((c) => c.id === rowId)!.detail.ruleName).toBe(
+        'Pinned meter "ghost" does not exist in the site',
+      );
+    });
+
+    it('a failed tag lookup is not cached: the next rebuild asks again', async () => {
+      const f = await make({
+        rules: [
+          ruleRec({
+            kind: 'demand_mdi',
+            doc: {
+              schemaVersion: 1,
+              id: RULE_ID,
+              type: 'demand_mdi',
+              name: 'D',
+              enabled: true,
+              priority: 'high',
+              scope: { kind: 'all' },
+              delayOnS: 0,
+              delayOffS: 0,
+            },
+          }),
+        ],
+        devices: ['m1'],
+        nodes: [
+          {
+            id: 'site',
+            parentId: null,
+            kind: 'site',
+            name: 'site',
+            deviceId: null,
+            isTotal: false,
+            sortOrder: 0,
+            path: '/site/',
+            depth: 0,
+          },
+          {
+            id: 'i',
+            parentId: 'site',
+            kind: 'meter',
+            name: 'i',
+            deviceId: 'm1',
+            isTotal: true,
+            sortOrder: 0,
+            path: '/site/i/',
+            depth: 0,
+          },
+        ],
+      });
+      const listTags = (f.host as any).history.listTags as jest.Mock;
+      jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+      (f.host as any).tagKeysCache.clear();
+      listTags.mockReset();
+      listTags.mockRejectedValueOnce(new Error('db blip'));
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThanOrEqual(1);
+      const n = listTags.mock.calls.length;
+      listTags.mockResolvedValue([{ key: 'p_dmd_present', unit: 'kW', meta: {} }]);
+      await f.host.requestRebuild();
+      expect(listTags.mock.calls.length).toBeGreaterThan(n); // asked again, not served from a cache
+    });
+
     it('clears a restored "no meters" notice whose rule now resolves', async () => {
       const f = await make({
         activeRows: [
