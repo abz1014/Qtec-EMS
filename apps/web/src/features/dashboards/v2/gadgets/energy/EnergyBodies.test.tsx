@@ -1,0 +1,249 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseDashboardDoc, siteMidnight, type GadgetDoc } from '@qtech-ems/contracts';
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
+import { getV2Gadget } from '../registry';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+
+const chart = vi.hoisted(() => ({
+  calls: [] as Array<{ preset: string; data: Record<string, unknown> }>,
+}));
+vi.mock('@/design/charts/presets', () => ({
+  PresetChart: (p: { preset: string; data: Record<string, unknown> }) => {
+    chart.calls.push({ preset: p.preset, data: p.data });
+    return <div data-testid={`chart-${p.preset}`} />;
+  },
+  readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
+}));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({
+  useHierarchy: () => ({
+    data: { siteId: 's', revision: 1, nodes: [], unassigned: [], retired: [] },
+  }),
+}));
+
+const NOW = siteMidnight(2026, 11, 3) + 21 * 3_600_000;
+const DAY = 86_400_000;
+const doc = (over: Partial<GadgetDoc>): GadgetDoc =>
+  parseDashboardDoc({
+    id: 'd',
+    name: 'T',
+    schemaVersion: 1,
+    gadgets: [{ id: 'g', title: 'G', span: 12, sources: [], ...over }],
+  }).gadgets[0]!;
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+function stubApi(mdi: number | null, devs?: string[]) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), 'http://localhost');
+      const path = u.pathname.replace(/^\/api\/v1/, '');
+      if (path === '/devices')
+        return json(
+          (devs ?? ['a']).map((id) => ({
+            id,
+            name: id,
+            template: 't',
+            unit_id: 1,
+            connection: 'c',
+            enabled: true,
+          })),
+        );
+      if (path === '/settings/site/s') return json({ siteId: 's', contractMdiKw: mdi });
+      const st = /^\/devices\/([^/]+)\/stats$/.exec(path);
+      if (st) {
+        const from = Date.parse(u.searchParams.get('from')!);
+        const day = Math.round((from - siteMidnight(2026, 11, 1)) / DAY);
+        const k = st[1] === 'b' ? 100 : 0;
+        return json({
+          deviceId: st[1],
+          resolution: '1h',
+          stats: [
+            { key: 'p_dmd_present', unit: null, max: null, maxAt: null, error: 'not_found' },
+            {
+              key: 'p_total',
+              unit: 'kW',
+              max: 500 + day * 10 + k,
+              maxAt: new Date(from + 6 * 3_600_000).toISOString(),
+            },
+          ],
+        });
+      }
+      if (path === '/energy/nodes') {
+        const tag = u.searchParams.get('tagKey');
+        const from = Date.parse(u.searchParams.get('from')!);
+        const series = [0, 1].map((d) => ({
+          ts: new Date(from + d * DAY).toISOString(),
+          energy: String(tag === 'e_act_del' ? 800_000 : 600_000),
+          nOk: 1,
+          nGap: 0,
+          nReset: 0,
+          minutes: 1440,
+          expectedMinutes: 1440,
+          complete: true,
+        }));
+        return json({
+          grain: 'day',
+          from: u.searchParams.get('from'),
+          to: u.searchParams.get('to'),
+          unit: 'kWh',
+          nodes: [],
+          unassigned: [],
+          warnings: [],
+          tags: [{ deviceId: 'a', tagKey: tag, unit: 'Wh', series }],
+          devices: [{ deviceId: 'a', tagKey: tag, unit: 'Wh', series, total: 1, complete: true }],
+        });
+      }
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }),
+  );
+}
+
+function mount(g: GadgetDoc, register?: (k: string, c: unknown) => void) {
+  const def = getV2Gadget(g.type)!;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <GadgetCsvContext.Provider value={(register as never) ?? null}>
+        <def.Body
+          doc={g}
+          period={g.period}
+          maximized={false}
+          sources={resolveGadgetSources(g.sources)}
+        />
+      </GadgetCsvContext.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  chart.calls.length = 0;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('energy gadgets', () => {
+  it('demand_mdi: daily peaks are the trend maxima, the contract MDI is the limit line', async () => {
+    stubApi(900);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }));
+    await screen.findByTestId('chart-bar');
+    const d = chart.calls.at(-1)!.data as {
+      series: Array<{ data: Array<number | null> }>;
+      limit?: { value: number; label: string };
+    };
+    // the stats maxima of each day (GET /devices/:id/stats): 500 on 1 Dec, +10 a day
+    const vals = d.series[0]!.data.filter((v) => v !== null) as number[];
+    expect(vals.length).toBeGreaterThan(0);
+    expect(vals.map((v, i) => v - (vals[0]! + i * 10))).toEqual(vals.map(() => 0));
+    expect(vals[0]).toBe(
+      500 +
+        10 * Math.round((siteMidnight(2026, 11, 3) - 6 * DAY - siteMidnight(2026, 11, 1)) / DAY),
+    );
+    expect(d.limit).toEqual({ value: 900, label: 'Contract MDI 900 kW' });
+  });
+
+  it('demand_mdi: no limit line when the contract MDI is not set', async () => {
+    stubApi(null);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }));
+    await screen.findByTestId('chart-bar');
+    expect((chart.calls.at(-1)!.data as { limit?: unknown }).limit).toBeUndefined();
+  });
+
+  it('demand_mdi: a period with a previous range draws grouped bars, previous first', async () => {
+    stubApi(null);
+    mount(doc({ type: 'demand_mdi', period: 'last_12m_over_prev' }));
+    await screen.findByTestId('chart-groupedBar');
+    const d = chart.calls.at(-1)!.data as { series: unknown[]; categories: string[] };
+    expect(d.series).toHaveLength(2);
+    expect(d.categories).toHaveLength(12);
+  });
+
+  it('energy_pf_combo: PF per day from kWh and kvarh next to the kWh bars', async () => {
+    stubApi(null);
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }));
+    await screen.findByTestId('chart-lineOverlayBar');
+    const d = chart.calls.at(-1)!.data as {
+      bars: Array<{ data: Array<number | null> }>;
+      lines: Array<{ data: Array<number | null> }>;
+    };
+    expect(d.bars[0]!.data[0]).toBe(800);
+    expect(d.lines[0]!.data[0]).toBe(0.8); // 800 / sqrt(800² + 600²)
+  });
+
+  it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
+    stubApi(null, ['a', 'b']);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }));
+    await screen.findByTestId('demand-bound');
+    const d = chart.calls.at(-1)!.data as { series: Array<{ data: Array<number | null> }> };
+    // a: 500 + 10 * day, b: 600 + 10 * day
+    const v = d.series[0]!.data.find((x) => x !== null)!;
+    expect(Math.abs((v - 1100) % 20)).toBe(0);
+  });
+
+  it('demand_mdi: the contract MDI line is not drawn against a sub-selection', async () => {
+    stubApi(900);
+    mount(doc({ type: 'demand_mdi', period: 'last_7d', sources: [{ kind: 'device', id: 'a' }] }));
+    await screen.findByTestId('chart-bar');
+    expect((chart.calls.at(-1)!.data as { limit?: unknown }).limit).toBeUndefined();
+  });
+
+  it('energy_pf_combo: no power factor when kvarh is missing on a meter kWh has', async () => {
+    stubApi(null);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const path = u.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/devices')
+          return json([
+            { id: 'a', name: 'a', template: 't', unit_id: 1, connection: 'c', enabled: true },
+          ]);
+        const tag = u.searchParams.get('tagKey');
+        const series = [
+          {
+            ts: u.searchParams.get('from'),
+            energy: '800000',
+            nOk: 1,
+            nGap: 0,
+            nReset: 0,
+            minutes: 1440,
+            expectedMinutes: 1440,
+            complete: true,
+          },
+        ];
+        const rows =
+          tag === 'e_act_del' ? [{ deviceId: 'a', tagKey: tag, unit: 'Wh', series }] : [];
+        return json({
+          grain: 'day',
+          from: u.searchParams.get('from'),
+          to: u.searchParams.get('to'),
+          unit: 'kWh',
+          nodes: [],
+          unassigned: [],
+          warnings: [],
+          tags: rows,
+          devices: rows.map((r) => ({ ...r, total: 1, complete: true })),
+        });
+      }),
+    );
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }));
+    await screen.findByTestId('pf-mismatch');
+    const d = chart.calls.at(-1)!.data as { lines: Array<{ data: Array<number | null> }> };
+    expect(d.lines[0]!.data.every((x) => x === null)).toBe(true);
+  });
+
+  it('the CSV table is registered with the card a few times, not on every render (no render loop)', async () => {
+    stubApi(null, ['a', 'b']);
+    const calls: unknown[] = [];
+    mount(doc({ type: 'demand_mdi', period: 'last_7d' }), (_k, c) => calls.push(c));
+    await screen.findByTestId('chart-bar');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls.length).toBeLessThan(12);
+  });
+});

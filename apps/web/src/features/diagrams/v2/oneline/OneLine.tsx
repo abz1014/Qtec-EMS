@@ -107,13 +107,15 @@ interface MeterGProps {
   off: boolean;
   badge?: MeterBadge;
   hatch: string;
+  /** Device id of the meter highlighted by the voltage alarm navigator. */
+  hl: string | null;
 }
 
 /** Clickable meter symbol with the alarm badge and the highlight ring. */
-const MeterG = memo(function MeterG({ deviceId, name, cx, y, off, badge, hatch }: MeterGProps) {
+const MeterG = memo(function MeterG({ deviceId, name, cx, y, off, badge, hatch, hl }: MeterGProps) {
   return (
     <g
-      className={`dg-meter${off ? ' off' : ''}`}
+      className={`dg-meter${off ? ' off' : ''}${hl === deviceId ? ' hl' : ''}`}
       data-device={deviceId}
       tabIndex={0}
       role="link"
@@ -183,7 +185,14 @@ function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<str
   return trend;
 }
 
-function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: DiagramProps) {
+const Diagram = memo(function Diagram({
+  model,
+  live,
+  badges,
+  tempC,
+  highlightDeviceId,
+  scale,
+}: DiagramProps) {
   const patId = `dg-hatch-${useId().replace(/:/g, '')}`;
   const trend = useTrend(model.branches, live);
   const nodes: JSX.Element[] = [];
@@ -234,7 +243,8 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
       firstUtility = false;
     }
     // feeder wire from the supply line (or the top) down to the transformer or the bus
-    nodes.push(<path key={`${k}-t0`} className="dg-w" d={`M${cxI} 16V52`} />);
+    // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
+    if (b.supply) nodes.push(<path key={`${k}-t0`} className="dg-w" d={`M${cxI} 16V52`} />);
     if (b.transformer) {
       const t = b.transformer;
       nodes.push(
@@ -264,6 +274,7 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
         <g key={`${k}-i`}>
           <MeterG
             hatch={patId}
+            hl={highlightDeviceId}
             deviceId={id}
             name={b.incomerName}
             cx={cxI}
@@ -354,6 +365,7 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
           <g key="m">
             <MeterG
               hatch={patId}
+              hl={highlightDeviceId}
               deviceId={id}
               name={n.name}
               cx={cx}
@@ -393,6 +405,7 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
           <g key="m">
             <MeterG
               hatch={patId}
+              hl={highlightDeviceId}
               deviceId={id}
               name={n.name}
               cx={cx}
@@ -473,7 +486,7 @@ function Diagram({ model, live, badges, tempC, highlightDeviceId, scale }: Diagr
       {model.items.map(drop)}
     </svg>
   );
-}
+});
 
 export interface OneLineProps {
   model: OneLineModel;
@@ -561,14 +574,6 @@ export function OneLine({
     });
     if (hit) setFlow(true);
   }, [scale, flow, model, list.length]);
-
-  useEffect(() => {
-    const host = svgHost.current;
-    if (!host) return;
-    host.querySelectorAll('.dg-meter.hl').forEach((g) => g.classList.remove('hl'));
-    if (hlId)
-      host.querySelector(`.dg-meter[data-device="${CSS.escape(hlId)}"]`)?.classList.add('hl');
-  });
 
   const deviceOf = (t: EventTarget | null): string | null => {
     const g = (t as Element | null)?.closest?.('.dg-meter[data-device]');

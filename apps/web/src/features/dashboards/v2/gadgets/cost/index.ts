@@ -1,4 +1,15 @@
-/** Scaffold stub (X2.0). Owner: D4. Call `registerV2Gadget` for each gadget type of this group. */
+import { registerV2Gadget } from '../registry';
+import { CostBreakdownBody } from './CostBreakdownBody';
+import { CostTotalBody } from './CostTotalBody';
+
+/** Cost group (D4): cost_total (four views) and cost_breakdown. K1 `GET /cost`. */
 export function register(): void {
-  // Empty until D4 lands its gadget types.
+  registerV2Gadget({
+    type: 'cost_total',
+    Body: CostTotalBody,
+  });
+  registerV2Gadget({
+    type: 'cost_breakdown',
+    Body: CostBreakdownBody,
+  });
 }
