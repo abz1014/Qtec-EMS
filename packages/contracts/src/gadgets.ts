@@ -144,6 +144,13 @@ export const QuantityTrendOptionsSchema = /* @__PURE__ */ z
   .strict();
 export type QuantityTrendOptions = z.infer<typeof QuantityTrendOptionsSchema>;
 
+export const HEATMAP_VIEWS = ["energy", "peak", "by_area"] as const;
+/** Options of `heatmap`: site energy, peak demand, or one energy map per area (hour x day). */
+export const HeatmapOptionsSchema = /* @__PURE__ */ z
+  .object({ view: /* @__PURE__ */ z.enum(HEATMAP_VIEWS).default("energy") })
+  .strict();
+export type HeatmapOptions = z.infer<typeof HeatmapOptionsSchema>;
+
 export const PERIOD_COMPARE_QUANTITIES = ["kwh", "kvarh"] as const;
 /** Options of `period_compare`: which energy quantity the bars show (default active energy). */
 export const PeriodCompareOptionsSchema = /* @__PURE__ */ z

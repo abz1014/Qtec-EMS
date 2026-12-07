@@ -72,12 +72,14 @@ test('periods, badges and subtitles are copied from the mockup', async () => {
   const byFile = Object.fromEntries(dashboards.map((d) => [d.file.replace('.json', ''), d.doc]));
   const summary = byFile['plant-energy__summary'].gadgets;
   assert.deepEqual(summary[1].periods, ['this_week_over_last', 'last_12m_over_prev', 'last_7d', 'last_30d', 'this_month']);
-  assert.equal(summary[2].badge, 'Preview — needs tariff setup');
+  assert.equal(summary[2].badge, undefined); // the cost gadget draws its own badge while the tariff is unset
   assert.equal(summary[3].badge, undefined); // weather is live (DEV-008): no Preview badge
   assert.equal(summary[3].periods, undefined);
   assert.equal(byFile['operations__live'].gadgets[0].subtitle, 'Live, refreshed every 5 s - {range} (Pakistan Time)');
   assert.equal(byFile['plant-energy__status'].gadgets[0].period, 'today');
+  // the THD gadget keeps the mockup title and badge; its body shows "Not measured"
   assert.equal(byFile['operations__pq'].gadgets[4].badge, 'Preview');
+  assert.equal(byFile['operations__pq'].gadgets[4].title, 'THD (not measured)');
 });
 
 test('kvarh and communication variants carry their options (SD1 follow-up)', async () => {
@@ -96,4 +98,13 @@ test('the web mock fixture copy is written and drift-checked', async () => {
   const { files } = await buildDashboards();
   const { WEB_FIXTURE_DIR } = await import('../extract-dashboards.mjs');
   assert.deepEqual(await drift(files, WEB_FIXTURE_DIR), []);
+});
+
+test('cost gadgets carry no doc badge; heat maps carry their view', async () => {
+  const { dashboards } = await buildDashboards();
+  const gadgets = dashboards.flatMap((d) => d.doc.gadgets);
+  for (const g of gadgets.filter((x) => x.type === 'cost_total' || x.type === 'cost_breakdown'))
+    assert.equal(g.badge, undefined, g.title);
+  const heat = gadgets.filter((g) => g.type === 'heatmap').map((g) => g.options.view);
+  assert.deepEqual(heat, ['energy', 'peak', 'by_area']);
 });

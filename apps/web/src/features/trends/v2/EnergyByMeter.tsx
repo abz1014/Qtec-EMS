@@ -16,7 +16,7 @@ import {
   type TrendPeriodId,
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
-import { useHierarchyData } from './useHierarchyData';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { energyGrid, stackSources } from './stack';
 import { trendStackedOption } from './trendOption';
 
@@ -24,8 +24,8 @@ type Grain = 'hour' | 'day';
 
 /** Energy by Meter: stacked kWh per meter, per hour or per site day. Retired meters are not in the hierarchy, so never counted. */
 export function EnergyByMeter() {
-  const h = useHierarchyData();
-  const sources = useMemo(() => stackSources(h), [h]);
+  const h = useHierarchy();
+  const sources = useMemo(() => stackSources(h.data), [h.data]);
   const [period, setPeriod] = useState<Exclude<TrendPeriodId, 'window'>>('last_7d');
   const [grain, setGrain] = useState<Grain>('day');
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
@@ -118,7 +118,7 @@ export function EnergyByMeter() {
         <div className="g-error" role="alert">
           Energy data could not be loaded.
         </div>
-      ) : q.isLoading || (ids.length === 0 && !h) ? (
+      ) : q.isLoading || (ids.length === 0 && !h.data) ? (
         <div className="trends-empty" role="status">
           Loading energy...
         </div>

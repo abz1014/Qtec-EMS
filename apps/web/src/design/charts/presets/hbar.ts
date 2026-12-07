@@ -11,7 +11,7 @@ export function hbarOption(o: HBarOpts, C: PresetColors = readPresetColors()): O
   opt.grid.left = 8;
   opt.grid.right = 56;
   opt.tooltip = Object.assign(opt.tooltip, axisTooltip(o.unit), { axisPointer: { type: 'none' } });
-  opt.xAxis = valAxis(C, null, { nameRotate: 0 });
+  opt.xAxis = valAxis(C, null, { nameRotate: 0, ...(o.axisMax != null ? { max: o.axisMax } : {}) });
   opt.yAxis = {
     type: 'category',
     inverse: true,
@@ -36,7 +36,7 @@ export function hbarOption(o: HBarOpts, C: PresetColors = readPresetColors()): O
             position: 'right',
             color: '#4b5563',
             fontSize: 11,
-            formatter: (p: any) => nf(p.value),
+            formatter: (p: any) => nf(p.value) + (o.labelSuffix || ''),
           },
     itemStyle: { borderRadius: [0, 2, 2, 0] },
   }));

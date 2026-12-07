@@ -56,7 +56,7 @@ export const TYPE_BY_TITLE = {
 
 /** Type overrides where the title alone is not enough: `<dashboard id>#<gadget index>` -> type. */
 export const TYPE_BY_POSITION = {};
-/** The heat map view builds its titles from variables (three heat maps), so it is matched by route. */
+/** The heat map view builds its titles from variables (three heat maps), so the gadget TYPE is matched by route; their options are keyed by the resulting titles (`OPTIONS_BY_TITLE`). */
 const HEATMAP_ROUTE = 'plant-energy/heatmaps';
 
 /** Per-gadget options by route and index (the chart variant the mockup draws). */
@@ -73,13 +73,22 @@ const OPTIONS_BY_POSITION = {
   'operations/pq#4': { quantity: 'thd' },
 };
 
-/** Options by gadget title where the title alone decides the variant (SD1 follow-ups). */
-/** Mockup badges dropped on purpose: weather is live (DEV-008), so the Weather gadget carries no Preview badge. */
-const NO_BADGE_TITLES = new Set(['Weather']);
+/**
+ * Mockup badges dropped on purpose, by gadget type: weather is live (DEV-008), and the cost gadgets draw their own
+ * "Preview - needs tariff setup" badge while the tariff is not configured.
+ */
+const NO_BADGE_TYPES = new Set(['weather', 'cost_total', 'cost_breakdown']);
+// The THD gadget keeps the mockup's title "THD (not measured)" and its Preview badge: titles equal the mockup
+// (system.spec.ts) and the body shows "Not measured" for a meter without THD (owner rule, DEV-018).
 
+/** Options by gadget title where the title alone decides the variant (SD1 follow-ups). */
 const OPTIONS_BY_TITLE = {
   'Total Reactive Energy (kvarh)': { quantity: 'kvarh' },
   'Communication Events': { scope: 'comm' },
+  // The three heat maps (the view builds their titles from variables, so the type is matched by route).
+  'Site Energy by Hour and Day': { view: 'energy' },
+  'Peak Demand by Hour and Day': { view: 'peak' },
+  'Energy by Area (hour x day)': { view: 'by_area' },
 };
 
 const VIEW_FILES = ['dash-summary.js', 'dash-energy.js', 'dash-plant.js', 'dash-ops.js'];
@@ -212,7 +221,7 @@ export async function buildDashboards() {
         if (period) g.period = period;
         if (periods.length) g.periods = periods;
         if (opts.trendId) g.trendId = opts.trendId;
-        if (opts.badge && !NO_BADGE_TITLES.has(opts.title)) g.badge = opts.badge;
+        if (opts.badge && !NO_BADGE_TYPES.has(type)) g.badge = opts.badge;
         let subtitle;
         if (typeof opts.subtitle === 'string') subtitle = opts.subtitle;
         else if (typeof opts.subtitle === 'function') {

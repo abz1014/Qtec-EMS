@@ -1,0 +1,25 @@
+/* Diagrams v2 (G2): status pill shared by the meter list and the device page (port of mockup css/views/diagrams.css). */
+.dg2-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.dg2-pill.ok {
+  color: var(--ok-text);
+  background: var(--ok-bg);
+  border-color: #b9e0c9;
+}
+.dg2-pill.bad {
+  color: var(--bad-text);
+  background: var(--bad-bg);
+  border-color: #efbcbc;
+}
+.dg2-pill.warn {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-color: #f0d48a;
+}

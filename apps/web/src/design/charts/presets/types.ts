@@ -30,6 +30,10 @@ export interface HBarOpts extends BaseOpts {
   series?: BarSeriesIn[];
   name?: string;
   labels?: boolean;
+  /** Fixed upper end of the value axis (e.g. 100 for percentages). */
+  axisMax?: number;
+  /** Text after each bar label, e.g. '%'. */
+  labelSuffix?: string;
 }
 export interface PieOpts extends BaseOpts {
   data: { name: string; value: number }[];
@@ -57,6 +61,8 @@ export interface LineOverlayBarOpts extends BaseOpts {
   bars: BarSeriesIn[];
   lines?: LineSeriesIn[];
   y2Name?: string;
+  /** Range and step of the right-hand axis (e.g. a 0-100 % power factor line). */
+  y2Axis?: { min?: number; max?: number; interval?: number };
 }
 export interface HeatmapOpts extends BaseOpts {
   xLabels: string[];
@@ -64,6 +70,10 @@ export interface HeatmapOpts extends BaseOpts {
   data: [number, number, number][];
   min?: number;
   max?: number;
+  /** The colour scale: 'bar' (default, ECharts visual map), or 'hidden' when the page draws its own. */
+  scale?: 'bar' | 'hidden';
+  /** End labels of the colour scale, [high, low] as ECharts `text`. */
+  scaleText?: [string, string];
 }
 export interface ScatterIticOpts extends BaseOpts {
   points?: { durationS: number; pct: number; name?: string; outside?: boolean }[];
@@ -71,4 +81,6 @@ export interface ScatterIticOpts extends BaseOpts {
 export interface SankeyOpts extends BaseOpts {
   nodes: { name: string }[];
   links: { source: string; target: string; value: number }[];
+  /** Node labels read `name value unit`. */
+  valueLabels?: boolean;
 }
