@@ -114,7 +114,13 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
             <>
               <dt>Incident</dt>
               <dd>
-                {detail.data.incident.title} ({detail.data.incident.alarmCount} alarms)
+                {detail.data.incident.title} ({detail.data.incident.alarmCount} alarms){' '}
+                <Link
+                  className="alarms-lnk"
+                  to={`/alarms/incidents/${encodeURIComponent(detail.data.incident.id)}`}
+                >
+                  Show incident
+                </Link>
               </dd>
             </>
           )}

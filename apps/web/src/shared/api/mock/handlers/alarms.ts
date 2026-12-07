@@ -32,6 +32,8 @@ import {
 } from '../alarms';
 import { alarmRuleDocsHandler } from './alarmRuleDocs';
 import { currentMockRole } from './auth';
+import { incidentOfAlarm } from './incidentModel';
+import { withAlloff } from './mockAlloff';
 import { json, notFound, type MockHandler } from './types';
 
 const bad = (message: string, status = 400) =>
@@ -287,7 +289,8 @@ const matches = (a: AlarmV2Dto, q: string): boolean =>
  * `POST /alarms/ack` over a source. Single acks without If-Match fall through to the W5 handler unless
  * `ackAlways` (fixture mode has no W5 store behind it).
  */
-export function createAlarmsV2Handler(source: AlarmsV2Source, ackAlways = false): MockHandler {
+export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = false): MockHandler {
+  const source = withAlloff(rawSource);
   return ({ path, method, url, body, headers }) => {
     if (!path.startsWith('/alarms')) return undefined;
     const counts = () => countAlarmsAd3(source.alarms(), source.now());
@@ -380,7 +383,7 @@ export function createAlarmsV2Handler(source: AlarmsV2Source, ackAlways = false)
         alarm: a,
         transitions: transitionsOf(a),
         rule: null,
-        incident: null,
+        incident: incidentOfAlarm(a, source.alarms()),
       };
       return json(res);
     }
