@@ -5,6 +5,8 @@ import { authHandler } from './auth';
 import { devicesHandler } from './devices';
 import { energyHandler } from './energy';
 import { eventsHandler } from './events';
+import { incidentsHandler } from './incidents';
+import { topologyHandler } from './topology';
 import { hierarchyHandler } from './hierarchy';
 import { healthHandler } from './health';
 import { libraryHandler } from './library';
@@ -30,6 +32,8 @@ import type { MockHandler } from './types';
  *   handlers/audit.ts: R1b    handlers/library.ts: D5 (X2.0 wrote the system items)
  *   handlers/alarms.ts: L1
  *   fixtures/mockup/handlers/w2/{d1,d2,d3,d4,g1,g2,t1,l1,r1a}.ts: the task of the same name
+ * Stub owners, wave 3 (scaffold X3.S keeps this file):
+ *   handlers/incidents.ts: B2.3    handlers/topology.ts: G3a
  * In fixture mode (?fixture=mockup, mock builds only) the fixture handlers answer first, after auth.
  */
 export const mockHandlers: readonly MockHandler[] = [
@@ -43,6 +47,8 @@ export const mockHandlers: readonly MockHandler[] = [
   energyHandler,
   eventsHandler,
   alarmsHandler,
+  incidentsHandler,
+  topologyHandler,
   hierarchyHandler,
   libraryHandler,
   balanceHandler,

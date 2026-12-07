@@ -63,6 +63,12 @@ describe('design tokens', () => {
     });
   }
 
+  it('priority badge letters (#111) reach 4.5:1 on every badge background (DEV-031)', () => {
+    for (const bg of ['p-hi', 'p-med', 'p-lo']) {
+      expect(contrast('#111111', light[bg]!), bg).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('defines the full semantic set in both themes', () => {
     const required = [
       ...['ok', 'warn', 'bad', 'info'].flatMap((s) => [s, `${s}-bg`]),
