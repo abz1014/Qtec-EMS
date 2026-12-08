@@ -192,12 +192,14 @@ describe('login flow', () => {
   it('signed-out visitors are sent to /login with returnTo, and come back after signing in', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://x').pathname;
-      if (p.endsWith('/auth/me')) return json({ message: 'Unauthorized' }, 401);
+      if (p.endsWith('/auth/session')) return json({ user: null, authEnabled: true });
       if (p.endsWith('/auth/login')) return json(meFor('engineer'));
       return json({});
     });
     renderApp({ path: '/trends/energy?range=7d' });
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    // The signed-out probe is a 200 (X3Q-P1-11): no GET /auth/me 401 on a first load.
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).endsWith('/auth/me'))).toBe(false);
     expect(screen.getByTestId('where')).toHaveTextContent(
       '/login?returnTo=%2Ftrends%2Fenergy%3Frange%3D7d',
     );
@@ -220,8 +222,8 @@ describe('login flow', () => {
 
   async function fail(status: number, message: string) {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
-      new URL(String(input), 'http://x').pathname.endsWith('/auth/me')
-        ? json({}, 401)
+      new URL(String(input), 'http://x').pathname.endsWith('/auth/session')
+        ? json({ user: null, authEnabled: true })
         : json({ statusCode: status, message }, status),
     );
     renderApp({ path: '/login' });
@@ -243,8 +245,8 @@ describe('login flow', () => {
   it('shows a loading state while signing in', async () => {
     let release!: (r: Response) => void;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      new URL(String(input), 'http://x').pathname.endsWith('/auth/me')
-        ? Promise.resolve(json({}, 401))
+      new URL(String(input), 'http://x').pathname.endsWith('/auth/session')
+        ? Promise.resolve(json({ user: null, authEnabled: true }))
         : new Promise<Response>((r) => (release = r)),
     );
     renderApp({ path: '/login' });

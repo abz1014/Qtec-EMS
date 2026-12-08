@@ -23,7 +23,7 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
           siteId: ctx.siteId ?? undefined,
           tagKey: ctx.measurement,
           from: toSiteIso(period.current.from),
-          to: toSiteIso(Math.min(period.current.to, period.now + 3_600_000)),
+          to: toSiteIso(Math.min(period.current.to, period.now)),
           grain: period.grain,
         }
       : null,

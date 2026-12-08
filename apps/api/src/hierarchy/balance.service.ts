@@ -70,7 +70,21 @@ export class BalanceService {
     );
     const plan = planBalance(nodes, nodeId, { retired })!;
     if (plan.children.length === 0) {
-      throw new BadRequestException(`node "${nodeId}" has no child nodes to balance`);
+      // A node whose children are all gone or retired is a valid state, not a bad request: answer with
+      // an empty balance and say why, so clients show an empty state instead of a failed request.
+      return {
+        siteId,
+        nodeId,
+        tagKey: q.tagKey,
+        grain: q.grain,
+        from: q.from.toISOString(),
+        to: q.to.toISOString(),
+        incomer: plan.incomer,
+        children: [],
+        series: [],
+        summary: summarize([]),
+        warnings: [`node "${nodeId}" has no live child nodes to balance`],
+      };
     }
 
     const warnings: string[] = [];

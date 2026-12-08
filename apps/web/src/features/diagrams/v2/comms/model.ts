@@ -97,13 +97,27 @@ export const endpointText = (e: TopologyEndpoint | null): string => {
 
 const fmtTime = (ms: number, sec: boolean) => fmtSiteTime(ms, sec);
 
+/**
+ * The API's `lastSeen` is the newest GOOD reading among each tag's latest row, so it drops to null as soon as
+ * every tag's latest row is bad (a meter that just went offline keeps answering with comm_fail rows). Page
+ * code remembers the last non-null value per device here, so an offline meter keeps its "last seen".
+ */
+export function rememberLastSeen(t: TopologyDto, seen: Map<string, number>): void {
+  for (const c of t.connections)
+    for (const d of c.devices) {
+      const ms = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
+      if (Number.isFinite(ms) && ms > (seen.get(d.id) ?? 0)) seen.set(d.id, ms);
+    }
+}
+
 function deviceOf(
   d: TopologyDto['connections'][number]['devices'][number],
   liveOnline: ReadonlyMap<string, boolean>,
   now: number,
+  seen: ReadonlyMap<string, number>,
 ): CommsDevice {
   const last = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
-  const lastSeen = Number.isFinite(last) ? last : null;
+  const lastSeen = Number.isFinite(last) ? last : (seen.get(d.id) ?? null);
   const quality = d.worstQuality;
   // A meter that answers with only bad_value or config_error data is reachable: it needs attention, it is not
   // offline. comm_fail or no reading at all is offline. The stream reporting a loss always wins.
@@ -122,7 +136,12 @@ function deviceOf(
     sub = `Unit ${d.unitId} · last seen ${lastSeen !== null ? fmtTime(lastSeen, true) : 'just now'}`;
   else if (reachable)
     sub = `Unit ${d.unitId} · ${lastSeen !== null ? `last good ${fmtTime(lastSeen, false)}` : 'no good reading yet'}`;
-  else if (lastSeen === null) sub = `Unit ${d.unitId} · never connected`;
+  else if (lastSeen === null)
+    // Rows exist but none is good: the meter was reached (or tried), only the time of its last good reading is unknown.
+    sub =
+      quality === null
+        ? `Unit ${d.unitId} · never connected`
+        : `Unit ${d.unitId} · no response (last seen unknown)`;
   else
     sub = `Unit ${d.unitId} · last seen ${fmtTime(lastSeen, false)} (${sinceText(now - lastSeen)} ago)`;
   const tag = !reachable
@@ -154,12 +173,13 @@ export function buildCommsModel(
   t: TopologyDto,
   liveOnline: ReadonlyMap<string, boolean>,
   now: number,
+  seen: ReadonlyMap<string, number> = new Map(),
 ): CommsModel {
   let deviceCount = 0;
   let onlineCount = 0;
   const present = new Set<TopologyConnectionType>();
   const connections: CommsConnection[] = t.connections.map((c) => {
-    const devices = c.devices.map((d) => deviceOf(d, liveOnline, now));
+    const devices = c.devices.map((d) => deviceOf(d, liveOnline, now, seen));
     const on = devices.filter((d) => d.online);
     deviceCount += devices.length;
     onlineCount += on.length;

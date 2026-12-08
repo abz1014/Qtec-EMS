@@ -6,6 +6,7 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "POST /auth/login": "public",
   "POST /auth/logout": "authenticated",
   "GET /auth/me": "authenticated",
+  "GET /auth/session": "public",
   "GET /auth/sessions": "authenticated",
   "DELETE /auth/sessions/:id": "authenticated",
   "POST /auth/password": "authenticated",

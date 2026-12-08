@@ -60,7 +60,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
-      if (p.endsWith('/auth/me'))
+      if (p.endsWith('/auth/session'))
         return json({
           user: { id: 'u1', username: 'eng', displayName: 'Eng', role: 'engineer' },
           permissions: [],

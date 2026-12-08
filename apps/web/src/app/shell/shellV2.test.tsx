@@ -52,7 +52,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const p = new URL(String(input), 'http://localhost').pathname;
-      if (p.endsWith('/auth/me')) return json(ME);
+      if (p.endsWith('/auth/session')) return json(ME);
       if (p.endsWith('/hierarchy'))
         return json({ siteId: 's1', revision: 0, nodes: [], unassigned: [], retired: [] });
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);

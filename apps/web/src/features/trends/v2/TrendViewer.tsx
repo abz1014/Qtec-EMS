@@ -47,7 +47,8 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   const subtitle = rangeSubtitle({ ...range, shownTo: range.live ? now : range.shownTo });
 
   const siteId = useSiteNodeId();
-  const settings = useSiteSettings(siteId);
+  // Settings are keyed by the real site id (hierarchy.siteId), not by the hierarchy's site node id.
+  const settings = useSiteSettings(useHierarchy().data?.siteId);
   const mdi = settings.data?.contractMdiKw ?? null;
 
   const defs = useMemo(

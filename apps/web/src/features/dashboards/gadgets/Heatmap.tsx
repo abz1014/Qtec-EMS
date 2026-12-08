@@ -42,7 +42,7 @@ function useHeatmap(ctx: GadgetContext<Options>): GadgetResult<HeatmapData> {
   const ids = devices.map((d) => d.id);
   const { period } = ctx;
   const from = period.current.from;
-  const to = Math.min(period.current.to, period.now + HOUR_MS);
+  const to = Math.min(period.current.to, period.now);
   const energy = useGadgetEnergy(
     ids,
     ctx.measurement,

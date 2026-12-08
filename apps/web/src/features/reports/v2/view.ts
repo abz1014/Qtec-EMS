@@ -170,10 +170,11 @@ export function energyView(
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
     rows: bins.map((b) => [
       b.label,
-      Math.round(b.v ?? 0),
-      total ? +((100 * (b.v ?? 0)) / total).toFixed(1) : 0,
+      // A period with no data is a dash, never 0.
+      b.v === null ? null : Math.round(b.v),
+      b.v === null ? null : total ? +((100 * b.v) / total).toFixed(1) : 0,
     ]),
-    totalRow: ['Total', Math.round(total ?? 0), 100],
+    totalRow: ['Total', total === null ? null : Math.round(total), total === null ? null : 100],
     notes: overlap
       ? [
           ...doc.notes,

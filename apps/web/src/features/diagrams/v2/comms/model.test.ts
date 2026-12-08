@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCommsModel, endpointText, TYPE_DASH, TYPE_LABEL } from './model';
+import { buildCommsModel, endpointText, rememberLastSeen, TYPE_DASH, TYPE_LABEL } from './model';
 import { genTopology } from './testData';
 
 const NOW = Date.UTC(2026, 11, 7, 10, 0, 0);
@@ -90,11 +90,28 @@ describe('comms model', () => {
   it('never-connected meter says so; types come from the data', () => {
     const t = genTopology(1, 1, { type: 'modbus_rtu', offline: () => true, now: NOW });
     t.connections[0]!.devices[0]!.lastSeen = null;
+    t.connections[0]!.devices[0]!.worstQuality = null;
     const m = buildCommsModel(t, none, NOW);
     expect(m.connections[0]!.devices[0]!.sub).toContain('never connected');
     expect(m.connections[0]!.typeLabel).toBe('Modbus RTU');
     expect(m.types).toEqual(['modbus_rtu']);
     expect(m.connections[0]!.typeTag).toBe('Modbus RTU');
+  });
+
+  it('a meter that just went offline keeps "last seen" although the API lastSeen turned null (X3Q-P1-03)', () => {
+    const seen = new Map<string, number>();
+    const before = genTopology(1, 1, { now: NOW });
+    rememberLastSeen(before, seen);
+    // 15 s later: every latest row is comm_fail, so the API has no good reading time any more.
+    const after = genTopology(1, 1, { offline: () => true, now: NOW + 15_000 });
+    const dev = after.connections[0]!.devices[0]!;
+    dev.lastSeen = null;
+    const sub = buildCommsModel(after, none, NOW + 15_000, seen).connections[0]!.devices[0]!.sub;
+    expect(sub).toContain('last seen');
+    expect(sub).not.toContain('never connected');
+    // with nothing remembered (page opened after the fault) the meter was still reached: not "never connected"
+    const cold = buildCommsModel(after, none, NOW + 15_000).connections[0]!.devices[0]!.sub;
+    expect(cold).not.toContain('never connected');
   });
 
   it('each connection type has its own line style and label', () => {
