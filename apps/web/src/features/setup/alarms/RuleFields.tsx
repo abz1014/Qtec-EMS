@@ -128,7 +128,12 @@ function ScopeFields({
         >
           <legend className="p-0 text-xs font-semibold text-muted">Meters</legend>
           {meters.length === 0 && <span className="q-hint">No live meter in this site.</span>}
-          <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
+          <div
+            className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2"
+            role="group"
+            aria-label="Meters in scope"
+            tabIndex={0}
+          >
             {meters.map((m) => (
               <label key={m.deviceId} className="flex items-center gap-2 text-sm">
                 <input
