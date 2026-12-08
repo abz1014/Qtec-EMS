@@ -1,5 +1,7 @@
 import type { RouteObject } from 'react-router-dom';
 import { lazyPage } from '@/shared/lazy';
+import { Navigate } from 'react-router-dom';
+import { V2_HOME } from './legacyLinks';
 import { V2Only } from './shell/V2Page';
 
 // Dev-only fidelity pages (mock builds). The condition is a build-time constant, so the chunk is dropped
@@ -22,7 +24,10 @@ export const v2Routes: RouteObject[] = [
   { path: '/whats-new', element: <V2Only /> },
   { path: '/whats-new/:id', element: <V2Only /> },
   // /dashboards/<folder>/<item>: v1 sent every two-segment path to the dashboards splat page.
-  { path: '/dashboards/:folder/:item', element: <V2Only fallback={<DashboardsPage />} /> },
+  {
+    path: '/dashboards/:folder/:item',
+    element: <V2Only fallback={<DashboardsPage />} unknown={<Navigate to={V2_HOME} replace />} />,
+  },
   { path: '/diagrams/device/:meterId', element: <V2Only /> },
   { path: '/diagrams/:id', element: <V2Only /> },
   { path: '/trends/my/:id', element: <V2Only /> },

@@ -1,8 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { UI_V2 } from '../src/app/uiFlags';
 import { settle, watchPage } from './support/watch';
 
-// The redesign shell is opt-in (`?ui=v2`, kept in sessionStorage) until each tab's UI_V2 flag flips.
+// The redesign shell is the default since the cutover. `?ui=v1` (kept in sessionStorage) opens the legacy screens and
+// `?ui=reset` restores the default.
 const V2_ROUTES: [string, string][] = [
   ['/whats-new', "What's New"],
   ['/dashboards/plant-energy/summary?ui=v2', 'Plant Summary'],
@@ -26,6 +28,32 @@ test.describe('redesign shell', () => {
     }
     expect(seen.consoleEntries, 'console errors/warnings').toEqual([]);
     expect(seen.networkEntries, 'failed requests').toEqual([]);
+  });
+
+  test('with no query every top tab opens the redesign; ?ui=v1 opens the old page; ?ui=reset restores', async ({
+    page,
+  }) => {
+    // A rollback PR sets flags back to false; this default-mode check then has nothing to assert.
+    test.skip(!Object.values(UI_V2).every(Boolean), 'a tab flag is off (rollback)');
+    const tabs: [string, string][] = [
+      ['/dashboards', '/dashboards/plant-energy/summary'],
+      ['/diagrams', '/diagrams/one-line'],
+      ['/trends', '/trends/site-load'],
+      ['/alarms/active', '/alarms/active'],
+      ['/reports', '/reports/energy-usage'],
+      ['/saved-reports', '/saved-reports'],
+    ];
+    for (const [from, to] of tabs) {
+      await page.goto(from);
+      await expect(page.getByTestId('shell-v2'), from).toBeVisible();
+      await expect(page, from).toHaveURL(new RegExp(`${to}$`));
+    }
+    await page.goto('/dashboards?ui=v1');
+    await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Plant Summary');
+    await page.goto('/dashboards?ui=reset');
+    await expect(page.getByTestId('shell-v2')).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboards\/plant-energy\/summary/);
   });
 
   test('top tabs and library navigate between real paths', async ({ page }) => {
@@ -82,10 +110,10 @@ test.describe('redesign shell', () => {
     );
   });
 
-  test('legacy shell is untouched without the flag', async ({ browser }) => {
+  test('legacy shell is untouched with ?ui=v1', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    await page.goto('/dashboards');
+    await page.goto('/dashboards?ui=v1');
     await expect(page.getByTestId('shell-v2')).toHaveCount(0);
     await expect(page.locator('main#main')).toBeVisible();
     await ctx.close();

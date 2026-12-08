@@ -6,6 +6,7 @@ import { LIBRARY_SPECS, parseV2Route } from './librarySpec';
 import { buildSource } from './library/sources';
 import { libraryHandler } from '../../shared/api/mock/handlers/library';
 import { entryForPath } from './V2Entry';
+import { V2Only } from './V2Page';
 import { V2Switch } from './V2Switch';
 
 afterEach(() => sessionStorage.clear());
@@ -20,8 +21,12 @@ function at(path: string, ui: React.ReactNode) {
 
 describe('V2Switch', () => {
   const sw = <V2Switch v1={<p>old</p>} v2={<p>new</p>} />;
-  it('renders v1 while the tab is on the legacy screens', () => {
+  it('renders v2 by default (the redesign is on since the cutover)', () => {
     at('/alarms/active', sw);
+    expect(screen.getByText('new')).toBeTruthy();
+  });
+  it('renders v1 with ?ui=v1', () => {
+    at('/alarms/active?ui=v1', sw);
     expect(screen.getByText('old')).toBeTruthy();
   });
   it('renders v2 with ?ui=v2', () => {
@@ -31,6 +36,19 @@ describe('V2Switch', () => {
   it('renders v1 with ?ui=v1 and honours v2When', () => {
     at('/setup/hierarchy?ui=v2', <V2Switch v1={<p>old</p>} v2={<p>new</p>} v2When={() => false} />);
     expect(screen.getByText('old')).toBeTruthy();
+  });
+});
+
+describe('V2Only unknown dashboards item (F7)', () => {
+  const el = <V2Only fallback={<p>legacy page</p>} unknown={<p>summary redirect</p>} />;
+  it('redirects an unknown /dashboards/<folder>/<item> in v2 instead of drawing the legacy page', () => {
+    at('/dashboards/nope/nothing', el);
+    expect(screen.getByText('summary redirect')).toBeTruthy();
+    expect(screen.queryByText('legacy page')).toBeNull();
+  });
+  it('keeps the legacy page under ?ui=v1', () => {
+    at('/dashboards/nope/nothing?ui=v1', el);
+    expect(screen.getByText('legacy page')).toBeTruthy();
   });
 });
 

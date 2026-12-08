@@ -121,6 +121,7 @@ test('prints on A4 without clipping, in light colours even from dark mode', asyn
     locale: 'en-GB',
     timezoneId: 'Asia/Karachi',
   });
+  await ctx.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1')); // own context: the ui fixture does not apply
   await ctx.addInitScript(() => localStorage.setItem('qtech-theme', 'dark'));
   const page = await ctx.newPage();
   await generate(page);
@@ -174,6 +175,7 @@ for (const theme of ['light'] as const) {
         isMobile: vp.width < 500,
         hasTouch: vp.width < 500,
       });
+      await ctx.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1')); // own context: the ui fixture does not apply
       await ctx.addInitScript((t) => localStorage.setItem('qtech-theme', t), theme);
       const page = await ctx.newPage();
       const seen = watchPage(page);

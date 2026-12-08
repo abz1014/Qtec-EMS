@@ -15,6 +15,7 @@ export const ROLES: readonly Role[] = ['viewer', 'operator', 'engineer', 'admin'
 export const ACCESS_DENIED_HEADING = 'You do not have access to this page';
 export const roleAtLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min);
 
+/** Legacy (v1) routes, for specs run with `test.use({ ui: 'v1' })`. The default mode is v2 since the cutover. */
 export const ROUTES: AppRoute[] = [
   { name: 'dashboards', path: '/dashboards', heading: 'Plant Summary' },
   { name: 'diagrams-landing', path: '/diagrams', heading: 'Diagrams' },
@@ -45,7 +46,7 @@ export const ROUTES: AppRoute[] = [
 ];
 
 /**
- * Redesign (v2) routes, for specs run with `test.use({ ui: 'v2' })`. Headings are the page `<h1>`, read from the
+ * Redesign (v2) routes, the default mode since the cutover (specs still pin it with `test.use({ ui: 'v2' })`). Headings are the page `<h1>`, read from the
  * rendered pages (several are `sr-only`). Pages with no v2 version (hierarchy, settings, alarm rules, users,
  * account) render their legacy content inside the v2 shell until Wave 4.
  */
