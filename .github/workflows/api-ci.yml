@@ -11,15 +11,10 @@ on:
       - 'pnpm-workspace.yaml'
       - 'db/**'
       - '.github/workflows/api-ci.yml'
+  # No path filter on pull_request / merge_group: the workflow always starts, so the required check `consistency-gate` always
+  # reports. The `changes` job decides whether the jobs run (same path list as `push` above).
   pull_request:
-    paths:
-      - 'apps/**'
-      - 'packages/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'db/**'
-      - '.github/workflows/api-ci.yml'
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -30,8 +25,40 @@ permissions:
   contents: read
 
 jobs:
+  # Path filter for pull_request and merge_group (workflow-level filters would leave required checks "Expected" forever).
+  # The `push` paths above and the regex below MUST stay identical (edit both together). push and workflow_dispatch always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.f.outputs.api }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "merge_group" ]; then echo "api=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Fail closed: no SHAs, no diff, no answer.
+          if [ -z "${BASE_SHA:-}" ] || [ -z "${HEAD_SHA:-}" ]; then echo "base or head sha is empty"; exit 1; fi
+          # Pull requests: three-dot (what the PR changes since the merge base). Merge queue: two-dot.
+          if [ "$EVENT" = "pull_request" ]; then RANGE="$BASE_SHA...$HEAD_SHA"; else RANGE="$BASE_SHA..$HEAD_SHA"; fi
+          FILES=$(git diff --name-only "$RANGE")
+          echo "$FILES"
+          if grep -Eq '^(apps/|packages/|db/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.github/workflows/api-ci\.yml$)' <<< "$FILES"; then
+            echo "api=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "api=false" >> "$GITHUB_OUTPUT"
+          fi
+
   api:
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.api == 'true'
     services:
       postgres:
         image: timescale/timescaledb:2.32.1-pg17
@@ -85,6 +112,8 @@ jobs:
   app-mssql:
     name: app-mssql ${{ matrix.mssql }}
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.api == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -150,3 +179,64 @@ jobs:
       # Creates and drops its own throwaway database on each engine.
       - name: Repository contract tests (postgres and mssql)
         run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand repositories.contract
+
+  # Consistency suite, API half (X3.2a): the same number read through /energy/nodes, the balance, /cost and the demand scope
+  # resolver agrees (retired meters, ancestor wins, duplicate live Total, grains, tariff, two-incomer demand). Own throwaway
+  # database on the service Postgres. A real mismatch is fixed in the app or reported; tolerances are rounding only.
+  # The required check for branch protection is `consistency-gate` (below), never `consistency` itself: `consistency` is skipped
+  # when a PR touches no API paths, and a skipped required job would block the merge.
+  consistency:
+    runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.api == 'true'
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: timescale/timescaledb:2.32.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGPASSWORD: postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @qtech-ems/contracts build
+
+      - name: Consistency suite (API)
+        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand consistency
+
+  # Required check. Always runs: passes when `consistency` was skipped (no API paths changed), mirrors it otherwise.
+  consistency-gate:
+    name: consistency-gate
+    if: ${{ !cancelled() }}
+    needs: [changes, consistency]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror consistency
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CONSISTENCY: ${{ needs.consistency.result }}
+        run: |
+          echo "changes=$CHANGES consistency=$CONSISTENCY"
+          [ "$CHANGES" = "success" ] || { echo "path filter job failed"; exit 1; }
+          case "$CONSISTENCY" in
+            success|skipped) exit 0 ;;
+            *) echo "consistency did not pass"; exit 1 ;;
+          esac
