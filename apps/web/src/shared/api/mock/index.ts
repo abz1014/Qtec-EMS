@@ -109,6 +109,7 @@ class MockEventSource {
  * Demo faults: `?mockFault=undervoltage:mtr-10` (comma list allowed) at load, and
  * `window.__qtecMock.setFault('mtr-10', 'undervoltage' | 'overvoltage' | null)` at any time. The Alarms
  * page's demo panel uses the same hook, so the feature never imports the mock engine.
+ * `window.__qtecMock.setOnline('mtr-10', false)` makes a meter stop answering (comms e2e).
  */
 function installFaultHooks(): void {
   const KEY = 'ems.mock.faults';
@@ -125,6 +126,7 @@ function installFaultHooks(): void {
       persist();
     },
     getFaults: engine.getFaults,
+    setOnline: engine.setOnline,
   };
   (window as unknown as { __qtecMock: typeof hook }).__qtecMock = hook;
   // Faults survive a reload and the redirect from `/` (which drops the query string) for this tab.

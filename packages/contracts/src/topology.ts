@@ -33,7 +33,10 @@ export interface TopologyDeviceDto {
   nodeId: string | null;
   /** A good reading arrived within the online threshold. */
   online: boolean;
-  /** Newest good reading (ISO), null when the device never produced one. */
+  /**
+   * Time of the newest good sample (ISO): the latest quality-0 value among each tag's newest stored value.
+   * A newer bad-quality value does not move it. Null when the device has no good value stored.
+   */
   lastSeen: string | null;
   /** Worst quality among the newest value of each tag; null when there is no stored value. */
   worstQuality: TopologyQuality | null;
@@ -60,7 +63,7 @@ export interface TopologyDto {
   collector: {
     /** At least one device anywhere reported within the online threshold. */
     online: boolean;
-    /** Newest good reading of any device (ISO). */
+    /** Newest good sample of any enabled device (same rule as a device's `lastSeen`), null when there is none. */
     lastSeen: string | null;
     /** When the newest configuration revision was applied (ISO), null when there is none. */
     configAppliedAt: string | null;
