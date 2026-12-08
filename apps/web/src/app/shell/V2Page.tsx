@@ -19,10 +19,16 @@ export function V2Placeholder() {
 
 /**
  * Route element for a mockup path that has no legacy screen: shows the tab's v2 entry (`V2Entry`) while the tab is on
- * the redesign, otherwise what the path did before (`fallback`, default the dashboards redirect).
+ * the redesign, otherwise what the path did before (`fallback`, default the dashboards redirect). `unknown` replaces `V2Entry`
+ * for a redesign path that `parseV2Route` rejects.
  */
-export function V2Only({ fallback }: { fallback?: ReactNode }) {
+export function V2Only({ fallback, unknown }: { fallback?: ReactNode; unknown?: ReactNode }) {
   const { pathname, search } = useLocation();
-  if (isV2Path(pathname, search) && parseV2Route(pathname)) return <V2Entry />;
+  if (isV2Path(pathname, search)) {
+    if (parseV2Route(pathname)) return <V2Entry />;
+    // A path the redesign does not know (for example a mistyped dashboards item): send it somewhere real
+    // instead of drawing the legacy screen inside the new shell.
+    if (unknown) return <>{unknown}</>;
+  }
   return <>{fallback ?? <Navigate to="/dashboards" replace />}</>;
 }

@@ -21,6 +21,10 @@ const CASES: [from: string, v1: string, v2: string][] = [
     '/dashboards/plant-summary/gadgets/g1',
     '/dashboards/plant-energy/summary',
   ],
+  // F7: an unknown dashboards item goes to Plant Summary in v2; v1 keeps its splat page.
+  ['/dashboards/nope/nothing', '/dashboards/nope/nothing', '/dashboards/plant-energy/summary'],
+  // A stored (My Dashboards) page keeps its URL in v2; under v1 it has no screen of its own and shows the legacy page.
+  ['/dashboards/my/abc123', '/dashboards/my/abc123', '/dashboards/my/abc123'],
   ['/reports', '/reports', '/reports/energy-usage'],
   [
     '/diagrams/devices/mtr-10?tab=energy',
