@@ -1,6 +1,6 @@
 /**
  * Library persistence contracts (AD-A2, AD-A5). Library items are JSON documents stored by the API
- * (`app.library_item`); `dashboard` items and (W6) `report` runs are writable. System items ship in code and are
+ * (`app.library_item`); `dashboard`, `report` (W6), `trend` and `alarm_view` items are writable. System items ship in code and are
  * read-only; shared and private (My) items are stored and use a revision for optimistic concurrency.
  */
 import { z } from 'zod';
@@ -8,8 +8,8 @@ import { z } from 'zod';
 export const LIBRARY_KINDS = ['dashboard', 'trend', 'report', 'alarm_view'] as const;
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
 
-/** Kinds that can be created through the API in Phase A. */
-export const LIBRARY_WRITABLE_KINDS = ['dashboard', 'report'] as const;
+/** Kinds that can be created through the API; the API and the mock each validate the doc of every one. */
+export const LIBRARY_WRITABLE_KINDS = ['dashboard', 'report', 'trend', 'alarm_view'] as const;
 
 export const LIBRARY_SCOPES = ['shared', 'private'] as const;
 export type LibraryScope = (typeof LIBRARY_SCOPES)[number];

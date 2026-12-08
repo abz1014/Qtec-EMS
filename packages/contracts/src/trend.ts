@@ -32,10 +32,18 @@ export const TrendSeriesSchema = /* @__PURE__ */ z.object({
 });
 export type TrendSeries = z.infer<typeof TrendSeriesSchema>;
 
+/** A custom time window of a saved trend (period `window`): ISO instants, `from` before `to`. */
+export const TrendWindowSchema = /* @__PURE__ */ z
+  .object({ from: /* @__PURE__ */ z.iso.datetime({ offset: true }), to: /* @__PURE__ */ z.iso.datetime({ offset: true }) })
+  .refine((w) => Date.parse(w.from) < Date.parse(w.to), { message: "from must be before to", path: ["to"] });
+export type TrendWindow = z.infer<typeof TrendWindowSchema>;
+
 export const TrendDocSchema = /* @__PURE__ */ z.object({
   schemaVersion: /* @__PURE__ */ z.literal(TREND_SCHEMA_VERSION),
   series: /* @__PURE__ */ z.array(TrendSeriesSchema).min(1).max(TREND_MAX_SERIES),
-  period: PeriodPresetSchema.default("last_24h"),
+  /** A preset, or `window` for a custom range stored in `window`. */
+  period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("window")]).default("last_24h"),
+  window: TrendWindowSchema.optional(),
   compare: CompareModeSchema.default("none"),
   /** Append live ticks (only meaningful for periods up to 6 h). */
   live: /* @__PURE__ */ z.boolean().default(false),
@@ -47,6 +55,9 @@ export const TrendDocSchema = /* @__PURE__ */ z.object({
     })
     .default({}),
   showQuality: /* @__PURE__ */ z.boolean().default(false),
+}).strict().refine((d) => d.period !== "window" || d.window !== undefined, {
+  message: "window is required when period is window",
+  path: ["window"],
 });
 export type TrendDoc = z.infer<typeof TrendDocSchema>;
 
