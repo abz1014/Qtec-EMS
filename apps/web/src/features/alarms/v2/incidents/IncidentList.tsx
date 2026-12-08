@@ -11,10 +11,7 @@ export function IncidentCard({ incident: i, now }: { incident: IncidentDto; now:
   const multi = i.deviceCount >= 2;
   return (
     <li className={`inc-card${multi ? ' multi' : ''}`}>
-      <Link
-        to={`/alarms/incidents/${encodeURIComponent(i.id)}`}
-        className="inc-link"
-      >
+      <Link to={`/alarms/incidents/${encodeURIComponent(i.id)}`} className="inc-link">
         <span className={`alarms-pri ${PRIORITY_LETTER[i.maxPriority]}`} aria-hidden="true">
           {PRIORITY_LETTER[i.maxPriority]}
         </span>

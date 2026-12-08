@@ -6,6 +6,13 @@ import type { AlarmPriorityV2, AlarmV2Dto } from '@/features/alarms/v2/contract'
  * direction) whose pick-ups are at most `WINDOW_MS` apart form one incident. Meter-agnostic: the title comes
  * from the rule type and the number of devices, never from a device name. Pure, so the alarm detail and the
  * incident endpoints answer from the same grouping.
+ *
+ * Differences from `apps/api/src/alarms/engine/correlator.ts` (the mock is a look-alike, not a copy):
+ * - the signature is category, rule type and direction; the tag family and the site id are ignored;
+ * - titles have no "(min 0.86 x nominal)" tail and use a fixed wording per rule type;
+ * - there is no quiet period: an incident ends when its last member cleared (open while any is active);
+ * - the window (2 min between pick-ups) is fixed, not a site setting;
+ * - alarms of an unknown rule type still group and get a generic title.
  */
 export const INCIDENT_WINDOW_MS = 120_000;
 

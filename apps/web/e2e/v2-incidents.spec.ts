@@ -38,14 +38,14 @@ test.describe('incidents v2', () => {
     await expect(page.getByText(/Page 1:/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Previous' })).toBeDisabled();
     const firstTitle = await first.innerText();
+    // The fixture alarms group into more than ten incidents, so a second page always exists.
     const next = page.getByRole('button', { name: 'Next' });
-    if (await next.isEnabled()) {
-      await next.click();
-      await expect(page.getByText(/Page 2:/)).toBeVisible();
-      await expect(cards.first()).not.toHaveText(firstTitle);
-      await page.getByRole('button', { name: 'Previous' }).click();
-      await expect(page.getByText(/Page 1:/)).toBeVisible();
-    }
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(page.getByText(/Page 2:/)).toBeVisible();
+    await expect(cards.first()).not.toHaveText(firstTitle);
+    await page.getByRole('button', { name: 'Previous' }).click();
+    await expect(page.getByText(/Page 1:/)).toBeVisible();
   });
 
   test('an all-off of five meters is one highlighted card; its timeline has 5 rows and opens the drawer', async ({
@@ -86,7 +86,8 @@ test.describe('incidents v2', () => {
     await page.keyboard.press('Enter');
     const drawer = page.getByRole('dialog', { name: /No response from meter/ });
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole('link', { name: 'Show incident' })).toBeVisible();
+    // On the incident's own page the link would point here, so it is hidden.
+    await expect(drawer.getByRole('link', { name: 'Show incident' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     await expect(msg).toBeFocused();

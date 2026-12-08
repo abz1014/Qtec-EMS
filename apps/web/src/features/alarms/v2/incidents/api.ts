@@ -1,9 +1,9 @@
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type { IncidentDetailDto, IncidentListResponse } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
 import { alarmsV2Api } from '../api';
-import type { AlarmV2Dto } from '../contract';
+import type { AlarmDetailDto, AlarmV2Dto } from '../contract';
 
 /** `GET /incidents` and `GET /incidents/:id` (the API's incidents controller). */
 export const incidentsApi = {
@@ -51,20 +51,53 @@ export function useIncident(id: string) {
   });
 }
 
-/** The alarms of an incident (the API has no list-by-incident, so each id is read with `GET /alarms/:id`). */
+/** At most this many alarm reads of one incident run at once (the rest wait, other queries are not blocked). */
+const MAX_CONCURRENT = 6;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function limited<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= MAX_CONCURRENT) await new Promise<void>((r) => waiting.push(r));
+  running += 1;
+  try {
+    return await fn();
+  } finally {
+    running -= 1;
+    waiting.shift()?.();
+  }
+}
+
+export interface IncidentAlarms {
+  alarms: AlarmV2Dto[];
+  pending: boolean;
+  /** Reads that failed, and reads attempted. */
+  failedCount: number;
+  total: number;
+}
+
+// A stable function: `useQueries` then returns the same object while no result changed.
+const combine = (results: UseQueryResult<AlarmDetailDto>[]): IncidentAlarms => ({
+  alarms: results.flatMap((r) => (r.data ? [r.data.alarm] : [])),
+  pending: results.some((r) => r.isPending),
+  failedCount: results.filter((r) => r.isError).length,
+  total: results.length,
+});
+
+/**
+ * The alarms of an incident (the API has no list-by-incident, so each id is read with `GET /alarms/:id`).
+ * Keyed outside the `['alarms']` prefix so the many alarm frames do not refetch them; only an incident frame
+ * (prefix `['incidents']`) does. Reads run six at a time.
+ */
 export function useIncidentAlarms(ids: readonly string[] | undefined) {
   const shown = (ids ?? []).slice(0, MAX_TIMELINE_ALARMS);
-  const results = useQueries({
+  const r = useQueries({
     queries: shown.map((id) => ({
-      queryKey: ['alarms', 'v2', 'detail', id] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) => alarmsV2Api.detail(id, signal),
+      queryKey: ['incidents', 'alarm', id] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        limited(() => alarmsV2Api.detail(id, signal)),
+      staleTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
     })),
+    combine,
   });
-  const alarms: AlarmV2Dto[] = results.flatMap((r) => (r.data ? [r.data.alarm] : []));
-  return {
-    alarms,
-    pending: results.some((r) => r.isPending),
-    failed: results.length > 0 && results.every((r) => r.isError),
-    truncated: (ids?.length ?? 0) > MAX_TIMELINE_ALARMS,
-  };
+  return { ...r, truncated: (ids?.length ?? 0) > MAX_TIMELINE_ALARMS };
 }

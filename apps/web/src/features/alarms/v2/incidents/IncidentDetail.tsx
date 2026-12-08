@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EChart } from '@/design/charts';
 import { useNow } from '../../useNow';
@@ -29,6 +29,15 @@ export function IncidentDetail({ id }: { id: string }) {
   const al = useIncidentAlarms(inc.data?.alarmIds);
   const [grouped, setGrouped] = useState(false);
   const [open, setOpen] = useState<AlarmV2Dto | null>(null);
+  const fromChart = useRef(false);
+  const chartBox = useRef<HTMLDivElement>(null);
+  // The canvas has no focusable bar: after a bar click, hand focus back to the chart group on close.
+  useEffect(() => {
+    if (open === null && fromChart.current) {
+      fromChart.current = false;
+      chartBox.current?.focus();
+    }
+  }, [open]);
   const rows = useMemo(() => buildRows(al.alarms, grouped), [al.alarms, grouped]);
   const flat = useMemo(() => rows.flatMap((r) => r.alarms), [rows]);
   const i = inc.data;
@@ -85,25 +94,39 @@ export function IncidentDetail({ id }: { id: string }) {
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
           </div>
-        ) : al.failed ? (
+        ) : al.failedCount > 0 && al.alarms.length === 0 ? (
           <div className="alarms-empty" role="alert">
             Could not load the alarms of this incident.
           </div>
         ) : (
           <>
             {option && (
-              <div className="inc-chart" role="group" aria-label="Incident timeline">
+              <div
+                className="inc-chart"
+                role="group"
+                aria-label="Incident timeline"
+                tabIndex={-1}
+                ref={chartBox}
+              >
                 <EChart
                   option={option}
                   height={timelineHeight(rows.length)}
                   onEvents={{
                     click: (p) => {
                       const k = (p as { dataIndex?: number }).dataIndex;
-                      if (k !== undefined && flat[k]) setOpen(flat[k]!);
+                      if (k !== undefined && flat[k]) {
+                        fromChart.current = true;
+                        setOpen(flat[k]!);
+                      }
                     },
                   }}
                 />
               </div>
+            )}
+            {al.failedCount > 0 && (
+              <p className="alarms-count inc-note" role="status">
+                {al.failedCount} of {al.total} alarms could not be loaded.
+              </p>
             )}
             {al.truncated && (
               <p className="alarms-count inc-note">
@@ -148,7 +171,10 @@ export function IncidentDetail({ id }: { id: string }) {
                             type="button"
                             className="alarms-msgbtn"
                             aria-haspopup="dialog"
-                            onClick={() => setOpen(a)}
+                            onClick={() => {
+                              fromChart.current = false;
+                              setOpen(a);
+                            }}
                           >
                             {alarmMessage(a)}
                           </button>
