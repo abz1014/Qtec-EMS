@@ -1,0 +1,151 @@
+{
+  "run": {
+    "slug": "alarms-events__viewer__light__1366x768",
+    "route": "/alarms/events",
+    "path": "/alarms/events",
+    "role": "viewer",
+    "theme": "light",
+    "viewport": "1366x768",
+    "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png",
+    "counts": {
+      "error": 0,
+      "warn": 11,
+      "info": 0
+    }
+  },
+  "findings": [
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(18) > span.alarms-tm:nth-of-type(2)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(18) > span.alarms-tx:nth-of-type(4)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(19) > span.alarms-tm:nth-of-type(2)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(19) > span.alarms-cat:nth-of-type(3)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(19) > span.alarms-tx:nth-of-type(4)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(1) > span.alarms-tm:nth-of-type(2)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(1) > span.alarms-cat:nth-of-type(3)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(1) > span.alarms-tx:nth-of-type(4)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(2) > span.alarms-tm:nth-of-type(2)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(2) > span.alarms-cat:nth-of-type(3)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-wrap > div.alarms-scroll:nth-of-type(2) > ul.alarms-tl > li:nth-of-type(2) > span.alarms-tx:nth-of-type(4)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(2) (after scrolling div.alarms-scroll y=660)",
+      "route": "/alarms/events",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-events__viewer__light__1366x768.png"
+    }
+  ],
+  "allowlisted": []
+}

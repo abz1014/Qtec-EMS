@@ -16,6 +16,7 @@ import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { PRIORITY_META } from '@/features/alarms/model';
+import { refreshQueries } from '@/shared/alarms';
 import { ApiError, api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
@@ -147,7 +148,7 @@ function RuleCard({
       ),
     onSuccess: () => {
       setMsg({ ok: true, text: 'Saved.' });
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => setMsg({ ok: false, text: errorText(e) }),
   });
@@ -155,12 +156,11 @@ function RuleCard({
     mutationFn: () => api.deleteAlarmRule(rule.id, revision as number),
     onSuccess: () => {
       onDeleted();
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => {
       setMsg({ ok: false, text: errorText(e) });
-      if (e instanceof ApiError && e.status === 409)
-        void qc.invalidateQueries({ queryKey: ['alarms'] });
+      if (e instanceof ApiError && e.status === 409) void refreshQueries(qc, ['alarms']);
     },
   });
 
@@ -343,7 +343,7 @@ function AddRule({
       }),
     onSuccess: () => {
       setMsg(null);
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => setMsg(errorText(e)),
   });

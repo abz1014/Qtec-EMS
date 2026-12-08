@@ -1,0 +1,18 @@
+{
+  "run": {
+    "slug": "alarms-incidents__engineer__light__1366x768",
+    "route": "/alarms/incidents",
+    "path": "/alarms/incidents",
+    "role": "engineer",
+    "theme": "light",
+    "viewport": "1366x768",
+    "screenshot": "screenshots/alarms-incidents__engineer__light__1366x768.png",
+    "counts": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "findings": [],
+  "allowlisted": []
+}

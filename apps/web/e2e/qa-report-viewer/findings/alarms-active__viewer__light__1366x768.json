@@ -1,0 +1,55 @@
+{
+  "run": {
+    "slug": "alarms-active__viewer__light__1366x768",
+    "route": "/alarms/active",
+    "path": "/alarms/active",
+    "role": "viewer",
+    "theme": "light",
+    "viewport": "1366x768",
+    "screenshot": "screenshots/alarms-active__viewer__light__1366x768.png",
+    "counts": {
+      "error": 0,
+      "warn": 3,
+      "info": 0
+    }
+  },
+  "findings": [
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "table.alarms-tbl > tbody > tr > td.alarms-act:nth-of-type(11) > button.alarms-mini:nth-of-type(2)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(4)",
+      "route": "/alarms/active",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-active__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "div.alarms-scroll:nth-of-type(4) > table.alarms-tbl > thead > tr > th:nth-of-type(1)",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(4) (after scrolling div.alarms-scroll x=1091)",
+      "route": "/alarms/active",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-active__viewer__light__1366x768.png"
+    },
+    {
+      "category": "layout",
+      "kind": "outside-parent",
+      "severity": "warn",
+      "selector": "table.alarms-tbl > tbody > tr > td:nth-of-type(1) > span.alarms-pri.H",
+      "message": "box extends beyond its panel div.view > div.gadget > div.g-body:nth-of-type(2) > div.alarms-wrap > div.alarms-scroll:nth-of-type(4) (after scrolling div.alarms-scroll x=1091)",
+      "route": "/alarms/active",
+      "role": "viewer",
+      "theme": "light",
+      "viewport": "1366x768",
+      "screenshot": "screenshots/alarms-active__viewer__light__1366x768.png"
+    }
+  ],
+  "allowlisted": []
+}

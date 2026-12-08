@@ -1,0 +1,18 @@
+{
+  "run": {
+    "slug": "comms__viewer__light__390x844",
+    "route": "/diagrams/comms",
+    "path": "/diagrams/comms",
+    "role": "viewer",
+    "theme": "light",
+    "viewport": "390x844",
+    "screenshot": "screenshots/comms__viewer__light__390x844.png",
+    "counts": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "findings": [],
+  "allowlisted": []
+}

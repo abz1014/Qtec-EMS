@@ -1,0 +1,18 @@
+{
+  "run": {
+    "slug": "setup-users__engineer__light__1440x900",
+    "route": "/setup/users",
+    "path": "/setup/users",
+    "role": "engineer",
+    "theme": "light",
+    "viewport": "1440x900",
+    "screenshot": "screenshots/setup-users__engineer__light__1440x900.png",
+    "counts": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "findings": [],
+  "allowlisted": []
+}

@@ -1,0 +1,18 @@
+{
+  "run": {
+    "slug": "account__viewer__light__1366x768",
+    "route": "/account",
+    "path": "/account",
+    "role": "viewer",
+    "theme": "light",
+    "viewport": "1366x768",
+    "screenshot": "screenshots/account__viewer__light__1366x768.png",
+    "counts": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "findings": [],
+  "allowlisted": []
+}

@@ -1,0 +1,18 @@
+{
+  "run": {
+    "slug": "setup-audit__engineer__light__1440x900",
+    "route": "/setup/audit",
+    "path": "/setup/audit",
+    "role": "engineer",
+    "theme": "light",
+    "viewport": "1440x900",
+    "screenshot": "screenshots/setup-audit__engineer__light__1440x900.png",
+    "counts": {
+      "error": 0,
+      "warn": 0,
+      "info": 0
+    }
+  },
+  "findings": [],
+  "allowlisted": []
+}
