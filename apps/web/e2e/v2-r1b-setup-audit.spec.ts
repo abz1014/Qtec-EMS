@@ -65,6 +65,9 @@ test('a viewer sees no Audit tile and cannot open the audit page', async ({ page
 test('audit: filters narrow the list, Load more pages, Export downloads a CSV', async ({
   page,
 }) => {
+  // The mock log seeds 400 events 45 min apart back from load time; the default last-7-days window
+  // reaches 200 only after ~06:00 PKT. Pin the browser clock (14:00 PKT) before the page loads.
+  await page.clock.install({ time: new Date('2026-12-09T09:00:00Z') });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/setup/audit?ui=v2&mockRole=admin');
   const rows = page.locator('.aud-tbl tbody tr');
