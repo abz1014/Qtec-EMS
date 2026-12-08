@@ -119,11 +119,13 @@ cookie in memory. The tester opens the proxy URL of the role to test and is alre
 Behaviour:
 
 - Every request is forwarded to 127.0.0.1:3231 (SSE and other streams included) with that role's `ems_session` cookie; `Host`,
-  `Origin` and `Referer` are rewritten to the API's own so the API's CSRF and same-origin checks pass. Any `Cookie` header from the
+  `Origin` and `Referer` are rewritten to the API's own (after the check that they name the proxy itself) so the API's CSRF and same-origin checks pass. Any `Cookie` header from the
   browser is dropped and every `Set-Cookie` from the API is removed, so the browser never holds a session. The role's permission
   checks are the API's own: a viewer write through 3235 gets the API's 403.
 - Refused with 403 by the proxy: `auth/login`, `auth/logout`, `auth/password`, `users/<id>/password`, and any non-GET under
   `auth/sessions` (revoking a session). The shared session and the credentials stay intact.
+  Every non-GET under `/api/v1/users` is refused too, also for the admin proxy, so the admin role cannot disable or re-role the
+  `x3q-*` accounts. A request with an `Origin` or `Referer` other than the proxy's own 127.0.0.1 / localhost origin gets 403.
 - On a 401 from the API it logs in again (at most once per 5 s per role) and retries the request once.
 - Binds to 127.0.0.1 only, accepts only Host `127.0.0.1:<port>` or `localhost:<port>`, and forwards only to 127.0.0.1:3230-3239.
 - Logs (`logs\proxy.out`, `logs\proxy.err`) hold only start lines and "session renewed" per role. No password, cookie, token,

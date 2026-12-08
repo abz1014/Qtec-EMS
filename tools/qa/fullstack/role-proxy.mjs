@@ -14,8 +14,11 @@
 //  - Refuses (403) auth/login, auth/logout, auth/password, a user password reset and session revocation, so the shared
 //    session and the credentials cannot be changed through it.
 //  - Logs in again when the API answers 401 (at most once per 5 s per role) and retries a request once.
-//  - Rewrites Host and Origin to the API's own so the API's CSRF and same-origin checks see a same-origin request.
-//    Refuses a request whose Host is not 127.0.0.1 / localhost on the proxy port (DNS rebinding).
+//  - Rewrites Host, Origin and Referer to the API's own so the API's CSRF and same-origin checks see a same-origin
+//    request, but only after checking them: a Host, Origin or Referer that is not 127.0.0.1 / localhost on the proxy port
+//    is refused with 403 (DNS rebinding, cross-site pages).
+//  - Refuses every non-GET under /api/v1/users (also for admin), so the x3q-* accounts cannot be changed or disabled.
+//  - A failing or aborted request never takes the proxy down; an aborted client aborts the upstream request.
 //  - Binds to 127.0.0.1 only and forwards only to 127.0.0.1:3230-3239.
 //  - Prints nothing but start, port and re-login lines (role names only). No password, cookie or token is ever logged,
 //    put in an error message or sent in a response header; request paths and bodies are not logged either.
@@ -104,13 +107,14 @@ function blocked(method, rawUrl) {
   path = path.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
   if (/^\/api\/v1\/auth\/(login|logout|password)$/.test(path)) return true;
   if (/^\/api\/v1\/users\/[^/]+\/password$/.test(path)) return true;
+  if (/^\/api\/v1\/users(\/|$)/.test(path) && method !== 'GET' && method !== 'HEAD') return true;
   if (/^\/api\/v1\/auth\/sessions(\/|$)/.test(path) && method !== 'GET' && method !== 'HEAD') return true;
   return false;
 }
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer']);
 
-function forward(role, req, body, cookie, onRes, onErr) {
+function forward(req, body, cookie, onRes, onErr) {
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) {
     if (HOP.has(k) || k === 'cookie' || k === 'host' || k === 'content-length') continue;
@@ -133,7 +137,8 @@ function forward(role, req, body, cookie, onRes, onErr) {
     onRes,
   );
   up.on('error', onErr);
-  return up.end(body);
+  up.end(body);
+  return up;
 }
 
 function deny(res, status, message) {
@@ -144,9 +149,22 @@ function deny(res, status, message) {
 
 function handler(role, port) {
   const okHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-  return async (req, res) => {
+  const okOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+  const originOk = (v) => okOrigins.has(v.toLowerCase());
+  const refererOk = (v) => {
+    try {
+      return okOrigins.has(new URL(v).origin);
+    } catch {
+      return false;
+    }
+  };
+  const serve = async (req, res) => {
     if (!okHosts.has(String(req.headers.host ?? '').toLowerCase())) return deny(res, 403, 'Host not allowed');
     if (blocked(req.method, req.url)) return deny(res, 403, 'blocked by the X3.Q role proxy');
+    const o = req.headers.origin;
+    if (o !== undefined && !originOk(String(o))) return deny(res, 403, 'Origin not allowed');
+    const rf = req.headers.referer;
+    if (rf !== undefined && !refererOk(String(rf))) return deny(res, 403, 'Referer not allowed');
 
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -158,9 +176,12 @@ function handler(role, port) {
       return deny(res, 502, `role proxy cannot sign in as ${role}`);
     }
 
+    let current = null;
+    res.on('close', () => current?.destroy());
     const attempt = (cookie, retry) => {
+      if (res.destroyed) return;
       const onErr = () => deny(res, 502, 'API unreachable');
-      forward(role, req, body, cookie, (up) => {
+      current = forward(req, body, cookie, (up) => {
         if (up.statusCode === 401 && retry) {
           up.resume();
           ensureSession(role, cookie).then(
@@ -183,7 +204,21 @@ function handler(role, port) {
     };
     attempt(sessions.get(role).cookie, true);
   };
+  return async (req, res) => {
+    try {
+      await serve(req, res);
+    } catch {
+      try {
+        deny(res, 502, 'role proxy request failed');
+      } catch {
+        res.destroy();
+      }
+    }
+  };
 }
+
+process.on('unhandledRejection', (e) => console.error(`[role-proxy] unhandled rejection: ${e?.code ?? 'unknown'}`));
+process.on('uncaughtException', (e) => console.error(`[role-proxy] uncaught exception: ${e?.code ?? 'unknown'}`));
 
 // The API may still be starting: retry the first logins for up to 60 s, then give up with a message that names no secret.
 const startDeadline = Date.now() + 60000;
