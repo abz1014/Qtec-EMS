@@ -43,7 +43,12 @@ export default defineConfig({
   projects: [
     {
       name: 'e2e',
-      testIgnore: /qa\/.*/,
+      testIgnore: [/qa\/.*/, /consistency\.spec/], // the consistency suite has its own project and CI job
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: 'consistency',
+      testMatch: /consistency\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     {
