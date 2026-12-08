@@ -28,6 +28,7 @@ export function LiveBadge({ live, paused = false }: { live: boolean; paused?: bo
   const on = live && !paused;
   return (
     <span
+      role="status"
       className={'trends-live' + (on ? '' : ' off')}
       title={
         paused

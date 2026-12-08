@@ -57,7 +57,8 @@ export function trendRange(
   }
   const p = resolvePeriod(id, now).current;
   const to = Math.min(p.to, end);
-  return { id, from: p.from, to, live: id === 'today', shownTo: id === 'today' ? now : to };
+  const live = id === 'today' || id === 'this_month';
+  return { id, from: p.from, to, live, shownTo: live ? now : to };
 }
 
 /** `03 Dec 2026 12:36` in site time. */

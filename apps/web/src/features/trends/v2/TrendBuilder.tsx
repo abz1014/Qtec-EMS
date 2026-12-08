@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TrendDocSchema } from '@qtech-ems/contracts';
+import { useAuth } from '@/app/auth';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
@@ -53,6 +54,10 @@ interface Plotted {
   win: { from: number; to: number } | null;
 }
 
+const NO_WRITE = 'Your role cannot save trends.';
+const NO_EDIT =
+  'This trend uses settings the builder cannot show (node sources, styles, other tags or periods), so it cannot be changed here. Use Save as to keep a copy.';
+
 /**
  * New trend builder (`/trends/new`): pick meters and a quantity, plot, export CSV, save as a stored trend (T5).
  * `?doc=<id>` opens a saved trend for editing: Save then replaces it (If-Match), Save as makes a new one.
@@ -76,6 +81,14 @@ export function TrendBuilder() {
     tiles: false,
   });
   const [plotted, setPlotted] = useState<Plotted | null>(null);
+  // An edit of the builder (not a load of a saved trend): protects the draft from a refetch and clears "Saved.".
+  const [dirty, setDirty] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
+  const edit: typeof setDraft = (f) => {
+    setDirty(true);
+    setSaveMsg((m) => (m?.kind === 'ok' ? null : m));
+    setDraft(f);
+  };
   // Zooming the chart pauses live updates (T4); "Resume live" resets the zoom.
   const [zoomed, setZoomed] = useState(false);
   const [chartKey, setChartKey] = useState(0);
@@ -90,18 +103,29 @@ export function TrendBuilder() {
   // A saved trend opened for editing (?doc=<id>): its meters, quantity and period fill the builder once.
   const docId = params.get('doc');
   const item = useLibraryItem(docId);
-  const editing = item.data?.kind === 'trend' ? item.data : null;
+  const stored = item.data?.kind === 'trend' ? item.data : null;
   const loaded = useMemo(() => {
-    const p = editing ? TrendDocSchema.safeParse(editing.doc) : null;
+    const p = stored ? TrendDocSchema.safeParse(stored.doc) : null;
     return p?.success ? docToBuilder(p.data) : null;
-  }, [editing]);
+  }, [stored]);
+  // Only a trend the builder can show whole is edited in place (Save over it). Any other one allows Save as only,
+  // so a doc with node sources, styles or other tags is never overwritten by the default meters.
+  const editing = stored && loaded ? stored : null;
+  const cannotEdit = stored !== null && loaded === null;
+  const [stale, setStale] = useState(false);
   const appliedRev = useRef<string | null>(null);
   const [docDropped, setDocDropped] = useState(0);
   useEffect(() => {
     if (!editing || !loaded || meters.length === 0) return;
     const key = `${editing.id}@${editing.revision}`;
     if (appliedRev.current === key) return;
+    if (appliedRev.current !== null && dirty) {
+      setStale(true); // someone else saved: keep the user's draft, offer a reload
+      return;
+    }
     appliedRev.current = key;
+    setStale(false);
+    setDirty(false);
     const keep = loaded.sel.filter((d) => meters.some((m) => m.deviceId === d));
     setDocDropped(loaded.sel.length - keep.length);
     setDraft({ sel: keep, qty: loaded.qty, period: loaded.period, win: loaded.win, tiles: false });
@@ -112,7 +136,7 @@ export function TrendBuilder() {
       period: loaded.period,
       win: loaded.win,
     });
-  }, [editing, loaded, meters]);
+  }, [editing, loaded, meters, dirty]);
   // First plot shows the link's (or the default) selection, as the mockup does.
   const shown: Plotted | null =
     plotted ??
@@ -131,7 +155,7 @@ export function TrendBuilder() {
     .filter((d) => meters.some((m) => m.deviceId === d))
     .slice(0, BUILDER_MAX_SERIES);
   const period = shown?.period ?? 'last_24h';
-  const ticking = period === 'last_24h' || period === 'today';
+  const ticking = period === 'last_24h' || period === 'today' || period === 'this_month';
   const now = useNow(ticking ? LIVE_MS : null);
   const range = useMemo(
     () => trendRange(period, now, shown?.win ?? null),
@@ -211,7 +235,7 @@ export function TrendBuilder() {
     );
 
   const toggle = (d: string) =>
-    setDraft((s) => {
+    edit((s) => {
       const cur = s.sel ?? sel;
       return {
         ...s,
@@ -222,6 +246,7 @@ export function TrendBuilder() {
     });
 
   const plot = () => {
+    setSaveMsg((m) => (m?.kind === 'ok' ? null : m));
     setZoomed(false);
     setChartKey((k) => k + 1);
     setPlotted({
@@ -238,7 +263,15 @@ export function TrendBuilder() {
   const create = useCreateLibraryItem();
   const update = useUpdateLibraryItem();
   const [naming, setNaming] = useState<string | null>(null);
-  const [saveMsg, setSaveMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
+  const { can } = useAuth();
+  const canWrite = can('library.write.private');
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const saveAsRef = useRef<HTMLButtonElement>(null);
+  const openedBy = useRef<'save' | 'as'>('save');
+  const closeNaming = () => {
+    setNaming(null);
+    (openedBy.current === 'save' ? saveRef : saveAsRef).current?.focus();
+  };
   const saveDoc = shown
     ? builderToDoc({ sel: ids, qty: shown.qty, period: shown.period, win: shown.win })
     : null;
@@ -262,7 +295,14 @@ export function TrendBuilder() {
   const saveOver = async () => {
     if (!saveDoc || !editing) return;
     try {
-      await update.mutateAsync({ id: editing.id, doc: saveDoc, revision: editing.revision });
+      const done = await update.mutateAsync({
+        id: editing.id,
+        doc: saveDoc,
+        revision: editing.revision,
+      });
+      appliedRev.current = `${done.id}@${done.revision}`;
+      setDirty(false);
+      setStale(false);
       setSaveMsg({ kind: 'ok', text: 'Saved.' });
     } catch (err) {
       setSaveMsg({ kind: 'error', text: writeError(err, 'save') });
@@ -299,7 +339,7 @@ export function TrendBuilder() {
             <select
               className="g-select"
               value={draft.qty}
-              onChange={(e) => setDraft((s) => ({ ...s, qty: e.target.value }))}
+              onChange={(e) => edit((s) => ({ ...s, qty: e.target.value }))}
             >
               {Object.entries(QTY).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -313,7 +353,7 @@ export function TrendBuilder() {
             <select
               className="g-select"
               value={draft.period}
-              onChange={(e) => setDraft((s) => ({ ...s, period: e.target.value as TrendPeriodId }))}
+              onChange={(e) => edit((s) => ({ ...s, period: e.target.value as TrendPeriodId }))}
             >
               {draft.win && <option value="window">Custom window</option>}
               {draft.period === 'this_month' && <option value="this_month">This month</option>}
@@ -328,7 +368,7 @@ export function TrendBuilder() {
             <input
               type="checkbox"
               checked={draft.tiles}
-              onChange={(e) => setDraft((s) => ({ ...s, tiles: e.target.checked }))}
+              onChange={(e) => edit((s) => ({ ...s, tiles: e.target.checked }))}
             />
             <span>Stacked tiles (one chart per series)</span>
           </label>
@@ -347,17 +387,35 @@ export function TrendBuilder() {
             <button
               type="button"
               className="trends-btn"
-              disabled={!saveDoc || busy}
-              title={editing ? `Save changes to ${editing.name}` : 'Save this trend to My trends'}
-              onClick={() => (editing ? void saveOver() : setNaming('New trend'))}
+              ref={saveRef}
+              disabled={!saveDoc || busy || !canWrite || cannotEdit}
+              title={
+                !canWrite
+                  ? NO_WRITE
+                  : cannotEdit
+                    ? NO_EDIT
+                    : editing
+                      ? `Save changes to ${editing.name}`
+                      : 'Save this trend to My trends'
+              }
+              onClick={() => {
+                openedBy.current = 'save';
+                if (editing) void saveOver();
+                else setNaming('New trend');
+              }}
             >
               Save
             </button>
             <button
               type="button"
               className="trends-btn"
-              disabled={!saveDoc || busy}
-              onClick={() => setNaming(editing ? `Copy of ${editing.name}` : 'New trend')}
+              ref={saveAsRef}
+              disabled={!saveDoc || busy || !canWrite}
+              title={canWrite ? undefined : NO_WRITE}
+              onClick={() => {
+                openedBy.current = 'as';
+                setNaming(stored ? `Copy of ${stored.name}` : 'New trend');
+              }}
             >
               Save as
             </button>
@@ -381,7 +439,7 @@ export function TrendBuilder() {
                   aria-label="Trend name"
                   onChange={(e) => setNaming(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setNaming(null);
+                    if (e.key === 'Escape') closeNaming();
                   }}
                 />
               </label>
@@ -392,10 +450,36 @@ export function TrendBuilder() {
               >
                 Save
               </button>
-              <button type="button" className="trends-btn" onClick={() => setNaming(null)}>
+              <button type="button" className="trends-btn" onClick={closeNaming}>
                 Cancel
               </button>
             </form>
+          )}
+          {!canWrite && (
+            <div className="trends-warn" role="status">
+              {NO_WRITE}
+            </div>
+          )}
+          {cannotEdit && (
+            <div className="trends-warn" role="status">
+              {NO_EDIT}
+            </div>
+          )}
+          {stale && (
+            <div className="trends-warn" role="status">
+              This trend was changed elsewhere. Your edits are kept.{' '}
+              <button
+                type="button"
+                className="trends-btn"
+                onClick={() => {
+                  appliedRev.current = null;
+                  setDirty(false);
+                  setStale(false);
+                }}
+              >
+                Reload it
+              </button>
+            </div>
           )}
           {saveMsg && (
             <div

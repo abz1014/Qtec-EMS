@@ -295,6 +295,11 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
     // 30 Nov 2026 23:50 PKT = 18:50Z: still November
     const before = Date.UTC(2026, 10, 30, 18, 50);
     expect(trendRange('this_month', before).from).toBe(Date.UTC(2026, 9, 31, 19, 0));
+    // exactly midnight 01 Dec PKT: the new month, one hour long
+    const mid = Date.UTC(2026, 10, 30, 19, 0);
+    expect(trendRange('this_month', mid)).toMatchObject({ from: mid, to: mid + H, live: true });
+    // the month is a live period: its last point follows the meter
+    expect(trendRange('this_month', NOW).live).toBe(true);
   });
 
   describe('round trip of the real v1 link builders', () => {

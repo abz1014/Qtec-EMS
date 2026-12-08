@@ -12,6 +12,7 @@ vi.mock('./batch', async (orig) => ({
     return { data: undefined, isLoading: false, isError: false };
   },
 }));
+vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true }) }));
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
   EChart: () => <div data-testid="chart" />,

@@ -23,9 +23,17 @@ import {
 import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData } from '../parts';
 import { energyGrid } from '../stack';
 import { trendLineOption } from '../trendOption';
-import { docToBuilder, resolveDoc, savedRange } from './api';
+import { batchNotes, docToBuilder, mixesKwh, planBatch, resolveDoc, savedRange } from './api';
 
 const NOTE_BOX = 'trends-warn';
+/** Periods that end in the past: the range never moves, so the clock need not tick. */
+const CLOSED: ReadonlyArray<TrendDoc['period']> = ['yesterday', 'last_month', 'window'];
+const COMPARISONS: ReadonlyArray<TrendDoc['period']> = [
+  'today_over_yesterday',
+  'week_over_week',
+  'this_week_over_last',
+  'last_12m_over_prev',
+];
 
 /** `/trends/my/:id`: a stored trend (library kind `trend`) in the viewer. */
 export function SavedTrendEntry() {
@@ -75,7 +83,8 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
       doc.window ? { from: Date.parse(doc.window.from), to: Date.parse(doc.window.to) } : null,
     [doc.window],
   );
-  const now = useNow(doc.live ? LIVE_MS : null);
+  // A running period (today, this month, last 24 h ...) moves with the clock even when the doc is not live.
+  const now = useNow(CLOSED.includes(period) ? null : doc.live ? LIVE_MS : 60_000);
   const range = useMemo(
     () => savedRange(period, now, win),
     // The range only moves when the hour (or the period) does; `now` still feeds the subtitle text.
@@ -83,18 +92,24 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     [period, win, Math.floor(now / 3_600_000)],
   );
   const live = doc.live && range.live;
+  const tags = [...new Set(doc.series.map((s) => s.tagKey))];
+  const isKwh = tags.length === 1 && tags[0] === 'e_act_del';
+  const mixed = mixesKwh(doc);
   const resolved = useMemo(
-    () => (hier.data ? resolveDoc(doc, hier.data) : { series: [], dropped: [] }),
-    [doc, hier.data],
+    () =>
+      !hier.data || mixed
+        ? { series: [], dropped: [] }
+        : isKwh
+          ? resolveDoc(doc, hier.data)
+          : planBatch(doc, hier.data),
+    [doc, hier.data, isKwh, mixed],
   );
-  const tags = [...new Set(resolved.series.map((s) => s.tagKey))];
   const qtyKey = tags.length === 1 ? qtyOfTag(tags[0]!) : null;
   const q = qtyKey ? QTY[qtyKey]! : null;
-  const isKwh = qtyKey === 'kwh';
-  const ids = resolved.series.map((s) => s.deviceId);
+  const ids = resolved.series.map((s) => s.deviceId ?? '');
 
   const res = useLiveTrendBatch(
-    resolved.series.map((s) => `dev:${s.deviceId}:${s.tagKey}:${s.axis}`).join(','),
+    resolved.series.map((s) => s.param).join(','),
     range.from,
     range.to,
     { live: live && !isKwh, paused: zoomed, enabled: resolved.series.length > 0 && !isKwh },
@@ -128,17 +143,22 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
   const active = isKwh ? energy : res;
 
   const C = useMemo(() => readPresetColors(), []);
-  const rows = resolved.series.map((s, i) => {
+  // A series the server could not read (no total meter, not found) is left out and noted.
+  const failed = (i: number) => !isKwh && aligned.failed[i] === true;
+  const rows = resolved.series.flatMap((s, i) => {
+    if (failed(i)) return [];
     const sq = QTY[qtyOfTag(s.tagKey) ?? ''];
-    return {
-      key: `${s.index}`,
-      name: q ? s.name : `${s.name} - ${sq?.label ?? s.tagKey}`,
-      color: PAL12[i % PAL12.length]!,
-      axis: s.axis === 'right' ? (1 as const) : (0 as const),
-      dp: sq?.dp ?? 1,
-      unit: sq ? sq.unit : (aligned.units[i] ?? ''),
-      data: aligned.values[i] ?? aligned.times.map(() => null),
-    };
+    return [
+      {
+        key: `${s.index}`,
+        name: q ? s.name : `${s.name} - ${sq?.label ?? s.tagKey}`,
+        color: PAL12[i % PAL12.length]!,
+        axis: s.axis === 'right' ? (1 as const) : (0 as const),
+        dp: sq?.dp ?? 1,
+        unit: sq ? sq.unit : (aligned.units[i] ?? ''),
+        data: aligned.values[i] ?? aligned.times.map(() => null),
+      },
+    ];
   });
   const left = rows.filter((r) => r.axis === 0);
   const right = rows.filter((r) => r.axis === 1);
@@ -181,10 +201,24 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     rows: aligned.times.map((t, k) => [fmtDateTime(t), ...rows.map((r) => csvNum(r.data[k]))]),
   });
   const editable = docToBuilder(doc) !== null;
+  const styles = [...new Set(doc.series.map((s) => s.style).filter((x) => x !== 'line'))];
   const notes = [
+    ...(mixed
+      ? [
+          'This trend mixes kWh with other quantities, which cannot share one chart, so nothing is drawn.',
+        ]
+      : []),
     ...resolved.dropped,
+    ...(isKwh || !hier.data ? [] : batchNotes(resolved.series, doc, aligned.errors, hier.data)),
+    ...(styles.length > 0
+      ? [`Series style ${styles.join(' and ')} is not drawn here: every series is a plain line.`]
+      : []),
+    ...(doc.showQuality ? ['Data quality marks are not drawn here.'] : []),
     ...(doc.compare !== 'none'
-      ? ['This trend compares with the previous period; the comparison is not drawn here.']
+      ? ['This trend compares with the previous period; only the current period is drawn.']
+      : []),
+    ...(COMPARISONS.includes(doc.period)
+      ? ['This period is a comparison; only its current period is drawn.']
       : []),
   ];
   const waiting = hier.isLoading || (active.isLoading && resolved.series.length > 0);

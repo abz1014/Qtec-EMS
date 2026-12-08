@@ -232,6 +232,72 @@ test.describe('saved trends', () => {
     await expect(page.locator('#content canvas').first()).toBeVisible();
   });
 
+  test('a node source is read as its total meter: the site node shows the same reading as device m01', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await seedTrend(page, 'seed-node', 'Node trend', {
+      schemaVersion: 1,
+      series: [
+        { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', axis: 'left', style: 'line' },
+        { source: { kind: 'device', id: 'm01' }, tagKey: 'p_total', axis: 'left', style: 'line' },
+      ],
+      period: 'last_24h',
+      live: false,
+    });
+    await page.goto(url('/trends/my/seed-node'));
+    await expect(page.locator('.trends-chip')).toHaveCount(2);
+    const vals = page.locator('.trends-chip b');
+    await expect(vals.first()).toContainText('kW');
+    // site1 resolves to its total meter m01, never to the sum of its children.
+    expect(await vals.nth(0).innerText()).toBe(await vals.nth(1).innerText());
+  });
+
+  test('a doc the builder cannot show opens read-only in the builder: Save is off, Save as keeps a copy, the stored doc is unchanged', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const doc = {
+      schemaVersion: 1,
+      series: [
+        { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', axis: 'left', style: 'step' },
+      ],
+      period: 'last_24h',
+      live: false,
+    };
+    await seedTrend(page, 'seed-node-only', 'Node only', doc);
+    await page.goto(url('/trends/new?doc=seed-node-only'));
+    await expect(
+      page.getByRole('status').filter({ hasText: 'cannot be changed here' }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Save as' })).toBeEnabled();
+    // The viewer says what it does not draw, and offers no builder link.
+    await page.goto(url('/trends/my/seed-node-only'));
+    await expect(page.locator('.trends-warn')).toContainText('Series style step is not drawn');
+    await expect(page.getByRole('link', { name: 'Edit in builder' })).toHaveCount(0);
+    const stored = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), STORE);
+    expect(stored.find((i: { id: string }) => i.id === 'seed-node-only').doc).toEqual(doc);
+  });
+
+  test('a doc that mixes kWh with other quantities is refused with a note, not drawn as a raw counter', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await seedTrend(page, 'seed-mixed', 'Mixed kWh', {
+      schemaVersion: 1,
+      series: [
+        { source: { kind: 'device', id: 'm02' }, tagKey: 'e_act_del', axis: 'left', style: 'line' },
+        { source: { kind: 'device', id: 'm02' }, tagKey: 'p_total', axis: 'right', style: 'line' },
+      ],
+      period: 'last_24h',
+      live: false,
+    });
+    await page.goto(url('/trends/my/seed-mixed'));
+    await expect(page.locator('.trends-warn')).toContainText('mixes kWh with other quantities');
+    await expect(page.locator('#content canvas')).toHaveCount(0);
+  });
+
   test('a missing or invalid saved trend says so', async ({ page }) => {
     await page.goto(url('/trends/my/nope'));
     await expect(page.getByText('no longer exists')).toBeVisible();

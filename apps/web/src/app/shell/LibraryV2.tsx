@@ -16,13 +16,14 @@ import { useLibrarySource, type LibrarySource } from './library/sources';
 
 export { readCollapsed, writeCollapsed };
 
-/** A flat library lists its rows directly; a stored-items folder of a flat library (My trends) opens `/<tab>/my/<id>`. */
-const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =>
-  flat
-    ? folder.id === MY_FOLDER
-      ? `/${tab}/${MY_FOLDER}/${encodeURIComponent(item.id)}`
-      : `/${tab}/${item.id}`
-    : `/${tab}/${folder.id}/${item.id}`;
+/**
+ * A flat library lists its first folder's rows directly (`/<tab>/<id>`); any further folder of a flat library
+ * (My trends, My views) holds stored items and opens `/<tab>/<folder.id>/<id>`.
+ */
+const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem, first = true) =>
+  flat && first
+    ? `/${tab}/${item.id}`
+    : `/${tab}/${folder.id}/${flat ? encodeURIComponent(item.id) : item.id}`;
 
 /**
  * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
@@ -34,7 +35,7 @@ export function afterDeletePath(
   deletedId: string,
   spec: { tab: string; flat: boolean } = { tab: 'dashboards', flat: false },
 ): string {
-  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i);
+  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i, f === folders[0]);
   const own = folders.find((f) => f.id === folderId);
   const sibling = own?.items.find((i) => i.id !== deletedId);
   if (own && sibling) return href(own, sibling);
@@ -176,9 +177,10 @@ export function LibraryV2({
   };
 
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
-    const href = hrefFor(spec.tab, spec.flat, folder, item);
+    const first = folder === folders[0];
+    const href = hrefFor(spec.tab, spec.flat, folder, item, first);
     const active =
-      spec.flat && folder.id !== MY_FOLDER
+      spec.flat && first
         ? route.item === item.id
         : route.folder === folder.id && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;

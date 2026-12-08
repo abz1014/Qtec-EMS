@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { LibraryKind } from '@qtech-ems/contracts';
 import { api } from '@/shared/api/client';
 import { libraryKey } from '@/shared/library/useLibrary';
 import type { UiTab } from '../../uiFlags';
@@ -40,14 +41,21 @@ export function buildSource(tab: UiTab, stored: StoredLibrary): LibrarySource | 
   }
 }
 
+/** Library kind each tab's stored items have (tabs that store nothing are absent). */
+const STORED_KIND: Partial<Record<UiTab, LibraryKind>> = {
+  dashboards: 'dashboard',
+  'saved-reports': 'report',
+  trends: 'trend',
+};
+
 /** Library source for a tab. Dashboards, saved reports and trends read stored items (kind `dashboard` / `report` / `trend`). */
 export function useLibrarySource(tab: UiTab): LibrarySource | null {
-  const kind = tab === 'saved-reports' ? 'report' : tab === 'trends' ? 'trend' : 'dashboard';
+  const kind = STORED_KIND[tab] ?? 'dashboard';
   const q = useQuery({
     queryKey: libraryKey(kind),
     queryFn: ({ signal }) => api.library({ kind }, signal),
     staleTime: 10_000,
-    enabled: tab === 'dashboards' || tab === 'saved-reports' || tab === 'trends',
+    enabled: tab in STORED_KIND,
   });
   return buildSource(
     tab,

@@ -1,6 +1,7 @@
 import {
   PERIOD_PRESETS,
   resolvePeriod,
+  toSiteIso,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   type HierarchyResponse,
@@ -45,12 +46,10 @@ const BUILDER_PERIODS: readonly TrendPeriodId[] = [
   'window',
 ];
 /** Periods whose end is "now": a saved trend of one of these follows the live reading. */
-const LIVE_PERIODS: readonly TrendPeriodId[] = ['last_24h', 'today'];
+const LIVE_PERIODS: readonly TrendPeriodId[] = ['last_24h', 'today', 'this_month'];
 
 /** Epoch ms as an ISO datetime with the site offset (`2026-12-03T21:16:29.123+05:00`); the milliseconds are kept. */
-export function siteIso(ms: number): string {
-  return `${new Date(ms + 5 * 3_600_000).toISOString().slice(0, 23)}+05:00`;
-}
+export const siteIso = (ms: number): string => toSiteIso(ms, true);
 
 /**
  * The `TrendDoc` of a plotted builder state: one device series per meter on the left axis. A custom window is
@@ -129,15 +128,18 @@ export function savedRange(
   return { id: 'window', from: p.from, to, live, shownTo: live ? now : to };
 }
 
-/** One series of a stored doc after its source was resolved to a device that is read. */
+/** One series of a stored doc after its source was resolved. */
 export interface ResolvedSeries {
   /** Index in the doc's series list. */
   index: number;
-  deviceId: string;
+  /** The meter that is read (kWh path), or null when the server resolves the source (`param`). */
+  deviceId: string | null;
   tagKey: string;
   axis: 'left' | 'right';
   /** The doc's label, else the meter or node name. */
   name: string;
+  /** `series=` entry of the `/trends` call: `dev:<id>:<tag>:<axis>` or `node:<id>:<tag>:<axis>`. */
+  param: string;
 }
 
 export interface ResolvedDoc {
@@ -146,34 +148,119 @@ export interface ResolvedDoc {
   dropped: string[];
 }
 
+const retiredIds = (h: HierarchyResponse) => new Set(h.retired.map((r) => r.id));
+
+/** The node's own total meter is retired, so nothing is left to read (a retired meter is never counted). */
+function totalRetired(h: HierarchyResponse, nodeId: string): boolean {
+  const retired = retiredIds(h);
+  return h.nodes.some(
+    (n) =>
+      n.parentId === nodeId &&
+      n.kind === 'meter' &&
+      n.isTotal &&
+      n.deviceId !== null &&
+      retired.has(n.deviceId),
+  );
+}
+
+const names = (h: HierarchyResponse) => {
+  const m = new Map<string, string>();
+  for (const n of h.nodes) if (n.kind === 'meter' && n.deviceId) m.set(n.deviceId, n.name);
+  for (const d of [...h.unassigned, ...h.retired]) if (!m.has(d.id)) m.set(d.id, d.name);
+  return m;
+};
+
+const RETIRED_NOTE = 'retired meter, not shown.';
+const GONE_NOTE = 'no longer exists.';
+
 /**
- * Resolves the sources of a doc against the hierarchy with the shared resolver (`resolveSources`). A device source
- * is read as it is; a node source is read through its total meter (ancestor wins, children are never added
- * to it). Retired and removed devices, and a node with no total meter, are dropped with a note; a retired
- * device is never counted. Nothing is summed here: every series is one meter.
+ * The series of a doc for the `/trends` batch call. The server resolves a node source (`node:<id>:<tag>`) to the
+ * node's total meter, the one resolver the system trends use too; here only what the hierarchy already says is
+ * dropped before the call: a retired device, a retired meter node and a device or node that was removed. Each
+ * gets a visible note, and a retired meter is never read or counted. Nothing is summed: every series is one line.
  */
-export function resolveDoc(doc: TrendDoc, h: HierarchyResponse): ResolvedDoc {
-  const retired = new Set(h.retired.map((r) => r.id));
-  const names = new Map<string, string>();
-  for (const n of h.nodes) if (n.kind === 'meter' && n.deviceId) names.set(n.deviceId, n.name);
-  for (const d of [...h.unassigned, ...h.retired]) if (!names.has(d.id)) names.set(d.id, d.name);
+export function planBatch(doc: TrendDoc, h: HierarchyResponse): ResolvedDoc {
+  const retired = retiredIds(h);
+  const known = names(h);
+  const byId = new Map(h.nodes.map((n) => [n.id, n]));
   const series: ResolvedSeries[] = [];
   const dropped: string[] = [];
   doc.series.forEach((s, index) => {
-    const base = { index, tagKey: s.tagKey, axis: s.axis };
+    const base = { index, tagKey: s.tagKey, axis: s.axis, deviceId: null };
+    const entry = (kind: 'dev' | 'node', id: string) => `${kind}:${id}:${s.tagKey}:${s.axis}`;
     if (s.source.kind === 'device') {
       const id = s.source.id;
-      const name = s.label ?? names.get(id) ?? id;
-      if (retired.has(id)) dropped.push(`${name}: retired meter, not shown.`);
-      else if (!names.has(id)) dropped.push(`${name}: this meter no longer exists.`);
+      const name = s.label ?? known.get(id) ?? id;
+      if (retired.has(id)) dropped.push(`${name}: ${RETIRED_NOTE}`);
+      else if (!known.has(id)) dropped.push(`${name}: this meter ${GONE_NOTE}`);
+      else series.push({ ...base, deviceId: id, name, param: entry('dev', id) });
+      return;
+    }
+    const node = byId.get(s.source.id);
+    const name = s.label ?? node?.name ?? s.source.id;
+    if (!node) dropped.push(`${name}: this node ${GONE_NOTE}`);
+    else if (node.kind === 'meter' && node.deviceId && retired.has(node.deviceId))
+      dropped.push(`${name}: ${RETIRED_NOTE}`);
+    else series.push({ ...base, name, param: entry('node', node.id) });
+  });
+  return { series, dropped };
+}
+
+/** Notes for the series the server could not read (`error` per series of the batch response). */
+export function batchNotes(
+  plan: readonly ResolvedSeries[],
+  doc: TrendDoc,
+  errors: ReadonlyArray<'not_found' | 'no_total_meter' | null>,
+  h: HierarchyResponse,
+): string[] {
+  const out: string[] = [];
+  plan.forEach((p, k) => {
+    const e = errors[k];
+    if (!e) return;
+    const src = doc.series[p.index]!.source;
+    if (e === 'not_found') out.push(`${p.name}: not found.`);
+    else if (src.kind === 'node' && totalRetired(h, src.id))
+      out.push(`${p.name}: its total meter is retired, so it is not shown.`);
+    else out.push(`${p.name}: no total meter, so it cannot be drawn as one line.`);
+  });
+  return out;
+}
+
+/** Whether a doc mixes the energy counter (kWh) with other quantities, which one chart cannot draw. */
+export function mixesKwh(doc: TrendDoc): boolean {
+  const kwh = doc.series.filter((s) => s.tagKey === 'e_act_del').length;
+  return kwh > 0 && kwh < doc.series.length;
+}
+
+/**
+ * Resolves the sources of a kWh doc client side (the energy API reads devices, not nodes) with the shared
+ * resolver: a node is read through its total meter (ancestor wins, children never added to it). Retired and
+ * removed devices, a retired meter node, and a node with no total meter are dropped with a note.
+ */
+export function resolveDoc(doc: TrendDoc, h: HierarchyResponse): ResolvedDoc {
+  const retired = retiredIds(h);
+  const known = names(h);
+  const series: ResolvedSeries[] = [];
+  const dropped: string[] = [];
+  doc.series.forEach((s, index) => {
+    const base = { index, tagKey: s.tagKey, axis: s.axis, param: '' };
+    if (s.source.kind === 'device') {
+      const id = s.source.id;
+      const name = s.label ?? known.get(id) ?? id;
+      if (retired.has(id)) dropped.push(`${name}: ${RETIRED_NOTE}`);
+      else if (!known.has(id)) dropped.push(`${name}: this meter ${GONE_NOTE}`);
       else series.push({ ...base, deviceId: id, name });
       return;
     }
-    const r = resolveSources([s.source.id], h)[0]!;
+    const r = resolveSources([s.source.id], h, { aloneRetired: false })[0]!;
     const name = s.label ?? r.label;
-    if (r.mode === 'unknown') dropped.push(`${name}: this node no longer exists.`);
+    if (r.mode === 'unknown') dropped.push(`${name}: this node ${GONE_NOTE}`);
+    else if (r.retiredExcluded || r.retiredDeviceIds.length > 0)
+      dropped.push(`${name}: ${RETIRED_NOTE}`);
     else if ((r.mode === 'total' || r.mode === 'device') && r.deviceIds.length === 1)
       series.push({ ...base, deviceId: r.deviceIds[0]!, name });
+    else if (totalRetired(h, s.source.id))
+      dropped.push(`${name}: its total meter is retired, so it is not shown.`);
     else dropped.push(`${name}: no total meter, so it cannot be drawn as one line.`);
   });
   return { series, dropped };

@@ -101,17 +101,23 @@ export function useLiveTrendBatch(
     ...(opts.enabled === undefined ? {} : { enabled: opts.enabled }),
     ...(opts.maxPoints === undefined ? {} : { maxPoints: opts.maxPoints }),
   });
-  // The tail starts at the latest point the window read returned and is re-read as time goes on.
-  const lastTs = useMemo(() => {
-    let m = 0;
-    for (const s of base.data?.series ?? [])
-      for (const p of s.points) m = Math.max(m, Date.parse(p.ts));
-    return m;
-  }, [base.data]);
-  const tailFrom = append && lastTs > from ? lastTs : from;
+  // The tail starts at the oldest "last point" of the series, so a series that lags behind is back-filled; a series
+  // with no point yet (or no window read yet) makes it start at the window start.
+  const tailFrom = useMemo(() => {
+    const list = base.data?.series ?? [];
+    if (list.length === 0) return from;
+    let min = Infinity;
+    for (const s of list) {
+      let last = 0;
+      for (const p of s.points) last = Math.max(last, Date.parse(p.ts));
+      if (last === 0) return from;
+      min = Math.min(min, last);
+    }
+    return Math.max(from, min);
+  }, [base.data, from]);
   const tail = useTrendBatch(series, tailFrom, to, {
     live: running,
-    enabled: append && lastTs > 0 && (opts.enabled ?? true),
+    enabled: append && base.data !== undefined && (opts.enabled ?? true),
     maxPoints: 600,
   });
   const data = useMemo(
