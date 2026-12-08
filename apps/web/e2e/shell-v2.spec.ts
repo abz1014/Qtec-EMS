@@ -30,30 +30,41 @@ test.describe('redesign shell', () => {
     expect(seen.networkEntries, 'failed requests').toEqual([]);
   });
 
-  test('with no query every top tab opens the redesign; ?ui=v1 opens the old page; ?ui=reset restores', async ({
+  test('with no query each top tab follows its flag; ?ui=v1 opens the old page and persists; ?ui=reset restores', async ({
     page,
   }) => {
-    // A rollback PR sets flags back to false; this default-mode check then has nothing to assert.
-    test.skip(!Object.values(UI_V2).every(Boolean), 'a tab flag is off (rollback)');
-    const tabs: [string, string][] = [
-      ['/dashboards', '/dashboards/plant-energy/summary'],
-      ['/diagrams', '/diagrams/one-line'],
-      ['/trends', '/trends/site-load'],
-      ['/alarms/active', '/alarms/active'],
-      ['/reports', '/reports/energy-usage'],
-      ['/saved-reports', '/saved-reports'],
+    // [path, flag, where the redesign lands]; a tab whose flag is off (a per-tab rollback) must open the legacy page.
+    const tabs: [string, keyof typeof UI_V2, string][] = [
+      ['/dashboards', 'dashboards', '/dashboards/plant-energy/summary'],
+      ['/diagrams', 'diagrams', '/diagrams/one-line'],
+      ['/trends', 'trends', '/trends/site-load'],
+      ['/alarms/active', 'alarms', '/alarms/active'],
+      ['/reports', 'reports', '/reports/energy-usage'],
+      ['/saved-reports', 'saved-reports', '/saved-reports'],
+      ['/setup', 'setup', '/setup'],
     ];
-    for (const [from, to] of tabs) {
+    for (const [from, flag, to] of tabs) {
       await page.goto(from);
-      await expect(page.getByTestId('shell-v2'), from).toBeVisible();
-      await expect(page, from).toHaveURL(new RegExp(`${to}$`));
+      if (UI_V2[flag]) {
+        await expect(page.getByTestId('shell-v2'), from).toBeVisible();
+        await expect(page, from).toHaveURL(new RegExp(`${to}$`));
+      } else {
+        await expect(page.getByTestId('shell-v2'), from).toHaveCount(0);
+      }
     }
     await page.goto('/dashboards?ui=v1');
     await expect(page.getByTestId('shell-v2')).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Plant Summary');
+    // The override persists for the browser tab: a later navigation with no query stays on v1.
+    await page.goto('/alarms/active');
+    await expect(page.getByTestId('shell-v2')).toHaveCount(0);
     await page.goto('/dashboards?ui=reset');
-    await expect(page.getByTestId('shell-v2')).toBeVisible();
-    await expect(page).toHaveURL(/\/dashboards\/plant-energy\/summary/);
+    if (UI_V2.dashboards) {
+      await expect(page.getByTestId('shell-v2')).toBeVisible();
+      await expect(page).toHaveURL(/\/dashboards\/plant-energy\/summary/);
+    } else {
+      await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    }
   });
 
   test('top tabs and library navigate between real paths', async ({ page }) => {

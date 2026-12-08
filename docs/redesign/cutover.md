@@ -5,7 +5,7 @@ Since the Wave 3 cutover (X3.1b) every tab in `apps/web/src/app/uiFlags.ts` (`UI
 ## What stays available
 
 - `?ui=v1` on any URL switches that browser tab back to the legacy screens. `?ui=v2` forces the redesign. `?ui=reset` clears the override and returns to the default. The override lives in sessionStorage (key `qtech-ui`), so it lasts for the browser tab only.
-- The v1 link builders and v1 routes are untouched, so a revert PR, or a PR that sets one tab flag back to `false`, passes CI. Every e2e spec states its own mode (`test.use({ ui: 'v1' | 'v2' })`).
+- The v1 link builders and v1 routes are untouched, so a revert PR, or a PR that sets one tab flag back to `false`, passes CI. Specs pick their mode in one of two ways: most use the `ui` fixture (`test.use({ ui: 'v1' | 'v2' })` from `e2e/support/test.ts`), and some import `@playwright/test` directly and pass `?ui=v2` in the URL. Specs that create their own browser context do not get the fixture and set the `qtech-ui` sessionStorage key themselves.
 - The sign-in fallback (`safeReturnTo`) is `/`. The `/` route resolves it by the Dashboards flag: Plant Summary in v2, `/dashboards` in v1.
 
 ## Trigger
@@ -28,6 +28,10 @@ To roll back everything, set every flag to `false`. `whats-new` has no legacy sc
 - **Bookmarks to My Dashboards (F6).** Under v1, `/dashboards/my/<id>` falls back to the v1 Plant Summary. A bookmark made in v2 therefore loses its target after a rollback. The saved dashboard document is not lost; it opens again once v2 is back (or from the v1 dashboards workspace, where the document is still stored).
 - **v2-only paths.** Paths that exist only in the redesign (for example `/diagrams/comms`, `/trends/site-load`, `/alarms/unacked`) are sent to `/dashboards` by `V2Only` under v1.
 - **Unknown dashboard items.** In v2, an unknown `/dashboards/<folder>/<item>` redirects to Plant Summary (F7). Under v1 it keeps showing the legacy dashboards page.
+
+- **Saved trends and alarm views.** They have no v1 screen. After a rollback, `/trends/my/:id` and `/alarms/views/:id` go to `/dashboards` (`V2Only` fallback). The saved documents are kept and open again once v2 is back.
+- **Redesign gadgets in a v1 dashboard (data compatibility check).** A dashboard saved or copied in v2 can hold gadget types that v1 does not know (for example `sankey`, `cost_total`). Checked in X3.1b: the v1 `DashboardRenderer` does not crash; each such gadget draws a neutral card titled "Shown in the new interface" (no alert), and the other gadgets render normally. Covered by a vitest in `DashboardRenderer.test.tsx`. Nothing is deleted from the document.
+- **Tabs left open across the cutover deploy.** A browser tab that still runs the old bundle asks for chunk files that no longer exist. The app reloads once on `vite:preloadError` (guarded by the `qtech-chunk-reload` sessionStorage flag) and shows a reload button on route errors.
 
 ## Wave 4 gate
 

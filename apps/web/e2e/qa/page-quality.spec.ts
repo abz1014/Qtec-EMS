@@ -32,6 +32,9 @@ import {
  * Roles come from the mock API (`ems.mock.role`). QA_ROLES=viewer,admin narrows the run. QA_LIVE=1 runs
  * against the real API (AUTH=off, so a single engineer-equivalent role); see scripts/run-qa-live.mjs.
  */
+// ROUTES are the legacy (v1) pages; the v2 pages are covered by the fidelity and v2 specs.
+test.use({ ui: 'v1' });
+
 const allowlist = loadAllowlist();
 const LIVE = process.env.QA_LIVE === '1';
 const wanted = (process.env.QA_ROLES ?? '').split(',').filter(Boolean) as Role[];

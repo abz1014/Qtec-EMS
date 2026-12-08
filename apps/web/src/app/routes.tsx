@@ -10,6 +10,7 @@ import { setupRoutes } from '@/features/setup/routes';
 import { AuthRoot, RequireAuth } from './auth';
 import { lazyPage } from '@/shared/lazy';
 import { RouteSkeleton } from '@/design';
+import { RouteError } from './chunkReload';
 import { Shell } from './Shell';
 import { V2Switch } from './shell/V2Switch';
 import { HomeRedirect, ToV2Device, ToV2WithQuery } from './shell/V2Redirects';
@@ -64,6 +65,7 @@ export const legacyRedirects: RouteObject[] = [
 export const appRoutes: RouteObject[] = [
   {
     element: <AuthRoot />,
+    errorElement: <RouteError />,
     children: [
       {
         path: '/login',
