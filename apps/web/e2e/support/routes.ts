@@ -50,6 +50,14 @@ export const ROUTES: AppRoute[] = [
  * rendered pages (several are `sr-only`). Pages with no v2 version (hierarchy, settings, alarm rules, users,
  * account) render their legacy content inside the v2 shell until Wave 4.
  */
+/**
+ * The two stored library items the QA routes open. Ids are fixed uuids (the API only stores uuid ids, so a readable
+ * id cannot exist on the real-API run). The mock library fixture (mock/handlers/library.ts) and `qa:live`
+ * (scripts/run-qa-live.mjs) both seed these ids with these names, so the headings match in both runs.
+ */
+export const QA_ALARM_VIEW = { id: '5eeda000-0000-4000-8000-00000000a001', name: 'QA alarm view' };
+export const QA_TREND = { id: '5eed1000-0000-4000-8000-000000000001', name: 'QA saved trend' };
+
 export const V2_ROUTES: AppRoute[] = [
   { name: 'whats-new', path: '/whats-new', heading: "What's New" },
   { name: 'plant-summary', path: '/dashboards/plant-energy/summary', heading: 'Plant Summary' },
@@ -60,9 +68,14 @@ export const V2_ROUTES: AppRoute[] = [
   { name: 'site-load', path: '/trends/site-load', heading: 'Site Load' },
   { name: 'energy-by-meter', path: '/trends/energy-meter', heading: 'Energy by Meter' },
   { name: 'trend-builder', path: '/trends/new', heading: 'New trend' },
+  { name: 'saved-trend', path: `/trends/my/${QA_TREND.id}`, heading: QA_TREND.name },
   { name: 'alarms-active', path: '/alarms/active', heading: 'Active' },
   { name: 'alarms-history', path: '/alarms/history', heading: 'History' },
   { name: 'alarms-events', path: '/alarms/events', heading: 'System Events' },
+  { name: 'alarms-incidents', path: '/alarms/incidents', heading: 'Incidents' },
+  { name: 'alarms-unacked', path: '/alarms/unacked', heading: 'Unacknowledged' },
+  { name: 'alarms-priority', path: '/alarms/priority', heading: 'By Priority' },
+  { name: 'alarm-view', path: `/alarms/views/${QA_ALARM_VIEW.id}`, heading: QA_ALARM_VIEW.name },
   { name: 'energy-usage', path: '/reports/energy-usage', heading: 'Energy Usage' },
   { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
   { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },

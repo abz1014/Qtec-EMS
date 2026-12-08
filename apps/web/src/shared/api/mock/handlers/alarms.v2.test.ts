@@ -73,18 +73,21 @@ beforeEach(() => {
 });
 
 describe('GET /alarms (v2 mock)', () => {
-  it('views: active = state active; unacked = not acknowledged (cleared included); recent = all; system health', async () => {
+  it('views: active = state active; unacked = not acknowledged (cleared included); recent (from the epoch) = all; system health', async () => {
     expect((await list('?view=active')).items.map((a) => a.id).sort()).toEqual(['a1', 'a2', 'h1']);
     expect((await list('?view=unacked')).items.map((a) => a.id).sort()).toEqual(['a1', 'c1', 'h1']);
-    expect((await list('?view=recent')).items.map((a) => a.id).sort()).toEqual([
-      'a1',
-      'a2',
-      'c1',
-      'c2',
-      'h1',
-    ]);
+    expect(
+      (await list('?view=recent&from=1970-01-01T00:00:00Z')).items.map((a) => a.id).sort(),
+    ).toEqual(['a1', 'a2', 'c1', 'c2', 'h1']);
     expect((await list('?view=system_health')).items.map((a) => a.id)).toEqual(['h1']);
     expect((await list('?view=recent&shelved=include')).items.map((a) => a.id)).toContain('s1');
+  });
+  it('recent without from is the last 24 h, like the API; an early from shows older alarms', async () => {
+    store.push(alarm({ id: 'old', priority: 'low', startedAt: '2026-11-01T08:00:00Z' }));
+    expect((await list('?view=recent')).items.map((a) => a.id)).not.toContain('old');
+    expect(
+      (await list('?view=recent&from=1970-01-01T00:00:00.000Z')).items.map((a) => a.id),
+    ).toContain('old');
   });
   it('filters: priority, kind, device, text, from; newest first', async () => {
     expect((await list('?view=recent&priority=high')).items.map((a) => a.id)).toEqual([
