@@ -12,7 +12,7 @@ import {
   alarmMessage,
   areaOf,
   fmtIsoDateTime,
-  fmtOccurrence,
+  fmtOccurrences,
   fmtValueVsLimit,
   isAcked,
   kindLabel,
@@ -110,7 +110,7 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           <dd>{fmtIsoDateTime(a.startedAt)}</dd>
           <dt>Last pick-up</dt>
           <dd>
-            {fmtIsoDateTime(a.lastPickupAt)} ({fmtOccurrence(a.occurrences)} of this rule on this
+            {fmtIsoDateTime(a.lastPickupAt)} ({fmtOccurrences(a.occurrences)} of this rule on this
             meter)
           </dd>
           <dt>Cleared</dt>

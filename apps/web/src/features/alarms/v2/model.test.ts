@@ -11,7 +11,7 @@ import {
   DEFAULT_TOOLBAR,
   fmtDateTime,
   fmtDuration,
-  fmtOccurrence,
+  fmtOccurrences,
   fmtValueVsLimit,
   groupByPriority,
   ALL_AVAILABLE_FROM,
@@ -162,18 +162,12 @@ describe('cell text (mockup formats)', () => {
       ),
     ).toBe('989.6 kW vs 990.0 kW');
   });
-  it('occurrence text counts occurrences, not pick-ups (X3Q-P3-05)', () => {
-    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(fmtOccurrence)).toEqual([
-      '1st occurrence',
-      '2nd occurrence',
-      '3rd occurrence',
-      '4th occurrence',
-      '11th occurrence',
-      '12th occurrence',
-      '13th occurrence',
-      '21st occurrence',
-      '22nd occurrence',
-      '101st occurrence',
+  it('occurrence text is a count of this rule on this meter, not an ordinal (X3Q-P3-05)', () => {
+    expect([1, 2, 4, 0].map(fmtOccurrences)).toEqual([
+      '1 occurrence',
+      '2 occurrences',
+      '4 occurrences',
+      '1 occurrence',
     ]);
   });
   it('area is the node above the meter', () => {

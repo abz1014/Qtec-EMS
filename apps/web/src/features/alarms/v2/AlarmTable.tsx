@@ -11,7 +11,7 @@ import {
   areaOf,
   fmtDateTime,
   fmtIsoDateTime,
-  fmtOccurrence,
+  fmtOccurrences,
   fmtValueVsLimit,
   groupByPriority,
   isAcked,
@@ -91,7 +91,7 @@ function Row({
         {a.occurrences > 1 && (
           <span
             className="alarms-occ"
-            title={`${fmtOccurrence(a.occurrences)} of this rule on this meter, last pick-up ${fmtIsoDateTime(a.lastPickupAt)}`}
+            title={`${fmtOccurrences(a.occurrences)} of this rule on this meter, last pick-up ${fmtIsoDateTime(a.lastPickupAt)}`}
           >
             ×{a.occurrences}
           </span>

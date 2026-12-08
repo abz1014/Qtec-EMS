@@ -204,17 +204,12 @@ export function fmtDuration(
 }
 
 /**
- * "4th occurrence". `occurrences` counts the alarms of this rule on this meter (the API's per-key count, kept across
- * restarts), not the pick-ups of one alarm, so the text says what it counts (X3Q-P3-05).
+ * "4 occurrences". `occurrences` is the total for this rule on this meter (the API's per-key count, which also
+ * counts re-arm pick-ups), not the pick-ups of one alarm, so it is shown as a count (X3Q-P3-05).
  */
-export function fmtOccurrence(n: number): string {
+export function fmtOccurrences(n: number): string {
   const k = Math.max(1, Math.round(n));
-  const last2 = k % 100;
-  const suffix =
-    last2 >= 11 && last2 <= 13
-      ? 'th'
-      : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[k % 10] ?? 'th');
-  return `${k}${suffix} occurrence`;
+  return `${k} occurrence${k === 1 ? '' : 's'}`;
 }
 
 const dpFor = (unit: string) => (unit === 'Hz' ? 2 : unit === 'kW' ? 0 : unit === 'V' ? 1 : 2);

@@ -466,7 +466,7 @@ describe('drawer mini trend', () => {
     trendsAnswer = answer('mtr-13', 'p_total', 'kW');
     await openDrawer('c4', 'Comm lost mtr-13');
     const dlg = screen.getByRole('dialog');
-    expect(dlg).toHaveTextContent('4th occurrence of this rule on this meter');
+    expect(dlg).toHaveTextContent('4 occurrences of this rule on this meter');
     expect(dlg).not.toHaveTextContent('4 pick-ups');
   });
   it('a demand alarm stays on the site trend by the hierarchy site node id, not the alarm site id, and not its first incomer', async () => {

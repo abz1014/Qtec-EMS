@@ -58,6 +58,21 @@ describe('eventsFromCommAlarms', () => {
     ]);
     expect(other).toHaveLength(1);
   });
+  it('a user named "system" acknowledging later does not hide the "restored" line', () => {
+    const out = eventsFromCommAlarms([
+      comm({
+        id: 'c5',
+        state: 'cleared',
+        startedAt: '2026-12-08T16:00:00Z',
+        clearedAt: '2026-12-08T16:04:00Z',
+        detail: {},
+        acknowledgedAt: '2026-12-08T16:09:00Z',
+        acknowledgedBy: 'system',
+        ackNote: 'closed at start-up: checked by hand',
+      }),
+    ]);
+    expect(out.map((x) => x.text)).toContain('Communication restored: Lighting & Office');
+  });
   it('a real recovery still reads "restored"', () => {
     const out = eventsFromCommAlarms([
       comm({

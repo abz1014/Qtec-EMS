@@ -78,11 +78,17 @@ function eventTime(
  * system acknowledgement the start-up close leaves ("closed at start-up: ...").
  */
 function closedWithoutRecovery(
-  a: Pick<AlarmV2Dto, 'detail' | 'ackNote' | 'acknowledgedBy'>,
+  a: Pick<AlarmV2Dto, 'detail' | 'ackNote' | 'acknowledgedBy' | 'acknowledgedAt' | 'clearedAt'>,
 ): boolean {
   const reason = a.detail?.['clearReason'];
   if (typeof reason === 'string' && reason !== '') return true;
-  return a.acknowledgedBy === 'system' && (a.ackNote ?? '').startsWith('closed at start-up');
+  // the start-up close acknowledges at the very instant it clears; a user named "system" cannot match that
+  return (
+    a.acknowledgedBy === 'system' &&
+    (a.ackNote ?? '').startsWith('closed at start-up') &&
+    a.acknowledgedAt !== null &&
+    a.acknowledgedAt === a.clearedAt
+  );
 }
 
 /**
