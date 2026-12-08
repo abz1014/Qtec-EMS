@@ -1,4 +1,9 @@
-import { PERMISSIONS, ROLES, hasPermission, type Role } from '@qtech-ems/contracts';
+import {
+  PERMISSIONS,
+  ROLES,
+  hasPermission,
+  type Role,
+} from '../../../packages/contracts/src/permissions';
 import { freezeMockupClock } from './support/clock';
 import { expect, test, type Page } from './support/test';
 import { settle } from './support/watch';
