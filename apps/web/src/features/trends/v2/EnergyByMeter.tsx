@@ -133,7 +133,11 @@ export function EnergyByMeter() {
       <Toolbar
         period={period}
         onPeriod={(id) => setPeriod(id as TrendPeriodId)}
-        options={legacy.window ? [['window', 'Custom window'], ...TREND_PERIODS] : TREND_PERIODS}
+        options={[
+          ...(legacy.window ? ([['window', 'Custom window']] as const) : []),
+          ...(legacy.period === 'this_month' ? ([['this_month', 'This month']] as const) : []),
+          ...TREND_PERIODS,
+        ]}
         live={range.live}
         csvDisabled={!hasData}
         onCsv={() => saveCsv(csv())}

@@ -16,8 +16,14 @@ import { useLibrarySource, type LibrarySource } from './library/sources';
 
 export { readCollapsed, writeCollapsed };
 
-const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =>
-  flat ? `/${tab}/${item.id}` : `/${tab}/${folder.id}/${item.id}`;
+/**
+ * A flat library lists its first folder's rows directly (`/<tab>/<id>`); any further folder of a flat library
+ * (My trends, My views) holds stored items and opens `/<tab>/<folder.id>/<id>`.
+ */
+const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem, first = true) =>
+  flat && first
+    ? `/${tab}/${item.id}`
+    : `/${tab}/${folder.id}/${flat ? encodeURIComponent(item.id) : item.id}`;
 
 /**
  * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
@@ -29,7 +35,7 @@ export function afterDeletePath(
   deletedId: string,
   spec: { tab: string; flat: boolean } = { tab: 'dashboards', flat: false },
 ): string {
-  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i);
+  const href = (f: LibFolder, i: LibItem) => hrefFor(spec.tab, spec.flat, f, i, f === folders[0]);
   const own = folders.find((f) => f.id === folderId);
   const sibling = own?.items.find((i) => i.id !== deletedId);
   if (own && sibling) return href(own, sibling);
@@ -171,10 +177,12 @@ export function LibraryV2({
   };
 
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
-    const href = hrefFor(spec.tab, spec.flat, folder, item);
-    const active = spec.flat
-      ? route.item === item.id
-      : route.folder === folder.id && route.item === item.id;
+    const first = folder === folders[0];
+    const href = hrefFor(spec.tab, spec.flat, folder, item, first);
+    const active =
+      spec.flat && first
+        ? route.item === item.id
+        : route.folder === folder.id && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;
     const key = `${folder.id}/${item.id}`;
     const editing = renaming?.key === key;
@@ -241,7 +249,18 @@ export function LibraryV2({
       );
       return rows.length ? rows : <div className="lib-empty">No matches</div>;
     }
-    if (spec.flat) return folders[0]!.items.map((item, i) => row(folders[0]!, item, i));
+    if (spec.flat)
+      // The first folder is the library itself; a further one (My trends) is set off by its name.
+      return folders.flatMap((f, fi) => [
+        ...(fi > 0
+          ? [
+              <div key={`group-${f.id}`} className="lib-group-name">
+                {f.name}
+              </div>,
+            ]
+          : []),
+        ...f.items.map((item, i) => row(f, item, i)),
+      ]);
     if (level === 'folders') {
       return folders.map((f) => (
         <div
@@ -389,7 +408,7 @@ export function LibraryV2({
       </div>
       {confirmDel && (
         <ConfirmDialog
-          title="Delete dashboard"
+          title={spec.tab === 'trends' ? 'Delete trend' : 'Delete dashboard'}
           message={`Delete "${confirmDel.name}"? This cannot be undone.`}
           confirmLabel="Delete"
           onCancel={() => setConfirmDel(null)}
