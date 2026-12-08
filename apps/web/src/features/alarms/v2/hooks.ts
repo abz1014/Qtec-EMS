@@ -2,9 +2,11 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
 import { useAlarmStore } from '@/shared/alarms';
+import { isCountedAd3 } from '@/shared/alarms/counts';
 import { alarmsV2Api } from './api';
 import type { AlarmV2Dto } from './contract';
 import {
+  ALL_AVAILABLE_FROM,
   buildListQuery,
   listRefetchInterval,
   type AlarmsPageDef,
@@ -36,19 +38,29 @@ export function useAlarmList(
 }
 
 /**
- * Active alarms per meter, from the list the Active page reads (`GET /alarms?view=active`: suppressed and
- * shelved ones are left out by the API), so a count beside a meter always matches that page (X3Q-P1-18).
- * One page of at most 1000, the API's cap. Alarm frames invalidate `['alarms']`.
+ * Alarms per meter under the AD-B3 rule that the Comms page and the H/M/L counters use: active, or cleared and
+ * not yet acknowledged; info, suppressed and shelved ones do not count (`isCountedAd3`). Reads the `active` and
+ * `unacked` lists (at most 1000 each, the API's cap), de-duplicated by id, as the topology service does
+ * (X3Q-P1-18). Alarm frames invalidate `['alarms']`.
  */
 export function useActiveAlarmsByDevice() {
   const refetchInterval = useAlarmListPoll();
   return useQuery({
     queryKey: ['alarms', 'v2', 'active-by-device'] as const,
     queryFn: async ({ signal }) => {
-      const r = await alarmsV2Api.list({ view: 'active', limit: 1000 }, signal);
+      const [active, unacked] = await Promise.all([
+        alarmsV2Api.list({ view: 'active', limit: 1000 }, signal),
+        alarmsV2Api.list({ view: 'unacked', limit: 1000 }, signal),
+      ]);
+      const now = Date.now();
+      const seen = new Set<string>();
       const byDevice = new Map<string, number>();
-      for (const a of r.items)
-        if (a.deviceId) byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + 1);
+      for (const a of [...active.items, ...unacked.items]) {
+        if (seen.has(a.id)) continue;
+        seen.add(a.id);
+        if (!a.deviceId || !isCountedAd3(a, now)) continue;
+        byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + 1);
+      }
       return byDevice;
     },
     refetchInterval,
@@ -125,9 +137,13 @@ export function useSystemEvents() {
   const comm = useQuery({
     queryKey: ['alarms', 'v2', 'events-comm'] as const,
     queryFn: ({ signal }) =>
-      // `recent` (last 24 h), not `system_health`: that view keeps only active or unacknowledged alarms,
-      // so a communication loss that cleared and was acknowledged would drop out of the event list.
-      alarmsV2Api.list({ view: 'recent', limit: 100, kind: 'comm_loss' }, signal),
+      // `recent`, not `system_health`: that view keeps only active or unacknowledged alarms, so a communication
+      // loss that cleared and was acknowledged would drop out. `recent` alone is the last 24 h, so the explicit
+      // early `from` keeps an outage that started days ago (as the History page's "All available").
+      alarmsV2Api.list(
+        { view: 'recent', limit: 100, kind: 'comm_loss', from: ALL_AVAILABLE_FROM },
+        signal,
+      ),
     refetchInterval,
   });
   return { events, comm };

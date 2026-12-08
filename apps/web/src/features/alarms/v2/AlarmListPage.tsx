@@ -66,7 +66,7 @@ export function AlarmListPage({
   const live = useLiveIndicator();
   const headerStore = useAlarmCounts();
   // The header counters link here with `?priority=high` (X3Q-P1-04): the chips follow that query.
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   const urlPriority = initial ? '' : (search.get('priority') ?? '');
   const [toolbar, setToolbar] = useState<ToolbarState>(
     initial?.toolbar ?? { ...DEFAULT_TOOLBAR, priority: parsePriorityParam(urlPriority) },
@@ -181,7 +181,20 @@ export function AlarmListPage({
     <>
       <AlarmToolbar
         value={toolbar}
-        onChange={setToolbar}
+        onChange={(t) => {
+          setToolbar(t);
+          // Keep `?priority=` equal to the chips, so a counter link clicked again changes them again.
+          if (!initial && t.priority.join(',') !== (search.get('priority') ?? ''))
+            setSearch(
+              (p) => {
+                const n = new URLSearchParams(p);
+                if (t.priority.length) n.set('priority', t.priority.join(','));
+                else n.delete('priority');
+                return n;
+              },
+              { replace: true },
+            );
+        }}
         history={page.id === 'history'}
         countText={countText}
         live={live}

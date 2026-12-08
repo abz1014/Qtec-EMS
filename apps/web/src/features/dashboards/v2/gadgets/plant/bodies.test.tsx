@@ -105,7 +105,14 @@ function serve(w: World = {}) {
       ),
       counts: { high: 0, medium: 0, low: 0, unacknowledged: 0 },
     }),
-    '/alarms': () => ({ items: w.alarms ?? [], nextCursor: null, counts: {} }),
+    '/alarms': (u) => {
+      const view = u.searchParams.get('view');
+      const items = (w.alarms ?? []).filter((a) => {
+        const x = a as { state: string; acknowledgedAt?: string | null };
+        return view === 'unacked' ? !x.acknowledgedAt : x.state === 'active';
+      });
+      return { items, nextCursor: null, counts: {} };
+    },
   };
   calls = stubApi(routes);
   return hierarchy(nodes);
@@ -391,6 +398,9 @@ describe('Meter Status', () => {
         { id: 'd1', deviceId: 'a1', priority: 'medium', state: 'active', kind: 'data_health' },
         { id: 'd2', deviceId: 'a1', priority: 'medium', state: 'active', kind: 'data_health' },
         { id: 'd3', deviceId: 'a2', priority: 'medium', state: 'active', kind: 'data_health' },
+        // info never counts; cleared but not acknowledged still does (AD-B3, as Comms and the H/M/L counters)
+        { id: 'd4', deviceId: 'inc', priority: 'info', state: 'active', kind: 'data_health' },
+        { id: 'd5', deviceId: 'a2', priority: 'low', state: 'cleared', kind: 'data_health' },
       ],
     });
     renderBody(
@@ -405,7 +415,7 @@ describe('Meter Status', () => {
         .getAllByRole('cell')
         .at(-1)!;
     expect(cell('a1')).toHaveTextContent('2');
-    expect(cell('a2')).toHaveTextContent('1');
+    expect(cell('a2')).toHaveTextContent('2');
     expect(cell('inc')).toHaveTextContent('0');
   });
   it('an area pick lists every enabled meter below it', async () => {

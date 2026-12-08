@@ -81,7 +81,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
   const alarms = useActiveAlarmsByDevice();
 
   const rows = useMemo(() => {
-    if (!devices.data || !overview.data) return null;
+    if (!devices.data || !overview.data || alarms.isPending) return null;
     const idx = h.index;
     const parentOf = new Map<string, string>();
     if (idx)
@@ -114,6 +114,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
     h.index,
     alarms.data,
     alarms.isError,
+    alarms.isPending,
     doc.sources.length,
     sources.groups,
     today,

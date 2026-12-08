@@ -238,6 +238,12 @@ describe('priority query (X3Q-P1-04)', () => {
     );
     expect(screen.getByRole('button', { name: /Medium/ })).toHaveAttribute('aria-pressed', 'false');
     await waitFor(() => expect(calls.at(-1)?.query.get('priority')).toBe('high'));
+    // un-pressing the chip clears the query too, so the next counter click presses it again
+    fireEvent.click(screen.getByRole('button', { name: /High/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /High/ })).toHaveAttribute('aria-pressed', 'false'),
+    );
+    expect(screen.getByRole('button', { name: /Medium/ })).toHaveAttribute('aria-pressed', 'false');
   });
 });
 
@@ -595,6 +601,19 @@ describe('system events', () => {
         acknowledgedAt: '2026-12-03T01:02:00Z',
       }),
     );
+    // Active for 3 days: older than the 24 h of the `recent` view without an explicit `from`.
+    store.push(
+      alarm({
+        id: 'h3',
+        category: 'system_health',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        deviceName: 'Old Pump',
+        priority: 'high',
+        startedAt: '2026-11-30T10:00:00Z',
+        lastPickupAt: '2026-11-30T10:00:00Z',
+      }),
+    );
     boot('operator', '/alarms/events');
     await screen.findByRole('heading', { level: 2, name: 'System Events' });
     expect(await screen.findByText('Communication failed: Cooling Fan B3')).toBeInTheDocument();
@@ -602,7 +621,8 @@ describe('system events', () => {
     expect(screen.getByText('Communication failed: Chiller 2')).toBeInTheDocument();
     expect(screen.getByText('Collector service started')).toBeInTheDocument();
     expect(screen.getByText('Meter counter reset detected (m06)')).toBeInTheDocument();
-    expect(screen.getByText('5 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
+    expect(await screen.findByText('Communication failed: Old Pump')).toBeInTheDocument();
+    expect(screen.getByText('6 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
     fireEvent.change(screen.getByLabelText('Event category'), { target: { value: 'Service' } });
     expect(screen.getByText('1 events')).toBeInTheDocument();
   });
