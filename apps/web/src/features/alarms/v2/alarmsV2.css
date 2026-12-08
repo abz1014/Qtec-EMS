@@ -538,3 +538,12 @@
 .alarms-wrap .alarms-noack {
   padding: 2px 0 4px;
 }
+
+/* Phone (390 px): the visually-hidden header text inside the table is absolutely positioned; without a positioned
+   scroll container it escapes to the gadget and makes it report clipped content. 768 px and wider are untouched. */
+@media (max-width: 767px) {
+  .alarms-scroll,
+  .alarms-wrap.alarms-flow {
+    position: relative;
+  }
+}
