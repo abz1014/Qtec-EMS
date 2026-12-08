@@ -267,8 +267,19 @@ describe('cost e2e', () => {
       expect(both.body.warnings.join(' ')).toMatch(/not added again/);
       const old = await call('viewer', 'GET', q('&nodeIds=m-old'));
       expect(old.status).toBe(200);
+      // a retired meter chosen alone shows its own cost (owner 2026-12-08), with a warning; the seeded mtr-11 has no
+      // e_act_del tag, so there is no energy to price
       expect(old.body.offpeakKwh).toBeNull();
-      expect(old.body.warnings.join(' ')).toMatch(/no active meter/);
+      expect(old.body.warnings.join(' ')).toMatch(/meter mtr-11 is retired; showing its own cost/);
+      expect(old.body.warnings.join(' ')).not.toMatch(/no active meter/);
+      // never counted in a sum: with another meter it adds nothing and raises no retired warning
+      const main = await call('viewer', 'GET', q('&nodeIds=main'));
+      const mixed = await call('viewer', 'GET', q('&nodeIds=main,m-old'));
+      expect(mixed.body.totals.total).toBe(main.body.totals.total);
+      expect(mixed.body.warnings.join(' ')).not.toMatch(/retired/);
+      // nor under a node: the area holding it is priced without it
+      const area = await call('viewer', 'GET', q('&nodeIds=area-1'));
+      expect(area.body.warnings.join(' ')).not.toMatch(/mtr-11/);
     });
 
     it('unknown node is 404', async () => {
