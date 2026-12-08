@@ -92,6 +92,28 @@ test.describe('390 px: no horizontal page overflow', () => {
   }
 });
 
+test('device tabs scroll inside their row and trend-builder checkboxes are 24 px at 390 px', async ({
+  page,
+}) => {
+  await page.goto('/diagrams/device/mtr-10');
+  const tabs = page.locator('.dv-tabs');
+  await expect(tabs).toBeVisible();
+  const fits = await tabs.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(fits.sw, 'tab row scrolls within the page').toBeGreaterThan(fits.cw);
+  const gadget = await page
+    .locator('.gadget.dv')
+    .evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(gadget.sw, 'device gadget clips nothing').toBeLessThanOrEqual(gadget.cw);
+
+  await page.goto('/trends/new');
+  const boxes = page.locator('.trends-mrow input[type="checkbox"]');
+  await expect(boxes.first()).toBeVisible();
+  for (const box of await boxes.all()) {
+    const r = (await box.boundingBox())!;
+    expect(Math.min(r.width, r.height), 'checkbox size (px)').toBeGreaterThanOrEqual(24);
+  }
+});
+
 test('Plant Summary KPI and weather gadgets are not clipped at 390 px', async ({ page }) => {
   await page.goto('/dashboards/plant-energy/summary');
   await expect(page.locator('.sum-kpi').first()).toBeVisible();

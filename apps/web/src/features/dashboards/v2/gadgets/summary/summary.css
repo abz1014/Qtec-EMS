@@ -189,7 +189,7 @@
   .ems-grid:has(.sum-kpi, .sum-wx) {
     grid-template-columns: minmax(0, 1fr) !important;
     grid-template-rows: none !important;
-    grid-auto-rows: minmax(250px, auto);
+    grid-auto-rows: minmax(290px, auto);
   }
   .ems-grid:has(.sum-kpi, .sum-wx) > .ems-cell {
     grid-column: 1 / span 1 !important;
