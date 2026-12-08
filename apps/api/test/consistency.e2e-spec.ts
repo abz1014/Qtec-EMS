@@ -24,7 +24,7 @@ import { Fixture, createFixture } from './db-fixture';
  * `apps/web/e2e/consistency.spec.ts`). The same quantity read through different endpoints must give the same number.
  *
  * Meter-selection rules under test (owner, binding): an empty selection is the site total; an ancestor and its
- * descendant are never summed; retired meters are never counted; a duplicate live Total counts once (#175). Nothing
+ * descendant are never summed; retired meters are never counted in a sum (a sole retired selection shows its own, 2026-12-08); a duplicate live Total counts once (#175). Nothing
  * below depends on what a load is called: the tree is plain ids, and every expected number is `rate x minutes`.
  *
  * Seeded tree (rate = Wh per minute of the e_act_del counter; every counter is linear, one reading per minute):
@@ -399,9 +399,14 @@ describe('consistency e2e (API half of X3.2)', () => {
       // cost
       const areaB = await cost(D1, 'area-b');
       close(costKwh(areaB), kwh(RATE.b1, D1.minutes));
+      // a retired meter chosen alone shows its own cost (2026-12-08), with a warning; no sum ever counts it
       const old = await cost(D1, 'b-old');
-      expect(old.offpeakKwh).toBeNull();
-      expect(old.warnings.join(' ')).toMatch(/no active meter/);
+      close(costKwh(old), kwh(RATE.old, D1.minutes));
+      expect(old.warnings.join(' ')).toMatch(/meter d-old is retired; showing its own cost/);
+      expect(old.warnings.join(' ')).not.toMatch(/no active meter/);
+      const both = await cost(D1, 'b-old,b1');
+      close(costKwh(both), kwh(RATE.b1, D1.minutes));
+      expect(both.warnings.join(' ')).not.toMatch(/retired/);
       // the alarm scope resolver
       const resolver = app.get(ScopeResolver, { strict: false });
       const dir = await resolver.directory('s1');

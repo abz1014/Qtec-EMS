@@ -47,11 +47,28 @@ describe('resolveCostDevices', () => {
       'd-old',
       'd-tf',
     ]);
-    expect(resolveCostDevices(tree, [{ id: 'd-1' }], ['m1']).deviceIds).toEqual([]);
+    expect(resolveCostDevices(tree, [{ id: 'd-1' }], ['m1', 'm2']).deviceIds).toEqual(['d-2']);
     expect(resolveCostDevices(tree, [{ id: 'd-hall' }], ['hall']).deviceIds).toEqual([
       'd-1',
       'd-2',
     ]);
+  });
+  it('a sole retired meter shows its own cost, with a warning', () => {
+    const r = resolveCostDevices(tree, [{ id: 'd-1' }], ['m1']);
+    expect(r.deviceIds).toEqual(['d-1']);
+    expect(r.warnings).toEqual(['meter d-1 is retired; showing its own cost']);
+  });
+  it('a retired meter in a multi-select is excluded', () => {
+    const r = resolveCostDevices(tree, [{ id: 'd-1' }], ['m1', 'm2']);
+    expect(r.deviceIds).toEqual(['d-2']);
+    expect(r.warnings).toEqual([]);
+    expect(resolveCostDevices(tree, [{ id: 'd-1' }], ['m1', 'old']).deviceIds).toEqual(['d-old']);
+  });
+  it('a retired meter under a node is excluded', () => {
+    const t = tree.filter((x) => x.id !== 'hall-tot');
+    const r = resolveCostDevices(t, [{ id: 'd-1' }], ['hall']);
+    expect(r.deviceIds).toEqual(['d-2']);
+    expect(r.warnings).toEqual([]);
   });
   it('reports unknown ids', () => {
     expect(resolveCostDevices(tree, [], ['nope']).unknownIds).toEqual(['nope']);
