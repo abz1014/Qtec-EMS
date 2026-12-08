@@ -9,6 +9,7 @@ import {
   lastIdx,
   maxPointsFor,
   parseAlarmLink,
+  parseLegacyQuery,
   rangeSubtitle,
   trendRange,
 } from './model';
@@ -141,5 +142,119 @@ describe('helpers', () => {
     const t = [0, 10, 20, 30, 40];
     expect(indexSpan(t, 12, 28)).toEqual([1, 3]);
     expect(indexSpan([], 0, 1)).toBeNull();
+  });
+});
+
+describe('parseLegacyQuery (v1 link parameters)', () => {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const AT = Date.UTC(2026, 11, 3, 8, 30);
+  const power = (q: string) => parseLegacyQuery('power', q, NOW);
+  const energy = (q: string) => parseLegacyQuery('energy', q, NOW);
+
+  it.each([
+    ['kw', 'kw'],
+    ['v', 'vln'],
+    ['a', 'i'],
+    ['hz', 'hz'],
+    ['pf', 'pf'],
+    ['kwh', null],
+    ['constructor', null],
+    ['', null],
+  ])('power qty=%s -> %s', (qty, want) => {
+    expect(power(`qty=${qty}`).qty).toBe(want);
+  });
+
+  it('power meters: comma list, trimmed, de-duplicated, empty ignored', () => {
+    expect(power('meters=mtr-1,%20mtr-2,mtr-1,,').meters).toEqual(['mtr-1', 'mtr-2']);
+    expect(power('').meters).toEqual([]);
+  });
+
+  it('power at is a +/- 1 h window (ISO and epoch ms)', () => {
+    for (const at of [iso(AT), String(AT)]) {
+      const r = power(`at=${at}`);
+      expect(r.period).toBe('window');
+      expect(r.window).toEqual({ from: AT - H, to: AT + H });
+    }
+  });
+
+  it('power from+to ISO is the window; at wins over from+to', () => {
+    const r = power(`from=${iso(AT - 3 * H)}&to=${iso(AT)}`);
+    expect(r.window).toEqual({ from: AT - 3 * H, to: AT });
+    expect(power(`at=${iso(AT)}&from=${iso(AT - 3 * H)}&to=${iso(AT)}`).window).toEqual({
+      from: AT - H,
+      to: AT + H,
+    });
+  });
+
+  it.each([
+    ['junk at', 'at=nope'],
+    ['reversed', `from=${iso(AT)}&to=${iso(AT - H)}`],
+    ['over 60 days', `from=${iso(AT - 61 * D)}&to=${iso(AT)}`],
+    ['only from', `from=${iso(AT)}`],
+    ['junk from/to', 'from=a&to=b'],
+  ])('power %s: no window, default period', (_n, q) => {
+    const r = power(q);
+    expect(r.period).toBeNull();
+    expect(r.window).toBeNull();
+  });
+
+  it('power ignores energy-only parameters', () => {
+    expect(power('preset=7d&metric=e_react_del').period).toBeNull();
+  });
+
+  it.each([
+    ['today', 'today'],
+    ['yesterday', 'yesterday'],
+    ['7d', 'last_7d'],
+    ['30d', 'last_30d'],
+  ])('energy preset=%s -> %s', (preset, want) => {
+    const r = energy(`preset=${preset}`);
+    expect(r.period).toBe(want);
+    expect(r.window).toBeNull();
+  });
+
+  it('energy preset=month is the window from the month start to the next full hour', () => {
+    const r = energy('preset=month');
+    expect(r.period).toBe('window');
+    // 03 Dec 2026 PKT: month starts 30 Nov 19:00Z
+    expect(r.window).toEqual({ from: Date.UTC(2026, 10, 30, 19, 0), to: NOW + H });
+  });
+
+  it('energy preset=custom: inclusive site dates -> window of whole days', () => {
+    const r = energy('preset=custom&from=2026-11-03&to=2026-11-09');
+    expect(r.period).toBe('window');
+    expect(r.window).toEqual({
+      from: Date.UTC(2026, 10, 2, 19, 0),
+      to: Date.UTC(2026, 10, 9, 19, 0),
+    });
+  });
+
+  it.each([
+    ['missing dates', 'preset=custom'],
+    ['bad format', 'preset=custom&from=03/11/2026&to=2026-11-09'],
+    ['reversed', 'preset=custom&from=2026-11-09&to=2026-11-03'],
+    ['over 60 days', 'preset=custom&from=2026-01-01&to=2026-11-03'],
+  ])('energy custom %s: default period and a note', (_n, q) => {
+    const r = energy(q);
+    expect(r.period).toBeNull();
+    expect(r.window).toBeNull();
+    expect(r.notes).toHaveLength(1);
+  });
+
+  it('energy unknown preset is ignored without a note; from/to alone are ignored', () => {
+    const r = energy('preset=weird&from=2026-11-03&to=2026-11-09');
+    expect(r).toMatchObject({ period: null, window: null, notes: [] });
+  });
+
+  it('energy metric: e_act_del is fine, anything else is ignored with a note', () => {
+    expect(energy('metric=e_act_del').notes).toEqual([]);
+    expect(energy('').notes).toEqual([]);
+    expect(energy('metric=e_react_del').notes).toHaveLength(1);
+    expect(energy('metric=nope').notes).toHaveLength(1);
+  });
+
+  it('energy meters and a URLSearchParams input', () => {
+    const r = parseLegacyQuery('energy', new URLSearchParams('meters=a,b&preset=7d'), NOW);
+    expect(r).toMatchObject({ meters: ['a', 'b'], period: 'last_7d' });
   });
 });

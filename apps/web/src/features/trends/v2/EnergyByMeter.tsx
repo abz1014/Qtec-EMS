@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { api } from '@/shared/api/client';
@@ -10,6 +11,7 @@ import {
   fmtDateTime,
   fmtTime,
   PAL12,
+  parseLegacyQuery,
   rangeSubtitle,
   TREND_PERIODS,
   trendRange,
@@ -25,12 +27,28 @@ type Grain = 'hour' | 'day';
 /** Energy by Meter: stacked kWh per meter, per hour or per site day. Retired meters are not in the hierarchy, so never counted. */
 export function EnergyByMeter() {
   const h = useHierarchy();
-  const sources = useMemo(() => stackSources(h.data), [h.data]);
-  const [period, setPeriod] = useState<Exclude<TrendPeriodId, 'window'>>('last_7d');
-  const [grain, setGrain] = useState<Grain>('day');
+  // An old /trends/energy link (meters, metric, preset, from, to) opens the same view; read once per mount.
+  const [params] = useSearchParams();
+  const [legacy] = useState(() => parseLegacyQuery('energy', params, Date.now()));
+  const allSources = useMemo(() => stackSources(h.data), [h.data]);
+  // `meters` narrows the bars to the meters (or areas holding them) of the link; ones that no longer exist are dropped.
+  const { sources, droppedN } = useMemo(() => {
+    if (!legacy.meters.length || !h.data) return { sources: allSources, droppedN: 0 };
+    const want = new Set(legacy.meters);
+    const kept = allSources.filter((s) => s.deviceIds.some((d) => want.has(d)));
+    const covered = new Set(kept.flatMap((s) => s.deviceIds));
+    const dropped = legacy.meters.filter((d) => !covered.has(d)).length;
+    return kept.length
+      ? { sources: kept, droppedN: dropped }
+      : { sources: allSources, droppedN: dropped };
+  }, [allSources, legacy, h.data]);
+  const [period, setPeriod] = useState<TrendPeriodId>(legacy.period ?? 'last_7d');
+  const [grain, setGrain] = useState<Grain>(() =>
+    legacy.period === 'today' || legacy.period === 'yesterday' ? 'hour' : 'day',
+  );
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
   const range = useMemo(
-    () => trendRange(period, now),
+    () => trendRange(period, now, legacy.window),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [period, Math.floor(now / 3_600_000)],
   );
@@ -93,8 +111,8 @@ export function EnergyByMeter() {
     <div className="trends-wrap">
       <Toolbar
         period={period}
-        onPeriod={(id) => setPeriod(id as Exclude<TrendPeriodId, 'window'>)}
-        options={TREND_PERIODS}
+        onPeriod={(id) => setPeriod(id as TrendPeriodId)}
+        options={legacy.window ? [['window', 'Custom window'], ...TREND_PERIODS] : TREND_PERIODS}
         live={range.live}
         csvDisabled={!hasData}
         onCsv={() => saveCsv(csv())}
@@ -114,6 +132,13 @@ export function EnergyByMeter() {
           </span>
         }
       />
+      {(droppedN > 0 || legacy.notes.length > 0) && (
+        <div className="trends-warn" role="status">
+          {droppedN > 0 &&
+            `${droppedN} meter${droppedN === 1 ? '' : 's'} from the link ${droppedN === 1 ? 'is' : 'are'} not available here and ${droppedN === 1 ? 'was' : 'were'} left out. `}
+          {legacy.notes.join(' ')}
+        </div>
+      )}
       {q.isError ? (
         <div className="g-error" role="alert">
           Energy data could not be loaded.

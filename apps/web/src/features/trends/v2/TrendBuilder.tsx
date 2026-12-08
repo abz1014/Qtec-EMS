@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
@@ -11,6 +12,7 @@ import {
   fmtDateShort,
   fmtDateTime,
   lastIdx,
+  parseLegacyQuery,
   PAL12,
   rangeSubtitle,
   TREND_PERIODS,
@@ -57,34 +59,54 @@ interface Plotted {
   qty: string;
   tiles: boolean;
   period: TrendPeriodId;
+  win: { from: number; to: number } | null;
 }
 
 /** New trend builder (`/trends/new`): pick meters and a quantity, plot, export CSV. Saving is a later wave. */
 export function TrendBuilder() {
   const meters = useMeters();
+  // An old /trends/power link (meters, qty, at or from+to) opens the same view; read once per mount.
+  const [params] = useSearchParams();
+  const [legacy] = useState(() => parseLegacyQuery('power', params, Date.now()));
   const [draft, setDraft] = useState<{
     sel: string[] | null;
     qty: string;
     period: TrendPeriodId;
+    win: { from: number; to: number } | null;
     tiles: boolean;
-  }>({ sel: null, qty: 'kw', period: 'last_24h', tiles: false });
+  }>({
+    sel: null,
+    qty: legacy.qty ?? 'kw',
+    period: legacy.period ?? 'last_24h',
+    win: legacy.window,
+    tiles: false,
+  });
   const [plotted, setPlotted] = useState<Plotted | null>(null);
-  const sel = draft.sel ?? defaultSelection(meters);
-  // First plot shows the default selection, as the mockup does.
+  // Meters of the link that are not offered any more (removed or retired) are dropped, with a note.
+  const linkSel = useMemo(
+    () => legacy.meters.filter((d) => meters.some((m) => m.deviceId === d)),
+    [legacy, meters],
+  );
+  const droppedN = meters.length ? legacy.meters.length - linkSel.length : 0;
+  const sel = draft.sel ?? (linkSel.length ? linkSel : defaultSelection(meters));
+  // First plot shows the link's (or the default) selection, as the mockup does.
   const shown: Plotted | null =
-    plotted ?? (meters.length ? { sel, qty: 'kw', tiles: false, period: 'last_24h' } : null);
+    plotted ??
+    (meters.length
+      ? { sel, qty: draft.qty, tiles: false, period: draft.period, win: draft.win }
+      : null);
 
   const q = QTY[shown?.qty ?? 'kw']!;
   const ids = (shown?.sel ?? [])
     .filter((d) => meters.some((m) => m.deviceId === d))
     .slice(0, BUILDER_MAX_SERIES);
-  const period = (shown?.period ?? 'last_24h') as Exclude<TrendPeriodId, 'window'>;
+  const period = shown?.period ?? 'last_24h';
   const ticking = period === 'last_24h' || period === 'today';
   const now = useNow(ticking ? LIVE_MS : null);
   const range = useMemo(
-    () => trendRange(period, now, null),
+    () => trendRange(period, now, shown?.win ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, Math.floor(now / 3_600_000)],
+    [period, shown?.win, Math.floor(now / 3_600_000)],
   );
   const isKwh = q.label === 'kWh';
   const res = useTrendBatch(ids.map((d) => `dev:${d}:${q.tag}`).join(','), range.from, range.to, {
@@ -163,7 +185,13 @@ export function TrendBuilder() {
     });
 
   const plot = () =>
-    setPlotted({ sel, qty: draft.qty, tiles: draft.tiles, period: draft.period as TrendPeriodId });
+    setPlotted({
+      sel,
+      qty: draft.qty,
+      tiles: draft.tiles,
+      period: draft.period,
+      win: draft.period === 'window' ? draft.win : null,
+    });
 
   const subtitle = `${q.label} - ${rangeSubtitle(range)}`;
 
@@ -210,6 +238,7 @@ export function TrendBuilder() {
               value={draft.period}
               onChange={(e) => setDraft((s) => ({ ...s, period: e.target.value as TrendPeriodId }))}
             >
+              {draft.win && <option value="window">Custom window</option>}
               {TREND_PERIODS.map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
@@ -238,6 +267,13 @@ export function TrendBuilder() {
               Export CSV
             </button>
           </div>
+          {(droppedN > 0 || legacy.notes.length > 0) && (
+            <div className="trends-warn" role="status">
+              {droppedN > 0 &&
+                `${droppedN} meter${droppedN === 1 ? '' : 's'} from the link ${droppedN === 1 ? 'is' : 'are'} no longer available and ${droppedN === 1 ? 'was' : 'were'} left out. `}
+              {legacy.notes.join(' ')}
+            </div>
+          )}
           {sel.length > BUILDER_MAX_SERIES && (
             <div className="trends-warn" role="status">
               Maximum {BUILDER_MAX_SERIES} series - only the first {BUILDER_MAX_SERIES} selected
