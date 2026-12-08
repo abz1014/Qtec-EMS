@@ -278,9 +278,8 @@ jobs:
           esac
 
   # QA loop suite (@qa): v2 routes (V2_ROUTES) x themes x viewports; the v1 routes only run in the local, non-blocking `qa:live:v1`.
-  # Findings are real (contrast, layout, console...), so the
-  # checks are NOT weakened; the suite steps are report-only (step-level continue-on-error, so the PR check stays green) until the findings are fixed.
-  # TODO(A20 follow-up): remove the continue-on-error lines below so this job blocks once the QA loop has cleared the findings.
+  # Findings are real (contrast, layout, console...), so the checks are NOT weakened. The job BLOCKS on any error-severity finding
+  # that is not in e2e/qa/allowlist.json (which stays empty); warn and info findings (e.g. layout:outside-parent) only appear in the report.
   # Sharded by role (the QA matrix is routes x roles x themes x viewports): every role still runs the full route/theme/viewport
   # matrix in both the preview and the dev-server pass, so no coverage is dropped; wall time is about one quarter.
   # The signed-out login page runs in every shard (cheap). Screenshots of scrolled regions come from the engineer shard.
@@ -324,13 +323,11 @@ jobs:
 
       # Production build (mock mode): console, network, axe, layout, screenshots.
       - name: QA suite (preview build)
-        continue-on-error: true # report-only: the check stays green, findings are in the summary/artifact
         run: pnpm --filter @qtech-ems/web qa
 
       # Vite dev server (mock mode): the only way to see React development warnings.
       - name: QA suite (dev server, React warnings)
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: pnpm --filter @qtech-ems/web qa:react
 
       - name: Publish QA summary

@@ -60,7 +60,7 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
     });
 
   return (
-    <div className="alarms-bar">
+    <div className={`alarms-bar${p.canAck ? '' : ' alarms-bar-wrap'}`}>
       {CHIP_PRIORITIES.map((pri) => {
         const on = v.priority.includes(pri);
         return (
