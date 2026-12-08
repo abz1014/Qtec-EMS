@@ -383,6 +383,16 @@ describe('demand source on the alarm rules page', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('shows the clear margin on the site-wide demand card too', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    await card();
+    const field = await screen.findByLabelText(/Alert when demand reaches/);
+    const ids = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    const text = ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+    expect(text).toMatch(/clears only once demand is 2 points of the contract MDI/);
+  });
+
   it('hides the duplicate-alarm hint when the W5 site demand rule is off', async () => {
     const { qc } = backend('engineer');
     mockRules().find((r) => r.kind === 'demand_mdi' && r.scopeNodeId === null)!.enabled = false;

@@ -19,6 +19,7 @@ import {
   toDemandSource,
   type DemandSourceValue,
 } from './DemandSource';
+import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DeleteRuleButton } from './DeleteRuleButton';
 
 const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
@@ -34,9 +35,6 @@ export function withoutNote<T>(notes: Record<string, T>, id: string): Record<str
 }
 
 const toText = (v: unknown) => (typeof v === 'number' ? String(v) : '');
-
-/** The engine's clear margin (`MDI_DEADBAND_POINTS`, evaluate-mdi.ts). */
-const DEMAND_CLEAR_MARGIN_POINTS = 2;
 
 /** Percent of the contract MDI, empty = automatic. null when the text is not a number from 1 to 1000. */
 function parsePct(text: string): number | undefined | null {
@@ -260,7 +258,7 @@ function DemandRuleCard({
           </Field>
           <Field
             label="Alarm at (% of contract MDI)"
-            hint={`Empty: automatic. Each level clears only once demand is ${DEMAND_CLEAR_MARGIN_POINTS} points of the contract MDI below its setting, then after the clear delay. Demand is read about once a minute, so allow a minute or two.`}
+            hint={`Empty: automatic. ${DEMAND_CLEAR_TEXT}`}
             error={highN === null ? 'Whole or decimal number, 1 to 1000' : undefined}
           >
             <TextInput

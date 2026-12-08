@@ -86,8 +86,9 @@ export function csvLabel(ts: number, grain: PeriodGrain): string {
   return `${WEEKDAYS[p.wd]} ${p.d} ${MONTHS[p.m]}`;
 }
 
-export const roundOrBlank = (v: number | null | undefined) =>
-  v === null || v === undefined ? '' : Math.round(v);
+/** A rounded number for a table cell; missing stays null so the table shows a dash (never 0, never blank). */
+export const roundOrNull = (v: number | null | undefined) =>
+  v === null || v === undefined ? null : Math.round(v);
 
 /** Lighter shade of a hex colour (mockup `mix`): blend with white by t. */
 export function mix(hex: string, t: number): string {

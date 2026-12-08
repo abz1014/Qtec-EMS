@@ -15,7 +15,7 @@ import {
   axisLabel,
   csvLabel,
   mix,
-  roundOrBlank,
+  roundOrNull,
   usePublishCsv,
   useResolvedPeriod,
 } from '../shared';
@@ -146,9 +146,9 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
       ],
       rows: starts.map((t, i) => [
         csvLabel(t, period.grain),
-        ...(model.previous ? [roundOrBlank(model.previous.peak[i])] : []),
-        roundOrBlank(model.current.peak[i]),
-        model.current.at[i] == null ? '' : new Date(model.current.at[i]!).toISOString(),
+        ...(model.previous ? [roundOrNull(model.previous.peak[i])] : []),
+        roundOrNull(model.current.peak[i]),
+        model.current.at[i] == null ? null : new Date(model.current.at[i]!).toISOString(),
       ]),
       filename: 'peak-demand',
     }),

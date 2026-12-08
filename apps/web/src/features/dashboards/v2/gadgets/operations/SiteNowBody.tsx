@@ -89,12 +89,12 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       ? {
           headers: ['Measure', 'Value', 'Unit'],
           rows: [
-            ['Live demand', model.kw === null ? '' : +model.kw.toFixed(1), 'kW'],
-            ['Energy today', model.kwh === null ? '' : Math.round(model.kwh), 'kWh'],
-            ['Peak today', model.peak ? Math.round(model.peak.v) : '', 'kW'],
-            ['Peak time', model.peak ? clock(model.peak.at) : '', ''],
-            ['Contract MDI', mdi ?? '', 'kW'],
-            ['Power factor (live)', model.pf === null ? '' : +model.pf.toFixed(2), ''],
+            ['Live demand', model.kw === null ? null : +model.kw.toFixed(1), 'kW'],
+            ['Energy today', model.kwh === null ? null : Math.round(model.kwh), 'kWh'],
+            ['Peak today', model.peak ? Math.round(model.peak.v) : null, 'kW'],
+            ['Peak time', model.peak ? clock(model.peak.at) : null, ''],
+            ['Contract MDI', mdi ?? null, 'kW'],
+            ['Power factor (live)', model.pf === null ? null : +model.pf.toFixed(2), ''],
           ],
           filename: 'site-now',
         }

@@ -363,13 +363,13 @@ export function peakHeat(
 }
 
 /** Rows of the heat map as a Date x Hour table for the CSV. */
-export function heatCsvRows(m: HeatModel): Array<Array<string | number>> {
+export function heatCsvRows(m: HeatModel): Array<Array<string | number | null>> {
   const grid = new Map(m.data.map((d) => [`${d[0]}:${d[1]}`, d[2]]));
   return m.xLabels.map((x, di) => [
     x,
     ...m.yLabels.map((_, hi) => {
       const v = grid.get(`${di}:${hi}`);
-      return v === undefined ? '' : Math.round(v * 10) / 10;
+      return v === undefined ? null : Math.round(v * 10) / 10;
     }),
   ]);
 }

@@ -14,7 +14,7 @@ import {
   EnState,
   axisLabel,
   csvLabel,
-  roundOrBlank,
+  roundOrNull,
   usePublishCsv,
   useResolvedPeriod,
 } from '../shared';
@@ -54,9 +54,9 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
             ],
             rows: period.buckets.map((t, i) => [
               csvLabel(t, period.grain),
-              roundOrBlank(model.kwh[i]),
-              roundOrBlank(model.kvarh[i]),
-              model.pf[i] ?? '',
+              roundOrNull(model.kwh[i]),
+              roundOrNull(model.kvarh[i]),
+              model.pf[i] ?? null,
             ]),
             filename: 'energy-power-factor',
           }

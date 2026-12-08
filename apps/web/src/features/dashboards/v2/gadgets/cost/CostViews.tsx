@@ -13,7 +13,7 @@ import {
   EnState,
   axisLabel,
   csvLabel,
-  roundOrBlank,
+  roundOrNull,
   usePublishCsv,
   useResolvedPeriod,
 } from '../energy/shared';
@@ -137,8 +137,8 @@ export function DayCostView({
       ...meta,
       rows: buckets.map((b) => [
         csvLabel(Date.parse(b.ts), grain),
-        ...COMPONENTS.map(([k]) => roundOrBlank(b[k])),
-        roundOrBlank(b.total),
+        ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
+        roundOrNull(b.total),
       ]),
     };
   }, [buckets, cost, grain]);
@@ -198,8 +198,8 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
     return {
       ...csvMeta(cost.configured, ['Component', 'PKR'], 'energy-cost-breakdown'),
       rows: [
-        ...COMPONENTS.map(([k, n]) => [n, roundOrBlank(totals[k])]),
-        ['Total', roundOrBlank(totals.total)],
+        ...COMPONENTS.map(([k, n]) => [n, roundOrNull(totals[k])]),
+        ['Total', roundOrNull(totals.total)],
       ],
     };
   }, [totals, cost]);

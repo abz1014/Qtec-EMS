@@ -145,7 +145,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
               r.state,
               r.name,
               r.parent,
-              r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : '',
+              r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : null,
               csvNum(r.kW, 1),
               csvNum(r.V, 1),
               csvNum(r.A, 1),
