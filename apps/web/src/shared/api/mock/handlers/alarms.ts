@@ -4,6 +4,7 @@ import {
   AlarmRuleCreateSchema,
   AlarmRuleUpdateSchema,
   ALARM_KIND_INFO,
+  hasPermission,
   normalizeRuleParams,
   type AlarmCategory,
   type AlarmDto,
@@ -37,6 +38,9 @@ import { currentMockRole } from './auth';
 import { incidentOfAlarm } from './incidentModel';
 import { withAlloff } from './mockAlloff';
 import { json, notFound, type MockHandler } from './types';
+
+/** The API's answer to a role that lacks the permission (`AuthGuard`): 403 with the standard error body. */
+const forbidden = (message: string) => json({ statusCode: 403, error: 'Forbidden', message }, 403);
 
 const bad = (message: string, status = 400) =>
   json(
@@ -351,6 +355,12 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
     }
 
     if (path === '/alarms/counts' && method === 'GET') return json(counts());
+
+    // The API gives 403 to a viewer on both acknowledge routes (`alarms.ack` is operator and above).
+    if (/^\/alarms\/(ack|[^/]+\/ack)$/.test(path) && method === 'POST') {
+      if (!hasPermission(currentMockRole(), 'alarms.ack'))
+        return forbidden('Your role cannot acknowledge alarms');
+    }
 
     if (path === '/alarms/ack' && method === 'POST') {
       const ids = (body as { ids?: unknown } | undefined)?.ids;
