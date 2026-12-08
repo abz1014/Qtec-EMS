@@ -10,19 +10,32 @@ import { isFixtureMode } from '../../../fixtureMode';
  * Evaluated once at module load, before `initMockAuth()` reads the stored role. Switching `?fixture=` needs
  * a page reload, like the rest of fixture mode.
  */
+const ROLE_KEY = 'ems.mock.role';
+/** Set while the stored role is the fixture's default, not a choice. Cleared with it. */
+const FIXTURE_ROLE_KEY = 'ems.mock.role.fixture';
+
 function defaultAdminRole(): void {
-  // `?fixture=off` also drops the role the fixture defaulted, so leaving fixture mode restores the normal sign-in role.
+  // `?fixture=off` drops only the role the fixture itself defaulted (marked in FIXTURE_ROLE_KEY); a role the user chose
+  // with `?mockRole=` stays, so leaving fixture mode restores the normal sign-in role without losing a deliberate choice.
   try {
-    if (new URLSearchParams(location.search).get('fixture') === 'off')
-      sessionStorage.removeItem('ems.mock.role');
+    if (new URLSearchParams(location.search).get('fixture') === 'off') {
+      if (sessionStorage.getItem(FIXTURE_ROLE_KEY) === '1') sessionStorage.removeItem(ROLE_KEY);
+      sessionStorage.removeItem(FIXTURE_ROLE_KEY);
+    }
   } catch {
     /* storage unavailable */
   }
   if (!isFixtureMode()) return;
   try {
-    if (new URLSearchParams(location.search).get('mockRole')) return;
-    if (sessionStorage.getItem('ems.mock.role') === null)
-      sessionStorage.setItem('ems.mock.role', 'admin');
+    if (new URLSearchParams(location.search).get('mockRole')) {
+      // A role the user chose: it is no longer the fixture's default, so `?fixture=off` must keep it.
+      sessionStorage.removeItem(FIXTURE_ROLE_KEY);
+      return;
+    }
+    if (sessionStorage.getItem(ROLE_KEY) === null) {
+      sessionStorage.setItem(ROLE_KEY, 'admin');
+      sessionStorage.setItem(FIXTURE_ROLE_KEY, '1');
+    }
   } catch {
     /* storage unavailable: the auth handler's default role applies */
   }

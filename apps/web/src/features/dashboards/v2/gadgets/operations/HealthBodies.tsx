@@ -5,6 +5,7 @@ import {
   toSiteIso,
   type AlarmCountsDto,
   type AlarmListResponse,
+  type EventsPage,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api, request } from '@/shared/api/client';
@@ -16,7 +17,9 @@ import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
 import {
   countedByKind,
-  commEvents,
+  commTimeline,
+  commTimelineCounts,
+  eventTimeLabel,
   fmtDuration,
   healthColour,
   healthRows,
@@ -93,6 +96,8 @@ const kindLabel = (k: string): string =>
 
 /** Newest alarms read for the communication timeline; the card says so when there are more. */
 const COMM_HISTORY_CAP = 200;
+const SYSTEM_EVENTS_CAP = 200;
+const SYSTEM_EVENT_LABEL = 'System event';
 /** Page size of each alarm view read for the by-kind summary. */
 const ALARM_LIST_CAP = 100;
 
@@ -122,6 +127,14 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
         },
         signal,
       ),
+    enabled: !!siteId && scope === 'comm',
+    refetchInterval: 30_000,
+  });
+  // System events: the device-event feed (GET /events), the one the System Events page lists.
+  const sysEvents = useQuery({
+    queryKey: ['d3-system-events', siteId ?? null, from] as const,
+    queryFn: ({ signal }) =>
+      request<EventsPage>('/events', { from, limit: SYSTEM_EVENTS_CAP }, { signal }),
     enabled: !!siteId && scope === 'comm',
     refetchInterval: 30_000,
   });
@@ -162,30 +175,30 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
           : counts;
   const events = useMemo(
     () =>
-      commEvents(
-        (hist.data?.items ?? []).filter((a) => {
-          const t = Date.parse(a.startedAt);
-          return t >= period.current.from && t < Math.max(period.current.to, period.now);
-        }),
-        period.now,
-      ),
-    [hist.data, period],
+      commTimeline(hist.data?.items ?? [], sysEvents.data?.items ?? [], period.now, {
+        from: period.current.from,
+        to: Math.max(period.current.to, period.now),
+      }),
+    [hist.data, sysEvents.data, period],
   );
-  const truncated = scope === 'comm' && !!hist.data?.nextCursor;
+  const truncated = scope === 'comm' && (!!hist.data?.nextCursor || !!sysEvents.data?.nextCursor);
   const nameOf = (a: { deviceId: string | null }) =>
     a.deviceId ? (names.get(a.deviceId) ?? a.deviceId) : 'Site';
+  const evMeter = (e: { deviceId: string | null }) =>
+    e.deviceId ? (names.get(e.deviceId) ?? e.deviceId) : 'System';
   const items = listed.data?.items ?? [];
 
   useBodyCsv(
     q.data
       ? scope === 'comm'
         ? {
-            headers: ['Time', 'Type', 'Meter', 'Duration', 'Active'],
+            headers: ['Time', 'Type', 'Meter', 'Message', 'Duration', 'Active'],
             rows: events.map((e) => [
-              pointLabel(e.at, '1m'),
-              ALARM_KIND_INFO.comm_loss.label,
-              nameOf(e),
-              fmtDuration(e.durationMs),
+              eventTimeLabel(e.at),
+              e.kind === 'comm' ? ALARM_KIND_INFO.comm_loss.label : SYSTEM_EVENT_LABEL,
+              evMeter(e),
+              e.text,
+              e.durationMs === null ? '' : fmtDuration(e.durationMs),
               e.active ? 'yes' : 'no',
             ]),
             filename: 'communication-events',
@@ -208,32 +221,38 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
   const state = foldState([q, devicesQ]);
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
-  if (state?.kind === 'loading' || !q.data) return <OpsState kind="loading" />;
+  if (state?.kind === 'loading' || !q.data || (scope === 'comm' && sysEvents.isPending))
+    return <OpsState kind="loading" />;
 
   if (scope === 'comm') {
-    const loss = events.length;
-    const longest = events.reduce((m, e) => Math.max(m, e.durationMs), 0);
+    const { loss, system, longestMs } = commTimelineCounts(events);
     return (
       <div className="op-hl">
         <div className="op-total">
-          <b>{loss}</b> communication-loss events
-          <small>{loss ? `longest outage ${fmtDuration(longest)}` : ''}</small>
+          <b>{loss}</b> communication-loss events, <b>{system}</b> system events
+          <small>{loss ? ` longest outage ${fmtDuration(longestMs)}` : ''}</small>
         </div>
-        {loss === 0 ? (
+        {events.length === 0 ? (
           <div className="op-state">No events in this period.</div>
         ) : (
           <ul className="op-evs" tabIndex={0} aria-label="Communication events">
             {events.map((e) => (
-              <li key={e.id} className={`op-ev ${e.active ? 'bad' : 'warn'}`}>
+              <li
+                key={e.id}
+                className={`op-ev ${e.kind === 'system' ? 'info' : e.active ? 'bad' : 'warn'}`}
+              >
                 <span className="op-ev-dot" />
-                <div className="op-ev-t">{pointLabel(e.at, '1m')}</div>
+                <div className="op-ev-t">{eventTimeLabel(e.at)}</div>
                 <div className="op-ev-b">
-                  <b>{ALARM_KIND_INFO.comm_loss.label}</b> · {nameOf(e)}{' '}
-                  <span className="op-ev-d">
-                    {e.active
-                      ? `ongoing, ${fmtDuration(e.durationMs)}`
-                      : `restored after ${fmtDuration(e.durationMs)}`}
-                  </span>
+                  <b>{e.kind === 'comm' ? ALARM_KIND_INFO.comm_loss.label : SYSTEM_EVENT_LABEL}</b>{' '}
+                  · {evMeter(e)} · {e.text}
+                  {e.kind === 'comm' && e.durationMs !== null && (
+                    <span className="op-ev-d">
+                      {e.active
+                        ? `ongoing, ${fmtDuration(e.durationMs)}`
+                        : `restored after ${fmtDuration(e.durationMs)}`}
+                    </span>
+                  )}
                 </div>
               </li>
             ))}

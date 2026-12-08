@@ -11,6 +11,5 @@
       "note": "kit pages render placeholder bodies, so the masked share is 60-70 %"
     }
   ],
-  "note": "C1 gadget kit page for Operations Live Load (route 09): gadget frames and headers are compared, gadget bodies are masked.",
-  "disabled": "Waiting on X2.0: parseV2Route must treat /__fidelity/* as dashboards so the library panel renders (today boxes fail: library count 0, content shifted 250 px). Measured with that fix applied locally: kit-01 boxes 0 failing, masked 0.2 %, unmasked under 8 % at both sizes. Remove this key after X2.0 merges."
+  "note": "C1 gadget kit page for Operations Live Load (route 09): gadget frames and headers are compared, gadget bodies are masked."
 }

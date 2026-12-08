@@ -56,7 +56,7 @@ const EXPECTED = [
     'sys-operations-pq',
     '2 - Operations',
     'Power Quality Overview',
-    ['Voltage Unbalance', 'Current Unbalance', 'Power Factor', 'Frequency', 'THD (not measured)'],
+    ['Voltage Unbalance', 'Current Unbalance', 'Power Factor', 'Frequency', 'THD'],
   ],
   [
     'sys-operations-balance',

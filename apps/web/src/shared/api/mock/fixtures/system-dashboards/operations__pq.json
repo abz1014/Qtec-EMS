@@ -55,13 +55,12 @@
     {
       "id": "g5",
       "type": "quantity_trend",
-      "title": "THD (not measured)",
+      "title": "THD",
       "span": 4,
       "sources": [],
       "cell": { "w": 2, "h": 1 },
       "period": "last_7d",
       "trendId": "site-voltage",
-      "badge": "Preview",
       "options": { "quantity": "thd" }
     }
   ]
