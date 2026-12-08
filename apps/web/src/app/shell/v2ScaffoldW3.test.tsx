@@ -125,12 +125,12 @@ describe('X3.S route parsing', () => {
 });
 
 describe('X3.S dispatch to stubs', () => {
-  it.each([
-    ['/alarms/views/v1?ui=v2', 'Alarm view'],
-    ['/trends/my/t1?ui=v2', 'Saved trend'],
-  ])('%s shows the placeholder', async (path, name) => {
-    renderAt(path);
-    expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument();
-    expect(screen.getByText(/being rebuilt/)).toBeInTheDocument();
-  });
+  it.each([['/alarms/views/v1?ui=v2', 'Alarm view']])(
+    '%s shows the placeholder',
+    async (path, name) => {
+      renderAt(path);
+      expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument();
+      expect(screen.getByText(/being rebuilt/)).toBeInTheDocument();
+    },
+  );
 });

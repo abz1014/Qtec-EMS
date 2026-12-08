@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { TrendBatchResponse } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
 import { maxPointsFor } from './model';
+
+const HOUR = 3_600_000;
+/** Live mode appends new ticks (instead of re-reading the window) for ranges up to this long. */
+export const LIVE_APPEND_MAX_MS = 6 * HOUR;
+/** Whether a live range of this length gets ticks appended (6 h or less); longer ones re-read the window. */
+export const appendsTicks = (from: number, to: number): boolean => to - from <= LIVE_APPEND_MAX_MS;
 
 /** Live trends re-read the window this often (not every 5 s: a 24 h window is a heavy read). */
 export const LIVE_MS = 30_000;
@@ -42,6 +48,77 @@ export function useTrendBatch(
     refetchInterval: opts.live ? LIVE_MS : false,
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * Adds the points of `tail` (a short read that starts at or before the last point of `base`) to `base`, per series
+ * and in series order. A tail point replaces a base point with the same timestamp (the live reading moves), a new
+ * one is appended; the base is never cut. A series the tail does not answer, or answers with an error, keeps its points.
+ */
+export function mergeTicks(
+  base: TrendBatchResponse,
+  tail: TrendBatchResponse | undefined,
+): TrendBatchResponse {
+  if (!tail) return base;
+  return {
+    ...base,
+    to: tail.to > base.to ? tail.to : base.to,
+    series: base.series.map((s, k) => {
+      const t = tail.series[k];
+      if (!t || t.error || t.points.length === 0) return s;
+      const at = new Map(t.points.map((p) => [Date.parse(p.ts), p]));
+      const seen = new Set<number>();
+      const own = s.points.map((p) => {
+        const ms = Date.parse(p.ts);
+        seen.add(ms);
+        return at.get(ms) ?? p;
+      });
+      const added = t.points.filter((p) => !seen.has(Date.parse(p.ts)));
+      return {
+        ...s,
+        points: [...own, ...added].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)),
+      };
+    }),
+  };
+}
+
+/**
+ * Trend batch with live mode (T4). Live and `paused` false: a range of 6 h or less reads the window once and then
+ * appends the new ticks every LIVE_MS from a short read that starts at the last point; a longer range re-reads the
+ * window every LIVE_MS. `paused` (the user zoomed the chart) stops both, so the view stays where the user put it.
+ * Not live: one read.
+ */
+export function useLiveTrendBatch(
+  series: string,
+  from: number,
+  to: number,
+  opts: { live: boolean; paused?: boolean; enabled?: boolean; maxPoints?: number },
+) {
+  const append = opts.live && appendsTicks(from, to);
+  const running = opts.live && !opts.paused;
+  const base = useTrendBatch(series, from, to, {
+    live: running && !append,
+    ...(opts.enabled === undefined ? {} : { enabled: opts.enabled }),
+    ...(opts.maxPoints === undefined ? {} : { maxPoints: opts.maxPoints }),
+  });
+  // The tail starts at the latest point the window read returned and is re-read as time goes on.
+  const lastTs = useMemo(() => {
+    let m = 0;
+    for (const s of base.data?.series ?? [])
+      for (const p of s.points) m = Math.max(m, Date.parse(p.ts));
+    return m;
+  }, [base.data]);
+  const tailFrom = append && lastTs > from ? lastTs : from;
+  const tail = useTrendBatch(series, tailFrom, to, {
+    live: running,
+    enabled: append && lastTs > 0 && (opts.enabled ?? true),
+    maxPoints: 600,
+  });
+  const data = useMemo(
+    () => (append && base.data ? mergeTicks(base.data, tail.data) : base.data),
+    [append, base.data, tail.data],
+  );
+  return { ...base, data };
 }
 
 export interface Aligned {

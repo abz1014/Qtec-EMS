@@ -220,11 +220,11 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
     expect(r.window).toBeNull();
   });
 
-  it('energy preset=month is the window from the month start to the next full hour', () => {
+  it('energy preset=month is the live this_month period (no frozen window)', () => {
     const r = energy('preset=month');
-    expect(r.period).toBe('window');
-    // 03 Dec 2026 PKT: month starts 30 Nov 19:00Z
-    expect(r.window).toEqual({ from: Date.UTC(2026, 10, 30, 19, 0), to: NOW + H });
+    expect(r.period).toBe('this_month');
+    expect(r.window).toBeNull();
+    expect(r.notes).toEqual([]);
   });
 
   it('energy preset=custom: inclusive site dates -> window of whole days', () => {
@@ -286,24 +286,15 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
     expect(energy('preset=custom&from=2028-02-29&to=2028-03-01').window).not.toBeNull();
   });
 
-  it('preset=month near a month boundary and near midnight', () => {
-    // 01 Dec 2026 00:10 PKT = 30 Nov 19:10Z: month just started, window is one hour of the new month
+  it('preset=month follows the month: the range is computed at open time, near a boundary too', () => {
+    // 01 Dec 2026 00:10 PKT = 30 Nov 19:10Z: month just started, range is one hour of the new month
     const justAfter = Date.UTC(2026, 10, 30, 19, 10);
-    const a = parseLegacyQuery('energy', 'preset=month', justAfter);
-    expect(a.window).toEqual({
-      from: Date.UTC(2026, 10, 30, 19, 0),
-      to: Date.UTC(2026, 10, 30, 20, 0),
-    });
+    expect(parseLegacyQuery('energy', 'preset=month', justAfter).period).toBe('this_month');
+    const r = trendRange('this_month', justAfter);
+    expect([r.from, r.to]).toEqual([Date.UTC(2026, 10, 30, 19, 0), Date.UTC(2026, 10, 30, 20, 0)]);
     // 30 Nov 2026 23:50 PKT = 18:50Z: still November
     const before = Date.UTC(2026, 10, 30, 18, 50);
-    const b = parseLegacyQuery('energy', 'preset=month', before);
-    expect(b.window).toEqual({
-      from: Date.UTC(2026, 9, 31, 19, 0),
-      to: Date.UTC(2026, 10, 30, 19, 0),
-    });
-    // exactly midnight 01 Dec PKT
-    const mid = Date.UTC(2026, 10, 30, 19, 0);
-    expect(parseLegacyQuery('energy', 'preset=month', mid).window?.from).toBe(mid);
+    expect(trendRange('this_month', before).from).toBe(Date.UTC(2026, 9, 31, 19, 0));
   });
 
   describe('round trip of the real v1 link builders', () => {
@@ -341,7 +332,8 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
       if (named[key]) {
         expect(r.period).toBe(named[key]);
       } else if (key === 'this_month') {
-        expect(r.window).toEqual({ from: period.current.from, to: hourCeil(NOW) });
+        expect(r.period).toBe('this_month');
+        expect(r.window).toBeNull();
       } else {
         // this_week, last_24h and custom have no v1 preset: the link carries the whole site days they touch
         expect(r.period).toBe('window');

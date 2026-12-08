@@ -12,7 +12,8 @@ export const BUILDER_MAX_SERIES = 6;
 
 /* ---------- periods ---------- */
 
-export type TrendPeriodId = 'last_24h' | 'last_7d' | 'last_30d' | 'today' | 'yesterday' | 'window';
+export type TrendPeriodId =
+  'last_24h' | 'last_7d' | 'last_30d' | 'today' | 'yesterday' | 'this_month' | 'window';
 
 /** Dropdown order and texts of the mockup (`PERIODS`). */
 export const TREND_PERIODS: ReadonlyArray<readonly [Exclude<TrendPeriodId, 'window'>, string]> = [
@@ -75,7 +76,7 @@ export const fmtTime = (ms: number) => {
   return `${p2(p.h)}:${p2(min)}`;
 };
 
-/** Subtitle range line: `02 Dec 2026 15:00 – 03 Dec 2026 14:00 (Pakistan Time)`. */
+/** Subtitle range line: `02 Dec 2026 22:00 – 03 Dec 2026 21:16 (Pakistan Time)` (last 24 hours at the frozen demo clock). */
 export function rangeSubtitle(r: TrendRange): string {
   return `${fmtDateTime(r.from)} – ${fmtDateTime(r.shownTo)} (Pakistan Time)`;
 }
@@ -150,12 +151,13 @@ export const LEGACY_QTY: Readonly<Record<string, string>> = {
   pf: 'pf',
 };
 
-/** v1 `preset` value -> v2 period (`month` has no v2 id: it becomes the window from the month start). */
+/** v1 `preset` value -> v2 period. `month` is the live "This month" period, so a saved copy keeps following the month. */
 export const LEGACY_PRESET: Readonly<Record<string, Exclude<TrendPeriodId, 'window'>>> = {
   today: 'today',
   yesterday: 'yesterday',
   '7d': 'last_7d',
   '30d': 'last_30d',
+  month: 'this_month',
 };
 
 /** What a legacy link asks for. Every field is validated on its own; junk is ignored, never thrown. */
@@ -190,12 +192,12 @@ const okWindow = (from: number, to: number) => to > from && to - from <= MAX_WIN
 /**
  * Reads the query of an old link. `power` is `/trends/power` (`meters`, `qty`, and `at` (+/- 1 h) or ISO `from`
  * and `to`); `energy` is `/trends/energy` (`meters`, `metric`, `preset`, and date-input `from`/`to` for
- * `preset=custom`). A custom or month window becomes the v2 `'window'` period.
+ * `preset=custom`). A custom date range becomes the v2 `'window'` period; `preset=month` is the live `this_month` period.
  */
 export function parseLegacyQuery(
   kind: 'power' | 'energy',
   search: string | URLSearchParams,
-  now: number,
+  _now: number, // kept for callers: no v1 parameter is relative to now any more (month is the live period)
 ): LegacyQuery {
   const q = typeof search === 'string' ? new URLSearchParams(search) : search;
   const out: LegacyQuery = { meters: [], qty: null, period: null, window: null, notes: [] };
@@ -243,10 +245,7 @@ export function parseLegacyQuery(
     );
   const preset = q.get('preset');
   if (preset !== null && Object.hasOwn(LEGACY_PRESET, preset)) out.period = LEGACY_PRESET[preset]!;
-  else if (preset === 'month') {
-    const p = resolvePeriod('this_month', now).current;
-    win(p.from, Math.min(p.to, hourCeil(now)), 'month');
-  } else if (preset === 'custom') {
+  else if (preset === 'custom') {
     const a = dateInput(q.get('from'));
     const b = dateInput(q.get('to'));
     if (a !== null && b !== null) win(a, b + DAY, 'date range');
@@ -319,3 +318,26 @@ export const PAL12 = [
   '#B5772E',
   '#7A9E7E',
 ];
+
+/* ---------- quantities of the builder ---------- */
+
+export interface Qty {
+  label: string;
+  tag: string;
+  unit: string;
+  dp: number;
+  /** Follows the live reading (kWh comes from the energy counters, so it does not). */
+  live: boolean;
+}
+/** Quantities of the builder (mockup `QTY`). kWh is read from the energy counters per hour (or per day on long ranges). */
+export const QTY: Record<string, Qty> = {
+  kw: { label: 'kW', tag: 'p_total', unit: 'kW', dp: 0, live: true },
+  vln: { label: 'V L-N avg', tag: 'v_ln_avg', unit: 'V', dp: 1, live: true },
+  i: { label: 'I avg', tag: 'i_avg', unit: 'A', dp: 0, live: true },
+  pf: { label: 'PF', tag: 'pf_total', unit: '', dp: 2, live: true },
+  hz: { label: 'Hz', tag: 'freq', unit: 'Hz', dp: 2, live: true },
+  kwh: { label: 'kWh', tag: 'e_act_del', unit: 'kWh', dp: 0, live: false },
+};
+/** Builder quantity key of a tag key, or null for a tag the builder does not offer. */
+export const qtyOfTag = (tag: string): string | null =>
+  Object.keys(QTY).find((k) => QTY[k]!.tag === tag) ?? null;

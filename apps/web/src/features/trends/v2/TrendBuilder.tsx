@@ -1,11 +1,18 @@
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { TrendDocSchema } from '@qtech-ems/contracts';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
+import { writeError } from '@/app/shell/library/actions';
+import {
+  useCreateLibraryItem,
+  useLibraryItem,
+  useUpdateLibraryItem,
+} from '@/shared/library/useLibrary';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { alignBatch, LIVE_MS, useNow, useTrendBatch } from './batch';
+import { alignBatch, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
   axisLabel,
   BUILDER_MAX_SERIES,
@@ -14,32 +21,16 @@ import {
   lastIdx,
   parseLegacyQuery,
   PAL12,
+  QTY,
   rangeSubtitle,
   TREND_PERIODS,
   trendRange,
   type TrendPeriodId,
 } from './model';
-import { csvNum, Legend, saveCsv, type CsvData } from './parts';
+import { csvNum, isZoomed, Legend, saveCsv, type CsvData } from './parts';
 import { builderMeters, energyGrid, type MeterRow } from './stack';
+import { builderToDoc, docToBuilder } from './saved/api';
 import { trendLineOption } from './trendOption';
-
-interface Qty {
-  label: string;
-  tag: string;
-  unit: string;
-  dp: number;
-  /** Follows the live reading (kWh comes from the energy counters, so it does not). */
-  live: boolean;
-}
-/** Quantities of the builder (mockup `QTY`). kWh is read from the energy counters per hour (or per day on long ranges). */
-export const QTY: Record<string, Qty> = {
-  kw: { label: 'kW', tag: 'p_total', unit: 'kW', dp: 0, live: true },
-  vln: { label: 'V L-N avg', tag: 'v_ln_avg', unit: 'V', dp: 1, live: true },
-  i: { label: 'I avg', tag: 'i_avg', unit: 'A', dp: 0, live: true },
-  pf: { label: 'PF', tag: 'pf_total', unit: '', dp: 2, live: true },
-  hz: { label: 'Hz', tag: 'freq', unit: 'Hz', dp: 2, live: true },
-  kwh: { label: 'kWh', tag: 'e_act_del', unit: 'kWh', dp: 0, live: false },
-};
 
 /** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
@@ -62,7 +53,10 @@ interface Plotted {
   win: { from: number; to: number } | null;
 }
 
-/** New trend builder (`/trends/new`): pick meters and a quantity, plot, export CSV. Saving is a later wave. */
+/**
+ * New trend builder (`/trends/new`): pick meters and a quantity, plot, export CSV, save as a stored trend (T5).
+ * `?doc=<id>` opens a saved trend for editing: Save then replaces it (If-Match), Save as makes a new one.
+ */
 export function TrendBuilder() {
   const meters = useMeters();
   // An old /trends/power link (meters, qty, at or from+to) opens the same view; read once per mount.
@@ -82,6 +76,9 @@ export function TrendBuilder() {
     tiles: false,
   });
   const [plotted, setPlotted] = useState<Plotted | null>(null);
+  // Zooming the chart pauses live updates (T4); "Resume live" resets the zoom.
+  const [zoomed, setZoomed] = useState(false);
+  const [chartKey, setChartKey] = useState(0);
   // Meters of the link that are not offered any more (removed or retired) are dropped, with a note.
   const linkSel = useMemo(
     () => legacy.meters.filter((d) => meters.some((m) => m.deviceId === d)),
@@ -89,6 +86,33 @@ export function TrendBuilder() {
   );
   const droppedN = meters.length ? legacy.meters.length - linkSel.length : 0;
   const sel = draft.sel ?? (linkSel.length ? linkSel : defaultSelection(meters));
+
+  // A saved trend opened for editing (?doc=<id>): its meters, quantity and period fill the builder once.
+  const docId = params.get('doc');
+  const item = useLibraryItem(docId);
+  const editing = item.data?.kind === 'trend' ? item.data : null;
+  const loaded = useMemo(() => {
+    const p = editing ? TrendDocSchema.safeParse(editing.doc) : null;
+    return p?.success ? docToBuilder(p.data) : null;
+  }, [editing]);
+  const appliedRev = useRef<string | null>(null);
+  const [docDropped, setDocDropped] = useState(0);
+  useEffect(() => {
+    if (!editing || !loaded || meters.length === 0) return;
+    const key = `${editing.id}@${editing.revision}`;
+    if (appliedRev.current === key) return;
+    appliedRev.current = key;
+    const keep = loaded.sel.filter((d) => meters.some((m) => m.deviceId === d));
+    setDocDropped(loaded.sel.length - keep.length);
+    setDraft({ sel: keep, qty: loaded.qty, period: loaded.period, win: loaded.win, tiles: false });
+    setPlotted({
+      sel: keep,
+      qty: loaded.qty,
+      tiles: false,
+      period: loaded.period,
+      win: loaded.win,
+    });
+  }, [editing, loaded, meters]);
   // First plot shows the link's (or the default) selection, as the mockup does.
   const shown: Plotted | null =
     plotted ??
@@ -115,15 +139,21 @@ export function TrendBuilder() {
     [period, shown?.win, Math.floor(now / 3_600_000)],
   );
   const isKwh = q.label === 'kWh';
-  const res = useTrendBatch(ids.map((d) => `dev:${d}:${q.tag}`).join(','), range.from, range.to, {
-    live: range.live && q.live,
-    enabled: ids.length > 0 && !isKwh,
-  });
+  const res = useLiveTrendBatch(
+    ids.map((d) => `dev:${d}:${q.tag}`).join(','),
+    range.from,
+    range.to,
+    {
+      live: range.live && q.live,
+      paused: zoomed,
+      enabled: ids.length > 0 && !isKwh,
+    },
+  );
   const grain = range.to - range.from > 48 * 3_600_000 ? 'day' : 'hour';
   const energy = useQuery({
     queryKey: ['trends-v2-builder-energy', ids.join(','), range.from, range.to, grain] as const,
     enabled: ids.length > 0 && isKwh,
-    refetchInterval: range.live ? 60_000 : false,
+    refetchInterval: range.live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {
@@ -159,6 +189,7 @@ export function TrendBuilder() {
     [aligned.times, range, isKwh, grain],
   );
   const hasData = rows.some((r) => lastIdx(r.data) >= 0);
+  const live = range.live && q.live;
 
   const csv = (): CsvData => ({
     filename: 'new-trend',
@@ -190,7 +221,9 @@ export function TrendBuilder() {
       };
     });
 
-  const plot = () =>
+  const plot = () => {
+    setZoomed(false);
+    setChartKey((k) => k + 1);
     setPlotted({
       sel,
       qty: draft.qty,
@@ -198,6 +231,44 @@ export function TrendBuilder() {
       period: draft.period,
       win: draft.period === 'window' ? draft.win : null,
     });
+  };
+
+  // Save and Save as store what is plotted. Meters that are no longer offered (retired or removed) are never saved.
+  const nav = useNavigate();
+  const create = useCreateLibraryItem();
+  const update = useUpdateLibraryItem();
+  const [naming, setNaming] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
+  const saveDoc = shown
+    ? builderToDoc({ sel: ids, qty: shown.qty, period: shown.period, win: shown.win })
+    : null;
+  const leftOut = shown ? shown.sel.filter((d) => !meters.some((m) => m.deviceId === d)).length : 0;
+  const saveNew = async (name: string) => {
+    if (!saveDoc) return;
+    try {
+      const created = await create.mutateAsync({
+        kind: 'trend',
+        scope: 'private',
+        name,
+        folder: '',
+        doc: saveDoc,
+      });
+      setNaming(null);
+      nav(`/trends/my/${encodeURIComponent(created.id)}`);
+    } catch (err) {
+      setSaveMsg({ kind: 'error', text: writeError(err, 'save') });
+    }
+  };
+  const saveOver = async () => {
+    if (!saveDoc || !editing) return;
+    try {
+      await update.mutateAsync({ id: editing.id, doc: saveDoc, revision: editing.revision });
+      setSaveMsg({ kind: 'ok', text: 'Saved.' });
+    } catch (err) {
+      setSaveMsg({ kind: 'error', text: writeError(err, 'save') });
+    }
+  };
+  const busy = create.isPending || update.isPending;
 
   const subtitle = `${q.label} - ${rangeSubtitle(range)}`;
 
@@ -245,6 +316,7 @@ export function TrendBuilder() {
               onChange={(e) => setDraft((s) => ({ ...s, period: e.target.value as TrendPeriodId }))}
             >
               {draft.win && <option value="window">Custom window</option>}
+              {draft.period === 'this_month' && <option value="this_month">This month</option>}
               {TREND_PERIODS.map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
@@ -272,12 +344,81 @@ export function TrendBuilder() {
             >
               Export CSV
             </button>
+            <button
+              type="button"
+              className="trends-btn"
+              disabled={!saveDoc || busy}
+              title={editing ? `Save changes to ${editing.name}` : 'Save this trend to My trends'}
+              onClick={() => (editing ? void saveOver() : setNaming('New trend'))}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="trends-btn"
+              disabled={!saveDoc || busy}
+              onClick={() => setNaming(editing ? `Copy of ${editing.name}` : 'New trend')}
+            >
+              Save as
+            </button>
           </div>
-          {(droppedN > 0 || legacy.notes.length > 0 || sel.length > BUILDER_MAX_SERIES) && (
+          {naming !== null && (
+            <form
+              className="trends-save"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = naming.trim();
+                if (name) void saveNew(name);
+              }}
+            >
+              <label className="trends-fld">
+                <span>Name</span>
+                <input
+                  className="trends-name"
+                  value={naming}
+                  maxLength={120}
+                  autoFocus
+                  aria-label="Trend name"
+                  onChange={(e) => setNaming(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setNaming(null);
+                  }}
+                />
+              </label>
+              <button
+                type="submit"
+                className="trends-btn primary"
+                disabled={!naming.trim() || busy}
+              >
+                Save
+              </button>
+              <button type="button" className="trends-btn" onClick={() => setNaming(null)}>
+                Cancel
+              </button>
+            </form>
+          )}
+          {saveMsg && (
+            <div
+              className={saveMsg.kind === 'error' ? 'trends-warn' : 'trends-ok'}
+              role={saveMsg.kind === 'error' ? 'alert' : 'status'}
+            >
+              {saveMsg.text}
+            </div>
+          )}
+          {(droppedN > 0 ||
+            docDropped > 0 ||
+            leftOut > 0 ||
+            legacy.notes.length > 0 ||
+            sel.length > BUILDER_MAX_SERIES) && (
             <div className="trends-warn" role="status">
               {droppedN > 0 && (
                 <p>
                   {`${droppedN} meter${droppedN === 1 ? '' : 's'} from the link ${droppedN === 1 ? 'is' : 'are'} no longer available and ${droppedN === 1 ? 'was' : 'were'} left out.`}
+                </p>
+              )}
+              {(docDropped > 0 || leftOut > 0) && (
+                <p>
+                  {`${docDropped + leftOut} meter${docDropped + leftOut === 1 ? ' is' : 's are'} retired or removed, so ${docDropped + leftOut === 1 ? 'it is' : 'they are'} not shown and not saved.`}
                 </p>
               )}
               {legacy.notes.map((n) => (
@@ -323,6 +464,21 @@ export function TrendBuilder() {
               };
             })}
           />
+          {live && zoomed && (
+            <div className="trends-paused" role="status">
+              Live updates are paused while zoomed.{' '}
+              <button
+                type="button"
+                className="trends-btn"
+                onClick={() => {
+                  setZoomed(false);
+                  setChartKey((k) => k + 1);
+                }}
+              >
+                Resume live
+              </button>
+            </div>
+          )}
           {shown?.tiles ? (
             <div className={`trends-tiles n${rows.length}`}>
               {rows.map((r) => (
@@ -339,7 +495,12 @@ export function TrendBuilder() {
             </div>
           ) : (
             <div className="trends-chart">
-              <EChart option={lineFor(rows, true)} height="100%" />
+              <EChart
+                key={chartKey}
+                option={lineFor(rows, true)}
+                height="100%"
+                onEvents={{ dataZoom: (p) => setZoomed(isZoomed(p)) }}
+              />
             </div>
           )}
         </>

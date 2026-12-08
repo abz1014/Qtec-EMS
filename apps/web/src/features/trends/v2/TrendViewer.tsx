@@ -4,7 +4,7 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { alignBatch, emptyMessage, LIVE_MS, useNow, useTrendBatch } from './batch';
+import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
   axisLabel,
   fmtDateTime,
@@ -16,7 +16,7 @@ import {
   trendRange,
   type TrendPeriodId,
 } from './model';
-import { csvNum, Legend, saveCsv, Toolbar, type CsvData, type LegendItem } from './parts';
+import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData, type LegendItem } from './parts';
 import { seriesName, seriesParam, type SystemTrend } from './systemTrends';
 import { trendLineOption } from './trendOption';
 
@@ -30,6 +30,9 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   const { search } = useLocation();
   const link = useMemo(() => parseAlarmLink(search), [search]);
   const [picked, setPicked] = useState<TrendPeriodId | null>(null);
+  // Zooming the chart pauses live updates (T4); "Resume live" resets the zoom.
+  const [zoomed, setZoomed] = useState(false);
+  const [chartKey, setChartKey] = useState(0);
   // A link opens its window; picking a period from the list leaves it.
   const period: TrendPeriodId = picked ?? (link.window ? 'window' : 'last_24h');
   const effective: TrendPeriodId = period === 'window' && !link.window ? 'last_24h' : period;
@@ -52,8 +55,9 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
     [def, mdi],
   );
   const tagged = defs.filter((s) => s.tag);
-  const q = useTrendBatch(siteId ? seriesParam(def, siteId) : '', range.from, range.to, {
+  const q = useLiveTrendBatch(siteId ? seriesParam(def, siteId) : '', range.from, range.to, {
     live: range.live,
+    paused: zoomed,
     enabled: Boolean(siteId),
   });
   const aligned = useMemo(
@@ -145,9 +149,18 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
     <div className="trends-wrap">
       <Toolbar
         period={effective}
-        onPeriod={(id) => setPicked(id as TrendPeriodId)}
+        onPeriod={(id) => {
+          setPicked(id as TrendPeriodId);
+          setZoomed(false);
+          setChartKey((k) => k + 1);
+        }}
         options={options}
         live={range.live}
+        paused={range.live && zoomed}
+        onResume={() => {
+          setZoomed(false);
+          setChartKey((k) => k + 1);
+        }}
         onCsv={() => saveCsv(csv())}
         csvDisabled={!hasData}
       />
@@ -166,7 +179,12 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         </div>
       ) : (
         <div className="trends-chart">
-          <EChart option={option} height="100%" />
+          <EChart
+            key={chartKey}
+            option={option}
+            height="100%"
+            onEvents={{ dataZoom: (p) => setZoomed(isZoomed(p)) }}
+          />
         </div>
       )}
     </div>

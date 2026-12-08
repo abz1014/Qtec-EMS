@@ -16,8 +16,13 @@ import { useLibrarySource, type LibrarySource } from './library/sources';
 
 export { readCollapsed, writeCollapsed };
 
+/** A flat library lists its rows directly; a stored-items folder of a flat library (My trends) opens `/<tab>/my/<id>`. */
 const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem) =>
-  flat ? `/${tab}/${item.id}` : `/${tab}/${folder.id}/${item.id}`;
+  flat
+    ? folder.id === MY_FOLDER
+      ? `/${tab}/${MY_FOLDER}/${encodeURIComponent(item.id)}`
+      : `/${tab}/${item.id}`
+    : `/${tab}/${folder.id}/${item.id}`;
 
 /**
  * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
@@ -172,9 +177,10 @@ export function LibraryV2({
 
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
     const href = hrefFor(spec.tab, spec.flat, folder, item);
-    const active = spec.flat
-      ? route.item === item.id
-      : route.folder === folder.id && route.item === item.id;
+    const active =
+      spec.flat && folder.id !== MY_FOLDER
+        ? route.item === item.id
+        : route.folder === folder.id && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;
     const key = `${folder.id}/${item.id}`;
     const editing = renaming?.key === key;
@@ -241,7 +247,18 @@ export function LibraryV2({
       );
       return rows.length ? rows : <div className="lib-empty">No matches</div>;
     }
-    if (spec.flat) return folders[0]!.items.map((item, i) => row(folders[0]!, item, i));
+    if (spec.flat)
+      // The first folder is the library itself; a further one (My trends) is set off by its name.
+      return folders.flatMap((f, fi) => [
+        ...(fi > 0
+          ? [
+              <div key={`group-${f.id}`} className="lib-group-name">
+                {f.name}
+              </div>,
+            ]
+          : []),
+        ...f.items.map((item, i) => row(f, item, i)),
+      ]);
     if (level === 'folders') {
       return folders.map((f) => (
         <div
@@ -389,7 +406,7 @@ export function LibraryV2({
       </div>
       {confirmDel && (
         <ConfirmDialog
-          title="Delete dashboard"
+          title={spec.tab === 'trends' ? 'Delete trend' : 'Delete dashboard'}
           message={`Delete "${confirmDel.name}"? This cannot be undone.`}
           confirmLabel="Delete"
           onCancel={() => setConfirmDel(null)}

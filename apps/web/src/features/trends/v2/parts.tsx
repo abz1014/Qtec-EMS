@@ -17,14 +17,28 @@ export function saveCsv(d: CsvData): void {
 export const csvNum = (v: number | null | undefined): number | '' =>
   v === null || v === undefined || !Number.isFinite(v) ? '' : Number(v.toFixed(3));
 
-export function LiveBadge({ live }: { live: boolean }) {
+/** ECharts `dataZoom` event: true when the view shows less than the whole range (live mode pauses then). */
+export function isZoomed(p: unknown): boolean {
+  const e = p as { start?: number; end?: number; batch?: Array<{ start?: number; end?: number }> };
+  const z = e.batch?.[0] ?? e;
+  return (z.start ?? 0) > 0.01 || (z.end ?? 100) < 99.99;
+}
+
+export function LiveBadge({ live, paused = false }: { live: boolean; paused?: boolean }) {
+  const on = live && !paused;
   return (
     <span
-      className={'trends-live' + (live ? '' : ' off')}
-      title={live ? 'Last point follows the live meter reading' : 'Historical period'}
+      className={'trends-live' + (on ? '' : ' off')}
+      title={
+        paused
+          ? 'Live updates are paused while the chart is zoomed'
+          : live
+            ? 'Last point follows the live meter reading'
+            : 'Historical period'
+      }
     >
       <i />
-      {live ? 'Live' : 'Historical'}
+      {paused ? 'Paused' : live ? 'Live' : 'Historical'}
     </span>
   );
 }
@@ -38,6 +52,8 @@ export function Toolbar({
   extra,
   onCsv,
   csvDisabled,
+  paused = false,
+  onResume,
 }: {
   period: string;
   onPeriod: (id: string) => void;
@@ -46,6 +62,9 @@ export function Toolbar({
   extra?: ReactNode;
   onCsv: () => void;
   csvDisabled?: boolean;
+  /** Live updates are paused because the chart is zoomed; `onResume` resets the zoom and goes live again. */
+  paused?: boolean;
+  onResume?: () => void;
 }) {
   return (
     <div className="trends-bar">
@@ -63,7 +82,12 @@ export function Toolbar({
       </select>
       {extra}
       <span className="trends-sp" />
-      <LiveBadge live={live} />
+      <LiveBadge live={live} paused={paused} />
+      {paused && onResume && (
+        <button type="button" className="trends-btn" onClick={onResume}>
+          Resume live
+        </button>
+      )}
       <button type="button" className="trends-btn" disabled={csvDisabled} onClick={onCsv}>
         Export CSV
       </button>
