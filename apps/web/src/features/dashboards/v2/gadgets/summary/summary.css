@@ -179,3 +179,35 @@
     font-size: 12px;
   }
 }
+
+/*
+ * Phones (X3.Q P5): the Plant Summary keeps its three-column grid, which leaves each gadget about 100 px
+ * wide at 390 px and clips the KPI and weather text. Below 768 px the gadgets stack in one column and
+ * grow with their content. 768 px and wider (including 1366 and 1920) are untouched.
+ */
+@media (max-width: 767px) {
+  .ems-grid:has(.sum-kpi, .sum-wx) {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: none !important;
+    grid-auto-rows: minmax(250px, auto);
+  }
+  .ems-grid:has(.sum-kpi, .sum-wx) > .ems-cell {
+    grid-column: 1 / span 1 !important;
+    grid-row: auto !important;
+  }
+  .sum-kpi {
+    height: auto;
+    min-height: 100%;
+    padding: 12px 8px;
+  }
+  .sum-kpi-val,
+  .sum-kpi-cap {
+    white-space: normal;
+    text-align: center;
+  }
+  .sum-wx {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+}

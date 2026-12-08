@@ -26,3 +26,6 @@ apps/web/e2e/qa-report-dev/
 apps/web/dist-live/
 apps/web/e2e/qa-report-live/
 fidelity-report/
+
+# X3.Q full-stack QA run state (credentials, session state, dumps, logs, binaries)
+.x3q/
