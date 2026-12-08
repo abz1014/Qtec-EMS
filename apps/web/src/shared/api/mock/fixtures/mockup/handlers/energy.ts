@@ -22,6 +22,8 @@ import {
   type FxGrain,
 } from './fxCommon';
 
+/** Share of the incomer's energy the fixture's retired meter reports (real API: its own readings). */
+const RETIRED_SHARE = 0.02;
 const isReactive = (tagKey: string) => tagKey.startsWith('e_react');
 /** Counters the demo data can answer: active energy (delivered) and reactive energy. */
 const supported = (tagKey: string) => tagKey === 'e_act_del' || isReactive(tagKey);
@@ -36,9 +38,15 @@ export function deviceBins(
 ): EnergyBin[] {
   if (!supported(tagKey)) return [];
   const d = data();
-  const bins = isReactive(tagKey)
-    ? d.kvarh(deviceId, from, to, grain)
-    : d.energy(deviceId, from, to, grain);
+  // The demo data has no history for the retired meter (the mockup never reads it). The real API answers a retired meter's
+  // own readings, so the fixture lends it a small, fixed share of the incomer's: enough for "retired is never counted" to
+  // be observable. Nothing but this handler reads it, and it is never added to any node or parent total.
+  const retired = !!d.node(deviceId)?.retired;
+  const src = retired ? d.MAIN : deviceId;
+  const raw = isReactive(tagKey) ? d.kvarh(src, from, to, grain) : d.energy(src, from, to, grain);
+  const bins = retired
+    ? raw.map((b) => ({ ...b, v: b.v === null ? null : b.v * RETIRED_SHARE }))
+    : raw;
   return bins.filter((b) => b.v !== null);
 }
 
@@ -78,16 +86,6 @@ function deviceEnergy(
   };
 }
 
-/** A retired meter: no series at all (never zeros), no total. */
-const retiredDevice = (deviceId: string, tagKey: string): NodeEnergyDevice => ({
-  deviceId,
-  tagKey,
-  unit: supported(tagKey) ? (isReactive(tagKey) ? 'VARh' : 'Wh') : null,
-  series: [],
-  total: null,
-  complete: false,
-});
-
 /** GET /energy/nodes from the demo data and the contracts planner (same rules as the API). */
 function nodeEnergy(q: URLSearchParams): Response {
   const tagKey = q.get('tagKey') ?? 'e_act_del';
@@ -95,23 +93,22 @@ function nodeEnergy(q: URLSearchParams): Response {
   if (!range) return bad('bad range');
   const grain = parseGrain(q);
   const filter = listParam(q, 'deviceId');
-  const active = new Set(activeDeviceIds());
   const unknown = filter.find((d) => !data().nodes[d]);
   if (unknown) return missing(`device "${unknown}" not found`);
-  // Retired meters are never counted: absent from the unfiltered answer; asked for by id they answer empty.
-  const ids = filter.length ? filter : [...active];
-  const retired = ids.filter((d) => !active.has(d));
-  const devices = ids.map((id) =>
-    active.has(id)
-      ? deviceEnergy(id, tagKey, range.from, range.to, grain)
-      : retiredDevice(id, tagKey),
-  );
+  // Like the real service: every placed device is answered, a retired one with its own data (also when asked by id).
+  // "Never counted" is the planner's job below: a retired meter is left out of every node and parent total.
+  const placed = data()
+    .allMeters()
+    .map((m) => m.id);
+  const ids = filter.length ? filter : placed;
+  const retiredIds = new Set(placed.filter((id) => !activeDeviceIds().includes(id)));
+  const devices = ids.map((id) => deviceEnergy(id, tagKey, range.from, range.to, grain));
 
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
   );
-  const nodes = filter.length ? [] : fxNodes().filter((n) => !n.retired);
-  const plan = planNodeEnergy(nodes, (dev) => amounts.get(dev));
+  const nodes = filter.length ? [] : fxNodes();
+  const plan = planNodeEnergy(nodes, (dev) => amounts.get(dev), { retired: retiredIds });
   const unit: NodeEnergyUnit = isReactive(tagKey) ? 'kvarh' : 'kWh';
   const out: NodeEnergy = {
     siteId: filter.length ? null : FX_SITE_ID,
@@ -142,10 +139,7 @@ function nodeEnergy(q: URLSearchParams): Response {
     }),
     devices,
     unassigned: [],
-    warnings: [
-      ...(supported(tagKey) ? [] : [`tag "${tagKey}" is not available in the demo data`]),
-      ...retired.map((d) => `device "${d}" is retired: no energy is counted`),
-    ],
+    warnings: supported(tagKey) ? [] : [`tag "${tagKey}" is not available in the demo data`],
   };
   return json(out);
 }
@@ -157,14 +151,11 @@ function rawEnergy(q: URLSearchParams): Response {
   const grain = parseGrain(q, 'hour');
   const ids = listParam(q, 'deviceId');
   const keys = listParam(q, 'tagKey');
-  const active = new Set(activeDeviceIds());
   const tags: Energy['tags'] = [];
   for (const id of ids) {
     if (!data().nodes[id]) return bad(`unknown device ${id}`);
     for (const key of keys) {
-      const dev = active.has(id)
-        ? deviceEnergy(id, key, range.from, range.to, grain)
-        : retiredDevice(id, key);
+      const dev = deviceEnergy(id, key, range.from, range.to, grain);
       tags.push({ deviceId: id, tagKey: key, unit: dev.unit, series: dev.series });
     }
   }
