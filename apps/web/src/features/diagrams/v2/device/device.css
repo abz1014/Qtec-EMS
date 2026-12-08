@@ -235,3 +235,15 @@
   font-size: 11px;
   color: var(--muted-2);
 }
+
+/* Phone (390 px): the five tabs scroll sideways inside their row instead of being cut off by the gadget. */
+@media (max-width: 767px) {
+  .dv-tabs {
+    overflow-x: auto;
+    padding: 0 8px;
+  }
+  .dv-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}

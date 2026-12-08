@@ -55,3 +55,10 @@
   align-self: center;
   margin-right: 8px;
 }
+
+/* Phone (390 px): keep the visually-hidden Detail label inside the scrolling table wrapper instead of the page shell. */
+@media (max-width: 767px) {
+  .rep-tblwrap {
+    position: relative;
+  }
+}

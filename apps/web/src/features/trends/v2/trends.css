@@ -313,3 +313,17 @@
   align-items: center;
   gap: 8px;
 }
+
+/* Phone (390 px): meter checkboxes meet the 24 x 24 px touch target size. */
+@media (max-width: 767px) {
+  .trends-mrow {
+    gap: 8px;
+    min-height: 28px;
+  }
+  .trends-mrow input[type='checkbox'] {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    margin: 0;
+  }
+}

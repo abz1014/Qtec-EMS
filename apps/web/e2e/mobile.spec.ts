@@ -1,6 +1,7 @@
 import { expect, test } from './support/test';
 import { V2_NAV_LABELS, V2_ROUTES } from './support/routes';
 import { freezeMockupClock } from './support/clock';
+import { seedQaLibrary } from './support/qaLibrary';
 import { settle } from './support/watch';
 
 test.use({ ui: 'v2', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -82,6 +83,7 @@ test.describe('390 px: no horizontal page overflow', () => {
   for (const route of V2_ROUTES) {
     test(`${route.name} (${route.path})`, async ({ page }) => {
       await page.addInitScript(() => sessionStorage.setItem('ems.mock.role', 'admin'));
+      await seedQaLibrary(page);
       await page.goto(route.path);
       await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(route.heading);
       await settle(page);
@@ -89,6 +91,28 @@ test.describe('390 px: no horizontal page overflow', () => {
       expect(over.doc, `${route.path} document overflow (px)`).toBeLessThanOrEqual(0);
       expect(over.body, `${route.path} body overflow (px)`).toBeLessThanOrEqual(0);
     });
+  }
+});
+
+test('device tabs scroll inside their row and trend-builder checkboxes are 24 px at 390 px', async ({
+  page,
+}) => {
+  await page.goto('/diagrams/device/mtr-10');
+  const tabs = page.locator('.dv-tabs');
+  await expect(tabs).toBeVisible();
+  const fits = await tabs.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(fits.sw, 'tab row scrolls within the page').toBeGreaterThan(fits.cw);
+  const gadget = await page
+    .locator('.gadget.dv')
+    .evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(gadget.sw, 'device gadget clips nothing').toBeLessThanOrEqual(gadget.cw);
+
+  await page.goto('/trends/new');
+  const boxes = page.locator('.trends-mrow input[type="checkbox"]');
+  await expect(boxes.first()).toBeVisible();
+  for (const box of await boxes.all()) {
+    const r = (await box.boundingBox())!;
+    expect(Math.min(r.width, r.height), 'checkbox size (px)').toBeGreaterThanOrEqual(24);
   }
 });
 
