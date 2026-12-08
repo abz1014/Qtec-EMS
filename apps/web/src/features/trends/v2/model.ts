@@ -1,5 +1,4 @@
-import { ALARM_TREND_PAD_MS, resolvePeriod, siteParts } from '@qtech-ems/contracts';
-import { fromDateInput } from '@/features/energy/model';
+import { ALARM_TREND_PAD_MS, resolvePeriod, siteMidnight, siteParts } from '@qtech-ems/contracts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -178,6 +177,14 @@ const parseInstant = (v: string | null): number | null => {
   const n = /^\d{10,}$/.test(v) ? Number(v) : Date.parse(v);
   return Number.isFinite(n) ? n : null;
 };
+/** `YYYY-MM-DD` (a v1 date input) as site midnight; null for junk and for dates that do not exist (2026-02-31). */
+const dateInput = (v: string | null): number | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v ?? '');
+  if (!m) return null;
+  const ms = siteMidnight(+m[1]!, +m[2]! - 1, +m[3]!);
+  const p = siteParts(ms);
+  return p.y === +m[1]! && p.m === +m[2]! - 1 && p.d === +m[3]! ? ms : null;
+};
 const okWindow = (from: number, to: number) => to > from && to - from <= MAX_WINDOW_MS;
 
 /**
@@ -211,15 +218,20 @@ export function parseLegacyQuery(
   if (kind === 'power') {
     const qty = q.get('qty');
     if (qty !== null && Object.hasOwn(LEGACY_QTY, qty)) out.qty = LEGACY_QTY[qty]!;
-    const at = parseInstant(q.get('at'));
+    let at: number | null = null;
+    if (q.has('at')) {
+      at = parseInstant(q.get('at'));
+      if (at === null)
+        out.notes.push('The time in the link is not usable, so the default period is shown.');
+    }
     if (at !== null) win(at - 3_600_000, at + 3_600_000, 'time');
-    else {
+    else if (q.has('from') || q.has('to')) {
       const from = parseInstant(q.get('from'));
       const to = parseInstant(q.get('to'));
       if (from !== null && to !== null) win(from, to, 'time window');
-      else if (q.has('from') || q.has('to'))
+      else
         out.notes.push(
-          'The time window in the link is incomplete, so the default period is shown.',
+          'The time window in the link is not usable, so the default period is shown.',
         );
     }
     return out;
@@ -235,8 +247,8 @@ export function parseLegacyQuery(
     const p = resolvePeriod('this_month', now).current;
     win(p.from, Math.min(p.to, hourCeil(now)), 'month');
   } else if (preset === 'custom') {
-    const a = fromDateInput(q.get('from') ?? '');
-    const b = fromDateInput(q.get('to') ?? '');
+    const a = dateInput(q.get('from'));
+    const b = dateInput(q.get('to'));
     if (a !== null && b !== null) win(a, b + DAY, 'date range');
     else out.notes.push('The dates in the link are not usable, so the default period is shown.');
   }

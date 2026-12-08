@@ -193,22 +193,25 @@ test.describe('trends v2', () => {
     test('trendsHref preset 7d: Energy by Meter opens on the last 7 days for those meters', async ({
       page,
     }) => {
-      await page.goto(url('/trends/energy?meters=m02,m04&metric=e_act_del&preset=7d'));
+      // Exactly the output of v1 trendsHref('e_act_del', ['m02', 'm04'], last_7d); the unit test legacyLinks in
+      // model.test.ts pins these strings to the real builder (Playwright's ESM loader cannot import it here).
+      const href = '/trends/energy?meters=m02%2Cm04&metric=e_act_del&preset=7d';
+      await page.goto(url(href));
       await expect(page).toHaveURL(/\/trends\/energy-meter\?/);
       await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_7d');
       await expect(page.locator('.trends-chip')).toHaveCount(2);
-      await expect(page.locator('.trends-warn')).toHaveCount(0);
+      await expect(page.locator('.trends-warn')).not.toContainText('left out');
+      await expect(page.locator('.trends-warn button')).toHaveText('Show all meters');
       await expect(canvas(page)).toBeVisible();
     });
 
     test('trendsHref custom dates: a window of those whole days; other metric is noted', async ({
       page,
     }) => {
-      await page.goto(
-        url(
-          '/trends/energy?meters=m02&metric=e_react_del&preset=custom&from=2026-11-24&to=2026-11-26',
-        ),
-      );
+      // trendsHref('e_react_del', ['m02'], custom 2026-11-24..2026-11-26), pinned in model.test.ts.
+      const href =
+        '/trends/energy?meters=m02&metric=e_react_del&preset=custom&from=2026-11-24&to=2026-11-26';
+      await page.goto(url(href));
       await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('window');
       await expect(page.locator('.g-sub')).toContainText(
         '24 Nov 2026 00:00 – 27 Nov 2026 00:00 (Pakistan Time)',

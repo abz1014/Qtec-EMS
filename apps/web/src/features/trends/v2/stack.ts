@@ -84,3 +84,22 @@ export function energyGrid(
   });
   return { times, values };
 }
+
+/** Enabled (not retired) meter device ids in the subtree of `nodeId`, the node itself included. */
+export function subtreeMeters(h: HierarchyResponse, nodeId: string): Set<string> {
+  const retired = new Set((h.retired ?? []).map((r) => r.id));
+  const kids = new Map<string, HierarchyNode[]>();
+  for (const n of h.nodes)
+    if (n.parentId) kids.set(n.parentId, [...(kids.get(n.parentId) ?? []), n]);
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const n = h.nodes.find((x) => x.id === id);
+    if (n?.kind === 'meter' && n.deviceId && !retired.has(n.deviceId)) out.add(n.deviceId);
+    for (const k of kids.get(id) ?? []) walk(k.id);
+  };
+  walk(nodeId);
+  return out;
+}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ALARM_TREND_PAD_MS } from '@qtech-ems/contracts';
+import { ALARM_TREND_PAD_MS, startOfSiteDay } from '@qtech-ems/contracts';
+import { powerTrendHref } from '../link';
+import {
+  DETAIL_PERIODS,
+  resolveDetailPeriod,
+  type DetailPeriodKey,
+} from '@/features/dashboards/detail/detailPeriod';
+import { trendsHref } from '@/features/dashboards/detail/trendsLink';
 import {
   axisLabel,
   escapeHtml,
@@ -256,5 +263,109 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
   it('energy meters and a URLSearchParams input', () => {
     const r = parseLegacyQuery('energy', new URLSearchParams('meters=a,b&preset=7d'), NOW);
     expect(r).toMatchObject({ meters: ['a', 'b'], period: 'last_7d' });
+  });
+
+  it('power: junk at, and an unusable from/to, each give a note', () => {
+    expect(power('at=nope').notes).toHaveLength(1);
+    expect(power('from=a&to=b').notes).toHaveLength(1);
+    expect(power('from=' + iso(AT)).notes).toHaveLength(1);
+    expect(power('at=nope&from=' + iso(AT - H) + '&to=' + iso(AT)).window).toEqual({
+      from: AT - H,
+      to: AT,
+    });
+    expect(power('').notes).toEqual([]);
+  });
+
+  it('energy custom rejects dates that do not exist', () => {
+    for (const q of [
+      'preset=custom&from=2026-02-31&to=2026-03-02',
+      'preset=custom&from=2026-02-01&to=2026-13-02',
+      'preset=custom&from=2026-00-10&to=2026-01-02',
+    ])
+      expect(energy(q)).toMatchObject({ period: null, window: null, notes: [expect.any(String)] });
+    expect(energy('preset=custom&from=2028-02-29&to=2028-03-01').window).not.toBeNull();
+  });
+
+  it('preset=month near a month boundary and near midnight', () => {
+    // 01 Dec 2026 00:10 PKT = 30 Nov 19:10Z: month just started, window is one hour of the new month
+    const justAfter = Date.UTC(2026, 10, 30, 19, 10);
+    const a = parseLegacyQuery('energy', 'preset=month', justAfter);
+    expect(a.window).toEqual({
+      from: Date.UTC(2026, 10, 30, 19, 0),
+      to: Date.UTC(2026, 10, 30, 20, 0),
+    });
+    // 30 Nov 2026 23:50 PKT = 18:50Z: still November
+    const before = Date.UTC(2026, 10, 30, 18, 50);
+    const b = parseLegacyQuery('energy', 'preset=month', before);
+    expect(b.window).toEqual({
+      from: Date.UTC(2026, 9, 31, 19, 0),
+      to: Date.UTC(2026, 10, 30, 19, 0),
+    });
+    // exactly midnight 01 Dec PKT
+    const mid = Date.UTC(2026, 10, 30, 19, 0);
+    expect(parseLegacyQuery('energy', 'preset=month', mid).window?.from).toBe(mid);
+  });
+
+  describe('round trip of the real v1 link builders', () => {
+    it('powerTrendHref', () => {
+      const href = powerTrendHref({ deviceIds: ['a', 'b'], quantity: 'pf', at: AT });
+      const r = power(href.split('?')[1]!);
+      expect(r).toMatchObject({
+        meters: ['a', 'b'],
+        qty: 'pf',
+        window: { from: AT - H, to: AT + H },
+      });
+      const h2 = powerTrendHref({ deviceIds: ['a'], from: AT - 5 * H, to: AT });
+      expect(power(h2.split('?')[1]!)).toMatchObject({
+        meters: ['a'],
+        qty: null,
+        window: { from: AT - 5 * H, to: AT },
+      });
+    });
+
+    it.each(DETAIL_PERIODS.map((p) => p.key))('trendsHref period %s', (key: DetailPeriodKey) => {
+      const period = resolveDetailPeriod(key, NOW, 'none', {
+        from: '2026-11-03',
+        to: '2026-11-09',
+      });
+      const href = trendsHref('e_act_del', ['a', 'b'], period);
+      const r = energy(href.split('?')[1]!);
+      expect(r.meters).toEqual(['a', 'b']);
+      expect(r.notes).toEqual([]);
+      const named: Partial<Record<DetailPeriodKey, string>> = {
+        today: 'today',
+        yesterday: 'yesterday',
+        last_7d: 'last_7d',
+        last_30d: 'last_30d',
+      };
+      if (named[key]) {
+        expect(r.period).toBe(named[key]);
+      } else if (key === 'this_month') {
+        expect(r.window).toEqual({ from: period.current.from, to: hourCeil(NOW) });
+      } else {
+        // this_week, last_24h and custom have no v1 preset: the link carries the whole site days they touch
+        expect(r.period).toBe('window');
+        expect(r.window).toEqual({
+          from: startOfSiteDay(period.current.from),
+          to: startOfSiteDay(period.current.to - 1) + D,
+        });
+      }
+    });
+  });
+
+  it('the strings hard-coded in e2e/v2-t1.spec.ts are the real trendsHref output', () => {
+    const now = Date.parse('2026-12-03T21:16:29+05:00');
+    expect(trendsHref('e_act_del', ['m02', 'm04'], resolveDetailPeriod('last_7d', now))).toBe(
+      '/trends/energy?meters=m02%2Cm04&metric=e_act_del&preset=7d',
+    );
+    expect(
+      trendsHref(
+        'e_react_del',
+        ['m02'],
+        resolveDetailPeriod('custom', now, 'none', { from: '2026-11-24', to: '2026-11-26' }),
+      ),
+    ).toBe(
+      '/trends/energy?meters=m02&metric=e_react_del&preset=custom&from=2026-11-24&to=2026-11-26',
+    );
   });
 });

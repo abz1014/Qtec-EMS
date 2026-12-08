@@ -93,7 +93,13 @@ export function TrendBuilder() {
   const shown: Plotted | null =
     plotted ??
     (meters.length
-      ? { sel, qty: draft.qty, tiles: false, period: draft.period, win: draft.win }
+      ? {
+          sel,
+          qty: legacy.qty ?? 'kw',
+          tiles: false,
+          period: legacy.period ?? 'last_24h',
+          win: legacy.window,
+        }
       : null);
 
   const q = QTY[shown?.qty ?? 'kw']!;
@@ -267,17 +273,22 @@ export function TrendBuilder() {
               Export CSV
             </button>
           </div>
-          {(droppedN > 0 || legacy.notes.length > 0) && (
+          {(droppedN > 0 || legacy.notes.length > 0 || sel.length > BUILDER_MAX_SERIES) && (
             <div className="trends-warn" role="status">
-              {droppedN > 0 &&
-                `${droppedN} meter${droppedN === 1 ? '' : 's'} from the link ${droppedN === 1 ? 'is' : 'are'} no longer available and ${droppedN === 1 ? 'was' : 'were'} left out. `}
-              {legacy.notes.join(' ')}
-            </div>
-          )}
-          {sel.length > BUILDER_MAX_SERIES && (
-            <div className="trends-warn" role="status">
-              Maximum {BUILDER_MAX_SERIES} series - only the first {BUILDER_MAX_SERIES} selected
-              meters will be plotted.
+              {droppedN > 0 && (
+                <p>
+                  {`${droppedN} meter${droppedN === 1 ? '' : 's'} from the link ${droppedN === 1 ? 'is' : 'are'} no longer available and ${droppedN === 1 ? 'was' : 'were'} left out.`}
+                </p>
+              )}
+              {legacy.notes.map((n) => (
+                <p key={n}>{n}</p>
+              ))}
+              {sel.length > BUILDER_MAX_SERIES && (
+                <p>
+                  Maximum {BUILDER_MAX_SERIES} series - only the first {BUILDER_MAX_SERIES} selected
+                  meters will be plotted.
+                </p>
+              )}
             </div>
           )}
         </div>
