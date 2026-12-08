@@ -16,6 +16,8 @@ import {
 import { lazyCsv, published, usePublishCsv } from './shared';
 import { WeatherBody } from './weather/WeatherBody';
 import { CarbonBody } from './carbon/CarbonBody';
+import { PeriodCompareBody } from './periodCompare/PeriodCompareBody';
+import { csvCellText } from '@/design/gadget/MaximizeOverlay';
 import { IticBody } from './itic/IticBody';
 import { scatterIticOption } from '@/design/charts/presets/scatterItic';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
@@ -551,5 +553,34 @@ describe('IticBody', () => {
     q.history.data = { pages: Array.from({ length: 20 }, () => ({ items: [] })) };
     wrap(body([], null));
     expect(await screen.findByText('Showing latest 1000 events')).toBeTruthy();
+  });
+});
+
+describe('PeriodCompareBody table (X3Q-P2R-02)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    q.site.siteId = 's1';
+    q.devices.data = [{ id: 'd1', name: 'Feeder 1', enabled: true }];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps no-data days as null (a dash in the table) and a partial today as its value', async () => {
+    const today = siteMidnight(2026, 11, 3);
+    const buckets = [-6, -5, -4, -3, -2, -1, 0].map((d) => today + d * DAY);
+    q.energy.data = energy('d1', buckets, [10, 20, 30, null, null, null, 1.4]);
+    wrap(
+      <PeriodCompareBody
+        doc={docOf({ type: 'period_compare', id: 'pc-null' })}
+        period="last_7d"
+        maximized={false}
+        sources={{ deviceIds: ['d1'], groups: null }}
+      />,
+    );
+    await waitFor(() => expect(published.has('pc-null|last_7d')).toBe(true));
+    const rows = published.get('pc-null|last_7d')!.rows;
+    expect(rows.map((r) => r[r.length - 1])).toEqual([10, 20, 30, null, null, null, 1]);
+    expect(csvCellText(rows[3]![1])).toBe('-');
+    expect(csvCellText(rows[6]![1])).toBe('1');
   });
 });

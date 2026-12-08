@@ -166,7 +166,11 @@ export function TagMultiPicker({
       <span id={`${id}-h`} className="q-hint">
         {s.isPending ? 'Loading tags...' : `${scopeHint(s)} Up to ${max}.`}
       </span>
-      <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
+      <div
+        className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2"
+        // A scrollable list with every box disabled (viewer) would have no keyboard way to scroll.
+        tabIndex={disabled ? 0 : undefined}
+      >
         {keys.map((k) => {
           const t = info.get(k);
           return (

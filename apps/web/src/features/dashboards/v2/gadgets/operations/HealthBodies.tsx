@@ -198,7 +198,7 @@ export function AlarmSummaryBody({ doc, period: preset }: V2GadgetProps) {
               e.kind === 'comm' ? ALARM_KIND_INFO.comm_loss.label : SYSTEM_EVENT_LABEL,
               evMeter(e),
               e.text,
-              e.durationMs === null ? '' : fmtDuration(e.durationMs),
+              e.durationMs === null ? null : fmtDuration(e.durationMs),
               e.active ? 'yes' : 'no',
             ]),
             filename: 'communication-events',

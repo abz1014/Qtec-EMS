@@ -125,6 +125,20 @@ describe('TagPicker', () => {
 });
 
 describe('TagMultiPicker', () => {
+  it('a disabled list stays reachable by keyboard so it can be scrolled (qa axe)', async () => {
+    stubTags({ a: [{ key: 'p', unit: null }] });
+    wrap(
+      <TagMultiPicker
+        label="Phase tags"
+        deviceIds={['a']}
+        value={[]}
+        onChange={vi.fn()}
+        disabled
+      />,
+    );
+    const box = await screen.findByRole('checkbox', { name: 'p' });
+    expect(box.closest('.overflow-auto')).toHaveAttribute('tabindex', '0');
+  });
   it('ticks keys up to the maximum', async () => {
     stubTags({ a: ['p', 'q', 'r'].map((key) => ({ key, unit: null })) });
     const onChange = vi.fn();

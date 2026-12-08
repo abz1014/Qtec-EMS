@@ -52,10 +52,10 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
             const ch = model.children[i]!;
             return [
               l,
-              inc === null ? '' : Math.round(inc),
-              ch === null ? '' : Math.round(ch),
-              inc === null || ch === null ? '' : Math.round(inc - ch),
-              model.lossPct[i] ?? '',
+              inc === null ? null : Math.round(inc),
+              ch === null ? null : Math.round(ch),
+              inc === null || ch === null ? null : Math.round(inc - ch),
+              model.lossPct[i] ?? null,
             ];
           }),
           filename: 'energy-balance',
@@ -178,10 +178,10 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
           rows: table.rows.map((r) => [
             r.name,
             r.meters,
-            r.sumKwh === null ? '' : Math.round(r.sumKwh),
-            r.areaKwh === null ? '' : Math.round(r.areaKwh),
-            r.diffKwh === null ? '' : +r.diffKwh.toFixed(1),
-            r.share === null ? '' : +r.share.toFixed(1),
+            r.sumKwh === null ? null : Math.round(r.sumKwh),
+            r.areaKwh === null ? null : Math.round(r.areaKwh),
+            r.diffKwh === null ? null : +r.diffKwh.toFixed(1),
+            r.share === null ? null : +r.share.toFixed(1),
           ]),
           filename: 'balance-by-area',
         }
