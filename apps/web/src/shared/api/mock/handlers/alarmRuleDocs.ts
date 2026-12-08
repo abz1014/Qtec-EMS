@@ -7,7 +7,7 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { indexHierarchy } from '@/shared/hierarchy/model';
-import { MOCK_SITE, mockRules } from '../alarms';
+import { MOCK_SITE, mockRuleRevision, mockRules } from '../alarms';
 import { mockRuleDocs, setMockRuleDocs } from '../alarmRuleDocs';
 import { isFixtureMode } from '../fixtureMode';
 import { fixtureHierarchy } from '../fixtures/mockup/handlers/hierarchy';
@@ -22,11 +22,11 @@ const bad = (message: string, status = 400) =>
 const SITE = MOCK_SITE;
 
 /** The API's `formatIssues`: zod issues as "path: message", without the offending values. */
-const formatIssues = (err: { issues: { path: PropertyKey[]; message: string }[] }): string =>
+export const formatIssues = (err: { issues: { path: PropertyKey[]; message: string }[] }): string =>
   err.issues.map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`).join('; ');
 
 /** The API's 409 text for a stale If-Match. */
-const conflict = (currentRevision: number) =>
+export const conflict = (currentRevision: number) =>
   json(
     {
       statusCode: 409,
@@ -82,13 +82,15 @@ function present(r: AlarmRuleV2Dto): AlarmRuleV2Dto {
   const { unresolvedReason: _drop, ...rest } = r;
   void _drop;
   const src = sourceOf(r.doc);
-  const why =
-    src?.mode === 'meter'
+  // The engine evaluates enabled rules only, so only an enabled rule can be "unresolved"; the text is the API's.
+  const why = !r.enabled
+    ? null
+    : src?.mode === 'meter'
       ? pinProblem(r.scopeNodeId, src.deviceId)
       : r.type === 'demand_mdi'
         ? noIncomer(r.scopeNodeId)
         : null;
-  return why ? { ...rest, unresolvedReason: why.replace(/^pinned/, 'Pinned') } : rest;
+  return why ? { ...rest, unresolvedReason: why } : rest;
 }
 
 /** The API's reason when a demand rule in sum mode has no incomer to read, or null. */
@@ -101,19 +103,49 @@ function noIncomer(nodeId: string | null): string | null {
   return ids.length > 0 ? null : 'no incomer (Total meter) measures the rule node';
 }
 
-/** A few of the API's built-in rules (read-only here: the mock lists them, it does not edit them). */
-const BUILT_IN: { id: string; name: string; type: string; priority: AlarmRuleV2Dto['priority'] }[] =
-  [
-    { id: 'sys.comm_lost', name: 'Meter communication lost', type: 'comm_loss', priority: 'high' },
-    { id: 'sys.stale', name: 'Stale values', type: 'stale', priority: 'low' },
-    {
-      id: 'sys.data_health',
-      name: 'Data health below 90 % (1 h)',
-      type: 'data_health',
-      priority: 'medium',
-    },
-    { id: 'sys.counter_reset', name: 'Counter reset', type: 'counter_reset', priority: 'low' },
-  ];
+/** The API's 12 built-in rules (`system-rules.ts`): read-only here, the mock lists them and does not edit them. */
+const BUILT_IN: {
+  id: string;
+  name: string;
+  type: string;
+  priority: AlarmRuleV2Dto['priority'];
+  category?: AlarmRuleV2Dto['category'];
+}[] = [
+  { id: 'sys.comm_lost', name: 'Meter communication lost', type: 'comm_loss', priority: 'high' },
+  { id: 'sys.live_source', name: 'Live data source unavailable', type: 'system', priority: 'high' },
+  { id: 'sys.stale', name: 'Stale values', type: 'stale', priority: 'low' },
+  {
+    id: 'sys.data_health',
+    name: 'Data health below 90 % (1 h)',
+    type: 'data_health',
+    priority: 'medium',
+  },
+  {
+    id: 'sys.counter_reset',
+    name: 'Counter reset',
+    type: 'counter_reset',
+    priority: 'low',
+    category: 'diagnostics',
+  },
+  { id: 'sys.collector_restarted', name: 'Collector restarted', type: 'system', priority: 'info' },
+  { id: 'sys.collector_stopped', name: 'Collector stopped', type: 'system', priority: 'medium' },
+  { id: 'sys.engine_paused', name: 'Alarm evaluation paused', type: 'system', priority: 'info' },
+  { id: 'sys.write_failures', name: 'Alarm write failures', type: 'system', priority: 'high' },
+  { id: 'sys.chattering', name: 'Alarm chattering', type: 'system', priority: 'info' },
+  {
+    id: 'sys.rule_unresolved',
+    name: 'Rule has no meters to evaluate',
+    type: 'system',
+    priority: 'info',
+  },
+  {
+    id: 'sys.demand_peak_reset',
+    name: 'Demand peak reset',
+    type: 'system',
+    priority: 'info',
+    category: 'diagnostics',
+  },
+];
 
 /** What `GET /alarms/rules?include=all` returns: rule documents, the W5 rules (`legacy`) and the built-in rules. */
 function allRules(): AlarmRuleV2Dto[] {
@@ -127,7 +159,7 @@ function allRules(): AlarmRuleV2Dto[] {
     priority: r.priority,
     scopeNodeId: r.scopeNodeId,
     doc: { kind: r.kind, params: r.params, raiseDelayS: r.raiseDelayS, clearDelayS: r.clearDelayS },
-    revision: 1,
+    revision: mockRuleRevision(r.id),
     builtIn: false,
     legacy: true,
     updatedAt: r.updatedAt,
@@ -137,7 +169,7 @@ function allRules(): AlarmRuleV2Dto[] {
     siteId: SITE,
     name: b.name,
     type: b.type,
-    category: 'general',
+    category: b.category ?? 'system_health',
     enabled: true,
     priority: b.priority,
     scopeNodeId: null,

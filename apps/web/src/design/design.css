@@ -79,6 +79,12 @@
   border-color: var(--brand-dark);
   color: var(--brand-ink);
 }
+.q-btn.danger {
+  /* destructive confirm: white on --bad-text is 6.6:1 */
+  background: var(--bad-text);
+  border-color: var(--bad-text);
+  color: var(--surface);
+}
 .q-btn.ghost {
   background: transparent;
   border-color: transparent;

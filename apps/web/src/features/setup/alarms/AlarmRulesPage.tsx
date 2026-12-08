@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ALARM_FALLBACKS,
@@ -20,8 +20,9 @@ import { ApiError, api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
-import { DemandRulesSection, UnresolvedLine } from './DemandRules';
+import { DemandRulesSection, UnresolvedLine, withoutNote } from './DemandRules';
 import { DeleteRuleButton } from './DeleteRuleButton';
+import { RuleDocsSection } from './RuleDocs';
 import '../setup.css';
 
 /** Plain-language label, unit and hint of every rule parameter. */
@@ -80,8 +81,9 @@ function RuleCard({
   revision,
   index,
   readOnly,
-  saved,
-  onSaved,
+  note: msg,
+  setNote: setMsg,
+  onDeleted,
 }: {
   rule: AlarmRule;
   scopeName: string;
@@ -91,9 +93,11 @@ function RuleCard({
   revision?: number;
   index: HierarchyIndex | null;
   readOnly: string | null;
-  /** True when this rule was just saved: the saved rule remounts (new updatedAt) and must still say so. */
-  saved: boolean;
-  onSaved: (saved: boolean) => void;
+  /** Saved / error note, kept by the page: the card remounts when a save bumps updatedAt, and a failed delete must still be seen. */
+  note: { ok: boolean; text: string } | null;
+  setNote: (n: { ok: boolean; text: string } | null) => void;
+  /** The rule is gone: the page drops its note and moves focus. */
+  onDeleted: () => void;
 }) {
   const qc = useQueryClient();
   const names = ALARM_PARAMS[rule.kind];
@@ -104,9 +108,6 @@ function RuleCard({
   );
   const [raise, setRaise] = useState(String(rule.raiseDelayS));
   const [clear, setClear] = useState(String(rule.clearDelayS));
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(
-    saved ? { ok: true, text: 'Saved.' } : null,
-  );
 
   const parsedParams: Record<string, number | null> = {};
   for (const n of names) {
@@ -141,7 +142,6 @@ function RuleCard({
       }),
     onSuccess: () => {
       setMsg({ ok: true, text: 'Saved.' });
-      onSaved(true);
       void qc.invalidateQueries({ queryKey: ['alarms'] });
     },
     onError: (e) => setMsg({ ok: false, text: errorText(e) }),
@@ -149,7 +149,7 @@ function RuleCard({
   const del = useMutation({
     mutationFn: () => api.deleteAlarmRule(rule.id, revision),
     onSuccess: () => {
-      onSaved(false);
+      onDeleted();
       void qc.invalidateQueries({ queryKey: ['alarms'] });
     },
     onError: (e) => {
@@ -162,12 +162,10 @@ function RuleCard({
   /** The first edit after a save or an error clears the card's note. */
   const touch = () => {
     if (msg) setMsg(null);
-    onSaved(false);
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    onSaved(false);
     if (readOnly || error || delaysBad || !dirty) return;
     save.mutate();
   };
@@ -405,7 +403,8 @@ export function AlarmRulesPage() {
   const all = useAlarmRulesAll(siteId);
   const settings = useSiteSettings(siteId);
   const h = useHierarchy(siteId);
-  const [savedRuleId, setSavedRuleId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string } | null>>({});
+  const top = useRef<HTMLHeadingElement>(null);
   const readOnly = useDisabledReason('alarms.rules.write');
   const nodes = useMemo(
     () =>
@@ -429,7 +428,9 @@ export function AlarmRulesPage() {
   return (
     <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Alarm rules</h1>
+        <h1 ref={top} tabIndex={-1} className="text-2xl font-semibold tracking-tight">
+          Alarm rules
+        </h1>
         {site && <span className="text-sm text-muted">{site.name}</span>}
       </div>
       <p className="m-0 text-sm text-muted">
@@ -457,8 +458,13 @@ export function AlarmRulesPage() {
           unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
           revision={all.data?.rules.find((x) => x.id === r.id)?.revision}
           readOnly={readOnly}
-          saved={savedRuleId === r.id}
-          onSaved={(on) => setSavedRuleId(on ? r.id : null)}
+          note={notes[r.id] ?? null}
+          setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
+          onDeleted={() => {
+            setNotes((m) => withoutNote(m, r.id));
+            // The Delete button is about to vanish: keep focus on the page.
+            top.current?.focus();
+          }}
         />
       ))}
       {siteId && all.isPending && <Skeleton height={80} />}
@@ -474,6 +480,16 @@ export function AlarmRulesPage() {
           siteDemandOn={rules.some(
             (r) => r.kind === 'demand_mdi' && r.scopeNodeId === null && r.enabled,
           )}
+          nodes={nodes}
+          index={h.index}
+          nameOf={nameOf}
+          readOnly={readOnly}
+        />
+      )}
+      {siteId && all.data && (
+        <RuleDocsSection
+          siteId={siteId}
+          rules={all.data.rules}
           nodes={nodes}
           index={h.index}
           nameOf={nameOf}

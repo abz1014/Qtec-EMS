@@ -28,9 +28,11 @@ import {
   mockAlarms,
   mockCounts,
   mockRules,
+  bumpMockRuleRevision,
+  mockRuleRevision,
   setMockRules,
 } from '../alarms';
-import { alarmRuleDocsHandler } from './alarmRuleDocs';
+import { alarmRuleDocsHandler, conflict as revisionConflict, formatIssues } from './alarmRuleDocs';
 import { currentMockRole } from './auth';
 import { incidentOfAlarm } from './incidentModel';
 import { withAlloff } from './mockAlloff';
@@ -43,7 +45,7 @@ const bad = (message: string, status = 400) =>
   );
 
 /** GET /alarms/active, /alarms/history, /alarms/rules and the writes. The mock does not enforce roles (the UI does). */
-const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
+const legacyAlarmsHandler: MockHandler = ({ path, method, url, body, headers }) => {
   if (!path.startsWith('/alarms')) return undefined;
   const site = url.searchParams.get('siteId');
   if (site !== null && site !== MOCK_SITE) return notFound(`site "${site}" not found`);
@@ -93,7 +95,7 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
 
   if (path === '/alarms/rules' && method === 'POST') {
     const parsed = AlarmRuleCreateSchema.safeParse(body);
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const b = parsed.data;
     const p = normalizeRuleParams(b.kind, b.params);
     if (!p.ok) return bad(p.error, 422);
@@ -128,13 +130,22 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
   if (one) {
     const cur = mockRules().find((r) => r.id === one[1]);
     if (!cur) return notFound(`rule "${one[1]}" not found`);
+    // The API's If-Match check (when the caller sends one): a stale revision is a 409, not a blind delete.
+    const stale = () => {
+      const m = headers.get('If-Match');
+      return m !== null && Number(m.replace(/"/g, '')) !== mockRuleRevision(cur.id)
+        ? revisionConflict(mockRuleRevision(cur.id))
+        : null;
+    };
     if (method === 'DELETE') {
+      const clash = stale();
+      if (clash) return clash;
       setMockRules(mockRules().filter((r) => r.id !== cur.id));
       return json({ ok: true });
     }
     if (method === 'PUT') {
       const parsed = AlarmRuleUpdateSchema.safeParse(body);
-      if (!parsed.success) return bad(parsed.error.message);
+      if (!parsed.success) return bad(formatIssues(parsed.error));
       let params = parsed.data.params;
       if (params) {
         const p = normalizeRuleParams(cur.kind, params);
@@ -147,7 +158,10 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
         params: params ?? cur.params,
         updatedAt: new Date().toISOString(),
       };
+      const clash = stale();
+      if (clash) return clash;
       setMockRules(mockRules().map((r) => (r.id === cur.id ? next : r)));
+      bumpMockRuleRevision(cur.id);
       return json(next);
     }
   }
