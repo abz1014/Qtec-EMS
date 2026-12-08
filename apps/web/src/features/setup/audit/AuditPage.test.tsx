@@ -1,8 +1,17 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../testBackend';
 import { AuditPage, formatAuditTime } from './AuditPage';
 
+// The mock audit log seeds 400 events 45 minutes apart back from Date.now() when its module loads, and
+// the default period (last 7 days from Pakistan midnight) holds 200+ of them only after ~06:00 PKT. Pin
+// the clock (Date only, so waitFor and timers stay real) before any import is evaluated, at 14:00 PKT.
+vi.hoisted(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T09:00:00Z'));
+});
+
+afterAll(() => vi.useRealTimers());
 afterEach(() => vi.unstubAllGlobals());
 
 const auditCalls = (calls: { path: string }[]) => calls.filter((c) => c.path === '/audit');

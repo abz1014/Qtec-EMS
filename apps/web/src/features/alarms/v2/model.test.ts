@@ -11,6 +11,7 @@ import {
   DEFAULT_TOOLBAR,
   fmtDateTime,
   fmtDuration,
+  fmtOccurrences,
   fmtValueVsLimit,
   groupByPriority,
   ALL_AVAILABLE_FROM,
@@ -147,6 +148,27 @@ describe('cell text (mockup formats)', () => {
         alarm({ id: '4', unit: 'Hz', peakValue: 49.62, lastValue: 49.7, threshold: 49.7 }),
       ),
     ).toBe('49.62 Hz vs 49.70 Hz');
+  });
+  it('a value under the limit never prints equal to it (X3Q-P3-08)', () => {
+    const pf = (v: number, limit = 0.9) =>
+      fmtValueVsLimit(alarm({ id: 'pf', unit: '', peakValue: v, lastValue: v, threshold: limit }));
+    expect(pf(0.896)).toBe('0.896 vs 0.900');
+    expect(pf(0.8996)).toBe('0.8996 vs 0.9000');
+    expect(pf(0.85)).toBe('0.85 vs 0.90');
+    expect(pf(0.9)).toBe('0.90 vs 0.90');
+    expect(
+      fmtValueVsLimit(
+        alarm({ id: 'kw', unit: 'kW', peakValue: 989.6, lastValue: 989.6, threshold: 990 }),
+      ),
+    ).toBe('989.6 kW vs 990.0 kW');
+  });
+  it('occurrence text is a count of this rule on this meter, not an ordinal (X3Q-P3-05)', () => {
+    expect([1, 2, 4, 0].map(fmtOccurrences)).toEqual([
+      '1 occurrence',
+      '2 occurrences',
+      '4 occurrences',
+      '1 occurrence',
+    ]);
   });
   it('area is the node above the meter', () => {
     expect(areaOf(alarm({ id: '1' }))).toBe('Area B');

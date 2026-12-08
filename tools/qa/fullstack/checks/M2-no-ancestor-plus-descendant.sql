@@ -1,7 +1,8 @@
 -- Meter rule M2: never add an ancestor and its descendant
 -- Method:  SQL-tolerance on kWh (DB lag as in B); the `kept` and `dropped` columns are SQL-exact.
--- UI:      New trend: pick "Main Incomer" (mtr-10) and "HVAC Plant" (mtr-11): the picker drops mtr-11 ("already
---          measured by the Total"). The same in a copied dashboard (gadget sources) and in Energy report sources.
+-- UI:      M2 applies where picks are summed: Energy report sources (pick "Main Incomer" (mtr-10) and "HVAC
+--          Plant" (mtr-11): the picker drops mtr-11, "already measured by the Total") and copied dashboard gadget
+--          sources. New trend draws each pick as its own line and sums nothing, so M2 does not apply there.
 -- API:     pruneNested / coveringTotalIds on the web (shared/hierarchy/resolveSources.ts, built on
 --          totalNodeIdsCovering in packages/contracts/src/nodeEnergy.ts). GET /api/v1/cost?nodeIds=a,b applies
 --          only the ancestor part (resolveCostDevices, "droppedIds"); the covering-Total part is on the web side,
