@@ -96,6 +96,14 @@ export function setFault(deviceId: string, fault: MockFault | null): void {
 }
 export const getFaults = (): Record<string, MockFault> => Object.fromEntries(faults);
 
+/** Demo/e2e switch: a meter stops (or resumes) answering. Its last good sample is the moment it stopped. */
+export function setOnline(deviceId: string, online: boolean): void {
+  const s = sims.find((x) => x.device.id === deviceId);
+  if (!s) return;
+  s.online = online;
+  s.offlineSince = online ? null : now() - 1000;
+}
+
 /**
  * Deterministic per-second jitter in 0..1. History is rebuilt on every request, so a random jitter made the
  * same minute read differently each time (and a period's peak could disagree with the day's peak).
