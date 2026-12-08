@@ -6,7 +6,7 @@ import {
 } from '@qtech-ems/contracts';
 
 export interface CostSelection {
-  /** Devices to read, de-duplicated, in tree order. Never contains a retired device. */
+  /** Devices to read, de-duplicated, in tree order. A retired device only when it is the sole selection. */
   deviceIds: string[];
   /** Selected ids that are not in the hierarchy. */
   unknownIds: string[];
@@ -26,8 +26,9 @@ type N = Pick<HierarchyNode, 'id' | 'parentId' | 'kind' | 'deviceId' | 'isTotal'
  * - an ancestor wins: a selected node with a selected ancestor is dropped, so nothing is counted twice;
  * - a node with a total meter is that meter; otherwise the sum of its children, looking through
  *   supply/transformer/non-metered levels;
- * - retired (disabled) devices are never counted, not even when selected directly (owner decision
- *   2026-12-04; web `resolveSources` and the energy and balance plans follow the same rule).
+ * - retired (disabled) devices are never counted in any sum, node total or site total; the one exception is a
+ *   selection of exactly one retired meter, which shows that meter's own cost with a warning (owner decisions
+ *   2026-12-04 and 2026-12-08; gadgets show a sole retired meter's own energy the same way).
  * Pure.
  */
 export function resolveCostDevices(
@@ -105,6 +106,14 @@ export function resolveCostDevices(
       else for (const leaf of part.leaves) collect(leaf.id, out);
     }
   };
+
+  if (nodeIds.length === 1 && roots.length === 1) {
+    const only = byId.get(roots[0] as string);
+    if (only?.kind === 'meter' && only.deviceId && retiredIds.has(only.deviceId)) {
+      warnings.push(`meter ${only.deviceId} is retired; showing its own cost`);
+      return { deviceIds: [only.deviceId], unknownIds, droppedIds, warnings };
+    }
+  }
 
   const deviceIds: string[] = [];
   for (const id of roots) collect(id, deviceIds);

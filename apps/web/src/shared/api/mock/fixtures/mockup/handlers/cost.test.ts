@@ -104,9 +104,14 @@ describe('fixture GET /cost', () => {
     const one = await cost(`${q}&fixtureTariff=1&nodeIds=area-a`);
     expect(both.totals.total).toBe(one.totals.total);
     close(one.totals.offpeak, D.cost('area-a', from, to, 'total').offpeak);
+    // a retired meter alone shows its own cost with a warning; in a multi-select it adds nothing
     const retired = await cost(`${q}&fixtureTariff=1&nodeIds=m12`);
-    expect(retired.totals.offpeak).toBe(0);
-    expect(retired.totals.peak).toBe(0);
+    expect(retired.totals.offpeak as number).toBeGreaterThan(0);
+    expect(retired.totals.offpeak as number).toBeLessThan(one.totals.offpeak as number);
+    expect(retired.warnings.join(' ')).toMatch(/meter m12 is retired; showing its own cost/);
+    const withRetired = await cost(`${q}&fixtureTariff=1&nodeIds=area-a,m12`);
+    expect(withRetired.totals.total).toBe(one.totals.total);
+    expect(withRetired.warnings).toEqual([]);
     expect((await ask(costHandler, '/cost', `${q}&nodeIds=nope`))!.status).toBe(404);
     expect((await ask(costHandler, '/cost', '?from=x&to=y'))!.status).toBe(400);
   });

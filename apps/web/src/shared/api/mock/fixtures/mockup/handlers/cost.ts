@@ -49,6 +49,9 @@ export type FxCostResponse = CostResponse & {
   sample?: Pick<CostResponse, 'offpeakKwh' | 'peakKwh' | 'mdiPeakKw' | 'totals' | 'buckets'>;
 };
 
+/** Share of the incomer's cost the fixture's retired meter reports (same as the energy handler's). */
+const RETIRED_SHARE = 0.02;
+
 /** GET /cost and GET /cost/tariff. Writes (PUT /cost/tariff) fall through to the plain mock handler. */
 export const costHandler: MockHandler = ({ path, method, url }) => {
   if (path === '/cost/tariff' && method === 'GET')
@@ -65,16 +68,30 @@ export const costHandler: MockHandler = ({ path, method, url }) => {
   const d = data();
   const grain = parsed.data.grain;
 
-  const parts = d.cost(sel, range.from, range.to, 'total');
-  const peakKw = d.peakDemand(sel, range.from, range.to, 'total').v;
+  // A retired meter chosen alone shows its own cost (owner 2026-12-08), with a warning; it is never in a sum. The demo
+  // data has no history for it, so, as in the energy handler, it is lent a small fixed share of the incomer's.
+  const soleRetired =
+    Array.isArray(sel) && sel.length === 1 && d.node(sel[0] as string)?.retired
+      ? (sel[0] as string)
+      : null;
+  const scale = (x: number) => (soleRetired ? x * RETIRED_SHARE : x);
+  const src = soleRetired ? d.MAIN : sel;
+  const scaleParts = (p: CostParts): CostParts => ({
+    ...p,
+    offpeak: scale(p.offpeak),
+    peak: scale(p.peak),
+    mdi: scale(p.mdi),
+  });
+  const parts = scaleParts(d.cost(src, range.from, range.to, 'total'));
+  const peakKw = scale(d.peakDemand(src, range.from, range.to, 'total').v ?? 0);
   const buckets: CostBucket[] =
     grain === 'total'
       ? []
       : d
-          .cost(sel, range.from, range.to, grain)
+          .cost(src, range.from, range.to, grain)
           // Future buckets (after the frozen clock) carry no data yet.
           .filter((b) => b.t0 < d.NOW)
-          .map((b) => ({ ts: siteIsoOf(b.t), ...components(b) }));
+          .map((b) => ({ ts: siteIsoOf(b.t), ...components(scaleParts(b)) }));
   const sample = {
     offpeakKwh: parts.offpeak / d.tariff.offpeakRate,
     peakKwh: parts.peak / d.tariff.peakRate,
@@ -96,5 +113,6 @@ export const costHandler: MockHandler = ({ path, method, url }) => {
       warnings: ['No tariff is set: showing sample values (Preview).'],
       sample,
     } satisfies FxCostResponse);
-  return json({ ...base, configured: true, ...sample, warnings: [] } satisfies FxCostResponse);
+  const warnings = soleRetired ? [`meter ${soleRetired} is retired; showing its own cost`] : [];
+  return json({ ...base, configured: true, ...sample, warnings } satisfies FxCostResponse);
 };
