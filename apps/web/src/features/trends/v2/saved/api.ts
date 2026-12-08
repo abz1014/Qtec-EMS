@@ -1,7 +1,7 @@
 import {
   PERIOD_PRESETS,
   resolvePeriod,
-  toSiteIso,
+  toSiteIsoMs,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   type HierarchyResponse,
@@ -49,7 +49,7 @@ const BUILDER_PERIODS: readonly TrendPeriodId[] = [
 const LIVE_PERIODS: readonly TrendPeriodId[] = ['last_24h', 'today', 'this_month'];
 
 /** Epoch ms as an ISO datetime with the site offset (`2026-12-03T21:16:29.123+05:00`); the milliseconds are kept. */
-export const siteIso = (ms: number): string => toSiteIso(ms, true);
+export const siteIso = (ms: number): string => toSiteIsoMs(ms);
 
 /**
  * The `TrendDoc` of a plotted builder state: one device series per meter on the left axis. A custom window is

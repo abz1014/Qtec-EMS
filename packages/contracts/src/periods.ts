@@ -304,7 +304,12 @@ export function resolvePeriod(
   };
 }
 
-/** ISO string with the +05:00 offset, as the API expects. `withMs` keeps the milliseconds (`...:29.123+05:00`). */
-export function toSiteIso(ms: number, withMs = false): string {
-  return `${new Date(ms + SITE_OFFSET_MS).toISOString().slice(0, withMs ? 23 : 19)}+05:00`;
+/** ISO string with the +05:00 offset, as the API expects. */
+export function toSiteIso(ms: number): string {
+  return `${new Date(ms + SITE_OFFSET_MS).toISOString().slice(0, 19)}+05:00`;
+}
+
+/** Like `toSiteIso`, keeping the milliseconds (`2026-12-03T21:16:29.123+05:00`). A separate function: `toSiteIso` is passed to `map`. */
+export function toSiteIsoMs(ms: number): string {
+  return `${new Date(ms + SITE_OFFSET_MS).toISOString().slice(0, 23)}+05:00`;
 }
