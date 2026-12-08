@@ -4,6 +4,7 @@ import {
   ACCESS_DENIED_HEADING,
   ROLES,
   ROUTES,
+  V2_ROUTES,
   THEMES,
   THEME_KEY,
   VIEWPORTS,
@@ -32,8 +33,11 @@ import {
  * Roles come from the mock API (`ems.mock.role`). QA_ROLES=viewer,admin narrows the run. QA_LIVE=1 runs
  * against the real API (AUTH=off, so a single engineer-equivalent role); see scripts/run-qa-live.mjs.
  */
-// ROUTES are the legacy (v1) pages; the v2 pages are covered by the fidelity and v2 specs.
-test.use({ ui: 'v1' });
+// The suite runs over the v2 pages (V2_ROUTES), the default UI. QA_UI=v1 (`qa:live:v1`, non-blocking) runs the
+// legacy ROUTES with the v1 UI instead, until v1 is deleted.
+const V1 = process.env.QA_UI === 'v1';
+const PAGES = V1 ? ROUTES : V2_ROUTES;
+test.use({ ui: V1 ? 'v1' : 'v2' });
 
 const allowlist = loadAllowlist();
 const LIVE = process.env.QA_LIVE === '1';
@@ -84,7 +88,7 @@ for (const viewport of VIEWPORTS) {
       });
 
       for (const role of roles) {
-        for (const route of ROUTES) {
+        for (const route of PAGES) {
           if (route.signedOut && (LIVE || role !== roles[0])) continue; // login page: once, role-less
           test(`@qa ${route.name} as ${role}`, async ({ page }, testInfo) => {
             const slug = `${route.name}__${role}__${theme}__${viewport.name}`;

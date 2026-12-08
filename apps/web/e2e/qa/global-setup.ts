@@ -1,5 +1,5 @@
 import { chromium, type FullConfig } from '@playwright/test';
-import { ROUTES } from '../support/routes';
+import { ROUTES, V2_ROUTES } from '../support/routes';
 
 /**
  * Against the Vite dev server the first page load triggers dependency optimisation and a full reload, which
@@ -12,7 +12,7 @@ export default async function globalSetup(config: FullConfig) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   for (let pass = 0; pass < 2; pass++) {
-    for (const r of ROUTES) {
+    for (const r of process.env.QA_UI === 'v1' ? ROUTES : V2_ROUTES) {
       await page.goto(`${baseURL}${r.path}`, { waitUntil: 'networkidle' }).catch(() => undefined);
       await page.waitForTimeout(500);
     }
