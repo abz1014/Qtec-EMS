@@ -215,6 +215,14 @@ export class Correlator {
     return this.byMember.get(memberId)?.id ?? null;
   }
 
+  /**
+   * Closes the incidents that have been quiet for Q seconds (`incident_quiet_s`, default 60).
+   * The quiet period is deliberate (AD-B5, X3Q-P1-08): when the last alarm of an incident clears, the incident
+   * stays open (`ended_at` NULL, "ongoing") for Q more seconds. A new pick-up of the same signature joins an open
+   * incident only when it comes within `incident_window_s` of the incident's last pick-up; the quiet period keeps
+   * the incident open but does not decide re-joining. On close `ended_at` is set to the moment the last alarm went inactive, not
+   * to the close time, so the incident's duration does not include the quiet period.
+   */
   tick(now: number): IncidentSnapshot[] {
     const closed: IncidentSnapshot[] = [];
     for (const [k, list] of this.open) {
