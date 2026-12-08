@@ -374,6 +374,15 @@ describe('demand source on the alarm rules page', () => {
     expect(await screen.findByText(/turn it off to avoid duplicate alarms/)).toBeInTheDocument();
   });
 
+  it('tells the user a level clears 2 points below its setting', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    await card();
+    expect(
+      (await screen.findAllByText(/clears only once demand is 2 points/)).length,
+    ).toBeGreaterThan(0);
+  });
+
   it('hides the duplicate-alarm hint when the W5 site demand rule is off', async () => {
     const { qc } = backend('engineer');
     mockRules().find((r) => r.kind === 'demand_mdi' && r.scopeNodeId === null)!.enabled = false;
