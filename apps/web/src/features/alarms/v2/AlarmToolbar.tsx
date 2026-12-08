@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog } from '@/design';
 import { SourcesPicker } from '@/shared/hierarchy';
 import { ALARM_PAGE_SIZES, type AlarmCategory, type AlarmPriorityV2 } from '@qtech-ems/contracts';
@@ -9,6 +9,8 @@ import {
   HISTORY_PERIODS,
   KIND_FILTER_KEYS,
   KIND_LABELS,
+  NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   type HistoryPeriodId,
@@ -31,6 +33,8 @@ export interface AlarmToolbarProps {
   /** Resolve picked node ids to device ids (the hierarchy lives in the picker's query). */
   onSources: (nodeIds: string[]) => void;
   sourceIds: readonly string[];
+  /** The "Save view" control (B2.5b), given the search text as typed (the filter applies it after a pause). */
+  saveView?: (searchText: string) => ReactNode;
 }
 
 /** Toolbar of the mockup (chips, kind, [period], search, count, spacer, ack-all, CSV) plus category, sources, page size, live. */
@@ -132,16 +136,18 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
       >
         More filters
       </button>
-      {p.canAck && (
-        <button
-          type="button"
-          className="alarms-btn"
-          disabled={p.unackedShown === 0}
-          onClick={p.onAckAll}
-        >
-          Acknowledge all shown
-        </button>
-      )}
+      {p.saveView?.(q)}
+      <button
+        type="button"
+        className="alarms-btn"
+        disabled={p.canAck && p.unackedShown === 0}
+        aria-disabled={!p.canAck || undefined}
+        aria-describedby={p.canAck ? undefined : NO_ACK_REASON_ID}
+        title={p.canAck ? undefined : NO_ACK_REASON}
+        onClick={() => p.canAck && p.onAckAll()}
+      >
+        Acknowledge all shown
+      </button>
       <button type="button" className="alarms-btn" onClick={p.onCsv}>
         Export CSV
       </button>

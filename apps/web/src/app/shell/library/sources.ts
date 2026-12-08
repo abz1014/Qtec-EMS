@@ -29,7 +29,7 @@ export function buildSource(tab: UiTab, stored: StoredLibrary): LibrarySource | 
     case 'trends':
       return buildTrendsSource(stored);
     case 'alarms':
-      return buildAlarmsSource();
+      return buildAlarmsSource(stored);
     case 'reports':
       return buildReportsSource();
     case 'saved-reports':
@@ -46,9 +46,10 @@ const STORED_KIND: Partial<Record<UiTab, LibraryKind>> = {
   dashboards: 'dashboard',
   'saved-reports': 'report',
   trends: 'trend',
+  alarms: 'alarm_view',
 };
 
-/** Library source for a tab. Dashboards, saved reports and trends read stored items (kind `dashboard` / `report` / `trend`). */
+/** Library source for a tab. Dashboards, saved reports, trends and alarms read stored items (kind `dashboard` / `report` / `trend` / `alarm_view`). */
 export function useLibrarySource(tab: UiTab): LibrarySource | null {
   const kind = STORED_KIND[tab] ?? 'dashboard';
   const q = useQuery({

@@ -124,4 +124,7 @@ export function useAuth(): AuthState {
   return v;
 }
 
+/** The auth state, or null outside an `AuthProvider` (shared panels that render with or without a session). */
+export const useMaybeAuth = (): AuthState | null => useContext(AuthContext);
+
 export const useCan = (permission: Permission): boolean => useAuth().can(permission);

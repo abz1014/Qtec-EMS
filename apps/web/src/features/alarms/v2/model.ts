@@ -250,6 +250,11 @@ export function areaOf(a: Pick<AlarmV2Dto, 'nodePath' | 'deviceName'>): string {
   return parts.length > 0 ? parts[parts.length - 1]! : '-';
 }
 
+/** Why Acknowledge is disabled for a role without `alarms.ack` (same wording as the v1 screen). */
+export const NO_ACK_REASON = 'Operators can acknowledge alarms';
+/** Id of the visible line that states `NO_ACK_REASON`; the disabled Acknowledge controls point at it. */
+export const NO_ACK_REASON_ID = 'alarms-ack-reason';
+
 export const isAcked = (a: Pick<AlarmV2Dto, 'acknowledgedAt'>) => a.acknowledgedAt !== null;
 
 // ------------------------------------------------------------------------------------------- periods
@@ -297,6 +302,9 @@ export interface ToolbarState {
   pageSize: 10 | 25 | 50 | 100;
   deviceIds: readonly string[];
 }
+/** Device filter for a source selection that has no meters: matches nothing. */
+export const NO_DEVICE = '__none__';
+
 export const DEFAULT_TOOLBAR: ToolbarState = {
   priority: [],
   kind: '',

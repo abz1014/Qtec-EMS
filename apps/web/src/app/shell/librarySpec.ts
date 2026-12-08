@@ -14,6 +14,8 @@ export interface LibItem {
   system?: boolean;
   /** Stored library item id (`/library`), set on user items and on system items served by the API. */
   apiId?: string;
+  /** Scope of a stored item; a shared one needs `library.write.shared` to change. */
+  scope?: 'private' | 'shared';
   /** Stored revision, sent as If-Match on rename and delete. */
   revision?: number;
 }

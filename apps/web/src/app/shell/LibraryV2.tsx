@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useMaybeAuth } from '@/app/auth/AuthProvider';
 import { Ico } from './icons';
 import { MY_FOLDER, type LibFolder, type LibItem, type V2Route } from './librarySpec';
 import { PopMenu, type PopItem } from './PopMenu';
@@ -24,6 +25,11 @@ const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem, f
   flat && first
     ? `/${tab}/${item.id}`
     : `/${tab}/${folder.id}/${flat ? encodeURIComponent(item.id) : item.id}`;
+
+const DELETE_TITLE: Partial<Record<string, string>> = {
+  trends: 'Delete trend',
+  alarms: 'Delete view',
+};
 
 /**
  * Where to go after the open item is deleted: the first remaining item of its folder, else the first item
@@ -70,6 +76,7 @@ export function LibraryV2({
   const folders = src ? src.folders() : [];
   const writes = useLibraryWrites();
   const nav = useNavigate();
+  const auth = useMaybeAuth();
   const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<LibItem | null>(null);
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
@@ -141,14 +148,23 @@ export function LibraryV2({
         { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
       ];
     }
-    const noId = !item.apiId;
+    // Role gate (the server still decides): a private write needs `library.write.private`, a shared item `.shared`.
+    const denied = !auth
+      ? undefined
+      : !auth.can('library.write.private')
+        ? 'Your role cannot change library items.'
+        : item.scope === 'shared' && !auth.can('library.write.shared')
+          ? 'Shared items need an engineer to change.'
+          : undefined;
+    const noId = !item.apiId || denied !== undefined;
+    const noIdTitle = denied ?? (item.apiId ? undefined : NO_ID_REASON);
     return [
       ...(spec?.tab === 'dashboards'
         ? [
             {
               label: 'Edit',
               disabled: noId,
-              title: noId ? NO_ID_REASON : undefined,
+              title: noIdTitle,
               onClick: () => nav(`/dashboards/${key}?edit=1`),
             },
           ]
@@ -156,13 +172,18 @@ export function LibraryV2({
       {
         label: 'Rename',
         disabled: noId,
-        title: noId ? NO_ID_REASON : undefined,
+        title: noIdTitle,
         onClick: () => setRenaming({ key, value: item.name }),
       },
       {
         label: 'Duplicate',
-        disabled: noId,
-        title: noId ? NO_ID_REASON : undefined,
+        disabled: !item.apiId || (auth !== null && !auth.can('library.write.private')),
+        title:
+          auth !== null && !auth.can('library.write.private')
+            ? 'Your role cannot change library items.'
+            : item.apiId
+              ? undefined
+              : NO_ID_REASON,
         onClick: () =>
           void run('duplicate', 'Duplicated.', () => writes.copyItem(item, `Copy of ${item.name}`)),
       },
@@ -170,7 +191,7 @@ export function LibraryV2({
         label: 'Delete',
         danger: true,
         disabled: noId,
-        title: noId ? NO_ID_REASON : undefined,
+        title: noIdTitle,
         onClick: () => setConfirmDel(item),
       },
     ];
@@ -408,7 +429,7 @@ export function LibraryV2({
       </div>
       {confirmDel && (
         <ConfirmDialog
-          title={spec.tab === 'trends' ? 'Delete trend' : 'Delete dashboard'}
+          title={DELETE_TITLE[spec.tab] ?? 'Delete dashboard'}
           message={`Delete "${confirmDel.name}"? This cannot be undone.`}
           confirmLabel="Delete"
           onCancel={() => setConfirmDel(null)}
