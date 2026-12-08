@@ -308,6 +308,79 @@ export function buildThd(res: TrendBatchResponse, limit?: number): ThdModel {
   };
 }
 
+export interface ThdMeterModel {
+  /** Total harmonic distortion of the meters that report it, one voltage and one current line each. */
+  quantity: QuantityModel | null;
+  /** Meters (device ids) with no THD in the range: the card says "Not measured" for each. */
+  notMeasured: string[];
+}
+
+/**
+ * THD per meter (DEV-036): every requested meter that reports THD gets its own line(s); the ones that do
+ * not are listed in `notMeasured`, never plotted as zero and never dropped. `names` gives the line prefix of
+ * each meter; with a single meter the lines read "Voltage THD" / "Current THD" as before.
+ */
+export function buildThdMeters(
+  res: TrendBatchResponse,
+  deviceIds: readonly string[],
+  names: ReadonlyMap<string, string>,
+  limit?: number,
+): ThdMeterModel {
+  // The time axis is the union of every meter's timestamps (a meter with no points must not blank the rest).
+  const axis = [
+    ...new Set(
+      res.series.filter((s) => !s.error).flatMap((s) => s.points.map((p) => Date.parse(p.ts))),
+    ),
+  ].sort((a, b) => a - b);
+  const lim = limit ?? LIMITS.vThdPct;
+  const lines: QLine[] = [];
+  const notMeasured: string[] = [];
+  const shown: (number | null)[] = [];
+  const single = deviceIds.length === 1;
+  for (const id of deviceIds) {
+    const byKey = new Map(
+      res.series.filter((s) => !s.error && s.source.id === id).map((s) => [s.tagKey, byTs(s)]),
+    );
+    const v: (number | null)[] = [];
+    const i: (number | null)[] = [];
+    for (const t of axis) {
+      const rec: Record<string, number | null> = {};
+      for (const [k, m] of byKey) rec[k] = m.get(t) ?? null;
+      v.push(thdVoltage(rec));
+      i.push(thdCurrent(rec));
+    }
+    const name = names.get(id) ?? id;
+    const prefix = (what: string) => (single ? `${what} THD` : `${name} ${what.toLowerCase()} THD`);
+    let any = false;
+    if (isThdReported(v)) {
+      lines.push({ name: prefix('Voltage'), data: v });
+      shown.push(...v);
+      any = true;
+    }
+    if (isThdReported(i)) {
+      lines.push({ name: prefix('Current'), data: i });
+      shown.push(...i);
+      any = true;
+    }
+    if (!any) notMeasured.push(id);
+  }
+  if (lines.length === 0) return { quantity: null, notMeasured };
+  lines.push(limitLine(`Limit ${lim} %`, axis.length, lim));
+  const top = Math.max(lim, ...shown.filter((x): x is number => x !== null));
+  return {
+    notMeasured,
+    quantity: {
+      categories: axis.map((t) => pointLabel(t, res.resolution)),
+      lines,
+      unit: '%',
+      yName: 'THD (%)',
+      yAxis: { min: 0, max: Math.ceil(top * 1.25) },
+      resolution: res.resolution,
+      note: null,
+    },
+  };
+}
+
 /** Live unbalance of phase values (voltage `v_an..`, current `i_a..`), null when a phase is missing. */
 export const liveUnbalance = (
   values: Record<string, { value: number | null } | undefined>,

@@ -1,9 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
+import { useAlarmStore } from '@/shared/alarms';
 import { alarmsV2Api } from './api';
 import type { AlarmV2Dto } from './contract';
-import { buildListQuery, type AlarmsPageDef, type ToolbarState } from './model';
+import {
+  buildListQuery,
+  listRefetchInterval,
+  type AlarmsPageDef,
+  type ToolbarState,
+} from './model';
 
 /** The list of a page, cursor-paged. Alarm frames invalidate `['alarms']`; polling is the SSE fallback only. */
 export function useAlarmList(
@@ -12,7 +18,9 @@ export function useAlarmList(
   now: number,
   enabled = true,
 ) {
-  const refetchInterval = useAlarmListPoll();
+  const poll = useAlarmListPoll();
+  const sseUp = useAlarmStore((s) => s.sseUp);
+  const refetchInterval = listRefetchInterval(page.id, sseUp, poll);
   const q = buildListQuery(page, toolbar, now);
   // `from` moves every render; round it to the minute so the key (and the cache) is stable.
   const key = { ...q, ...(q.from ? { from: String(q.from).slice(0, 16) } : {}) };

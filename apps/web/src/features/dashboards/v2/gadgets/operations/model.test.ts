@@ -11,6 +11,7 @@ import {
   buildProfile,
   buildQuantity,
   buildThd,
+  buildThdMeters,
   commEvents,
   commTimeline,
   commTimelineCounts,
@@ -182,6 +183,86 @@ describe('THD (optional, "Not measured")', () => {
     const r = res([dev('thd_v_ln', [pt(DAY0, 2.5)]), dev('thd_i_a', [], 'not_found')]);
     expect(buildThd(r).quantity!.lines.map((l) => l.name)).toEqual([
       'Voltage THD',
+      `Limit ${LIMITS.vThdPct} %`,
+    ]);
+  });
+});
+
+describe('THD per meter (DEV-036)', () => {
+  const on = (id: string, tagKey: string, points: ReturnType<typeof pt>[], error?: 'not_found') =>
+    ({
+      ...dev(tagKey, points, error),
+      source: { kind: 'device', id },
+    }) as TrendBatchResponse['series'][number];
+  const names = new Map([
+    ['m1', 'Main Incomer'],
+    ['m2', 'Compressor B1'],
+  ]);
+  it('shows the meter that measures THD even when the first meter does not', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', [], 'not_found'),
+      on('m1', 'thd_i_a', [], 'not_found'),
+      on('m2', 'thd_v_ln', [pt(DAY0, 2), pt(DAY0 + HOUR, 3)]),
+      on('m2', 'thd_i_a', [], 'not_found'),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2'], names);
+    expect(t.notMeasured).toEqual(['m1']);
+    expect(t.quantity!.lines.map((l) => l.name)).toEqual([
+      'Compressor B1 voltage THD',
+      `Limit ${LIMITS.vThdPct} %`,
+    ]);
+    expect(t.quantity!.lines[0]!.data).toEqual([2, 3]);
+  });
+  it('plots every measuring meter and lists only the others as not measured', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', [pt(DAY0, 1.5)]),
+      on('m2', 'thd_v_ln', [pt(DAY0, null)]),
+      on('m3', 'thd_v_ln', [pt(DAY0, 4)]),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2', 'm3'], names);
+    expect(t.notMeasured).toEqual(['m2']);
+    expect(t.quantity!.lines.map((l) => l.name)).toEqual([
+      'Main Incomer voltage THD',
+      'm3 voltage THD',
+      `Limit ${LIMITS.vThdPct} %`,
+    ]);
+  });
+  it('is all not measured (no model, never a zero) when no meter reports THD', () => {
+    const r = res([on('m1', 'thd_v_ln', [], 'not_found'), on('m2', 'thd_v_ln', [pt(DAY0, null)])]);
+    expect(buildThdMeters(r, ['m1', 'm2'], names)).toEqual({
+      quantity: null,
+      notMeasured: ['m1', 'm2'],
+    });
+  });
+  it('a first meter with no points does not blank the others', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', []),
+      on('m2', 'thd_v_ln', [pt(DAY0, 2), pt(DAY0 + HOUR, 3)]),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2'], names);
+    expect(t.notMeasured).toEqual(['m1']);
+    expect(t.quantity!.lines[0]!.data).toEqual([2, 3]);
+  });
+  it('a sparse first meter keeps every timestamp of the others', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', [pt(DAY0 + HOUR, 1)]),
+      on('m2', 'thd_v_ln', [pt(DAY0, 2), pt(DAY0 + HOUR, 3)]),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2'], names);
+    expect(t.notMeasured).toEqual([]);
+    expect(t.quantity!.lines[0]!.data).toEqual([null, 1]);
+    expect(t.quantity!.lines[1]!.data).toEqual([2, 3]);
+  });
+  it('keeps the single-meter line names', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', [pt(DAY0, 2)]),
+      on('m1', 'thd_i_a', [pt(DAY0, 5)]),
+      on('m1', 'thd_i_b', [pt(DAY0, 5)]),
+      on('m1', 'thd_i_c', [pt(DAY0, 5)]),
+    ]);
+    expect(buildThdMeters(r, ['m1'], names).quantity!.lines.map((l) => l.name)).toEqual([
+      'Voltage THD',
+      'Current THD',
       `Limit ${LIMITS.vThdPct} %`,
     ]);
   });

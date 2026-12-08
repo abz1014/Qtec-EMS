@@ -17,6 +17,7 @@ export type Override = (
   path: string,
   body: unknown,
   headers: Headers,
+  url: URL,
 ) => Response | undefined;
 
 /** Stubs fetch with the mock API (optionally overridden per request) and returns a signed-in client. */
@@ -35,7 +36,7 @@ export function backend(role: Role, override?: Override) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     const headers = new Headers(init?.headers);
     calls.push({ method, path, body, headers });
-    const o = override?.(method, path, body, headers);
+    const o = override?.(method, path, body, headers, url);
     if (o) return o;
     for (const h of mockHandlers) {
       const r = h({ path, url, method, body, headers });
