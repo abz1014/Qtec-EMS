@@ -234,6 +234,25 @@ describe('THD per meter (DEV-036)', () => {
       notMeasured: ['m1', 'm2'],
     });
   });
+  it('a first meter with no points does not blank the others', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', []),
+      on('m2', 'thd_v_ln', [pt(DAY0, 2), pt(DAY0 + HOUR, 3)]),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2'], names);
+    expect(t.notMeasured).toEqual(['m1']);
+    expect(t.quantity!.lines[0]!.data).toEqual([2, 3]);
+  });
+  it('a sparse first meter keeps every timestamp of the others', () => {
+    const r = res([
+      on('m1', 'thd_v_ln', [pt(DAY0 + HOUR, 1)]),
+      on('m2', 'thd_v_ln', [pt(DAY0, 2), pt(DAY0 + HOUR, 3)]),
+    ]);
+    const t = buildThdMeters(r, ['m1', 'm2'], names);
+    expect(t.notMeasured).toEqual([]);
+    expect(t.quantity!.lines[0]!.data).toEqual([null, 1]);
+    expect(t.quantity!.lines[1]!.data).toEqual([2, 3]);
+  });
   it('keeps the single-meter line names', () => {
     const r = res([
       on('m1', 'thd_v_ln', [pt(DAY0, 2)]),

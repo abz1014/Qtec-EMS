@@ -29,9 +29,59 @@ export function miniTrendWindow(
   return { from, to, band: { from: start, to: Math.max(start, end) } };
 }
 
-/** The setpoint to draw, when the alarm has a finite one. */
-export const miniTrendMark = (a: Pick<AlarmV2Dto, 'threshold'>): number | null =>
-  a.threshold !== null && Number.isFinite(a.threshold) ? +a.threshold.toFixed(6) : null;
+/** How the alarm's limit relates to a chart: a level on its own tag, a % of the contract MDI, or not a level. */
+export type SetpointRule = 'level' | 'mdi' | 'none';
+
+/**
+ * Rule types whose limit is a level of the alarm's own tag (same unit as the reading). Everything else is not a
+ * level on a trend: stale is `maxAgeS`, comm_loss has no limit, data_health is `minPct`, counter_reset has none,
+ * rate_of_change is a delta. demand_mdi is a % of the contract MDI (kW on the demand trend).
+ */
+export function setpointRule(a: Pick<AlarmV2Dto, 'ruleType' | 'kind'>): SetpointRule {
+  switch (a.ruleType || a.kind) {
+    case 'threshold':
+    case 'voltage_ln':
+    case 'frequency':
+    case 'power_factor':
+    case 'pf_min':
+    case 'derived_threshold':
+      return 'level';
+    case 'demand_mdi':
+      return 'mdi';
+    default:
+      return 'none';
+  }
+}
+
+/** True when the alarm can be plotted on its own meter and tag. */
+export const hasOwnSeries = (a: Pick<AlarmV2Dto, 'deviceId' | 'tagKey' | 'ruleType' | 'kind'>) =>
+  Boolean(a.deviceId && a.tagKey) && setpointRule(a) === 'level';
+
+const sameUnit = (x: string | null | undefined, y: string | null | undefined) =>
+  (x ?? '').trim() === (y ?? '').trim();
+
+/**
+ * The setpoint to draw, or null. A level is drawn only on the alarm's own tag, in the same unit. The demand
+ * limit (a % of the contract MDI) becomes kW with the MDI, or is omitted without it. All other rules draw none.
+ */
+export function miniTrendMark(
+  a: Pick<AlarmV2Dto, 'threshold' | 'unit' | 'ruleType' | 'kind'>,
+  plotted: { own: boolean; unit: string | null },
+  mdiKw: number | null,
+): number | null {
+  if (a.threshold === null || !Number.isFinite(a.threshold)) return null;
+  const round = (v: number) => +v.toFixed(6);
+  switch (setpointRule(a)) {
+    case 'level':
+      return plotted.own && sameUnit(a.unit, plotted.unit) ? round(a.threshold) : null;
+    case 'mdi':
+      if (sameUnit(a.unit, '%'))
+        return mdiKw !== null && mdiKw > 0 ? round((a.threshold / 100) * mdiKw) : null;
+      return sameUnit(a.unit, plotted.unit) ? round(a.threshold) : null;
+    default:
+      return null;
+  }
+}
 
 /** Screen-reader summary of the chart: what is plotted, over which window, the setpoint, and the range read. */
 export function miniTrendSummary(i: {
@@ -40,7 +90,7 @@ export function miniTrendSummary(i: {
   window: MiniTrendWindow;
   mark: number | null;
   active: boolean;
-  /** Values of the first plotted series inside the alarm band. */
+  /** Values of every plotted data series inside the alarm band. */
   inBand: ReadonlyArray<number | null>;
 }): string {
   const v = i.inBand.filter((x): x is number => x !== null && Number.isFinite(x));

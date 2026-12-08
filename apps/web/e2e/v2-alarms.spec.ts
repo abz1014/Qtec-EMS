@@ -144,8 +144,17 @@ test.describe('alarms v2', () => {
     await page.goto(`/alarms/active?${Q}`);
     const dot = page.locator('.alarms-live');
     await expect(dot).toBeVisible();
-    if (!(await dot.evaluate((e) => e.classList.contains('on'))))
-      await expect(dot).toHaveAttribute('title', /^Polling every 15 s/);
+    // Whichever state the stream is in, the dot's text agrees with its colour.
+    await expect
+      .poll(async () => {
+        const on = await dot.evaluate((e) => e.classList.contains('on'));
+        const title = (await dot.getAttribute('title')) ?? '';
+        const label = (await dot.getAttribute('aria-label')) ?? '';
+        return on
+          ? title === 'Updates arrive live' && label === 'Live updates'
+          : /^Polling every 15 s/.test(title) && label === 'Polling every 15 seconds';
+      })
+      .toBe(true);
   });
 
   for (const [w, h] of [

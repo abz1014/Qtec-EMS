@@ -36,6 +36,10 @@ import { incidentOfAlarm } from './incidentModel';
 import { withAlloff } from './mockAlloff';
 import { json, notFound, type MockHandler } from './types';
 
+/** The API's `formatIssues`: zod issues as "path: message", without the offending values. */
+const formatIssues = (err: { issues: { path: PropertyKey[]; message: string }[] }): string =>
+  err.issues.map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`).join('; ');
+
 const bad = (message: string, status = 400) =>
   json(
     { statusCode: status, error: status === 422 ? 'Unprocessable Entity' : 'Bad Request', message },
@@ -77,7 +81,7 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
   const ack = /^\/alarms\/([^/]+)\/ack$/.exec(path);
   if (ack && method === 'POST') {
     const parsed = AlarmAckSchema.safeParse(body ?? {});
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const a: AlarmDto | undefined = mockAlarms().find((x) => x.id === ack[1]);
     if (!a) return notFound(`alarm "${ack[1]}" not found`);
     if (!a.acknowledgedAt) {
@@ -93,7 +97,7 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
 
   if (path === '/alarms/rules' && method === 'POST') {
     const parsed = AlarmRuleCreateSchema.safeParse(body);
-    if (!parsed.success) return bad(parsed.error.message);
+    if (!parsed.success) return bad(formatIssues(parsed.error));
     const b = parsed.data;
     const p = normalizeRuleParams(b.kind, b.params);
     if (!p.ok) return bad(p.error, 422);
@@ -134,7 +138,7 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body }) => {
     }
     if (method === 'PUT') {
       const parsed = AlarmRuleUpdateSchema.safeParse(body);
-      if (!parsed.success) return bad(parsed.error.message);
+      if (!parsed.success) return bad(formatIssues(parsed.error));
       let params = parsed.data.params;
       if (params) {
         const p = normalizeRuleParams(cur.kind, params);
@@ -297,7 +301,7 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
 
     if (path === '/alarms' && method === 'GET') {
       const parsed = AlarmListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-      if (!parsed.success) return bad(parsed.error.message);
+      if (!parsed.success) return bad(formatIssues(parsed.error));
       const f = parsed.data;
       const now = source.now();
       let list = source.alarms().filter((a) => {

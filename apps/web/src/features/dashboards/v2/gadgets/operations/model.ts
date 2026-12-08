@@ -326,8 +326,12 @@ export function buildThdMeters(
   names: ReadonlyMap<string, string>,
   limit?: number,
 ): ThdMeterModel {
-  const live = res.series.filter((s) => !s.error);
-  const axis = live[0]?.points.map((p) => Date.parse(p.ts)) ?? [];
+  // The time axis is the union of every meter's timestamps (a meter with no points must not blank the rest).
+  const axis = [
+    ...new Set(
+      res.series.filter((s) => !s.error).flatMap((s) => s.points.map((p) => Date.parse(p.ts))),
+    ),
+  ].sort((a, b) => a - b);
   const lim = limit ?? LIMITS.vThdPct;
   const lines: QLine[] = [];
   const notMeasured: string[] = [];

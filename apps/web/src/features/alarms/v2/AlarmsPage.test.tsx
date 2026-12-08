@@ -20,9 +20,21 @@ vi.mock('@/design/charts/presets', async (orig) => ({
   ...(await orig<typeof import('@/design/charts/presets')>()),
   PresetChart: () => <div data-testid="preset-chart" />,
 }));
+interface ChartOption {
+  series: {
+    markLine?: { data: unknown; label: { formatter: string } };
+    markArea?: { data: unknown[] };
+    yAxisIndex?: number;
+  }[];
+  yAxis: unknown;
+}
+const chart = vi.hoisted(() => ({ option: null as ChartOption | null }));
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
-  EChart: () => <div data-testid="echart" />,
+  EChart: ({ option }: { option: ChartOption }) => {
+    chart.option = option;
+    return <div data-testid="echart" />;
+  },
 }));
 
 const NOW = Date.parse('2026-12-03T16:16:29Z');
@@ -86,6 +98,7 @@ beforeEach(() => {
   resetMockAlarmRevisions();
   events = [];
   trendsAnswer = null;
+  chart.option = null;
   store = [
     alarm({
       id: 'a1',
@@ -315,15 +328,24 @@ describe('drawer mini trend', () => {
     ['2026-12-03T06:30:00Z', 1020],
     ['2026-12-03T07:00:00Z', 1035],
   ].map(([ts, v]) => ({ ts, avg: v, min: v, max: v, nGood: 1 }));
-  async function openDrawer() {
+  async function openDrawer(id = 'a1', name = 'Demand above 90 % of contract MDI') {
     boot('operator', '/alarms/active');
-    await screen.findByText('3 alarms');
-    fireEvent.click(
-      within(rowOf('a1')).getByRole('button', { name: 'Demand above 90 % of contract MDI' }),
-    );
-    const dlg = await screen.findByRole('dialog', { name: /Alarm Demand above 90/ });
+    await waitFor(() => expect(rowOf(id)).not.toBeNull());
+    fireEvent.click(within(rowOf(id)).getByRole('button', { name }));
+    const dlg = await screen.findByRole('dialog', {
+      name: new RegExp(`Alarm ${name.slice(0, 12)}`),
+    });
     return within(dlg).getByRole('region', { name: 'Trend around the alarm' });
   }
+  const answer = (id: string, tagKey: string, unit: string, kind = 'device') => ({
+    status: 200,
+    body: {
+      resolution: '1m',
+      from: '',
+      to: '',
+      series: [{ source: { kind, id }, tagKey, unit, points: pts }],
+    },
+  });
   it('draws the chart with a screen-reader summary of the window, the setpoint and the band', async () => {
     trendsAnswer = {
       status: 200,
@@ -338,13 +360,85 @@ describe('drawer mini trend', () => {
     };
     const sec = await openDrawer();
     expect(within(sec).getByRole('heading', { level: 3 })).toHaveTextContent('30 min around');
-    const chart = await within(sec).findByRole('img');
-    const label = chart.getAttribute('aria-label')!;
+    const img = await within(sec).findByRole('img');
+    const label = img.getAttribute('aria-label')!;
     expect(label).toMatch(/^Demand vs MDI/);
     expect(label).toMatch(/setpoint 990\.0 kW/);
     expect(label).toMatch(/alarm active since 03 Dec 2026 11:00/);
     expect(label).toMatch(/ranged from 1,020.0 to 1,035.0 kW/);
     expect(within(sec).getByTestId('echart')).toBeInTheDocument();
+    // The chart option carries the setpoint line and the active band on the first series.
+    const first = chart.option!.series[0]!;
+    expect(first.markLine!.data).toEqual([{ yAxis: 990 }]);
+    expect(first.markLine!.label.formatter).toBe('Setpoint 990.0 kW');
+    expect(first.markArea!.data).toHaveLength(1);
+    expect(first.yAxisIndex ?? 0).toBe(0);
+  });
+  it('a level rule plots its own meter and tag with its setpoint', async () => {
+    store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));
+    trendsAnswer = answer('m05', 'v_bn', 'V');
+    const sec = await openDrawer('v1', 'Voltage own tag');
+    const chartEl = await within(sec).findByRole('img');
+    expect(
+      calls.some((c) => c.path === '/trends' && c.query.get('series') === 'dev:m05:v_bn'),
+    ).toBe(true);
+    expect(chartEl.getAttribute('aria-label')).toMatch(/setpoint 218\.5 V/);
+    expect(chart.option!.series[0]!.markLine!.data).toEqual([{ yAxis: 218.5 }]);
+  });
+  it('a level in another unit than the plotted series is not drawn', async () => {
+    store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));
+    trendsAnswer = answer('m05', 'v_bn', 'kW');
+    const sec = await openDrawer('v1', 'Voltage own tag');
+    const chartEl = await within(sec).findByRole('img');
+    expect(chartEl.getAttribute('aria-label')).toMatch(/no setpoint/);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+  });
+  it('the site PF trend draws kvar on its own right axis, and no setpoint without an own series', async () => {
+    store.push(
+      alarm({
+        id: 'p1',
+        ruleType: 'power_factor',
+        kind: 'power_factor',
+        deviceId: null,
+        tagKey: null,
+        threshold: 0.9,
+        unit: '',
+        detail: { message: 'Site PF low' },
+      }),
+    );
+    const mk = (tagKey: string) => ({
+      source: { kind: 'node', id: 'site1' },
+      tagKey,
+      unit: '',
+      points: pts,
+    });
+    trendsAnswer = {
+      status: 200,
+      body: { resolution: '1m', from: '', to: '', series: [mk('pf_total'), mk('q_total')] },
+    };
+    const sec = await openDrawer('p1', 'Site PF low');
+    await within(sec).findByRole('img');
+    expect(chart.option!.series.map((x) => x.yAxisIndex)).toEqual([0, 1]);
+    expect(chart.option!.yAxis as unknown[]).toHaveLength(2);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+  });
+  it('a stale alarm draws no setpoint, only the band', async () => {
+    store.push(
+      alarm({
+        id: 's1',
+        ruleType: 'stale',
+        kind: 'stale' as never,
+        threshold: 60,
+        unit: 's',
+        detail: { message: 'Stale reading' },
+      }),
+    );
+    trendsAnswer = answer('site1', 'p_total', 'kW', 'node');
+    const sec = await openDrawer('s1', 'Stale reading');
+    const chartEl = await within(sec).findByRole('img');
+    expect(chartEl.getAttribute('aria-label')).toMatch(/no setpoint/);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+    expect(chart.option!.series[0]!.markArea!.data).toHaveLength(1);
   });
   it('says so when there are no readings around the alarm', async () => {
     trendsAnswer = {

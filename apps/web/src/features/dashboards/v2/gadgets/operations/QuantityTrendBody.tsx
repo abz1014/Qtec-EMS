@@ -70,6 +70,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   const live = useLiveOverview(5_000);
   const isThd = quantity === 'thd';
   // Every quantity here, THD included, is intensive (never summed): one line per meter.
+  const total = sources.deviceIds?.length ?? 0;
   const ids = useMemo(() => (sources.deviceIds ?? []).slice(0, MAX_METERS), [sources.deviceIds]);
   const reqs = useMemo(
     () =>
@@ -184,6 +185,11 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
             </li>
           ))}
         </ul>
+      )}
+      {total > MAX_METERS && (
+        <div className="op-now" role="note">
+          Showing {MAX_METERS} of {total} meters
+        </div>
       )}
       <div className="op-pq-chart">
         <Fill
