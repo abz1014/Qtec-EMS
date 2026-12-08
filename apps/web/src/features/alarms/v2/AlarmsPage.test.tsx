@@ -15,6 +15,16 @@ import type { AlarmV2Dto } from './contract';
 import { AlarmsPage } from './AlarmsPage';
 import { alarm } from './testData';
 
+// jsdom has no canvas: the lazy ECharts cores would throw once they load.
+vi.mock('@/design/charts/presets', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts/presets')>()),
+  PresetChart: () => <div data-testid="preset-chart" />,
+}));
+vi.mock('@/design/charts', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts')>()),
+  EChart: () => <div data-testid="echart" />,
+}));
+
 const NOW = Date.parse('2026-12-03T16:16:29Z');
 let store: AlarmV2Dto[] = [];
 let calls: {
@@ -25,6 +35,8 @@ let calls: {
   headers: Headers;
 }[] = [];
 let events: unknown[] = [];
+/** Answer of GET /trends in the drawer tests; null = the mock backend's own answer. */
+let trendsAnswer: { status: number; body: unknown } | null = null;
 
 const server = createAlarmsV2Handler({
   alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
@@ -52,6 +64,8 @@ function boot(role: 'operator' | 'viewer', path: string) {
     calls.push({ method, path: p, query: url.searchParams, body, headers });
     if (p === '/events')
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
+    if (p === '/trends' && trendsAnswer)
+      return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
     const ctx = { path: p, url, method, body, headers };
     const r = server(ctx) ?? mockHandlers.map((h) => h(ctx)).find(Boolean);
     return r ?? new Response('{}', { status: 404 });
@@ -71,6 +85,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   resetMockAlarmRevisions();
   events = [];
+  trendsAnswer = null;
   store = [
     alarm({
       id: 'a1',
@@ -292,6 +307,105 @@ describe('detail drawer', () => {
     fireEvent.keyDown(dlg, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Alarm Demand/ })).toBeNull());
   });
+});
+
+describe('drawer mini trend', () => {
+  const pts = [
+    ['2026-12-03T05:45:00Z', 900],
+    ['2026-12-03T06:30:00Z', 1020],
+    ['2026-12-03T07:00:00Z', 1035],
+  ].map(([ts, v]) => ({ ts, avg: v, min: v, max: v, nGood: 1 }));
+  async function openDrawer() {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(
+      within(rowOf('a1')).getByRole('button', { name: 'Demand above 90 % of contract MDI' }),
+    );
+    const dlg = await screen.findByRole('dialog', { name: /Alarm Demand above 90/ });
+    return within(dlg).getByRole('region', { name: 'Trend around the alarm' });
+  }
+  it('draws the chart with a screen-reader summary of the window, the setpoint and the band', async () => {
+    trendsAnswer = {
+      status: 200,
+      body: {
+        resolution: '1m',
+        from: '',
+        to: '',
+        series: [
+          { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', unit: 'kW', points: pts },
+        ],
+      },
+    };
+    const sec = await openDrawer();
+    expect(within(sec).getByRole('heading', { level: 3 })).toHaveTextContent('30 min around');
+    const chart = await within(sec).findByRole('img');
+    const label = chart.getAttribute('aria-label')!;
+    expect(label).toMatch(/^Demand vs MDI/);
+    expect(label).toMatch(/setpoint 990\.0 kW/);
+    expect(label).toMatch(/alarm active since 03 Dec 2026 11:00/);
+    expect(label).toMatch(/ranged from 1,020.0 to 1,035.0 kW/);
+    expect(within(sec).getByTestId('echart')).toBeInTheDocument();
+  });
+  it('says so when there are no readings around the alarm', async () => {
+    trendsAnswer = {
+      status: 200,
+      body: {
+        resolution: '1m',
+        from: '',
+        to: '',
+        series: [
+          { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', unit: 'kW', points: [] },
+        ],
+      },
+    };
+    const sec = await openDrawer();
+    expect(await within(sec).findByText('No readings around this alarm.')).toBeInTheDocument();
+    expect(within(sec).queryByRole('img')).toBeNull();
+  });
+  it('says so when the trend cannot be loaded', async () => {
+    trendsAnswer = { status: 500, body: { error: 'boom' } };
+    const sec = await openDrawer();
+    expect(await within(sec).findByRole('alert')).toHaveTextContent('Could not load the trend.');
+  });
+});
+
+describe('live dot', () => {
+  it('says "polling" in its tooltip while the live stream is down', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const dot = screen.getByRole('img', { name: 'Polling every 15 seconds' });
+    expect(dot).toHaveAttribute('title', expect.stringMatching(/^Polling every 15 s/));
+  });
+});
+
+describe('By Priority truncation', () => {
+  it('says the list is cut off when the API holds more than 1000 alarms', async () => {
+    store = Array.from({ length: 1001 }, (_, i) =>
+      alarm({
+        id: `bulk${i}`,
+        priority: 'low',
+        startedAt: '2026-12-03T10:00:00Z',
+        ackState: 'normal',
+        acknowledgedAt: '2026-12-03T10:05:00Z',
+        acknowledgedBy: 'operator',
+      }),
+    );
+    boot('operator', '/alarms/priority');
+    expect(
+      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/, undefined, {
+        timeout: 20_000,
+      }),
+    ).toBeInTheDocument();
+  }, 30_000);
+
+  it('shows no note at exactly 1000', async () => {
+    store = Array.from({ length: 1000 }, (_, i) =>
+      alarm({ id: `bulk${i}`, priority: 'low', startedAt: '2026-12-03T10:00:00Z' }),
+    );
+    boot('operator', '/alarms/priority');
+    await screen.findByText(/last 30 days, 1000 active now/, undefined, { timeout: 20_000 });
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+  }, 30_000);
 });
 
 describe('system events', () => {

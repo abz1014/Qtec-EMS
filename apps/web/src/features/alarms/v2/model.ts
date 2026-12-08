@@ -412,3 +412,16 @@ export function csvRows(list: readonly AlarmV2Dto[], now: number): string[][] {
     fmtDuration(a, now),
   ]);
 }
+
+/**
+ * Refetch interval of a list. By Priority holds up to 10 pages and a poll re-reads all of them, so while the
+ * live stream is up it does not poll at all (alarm frames invalidate the list), even before the first frame
+ * arrives. The other pages poll per `poll` (off once the stream has delivered an alarm frame).
+ */
+export function listRefetchInterval(
+  pageId: string,
+  sseUp: boolean,
+  poll: number | false,
+): number | false {
+  return pageId === 'priority' && sseUp ? false : poll;
+}

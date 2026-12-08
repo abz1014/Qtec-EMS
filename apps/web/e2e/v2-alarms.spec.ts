@@ -108,6 +108,46 @@ test.describe('alarms v2', () => {
     );
   });
 
+  test('the drawer shows the mini trend around the alarm with its screen-reader summary', async ({
+    page,
+  }) => {
+    await page.goto(`/alarms/active?${Q}`);
+    await page
+      .getByRole('button', { name: 'Demand above 90 % of contract MDI', exact: true })
+      .click();
+    const dlg = page.getByRole('dialog', { name: /Alarm Demand above 90/ });
+    const sec = dlg.getByRole('region', { name: 'Trend around the alarm' });
+    await expect(sec.getByRole('heading', { name: /30 min around the alarm/ })).toBeVisible();
+    // The chart is a canvas: its meaning is the aria-label (window, setpoint, band).
+    const chart = sec.getByRole('img');
+    await expect(chart).toHaveAttribute('aria-label', /setpoint 990\.0 kW/);
+    await expect(chart).toHaveAttribute('aria-label', /alarm active since/);
+    await expect(chart.locator('canvas')).toBeVisible();
+    for (const [w, h] of [
+      [1366, 768],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await expect(chart.locator('canvas')).toBeVisible();
+      const res = await new AxeBuilder({ page }).include('.alarms-drawer').analyze();
+      expect(
+        res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`),
+        `axe at ${w}px`,
+      ).toEqual([]);
+    }
+    // Keyboard: Escape closes the drawer from inside the section.
+    await dlg.press('Escape');
+    await expect(dlg).toHaveCount(0);
+  });
+
+  test('the live dot says "polling" while the stream is down', async ({ page }) => {
+    await page.goto(`/alarms/active?${Q}`);
+    const dot = page.locator('.alarms-live');
+    await expect(dot).toBeVisible();
+    if (!(await dot.evaluate((e) => e.classList.contains('on'))))
+      await expect(dot).toHaveAttribute('title', /^Polling every 15 s/);
+  });
+
   for (const [w, h] of [
     [1366, 768],
     [390, 844],
