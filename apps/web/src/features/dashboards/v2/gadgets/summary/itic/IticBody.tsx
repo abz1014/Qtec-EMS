@@ -30,7 +30,9 @@ export function IticBody({ doc, period: preset, sources }: V2GadgetProps) {
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = history;
   const pages = history.data?.pages.length ?? 0;
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && pages < MAX_PAGES) void fetchNextPage();
+    // cancelRefetch off: the card and its Maximize copy share this query, and a second call must not abort the first.
+    if (hasNextPage && !isFetchingNextPage && pages < MAX_PAGES)
+      void fetchNextPage({ cancelRefetch: false });
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages]);
 
   const names = useMemo(

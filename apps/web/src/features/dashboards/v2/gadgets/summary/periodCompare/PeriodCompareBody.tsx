@@ -52,8 +52,8 @@ export function PeriodCompareBody({ doc, period: preset, sources }: V2GadgetProp
             : ['Period', unit],
           rows: model.csvLabels.map((l, i) => [
             l,
-            ...(model.previous ? [roundOrBlank(model.previous[i] ?? null)] : []),
-            roundOrBlank(model.current[i] ?? null),
+            ...(model.previous ? [roundOrNull(model.previous[i] ?? null)] : []),
+            roundOrNull(model.current[i] ?? null),
           ]),
           filename: quantity === 'kvarh' ? 'reactive-energy' : 'energy-usage',
         }
@@ -102,4 +102,4 @@ export function PeriodCompareBody({ doc, period: preset, sources }: V2GadgetProp
   );
 }
 
-const roundOrBlank = (v: number | null) => (v === null ? '' : Math.round(v));
+const roundOrNull = (v: number | null) => (v === null ? null : Math.round(v));

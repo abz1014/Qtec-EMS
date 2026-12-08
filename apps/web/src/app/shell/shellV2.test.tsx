@@ -181,6 +181,13 @@ describe('redesign shell (?ui=v2)', () => {
     expect(localStorage.getItem('ems.lib.collapsed')).toBe('1');
   });
 
+  it('a library row cut off by the ellipsis keeps its full name as link text and tooltip (X3Q-P2R-10)', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v2');
+    const lib = await screen.findByRole('complementary', { name: 'Library' });
+    const link = await within(lib).findByRole('link', { name: '5 - Plant - Consumption Ranking' });
+    expect(link).toHaveAttribute('title', '5 - Plant - Consumption Ranking');
+  });
+
   it('library rows are real links with a sibling kebab, and Space activates them', async () => {
     const router = renderAt('/dashboards/plant-energy/summary?ui=v2');
     const link = await screen.findByRole('link', { name: /2 - Energy - Annual/ });

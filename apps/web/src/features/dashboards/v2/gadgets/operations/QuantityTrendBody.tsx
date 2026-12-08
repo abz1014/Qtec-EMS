@@ -120,7 +120,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
           headers: ['Time', ...model.q.lines.map((l) => l.name)],
           rows: model.q.categories.map((c, i) => [
             c,
-            ...model.q!.lines.map((l) => l.data[i] ?? ''),
+            ...model.q!.lines.map((l) => l.data[i] ?? null),
           ]),
           filename: quantity.replace('_', '-'),
         }

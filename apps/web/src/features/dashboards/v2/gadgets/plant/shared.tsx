@@ -81,6 +81,6 @@ export function num(n: number | null | undefined, dp = 0): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
-/** Rounds for a CSV cell; a missing value is an empty cell. */
-export const csvNum = (n: number | null | undefined, dp = 2): number | '' =>
-  n === null || n === undefined || !Number.isFinite(n) ? '' : +n.toFixed(dp);
+/** Rounds for a CSV cell; a missing value is null (a dash in the table, an empty cell in the file). */
+export const csvNum = (n: number | null | undefined, dp = 2): number | null =>
+  n === null || n === undefined || !Number.isFinite(n) ? null : +n.toFixed(dp);

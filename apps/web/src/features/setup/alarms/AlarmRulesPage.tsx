@@ -20,6 +20,7 @@ import { ApiError, api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
+import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DemandRulesSection, UnresolvedLine, withoutNote } from './DemandRules';
 import { DeleteRuleButton } from './DeleteRuleButton';
 import { RuleDocsSection } from './RuleDocs';
@@ -55,7 +56,7 @@ const PARAM_UI: Record<string, { label: string; unit: string; hint: string }> = 
   pct: {
     label: 'Alert when demand reaches',
     unit: '% of contract MDI',
-    hint: `Empty: ${ALARM_FALLBACKS.mdiPct} %. Needs the contract maximum demand in Site settings.`,
+    hint: `Empty: ${ALARM_FALLBACKS.mdiPct} %. Needs the contract maximum demand in Site settings. ${DEMAND_CLEAR_TEXT}`,
   },
 };
 

@@ -62,10 +62,10 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
           ],
           rows: model.labels.map((l, i) => [
             l,
-            model.load[i] === null ? '' : Math.round(model.load[i]!),
-            model.peak[i] === null ? '' : Math.round(model.peak[i]!),
-            model.previous[i] === null ? '' : Math.round(model.previous[i]!),
-            mdi ?? '',
+            model.load[i] === null ? null : Math.round(model.load[i]!),
+            model.peak[i] === null ? null : Math.round(model.peak[i]!),
+            model.previous[i] === null ? null : Math.round(model.previous[i]!),
+            mdi ?? null,
           ]),
           filename: 'load-profile',
         }
