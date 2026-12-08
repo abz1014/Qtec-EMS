@@ -73,8 +73,9 @@ describe('fixture GET /energy/nodes', () => {
   it('data rules: retired meters and diagram nodes are not counted; the site is the total meter', async () => {
     const { q, from, to } = period('last_30d');
     const e = await nodeEnergy(q);
-    expect(e.devices.map((d) => d.deviceId)).not.toContain('m12');
-    expect(e.nodes.map((n) => n.nodeId)).not.toContain('m12');
+    // like the real service, the retired meter has its own device row and node total, and counts nowhere else
+    expect(e.devices.find((d) => d.deviceId === 'm12')!.total).toBeGreaterThan(0);
+    expect(byId(e, 'm12').total).toBeGreaterThan(0);
     expect(byId(e, 'utility')).toMatchObject({ kind: 'supply', basis: 'unmeasured', total: null });
     expect(byId(e, 'xfmr')).toMatchObject({ kind: 'transformer', basis: 'unmeasured' });
     // utilities = m07 + m08 + m09 only (the retired boiler feed adds nothing)
@@ -133,13 +134,13 @@ describe('raw FX1 tree (incomer and areas under the transformer)', () => {
       'warehouse',
     ]);
   });
-  it('a retired device asked for by id answers an empty series and a warning, not zeros', async () => {
+  it('a retired device asked for by id answers its own data, as the real API does', async () => {
     const q = period('last_7d').q;
     const e = await nodeEnergy(`${q}&deviceId=m12`);
-    expect(e.devices[0]).toMatchObject({ deviceId: 'm12', series: [], total: null });
-    expect(e.warnings.join(' ')).toMatch(/m12.*retired/);
+    expect(e.devices[0]!.series.length).toBeGreaterThan(0);
+    expect(e.devices[0]!.total).toBeGreaterThan(0);
     const raw = (await ask(energyHandler, '/energy', `${q}&deviceId=m12&tagKey=e_act_del`))!.body;
-    expect(raw.tags[0].series).toEqual([]);
+    expect(raw.tags[0].series.length).toBeGreaterThan(0);
   });
 });
 

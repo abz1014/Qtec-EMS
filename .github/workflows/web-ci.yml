@@ -205,6 +205,78 @@ jobs:
             *) echo "fidelity did not pass"; exit 1 ;;
           esac
 
+  # Consistency suite (X3.2w): the same number read from different pages agrees (energy week, incomer kW, Sankey, ranking,
+  # retired meters, empty selection, ancestor wins, grains, cost). One worker, frozen clock, mockup fixture. The required check
+  # for branch protection is `consistency-gate` (below), never `consistency` itself, for the same reason as `fidelity-gate`.
+  # A real mismatch is fixed in the app or reported; the tolerances in the spec are rounding only and are never widened.
+  consistency:
+    runs-on: ubuntu-latest
+    needs: [changes, web]
+    if: needs.changes.outputs.web == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @qtech-ems/web exec playwright install-deps chromium
+
+      - name: Consistency suite
+        run: pnpm --filter @qtech-ems/web exec playwright test --project=consistency --workers=1
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: consistency-report
+          path: |
+            apps/web/e2e/playwright-report
+            apps/web/e2e/test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Required check. Always runs: passes when `consistency` was skipped (no web paths changed), mirrors `consistency` otherwise.
+  consistency-gate:
+    name: consistency-gate
+    if: ${{ !cancelled() }}
+    needs: [changes, web, consistency]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror consistency
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WEB: ${{ needs.web.result }}
+          CONSISTENCY: ${{ needs.consistency.result }}
+        run: |
+          echo "changes=$CHANGES web=$WEB consistency=$CONSISTENCY"
+          # `consistency` is skipped both when no web path changed and when `web` failed: only the first is a pass.
+          case "$WEB" in success|skipped) ;; *) echo "web job did not pass"; exit 1 ;; esac
+          [ "$CHANGES" = "success" ] || { echo "path filter job failed"; exit 1; }
+          case "$CONSISTENCY" in
+            success|skipped) exit 0 ;;
+            *) echo "consistency did not pass"; exit 1 ;;
+          esac
+
   # QA loop suite (@qa): routes x themes x viewports. Findings are real (contrast, layout, console...), so the
   # checks are NOT weakened; the suite steps are report-only (step-level continue-on-error, so the PR check stays green) until the findings are fixed.
   # TODO(A20 follow-up): remove the continue-on-error lines below so this job blocks once the QA loop has cleared the findings.
