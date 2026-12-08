@@ -1,0 +1,14 @@
+{
+  "siteId": "showcase",
+  "nodes": [
+    { "id": "site", "parentId": null, "kind": "site", "name": "Q-Tech Demo Plant (M4 duplicate Total)", "deviceId": null, "isTotal": false, "sortOrder": 0 },
+    { "id": "incomer", "parentId": "site", "kind": "meter", "name": "Main Incomer", "deviceId": "mtr-10", "isTotal": true, "sortOrder": 0 },
+    { "id": "supply-a", "parentId": "site", "kind": "supply", "name": "Supply A", "deviceId": null, "isTotal": false, "sortOrder": 1 },
+    { "id": "tx-a", "parentId": "supply-a", "kind": "transformer", "name": "Transformer A", "deviceId": null, "isTotal": false, "sortOrder": 0 },
+    { "id": "incomer-b", "parentId": "tx-a", "kind": "meter", "name": "Transformer A Incomer (second live Total)", "deviceId": "mtr-11", "isTotal": true, "sortOrder": 0 },
+    { "id": "m-12", "parentId": "tx-a", "kind": "meter", "name": "Production Line", "deviceId": "mtr-12", "isTotal": false, "sortOrder": 1 },
+    { "id": "m-13", "parentId": "tx-a", "kind": "meter", "name": "Lighting & Office", "deviceId": "mtr-13", "isTotal": false, "sortOrder": 2 },
+    { "id": "area-lab", "parentId": "site", "kind": "area", "name": "Lab (example)", "deviceId": null, "isTotal": false, "sortOrder": 2 },
+    { "id": "pm-01", "parentId": "area-lab", "kind": "meter", "name": "PM5500 Lab Meter", "deviceId": "pm-01", "isTotal": false, "sortOrder": 0 }
+  ]
+}
