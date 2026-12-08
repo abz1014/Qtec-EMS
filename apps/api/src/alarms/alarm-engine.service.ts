@@ -73,6 +73,9 @@ import { ensureSeeded } from './rule-seed';
 import { ScopeResolver, type SiteDir } from './scope-resolver';
 import { SystemHealthChecks } from './system-health.checks';
 
+/** `detail.clearReason` of a row closed at start-up for housekeeping (migrated, duplicate): not a recovery either. */
+const STARTUP_CLOSE = 'startup_close';
+
 export const TICK_MS = 1000;
 export const TOUCH_MS = 5000;
 export const HEALTH_MS = 5 * 60_000;
@@ -744,7 +747,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (r.level === '' && LEVELLED_RULES.has(rule.type)) {
           // a W5 row written before levels existed: the engine tracks this rule per level, so the row cannot be
           // continued; it is closed and the engine raises a fresh row if the condition still holds
-          toClose.push({ row: r, reason: 'closed at start-up: W5 alarm migrated to levels' });
+          toClose.push({
+            row: r,
+            reason: 'closed at start-up: W5 alarm migrated to levels',
+            clearReason: STARTUP_CLOSE,
+          });
           continue;
         }
         const level = engineLevel(rule.type, r.level);
@@ -752,9 +759,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const have = chosen.get(key);
         if (!have) chosen.set(key, { row: r, engineId, level });
         else if (better(r, have.row)) {
-          toClose.push({ row: have.row, reason: 'closed at start-up: duplicate occurrence' });
+          toClose.push({
+            row: have.row,
+            reason: 'closed at start-up: duplicate occurrence',
+            clearReason: STARTUP_CLOSE,
+          });
           chosen.set(key, { row: r, engineId, level });
-        } else toClose.push({ row: r, reason: 'closed at start-up: duplicate occurrence' });
+        } else
+          toClose.push({
+            row: r,
+            reason: 'closed at start-up: duplicate occurrence',
+            clearReason: STARTUP_CLOSE,
+          });
       }
       for (const [key, { row: r, engineId, level }] of chosen) {
         rows.push({ row: r, key });
@@ -808,7 +824,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     for (const { row, key } of rows) {
       if (key !== null && this.engine.snapshot(key)) continue;
       if (key !== null) this.dropMeta(key, row.id);
-      toClose.push({ row, reason: 'closed at start-up: the engine did not take it over' });
+      // typically a retired meter: its rule exists but nothing evaluates the meter, the condition did not end
+      // (X3Q-P3-02: the pass-3 row of the retired pm-01 took this branch, not the one above)
+      toClose.push({
+        row,
+        reason: 'closed at start-up: the engine did not take it over',
+        clearReason: 'rule_removed',
+      });
     }
     for (const { row, reason, clearReason } of toClose)
       await this.closeRow(row, reason, now, clearReason);

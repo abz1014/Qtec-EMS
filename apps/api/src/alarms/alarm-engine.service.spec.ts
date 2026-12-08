@@ -590,6 +590,20 @@ describe('AlarmEngineService', () => {
       expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toBeUndefined();
     });
 
+    it('an active row the engine does not take over (retired meter) is closed as rule_removed (X3Q-P3-02)', async () => {
+      const f = await make({ activeRows: [row()], retired: ['m1'] });
+      const id = '22222222-2222-4222-8222-222222222222';
+      expect(f.host.liveOf(id)).toBeUndefined();
+      expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+      // not a recovery: System Events must not read this clear as "restored"
+      expect(f.instances['dropout']!.mock.calls[0]![3]).toBe('rule_removed');
+      expect(f.instances['ack']).toHaveBeenCalledWith(
+        id,
+        expect.objectContaining({ note: expect.stringContaining('closed at start-up') }),
+        null,
+      );
+    });
+
     it('closes incidents left open (incidents are not restored)', async () => {
       const f = await make({ openIncidents: [{ id: INC_ID, siteId: 's1' }] });
       expect(f.incidents['close']).toHaveBeenCalledWith(INC_ID, expect.any(Date));
@@ -599,7 +613,12 @@ describe('AlarmEngineService', () => {
       const f = await make({ activeRows: [row({ level: '' })] });
       const oldId = '22222222-2222-4222-8222-222222222222';
       expect(f.host.liveOf(oldId)).toBeUndefined();
-      expect(f.instances['dropout']).toHaveBeenCalledWith(oldId, expect.any(Date), 130);
+      expect(f.instances['dropout']).toHaveBeenCalledWith(
+        oldId,
+        expect.any(Date),
+        130,
+        'startup_close',
+      );
       expect(f.instances['ack']).toHaveBeenCalledWith(
         oldId,
         expect.objectContaining({ by: 'system', note: expect.stringContaining('migrated') }),

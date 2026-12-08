@@ -73,6 +73,25 @@ function eventTime(
 }
 
 /**
+ * True when a cleared alarm did not end because the condition did: the API stamps `detail.clearReason` (rule or
+ * meter removed, closed at start-up). Rows written before that (X3Q-P3-02: `detail` `{}`) are told apart by the
+ * system acknowledgement the start-up close leaves ("closed at start-up: ...").
+ */
+function closedWithoutRecovery(
+  a: Pick<AlarmV2Dto, 'detail' | 'ackNote' | 'acknowledgedBy' | 'acknowledgedAt' | 'clearedAt'>,
+): boolean {
+  const reason = a.detail?.['clearReason'];
+  if (typeof reason === 'string' && reason !== '') return true;
+  // the start-up close acknowledges at the very instant it clears; a user named "system" cannot match that
+  return (
+    a.acknowledgedBy === 'system' &&
+    (a.ackNote ?? '').startsWith('closed at start-up') &&
+    a.acknowledgedAt !== null &&
+    a.acknowledgedAt === a.clearedAt
+  );
+}
+
+/**
  * "Communication failed" and, when it cleared, "Communication restored" for each communication-loss alarm. The
  * time is the meter's own `comm_fail` / `comm_restored` event when the feed has it (the alarm is raised after its
  * delay), else the alarm's. An alarm cleared because its rule or meter went away (`clearReason`, a retired meter)
@@ -94,7 +113,7 @@ export function eventsFromCommAlarms(
       dot: 'fail',
       text: `Communication failed: ${name}`,
     });
-    if (a.state === 'cleared' && a.clearedAt && a.detail?.['clearReason'] !== 'rule_removed') {
+    if (a.state === 'cleared' && a.clearedAt && !closedWithoutRecovery(a)) {
       const cleared = Date.parse(a.clearedAt);
       out.push({
         t: eventTime(feed, 'comm_restored', a.deviceId, cleared, used, started) ?? cleared,
