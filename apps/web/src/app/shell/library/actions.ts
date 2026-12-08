@@ -47,7 +47,7 @@ export function useLibraryWrites() {
     async (item: LibItem, name: string) => {
       const full = await api.libraryItem(item.apiId!);
       return create.mutateAsync({
-        kind: full.kind === 'report' ? 'report' : 'dashboard',
+        kind: full.kind === 'report' || full.kind === 'trend' ? full.kind : 'dashboard',
         scope: 'private',
         name,
         folder: '',

@@ -7,11 +7,12 @@ import type { HierarchyResponse } from '@qtech-ems/contracts';
 const batchCalls: string[] = [];
 vi.mock('./batch', async (orig) => ({
   ...(await orig<typeof import('./batch')>()),
-  useTrendBatch: (series: string, from: number, to: number) => {
+  useLiveTrendBatch: (series: string, from: number, to: number) => {
     batchCalls.push(`${series}|${from}|${to}`);
     return { data: undefined, isLoading: false, isError: false };
   },
 }));
+vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true }) }));
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
   EChart: () => <div data-testid="chart" />,
