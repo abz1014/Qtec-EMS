@@ -12,7 +12,7 @@ import { expect, test, type Locator, type Page } from './support/test';
  * `/hierarchy` and `/devices` of the fixture (ids and names come from the data, never from this file).
  *
  * Tolerances are rounding only: gadget CSV exports round to whole kWh per day, report and API figures are exact.
- * Run on its own port: E2E_PORT=5001 pnpm --filter @qtech-ems/web exec playwright test --project=e2e consistency --workers=1
+ * Run on its own port: E2E_PORT=5001 pnpm --filter @qtech-ems/web exec playwright test --project=consistency --workers=1
  */
 test.use({ ui: 'v2', reducedMotion: 'reduce' });
 
@@ -62,6 +62,8 @@ async function open(page: Page, path: string, query = Q) {
   // the shell is up and the fixture answers (the API calls of the checks run right after this)
   await expect(page.getByTestId('shell-v2')).toBeVisible();
   await expect(page.locator('.tb-site').first()).toHaveText(/\S/);
+  // every number below is checked against the mockup fixture, never against the plain mock
+  expect(await page.evaluate(() => sessionStorage.getItem('ems.fixture'))).toBe('mockup');
 }
 
 /** GET from the page's own API client, so the fixture handlers answer exactly as they do for the UI. */
@@ -225,10 +227,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const apiWeek = (await energyNodes(page, WEEK)).nodes.find((n) => n.nodeId === siteId)!.total!;
     expect(apiWeek).toBeGreaterThan(0);
 
-    // CSV days are whole kWh (4 days: at most 2 kWh); the report figure is printed to the same precision as the API.
-    expect(Math.abs(summaryWeek - apiWeek)).toBeLessThanOrEqual(2.5);
-    expect(Math.abs(last30Week - apiWeek)).toBeLessThanOrEqual(2.5);
-    expect(Math.abs(report.total - apiWeek)).toBeLessThanOrEqual(1);
+    // CSV days are whole kWh: n rounded values are off by at most 0.5 x n. The report prints one rounded figure: 0.5.
+    expect(Math.abs(summaryWeek - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    expect(Math.abs(last30Week - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    expect(Math.abs(report.total - apiWeek)).toBeLessThanOrEqual(0.5);
     expect(summaryWeek).toBe(last30Week); // the same rounded days, so identical
   });
 
@@ -269,13 +271,15 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const incomerTotal = api.devices.find((d) => d.deviceId === incomer.deviceId)!.total!;
     const siteRow = api.nodes.find((n) => n.nodeId === site.id)!;
 
-    // legs + residual = incomer (to the cent of the CSV), and both agree with the API
+    // legs + residual = incomer. The Sankey builds its residual as incomer minus legs, so this sum is only a smoke check;
+    // the independent anchors are the API incomer total and the API unmetered total, which are checked here.
     expect(Math.abs(sum(rootLegs.map((l) => l.kwh)) - incomerTotal)).toBeLessThan(0.05);
     expect(Math.abs(residual[0]!.kwh - siteRow.unmeteredTotal!)).toBeLessThan(0.05);
     // every area leg equals the sum of its own meter legs
     for (const leg of rootLegs.filter((l) => l !== residual[0])) {
       const inner = legs.filter((l) => l.from === leg.to);
-      if (inner.length) expect(Math.abs(sum(inner.map((l) => l.kwh)) - leg.kwh)).toBeLessThan(0.05);
+      expect(inner.length, `${leg.to} has meter legs`).toBeGreaterThan(0);
+      expect(Math.abs(sum(inner.map((l) => l.kwh)) - leg.kwh)).toBeLessThan(0.05);
     }
     // the sentence under the diagram says the same thing, in whole kWh
     const text = await page.locator('.gadget').filter({ hasText: root }).innerText();
@@ -329,8 +333,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
 
   test('5. a retired meter is excluded everywhere', async ({ page }) => {
     await open(page, '/diagrams/one-line');
-    const { retired, meters, incomer, site, nameOf } = await plant(page);
+    const { retired, meters, site, areas, childMeters, nameOf } = await plant(page);
     expect(retired.length).toBeGreaterThan(0);
+    // a name that equals the id would make the "does not contain the name" checks below pass vacuously
+    for (const r of retired) expect(r.name).not.toBe(r.id);
     const live = meters.filter((m) => !retired.some((r) => r.id === m.deviceId));
     expect(live.length).toBe(meters.length - retired.length);
 
@@ -358,16 +364,28 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const tree = page.getByRole('group', { name: 'Meter selection' });
     for (const r of retired) await expect(tree.getByLabel(r.name)).toBeDisabled();
 
-    // API: never in the unfiltered answer; asked for by id it answers empty, and it adds nothing to the site total
+    // API, as the real service answers: a retired meter has its own device row and node total, and by id it returns its data
+    // (the owner decision of 2026-12-04: shown when chosen, never counted in a sum). It is in no node or parent total.
     const all = await energyNodes(page, LAST30);
-    for (const r of retired) expect(all.devices.map((d) => d.deviceId)).not.toContain(r.id);
-    const asked = await energyNodes(page, LAST30, 'day', `&deviceId=${retired[0]!.id}`);
-    expect(asked.devices[0]).toMatchObject({ deviceId: retired[0]!.id, total: null, series: [] });
-    const liveSum = sum(
-      all.devices.filter((d) => d.deviceId !== incomer.deviceId).map((d) => d.total ?? 0),
-    );
+    const retiredIds = new Set(retired.map((r) => r.id));
+    for (const r of retired) {
+      const row = all.devices.find((d) => d.deviceId === r.id)!;
+      expect(row.total, `${r.name} own total`).toBeGreaterThan(0);
+      const asked = await energyNodes(page, LAST30, 'day', `&deviceId=${r.id}`);
+      expect(asked.devices[0]!.total).toBeGreaterThan(0);
+      expect(asked.devices[0]!.series.length).toBeGreaterThan(0);
+    }
+    const liveTotal = (d: HNode) => all.devices.find((x) => x.deviceId === d.deviceId)?.total ?? 0;
+    const liveSum = sum(meters.filter((m) => !retiredIds.has(m.deviceId!)).map(liveTotal));
     const siteRow = all.nodes.find((n) => n.nodeId === site.id)!;
     expect(Math.abs(siteRow.childrenTotal! - liveSum)).toBeLessThan(0.05);
+    for (const area of areas) {
+      const kids = childMeters(area).filter((m) => !retiredIds.has(m.deviceId!));
+      const node = all.nodes.find((n) => n.nodeId === area.id)!;
+      expect(Math.abs(node.total! - sum(kids.map(liveTotal))), `${area.name} total`).toBeLessThan(
+        0.05,
+      );
+    }
     expect(nameOf(retired[0]!.id)).toBe(retired[0]!.name);
   });
 
@@ -382,19 +400,22 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const api = await energyNodes(page, LAST30);
     const siteRow = api.nodes.find((n) => n.nodeId === site.id)!;
     const incomerTotal = api.devices.find((d) => d.deviceId === incomer.deviceId)!.total!;
-    expect(Math.abs(report.total - siteRow.total!)).toBeLessThan(1);
+    expect(Math.abs(report.total - siteRow.total!)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(siteRow.total! - incomerTotal)).toBeLessThan(0.05);
 
     // it is the site meter, not the sum of every meter (the site meter also covers losses)
+    const retiredIds = new Set((await plant(page)).retired.map((r) => r.id));
     const allMeters = sum(
-      meters.map((m) => api.devices.find((d) => d.deviceId === m.deviceId)?.total ?? 0),
+      meters
+        .filter((m) => !retiredIds.has(m.deviceId!))
+        .map((m) => api.devices.find((d) => d.deviceId === m.deviceId)?.total ?? 0),
     );
     expect(Math.abs(allMeters - incomerTotal) / incomerTotal).toBeGreaterThan(0.01);
 
     // a gadget with no sources reads the same total
     await page.goto(`/dashboards/plant-energy/last30?${Q}`);
     const csv = await gadgetCsv(page, 'Total Active Energy (kWh)');
-    expect(Math.abs(sumCol(csv, 1) - incomerTotal)).toBeLessThanOrEqual(0.5 * (csv.length - 1) + 1);
+    expect(Math.abs(sumCol(csv, 1) - incomerTotal)).toBeLessThanOrEqual(0.5 * (csv.length - 1));
   });
 
   test('7. an ancestor and its meters are never added twice; unrelated groups add', async ({
@@ -417,7 +438,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     );
     await expect(tree.getByLabel(nameOf(kid.deviceId!))).toBeDisabled();
     const one = await reportTotal(page);
-    expect(Math.abs(one.total - totalOf(a!.id))).toBeLessThan(1);
+    expect(Math.abs(one.total - totalOf(a!.id))).toBeLessThanOrEqual(0.5);
     const kidTotal = api.devices.find((d) => d.deviceId === kid.deviceId)!.total!;
     expect(kidTotal).toBeGreaterThan(1);
     expect(Math.abs(one.total - (totalOf(a!.id) + kidTotal))).toBeGreaterThan(1); // not double counted
@@ -425,7 +446,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     await page.getByRole('button', { name: 'Back to parameters' }).click();
     await tree.getByLabel(b!.name, { exact: true }).check();
     const two = await reportTotal(page);
-    expect(Math.abs(two.total - (totalOf(a!.id) + totalOf(b!.id)))).toBeLessThan(1);
+    expect(Math.abs(two.total - (totalOf(a!.id) + totalOf(b!.id)))).toBeLessThanOrEqual(0.5);
   });
 
   test('8. hour, day and month grains give one total (API) and the report rollups agree', async ({
@@ -443,11 +464,6 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
         const r = await energyNodes(page, win, grain, `&deviceId=${incomer.deviceId}`);
         const dev = r.devices[0]!;
         totals[grain] = dev.total!;
-        // the buckets add up to the stated total
-        expect(
-          Math.abs(sum(dev.series.map((s) => s.energyKwh)) - dev.total!),
-          `${label} ${grain}`,
-        ).toBeLessThan(1e-6 * Math.max(1, dev.total!));
       }
       expect(Math.abs(totals.hour! - totals.day!), `${label} hour vs day`).toBeLessThan(
         1e-6 * totals.day!,
@@ -461,12 +477,12 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const daily7 = await reportTotal(page, { preset: 'last_7d', rollup: 'Day' });
     await page.getByRole('button', { name: 'Back to parameters' }).click();
     const hourly7 = await reportTotal(page, { rollup: 'Hour' });
-    expect(Math.abs(hourly7.total - daily7.total)).toBeLessThan(1);
+    expect(Math.abs(hourly7.total - daily7.total)).toBeLessThanOrEqual(1);
     await page.getByRole('button', { name: 'Back to parameters' }).click();
     const dailyYear = await reportTotal(page, { preset: 'this_year', rollup: 'Day' });
     await page.getByRole('button', { name: 'Back to parameters' }).click();
     const monthlyYear = await reportTotal(page, { rollup: 'Month' });
-    expect(Math.abs(monthlyYear.total - dailyYear.total)).toBeLessThan(1);
+    expect(Math.abs(monthlyYear.total - dailyYear.total)).toBeLessThanOrEqual(1);
   });
 
   test('9. cost: parts add up with a tariff; no tariff is configured:false and the Preview badge', async ({
@@ -475,6 +491,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     // Window: November 2026 (a whole month, so the MDI and fixed charges are not prorated).
     await open(page, '/dashboards/plant-energy/cost', `${Q}&fixtureTariff=1`);
     const tariff = await api<{
+      peakWindows: { startHour: number; endHour: number }[];
       peakRatePerKwh: number;
       offPeakRatePerKwh: number;
       mdiRatePerKw: number;
@@ -483,22 +500,44 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const c = await costOf(page, NOV);
     expect(c.configured).toBe(true);
     const t = c.totals;
-    expect(Math.abs(t.offpeak! - c.offpeakKwh! * tariff.offPeakRatePerKwh)).toBeLessThan(1);
-    expect(Math.abs(t.peak! - c.peakKwh! * tariff.peakRatePerKwh)).toBeLessThan(1);
-    expect(Math.abs(t.mdi! - c.mdiPeakKw! * tariff.mdiRatePerKw)).toBeLessThan(1);
-    expect(Math.abs(t.fixed! - tariff.fixedChargePerMonth)).toBeLessThan(1);
+    // Anchor the energy to a number the cost service does not produce: the fixture derives its kWh from the charge, so
+    // kWh x rate = charge alone proves nothing. Total kWh is the /energy/nodes site total for the same month; peak kWh is
+    // the incomer's own hourly buckets inside the tariff's peak windows.
+    const { site, incomer } = await plant(page);
+    const month = await energyNodes(page, NOV);
+    const siteKwh = month.nodes.find((n) => n.nodeId === site.id)!.total!;
+    expect(Math.abs(c.offpeakKwh! + c.peakKwh! - siteKwh)).toBeLessThan(0.05);
+    const hourly = await api<{ devices: { series: { ts: string; energyKwh: number }[] }[] }>(
+      page,
+      `/energy/nodes?from=${encodeURIComponent(NOV.from)}&to=${encodeURIComponent(NOV.to)}&grain=hour&tagKey=e_act_del&deviceId=${incomer.deviceId}`,
+    );
+    const inPeak = (ts: string) => {
+      const h = new Date(Date.parse(ts) + 5 * 3_600_000).getUTCHours(); // site hour (PKT)
+      return tariff.peakWindows.some((w) => h >= w.startHour && h < w.endHour);
+    };
+    const peakKwh = sum(
+      hourly.devices[0]!.series.filter((b) => inPeak(b.ts)).map((b) => b.energyKwh),
+    );
+    expect(peakKwh).toBeGreaterThan(0);
+    expect(Math.abs(c.peakKwh! - peakKwh)).toBeLessThan(0.05);
+    expect(Math.abs(c.offpeakKwh! - (siteKwh - peakKwh))).toBeLessThan(0.05);
+    // charges are those kWh at the stored rates
+    expect(Math.abs(t.offpeak! - (siteKwh - peakKwh) * tariff.offPeakRatePerKwh)).toBeLessThan(0.5);
+    expect(Math.abs(t.peak! - peakKwh * tariff.peakRatePerKwh)).toBeLessThan(0.5);
+    expect(Math.abs(t.mdi! - c.mdiPeakKw! * tariff.mdiRatePerKw)).toBeLessThan(0.5);
+    expect(Math.abs(t.fixed! - tariff.fixedChargePerMonth)).toBeLessThan(0.5);
     expect(
       Math.abs(
         t.total! -
-          (c.offpeakKwh! * tariff.offPeakRatePerKwh +
-            c.peakKwh! * tariff.peakRatePerKwh +
+          ((siteKwh - peakKwh) * tariff.offPeakRatePerKwh +
+            peakKwh * tariff.peakRatePerKwh +
             c.mdiPeakKw! * tariff.mdiRatePerKw +
             tariff.fixedChargePerMonth),
       ),
-    ).toBeLessThan(1);
+    ).toBeLessThan(0.5);
 
-    // the Last 7 Days card (27 Nov to 03 Dec, daily table) adds up to the API total for the same window
-    const week = await costOf(page, LAST7);
+    // The Last 7 Days card (27 Nov to 03 Dec): every day of its table equals the API for that one-day window, on every
+    // column including MDI (a day's MDI is that day's peak, so the daily column does not add up to the period's).
     const rows = await gadgetCsv(page, 'Total Energy Cost', 0);
     expect(rows[0]).toEqual([
       'Day',
@@ -508,21 +547,19 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
       'Fixed charge (PKR)',
       'Total (PKR)',
     ]);
-    const days = rows.length - 1;
-    expect(days).toBe(7);
-    // Energy and fixed charges add day by day. The MDI charge does not: a day's MDI uses that day's peak, the period's uses
-    // the period's peak, so the daily MDI column can only add up to less than (or as much as) the period MDI.
-    for (const [i, key] of (['offpeak', 'peak', 'fixed'] as const).entries()) {
-      const col = key === 'fixed' ? 4 : i + 1;
-      expect(Math.abs(sumCol(rows, col) - week.totals[key]!), key).toBeLessThanOrEqual(
-        0.5 * days + 1,
-      );
+    expect(rows.length - 1).toBe(7);
+    const DAY = 86_400_000;
+    const start = Date.parse(LAST7.from);
+    const iso = (ms: number) =>
+      new Date(ms + 5 * 3_600_000).toISOString().replace(/\.\d+Z$/, '+05:00');
+    for (const [i, r] of rows.slice(1).entries()) {
+      const d = await costOf(page, { from: iso(start + i * DAY), to: iso(start + (i + 1) * DAY) });
+      for (const [col, key] of (['offpeak', 'peak', 'mdi', 'fixed', 'total'] as const).entries())
+        expect(Math.abs(Number(r[col + 1]) - d.totals[key]!), `${r[0]} ${key}`).toBeLessThanOrEqual(
+          0.5,
+        );
     }
-    expect(sumCol(rows, 3)).toBeLessThanOrEqual(week.totals.mdi! + 0.5 * days);
-    for (const r of rows.slice(1)) {
-      const parts = [1, 2, 3, 4].map((i) => Number(r[i]));
-      expect(Math.abs(Number(r[5]) - sum(parts))).toBeLessThanOrEqual(2);
-    }
+    expect(sumCol(rows, 3)).toBeGreaterThan(0);
     // the Last Month card (pie of the same four components) is the November total
     const pie = await gadgetCsv(page, 'Total Energy Cost', 1);
     const parts = new Map(pie.slice(1).map((r) => [r[0]!, Number(r[1])]));

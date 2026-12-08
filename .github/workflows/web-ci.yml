@@ -242,7 +242,7 @@ jobs:
         run: pnpm --filter @qtech-ems/web exec playwright install-deps chromium
 
       - name: Consistency suite
-        run: pnpm --filter @qtech-ems/web exec playwright test --project=e2e consistency --workers=1
+        run: pnpm --filter @qtech-ems/web exec playwright test --project=consistency --workers=1
 
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
