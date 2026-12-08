@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { EChart, readPresetColors } from '@/design/charts';
 import { useSiteSettings } from '@/shared/api/queries';
+import { useSiteNodeId } from '@/features/trends/v2/TrendViewer';
 import { alignBatch, useTrendBatch } from '@/features/trends/v2/batch';
 import { axisLabel, fmtNum, lastIdx } from '@/features/trends/v2/model';
 import { seriesName, seriesParam, systemTrend } from '@/features/trends/v2/systemTrends';
@@ -18,12 +19,22 @@ import './alarmMiniTrend.css';
 
 /**
  * Drawer mini trend over 30 min before the raise to 30 min after the clear, with the shaded active band.
- * Level rules plot the alarm's own meter and tag with the setpoint line; other rules plot the site system
+ * Level rules plot the alarm's own meter and tag with the setpoint line; other rules of a meter plot its power; the rest plot the site system
  * trend (the one "Open trend" links to), with a setpoint only where it is a real level there (demand, in kW).
  */
 export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number }) {
   const own = hasOwnSeries(alarm);
-  const def = own ? undefined : systemTrend(trendIdFor(alarm));
+  // An alarm with a meter always plots that meter: its own tag for a level rule, its power otherwise
+  // (comm_loss, demand, stale ...). Only a site-level alarm plots the site incomer's system trend (X3Q-P2R-03).
+  // A demand alarm stays on the site trend: over several incomers its value is their sum, and its deviceId only the first.
+  const meterTag = own
+    ? alarm.tagKey
+    : alarm.deviceId && setpointRule(alarm) !== 'mdi'
+      ? 'p_total'
+      : null;
+  const onMeter = meterTag !== null;
+  const siteNodeId = useSiteNodeId();
+  const def = onMeter ? undefined : systemTrend(trendIdFor(alarm));
   const win = useMemo(
     () => miniTrendWindow(alarm, now),
     // `now` ticks every 30 s; the window is minute-aligned, so only the minute matters.
@@ -32,10 +43,10 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
   );
   const settings = useSiteSettings(setpointRule(alarm) === 'mdi' ? alarm.siteId : undefined);
   const mdiKw = settings.data?.contractMdiKw ?? null;
-  const series = own
-    ? `dev:${alarm.deviceId}:${alarm.tagKey}`
-    : def
-      ? seriesParam(def, alarm.siteId)
+  const series = onMeter
+    ? `dev:${alarm.deviceId}:${meterTag}`
+    : def && siteNodeId
+      ? seriesParam(def, siteNodeId)
       : '';
   const enabled = series.length > 0 && win !== null;
   const q = useTrendBatch(series, win?.from ?? 0, win?.to ?? 0, { live: false, enabled });
@@ -48,18 +59,18 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
       ),
     [q.data, tagged],
   );
-  const plottedUnit = own ? (q.data?.series[0]?.unit ?? null) : (def?.unit ?? null);
+  const plottedUnit = onMeter ? (q.data?.series[0]?.unit ?? null) : (def?.unit ?? null);
   const mark = miniTrendMark(alarm, { own, unit: plottedUnit }, mdiKw);
 
   const built = useMemo(() => {
     if (!win || aligned.times.length === 0) return null;
-    if (own && q.data?.series[0]?.error) return null;
+    if (onMeter && q.data?.series[0]?.error) return null;
     const C = readPresetColors();
     let k = 0;
-    const rows = own
+    const rows = onMeter
       ? [
           {
-            name: `${alarm.deviceName ?? 'Meter'} ${alarm.tagKey}`,
+            name: `${alarm.deviceName ?? 'Meter'} ${meterTag}`,
             color: C.brand,
             data: aligned.values[0] ?? aligned.times.map(() => null),
             isData: true,
@@ -85,13 +96,13 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
           }));
     const dataRows = rows.filter((r) => r.isData);
     if (!dataRows.some((r) => lastIdx(r.data) >= 0)) return null;
-    const unit = own ? (plottedUnit ?? '') : def!.unit;
+    const unit = onMeter ? (plottedUnit ?? '') : def!.unit;
     const range = { id: 'window' as const, from: win.from, to: win.to };
     const option = trendLineOption(
       {
         categories: aligned.times.map((t) => axisLabel(t, range)),
         times: aligned.times,
-        yName: own ? unit : def!.yName,
+        yName: onMeter ? unit : def!.yName,
         ...(def?.y2Name ? { y2Name: def.y2Name } : {}),
         unit,
         ...(def?.yAxis ? { yAxis: def.yAxis } : {}),
@@ -121,7 +132,7 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
     return {
       option,
       label: miniTrendSummary({
-        title: own ? alarmMessage(alarm) : def!.title,
+        title: onMeter ? alarmMessage(alarm) : def!.title,
         unit,
         window: win,
         mark,
@@ -129,7 +140,7 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
         inBand,
       }),
     };
-  }, [def, own, win, aligned, mark, alarm, plottedUnit, q.data]);
+  }, [def, onMeter, meterTag, win, aligned, mark, alarm, plottedUnit, q.data]);
 
   let body;
   if (!enabled) body = <p className="amt-note">No trend is available for this alarm.</p>;

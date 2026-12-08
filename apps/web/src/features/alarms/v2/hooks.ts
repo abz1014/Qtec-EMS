@@ -1,8 +1,10 @@
+import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
 import { useAlarmStore } from '@/shared/alarms';
-import { isCountedAd3 } from '@/shared/alarms/counts';
+import { useActiveSite } from '@/shared/site';
+import { useTopology } from '@/features/diagrams/v2/comms/api';
 import { alarmsV2Api } from './api';
 import type { AlarmV2Dto } from './contract';
 import {
@@ -39,32 +41,21 @@ export function useAlarmList(
 
 /**
  * Alarms per meter under the AD-B3 rule that the Comms page and the H/M/L counters use: active, or cleared and
- * not yet acknowledged; info, suppressed and shelved ones do not count (`isCountedAd3`). Reads the `active` and
- * `unacked` lists (at most 1000 each, the API's cap), de-duplicated by id, as the topology service does
- * (X3Q-P1-18). Alarm frames invalidate `['alarms']`.
+ * not yet acknowledged; info, suppressed and shelved ones do not count (`isCountedAd3`). Read from
+ * `GET /topology` (`activeAlarms` per device), the one place the API counts them, so this table and Comms can
+ * never differ. It is not built from `GET /alarms`, whose page size is capped at 100 (X3Q-P2R-01).
  */
 export function useActiveAlarmsByDevice() {
-  const refetchInterval = useAlarmListPoll();
-  return useQuery({
-    queryKey: ['alarms', 'v2', 'active-by-device'] as const,
-    queryFn: async ({ signal }) => {
-      const [active, unacked] = await Promise.all([
-        alarmsV2Api.list({ view: 'active', limit: 1000 }, signal),
-        alarmsV2Api.list({ view: 'unacked', limit: 1000 }, signal),
-      ]);
-      const now = Date.now();
-      const seen = new Set<string>();
-      const byDevice = new Map<string, number>();
-      for (const a of [...active.items, ...unacked.items]) {
-        if (seen.has(a.id)) continue;
-        seen.add(a.id);
-        if (!a.deviceId || !isCountedAd3(a, now)) continue;
-        byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + 1);
-      }
-      return byDevice;
-    },
-    refetchInterval,
-  });
+  const { siteId } = useActiveSite();
+  const q = useTopology(siteId);
+  const data = useMemo(
+    () =>
+      q.data
+        ? new Map(q.data.connections.flatMap((c) => c.devices).map((d) => [d.id, d.activeAlarms]))
+        : undefined,
+    [q.data],
+  );
+  return { data, isPending: q.isPending, isError: q.isError };
 }
 
 /** Alarms of the whole pages loaded so far. */

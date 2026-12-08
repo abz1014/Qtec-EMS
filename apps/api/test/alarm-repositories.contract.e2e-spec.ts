@@ -454,6 +454,13 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     const b = (await instances.pickup(pick({ deviceId: 'ack-2' }))).alarm;
     const cleared = await instances.dropout(b.id, ago(H / 2), null);
     expect(cleared?.ackState).toBe('rtn_unacked');
+    expect(cleared?.detail).not.toHaveProperty('clearReason');
+
+    // a clear caused by the rule going away says so in `detail` (X3Q-P2R-06)
+    const gone = (await instances.pickup(pick({ deviceId: 'ack-gone' }))).alarm;
+    const goneDrop = await instances.dropout(gone.id, ago(H / 2), null, 'rule_removed');
+    expect(goneDrop?.detail).toMatchObject({ clearReason: 'rule_removed' });
+    expect((await instances.get(gone.id))?.detail).toMatchObject({ clearReason: 'rule_removed' });
     const n = await instances.ack(b.id, actor, null);
     expect(n.kind === 'ok' && n.alarm.ackState).toBe('normal');
 

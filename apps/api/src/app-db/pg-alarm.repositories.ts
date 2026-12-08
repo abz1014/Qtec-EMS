@@ -366,13 +366,16 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     id: string,
     at: Date,
     lastValue: number | null,
+    clearReason?: string,
   ): Promise<AlarmInstanceRecord | null> {
     const ok = await this.db.transaction(async (tx) => {
       const rows = await tx.query<{ site_id: string }>(
         `UPDATE alarm SET state = 'cleared', cleared_at = $2, last_value = COALESCE($3, last_value),
+                detail = CASE WHEN $4::text IS NULL THEN detail
+                              ELSE detail || jsonb_build_object('clearReason', $4::text) END,
                 revision = revision + 1
           WHERE id = $1 AND state = 'active' RETURNING site_id`,
-        [id, at, lastValue],
+        [id, at, lastValue, clearReason ?? null],
       );
       if (!rows[0]) return false;
       await insertTransition(tx, {

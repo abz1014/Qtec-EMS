@@ -430,6 +430,48 @@ describe('drawer mini trend', () => {
     expect(first.markArea!.data).toHaveLength(1);
     expect(first.yAxisIndex ?? 0).toBe(0);
   });
+  const seriesAsked = () =>
+    calls.filter((c) => c.path === '/trends').map((c) => c.query.get('series') ?? '');
+  it("a communication alarm plots the alarm's own meter power (X3Q-P2R-03)", async () => {
+    store.push(
+      alarm({
+        id: 'c1',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        category: 'system_health',
+        deviceId: 'mtr-13',
+        tagKey: null,
+        detail: { message: 'Comm lost mtr-13' },
+      }),
+    );
+    trendsAnswer = answer('mtr-13', 'p_total', 'kW');
+    const sec = await openDrawer('c1', 'Comm lost mtr-13');
+    await within(sec).findByRole('img');
+    expect(seriesAsked()).toContain('dev:mtr-13:p_total');
+    expect(seriesAsked().some((x) => x.startsWith('node:'))).toBe(false);
+  });
+  it('a demand alarm stays on the site trend by the hierarchy site node id, not the alarm site id, and not its first incomer', async () => {
+    store.push(
+      alarm({
+        id: 'site-a',
+        siteId: 'real-site',
+        deviceId: 'm01',
+        ruleType: 'demand_mdi',
+        kind: 'demand_mdi' as never,
+        detail: { message: 'Site level demand' },
+      }),
+    );
+    trendsAnswer = answer('site1', 'p_total', 'kW', 'node');
+    const sec = await openDrawer('site-a', 'Site level demand');
+    await within(sec).findByRole('img');
+    const asked = seriesAsked();
+    expect(asked.length).toBeGreaterThan(0);
+    for (const x of asked) {
+      expect(x).not.toMatch(/dev:/);
+      expect(x).not.toMatch(/real-site/);
+      for (const part of x.split(',')) expect(part).toMatch(/^node:site1:/);
+    }
+  });
   it('a level rule plots its own meter and tag with its setpoint', async () => {
     store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));
     trendsAnswer = answer('m05', 'v_bn', 'V');

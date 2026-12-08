@@ -100,6 +100,9 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
   level === 'lo' || level === 'lolo' ? 'lo' : level === 'hi' || level === 'hihi' ? 'hi' : '';
 
+/** Note of the dropout transition of an alarm whose rule (or whose meter's rule) went away: the condition did not end. */
+export const RULE_REMOVED_NOTE = 'rule removed';
+
 export class AlarmEngineCore {
   private settings: EngineSettings;
   private readonly correlator: Correlator;
@@ -520,7 +523,7 @@ export class AlarmEngineCore {
         inst.shelvedUntil = null;
         this.shelved.delete(inst);
         this.recount(inst);
-        this.emit(out, inst, 'dropout', now, inst.lastValue, null, 'rule removed');
+        this.emit(out, inst, 'dropout', now, inst.lastValue, null, RULE_REMOVED_NOTE);
       }
       this.recountGone(inst);
       this.insts.delete(inst.key);

@@ -389,14 +389,16 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
     id: string,
     at: Date,
     lastValue: number | null,
+    clearReason?: string,
   ): Promise<AlarmInstanceRecord | null> {
     const ok = await this.db.transaction(async (tx) => {
       const rows = await tx.query<{ site_id: string }>(
         `UPDATE app.alarm SET state = 'cleared', cleared_at = @p2, last_value = COALESCE(@p3, last_value),
+                detail = CASE WHEN @p4 IS NULL THEN detail ELSE JSON_MODIFY(detail, '$.clearReason', @p4) END,
                 revision = revision + 1
          OUTPUT inserted.site_id AS site_id
           WHERE id = @p1 AND state = 'active'`,
-        [id, at, flt(lastValue)],
+        [id, at, flt(lastValue), nv(clearReason ?? null)],
       );
       if (!rows[0]) return false;
       await insertTransition(tx, {

@@ -4,6 +4,7 @@ import type { ComponentType } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AlarmListQuerySchema,
   resolvePeriod,
   siteMidnight,
   type GadgetDoc,
@@ -12,6 +13,7 @@ import {
 } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi, type Routes } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { isCountedAd3 } from '@/shared/alarms/counts';
 import { getV2Gadget, type V2GadgetProps } from '../registry';
 import { DeviceStatusBody } from './DeviceStatusBody';
 import { HeatmapBody } from './HeatmapBody';
@@ -105,7 +107,34 @@ function serve(w: World = {}) {
       ),
       counts: { high: 0, medium: 0, low: 0, unacknowledged: 0 },
     }),
+    // As the API's `GET /topology`: `activeAlarms` per device under AD-B3 (the one count Comms and this table share).
+    '/topology': () => ({
+      siteId: 'site',
+      generatedAt: '',
+      connections: [
+        {
+          id: 'c',
+          type: 'tcp',
+          endpoint: null,
+          online: true,
+          devices: (w.devs ?? devices(['inc', 'a1', 'a2', 'b1'])).map((d) => ({
+            id: d.id,
+            activeAlarms: (w.alarms ?? []).filter(
+              (a) =>
+                (a as { deviceId?: string }).deviceId === d.id &&
+                isCountedAd3(a as Parameters<typeof isCountedAd3>[0], NOW),
+            ).length,
+          })),
+        },
+      ],
+    }),
+    // The list API takes the contract's query: a wrong `limit` is a 400 here as it is in production (X3Q-P2R-01).
     '/alarms': (u) => {
+      const parsed = AlarmListQuerySchema.safeParse(Object.fromEntries(u.searchParams));
+      if (!parsed.success)
+        return new Response(JSON.stringify({ statusCode: 400, message: parsed.error.message }), {
+          status: 400,
+        });
       const view = u.searchParams.get('view');
       const items = (w.alarms ?? []).filter((a) => {
         const x = a as { state: string; acknowledgedAt?: string | null };
@@ -420,6 +449,21 @@ describe('Meter Status', () => {
     expect(cell('a2')).toHaveTextContent('2');
     expect(cell('inc')).toHaveTextContent('0');
   });
+  it('never asks the alarm list for a page size the API refuses (X3Q-P2R-01)', async () => {
+    const h = serve({
+      overview: [ov('inc', true, 500), ov('a1', true, 120)],
+      alarms: [{ id: 'x', deviceId: 'a1', priority: 'high', state: 'active', kind: 'voltage_ln' }],
+    });
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1 in alarm'));
+    expect(screen.queryByText(/Unavailable: alarms/)).toBeNull();
+    for (const u of calls.filter((c) => c.pathname.endsWith('/alarms')))
+      expect(AlarmListQuerySchema.safeParse(Object.fromEntries(u.searchParams)).success).toBe(true);
+  });
   it('an area pick lists every enabled meter below it', async () => {
     const h = serve({
       overview: [
@@ -503,7 +547,7 @@ describe('Meter Status', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-        new URL(String(input), 'http://x').pathname.endsWith('/alarms')
+        new URL(String(input), 'http://x').pathname.endsWith('/topology')
           ? new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 })
           : ok(input, init),
       ),
