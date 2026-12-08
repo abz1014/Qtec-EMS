@@ -19,7 +19,8 @@ param(
     [string]$StackDir = 'D:\Qtec-EMS-wt\x3q-stack',
     [string]$Ref = 'origin/main',
     [string]$DemoRunDir = 'D:\Qtec-EMS-wt\demo-run',
-    [int]$SmokeWaitSeconds = 90
+    [int]$SmokeWaitSeconds = 90,
+    [switch]$ProxyAdmin   # also start the admin role proxy on 3238 (off by default)
 )
 . "$PSScriptRoot\common.ps1"
 Set-ToolPath
@@ -90,7 +91,7 @@ function Get-DriftLines([string[]]$Lines) {
 }
 
 function Stop-Started {
-    foreach ($n in @('api', 'collector', 'sim')) {
+    foreach ($n in @('proxy', 'api', 'collector', 'sim')) {
         $i = Get-OwnedProcessInfo $n -NoListener
         if ($i.Proc) { Stop-Process -Id $i.Proc.Id -Force -ErrorAction SilentlyContinue; Write-Step "stopped $n (pid $($i.Proc.Id))" }
     }
@@ -314,6 +315,24 @@ UPDATE app.library_item SET deleted_at = now() WHERE scope = 'private' AND kind 
     Write-PidFile 'api' $api
     Write-Step "API pid $($api.Id) (port $($script:ApiPort), AUTH=on)"
 
+    # ---- 8b. Role proxy (tester sessions without passwords; see README) ----------------------------------------------------------
+    $proxyArgs = @((& $q (Join-Path $repo 'role-proxy.mjs')))
+    if ($ProxyAdmin) { $proxyArgs += '--admin' }
+    Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
+    $px = Start-Process -FilePath (Get-Command node).Source -ArgumentList $proxyArgs -WorkingDirectory $x -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput "$x\logs\proxy.out" -RedirectStandardError "$x\logs\proxy.err"
+    $env:PGPASSWORD = $prevPw
+    Write-PidFile 'proxy' $px
+    $want = if ($ProxyAdmin) { 4 } else { 3 }
+    $ready = $false
+    for ($i = 0; $i -lt 140 -and -not $ready; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ($px.HasExited) { throw "role proxy exited (see $x\logs\proxy.err)" }
+        $ready = (@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $px.Id }).Count -ge $want)
+    }
+    if (-not $ready) { throw 'role proxy did not open its ports' }
+    Write-Step "role proxy pid $($px.Id) (viewer 3235, operator 3236, engineer 3237$(if ($ProxyAdmin) { ', admin 3238' }))"
+
     # ---- 9. Smoke check --------------------------------------------------------------------------------------------------------------
     $deadline = (Get-Date).AddSeconds($SmokeWaitSeconds)
     do {
@@ -324,6 +343,7 @@ UPDATE app.library_item SET deleted_at = now() WHERE scope = 'private' AND kind 
         Start-Sleep -Seconds 3
     } while ((Get-Date) -lt $deadline)
     $final = Test-Smoke -Pass $Pass
+    $final = @($final) + @(Test-ProxyRoles -Required)
     $final | ForEach-Object { Write-Host ("  {0,-4} {1,-40} {2}" -f $(if ($_.Ok) { 'OK' } else { 'FAIL' }), $_.Name, $_.Detail) }
     if (@($final | Where-Object { -not $_.Ok }).Count -gt 0) { throw 'smoke check failed' }
     $ok = $true

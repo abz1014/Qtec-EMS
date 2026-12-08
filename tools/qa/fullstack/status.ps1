@@ -23,7 +23,7 @@ try {
     "X3.Q pass $Pass, database $db"
     $ready = Test-PgReady
     "{0,-12} {1}" -f 'postgres5433', $(if ($ready) { 'accepting connections' } else { 'DOWN' })
-    foreach ($n in @('sim', 'collector', 'api')) {
+    foreach ($n in @('sim', 'collector', 'api', 'proxy')) {
         $i = Get-OwnedProcessInfo $n
         "{0,-12} {1}" -f $n, $(if ($i.Proc) { "running pid $($i.Proc.Id)" } else { "NOT RUNNING ($($i.Reason))" })
     }
@@ -31,6 +31,7 @@ try {
     "{0,-12} {1}" -f 'ports', $(if ($busy.Count) { "listening: $($busy -join ', ')" } else { 'none listening in 3230-3239' })
     if ($ready) { Set-PgPassword }
     $res = Test-Smoke -Pass $Pass -SkipLogin:$SkipLogin
+    $res = @($res) + @(Test-ProxyRoles -Required)
     $res | ForEach-Object { "  {0,-4} {1,-40} {2}" -f $(if ($_.Ok) { 'OK' } else { 'FAIL' }), $_.Name, $_.Detail }
     $bad = @($res | Where-Object { -not $_.Ok }).Count
     if ($bad) { "SMOKE: $bad check(s) failed" } else { 'SMOKE: green' }
