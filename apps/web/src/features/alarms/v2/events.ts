@@ -54,6 +54,7 @@ function eventTime(
   deviceId: string | null,
   at: number,
   used: Set<string>,
+  notBefore = -Infinity,
 ): number | null {
   if (!deviceId || !Number.isFinite(at)) return null;
   let best: EventItem | null = null;
@@ -61,7 +62,7 @@ function eventTime(
   for (const e of feed) {
     if (e.kind !== kind || e.deviceId !== deviceId || used.has(e.id)) continue;
     const t = Date.parse(e.time);
-    if (t <= at && at - t <= EVENT_MATCH_MS && t > bestT) {
+    if (t <= at && t >= notBefore && at - t <= EVENT_MATCH_MS && t > bestT) {
       best = e;
       bestT = t;
     }
@@ -96,7 +97,7 @@ export function eventsFromCommAlarms(
     if (a.state === 'cleared' && a.clearedAt && a.detail?.['clearReason'] !== 'rule_removed') {
       const cleared = Date.parse(a.clearedAt);
       out.push({
-        t: eventTime(feed, 'comm_restored', a.deviceId, cleared, used) ?? cleared,
+        t: eventTime(feed, 'comm_restored', a.deviceId, cleared, used, started) ?? cleared,
         cat: 'Communication',
         dot: 'ok',
         text: `Communication restored: ${name}`,

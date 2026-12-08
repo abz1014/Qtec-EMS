@@ -585,6 +585,8 @@ describe('AlarmEngineService', () => {
         activeRows: [row({ ruleId: '33333333-3333-4333-8333-333333333333' })],
       });
       expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+      // not a recovery: the stored clear says the rule or meter went away (X3Q-P2R-06)
+      expect(f.instances['dropout']!.mock.calls[0]![3]).toBe('rule_removed');
       expect(f.host.liveOf('22222222-2222-4222-8222-222222222222')).toBeUndefined();
     });
 

@@ -26,7 +26,12 @@ export function AlarmMiniTrend({ alarm, now }: { alarm: AlarmV2Dto; now: number 
   const own = hasOwnSeries(alarm);
   // An alarm with a meter always plots that meter: its own tag for a level rule, its power otherwise
   // (comm_loss, demand, stale ...). Only a site-level alarm plots the site incomer's system trend (X3Q-P2R-03).
-  const meterTag = own ? alarm.tagKey : alarm.deviceId ? 'p_total' : null;
+  // A demand alarm stays on the site trend: over several incomers its value is their sum, and its deviceId only the first.
+  const meterTag = own
+    ? alarm.tagKey
+    : alarm.deviceId && setpointRule(alarm) !== 'mdi'
+      ? 'p_total'
+      : null;
   const onMeter = meterTag !== null;
   const siteNodeId = useSiteNodeId();
   const def = onMeter ? undefined : systemTrend(trendIdFor(alarm));

@@ -708,7 +708,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private async restore(siteIds: readonly string[], now: number): Promise<void> {
     const snaps: Partial<InstanceSnapshot>[] = [];
     const rows: { row: AlarmInstanceRecord; key: string | null }[] = [];
-    const toClose: { row: AlarmInstanceRecord; reason: string }[] = [];
+    const toClose: { row: AlarmInstanceRecord; reason: string; clearReason?: string }[] = [];
     for (const siteId of siteIds) {
       const counts = await this.instances.occurrenceCounts(siteId);
       const byId = new Map<string, AlarmInstanceRecord>();
@@ -736,6 +736,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           toClose.push({
             row: r,
             reason: 'closed at start-up: its rule or meter no longer exists',
+            // the condition did not end: System Events must not read this clear as "restored" (X3Q-P2R-06)
+            clearReason: 'rule_removed',
           });
           continue;
         }
@@ -808,7 +810,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (key !== null) this.dropMeta(key, row.id);
       toClose.push({ row, reason: 'closed at start-up: the engine did not take it over' });
     }
-    for (const { row, reason } of toClose) await this.closeRow(row, reason, now);
+    for (const { row, reason, clearReason } of toClose)
+      await this.closeRow(row, reason, now, clearReason);
     // a restored "no meters" notice whose rule now resolves (or no longer exists) is cleared
     for (const s of this.engine.snapshots()) {
       if (
@@ -827,9 +830,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Ends a stored row nothing evaluates: drop-out when active, then a system acknowledgement with the reason. */
-  private async closeRow(row: AlarmInstanceRecord, reason: string, now: number): Promise<void> {
+  private async closeRow(
+    row: AlarmInstanceRecord,
+    reason: string,
+    now: number,
+    clearReason?: string,
+  ): Promise<void> {
     const at = new Date(now);
-    if (row.state === 'active') await this.instances.dropout(row.id, at, row.lastValue);
+    if (row.state === 'active')
+      await this.instances.dropout(
+        row.id,
+        at,
+        row.lastValue,
+        ...(clearReason ? [clearReason] : []),
+      );
     if (row.acknowledgedAt === null) {
       await this.instances.ack(row.id, { by: 'system', actorId: null, note: reason, at }, null);
     }

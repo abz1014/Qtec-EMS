@@ -75,4 +75,24 @@ describe('eventsFromCommAlarms', () => {
     );
     expect(new Date(out[0]!.t).toISOString()).toBe('2026-12-08T16:15:08.000Z');
   });
+  it('a meter retired while running (alarm suppressed, still active) shows no "restored" row (X3Q-P2R-06)', () => {
+    const out = eventsFromCommAlarms([
+      comm({ id: 'c5', suppressed: true, startedAt: '2026-12-08T16:00:00Z' }),
+    ]);
+    expect(out.map((e) => e.text)).toEqual(['Communication failed: Lighting & Office']);
+  });
+  it('a comm_restored event from before the alarm started is not used', () => {
+    const out = eventsFromCommAlarms(
+      [
+        comm({
+          id: 'c6',
+          state: 'cleared',
+          startedAt: '2026-12-08T16:15:00Z',
+          clearedAt: '2026-12-08T16:16:00Z',
+        }),
+      ],
+      [ev('early', '2026-12-08T16:10:00Z', 'comm_restored')],
+    );
+    expect(new Date(out[1]!.t).toISOString()).toBe('2026-12-08T16:16:00.000Z');
+  });
 });
