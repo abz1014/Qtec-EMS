@@ -91,3 +91,35 @@ test.describe('390 px: no horizontal page overflow', () => {
     });
   }
 });
+
+test('Plant Summary KPI and weather gadgets are not clipped at 390 px', async ({ page }) => {
+  await page.goto('/dashboards/plant-energy/summary');
+  await expect(page.locator('.sum-kpi').first()).toBeVisible();
+  await expect(page.locator('.sum-wx').first()).toBeVisible();
+  const o = await overflow(page);
+  expect(o.doc, 'document overflow (px)').toBeLessThanOrEqual(0);
+  expect(o.body, 'body overflow (px)').toBeLessThanOrEqual(0);
+  // Every .sum-kpi / .sum-wx box (and anything inside it) must fit its own box, both ways.
+  const clipped = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const box of document.querySelectorAll<HTMLElement>('.sum-kpi, .sum-wx')) {
+      const name = `${box.className} "${(box.textContent ?? '').slice(0, 24)}"`;
+      if (box.scrollWidth > box.clientWidth)
+        out.push(`${name} scrollWidth ${box.scrollWidth} > clientWidth ${box.clientWidth}`);
+      if (box.scrollHeight > box.clientHeight)
+        out.push(`${name} scrollHeight ${box.scrollHeight} > clientHeight ${box.clientHeight}`);
+      const b = box.getBoundingClientRect();
+      for (const el of box.querySelectorAll<HTMLElement>('*')) {
+        if (!(el.textContent ?? '').trim() && !(el instanceof SVGElement)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.right > b.right + 0.5 || r.left < b.left - 0.5 || r.bottom > b.bottom + 0.5)
+          out.push(
+            `${name} child <${el.tagName.toLowerCase()} ${el.className}> outside box (${Math.round(r.left)}-${Math.round(r.right)} vs ${Math.round(b.left)}-${Math.round(b.right)}, bottom ${Math.round(r.bottom)} vs ${Math.round(b.bottom)})`,
+          );
+      }
+    }
+    return out;
+  });
+  expect(clipped, 'clipped KPI / weather content').toEqual([]);
+});
