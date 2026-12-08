@@ -166,7 +166,12 @@ export function TagMultiPicker({
       <span id={`${id}-h`} className="q-hint">
         {s.isPending ? 'Loading tags...' : `${scopeHint(s)} Up to ${max}.`}
       </span>
-      <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
+      <div
+        className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2"
+        role="group"
+        aria-label={`${label} options`}
+        tabIndex={0}
+      >
         {keys.map((k) => {
           const t = info.get(k);
           return (
