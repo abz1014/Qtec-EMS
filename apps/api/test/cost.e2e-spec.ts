@@ -282,6 +282,17 @@ describe('cost e2e', () => {
       expect(area.body.warnings.join(' ')).not.toMatch(/mtr-11/);
     });
 
+    it('a live Total beside a meter it measures is not added to it (X3.Q)', async () => {
+      const main = await call('viewer', 'GET', q('&nodeIds=main'));
+      const both = await call('viewer', 'GET', q('&nodeIds=main,m-a'));
+      expect(both.status).toBe(200);
+      expect(both.body.totals.total).toBe(main.body.totals.total);
+      expect(both.body.peakKwh).toBeCloseTo(main.body.peakKwh, 6);
+      expect(both.body.warnings.join(' ')).toMatch(/not added again/);
+      const flipped = await call('viewer', 'GET', q('&nodeIds=m-a,main'));
+      expect(flipped.body.totals.total).toBe(main.body.totals.total);
+    });
+
     it('unknown node is 404', async () => {
       expect((await call('viewer', 'GET', q('&nodeIds=nope'))).status).toBe(404);
     });
