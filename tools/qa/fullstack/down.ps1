@@ -4,7 +4,7 @@
 .DESCRIPTION
   down.ps1 -Pass <N> [-DropDb]
   A recorded pid is stopped only if its start time matches the pid file, its image is the expected X3.Q image, and it
-  owns the listener on its X3.Q port (api 3231, collector 3232, sim 3234). Otherwise nothing is killed and the reason
+  owns the listener on its X3.Q port (proxy 3235, api 3231, collector 3232, sim 3234). Otherwise nothing is killed and the reason
   is printed. Also deletes the session state, the credentials and the read-only role password, and sets the x3q_ro
   role to NOLOGIN. -DropDb drops ems_x3q_p<N>; without it the database is kept for inspection (use psql with the
   TESTDB.md credentials, or run up.ps1 again after dropping). Never touches demo pids, ems_demo, ems_b111b or the soak.
@@ -20,7 +20,7 @@ try {
     $db = Get-DbName $Pass
     $x = $script:X3q
 
-    foreach ($n in @('api', 'collector', 'sim')) {
+    foreach ($n in @('proxy', 'api', 'collector', 'sim')) {
         $info = Get-OwnedProcessInfo $n
         if ($info.Proc) {
             Stop-Process -Id $info.Proc.Id -Force

@@ -17,6 +17,7 @@ Windows PowerShell 5.1 or later, Node 22, pnpm, Go, and the local PG17 test clus
 | `set-load.ps1 <unit> <kW\|auto>`      | Overrides a simulator meter's load. Control port preset to 127.0.0.1:3234.                         |
 | `sql.ps1 <file.sql> \| -Query "..."`  | Read-only psql against `ems_x3q_p<N>` (asserted). `-Csv` for CSV.                                  |
 | `login-state.mjs`                     | Logs in as each role, writes `state-<role>.json` (Playwright storage state), checks `/auth/me`.    |
+| `role-proxy.mjs`                      | Role proxy: one local port per role (3235 viewer, 3236 operator, 3237 engineer, 3238 admin only with `up.ps1 -ProxyAdmin`) that forwards to the API with that role's session. See below. |
 | `role-replay.mjs`                     | One gated write per permission for each role; expects 403 or not, from the real permission matrix. |
 | `checks\*.sql`, `checks\README.md`      | Verified SQL for checkpoints A to F and meter rules M1 to M4, each tagged SQL-exact, SQL-tolerance or API-only. Run with `sql.ps1`. |
 | `common.ps1`                          | Shared helpers (not run directly). Nothing here dot-sources `demo-run\lib.ps1`.                    |
@@ -32,6 +33,10 @@ Testers and fixers use only these wrappers, never the ones in `demo-run` (their 
 | 3232 | collector (`/healthz`)                            |
 | 3233 | simulator Modbus                                  |
 | 3234 | simulator control                                 |
+| 3235 | role proxy, viewer session                        |
+| 3236 | role proxy, operator session                      |
+| 3237 | role proxy, engineer session                      |
+| 3238 | role proxy, admin session (only with `up.ps1 -ProxyAdmin`) |
 
 The block 3230-3239 must be free; `up.ps1` refuses to start otherwise. The database is `ems_x3q_p<N>` (use pass 0 for
 trial runs). The simulator is `bin\x3qsim.exe` in the state folder because `tools/soak-run.ps1` kills every process named `emssim*`.
@@ -76,9 +81,10 @@ under `D:\Qtec-EMS-wt` named `x3q-stack*` (default `D:\Qtec-EMS-wt\x3q-stack`) o
 7. Users `x3q-viewer`, `x3q-operator`, `x3q-engineer`, `x3q-admin` through `cli users add` (or `set-password` when the
    exact username exists), password via `EMS_ADMIN_PASSWORD_FILE`, never on a command line.
 8. API with `AUTH=on`, serving `apps/web/dist`.
+8b. Role proxy on 3235-3237 (3238 with `-ProxyAdmin`), pid recorded in `proxy.pid`.
 9. Smoke check (also `status.ps1`): API health 200, collector healthz 200, unauthenticated `/devices` 401, web build
    served at `/`, login and `/auth/me` for all four roles, a `p_total` sample under 10 s old for `mtr-10` to `mtr-13`,
-   `pm-01` has `enabled = false`.
+   `pm-01` has `enabled = false`, and `/auth/me` through each role proxy returns its role.
 
 Credentials: the only DB credential is the one in `TESTDB.md`. It is read from its file into the process environment
 (`PGPASSWORD`) or given to the collector as `password_file`. It is never printed and never put in a DSN or on a command
@@ -97,8 +103,39 @@ tools\qa\fullstack\down.ps1 -Pass 1            # keep the DB for inspection
 tools\qa\fullstack\down.ps1 -Pass 1 -DropDb    # or drop it
 ```
 
-Credentials for the browser login are in `users.local.json` in the state folder (current user only). The tester types them into the
-localhost login form; never paste them into chat, findings or a command line. They die with the pass DB.
+## Role proxy (how the tester signs in)
+
+The tester never needs a password or a cookie, and must never read the state folder. `up.ps1` starts `role-proxy.mjs`, which
+logs each role in against the API (passwords read from `users.local.json` inside the script only) and keeps the session
+cookie in memory. The tester opens the proxy URL of the role to test and is already signed in:
+
+| Role     | URL                      |
+| -------- | ------------------------ |
+| viewer   | `http://127.0.0.1:3235/` |
+| operator | `http://127.0.0.1:3236/` |
+| engineer | `http://127.0.0.1:3237/` |
+| admin    | `http://127.0.0.1:3238/` (only if `up.ps1 -Pass N -ProxyAdmin`; default off) |
+
+Behaviour:
+
+- Every request is forwarded to 127.0.0.1:3231 (SSE and other streams included) with that role's `ems_session` cookie; `Host`,
+  `Origin` and `Referer` are rewritten to the API's own (after the check that they name the proxy itself) so the API's CSRF and same-origin checks pass. Any `Cookie` header from the
+  browser is dropped and every `Set-Cookie` from the API is removed, so the browser never holds a session. The role's permission
+  checks are the API's own: a viewer write through 3235 gets the API's 403.
+- Refused with 403 by the proxy: `auth/login`, `auth/logout`, `auth/password`, `users/<id>/password`, and any non-GET under
+  `auth/sessions` (revoking a session). The shared session and the credentials stay intact.
+  Every non-GET under `/api/v1/users` is refused too, also for the admin proxy, so the admin role cannot disable or re-role the
+  `x3q-*` accounts. A request with an `Origin` or `Referer` other than the proxy's own 127.0.0.1 / localhost origin gets 403.
+- On a 401 from the API it logs in again (at most once per 5 s per role) and retries the request once.
+- Binds to 127.0.0.1 only, accepts only Host `127.0.0.1:<port>` or `localhost:<port>`, and forwards only to 127.0.0.1:3230-3239.
+- Logs (`logs\proxy.out`, `logs\proxy.err`) hold only start lines and "session renewed" per role. No password, cookie, token,
+  request path or body is ever printed or put in an error message or response header.
+- `status.ps1` lists the proxy process and, for each proxy port, that `/api/v1/auth/me` through it returns that role.
+  `down.ps1` stops it (pid, start time, image and listener on 3235 must all match).
+
+Testers use the proxy URLs only. The state folder (`users.local.json`, `state-<role>.json`, `ro.pw`) is for the scripts; an AI or
+human tester has no reason to open it. `login-state.mjs` and `role-replay.mjs` stay for the scripts' own use. The credentials die
+with the pass DB.
 
 If `up.ps1` fails after the guards it stops what it started and prints the `down.ps1` hint. `down.ps1` stops a recorded
 pid only if its start time (stored in the pid file), its image and its listener port (3231 api, 3232 collector, 3234 sim)
