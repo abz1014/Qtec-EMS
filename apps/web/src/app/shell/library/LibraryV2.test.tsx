@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '@/app/auth/AuthProvider';
 import { setupUser } from '@/shared/hierarchy/testUser';
 import { LibraryV2, readCollapsed, writeCollapsed } from '../LibraryV2';
 import { parseV2Route, type V2Route } from '../librarySpec';
@@ -27,6 +28,7 @@ const json = (b: unknown, status = 200) =>
 let calls: { method: string; path: string; ifMatch: string | null; body: string | null }[] = [];
 let patch: () => Response;
 let mine: ReturnType<typeof summary>[];
+let meRole = 'engineer';
 
 beforeEach(() => {
   calls = [];
@@ -43,6 +45,11 @@ beforeEach(() => {
         ifMatch: h.get('If-Match'),
         body: typeof init?.body === 'string' ? init.body : null,
       });
+      if (url.pathname.endsWith('/auth/me'))
+        return json({
+          user: { id: 'u1', username: 'u', displayName: 'U', role: meRole },
+          authEnabled: true,
+        });
       if (url.pathname.endsWith('/library') && !init?.method)
         return json({ system: [], shared: [], mine });
       if (init?.method === 'PATCH') return patch();
@@ -57,14 +64,24 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function mount(path: string, extra: Partial<Parameters<typeof LibraryV2>[0]> = {}) {
+function mount(
+  path: string,
+  extra: Partial<Parameters<typeof LibraryV2>[0]> = {},
+  withAuth = false,
+) {
   const route = parseV2Route(path) as V2Route;
   const onCollapsed = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = (r: V2Route) => (
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[path]}>
-        <LibraryV2 route={r} onCollapsed={onCollapsed} {...extra} />
+        {withAuth ? (
+          <AuthProvider>
+            <LibraryV2 route={r} onCollapsed={onCollapsed} {...extra} />
+          </AuthProvider>
+        ) : (
+          <LibraryV2 route={r} onCollapsed={onCollapsed} {...extra} />
+        )}
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -134,6 +151,30 @@ describe('LibraryV2 (data-driven)', () => {
     const sys = await openMenu(user, 'Plant Summary');
     await user.click(within(sys).getByRole('menuitem', { name: 'Copy to My Dashboards' }));
     expect(onCopyToMy).toHaveBeenCalledWith(expect.objectContaining({ id: 'summary' }));
+  });
+
+  it('Copy to My Dashboards is disabled with a reason for a role that cannot write (X3Q-P1-17)', async () => {
+    meRole = 'viewer';
+    const user = setupUser();
+    const onCopyToMy = vi.fn();
+    mount('/dashboards/plant-energy/summary', { actions: { onCopyToMy } }, true);
+    const sys = await openMenu(user, 'Plant Summary');
+    const copy = within(sys).getByRole('menuitem', { name: 'Copy to My Dashboards' });
+    await waitFor(() => expect(copy).toBeDisabled());
+    expect(copy).toHaveAttribute('title', 'Your role cannot change library items.');
+    await user.click(copy);
+    expect(onCopyToMy).not.toHaveBeenCalled();
+  });
+
+  it('Copy to My Dashboards stays enabled for an operator', async () => {
+    meRole = 'operator';
+    const user = setupUser();
+    mount('/dashboards/plant-energy/summary', { actions: { onCopyToMy: vi.fn() } }, true);
+    await screen.findByText('1 - Plant Energy').catch(() => undefined);
+    const sys = await openMenu(user, 'Plant Summary');
+    await waitFor(() =>
+      expect(within(sys).getByRole('menuitem', { name: 'Copy to My Dashboards' })).toBeEnabled(),
+    );
   });
 
   it('renames inline with If-Match and Escape cancels', async () => {

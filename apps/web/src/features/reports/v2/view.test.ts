@@ -111,6 +111,21 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(view.rows[0]![0]).toBe('04 Nov');
   });
 
+  it('a period with no data is a dash, never 0 (X3Q-P1-05)', async () => {
+    const { doc } = await build([]);
+    const gap = structuredClone(doc);
+    gap.buckets[2]!.values = gap.buckets[2]!.values.map(() => null);
+    const view = energyView(gap, { state: 'unset' }, 0.4);
+    expect(view.rows[2]![1]).toBeNull();
+    expect(view.rows[2]![2]).toBeNull();
+    expect(cellText(view.rows[2]![1]!)).toBe('-');
+    expect(typeof view.rows[1]![1]).toBe('number');
+    // no data at all: the total row is a dash too
+    const none = structuredClone(doc);
+    none.sources.forEach((s) => (s.total = null));
+    expect(energyView(none, { state: 'unset' }, 0.4).totalRow).toEqual(['Total', null, null]);
+  });
+
   it('cost query: empty selection asks for the site total, unassigned-only has no cost', () => {
     expect(costQuery([], ['site1'], 1, 2)).toEqual({ nodeIds: [], from: 1, to: 2 });
     expect(costQuery(['unassigned:x'], ['unassigned:x'], 1, 2)).toBe('na');

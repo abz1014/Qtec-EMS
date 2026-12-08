@@ -128,14 +128,20 @@ export function LibraryV2({
 
   const menuFor = (key: string, item: LibItem): PopItem[] => {
     if (item.system) {
-      const canCopy = Boolean(actions.onCopyToMy ?? item.apiId);
+      // A copy is a private write: the role needs `library.write.private` (the server still decides).
+      const roleDenied = auth !== null && !auth.can('library.write.private');
+      const canCopy = Boolean(actions.onCopyToMy ?? item.apiId) && !roleDenied;
       return [
         ...(spec?.tab === 'dashboards'
           ? [
               {
                 label: 'Copy to My Dashboards',
                 disabled: !canCopy,
-                title: canCopy ? undefined : 'Available once system dashboards are stored.',
+                title: roleDenied
+                  ? 'Your role cannot change library items.'
+                  : canCopy
+                    ? undefined
+                    : 'Available once system dashboards are stored.',
                 onClick: () => copyToMy(item),
               },
               { label: '', sep: true },

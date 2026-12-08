@@ -184,10 +184,17 @@ describe('BalanceService numbers', () => {
     expect(r.warnings.join('|')).toContain('of device "d-y" has unsupported unit');
   });
 
-  it('rejects meters, childless nodes and unknown nodes', async () => {
+  it('answers a childless node with an empty balance and a warning (X3Q-P1-14)', async () => {
+    const r = await make([]).balance('empty', q);
+    expect(r.children).toEqual([]);
+    expect(r.series).toEqual([]);
+    expect(r.summary).toMatchObject({ quality: 'missing', totalBuckets: 0 });
+    expect(r.warnings).toEqual(['node "empty" has no live child nodes to balance']);
+  });
+
+  it('rejects meters and unknown nodes', async () => {
     const svc = make([]);
     await expect(svc.balance('inc', q)).rejects.toThrow(/meter has no child/);
-    await expect(svc.balance('empty', q)).rejects.toThrow(/no child nodes/);
     await expect(svc.balance('zzz', q)).rejects.toThrow(/not found/);
   });
 });

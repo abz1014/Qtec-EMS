@@ -26,7 +26,7 @@ function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
   return {
     period,
     from: toSiteIso(period.current.from),
-    to: toSiteIso(Math.min(period.current.to, period.now + 3_600_000)),
+    to: toSiteIso(Math.min(period.current.to, period.now)),
   };
 }
 
@@ -85,7 +85,12 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
       />
     );
   if (q.data.children.length === 0 || !model)
-    return <OpsState kind="empty" message="This node has nothing below it to compare with." />;
+    return (
+      <OpsState
+        kind="empty"
+        message={q.data.warnings[0] ?? 'This node has nothing below it to compare with.'}
+      />
+    );
   const C = readPresetColors();
   const loss = model.lossKwh;
   return (
@@ -197,6 +202,13 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
   if (state?.kind === 'loading' || !table) return <OpsState kind="loading" />;
+  if (top.data?.children.length === 0)
+    return (
+      <OpsState
+        kind="empty"
+        message={top.data.warnings[0] ?? 'This node has nothing below it to compare with.'}
+      />
+    );
   if (!top.data?.incomer)
     return (
       <OpsState

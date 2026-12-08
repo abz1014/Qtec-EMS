@@ -173,6 +173,27 @@ describe('computeCost', () => {
     expect(r.warnings.join(' ')).toMatch(/No energy data/);
   });
 
+  it('a day inside a data gap has null energy cost, never 0 (X3Q-P1-05)', () => {
+    const d0 = siteMidnight(2026, 10, 10);
+    // day 0 and day 2 have data, day 1 has none although other days do
+    const hours = [...hoursOf(d0, d0 + D, 1), ...hoursOf(d0 + 2 * D, d0 + 3 * D, 1)];
+    const r = computeCost({
+      tariff: { ...tariff, mdiRatePerKw: null, fixedChargePerMonth: null },
+      from: d0,
+      to: d0 + 3 * D,
+      grain: 'day',
+      hours,
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.buckets).toHaveLength(3);
+    expect(r.buckets[1]).toMatchObject({ offpeak: null, peak: null, total: null });
+    expect(r.buckets[0]!.total).toBeGreaterThan(0);
+    expect(r.buckets[2]!.total).toBeGreaterThan(0);
+    // the period total still adds the days that have data
+    expect(r.totals.total).toBeCloseTo(r.buckets[0]!.total! + r.buckets[2]!.total!, 2);
+  });
+
   it('missing demand reading warns and leaves MDI null', () => {
     const day = siteMidnight(2026, 10, 10);
     const r = computeCost({

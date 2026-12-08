@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EmptyState, Skeleton } from '@/design';
 import { GadgetCard } from '@/design/gadget';
@@ -7,7 +7,7 @@ import { useActiveSite } from '@/shared/site';
 import { useTopology } from './api';
 import { CommsDiagram, StatusIcon } from './CommsDiagram';
 import { CommsTree } from './CommsTree';
-import { TYPE_DASH, TYPE_LABEL, buildCommsModel, type CommsModel } from './model';
+import { TYPE_DASH, TYPE_LABEL, buildCommsModel, rememberLastSeen, type CommsModel } from './model';
 import './comms.css';
 
 const NARROW = '(max-width: 767.98px)';
@@ -102,17 +102,18 @@ export function CommsPage() {
     return () => window.clearInterval(t);
   }, []);
 
-  const model = useMemo(
-    () =>
-      q.data
-        ? buildCommsModel(
-            q.data,
-            new Map(offline ? offline.split('\n').map((id) => [id, false] as const) : []),
-            now,
-          )
-        : null,
-    [q.data, offline, now],
-  );
+  // Last good reading time per meter seen on earlier polls: the API drops it once every latest row is bad.
+  const seen = useRef(new Map<string, number>());
+  const model = useMemo(() => {
+    if (!q.data) return null;
+    rememberLastSeen(q.data, seen.current);
+    return buildCommsModel(
+      q.data,
+      new Map(offline ? offline.split('\n').map((id) => [id, false] as const) : []),
+      now,
+      seen.current,
+    );
+  }, [q.data, offline, now]);
   const open = (id: string) => navigate(`/diagrams/device/${encodeURIComponent(id)}`);
 
   return (

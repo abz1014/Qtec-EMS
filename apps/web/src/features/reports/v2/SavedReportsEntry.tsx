@@ -103,7 +103,13 @@ function PeriodCell({ row }: { row: Row }) {
   const [ref, seen] = useSeen<HTMLTableCellElement>();
   const q = useLibraryItem(seen && row.doc === undefined && row.summary ? row.id : null);
   const doc = row.doc ?? q.data?.doc;
-  return <td ref={ref}>{periodCell(doc)}</td>;
+  // While the document is on its way the period is not known yet: say so instead of showing "—" (no period).
+  const waiting = doc === undefined && row.summary !== undefined && !q.isError;
+  return (
+    <td ref={ref} aria-busy={waiting || undefined}>
+      {waiting ? '…' : periodCell(doc)}
+    </td>
+  );
 }
 
 function List() {

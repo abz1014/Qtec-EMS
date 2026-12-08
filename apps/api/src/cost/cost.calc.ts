@@ -110,20 +110,24 @@ export function computeCost(i: CostCalcInput): CostResponse {
   const energyIn = (s: number, e: number) => {
     let peak = 0;
     let off = 0;
+    let seen = false;
     for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < e; h += HOUR_MS) {
       const k = hourKwh.get(h);
       if (k === undefined) continue;
+      seen = true;
       if (isPeakHour(t, siteParts(h).h)) peak += k;
       else off += k;
     }
-    return { peak, off };
+    return { peak, off, seen };
   };
 
   let missingPeak = false;
   const window = (s: number, e: number): CostComponents => {
-    const { peak, off } = energyIn(s, e);
-    const offpeak = i.hasEnergy ? off * (t.offPeakRatePerKwh as number) : null;
-    const peakCost = !i.hasEnergy ? null : t.peakRatePerKwh === null ? 0 : peak * t.peakRatePerKwh;
+    const { peak, off, seen } = energyIn(s, e);
+    // A window in which no meter delivered any hour has no energy cost: null (a dash), never 0.
+    const hasData = i.hasEnergy && seen;
+    const offpeak = hasData ? off * (t.offPeakRatePerKwh as number) : null;
+    const peakCost = !hasData ? null : t.peakRatePerKwh === null ? 0 : peak * t.peakRatePerKwh;
     let mdi: number | null = null;
     let fixed: number | null = null;
     for (const seg of monthSegments(s, e)) {
