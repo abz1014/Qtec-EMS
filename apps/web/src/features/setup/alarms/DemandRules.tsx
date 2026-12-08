@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ALARM_PRIORITIES_V2,
@@ -28,10 +28,8 @@ const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
   info: 'Info',
 };
 
-type Note = { ok: boolean; text: string } | null;
-
 /** The notes of the cards without the entry of a deleted rule. */
-export function withoutNote(notes: Record<string, Note>, id: string): Record<string, Note> {
+export function withoutNote<T>(notes: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(notes).filter(([k]) => k !== id));
 }
 
@@ -474,9 +472,15 @@ export function DemandRulesSection({
     [rules],
   );
   const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string } | null>>({});
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section aria-labelledby="demand-rules-h" className="grid gap-4">
-      <h2 id="demand-rules-h" className="m-0 text-lg font-semibold tracking-tight">
+      <h2
+        id="demand-rules-h"
+        ref={heading}
+        tabIndex={-1}
+        className="m-0 text-lg font-semibold tracking-tight"
+      >
         Demand rules by source
       </h2>
       <p className="m-0 text-sm text-muted">
@@ -498,7 +502,11 @@ export function DemandRulesSection({
           readOnly={readOnly}
           note={notes[r.id] ?? null}
           setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
-          onDeleted={() => setNotes((m) => withoutNote(m, r.id))}
+          onDeleted={() => {
+            setNotes((m) => withoutNote(m, r.id));
+            // The Delete button is about to vanish: keep focus in the section.
+            heading.current?.focus();
+          }}
         />
       ))}
       <AddDemandRule siteId={siteId} nodes={nodes} index={index} readOnly={readOnly} />

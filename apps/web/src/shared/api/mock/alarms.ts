@@ -21,6 +21,8 @@ export const MOCK_SITE = 'site1';
 const MIN = 60_000;
 
 let rules: AlarmRule[] = [];
+/** Optimistic-lock revision of each W5 rule (absent = 1): bumped by every PUT, checked by If-Match on DELETE. */
+let ruleRevisions = new Map<string, number>();
 let alarms: AlarmDto[] = [];
 let pending = new Map<string, number>();
 let recovering = new Map<string, number>();
@@ -119,6 +121,7 @@ function init(): void {
 /** Test helper: back to the seeded state. */
 export function resetMockAlarms(): void {
   resetMockRuleDocs();
+  ruleRevisions = new Map();
   ready = false;
   pending = new Map();
   recovering = new Map();
@@ -310,6 +313,12 @@ export function startMockAlarms(): void {
 export const mockRules = (): AlarmRule[] => {
   init();
   return rules;
+};
+export const mockRuleRevision = (id: string): number => ruleRevisions.get(id) ?? 1;
+export const bumpMockRuleRevision = (id: string): number => {
+  const next = mockRuleRevision(id) + 1;
+  ruleRevisions.set(id, next);
+  return next;
 };
 export const setMockRules = (next: AlarmRule[]): void => {
   rules = next;

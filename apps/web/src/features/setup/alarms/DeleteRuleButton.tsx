@@ -9,7 +9,7 @@ export function DeleteRuleButton({
   disabledReason,
   onConfirm,
 }: {
-  /** Names the rule in the question, e.g. "Voltage rule, Utilities". */
+  /** Names the rule in the question, e.g. `The Voltage rule (Utilities)`; it is followed by "will stop being checked". */
   ruleLabel: string;
   ariaLabel: string;
   pending: boolean;
@@ -39,7 +39,7 @@ export function DeleteRuleButton({
           </Button>
           <Button
             size="sm"
-            variant="primary"
+            variant="danger"
             onClick={() => {
               setOpen(false);
               onConfirm();
