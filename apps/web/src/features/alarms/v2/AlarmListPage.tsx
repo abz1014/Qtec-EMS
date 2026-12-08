@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { pruneNested, resolveSources, resolvedDeviceIds, useHierarchy } from '@/shared/hierarchy';
 import { useAuth } from '@/app/auth';
 import { useAlarmCounts } from '@/shared/alarms';
@@ -11,9 +11,10 @@ import { AlarmDrawer } from './AlarmDrawer';
 import { AlarmTable } from './AlarmTable';
 import { AlarmToolbar } from './AlarmToolbar';
 import { alarmsV2Api } from './api';
-import type { AlarmV2Dto } from './contract';
+import type { AlarmPriorityV2, AlarmV2Dto } from './contract';
 import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } from './hooks';
 import {
+  CHIP_PRIORITIES,
   CSV_HEAD,
   DEFAULT_TOOLBAR,
   NO_ACK_REASON,
@@ -35,6 +36,12 @@ import { SaveViewButton } from './views/SaveViewButton';
 import './alarmsV2.css';
 
 const MAX_BULK = 500;
+
+/** The priorities named by a `?priority=high,medium` query; unknown words are ignored. */
+export function parsePriorityParam(v: string): AlarmPriorityV2[] {
+  const want = new Set(v.split(',').map((x) => x.trim()));
+  return CHIP_PRIORITIES.filter((p) => want.has(p));
+}
 /** By Priority reads at most this many pages of 100 (the API caps a list at 1000). */
 const MAX_PAGES = 10;
 
@@ -58,7 +65,18 @@ export function AlarmListPage({
   const now = useNow(30_000);
   const live = useLiveIndicator();
   const headerStore = useAlarmCounts();
-  const [toolbar, setToolbar] = useState<ToolbarState>(initial?.toolbar ?? DEFAULT_TOOLBAR);
+  // The header counters link here with `?priority=high` (X3Q-P1-04): the chips follow that query.
+  const [search, setSearch] = useSearchParams();
+  const urlPriority = initial ? '' : (search.get('priority') ?? '');
+  const [toolbar, setToolbar] = useState<ToolbarState>(
+    initial?.toolbar ?? { ...DEFAULT_TOOLBAR, priority: parsePriorityParam(urlPriority) },
+  );
+  const [seenUrlPriority, setSeenUrlPriority] = useState(urlPriority);
+  if (seenUrlPriority !== urlPriority) {
+    // Reached again with another `priority` while the page is open (counter click on this page).
+    setSeenUrlPriority(urlPriority);
+    setToolbar((t) => ({ ...t, priority: parsePriorityParam(urlPriority) }));
+  }
   const [sourceIds, setSourceIds] = useState<string[]>(initial?.sourceIds ?? []);
   const hierarchy = useHierarchy();
   const priorityPage = page.id === 'priority';
@@ -163,7 +181,20 @@ export function AlarmListPage({
     <>
       <AlarmToolbar
         value={toolbar}
-        onChange={setToolbar}
+        onChange={(t) => {
+          setToolbar(t);
+          // Keep `?priority=` equal to the chips, so a counter link clicked again changes them again.
+          if (!initial && t.priority.join(',') !== (search.get('priority') ?? ''))
+            setSearch(
+              (p) => {
+                const n = new URLSearchParams(p);
+                if (t.priority.length) n.set('priority', t.priority.join(','));
+                else n.delete('priority');
+                return n;
+              },
+              { replace: true },
+            );
+        }}
         history={page.id === 'history'}
         countText={countText}
         live={live}

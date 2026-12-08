@@ -96,11 +96,23 @@ function serve(w: World = {}) {
     '/devices': () => w.devs ?? devices(['inc', 'a1', 'a2', 'b1']),
     '/overview': () => ({ generated_at: '', devices: w.overview ?? [] }),
     '/data-health': () => ({ devices: [{ id: 'a1', pct: 98.5, lastGood: null }] }),
+    // The list the Active alarms page reads (the API leaves suppressed and shelved alarms out of it).
+    // The legacy W5 list only carries the W5 kinds (no data_health, comm_loss, ...), as the API does.
     '/alarms/active': () => ({
       siteId: 'site',
-      items: w.alarms ?? [],
+      items: (w.alarms ?? []).filter(
+        (a) => !['data_health', 'comm_loss', 'stale'].includes((a as { kind: string }).kind),
+      ),
       counts: { high: 0, medium: 0, low: 0, unacknowledged: 0 },
     }),
+    '/alarms': (u) => {
+      const view = u.searchParams.get('view');
+      const items = (w.alarms ?? []).filter((a) => {
+        const x = a as { state: string; acknowledgedAt?: string | null };
+        return view === 'unacked' ? !x.acknowledgedAt : x.state === 'active';
+      });
+      return { items, nextCursor: null, counts: {} };
+    },
   };
   calls = stubApi(routes);
   return hierarchy(nodes);
@@ -379,6 +391,33 @@ describe('Meter Status', () => {
       '/diagrams/device/a1',
     );
   });
+  it('counts the system-health alarms the Active alarms page lists (X3Q-P1-18)', async () => {
+    const h = serve({
+      overview: [ov('inc', true, 500), ov('a1', true, 120), ov('a2', true, 300)],
+      alarms: [
+        { id: 'd1', deviceId: 'a1', priority: 'medium', state: 'active', kind: 'data_health' },
+        { id: 'd2', deviceId: 'a1', priority: 'medium', state: 'active', kind: 'data_health' },
+        { id: 'd3', deviceId: 'a2', priority: 'medium', state: 'active', kind: 'data_health' },
+        // info never counts; cleared but not acknowledged still does (AD-B3, as Comms and the H/M/L counters)
+        { id: 'd4', deviceId: 'inc', priority: 'info', state: 'active', kind: 'data_health' },
+        { id: 'd5', deviceId: 'a2', priority: 'low', state: 'cleared', kind: 'data_health' },
+      ],
+    });
+    renderBody(
+      DeviceStatusBody,
+      { type: 'device_status', title: 'Meter Status', period: 'today' },
+      h,
+    );
+    const table = await screen.findByRole('table');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2 in alarm'));
+    const cell = (id: string) =>
+      within(table.querySelector<HTMLElement>(`tr[data-id="${id}"]`)!)
+        .getAllByRole('cell')
+        .at(-1)!;
+    expect(cell('a1')).toHaveTextContent('2');
+    expect(cell('a2')).toHaveTextContent('2');
+    expect(cell('inc')).toHaveTextContent('0');
+  });
   it('an area pick lists every enabled meter below it', async () => {
     const h = serve({
       overview: [
@@ -462,7 +501,7 @@ describe('Meter Status', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-        String(input).includes('/alarms/active')
+        new URL(String(input), 'http://x').pathname.endsWith('/alarms')
           ? new Response(JSON.stringify({ statusCode: 500, message: 'boom' }), { status: 500 })
           : ok(input, init),
       ),

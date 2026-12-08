@@ -229,6 +229,24 @@ describe('views', () => {
   });
 });
 
+describe('priority query (X3Q-P1-04)', () => {
+  it('/alarms/active?priority=high presses the High chip and asks the API for high only', async () => {
+    boot('operator', '/alarms/active?priority=high');
+    await screen.findByRole('heading', { level: 2, name: 'Active Alarms' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /High/ })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    expect(screen.getByRole('button', { name: /Medium/ })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(calls.at(-1)?.query.get('priority')).toBe('high'));
+    // un-pressing the chip clears the query too, so the next counter click presses it again
+    fireEvent.click(screen.getByRole('button', { name: /High/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /High/ })).toHaveAttribute('aria-pressed', 'false'),
+    );
+    expect(screen.getByRole('button', { name: /Medium/ })).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
 describe('acknowledge', () => {
   it('sends If-Match and the note, then shows the alarm acknowledged', async () => {
     boot('operator', '/alarms/active');
@@ -331,6 +349,32 @@ describe('detail drawer', () => {
     );
     fireEvent.keyDown(dlg, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Alarm Demand/ })).toBeNull());
+  });
+});
+
+describe('drawer Rule row (X3Q-P1-06)', () => {
+  it('a communication alarm with an empty rule name shows the kind label, not an empty row', async () => {
+    store.push(
+      alarm({
+        id: 'cl1',
+        category: 'system_health',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        ruleName: '',
+        deviceName: 'Chiller 9',
+        priority: 'high',
+        startedAt: '2026-12-03T16:00:00Z',
+        detail: { message: 'No response from meter (timeout)' },
+      }),
+    );
+    boot('operator', '/alarms/active');
+    await screen.findByText('4 alarms');
+    fireEvent.click(
+      within(rowOf('cl1')).getByRole('button', { name: 'No response from meter (timeout)' }),
+    );
+    const dlg = await screen.findByRole('dialog');
+    const rule = within(dlg).getByText('Rule');
+    expect(rule.nextElementSibling?.textContent).toBe('Communication loss');
   });
 });
 
@@ -543,13 +587,42 @@ describe('system events', () => {
         priority: 'high',
         startedAt: '2026-12-03T02:12:00Z',
       }),
+      // X3Q-P1-01: cleared and acknowledged, so the system_health view no longer lists it.
+      alarm({
+        id: 'h2',
+        category: 'system_health',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        deviceName: 'Chiller 2',
+        priority: 'high',
+        state: 'cleared',
+        startedAt: '2026-12-03T01:00:00Z',
+        clearedAt: '2026-12-03T01:05:00Z',
+        acknowledgedAt: '2026-12-03T01:02:00Z',
+      }),
+    );
+    // Active for 3 days: older than the 24 h of the `recent` view without an explicit `from`.
+    store.push(
+      alarm({
+        id: 'h3',
+        category: 'system_health',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        deviceName: 'Old Pump',
+        priority: 'high',
+        startedAt: '2026-11-30T10:00:00Z',
+        lastPickupAt: '2026-11-30T10:00:00Z',
+      }),
     );
     boot('operator', '/alarms/events');
     await screen.findByRole('heading', { level: 2, name: 'System Events' });
     expect(await screen.findByText('Communication failed: Cooling Fan B3')).toBeInTheDocument();
+    expect(await screen.findByText('Communication restored: Chiller 2')).toBeInTheDocument();
+    expect(screen.getByText('Communication failed: Chiller 2')).toBeInTheDocument();
     expect(screen.getByText('Collector service started')).toBeInTheDocument();
     expect(screen.getByText('Meter counter reset detected (m06)')).toBeInTheDocument();
-    expect(screen.getByText('3 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
+    expect(await screen.findByText('Communication failed: Old Pump')).toBeInTheDocument();
+    expect(screen.getByText('6 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
     fireEvent.change(screen.getByLabelText('Event category'), { target: { value: 'Service' } });
     expect(screen.getByText('1 events')).toBeInTheDocument();
   });

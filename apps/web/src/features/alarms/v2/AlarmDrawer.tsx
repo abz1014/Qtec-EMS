@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AlarmMiniTrend } from './AlarmMiniTrend';
+import { LiveDuration } from './LiveDuration';
 import { useAlarmDetail } from './hooks';
 import {
   CATEGORY_LABELS,
@@ -10,7 +11,6 @@ import {
   PRIORITY_LETTER,
   alarmMessage,
   areaOf,
-  fmtDuration,
   fmtIsoDateTime,
   fmtValueVsLimit,
   isAcked,
@@ -54,6 +54,8 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
     return () => opener?.focus?.();
   }, []);
 
+  // Empty names (a comm_loss alarm carries none) fall through to the kind label; no label hides the row.
+  const ruleName = detail.data?.rule?.name || a.ruleName || kindLabel(a) || '';
   const trend = trendWindowHref(a, 'drawer', now);
   return (
     <div
@@ -93,8 +95,12 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           <dd>{a.deviceName ?? 'System'}</dd>
           <dt>Location</dt>
           <dd>{a.nodePath ?? areaOf(a)}</dd>
-          <dt>Rule</dt>
-          <dd>{detail.data?.rule?.name ?? a.ruleName ?? kindLabel(a)}</dd>
+          {ruleName && (
+            <>
+              <dt>Rule</dt>
+              <dd>{ruleName}</dd>
+            </>
+          )}
           <dt>Category</dt>
           <dd>{CATEGORY_LABELS[a.category] ?? a.category}</dd>
           <dt>Value vs limit</dt>
@@ -109,7 +115,9 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           <dt>Cleared</dt>
           <dd>{fmtIsoDateTime(a.clearedAt)}</dd>
           <dt>Duration</dt>
-          <dd>{fmtDuration(a, now)}</dd>
+          <dd>
+            <LiveDuration alarm={a} now={now} />
+          </dd>
           <dt>Acknowledged</dt>
           <dd>
             {isAcked(a)
