@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { ALARM_POLL_FALLBACK_MS, useAlarmStore } from '@/shared/alarms';
+import { ALARM_POLL_FALLBACK_MS, refreshQueries, useAlarmStore } from '@/shared/alarms';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -175,6 +175,16 @@ export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
   return q.data;
 }
 
+/**
+ * A module-level `select`: react-query re-runs an inline one on every render, and each run returns a new Map,
+ * so every consumer saw new data on every render (a memo keyed on it never held, and the Status Table's CSV
+ * registration re-rendered the page in a loop that starved route changes, X3Q-P3-01).
+ */
+const selectTodayEnergy = (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
+  new Map<string, TodayEnergy>(
+    d.devices.map((x) => [x.deviceId, { kwh: x.total, complete: x.complete }]),
+  );
+
 function useEnergyDevices(ids: string[], dayStart: number) {
   const sorted = [...ids].sort();
   return useQuery({
@@ -190,8 +200,7 @@ function useEnergyDevices(ids: string[], dayStart: number) {
         },
         signal,
       ),
-    select: (d) =>
-      new Map(d.devices.map((x) => [x.deviceId, { kwh: x.total, complete: x.complete }])),
+    select: selectTodayEnergy,
     enabled: sorted.length > 0,
     refetchInterval: 60_000,
   });
@@ -318,8 +327,10 @@ export function useAlarmHistory(
   return useInfiniteQuery({
     queryKey: ['alarms', 'history', f] as const,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) =>
-      api.alarmHistory({ ...f, limit: 50, cursor: pageParam }, signal),
+    // No abort signal on purpose: a card that remounts while this loads (the page opens through redirects, the
+    // Maximize copy joins) drops the last observer for a moment, and an aborted request counts as a failed
+    // one. The request finishes into the cache and the next observer reads it (X3Q-P3-03).
+    queryFn: ({ pageParam }) => api.alarmHistory({ ...f, limit: 50, cursor: pageParam }),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: opts.refetchMs ?? false,
     ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
@@ -349,6 +360,6 @@ export function useAckAlarm() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id: string; note?: string }) => api.ackAlarm(v.id, v.note),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
+    onSuccess: () => refreshQueries(qc, ['alarms']),
   });
 }

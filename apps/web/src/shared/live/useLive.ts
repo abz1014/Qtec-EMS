@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { queryKeys } from '../api/queries';
 import type { Overview } from '../api/types';
 import { ALARM_QUERY_PREFIX, INCIDENT_QUERY_PREFIX } from '../alarms/frames';
+import { refreshQueries } from '../alarms/refresh';
 import { connectLive } from './connection';
 import {
   liveStore,
@@ -32,13 +33,11 @@ export function useLiveConnection(): void {
         // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
         // The stream missed frames while it was down: refetch the lists once it is back.
         onReconnect: () => {
-          void qc.invalidateQueries({ queryKey: ALARM_QUERY_PREFIX });
-          void qc.invalidateQueries({ queryKey: INCIDENT_QUERY_PREFIX });
+          void refreshQueries(qc, ALARM_QUERY_PREFIX);
+          void refreshQueries(qc, INCIDENT_QUERY_PREFIX);
         },
         onAlarmFrame: (kind) =>
-          void qc.invalidateQueries({
-            queryKey: kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX,
-          }),
+          void refreshQueries(qc, kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX),
       }),
     [qc],
   );

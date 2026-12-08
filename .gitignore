@@ -29,3 +29,4 @@ fidelity-report/
 
 # X3.Q full-stack QA run state (credentials, session state, dumps, logs, binaries)
 .x3q/
+apps/web/e2e/qa-report-*/

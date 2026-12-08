@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
-import { useAlarmStore } from '@/shared/alarms';
+import { refreshQueries, useAlarmStore } from '@/shared/alarms';
 import { useActiveSite } from '@/shared/site';
 import { useTopology } from '@/features/diagrams/v2/comms/api';
 import { alarmsV2Api } from './api';
@@ -31,8 +31,9 @@ export function useAlarmList(
   return useInfiniteQuery({
     queryKey: ['alarms', 'v2', 'list', page.id, key] as const,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) =>
-      alarmsV2Api.list(buildListQuery(page, toolbar, now, pageParam), signal),
+    // No abort signal on purpose: leaving the page (Save view opens the stored view on its own route) would abort
+    // the request in flight and show as a failed request. It finishes into the cache instead (X3Q-P3-04).
+    queryFn: ({ pageParam }) => alarmsV2Api.list(buildListQuery(page, toolbar, now, pageParam)),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval,
     enabled,
@@ -99,7 +100,7 @@ export function useAckOne() {
         return { kind: 'error', message: e instanceof Error ? e.message : 'Could not acknowledge' };
       }
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
+    onSettled: () => refreshQueries(qc, ['alarms']),
   });
 }
 
@@ -108,7 +109,7 @@ export function useBulkAck() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { ids: string[]; note?: string }) => alarmsV2Api.bulkAck(v.ids, v.note),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['alarms'] }),
+    onSettled: () => refreshQueries(qc, ['alarms']),
   });
 }
 

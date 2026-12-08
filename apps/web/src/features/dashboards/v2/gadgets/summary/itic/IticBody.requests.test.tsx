@@ -30,14 +30,10 @@ const body = (maximized: boolean) => (
 
 describe('IticBody requests', () => {
   it('asks once per page when the card and its Maximize copy are both mounted', async () => {
-    const aborted: boolean[] = [];
+    // No AbortSignal reaches the request, so nothing can cancel it (X3Q-P3-03); the test counts the calls.
     alarmHistory.mockImplementation(
-      (f: { cursor?: string }, signal: AbortSignal) =>
-        new Promise((resolve, reject) => {
-          signal.addEventListener('abort', () => {
-            aborted.push(true);
-            reject(new DOMException('aborted', 'AbortError'));
-          });
+      (f: { cursor?: string }) =>
+        new Promise((resolve) => {
           setTimeout(() => resolve({ items: [], nextCursor: f.cursor ? null : 'c1' }), 20);
         }),
     );
@@ -54,6 +50,6 @@ describe('IticBody requests', () => {
     await new Promise((r) => setTimeout(r, 120));
     // page 1 and page 2, nothing cancelled or repeated
     expect(alarmHistory).toHaveBeenCalledTimes(2);
-    expect(aborted).toEqual([]);
+    expect(alarmHistory.mock.calls.every((c) => c[1] === undefined)).toBe(true);
   });
 });

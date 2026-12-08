@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { AlarmRuleDoc, AlarmRuleV2Dto } from '@qtech-ems/contracts';
 import { Button, Field, Panel, Select } from '@/design';
+import { refreshQueries } from '@/shared/alarms';
 import { ApiError, api } from '@/shared/api/client';
 import type { HierarchyIndex } from '@/shared/hierarchy';
 import { UnresolvedLine, withoutNote } from './DemandRules';
@@ -63,7 +64,7 @@ function RuleDocCard({
   const type = rule.type as EditableType;
   const info = TYPE_INFO[type];
   const label = `${rule.name}, ${scopeName}`;
-  const reload = () => void qc.invalidateQueries({ queryKey: ['alarms'] });
+  const reload = () => void refreshQueries(qc, ['alarms']);
   const save = useMutation({
     mutationFn: (doc: AlarmRuleDoc) => api.replaceAlarmRuleDoc(rule.id, doc, rule.revision),
     onSuccess: () => {
@@ -179,7 +180,7 @@ function AddRuleDoc({
     onSuccess: (r) => {
       setNote({ ok: true, text: `Added "${r.name}".` });
       setRound((n) => n + 1);
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => setNote(failureNote(e, 'save')),
   });

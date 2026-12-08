@@ -8,6 +8,7 @@ import {
 } from '@qtech-ems/contracts';
 import { Button, Field, Panel, Select, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { refreshQueries } from '@/shared/alarms';
 import { ApiError, api } from '@/shared/api/client';
 import type { HierarchyIndex } from '@/shared/hierarchy';
 import {
@@ -155,27 +156,25 @@ function DemandRuleCard({
     },
     onSuccess: () => {
       setNote({ ok: true, text: 'Saved.' });
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => {
       const s = sourceError(e, source);
       setSrcErr(s);
       if (!s) setNote({ ok: false, text: errorText(e) });
       // A stale revision: reload the rule so the next save uses the new one.
-      if (e instanceof ApiError && e.status === 409)
-        void qc.invalidateQueries({ queryKey: ['alarms'] });
+      if (e instanceof ApiError && e.status === 409) void refreshQueries(qc, ['alarms']);
     },
   });
   const del = useMutation({
     mutationFn: () => api.deleteAlarmRule(rule.id, rule.revision),
     onSuccess: () => {
       onDeleted();
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => {
       setNote({ ok: false, text: errorText(e) });
-      if (e instanceof ApiError && e.status === 409)
-        void qc.invalidateQueries({ queryKey: ['alarms'] });
+      if (e instanceof ApiError && e.status === 409) void refreshQueries(qc, ['alarms']);
     },
   });
 
@@ -349,7 +348,7 @@ function AddDemandRule({
     onSuccess: () => {
       setName('');
       setSource(SUM_SOURCE);
-      void qc.invalidateQueries({ queryKey: ['alarms'] });
+      void refreshQueries(qc, ['alarms']);
     },
     onError: (e) => {
       const s = sourceError(e, source);
