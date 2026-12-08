@@ -246,8 +246,8 @@ describe('redesign shell (?ui=v2)', () => {
     await waitFor(() => expect(body().dataset.bg).toBe('sky'));
   });
 
-  it('stays on the legacy shell without the flag', async () => {
-    renderAt('/dashboards/plant-energy/summary');
+  it('stays on the legacy shell with ?ui=v1', async () => {
+    renderAt('/dashboards/plant-energy/summary?ui=v1');
     expect(await screen.findByRole('heading', { name: 'Dashboards page' })).toBeInTheDocument();
     expect(screen.queryByTestId('shell-v2')).toBeNull();
     expect(screen.queryByRole('link', { name: 'DASHBOARDS' })).toBeNull();

@@ -25,6 +25,7 @@ for (const theme of ['light'] as const) {
         locale: 'en-GB',
         timezoneId: 'Asia/Karachi',
       });
+      await ctx.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1')); // own context: the ui fixture does not apply
       await ctx.clock.install({ time: E2E_NOW }); // own context: the page fixture does not apply
       const page = await ctx.newPage();
       const seen = watchPage(page);

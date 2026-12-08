@@ -11,10 +11,14 @@ import {
 afterEach(() => sessionStorage.clear());
 
 describe('uiFlags', () => {
-  it('ships every tab with a legacy screen on v1 (the redesign is opt-in)', () => {
-    for (const [tab, on] of Object.entries(UI_V2)) expect(on, tab).toBe(tab === 'whats-new');
+  it('ships every tab on the redesign (cutover), and ?ui=v1 / ?ui=reset still work', () => {
+    for (const [tab, on] of Object.entries(UI_V2)) expect(on, tab).toBe(true);
+    expect(isV2Path('/dashboards', '')).toBe(true);
+    expect(isV2Path('/trends/energy', '')).toBe(true);
+    expect(uiOverride('?ui=v1')).toBe('v1');
     expect(isV2Path('/dashboards', '')).toBe(false);
-    expect(isV2Path('/trends/energy', '')).toBe(false);
+    expect(uiOverride('?ui=reset')).toBeNull();
+    expect(isV2Path('/dashboards', '')).toBe(true);
   });
 
   it('maps paths to their activity', () => {
@@ -65,7 +69,8 @@ describe('tab memory', () => {
     expect(rememberedTabPath('reports', '')).toBeNull();
   });
 
-  it('keeps legacy pages and drops redesign-only ones when the flag is off', () => {
+  it('keeps legacy pages and drops redesign-only ones when the redesign is off (?ui=v1)', () => {
+    uiOverride('?ui=v1');
     rememberTabPath('trends', '/trends/energy');
     expect(rememberedTabPath('trends', '')).toBe('/trends/energy');
     rememberTabPath('trends', '/trends/site-load');

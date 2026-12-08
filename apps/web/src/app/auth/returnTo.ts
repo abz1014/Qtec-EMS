@@ -6,7 +6,7 @@
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
 const FORBIDDEN = /[\\\u0000-\u001f\u007f]/;
 
-export function safeReturnTo(raw: string | null | undefined, fallback = '/dashboards'): string {
+export function safeReturnTo(raw: string | null | undefined, fallback = '/'): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return fallback;
   if (FORBIDDEN.test(raw)) return fallback;
   try {

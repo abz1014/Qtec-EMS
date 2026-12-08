@@ -16,8 +16,9 @@ export const E2E_NOW = new Date(process.env.E2E_NOW_ISO ?? '2026-12-15T07:00:00Z
  * is kept for the legacy specs and for pages that need it on purpose.
  *
  * `ui` pins the UI mode of every page in the spec (the same per-tab override `?ui=v1|v2` writes into
- * sessionStorage). Until Wave 4 deletes v1, every spec states its mode: `test.use({ ui: 'v1' })` or
- * `test.use({ ui: 'v2' })`, never the default.
+ * sessionStorage). The redesign (v2) has been the default since the Wave 3 cutover. Until Wave 4 deletes v1,
+ * every spec still states its mode: `test.use({ ui: 'v1' })` or `test.use({ ui: 'v2' })`, so a rollback (flags
+ * back to false) keeps the suite green. Only the default-mode check in shell-v2.spec.ts runs with no override.
  */
 export const test = base.extend<{ ui: 'v1' | 'v2' | undefined }>({
   ui: [undefined, { option: true }],
