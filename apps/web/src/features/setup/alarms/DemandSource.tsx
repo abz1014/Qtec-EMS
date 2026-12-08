@@ -46,7 +46,7 @@ function parentPath(index: HierarchyIndex, n: HierarchyNode): string {
 
 /**
  * Live (non-retired) meters at or below `nodeId`. For the whole site (null) the unplaced live devices are listed
- * too, as the API accepts a pin to any live device of the site. Meters that share a name show their parent path.
+ * too, as the API accepts a pin to any live device of the site. Meters that share a name show their parent path, and the device id when the path matches too.
  */
 export function meterChoices(index: HierarchyIndex | null, nodeId: string | null): MeterChoice[] {
   if (!index) return [];
@@ -62,12 +62,26 @@ export function meterChoices(index: HierarchyIndex | null, nodeId: string | null
   if (nodeId === null)
     for (const d of index.unassigned)
       if (!out.has(d.id)) out.set(d.id, { name: d.name, path: '', unassigned: true });
-  const count = new Map<string, number>();
-  for (const v of out.values()) count.set(v.name, (count.get(v.name) ?? 0) + 1);
-  return [...out].map(([deviceId, v]) => ({
+  const named = [...out].map(([deviceId, v]) => ({
     deviceId,
     unassigned: v.unassigned,
-    name: (count.get(v.name) ?? 0) > 1 && v.path !== '' ? `${v.name} (${v.path})` : v.name,
+    name: v.name,
+    path: v.path,
+  }));
+  const tally = (label: (c: (typeof named)[number]) => string) => {
+    const n = new Map<string, number>();
+    for (const c of named) n.set(label(c), (n.get(label(c)) ?? 0) + 1);
+    return n;
+  };
+  // Same name: add the parent path; still the same (same name and path): the device id tells them apart.
+  const byName = tally((c) => c.name);
+  const withPath = (c: (typeof named)[number]) =>
+    (byName.get(c.name) ?? 0) > 1 && c.path !== '' ? `${c.name} (${c.path})` : c.name;
+  const byPath = tally(withPath);
+  return named.map((c) => ({
+    deviceId: c.deviceId,
+    unassigned: c.unassigned,
+    name: (byPath.get(withPath(c)) ?? 0) > 1 ? `${withPath(c)} [${c.deviceId}]` : withPath(c),
   }));
 }
 
@@ -122,7 +136,7 @@ export function DemandSourceField({
       </label>
       {value.mode === 'meter' && (
         <Field
-          label="Meter"
+          label="Meter or device"
           error={error}
           hint={
             choices.length === 0

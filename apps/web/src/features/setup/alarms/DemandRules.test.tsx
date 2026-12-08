@@ -40,7 +40,7 @@ describe('demand source on the alarm rules page', () => {
     const c = await card();
     expect(within(c).getByRole('radio', { name: 'Sum all incomers' })).toBeChecked();
     expect(within(c).getByRole('radio', { name: 'Specific meter' })).not.toBeChecked();
-    expect(within(c).queryByRole('combobox', { name: 'Meter' })).toBeNull();
+    expect(within(c).queryByRole('combobox', { name: 'Meter or device' })).toBeNull();
   });
 
   it('lists only live meters by name and patches the pinned meter', async () => {
@@ -48,7 +48,7 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const c = await card();
     fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
-    const picker = within(c).getByRole('combobox', { name: 'Meter' });
+    const picker = within(c).getByRole('combobox', { name: 'Meter or device' });
     expect(optionNames(picker)).toEqual([
       'Choose a meter',
       'Main Incomer',
@@ -79,7 +79,9 @@ describe('demand source on the alarm rules page', () => {
     await waitFor(async () => {
       const fresh = await card();
       expect(within(fresh).getByRole('radio', { name: 'Specific meter' })).toBeChecked();
-      expect(within(fresh).getByRole('combobox', { name: 'Meter' })).toHaveValue('mtr-11');
+      expect(within(fresh).getByRole('combobox', { name: 'Meter or device' })).toHaveValue(
+        'mtr-11',
+      );
     });
   });
 
@@ -112,17 +114,17 @@ describe('demand source on the alarm rules page', () => {
       target: { value: 'prod' },
     });
     fireEvent.click(within(add).getByRole('radio', { name: 'Specific meter' }));
-    const picker = within(add).getByRole('combobox', { name: 'Meter' });
+    const picker = within(add).getByRole('combobox', { name: 'Meter or device' });
     expect(optionNames(picker)).toEqual(['Choose a meter', 'Compressor Room']);
     // under Utilities the retired meter is left out as well
     fireEvent.change(within(add).getByRole('combobox', { name: 'Applies to' }), {
       target: { value: 'util' },
     });
-    expect(optionNames(within(add).getByRole('combobox', { name: 'Meter' }))).toEqual([
+    expect(optionNames(within(add).getByRole('combobox', { name: 'Meter or device' }))).toEqual([
       'Choose a meter',
       'HVAC Plant',
     ]);
-    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-12' },
     });
     fireEvent.click(within(add).getByRole('button', { name: 'Add demand rule' }));
@@ -172,7 +174,7 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const c = await card();
     fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
-    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-11' },
     });
     fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
@@ -207,7 +209,7 @@ describe('demand source on the alarm rules page', () => {
     expect(within(c).getByText(reason, { exact: false })).toBeInTheDocument();
     expect(within(c).getByText('Not being checked.')).toBeInTheDocument();
     // the retired pin stays visible but cannot be chosen
-    const picker = within(c).getByRole('combobox', { name: 'Meter' });
+    const picker = within(c).getByRole('combobox', { name: 'Meter or device' });
     expect(
       within(picker).getByRole('option', { name: 'Old Chiller (not available)' }),
     ).toBeDisabled();
@@ -247,7 +249,7 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const c = await card();
     fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
-    const picker = within(c).getByRole('combobox', { name: 'Meter' });
+    const picker = within(c).getByRole('combobox', { name: 'Meter or device' });
     const names = optionNames(picker);
     expect(names).toContain('Meter (Line 1)');
     expect(names).toContain('Meter (Line 2)');
@@ -276,21 +278,21 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const add = await screen.findByRole('region', { name: 'Add a demand rule' });
     fireEvent.click(within(add).getByRole('radio', { name: 'Specific meter' }));
-    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-11' },
     });
     fireEvent.change(within(add).getByRole('combobox', { name: 'Applies to' }), {
       target: { value: 'util' },
     });
-    expect(within(add).getByRole('combobox', { name: 'Meter' })).toHaveValue('');
+    expect(within(add).getByRole('combobox', { name: 'Meter or device' })).toHaveValue('');
     // a pin that is still under the new scope is kept
-    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(add).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-12' },
     });
     fireEvent.change(within(add).getByRole('combobox', { name: 'Applies to' }), {
       target: { value: '' },
     });
-    expect(within(add).getByRole('combobox', { name: 'Meter' })).toHaveValue('mtr-12');
+    expect(within(add).getByRole('combobox', { name: 'Meter or device' })).toHaveValue('mtr-12');
   });
 
   it('puts a 400 that is not about the pinned meter in the card message, not on the field', async () => {
@@ -302,7 +304,7 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const c = await card();
     fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
-    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-11' },
     });
     fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
@@ -310,7 +312,9 @@ describe('demand source on the alarm rules page', () => {
     expect(alert).toHaveTextContent('priority is invalid');
     const group = within(c).getByRole('group', { name: 'Demand source' });
     expect(within(group).queryByRole('alert')).toBeNull();
-    expect(within(c).getByRole('combobox', { name: 'Meter' })).not.toHaveAttribute('aria-invalid');
+    expect(within(c).getByRole('combobox', { name: 'Meter or device' })).not.toHaveAttribute(
+      'aria-invalid',
+    );
   });
 
   it('marks the meter select invalid and described by the pin error', async () => {
@@ -325,12 +329,12 @@ describe('demand source on the alarm rules page', () => {
     wrap(qc, <AlarmRulesPage />);
     const c = await card();
     fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
-    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter' }), {
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter or device' }), {
       target: { value: 'mtr-11' },
     });
     fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
     const err = await within(c).findByText('pinned meter "mtr-11" is retired');
-    const select = within(c).getByRole('combobox', { name: 'Meter' });
+    const select = within(c).getByRole('combobox', { name: 'Meter or device' });
     expect(select).toHaveAttribute('aria-invalid', 'true');
     expect(select.getAttribute('aria-describedby')).toContain(err.id);
   });
