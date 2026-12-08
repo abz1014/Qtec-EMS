@@ -21,7 +21,9 @@ $script:SiteId = 'showcase'
 $script:Roles = @('viewer', 'operator', 'engineer', 'admin')
 $script:Meters = @('mtr-10', 'mtr-11', 'mtr-12', 'mtr-13')
 # The port each recorded process must be listening on before it may be stopped.
-$script:OwnPort = @{ api = 3231; collector = 3232; sim = 3234 }
+$script:OwnPort = @{ api = 3231; collector = 3232; sim = 3234; proxy = 3235 }
+# Role proxy ports (role-proxy.mjs): one per role; admin only when it was started with --admin.
+$script:ProxyPorts = [ordered]@{ viewer = 3235; operator = 3236; engineer = 3237; admin = 3238 }
 
 # Run state lives in a fixed folder outside every git checkout, locked to the current user.
 $script:X3q = 'D:\Qtec-EMS-wt\.x3q-state'
@@ -171,6 +173,7 @@ function Get-OwnedProcessInfo {
             'sim' { $imageOk = ($cim.Name -eq 'x3qsim.exe') }
             'collector' { $imageOk = ($cim.Name -eq 'x3q-collector.exe') }
             'api' { $imageOk = ($cim.Name -eq 'node.exe' -and $cim.CommandLine -match 'dist[\\/]main\.js') }
+            'proxy' { $imageOk = ($cim.Name -eq 'node.exe' -and $cim.CommandLine -match 'role-proxy\.mjs') }
         }
     }
     if (-not $imageOk) { return [pscustomobject]@{ Proc = $null; Reason = "pid $id is not an X3.Q $Name image" } }
@@ -236,4 +239,25 @@ function Test-Smoke {
         Add-Res 'database checks' $false (($_.Exception.Message -split "`n")[0])
     }
     return , @($res)
+}
+
+# Role proxy check shared by up.ps1 and status.ps1: for each proxy port that listens (admin only if it was started),
+# GET /api/v1/auth/me through the proxy must return that role. Returns objects {Name, Ok, Detail}. Prints no cookie or password.
+function Test-ProxyRoles {
+    param([switch]$Required)
+    $res = New-Object System.Collections.ArrayList
+    $listen = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)
+    foreach ($role in $script:ProxyPorts.Keys) {
+        $port = $script:ProxyPorts[$role]
+        $up = [bool]($listen | Where-Object { $_.LocalPort -eq $port })
+        if (-not $up -and ($role -eq 'admin' -or -not $Required)) { continue }
+        $name = "role proxy $role ($port) /auth/me"
+        if (-not $up) { [void]$res.Add([pscustomobject]@{ Name = $name; Ok = $false; Detail = 'not listening' }); continue }
+        $o = Invoke-Native 'curl.exe' @('-s', '-m', '5', '-w', "`n%{http_code}", "http://127.0.0.1:$port/api/v1/auth/me") -AllowFail
+        $code = ($o | Select-Object -Last 1)
+        $got = ''
+        try { $j = (($o | Select-Object -SkipLast 1) -join "`n") | ConvertFrom-Json; $got = if ($j.role) { $j.role } else { $j.user.role } } catch { $got = '' }
+        [void]$res.Add([pscustomobject]@{ Name = $name; Ok = ($code -eq '200' -and $got -eq $role); Detail = "HTTP $code, role '$got' (want '$role')" })
+    }
+    return @($res)
 }
