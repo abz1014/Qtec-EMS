@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { ALARM_PRIORITIES_V2, type AlarmPriorityV2 } from '@qtech-ems/contracts';
 import { Field, Select, TextInput } from '@/design';
 import { TagMultiPicker, TagPicker, type HierarchyIndex } from '@/shared/hierarchy';
@@ -14,6 +14,9 @@ import {
   type RuleForm,
 } from './ruleDocForm';
 import { scopeDeviceIds } from './ruleScope';
+
+/** The engine's power factor deadband when the rule sets none (`PF_DEFAULT_DEADBAND`, evaluate-pf.ts). */
+const PF_DEFAULT_DEADBAND = 0.02;
 
 const checkbox = 'h-4 w-4 accent-[var(--brand)]';
 
@@ -62,10 +65,18 @@ function ScopeFields({
   error?: string;
 }) {
   const meters = useMemo(() => meterChoices(index, null), [index]);
+  const errId = useId();
+  /** Ticked ids that are not live meters of the site: shown, marked, and can only be unticked. */
+  const gone = form.scopeDeviceIds
+    .filter((id) => !meters.some((m) => m.deviceId === id))
+    .map((id) => ({
+      id,
+      label: `${index?.deviceNames.get(id) ?? id} (${index?.deviceNames.has(id) ? 'retired' : 'unknown'})`,
+    }));
   return (
     <div className="grid gap-3">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Field label="Applies to" error={form.scopeKind === 'node' ? undefined : error}>
+        <Field label="Applies to" error={form.scopeKind === 'all' ? error : undefined}>
           <Select
             value={form.scopeKind}
             disabled={disabled}
@@ -84,6 +95,11 @@ function ScopeFields({
               onChange={(e) => set({ scopeNodeId: e.target.value })}
             >
               <option value="">Choose one</option>
+              {form.scopeNodeId !== '' && !nodes.some((n) => n.id === form.scopeNodeId) && (
+                <option value={form.scopeNodeId}>
+                  {index?.byId.get(form.scopeNodeId)?.name ?? form.scopeNodeId} (not available)
+                </option>
+              )}
               {nodes.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.name}
@@ -106,7 +122,10 @@ function ScopeFields({
         )}
       </div>
       {form.scopeKind === 'devices' && (
-        <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
+        <fieldset
+          className="m-0 grid min-w-0 gap-1 border-0 p-0"
+          aria-describedby={error ? errId : undefined}
+        >
           <legend className="p-0 text-xs font-semibold text-muted">Meters</legend>
           {meters.length === 0 && <span className="q-hint">No live meter in this site.</span>}
           <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
@@ -130,8 +149,26 @@ function ScopeFields({
               </label>
             ))}
           </div>
+          {gone.length > 0 && (
+            <div className="grid gap-1 sm:grid-cols-2">
+              {gone.map((g) => (
+                <label key={g.id} className="flex items-center gap-2 text-sm text-muted">
+                  <input
+                    type="checkbox"
+                    className={checkbox}
+                    checked
+                    disabled={disabled}
+                    onChange={() =>
+                      set({ scopeDeviceIds: form.scopeDeviceIds.filter((x) => x !== g.id) })
+                    }
+                  />
+                  {g.label}
+                </label>
+              ))}
+            </div>
+          )}
           {error && (
-            <span className="q-err" role="alert">
+            <span id={errId} className="q-err">
               {error}
             </span>
           )}
@@ -154,20 +191,35 @@ function DeadbandFields({
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Field label="Deadband" hint="How far back inside the limit before the alarm clears.">
+      <Field
+        label="Deadband"
+        hint={
+          form.type === 'pf_min'
+            ? `How far back above the minimum before the alarm clears. Default is ${PF_DEFAULT_DEADBAND}.`
+            : 'How far back inside the limit before the alarm clears.'
+        }
+      >
         <Select
           value={form.deadbandMode}
           disabled={disabled}
           onChange={(e) => set({ deadbandMode: e.target.value as RuleForm['deadbandMode'] })}
         >
-          <option value="none">None</option>
+          <option value="none">
+            {form.type === 'pf_min' ? `Default (${PF_DEFAULT_DEADBAND})` : 'None'}
+          </option>
           <option value="abs">Fixed amount</option>
-          <option value="pct">Percent</option>
+          <option value="pct">Percent of the setpoint</option>
         </Select>
       </Field>
       {form.deadbandMode !== 'none' && (
         <Field
-          label={form.deadbandMode === 'pct' ? 'Deadband (%)' : 'Deadband (same unit as the value)'}
+          label={
+            form.deadbandMode === 'pct'
+              ? 'Deadband (% of the setpoint)'
+              : form.type === 'pf_min'
+                ? 'Deadband (power factor)'
+                : 'Deadband (same unit as the value)'
+          }
           error={errors['deadband']}
         >
           <TextInput
@@ -193,11 +245,19 @@ function LevelFields({
   disabled: boolean;
   errors: FormErrors;
 }) {
+  const id = useId();
   const patch = (k: LevelKey, p: Partial<RuleForm['levels'][LevelKey]>) =>
     set({ levels: { ...form.levels, [k]: { ...form.levels[k], ...p } } });
   return (
-    <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+    <fieldset
+      className="m-0 grid min-w-0 gap-2 border-0 p-0"
+      aria-describedby={`${id}-h${errors['levels'] ? ` ${id}-e` : ''}`}
+    >
       <legend className="p-0 text-xs font-semibold text-muted">Limits</legend>
+      <span id={`${id}-h`} className="q-hint">
+        Each limit raises the alarm with its own priority; the rule priority above applies to the
+        rule as a whole (lists and filters).
+      </span>
       {LEVEL_KEYS.map((k) => {
         const l = form.levels[k];
         return (
@@ -241,7 +301,7 @@ function LevelFields({
         );
       })}
       {errors['levels'] && (
-        <span className="q-err" role="alert">
+        <span id={`${id}-e`} className="q-err">
           {errors['levels']}
         </span>
       )}
@@ -317,6 +377,7 @@ export function RuleFields({
         <TagPicker
           deviceIds={devices}
           value={form.tagKey}
+          anyOption={form.type === 'stale'}
           disabled={readOnly}
           onChange={(tagKey) => set({ tagKey })}
           error={errors['tagKey']}
@@ -352,6 +413,10 @@ export function RuleFields({
             onChange={(phaseTagKeys) => set({ phaseTagKeys })}
             error={errors['phaseTagKeys']}
           />
+          <p className="q-hint m-0">
+            With no phase tags the tag above is checked as it is. With phase tags, each phase tag is
+            checked and the tag above is only a fallback.
+          </p>
         </>
       )}
       {form.type === 'rate_of_change' && (
@@ -464,7 +529,10 @@ export function RuleFields({
       )}
       {form.type === 'derived_threshold' && (
         <>
-          <Field label="Value to watch">
+          <Field
+            label="Value to watch"
+            hint={`Unit: ${DERIVED_METRICS.find((m) => m.id === form.metric)?.unit}, fixed by the value.`}
+          >
             <Select
               value={form.metric}
               disabled={readOnly}
@@ -479,16 +547,6 @@ export function RuleFields({
           </Field>
           <LevelFields form={form} set={set} disabled={readOnly} errors={errors} />
           <DeadbandFields form={form} set={set} disabled={readOnly} errors={errors} />
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="Unit (optional)" error={errors['unit']}>
-              <TextInput
-                value={form.unit}
-                readOnly={readOnly}
-                maxLength={16}
-                onChange={(e) => set({ unit: e.target.value })}
-              />
-            </Field>
-          </div>
         </>
       )}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

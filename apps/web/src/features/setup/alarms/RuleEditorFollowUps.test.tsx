@@ -111,6 +111,33 @@ describe('W5 rule notes live on the page (F1, F6)', () => {
   });
 });
 
+describe('W5 writes carry the revision (F3)', () => {
+  it('PUT sends If-Match, and Delete waits for the revision', async () => {
+    const { qc, calls } = backend('engineer');
+    setMockRules([...mockRules(), w5Util()]);
+    wrap(qc, <AlarmRulesPage />);
+    const c = await utilCard();
+    fireEvent.change(within(c).getAllByRole('textbox')[1]!, { target: { value: '8' } });
+    fireEvent.click(within(c).getByRole('button', { name: /^Save rule/ }));
+    await waitFor(() => expect(calls.some((x) => x.method === 'PUT')).toBe(true));
+    expect(calls.find((x) => x.method === 'PUT')!.headers.get('If-Match')).toBe('1');
+  });
+
+  it('is disabled while the rule list with revisions has not loaded', async () => {
+    const { qc } = backend('engineer', (method, path, _b, _h, url) =>
+      method === 'GET' && path === '/alarms/rules' && url.searchParams.get('include') === 'all'
+        ? (new Promise<Response>(() => undefined) as unknown as Response)
+        : undefined,
+    );
+    setMockRules([...mockRules(), w5Util()]);
+    wrap(qc, <AlarmRulesPage />);
+    const c = await utilCard();
+    expect(
+      within(c).getByRole('button', { name: 'Delete Phase voltage rule, Utilities' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+  });
+});
+
 describe('meters with the same name and the same path (F5)', () => {
   it('are told apart by their device id', async () => {
     const { qc } = backend('engineer');

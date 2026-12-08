@@ -244,3 +244,24 @@ describe('rule form validation', () => {
     });
   });
 });
+
+describe('stale "any tag" and the derived unit', () => {
+  it('stale with tagKey * round-trips unchanged', () => {
+    const doc = { ...common, type: 'stale', tagKey: '*', maxAgeS: 30 };
+    const f = docToForm(doc)!;
+    expect(f.tagKey).toBe('*');
+    expect(built(f)).toEqual(AlarmRuleDocSchema.parse(doc));
+  });
+
+  it('* is not a tag for any other type', () => {
+    const f = { ...emptyForm('rate_of_change'), name: 'R', tagKey: '*', delta: '5' };
+    const r = formToDoc(f);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors['tagKey']).toBe('Choose a tag');
+  });
+
+  it('a derived rule always carries its metric unit, whatever the stored one', () => {
+    const f = docToForm({ ...DOCS.derived_threshold, unit: 'furlongs' })!;
+    expect(built({ ...f, metric: 'i_load_pct_max' })).toMatchObject({ unit: '% of rated' });
+  });
+});

@@ -89,7 +89,7 @@ function RuleCard({
   scopeName: string;
   /** Why the engine cannot evaluate the rule (API `unresolvedReason`), if it cannot. */
   unresolved?: string;
-  /** Revision from the document list; sent as If-Match when the rule is deleted. */
+  /** Revision from the document list; sent as If-Match on save and delete. Undefined until the list has loaded. */
   revision?: number;
   index: HierarchyIndex | null;
   readOnly: string | null;
@@ -133,13 +133,17 @@ function RuleCard({
 
   const save = useMutation({
     mutationFn: () =>
-      api.updateAlarmRule(rule.id, {
-        enabled,
-        priority,
-        params: check.ok ? check.params : undefined,
-        raiseDelayS: raiseN ?? undefined,
-        clearDelayS: clearN ?? undefined,
-      }),
+      api.updateAlarmRule(
+        rule.id,
+        {
+          enabled,
+          priority,
+          params: check.ok ? check.params : undefined,
+          raiseDelayS: raiseN ?? undefined,
+          clearDelayS: clearN ?? undefined,
+        },
+        revision as number,
+      ),
     onSuccess: () => {
       setMsg({ ok: true, text: 'Saved.' });
       void qc.invalidateQueries({ queryKey: ['alarms'] });
@@ -147,7 +151,7 @@ function RuleCard({
     onError: (e) => setMsg({ ok: false, text: errorText(e) }),
   });
   const del = useMutation({
-    mutationFn: () => api.deleteAlarmRule(rule.id, revision),
+    mutationFn: () => api.deleteAlarmRule(rule.id, revision as number),
     onSuccess: () => {
       onDeleted();
       void qc.invalidateQueries({ queryKey: ['alarms'] });
@@ -171,6 +175,7 @@ function RuleCard({
   };
   const saveReason =
     readOnly ??
+    (revision === undefined ? 'Loading the rule revision' : null) ??
     error ??
     (delaysBad ? 'Fix the delays first' : null) ??
     (!dirty ? 'No changes to save' : null);
@@ -298,7 +303,9 @@ function RuleCard({
               ruleLabel={`The ${info.label} rule (${scopeName})`}
               ariaLabel={`Delete ${info.label} rule, ${scopeName}`}
               pending={del.isPending}
-              disabledReason={readOnly ?? undefined}
+              disabledReason={
+                readOnly ?? (revision === undefined ? 'Loading the rule revision' : undefined)
+              }
               onConfirm={() => del.mutate()}
             />
           )}
@@ -406,15 +413,22 @@ export function AlarmRulesPage() {
   const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string } | null>>({});
   const top = useRef<HTMLHeadingElement>(null);
   const readOnly = useDisabledReason('alarms.rules.write');
-  const nodes = useMemo(
+  const allNodes = useMemo(
     () =>
       (h.data?.nodes ?? [])
         .filter((n) => n.kind !== 'site')
-        .map((n) => ({ id: n.id, name: n.name, kind: n.kind })),
-    [h.data],
+        .map((n) => ({
+          id: n.id,
+          name: n.name,
+          kind: n.kind,
+          retired: !!n.deviceId && !!h.index?.retiredDeviceIds.has(n.deviceId),
+        })),
+    [h.data, h.index],
   );
+  /** What a rule can be scoped to: a retired meter is never evaluated, so it is not offered. */
+  const nodes = useMemo(() => allNodes.filter((n) => !n.retired), [allNodes]);
   const nameOf = (id: string | null) =>
-    id === null ? 'Whole site' : (nodes.find((n) => n.id === id)?.name ?? id);
+    id === null ? 'Whole site' : (allNodes.find((n) => n.id === id)?.name ?? id);
   const rules = useMemo(
     () =>
       [...(q.data?.rules ?? [])].sort(

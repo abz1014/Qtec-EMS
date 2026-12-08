@@ -5,6 +5,7 @@ import { Button, Field, Panel, Select } from '@/design';
 import { ApiError, api } from '@/shared/api/client';
 import type { HierarchyIndex } from '@/shared/hierarchy';
 import { UnresolvedLine, withoutNote } from './DemandRules';
+import { meterChoices } from './DemandSource';
 import { DeleteRuleButton } from './DeleteRuleButton';
 import { RuleForm, type RuleNote } from './RuleForm';
 import { failureNote } from './ruleNote';
@@ -21,10 +22,16 @@ import {
 type Node = { id: string; name: string };
 
 /** Where the rule applies, in words: a node's name, the whole site, or the number of chosen meters. */
-function scopeLabel(r: AlarmRuleV2Dto, nameOf: (id: string | null) => string): string {
+function scopeLabel(
+  r: AlarmRuleV2Dto,
+  nameOf: (id: string | null) => string,
+  index: HierarchyIndex | null,
+): string {
   const s = r.doc['scope'] as { kind?: string; ids?: unknown[] } | undefined;
   if (s?.kind === 'devices') {
-    const n = s.ids?.length ?? 0;
+    // Only live meters count: a retired or unknown id is never evaluated.
+    const live = new Set(meterChoices(index, null).map((c) => c.deviceId));
+    const n = (s.ids ?? []).filter((id) => typeof id === 'string' && live.has(id)).length;
     return `${n} chosen meter${n === 1 ? '' : 's'}`;
   }
   return nameOf(r.scopeNodeId);
@@ -266,7 +273,7 @@ export function RuleDocsSection({
         <RuleDocCard
           key={`${r.id}-${r.revision}`}
           rule={r}
-          scopeName={scopeLabel(r, nameOf)}
+          scopeName={scopeLabel(r, nameOf, index)}
           nodes={nodes}
           index={index}
           readOnly={readOnly}

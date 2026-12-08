@@ -152,12 +152,21 @@ describe('creating every rule type', () => {
     expect(off(btn)).toBe(true); // no tag, no setpoint
     fireEvent.click(btn);
     expect(posted(calls)).toHaveLength(0);
-    expect(await within(panel).findAllByText('Choose a tag')).not.toHaveLength(0);
+    // problems show when the user leaves a field, not while typing
+    expect(panel.querySelector('.q-err')).toBeNull();
+    fireEvent.blur(field(panel, 'Name'));
+    await waitFor(() => expect(panel.querySelector('.q-err')).not.toBeNull());
+    expect(panel.querySelector('.q-err')).toHaveTextContent('Choose a tag');
   });
 
   it('scoping to an area narrows the tag list to that area', async () => {
     const { qc } = backend('engineer', (method, path) => {
       if (method !== 'GET') return undefined;
+      // one template per meter, so each meter's own tag list is read
+      if (path === '/devices')
+        return json(
+          ['mtr-10', 'mtr-11', 'mtr-12'].map((id) => ({ id, name: id, template: `t-${id}` })),
+        );
       const tags: Record<string, string[]> = {
         '/devices/mtr-12/tags': ['hvac_only', 'shared'],
         '/devices/mtr-10/tags': ['main_only', 'shared'],
@@ -314,13 +323,140 @@ describe('editing a rule', () => {
     expect(within(c).getByText(/no meter in scope/)).toBeInTheDocument();
   });
 
-  it('flags a saved tag that the scoped templates no longer have, and blocks saving', async () => {
+  it('flags a saved tag that the scoped templates no longer have and blocks Save', async () => {
     seeded([seed({ doc: { ...thresholdDoc, tagKey: 'gone_tag' } })]);
-    const { qc } = backend('engineer');
+    const { qc, calls } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);
     const c = await edit();
-    expect(await within(c).findByText(/No meter in scope reports this tag/)).toBeInTheDocument();
+    expect(await within(c).findAllByText(/No meter in scope reports this tag/)).not.toHaveLength(0);
     expect(within(c).getByRole('option', { name: 'gone_tag (not reported)' })).toBeInTheDocument();
+    // even after another change, Save stays off while the tag is unknown
+    type(c, 'High (above) setpoint', '251');
+    const save = within(c).getByRole('button', { name: 'Save rule: Voltage high, Whole site' });
+    expect(off(save)).toBe(true);
+    fireEvent.click(save);
+    expect(calls.filter((x) => x.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('opens a stale rule on "any tag" (*) without calling it unreported, and keeps it on save', async () => {
+    seeded([
+      seed({
+        doc: {
+          schemaVersion: 1,
+          siteId: 'site1',
+          type: 'stale',
+          name: 'Any stale',
+          enabled: true,
+          priority: 'low',
+          scope: { kind: 'all' },
+          delayOnS: 0,
+          delayOffS: 0,
+          tagKey: '*',
+          maxAgeS: 30,
+        },
+        name: 'Any stale',
+        type: 'stale',
+      }),
+    ]);
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await screen.findByRole('region', { name: 'Rule Any stale, Whole site' });
+    fireEvent.click(within(c).getByRole('button', { name: 'Edit rule: Any stale, Whole site' }));
+    const tag = await within(c).findByRole('combobox', { name: 'Tag' });
+    await within(c).findByRole('option', { name: 'p_total (kW)' });
+    expect(tag).toHaveValue('*');
+    expect(within(c).queryByText(/No meter in scope reports/)).toBeNull();
+    type(c, 'Not updated for (s)', '45');
+    fireEvent.click(within(c).getByRole('button', { name: 'Save rule: Any stale, Whole site' }));
+    await waitFor(() => expect(calls.some((x) => x.method === 'PUT')).toBe(true));
+    expect(calls.find((x) => x.method === 'PUT')!.body).toMatchObject({ tagKey: '*', maxAgeS: 45 });
+  });
+
+  it('does not offer a retired meter as a scope', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = await add();
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Applies to' }), {
+      target: { value: 'node' },
+    });
+    const names = within(within(panel).getByRole('combobox', { name: 'Area, feeder or meter' }))
+      .getAllByRole('option')
+      .map((o) => o.textContent);
+    expect(names).toContain('HVAC Plant');
+    expect(names).not.toContain('Old Chiller');
+  });
+
+  it('counts only live meters in "chosen meters" and lists retired or unknown ones, untick-only', async () => {
+    seeded([
+      seed({
+        name: 'Some stale',
+        type: 'stale',
+        doc: {
+          schemaVersion: 1,
+          siteId: 'site1',
+          type: 'stale',
+          name: 'Some stale',
+          enabled: true,
+          priority: 'low',
+          scope: { kind: 'devices', ids: ['mtr-10', 'mtr-9', 'mtr-nope'] },
+          delayOnS: 0,
+          delayOffS: 0,
+          tagKey: '*',
+          maxAgeS: 30,
+        },
+      }),
+    ]);
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await screen.findByRole('region', { name: 'Rule Some stale, 1 chosen meter' });
+    fireEvent.click(within(c).getByRole('button', { name: /^Edit rule/ }));
+    const old = within(c).getByRole('checkbox', { name: 'Old Chiller (retired)' });
+    const unk = within(c).getByRole('checkbox', { name: 'mtr-nope (unknown)' });
+    expect(old).toBeChecked();
+    expect(unk).toBeChecked();
+    expect(within(c).getByRole('checkbox', { name: 'Main Incomer' })).toBeChecked();
+    fireEvent.click(old);
+    fireEvent.click(unk);
+    expect(within(c).queryByRole('checkbox', { name: /retired|unknown/ })).toBeNull();
+    await within(c).findByRole('option', { name: 'p_total (kW)' });
+    fireEvent.click(within(c).getByRole('button', { name: /^Save rule/ }));
+    await waitFor(() => expect(calls.some((x) => x.method === 'PUT')).toBe(true));
+    expect(calls.find((x) => x.method === 'PUT')!.body).toMatchObject({
+      scope: { kind: 'devices', ids: ['mtr-10'] },
+    });
+  });
+
+  it('labels the power factor deadband default and the percent deadband', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = await add();
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Rule type' }), {
+      target: { value: 'pf_min' },
+    });
+    const db = within(panel).getByRole('combobox', { name: 'Deadband' });
+    expect(within(db).getByRole('option', { name: 'Default (0.02)' })).toBeInTheDocument();
+    fireEvent.change(db, { target: { value: 'pct' } });
+    expect(
+      within(panel).getByRole('textbox', { name: 'Deadband (% of the setpoint)' }),
+    ).toBeInTheDocument();
+  });
+
+  it('fixes the derived limit unit to the metric', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = await add();
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Rule type' }), {
+      target: { value: 'derived_threshold' },
+    });
+    expect(within(panel).queryByRole('textbox', { name: /Unit/ })).toBeNull();
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Value to watch' }), {
+      target: { value: 'i_load_pct_max' },
+    });
+    type(panel, 'Name', 'Load');
+    type(panel, 'High (above) setpoint', '90');
+    fireEvent.click(within(panel).getByRole('button', { name: /^Add rule/ }));
+    await waitFor(() => expect(posted(calls)).toHaveLength(1));
+    expect(posted(calls)[0]!.body).toMatchObject({ metric: 'i_load_pct_max', unit: '% of rated' });
   });
 });
 

@@ -1,12 +1,12 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { DeviceTag } from '@qtech-ems/contracts';
 import { Field, Select } from '@/design';
 import { api } from '@/shared/api/client';
-import { queryKeys } from '@/shared/api/queries';
+import { queryKeys, useDevices } from '@/shared/api/queries';
 
-/** Most meters whose templates are read for one picker; a whole-site scope on a big plant stops here. */
-export const TAG_PICKER_MAX_DEVICES = 40;
+/** The stale rule's "any tag" key. */
+export const ANY_TAG = '*';
 
 export interface ScopedTag {
   key: string;
@@ -18,52 +18,62 @@ export interface ScopedTag {
 
 export interface ScopedTags {
   tags: ScopedTag[];
-  /** Meters whose template was read. */
+  /** Meters in scope. */
   total: number;
-  /** More meters are in scope than were read. */
-  capped: boolean;
   isPending: boolean;
-  /** Templates that could not be loaded. */
+  /** Templates whose tags could not be loaded. */
   failed: number;
 }
 
 /**
  * The tag keys that exist in the templates of the scoped devices (`GET /devices/:id/tags`), merged by key.
- * Nothing is listed that no scoped template defines: the EMS works with any meter, so there is no fixed list.
+ * Tags belong to the template, so the scoped devices are grouped by `template` (from `GET /devices`) and one
+ * device per template is read, however many meters are in scope. A device the list does not know is read on its
+ * own. Nothing is listed that no scoped template defines: the EMS works with any meter, so there is no fixed list.
  */
 export function useScopedTags(deviceIds: readonly string[]): ScopedTags {
-  const ids = useMemo(() => [...new Set(deviceIds)].slice(0, TAG_PICKER_MAX_DEVICES), [deviceIds]);
+  const devices = useDevices();
+  const ids = useMemo(() => [...new Set(deviceIds)], [deviceIds]);
+  const groups = useMemo(() => {
+    const tpl = new Map((devices.data ?? []).map((d) => [d.id, d.template]));
+    const by = new Map<string, { rep: string; count: number }>();
+    for (const id of ids) {
+      const key = tpl.has(id) ? `template:${tpl.get(id)}` : `device:${id}`;
+      const g = by.get(key);
+      if (g) g.count += 1;
+      else by.set(key, { rep: id, count: 1 });
+    }
+    return [...by.values()];
+  }, [ids, devices.data]);
   const results = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: queryKeys.deviceTags(id),
-      queryFn: ({ signal }: { signal: AbortSignal }) => api.deviceTags(id, signal),
+    queries: groups.map((g) => ({
+      queryKey: queryKeys.deviceTags(g.rep),
+      queryFn: ({ signal }: { signal: AbortSignal }) => api.deviceTags(g.rep, signal),
       staleTime: 5 * 60_000,
+      enabled: !devices.isPending,
     })),
   });
-  const data = results.map((r) => r.data);
   const sig = results.map((r) => `${r.status}:${r.dataUpdatedAt}`).join('|');
   return useMemo(() => {
     const byKey = new Map<string, ScopedTag>();
-    let failed = 0;
-    for (const d of data) {
-      if (!Array.isArray(d)) continue;
-      for (const tg of d as DeviceTag[]) {
+    results.forEach((r, i) => {
+      if (!Array.isArray(r.data)) return;
+      for (const tg of r.data as DeviceTag[]) {
         const cur = byKey.get(tg.key);
-        if (cur) cur.count += 1;
-        else byKey.set(tg.key, { key: tg.key, unit: tg.unit, isCounter: tg.is_counter, count: 1 });
+        const n = groups[i]!.count;
+        if (cur) cur.count += n;
+        else byKey.set(tg.key, { key: tg.key, unit: tg.unit, isCounter: tg.is_counter, count: n });
       }
-    }
-    for (const r of results) if (r.isError) failed += 1;
+    });
     return {
       tags: [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)),
       total: ids.length,
-      capped: new Set(deviceIds).size > TAG_PICKER_MAX_DEVICES,
-      isPending: results.some((r) => r.isPending),
-      failed,
+      isPending: devices.isPending || results.some((r) => r.isPending),
+      failed: results.filter((r) => r.isError).length,
     };
     // `sig` stands for the query results: it changes exactly when one of them does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, ids, deviceIds]);
+  }, [sig, ids, groups, devices.isPending]);
 }
 
 const optionText = (t: ScopedTag, total: number) =>
@@ -71,8 +81,7 @@ const optionText = (t: ScopedTag, total: number) =>
 
 function scopeHint(s: ScopedTags): string {
   if (s.total === 0) return 'No meter is in scope, so there are no tags to choose from.';
-  const base = `Tags reported by the ${s.total} meter${s.total === 1 ? '' : 's'} in scope.`;
-  return s.capped ? `${base} Only the first ${TAG_PICKER_MAX_DEVICES} meters were read.` : base;
+  return `Tags reported by the ${s.total} meter${s.total === 1 ? '' : 's'} in scope.`;
 }
 
 /** One tag of the scoped templates. A saved key that no scoped template has stays visible and is marked. */
@@ -83,6 +92,7 @@ export function TagPicker({
   onChange,
   disabled,
   error,
+  anyOption,
 }: {
   label?: string;
   deviceIds: readonly string[];
@@ -90,10 +100,12 @@ export function TagPicker({
   onChange: (key: string) => void;
   disabled?: boolean;
   error?: string;
+  /** Offer `*`: any tag, judged on the device's newest reading (the stale rule). */
+  anyOption?: boolean;
 }) {
   const s = useScopedTags(deviceIds);
   const listed = s.tags.some((t) => t.key === value);
-  const missing = value !== '' && !listed && !s.isPending;
+  const missing = value !== '' && !listed && !s.isPending && !(anyOption && value === ANY_TAG);
   return (
     <Field
       label={label}
@@ -107,6 +119,7 @@ export function TagPicker({
     >
       <Select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         <option value="">Choose a tag</option>
+        {anyOption && <option value={ANY_TAG}>Any tag (newest reading)</option>}
         {missing && <option value={value}>{value} (not reported)</option>}
         {s.tags.map((t) => (
           <option key={t.key} value={t.key}>
@@ -136,6 +149,7 @@ export function TagMultiPicker({
   max?: number;
   error?: string;
 }) {
+  const id = useId();
   const s = useScopedTags(deviceIds);
   const keys = [...new Set([...value, ...s.tags.map((t) => t.key)])].sort((a, b) =>
     a.localeCompare(b),
@@ -144,9 +158,12 @@ export function TagMultiPicker({
   const toggle = (k: string, on: boolean) =>
     onChange(on ? [...value, k].slice(0, max) : value.filter((x) => x !== k));
   return (
-    <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
+    <fieldset
+      className="m-0 grid min-w-0 gap-1 border-0 p-0"
+      aria-describedby={`${id}-h${error ? ` ${id}-e` : ''}`}
+    >
       <legend className="p-0 text-xs font-semibold text-muted">{label}</legend>
-      <span className="q-hint">
+      <span id={`${id}-h`} className="q-hint">
         {s.isPending ? 'Loading tags...' : `${scopeHint(s)} Up to ${max}.`}
       </span>
       <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
@@ -167,7 +184,7 @@ export function TagMultiPicker({
         })}
       </div>
       {error && (
-        <span className="q-err" role="alert">
+        <span id={`${id}-e`} className="q-err" role="alert">
           {error}
         </span>
       )}

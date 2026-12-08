@@ -324,7 +324,9 @@ export function formToDoc(f: RuleForm, ctx: BuildContext = {}): BuildResult {
   }
 
   const tag = () => {
-    if (f.tagKey.trim() === '') errors['tagKey'] = 'Choose a tag';
+    // `*` (any tag, newest reading) is the stale rule's only.
+    if (f.tagKey.trim() === '' || (f.tagKey === '*' && f.type !== 'stale'))
+      errors['tagKey'] = 'Choose a tag';
     else if (f.tagKey.length > 64) errors['tagKey'] = 'At most 64 characters';
     doc['tagKey'] = f.tagKey;
   };
@@ -426,7 +428,8 @@ export function formToDoc(f: RuleForm, ctx: BuildContext = {}): BuildResult {
       doc['metric'] = f.metric;
       levels();
       deadband();
-      unit();
+      // The unit is the metric's own: not typed in.
+      doc['unit'] = DERIVED_METRICS.find((m) => m.id === f.metric)?.unit;
       break;
     case 'comm_loss':
     case 'counter_reset':

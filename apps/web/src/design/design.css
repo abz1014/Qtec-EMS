@@ -80,7 +80,7 @@
   color: var(--brand-ink);
 }
 .q-btn.danger {
-  /* destructive confirm: white on --bad-text is 6.6:1 */
+  /* destructive confirm: white on --bad-text is about 6.3:1 */
   background: var(--bad-text);
   border-color: var(--bad-text);
   color: var(--surface);

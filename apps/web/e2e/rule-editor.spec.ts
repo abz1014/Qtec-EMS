@@ -152,31 +152,66 @@ test('an engineer creates, edits and deletes a limit, a stale value and a power 
   expect(seen.consoleEntries).toEqual([]);
 });
 
+/** Someone else saves the rule first: the same write, straight to the mock, bumps the revision under the open form. */
+async function changeBehindBack(page: Page, name: string): Promise<number> {
+  return page.evaluate(async (n) => {
+    const list = (await (await fetch('/api/v1/alarms/rules?include=all')).json()) as {
+      rules: { id: string; name: string; revision: number; doc: Record<string, unknown> }[];
+    };
+    const r = list.rules.find((x) => x.name === n)!;
+    const res = await fetch(`/api/v1/alarms/rules/${r.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(r.revision) },
+      body: JSON.stringify({ ...r.doc, priority: 'high' }),
+    });
+    return res.status;
+  }, name);
+}
+
+/** The stored rule as the API now shows it. */
+async function stored(page: Page, name: string) {
+  return page.evaluate(async (n) => {
+    const list = (await (await fetch('/api/v1/alarms/rules?include=all')).json()) as {
+      rules: { name: string; revision: number; priority: string }[];
+    };
+    return list.rules.find((x) => x.name === n) ?? null;
+  }, name);
+}
+
 test('a stale revision shows a conflict and saves nothing', async ({ page }) => {
   await page.goto('/setup/alarms');
   await settle(page);
   await create(page, 'comm_loss', 'Comm lost', async () => undefined);
   await openCard(page, 'Comm lost');
   const c = card(page, 'Comm lost');
-  // someone else saves first: the same write, straight to the mock, bumps the revision under the open form
-  const status = await page.evaluate(async () => {
-    const list = (await (await fetch('/api/v1/alarms/rules?include=all')).json()) as {
-      rules: { id: string; name: string; doc: Record<string, unknown> }[];
-    };
-    const r = list.rules.find((x) => x.name === 'Comm lost')!;
-    const res = await fetch(`/api/v1/alarms/rules/${r.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'If-Match': '1' },
-      body: JSON.stringify({ ...r.doc, priority: 'high' }),
-    });
-    return res.status;
-  });
-  expect(status).toBe(200);
+  expect(await changeBehindBack(page, 'Comm lost')).toBe(200);
   await c.getByRole('textbox', { name: 'Name', exact: true }).fill('Comm lost 2');
   await c.getByRole('button', { name: 'Save rule: Comm lost, Whole site' }).click();
   const note = page.getByRole('alert').filter({ hasText: 'Someone else changed this rule' });
   await expect(note).toContainText('now revision 2');
   await expect(note).toContainText('Your change was not saved');
+  // the stored rule is the other person's version: not renamed, revision unchanged by our attempt
+  expect(await stored(page, 'Comm lost 2')).toBeNull();
+  expect(await stored(page, 'Comm lost')).toMatchObject({ revision: 2, priority: 'high' });
+});
+
+test('a delete on a stale revision shows a conflict and deletes nothing', async ({ page }) => {
+  await page.goto('/setup/alarms');
+  await settle(page);
+  await create(page, 'counter_reset', 'Reset watch', async () => undefined);
+  await openCard(page, 'Reset watch');
+  expect(await changeBehindBack(page, 'Reset watch')).toBe(200);
+  await card(page, 'Reset watch')
+    .getByRole('button', { name: 'Delete rule: Reset watch, Whole site' })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Delete this rule?' })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  const note = page.getByRole('alert').filter({ hasText: 'It was not deleted' });
+  await expect(note).toContainText('now revision 2');
+  await expect(card(page, 'Reset watch')).toBeVisible();
+  expect(await stored(page, 'Reset watch')).toMatchObject({ revision: 2 });
 });
 
 for (const role of ['operator', 'viewer'] as const) {
