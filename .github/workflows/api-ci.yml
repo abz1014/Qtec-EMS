@@ -98,7 +98,7 @@ jobs:
       # The e2e suite creates and drops its own throwaway database and applies the migrations itself.
       # consistency.e2e-spec.ts runs in its own `consistency` job (below), not twice.
       - name: e2e
-        run: pnpm --filter @qtech-ems/api test:e2e -- --testPathIgnorePatterns=consistency
+        run: pnpm --filter @qtech-ems/api test:e2e --testPathIgnorePatterns=consistency
 
       # overview.e2e-spec.ts must hold at any PKT time of day: pin its clock near midnight, morning and end of day.
       - name: overview e2e at pinned PKT times
