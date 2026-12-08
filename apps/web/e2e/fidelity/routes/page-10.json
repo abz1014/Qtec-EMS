@@ -1,4 +1,11 @@
 {
   "ref": "10",
+  "allow": [
+    {
+      "row": "DEV-036",
+      "box": "gadget-title#4",
+      "note": "THD gadget is titled \"THD\" without the \"(not measured)\" suffix and the Preview badge, so its title box is narrower (owner approved 2026-12-07)"
+    }
+  ],
   "note": "Operations page: D3 bodies (kpi, line_profile, quantity_trend, energy_balance, balance_by_area, fleet_health, alarm_summary)."
 }

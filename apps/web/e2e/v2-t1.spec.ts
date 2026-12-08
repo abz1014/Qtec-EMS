@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
+import { powerTrendHref } from '../src/features/trends/link';
 
 // T1: the redesign trends tab (system trends, builder, alarm window link). Runs on the mockup demo site, whose
 // data ends on 03 Dec 2026, so every test pins the browser clock there (support/clock.ts).
@@ -153,4 +154,70 @@ test.describe('trends v2', () => {
       });
     }
   }
+
+  test.describe('legacy v1 links', () => {
+    const AT = Date.UTC(2026, 11, 3, 8, 0); // 13:00 PKT
+
+    test('powerTrendHref at: same meters, quantity and +/- 1 h window', async ({ page }) => {
+      await page.goto(url(powerTrendHref({ deviceIds: ['m02', 'm04'], quantity: 'v', at: AT })));
+      await expect(page).toHaveURL(/\/trends\/new\?meters=m02%2Cm04&qty=v&at=/);
+      await expect(page.locator('.trends-cnt')).toHaveText('2 selected');
+      await expect(page.getByRole('combobox', { name: 'Quantity' })).toHaveValue('vln');
+      await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('window');
+      await expect(page.locator('.g-sub')).toHaveText(
+        'V L-N avg - 03 Dec 2026 12:00 – 03 Dec 2026 14:00 (Pakistan Time)',
+      );
+      await expect(page.locator('.trends-chip')).toHaveCount(2);
+      await expect(canvas(page)).toBeVisible();
+    });
+
+    test('powerTrendHref from/to: that window, kW by default', async ({ page }) => {
+      await page.goto(url(powerTrendHref({ deviceIds: ['m02'], from: FROM, to: TO })));
+      await expect(page.locator('.trends-cnt')).toHaveText('1 selected');
+      await expect(page.locator('.g-sub')).toHaveText(
+        'kW - 03 Dec 2026 12:36 – 03 Dec 2026 14:36 (Pakistan Time)',
+      );
+      await expect(page.locator('.trends-chip')).toHaveCount(1);
+    });
+
+    test('unknown meter is dropped with a note; junk parameters are ignored', async ({ page }) => {
+      await page.goto(url('/trends/power?meters=m02,gone-9,m12&qty=zzz&at=nope'));
+      await expect(page.locator('.trends-cnt')).toHaveText('1 selected');
+      await expect(page.locator('.trends-warn')).toContainText(
+        '2 meters from the link are no longer',
+      );
+      await expect(page.getByRole('combobox', { name: 'Quantity' })).toHaveValue('kw');
+      await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_24h');
+    });
+
+    test('trendsHref preset 7d: Energy by Meter opens on the last 7 days for those meters', async ({
+      page,
+    }) => {
+      // Exactly the output of v1 trendsHref('e_act_del', ['m02', 'm04'], last_7d); the unit test legacyLinks in
+      // model.test.ts pins these strings to the real builder (Playwright's ESM loader cannot import it here).
+      const href = '/trends/energy?meters=m02%2Cm04&metric=e_act_del&preset=7d';
+      await page.goto(url(href));
+      await expect(page).toHaveURL(/\/trends\/energy-meter\?/);
+      await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_7d');
+      await expect(page.locator('.trends-chip')).toHaveCount(2);
+      await expect(page.locator('.trends-warn')).not.toContainText('left out');
+      await expect(page.locator('.trends-warn button')).toHaveText('Show all meters');
+      await expect(canvas(page)).toBeVisible();
+    });
+
+    test('trendsHref custom dates: a window of those whole days; other metric is noted', async ({
+      page,
+    }) => {
+      // trendsHref('e_react_del', ['m02'], custom 2026-11-24..2026-11-26), pinned in model.test.ts.
+      const href =
+        '/trends/energy?meters=m02&metric=e_react_del&preset=custom&from=2026-11-24&to=2026-11-26';
+      await page.goto(url(href));
+      await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('window');
+      await expect(page.locator('.g-sub')).toContainText(
+        '24 Nov 2026 00:00 – 27 Nov 2026 00:00 (Pakistan Time)',
+      );
+      await expect(page.locator('.trends-warn')).toContainText('Only active energy');
+      await expect(page.locator('.trends-chip')).toHaveCount(1);
+    });
+  });
 });

@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { QuantityTrendOptionsSchema } from '@qtech-ems/contracts';
 import { NO_SOURCES } from '@/features/dashboards/gadgets/data';
-import { PreviewBadge } from '@/design/gadget';
 import { readPresetColors, type PresetColors } from '@/design/charts/presets';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
@@ -43,7 +42,6 @@ function lineColour(q: string, i: number, C: PresetColors): string {
 export function ThdNotMeasured() {
   return (
     <div className="op-thd">
-      <PreviewBadge>Preview</PreviewBadge>
       <div className="op-thd-ico" aria-hidden="true">
         THD
       </div>

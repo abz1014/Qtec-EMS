@@ -69,7 +69,13 @@ export function toAlarmDto(a: MockupAlarm): FxAlarmDto {
     ackNote: null,
     extremeValue: a.value,
     extremePhase: a.type === 'voltage_ln' ? phase : null,
-    durationS: a.active ? null : (a.durationS ?? null),
+    // An open communication outage reports its length at the demo data's "now" (the mockup's Communication Events
+    // gadget counts it there, not at the page clock); other open alarms have no duration yet.
+    durationS: a.active
+      ? a.type === 'comm_loss'
+        ? Math.round((data().NOW - a.time) / 1000)
+        : null
+      : (a.durationS ?? null),
     magnitudePct: a.magnitudePct ?? null,
     category: categoryOf(a.type),
   };

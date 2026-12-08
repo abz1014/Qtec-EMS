@@ -28,6 +28,22 @@
 .alarms-wrap .alarms-bar .alarms-grow {
   flex: 1 1 20px;
 }
+/* Wide screens: the toolbar stays on one line like the mockup's. The search box gives up a few pixels (it shrinks)
+   instead of the bar wrapping when the system font is wider than the design font (the extra More filters button leaves
+   little slack at 1366 px). Narrow screens keep wrapping. */
+@media (min-width: 1300px) {
+  /* Not the History bar (it has a second select and wraps in the mockup too). */
+  .alarms-wrap .alarms-bar:not(:has(.alarms-sel + .alarms-sel)) {
+    flex-wrap: nowrap;
+  }
+  .alarms-wrap .alarms-bar:not(:has(.alarms-sel + .alarms-sel)) .alarms-search {
+    flex: 0 1 190px;
+    min-width: 90px;
+  }
+  .alarms-wrap .alarms-bar:not(:has(.alarms-sel + .alarms-sel)) > * {
+    white-space: nowrap;
+  }
+}
 .alarms-wrap .alarms-chip {
   border: 1px solid var(--line-solid);
   background: var(--surface);

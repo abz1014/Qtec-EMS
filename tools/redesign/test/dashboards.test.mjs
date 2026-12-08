@@ -77,9 +77,9 @@ test('periods, badges and subtitles are copied from the mockup', async () => {
   assert.equal(summary[3].periods, undefined);
   assert.equal(byFile['operations__live'].gadgets[0].subtitle, 'Live, refreshed every 5 s - {range} (Pakistan Time)');
   assert.equal(byFile['plant-energy__status'].gadgets[0].period, 'today');
-  // the THD gadget keeps the mockup title and badge; its body shows "Not measured"
-  assert.equal(byFile['operations__pq'].gadgets[4].badge, 'Preview');
-  assert.equal(byFile['operations__pq'].gadgets[4].title, 'THD (not measured)');
+  // DEV-036: the THD gadget is titled "THD" with no Preview badge; its body shows "Not measured" per meter
+  assert.equal(byFile['operations__pq'].gadgets[4].badge, undefined);
+  assert.equal(byFile['operations__pq'].gadgets[4].title, 'THD');
 });
 
 test('kvarh and communication variants carry their options (SD1 follow-up)', async () => {
