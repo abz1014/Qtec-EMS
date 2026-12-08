@@ -90,7 +90,7 @@ describe("alarm API contracts", () => {
     expect(ShelveRequestSchema.safeParse({ minutes: 60, note: " " }).success).toBe(false);
   });
   it("alarm view doc has defaults", () => {
-    const v = AlarmViewDocSchema.parse({ schemaVersion: 1 });
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1, view: "active" });
     expect(v).toMatchObject({ view: "active", priority: [], nodeId: null, q: "", shelved: "exclude" });
     expect(AlarmViewDocSchema.safeParse({ schemaVersion: 2 }).success).toBe(false);
   });
@@ -165,5 +165,29 @@ describe("THD and kVAh quantity keys (M1)", () => {
     expect(QUANTITY_KEYS.kvah).toEqual(["e_app_del"]);
     expect(kvahFromVah(1_500_000)).toBe(1500);
     expect(kvahFromVah(null)).toBeNull();
+  });
+});
+
+describe("AlarmViewDoc period and pageSize", () => {
+  it("defaults period to last_30d with no pageSize, and accepts every toolbar period", () => {
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1, view: "active" });
+    expect(v.period).toBe("last_30d");
+    expect(v.pageSize).toBeUndefined();
+    for (const period of ["last_24h", "last_7d", "this_week", "last_30d", "this_month", "all"]) {
+      expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", period, pageSize: 50 }).success).toBe(true);
+    }
+  });
+  it("requires view and rejects unknown keys", () => {
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", foo: 1 }).success).toBe(false);
+    expect(
+      AlarmViewDocSchema.safeParse({ schemaVersion: 1, series: [{ source: { kind: "device", id: "d1" }, tagKey: "p" }] }).success,
+    ).toBe(false);
+  });
+  it("rejects unknown periods and out-of-range page sizes", () => {
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", period: "today" }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 5 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 101 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 25.5 }).success).toBe(false);
   });
 });
