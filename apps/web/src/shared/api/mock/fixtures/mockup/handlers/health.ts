@@ -3,6 +3,25 @@ import { json } from '../../../handlers/types';
 import { FX_SITE_ID, data, isoOf, missing, parseRange, resolveId } from './fxCommon';
 
 /**
+ * Per-meter data health of the window (mockup `dq`): the share of it, up to the demo data's "now", in which the meter
+ * was not in a communication-loss alarm. Cooling Fan B3 (open outage) is 98.6 %, Loading Dock 99.7 %, the rest 100 %.
+ */
+function availability(meterId: string, from: number, to: number): number {
+  const d = data();
+  const end = Math.min(to, d.NOW);
+  const span = end - from;
+  if (span <= 0) return 100;
+  let out = 0;
+  for (const a of d.alarms({ kind: 'alarm', type: 'comm_loss' })) {
+    if (a.meterId !== meterId) continue;
+    const s = Math.max(a.time, from);
+    const e = Math.min(a.active ? d.NOW : (a.clearedAt ?? d.NOW), end);
+    if (e > s) out += e - s;
+  }
+  return Math.max(0, 100 * (1 - out / span));
+}
+
+/**
  * GET /health and GET /data-health. Data health is the demo data's definition: the share of active meters
  * online now (retired never counted), so the site shows `health()` (91 %). An online meter is 100, the
  * offline one 0. A node query scopes it to the meters below the node.
@@ -46,7 +65,7 @@ export const healthHandler: MockHandler = ({ path, url }) => {
     expectedSlots,
     devices: meters.map((m) => ({
       id: m.id,
-      pct: m.online ? 100 : 0,
+      pct: availability(m.id, from, to),
       lastGood: isoOf(m.lastSeen ?? Math.min(to, d.NOW)),
     })),
   });
