@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alarmsV2Api } from '@/features/alarms/v2/api';
 import { ALARMS_PAGES, DEFAULT_TOOLBAR } from '@/features/alarms/v2/model';
 import { useAckOne, useAlarmList } from '@/features/alarms/v2/hooks';
-import { refreshQueries } from './refresh';
+import { REFRESH_MAX_WAIT_MS, refreshQueries } from './refresh';
 
 // X3Q-P3-03/-04: an acknowledge, an alarm frame or a leave-the-page used to abort the request already in flight,
 // which the exit rule counts as a failed request.
@@ -62,6 +62,31 @@ describe('refreshQueries', () => {
     void refreshQueries(qc, ['alarms']);
     await tick();
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe('a request that hangs', () => {
+  it('ends the run after the wait limit so later refreshes go ahead', async () => {
+    vi.useFakeTimers();
+    try {
+      const { qc, wrapper, calls, fetcher } = setup();
+      renderHook(() => useQuery({ queryKey: ['alarms', 'x'], queryFn: fetcher }), { wrapper });
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      calls[0]!.resolve('first');
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      void qc.refetchQueries({ queryKey: ['alarms'] });
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(calls).toHaveLength(2); // never resolved: hangs
+      let ended = false;
+      void refreshQueries(qc, ['alarms']).then(() => (ended = true));
+      await act(() => vi.advanceTimersByTimeAsync(REFRESH_MAX_WAIT_MS - 100));
+      expect(ended).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      await act(() => vi.advanceTimersByTimeAsync(REFRESH_MAX_WAIT_MS + 10)); // the follow-up read hangs too
+      expect(ended).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

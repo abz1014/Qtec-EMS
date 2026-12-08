@@ -12,6 +12,17 @@ async function watchAborts(page: Page) {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (/\/api\/v1\/(alarms|incidents)/.test(url))
         init?.signal?.addEventListener('abort', () => aborted.push(url));
+      // Hold alarm list reads for 1.5 s (page.route cannot: the mock answers inside the page), so a request is
+      // still in flight when Acknowledge or Save view is clicked. An abort during the hold rejects like fetch.
+      if (/\/api\/v1\/alarms\?/.test(url) && /view=/.test(url)) {
+        return new Promise<Response>((resolve, reject) => {
+          const t = setTimeout(() => resolve(inner(input, init)), 1500);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(t);
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        });
+      }
       return inner(input, init);
     };
     Object.defineProperty(window, 'fetch', {
