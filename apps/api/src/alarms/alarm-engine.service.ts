@@ -54,7 +54,7 @@ import {
   isSystemRuleId,
   systemRuleUuid,
 } from './engine-map';
-import { AlarmEngineCore } from './engine/engine';
+import { AlarmEngineCore, RULE_REMOVED_NOTE } from './engine/engine';
 import {
   PRIORITY_ORDER,
   isActiveState,
@@ -1077,6 +1077,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const phase = dbPhase(s.extremePhase);
         const at = new Date(s.extremeAt ?? t.at);
         const last = s.lastValue;
+        // the engine drops an alarm without the condition ending when its rule is removed (a retired meter's
+        // built-in rules go with it): the feed must not read that as "restored" (X3Q-P2R-06)
+        const clearReason = t.note === RULE_REMOVED_NOTE ? 'rule_removed' : undefined;
         this.enqueueState(id, 'dropout', `dropout ${key}`, async () => {
           const rid = this.meta.get(key)?.id ?? id;
           if (need)
@@ -1085,7 +1088,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               { value: extreme, phase, at },
               { transition: false },
             );
-          await this.instances.dropout(rid, new Date(t.at), last);
+          await this.instances.dropout(
+            rid,
+            new Date(t.at),
+            last,
+            ...(clearReason ? [clearReason] : []),
+          );
         });
         break;
       }

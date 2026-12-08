@@ -18,7 +18,7 @@ export function EventsView({ onRows }: { onRows: RowsSink }) {
     () =>
       mergeEvents(
         eventsFromFeed(events.data?.items ?? []),
-        eventsFromCommAlarms(comm.data?.items ?? []),
+        eventsFromCommAlarms(comm.data?.items ?? [], events.data?.items ?? []),
       ),
     [events.data, comm.data],
   );

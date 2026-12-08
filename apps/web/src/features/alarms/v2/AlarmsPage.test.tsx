@@ -418,7 +418,7 @@ describe('drawer mini trend', () => {
     expect(within(sec).getByRole('heading', { level: 3 })).toHaveTextContent('30 min around');
     const img = await within(sec).findByRole('img');
     const label = img.getAttribute('aria-label')!;
-    expect(label).toMatch(/^Demand vs MDI/);
+    expect(label).toMatch(/^Demand above 90 % of contract MDI/);
     expect(label).toMatch(/setpoint 990\.0 kW/);
     expect(label).toMatch(/alarm active since 03 Dec 2026 11:00/);
     expect(label).toMatch(/ranged from 1,020.0 to 1,035.0 kW/);
@@ -429,6 +429,32 @@ describe('drawer mini trend', () => {
     expect(first.markLine!.label.formatter).toBe('Setpoint 990.0 kW');
     expect(first.markArea!.data).toHaveLength(1);
     expect(first.yAxisIndex ?? 0).toBe(0);
+  });
+  it("a demand or comm alarm plots the alarm's own meter, never a site node id (X3Q-P2R-03)", async () => {
+    trendsAnswer = answer('m01', 'p_total', 'kW');
+    const sec = await openDrawer();
+    await within(sec).findByRole('img');
+    const series = calls.filter((c) => c.path === '/trends').map((c) => c.query.get('series'));
+    expect(series).toContain('dev:m01:p_total');
+    expect(series.some((x) => x?.startsWith('node:'))).toBe(false);
+  });
+  it('a site-level alarm without a meter plots the site incomer, by its hierarchy node', async () => {
+    store.push(
+      alarm({
+        id: 'site-a',
+        deviceId: null,
+        deviceName: null,
+        ruleType: 'demand_mdi',
+        kind: 'demand_mdi' as never,
+        detail: { message: 'Site level demand' },
+      }),
+    );
+    trendsAnswer = answer('site1', 'p_total', 'kW', 'node');
+    const sec = await openDrawer('site-a', 'Site level demand');
+    await within(sec).findByRole('img');
+    const series = calls.filter((c) => c.path === '/trends').map((c) => c.query.get('series'));
+    expect(series.some((x) => /^node:[^:]+:/.test(x ?? ''))).toBe(true);
+    expect(series.some((x) => x?.startsWith('dev:'))).toBe(false);
   });
   it('a level rule plots its own meter and tag with its setpoint', async () => {
     store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));

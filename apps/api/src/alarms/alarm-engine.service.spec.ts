@@ -510,6 +510,26 @@ describe('AlarmEngineService', () => {
       await f.host.flush();
       expect(f.host.liveOf(id)).toBeUndefined();
     });
+
+    it('a drop-out caused by the rule going away is stored as rule_removed, a real clear is not (X3Q-P2R-06)', async () => {
+      const f = await make();
+      await step(f, 'm1', 'v_an', 150);
+      const id = userFrames(f)[0]!.alarm.id;
+      f.setRules([]);
+      await f.host.requestRebuild();
+      await f.host.flush();
+      const removed = f.instances['dropout']!.mock.calls.find((c) => c[0] === id);
+      expect(removed?.[3]).toBe('rule_removed');
+
+      const g = await make();
+      await step(g, 'm1', 'v_an', 150);
+      const gid = userFrames(g)[0]!.alarm.id;
+      await step(g, 'm1', 'v_an', 80);
+      await g.host.flush();
+      const cleared = g.instances['dropout']!.mock.calls.find((c) => c[0] === gid);
+      expect(cleared).toBeDefined();
+      expect(cleared).toHaveLength(3);
+    });
   });
 
   describe('start-up', () => {

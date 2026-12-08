@@ -392,11 +392,15 @@ export abstract class AlarmInstanceRepository {
    * already active, refreshes it (and with `rearm` clears its acknowledgement and writes a `pickup` transition).
    */
   abstract pickup(input: AlarmPickupInput): Promise<AlarmPickupResult>;
-  /** Active -> cleared with a `dropout` transition. null when the alarm is not active. */
+  /**
+   * Active -> cleared with a `dropout` transition. null when the alarm is not active. `clearReason` is kept in
+   * `detail.clearReason` when the clear is not the condition ending (`rule_removed`: its rule or meter went away).
+   */
   abstract dropout(
     id: string,
     at: Date,
     lastValue: number | null,
+    clearReason?: string,
   ): Promise<AlarmInstanceRecord | null>;
   /** Refresh the live value of an active alarm (no revision bump, no transition). */
   abstract touch(id: string, lastValue: number | null): Promise<void>;

@@ -41,25 +41,67 @@ export function eventsFromFeed(items: readonly EventItem[]): SystemEvent[] {
     });
 }
 
-/** "Communication failed" and, when it cleared, "Communication restored" for each communication-loss alarm. */
-export function eventsFromCommAlarms(items: readonly AlarmV2Dto[]): SystemEvent[] {
+/** The alarm waits its delay before it is raised, so the device event it belongs to is older; never by more than this. */
+const EVENT_MATCH_MS = 10 * 60_000;
+
+/**
+ * Time of the device event (`comm_fail` or `comm_restored`) behind an alarm moment: the newest one of that meter
+ * at or before `at`, within `EVENT_MATCH_MS`, not yet used for another alarm. null when there is none.
+ */
+function eventTime(
+  feed: readonly EventItem[],
+  kind: string,
+  deviceId: string | null,
+  at: number,
+  used: Set<string>,
+): number | null {
+  if (!deviceId || !Number.isFinite(at)) return null;
+  let best: EventItem | null = null;
+  let bestT = -Infinity;
+  for (const e of feed) {
+    if (e.kind !== kind || e.deviceId !== deviceId || used.has(e.id)) continue;
+    const t = Date.parse(e.time);
+    if (t <= at && at - t <= EVENT_MATCH_MS && t > bestT) {
+      best = e;
+      bestT = t;
+    }
+  }
+  if (!best) return null;
+  used.add(best.id);
+  return bestT;
+}
+
+/**
+ * "Communication failed" and, when it cleared, "Communication restored" for each communication-loss alarm. The
+ * time is the meter's own `comm_fail` / `comm_restored` event when the feed has it (the alarm is raised after its
+ * delay), else the alarm's. An alarm cleared because its rule or meter went away (`clearReason`, a retired meter)
+ * did not come back: it gets no "restored" line (X3Q-P2R-06, -07).
+ */
+export function eventsFromCommAlarms(
+  items: readonly AlarmV2Dto[],
+  feed: readonly EventItem[] = [],
+): SystemEvent[] {
   const out: SystemEvent[] = [];
+  const used = new Set<string>();
   for (const a of items) {
     if ((a.ruleType || a.kind) !== 'comm_loss') continue;
     const name = a.deviceName ?? a.deviceId ?? 'meter';
+    const started = Date.parse(a.startedAt);
     out.push({
-      t: Date.parse(a.startedAt),
+      t: eventTime(feed, 'comm_fail', a.deviceId, started, used) ?? started,
       cat: 'Communication',
       dot: 'fail',
       text: `Communication failed: ${name}`,
     });
-    if (a.state === 'cleared' && a.clearedAt)
+    if (a.state === 'cleared' && a.clearedAt && a.detail?.['clearReason'] !== 'rule_removed') {
+      const cleared = Date.parse(a.clearedAt);
       out.push({
-        t: Date.parse(a.clearedAt),
+        t: eventTime(feed, 'comm_restored', a.deviceId, cleared, used) ?? cleared,
         cat: 'Communication',
         dot: 'ok',
         text: `Communication restored: ${name}`,
       });
+    }
   }
   return out;
 }
