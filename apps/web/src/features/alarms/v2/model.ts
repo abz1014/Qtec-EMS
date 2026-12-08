@@ -272,6 +272,12 @@ export const HISTORY_PERIODS: readonly { id: HistoryPeriodId; label: string }[] 
 const DAY = 86_400_000;
 
 /**
+ * `from` sent for "All available". The API gives the `recent` view a 24 h window when `from` is missing
+ * (by design), so "all" must say where it starts: the epoch is before any alarm.
+ */
+export const ALL_AVAILABLE_FROM = '1970-01-01T00:00:00.000Z';
+
+/**
  * Start of a history period in epoch ms (null = all). The rolling ones count back from `now` like the
  * mockup; the calendar ones use `periods.ts` (weeks start Monday, site time).
  */
@@ -334,7 +340,7 @@ export function buildListQuery(
   if (t.deviceIds.length) q.deviceId = t.deviceIds.join(',');
   if (page.id === 'history') {
     const from = historyFrom(t.period, now);
-    if (from !== null) q.from = new Date(from).toISOString();
+    q.from = from === null ? ALL_AVAILABLE_FROM : new Date(from).toISOString();
   }
   if (page.id === 'priority') q.from = new Date(now - 30 * DAY).toISOString();
   if (cursor) q.cursor = cursor;

@@ -335,7 +335,10 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
         if (kinds?.length && !kinds.includes(a.ruleType) && !kinds.includes(a.kind)) return false;
         if (f.deviceId?.length && !(a.deviceId && f.deviceId.includes(a.deviceId))) return false;
         if (f.q && !matches(a, f.q)) return false;
-        if (f.from && a.startedAt < f.from) return false;
+        // As the API: the `recent` view without `from` is the last 24 h (alarm.repositories RECENT_WINDOW_MS).
+        const from =
+          f.from ?? (f.view === 'recent' ? new Date(now - 86_400_000).toISOString() : '');
+        if (from && a.startedAt < from) return false;
         if (f.to && a.startedAt >= f.to) return false;
         return true;
       });

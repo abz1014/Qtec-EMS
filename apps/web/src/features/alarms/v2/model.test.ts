@@ -13,6 +13,7 @@ import {
   fmtDuration,
   fmtValueVsLimit,
   groupByPriority,
+  ALL_AVAILABLE_FROM,
   historyFrom,
   listRefetchInterval,
   ALARMS_PAGES,
@@ -80,11 +81,19 @@ describe('list query', () => {
       cursor: 'c1',
     });
   });
-  it('history periods: rolling ones count back from now, "All" sends no from', () => {
+  it('history periods: rolling ones count back from now, "All" has no start', () => {
     expect(historyFrom('last_24h', NOW)).toBe(NOW - 86_400_000);
     expect(historyFrom('last_7d', NOW)).toBe(NOW - 7 * 86_400_000);
     expect(historyFrom('all', NOW)).toBeNull();
-    expect(buildListQuery(hist, { ...DEFAULT_TOOLBAR, period: 'all' }, NOW).from).toBeUndefined();
+  });
+  it('"All available" sends an explicit early from (the API recent view defaults to 24 h without one)', () => {
+    const all = buildListQuery(hist, { ...DEFAULT_TOOLBAR, period: 'all' }, NOW);
+    expect(all.from).toBe(ALL_AVAILABLE_FROM);
+    expect(Date.parse(String(all.from))).toBeLessThan(Date.parse('2000-01-01'));
+    expect(all.view).toBe('recent');
+    expect(buildListQuery(hist, { ...DEFAULT_TOOLBAR, period: 'last_24h' }, NOW).from).toBe(
+      new Date(NOW - 86_400_000).toISOString(),
+    );
   });
   it('This week starts on Monday 00:00 PKT', () => {
     // Thu 03 Dec 2026 21:16 PKT -> Mon 30 Nov 2026 00:00 PKT = 29 Nov 19:00 UTC
