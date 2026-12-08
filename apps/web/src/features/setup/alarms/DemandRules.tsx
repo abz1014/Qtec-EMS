@@ -19,6 +19,7 @@ import {
   toDemandSource,
   type DemandSourceValue,
 } from './DemandSource';
+import { DeleteRuleButton } from './DeleteRuleButton';
 
 const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
   high: 'High',
@@ -26,6 +27,13 @@ const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
   low: 'Low',
   info: 'Info',
 };
+
+type Note = { ok: boolean; text: string } | null;
+
+/** The notes of the cards without the entry of a deleted rule. */
+export function withoutNote(notes: Record<string, Note>, id: string): Record<string, Note> {
+  return Object.fromEntries(Object.entries(notes).filter(([k]) => k !== id));
+}
 
 const toText = (v: unknown) => (typeof v === 'number' ? String(v) : '');
 
@@ -76,12 +84,15 @@ function DemandRuleCard({
   readOnly,
   note,
   setNote,
+  onDeleted,
 }: {
   rule: AlarmRuleV2Dto;
   scopeName: string;
   /** Saved / error message, kept by the section: the card remounts when a save bumps its revision. */
   note: { ok: boolean; text: string } | null;
   setNote: (n: { ok: boolean; text: string } | null) => void;
+  /** The rule is gone: the section drops its note. */
+  onDeleted: () => void;
   index: HierarchyIndex | null;
   readOnly: string | null;
 }) {
@@ -94,6 +105,10 @@ function DemandRuleCard({
   const [high, setHigh] = useState(toText(rule.doc['highPct']));
   const [source, setSource] = useState<DemandSourceValue>(initialSource);
   const [srcErr, setSrcErr] = useState<string | null>(null);
+  /** The first edit after a save or an error clears the card's note. */
+  const touch = () => {
+    if (note) setNote(null);
+  };
 
   const warnN = parsePct(warn);
   const highN = parsePct(high);
@@ -153,9 +168,16 @@ function DemandRuleCard({
     },
   });
   const del = useMutation({
-    mutationFn: () => api.deleteAlarmRule(rule.id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['alarms'] }),
-    onError: (e) => setNote({ ok: false, text: errorText(e) }),
+    mutationFn: () => api.deleteAlarmRule(rule.id, rule.revision),
+    onSuccess: () => {
+      onDeleted();
+      void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
+    onError: (e) => {
+      setNote({ ok: false, text: errorText(e) });
+      if (e instanceof ApiError && e.status === 409)
+        void qc.invalidateQueries({ queryKey: ['alarms'] });
+    },
   });
 
   const submit = (e: FormEvent) => {
@@ -184,7 +206,10 @@ function DemandRuleCard({
               type="checkbox"
               checked={enabled}
               disabled={!!readOnly}
-              onChange={(e) => setEnabled(e.target.checked)}
+              onChange={(e) => {
+                touch();
+                setEnabled(e.target.checked);
+              }}
               className="h-4 w-4 accent-[var(--brand)]"
             />
             Rule is on
@@ -194,14 +219,20 @@ function DemandRuleCard({
               value={name}
               readOnly={!!readOnly}
               maxLength={120}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                touch();
+                setName(e.target.value);
+              }}
             />
           </Field>
           <Field label="Priority">
             <Select
               value={priority}
               disabled={!!readOnly}
-              onChange={(e) => setPriority(e.target.value as AlarmPriorityV2)}
+              onChange={(e) => {
+                touch();
+                setPriority(e.target.value as AlarmPriorityV2);
+              }}
             >
               {ALARM_PRIORITIES_V2.map((p) => (
                 <option key={p} value={p}>
@@ -220,7 +251,10 @@ function DemandRuleCard({
               value={warn}
               readOnly={!!readOnly}
               placeholder="Automatic"
-              onChange={(e) => setWarn(e.target.value)}
+              onChange={(e) => {
+                touch();
+                setWarn(e.target.value);
+              }}
             />
           </Field>
           <Field
@@ -233,13 +267,17 @@ function DemandRuleCard({
               value={high}
               readOnly={!!readOnly}
               placeholder="Automatic"
-              onChange={(e) => setHigh(e.target.value)}
+              onChange={(e) => {
+                touch();
+                setHigh(e.target.value);
+              }}
             />
           </Field>
         </div>
         <DemandSourceField
           value={source}
           onChange={(v) => {
+            touch();
             setSource(v);
             setSrcErr(null);
           }}
@@ -267,16 +305,13 @@ function DemandRuleCard({
           >
             {save.isPending ? 'Saving...' : 'Save rule'}
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => del.mutate()}
-            disabled={del.isPending}
+          <DeleteRuleButton
+            ruleLabel={`The demand rule "${rule.name}" (${scopeName})`}
+            ariaLabel={`Delete demand rule: ${label}`}
+            pending={del.isPending}
             disabledReason={readOnly ?? undefined}
-            aria-label={`Delete demand rule: ${label}`}
-          >
-            Delete rule
-          </Button>
+            onConfirm={() => del.mutate()}
+          />
         </div>
       </form>
     </Panel>
@@ -463,6 +498,7 @@ export function DemandRulesSection({
           readOnly={readOnly}
           note={notes[r.id] ?? null}
           setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
+          onDeleted={() => setNotes((m) => withoutNote(m, r.id))}
         />
       ))}
       <AddDemandRule siteId={siteId} nodes={nodes} index={index} readOnly={readOnly} />

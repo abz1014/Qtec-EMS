@@ -1,11 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmRuleV2Dto } from '@qtech-ems/contracts';
-import { mockRules } from '@/shared/api/mock/alarms';
+import { mockRules, setMockRules } from '@/shared/api/mock/alarms';
 import { mockRuleDocs } from '@/shared/api/mock/alarmRuleDocs';
 import { json } from '@/shared/api/mock/handlers/types';
 import { backend, wrap } from '../testBackend';
 import { AlarmRulesPage } from './AlarmRulesPage';
+import { withoutNote } from './DemandRules';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
@@ -15,6 +16,18 @@ const off = (el: HTMLElement) =>
 
 const card = () =>
   screen.findByRole('region', { name: 'Demand rule Site demand (MDI), Whole site' });
+/** Replaces the mock hierarchy (the revision is 1 after `backend`). */
+async function putTree(nodes: Record<string, unknown>[]) {
+  const res = await fetch('/api/v1/hierarchy', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'If-Match': '1' },
+    body: JSON.stringify({
+      siteId: 'site1',
+      nodes: nodes.map((n) => ({ deviceId: null, isTotal: false, ...n })),
+    }),
+  });
+  expect(res.status).toBe(200);
+}
 const optionNames = (sel: HTMLElement) =>
   within(sel)
     .getAllByRole('option')
@@ -41,7 +54,15 @@ describe('demand source on the alarm rules page', () => {
       'Main Incomer',
       'Compressor Room',
       'HVAC Plant',
+      'Workshop',
     ]);
+    // a whole-site rule also offers the live meters nobody placed in the tree, under their own heading
+    const group = within(picker).getByRole('group', { name: 'Unassigned' });
+    expect(
+      within(group)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Workshop']);
     const save = within(c).getByRole('button', { name: /Save demand rule/ });
     expect(off(save)).toBe(true);
     fireEvent.change(picker, { target: { value: 'mtr-11' } });
@@ -194,31 +215,45 @@ describe('demand source on the alarm rules page', () => {
     expect(within(await card()).queryByText('Not being checked.')).toBeNull();
   });
 
-  it('shows unresolvedReason on the site demand rule row of the W5 list', async () => {
+  it('shows unresolvedReason on the W5 site demand row when no incomer measures the site', async () => {
     const reason = 'no incomer (Total meter) measures the rule node';
-    const legacy = mockRules().find((r) => r.kind === 'demand_mdi')!;
-    const { qc } = backend('engineer', (method, path, _b, _h) =>
-      method === 'GET' && path === '/alarms/rules' ? undefined : undefined,
-    );
-    const orig = globalThis.fetch;
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const res = await orig(input, init);
-      if (!String(input).includes('include=all')) return res;
-      const body = (await res.json()) as { rules: AlarmRuleV2Dto[] };
-      body.rules.push({
-        ...body.rules[0]!,
-        id: legacy.id,
-        legacy: true,
-        name: 'Demand',
-        unresolvedReason: reason,
-      });
-      return json(body);
-    });
+    const { qc } = backend('engineer');
+    await putTree([{ id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant' }]);
     wrap(qc, <AlarmRulesPage />);
     const row = await screen.findByRole('region', {
       name: 'Demand vs contract MDI rule, Whole site',
     });
     expect(within(row).getByText(reason, { exact: false })).toBeInTheDocument();
+    expect(within(await card()).getByText(reason, { exact: false })).toBeInTheDocument();
+  });
+
+  it('tells two meters with the same name apart by their parent path', async () => {
+    const { qc } = backend('engineer');
+    const meter = (id: string, parentId: string, deviceId: string) => ({
+      id,
+      parentId,
+      kind: 'meter',
+      name: 'Meter',
+      deviceId,
+      isTotal: false,
+    });
+    await putTree([
+      { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant' },
+      { id: 'l1', parentId: 'site1', kind: 'area', name: 'Line 1' },
+      { id: 'l2', parentId: 'site1', kind: 'area', name: 'Line 2' },
+      meter('m1', 'l1', 'mtr-10'),
+      meter('m2', 'l2', 'mtr-11'),
+    ]);
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
+    const picker = within(c).getByRole('combobox', { name: 'Meter' });
+    const names = optionNames(picker);
+    expect(names).toContain('Meter (Line 1)');
+    expect(names).toContain('Meter (Line 2)');
+    expect(names).not.toContain('Meter');
+    // a name that is unique stays as it is
+    expect(names).toContain('Workshop');
   });
 
   it('keeps "Saved." after the refetch returns revision 2 and the card remounts', async () => {
@@ -333,6 +368,96 @@ describe('demand source on the alarm rules page', () => {
     const { qc } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);
     expect(await screen.findByText(/turn it off to avoid duplicate alarms/)).toBeInTheDocument();
+  });
+
+  it('hides the duplicate-alarm hint when the W5 site demand rule is off', async () => {
+    const { qc } = backend('engineer');
+    mockRules().find((r) => r.kind === 'demand_mdi' && r.scopeNodeId === null)!.enabled = false;
+    wrap(qc, <AlarmRulesPage />);
+    await card();
+    expect(screen.queryByText(/turn it off to avoid duplicate alarms/)).toBeNull();
+  });
+
+  it('asks before deleting a demand rule and sends If-Match', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('button', { name: /Delete demand rule/ }));
+    const dlg = await screen.findByRole('dialog', { name: 'Delete this rule?' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.some((x) => x.method === 'DELETE')).toBe(false);
+    fireEvent.click(within(c).getByRole('button', { name: /Delete demand rule/ }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
+    );
+    await waitFor(() => expect(calls.some((x) => x.method === 'DELETE')).toBe(true));
+    const del = calls.find((x) => x.method === 'DELETE')!;
+    expect(del.path).toBe('/alarms/rules/mock-demand-site');
+    expect(del.headers.get('If-Match')).toBe('1');
+    await waitFor(() => expect(mockRuleDocs()).toHaveLength(0));
+  });
+
+  it('asks before deleting a W5 rule and sends If-Match', async () => {
+    const { qc, calls } = backend('engineer');
+    setMockRules([
+      ...mockRules(),
+      {
+        id: 'w5-util',
+        siteId: 'site1',
+        kind: 'voltage_ln',
+        scopeNodeId: 'util',
+        enabled: true,
+        priority: 'high',
+        params: { nominalV: null, tolPct: null },
+        raiseDelayS: 5,
+        clearDelayS: 10,
+        updatedAt: '2026-12-01T09:00:00.000Z',
+      },
+    ]);
+    wrap(qc, <AlarmRulesPage />);
+    const del = (await screen.findAllByRole('button', { name: /^Delete .* rule, / }))[0]!;
+    fireEvent.click(del);
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
+    );
+    await waitFor(() => expect(calls.some((x) => x.method === 'DELETE')).toBe(true));
+    expect(calls.find((x) => x.method === 'DELETE')!.headers.get('If-Match')).toBe('1');
+  });
+
+  it('shows the 409 text of a delete on a rule someone else changed', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    mockRuleDocs()[0]!.revision = 4; // changed behind the page's back
+    fireEvent.click(within(c).getByRole('button', { name: /Delete demand rule/ }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
+    );
+    expect(await screen.findByText(/current revision 4\); reload and retry/)).toBeInTheDocument();
+    expect(mockRuleDocs()).toHaveLength(1);
+  });
+
+  it('clears the Saved note and an error note on the first edit', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const before = await card();
+    fireEvent.change(within(before).getByRole('combobox', { name: 'Priority' }), {
+      target: { value: 'medium' },
+    });
+    fireEvent.click(within(before).getByRole('button', { name: /Save demand rule/ }));
+    await waitFor(() => expect(before.isConnected).toBe(false));
+    const after = await card();
+    expect(within(after).getByText('Saved.')).toBeInTheDocument();
+    fireEvent.change(within(after).getByRole('combobox', { name: 'Priority' }), {
+      target: { value: 'low' },
+    });
+    expect(within(after).queryByText('Saved.')).toBeNull();
+  });
+
+  it('drops the note of a deleted rule', () => {
+    const note = { ok: true, text: 'Saved.' };
+    expect(withoutNote({ a: note, b: note }, 'a')).toEqual({ b: note });
   });
 
   it('shows an error line when the demand rules cannot be loaded', async () => {
