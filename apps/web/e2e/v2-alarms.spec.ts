@@ -67,6 +67,20 @@ test.describe('alarms v2', () => {
     await expect(rows(page).filter({ hasText: 'Active' })).toHaveCount(0);
   });
 
+  test('History "All available" asks for an explicit from and lists alarms older than 24 h', async ({
+    page,
+  }) => {
+    await page.goto(`/alarms/history?${Q}`);
+    await expect(rows(page).first()).toBeVisible();
+    await page.getByLabel('Period').selectOption('last_24h');
+    await expect(page.getByLabel('Period')).toHaveValue('last_24h');
+    await expect.poll(async () => rows(page).count()).toBeGreaterThan(0);
+    const n24 = await rows(page).count();
+    // The mock answers like the API: `recent` without `from` is the last 24 h, so more rows prove `from` was sent.
+    await page.getByLabel('Period').selectOption('all');
+    await expect.poll(async () => rows(page).count()).toBeGreaterThan(n24);
+  });
+
   test('the other four pages', async ({ page }) => {
     await page.goto(`/alarms/history?${Q}`);
     await expect(

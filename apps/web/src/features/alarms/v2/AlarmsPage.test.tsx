@@ -176,7 +176,7 @@ describe('views', () => {
     expect(within(rowOf('c1')).getByText('Cleared')).toBeInTheDocument();
   });
 
-  it('History offers Monday-based periods and sends no "from" for All available', async () => {
+  it('History offers Monday-based periods and sends an explicit early "from" for All available', async () => {
     boot('operator', '/alarms/history');
     await screen.findByRole('heading', { level: 2, name: 'Alarm History' });
     const sel = await screen.findByLabelText('Period');
@@ -195,7 +195,9 @@ describe('views', () => {
     calls = [];
     fireEvent.change(sel, { target: { value: 'all' } });
     await waitFor(() => expect(calls.some((c) => c.path === '/alarms')).toBe(true));
-    expect(calls.find((c) => c.path === '/alarms')!.query.has('from')).toBe(false);
+    expect(calls.find((c) => c.path === '/alarms')!.query.get('from')).toBe(
+      '1970-01-01T00:00:00.000Z',
+    );
   });
 
   it('By Priority shows 30-day tiles and groups the table by priority', async () => {
