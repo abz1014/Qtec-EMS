@@ -98,7 +98,8 @@ test.describe('alarms v2', () => {
     await expect(page.locator('.alarms-chartbox .chart')).toBeVisible();
 
     await page.goto(`/alarms/events?${Q}`);
-    await expect(page.getByText('Communication failed: Cooling Fan B3')).toBeVisible();
+    // every comm_loss alarm of the meter is listed now (not only the last 24 h), so there can be several
+    await expect(page.getByText('Communication failed: Cooling Fan B3').first()).toBeVisible();
     await page.getByLabel('Event category').selectOption('Service');
     await expect(page.locator('.alarms-tl li')).not.toHaveCount(0);
   });
