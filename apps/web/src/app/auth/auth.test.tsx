@@ -184,7 +184,7 @@ describe('returnTo', () => {
       '/login',
       '/login?returnTo=/x',
     ])
-      expect(safeReturnTo(bad)).toBe('/dashboards');
+      expect(safeReturnTo(bad)).toBe('/');
   });
 });
 

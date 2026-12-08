@@ -1,6 +1,7 @@
 /**
  * Per-tab switch between the legacy screens (v1) and the redesign (v2). Owned by the scaffold task.
- * A tab flips to true in its cutover PR; the flags and this file go away in the last wave.
+ * Every tab is true since the Wave 3 cutover (X3.1b); the flags and this file go away in Wave 4.
+ * Rollback: set a tab back to false (see docs/redesign/cutover.md).
  *
  * `?ui=v2` / `?ui=v1` on any URL overrides every tab for this browser tab (kept in sessionStorage
  * so client-side navigation keeps it), which lets QA compare both. `?ui=reset` clears the override.
@@ -17,13 +18,13 @@ export type UiTab =
 
 export const UI_V2: Record<UiTab, boolean> = {
   'whats-new': true,
-  dashboards: false,
-  diagrams: false,
-  trends: false,
-  alarms: false,
-  reports: false,
-  'saved-reports': false,
-  setup: false,
+  dashboards: true,
+  diagrams: true,
+  trends: true,
+  alarms: true,
+  reports: true,
+  'saved-reports': true,
+  setup: true,
 };
 
 const KEY = 'qtech-ui';

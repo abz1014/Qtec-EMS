@@ -116,6 +116,27 @@ describe('DashboardRenderer', () => {
   it('an unregistered type renders an unavailable frame instead of crashing the dashboard', () => {
     fake();
     render(<DashboardRenderer doc={doc} now={NOW} />);
-    expect(screen.getByRole('article', { name: 'Third' })).toHaveTextContent('not available');
+    expect(screen.getByRole('article', { name: 'Third' })).toHaveTextContent(
+      'Shown in the new interface',
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('rollback: redesign gadget types (sankey, cost_total) render a neutral placeholder, no alert, no throw', () => {
+    fake();
+    const redesign = parseDashboardDoc({
+      id: 'r',
+      name: 'Copied from a system dashboard',
+      schemaVersion: 1,
+      gadgets: [
+        { id: 's', type: 'sankey', title: 'Energy flow', span: 6 },
+        { id: 'c', type: 'cost_total', title: 'Cost', span: 6 },
+      ],
+    });
+    expect(() => render(<DashboardRenderer doc={redesign} now={NOW} />)).not.toThrow();
+    for (const name of ['Energy flow', 'Cost'])
+      expect(screen.getByRole('article', { name })).toHaveTextContent('Shown in the new interface');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Could not load this gadget')).toBeNull();
   });
 });
