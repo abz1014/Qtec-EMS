@@ -38,10 +38,6 @@ import { incidentOfAlarm } from './incidentModel';
 import { withAlloff } from './mockAlloff';
 import { json, notFound, type MockHandler } from './types';
 
-/** The API's `formatIssues`: zod issues as "path: message", without the offending values. */
-const formatIssues = (err: { issues: { path: PropertyKey[]; message: string }[] }): string =>
-  err.issues.map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`).join('; ');
-
 const bad = (message: string, status = 400) =>
   json(
     { statusCode: status, error: status === 422 ? 'Unprocessable Entity' : 'Bad Request', message },
