@@ -92,12 +92,33 @@ test.describe('alarms: acknowledge (alarms.ack)', () => {
       const allowed = can(role, 'alarms.ack');
       // The demo data has six active alarms, one of them already acknowledged: a button for each of the other five.
       await expect(page.locator('.alarms-tbl .alarms-ack')).toHaveCount(1);
-      await expect(
-        page.locator('.alarms-tbl').getByRole('button', { name: /^Acknowledge/ }),
-      ).toHaveCount(allowed ? 5 : 0);
-      await expect(page.getByRole('button', { name: 'Acknowledge all shown' })).toHaveCount(
-        allowed ? 1 : 0,
-      );
+      // Roles without alarms.ack still see the controls, disabled, with the reason (as v1 does).
+      const REASON = 'Operators can acknowledge alarms';
+      const rowAcks = page.locator('.alarms-tbl').getByRole('button', { name: /^Acknowledge/ });
+      const ackAll = page.getByRole('button', { name: 'Acknowledge all shown' });
+      await expect(rowAcks).toHaveCount(5);
+      await expect(ackAll).toHaveCount(1);
+      if (allowed) {
+        await expect(rowAcks.first()).toBeEnabled();
+        await expect(ackAll).toBeEnabled();
+      } else {
+        for (const b of [...(await rowAcks.all()), ackAll]) {
+          await expect(b).toBeDisabled();
+          await expect(b).toHaveAttribute('title', REASON);
+        }
+        // The detail drawer of an unacknowledged alarm has its Acknowledge button too.
+        await page
+          .locator('.alarms-tbl tbody tr[data-id]')
+          .filter({ has: page.getByRole('button', { name: /^Acknowledge/ }) })
+          .first()
+          .locator('.alarms-msgbtn')
+          .click();
+        const drawerAck = page
+          .locator('.alarms-drawer')
+          .getByRole('button', { name: 'Acknowledge', exact: true });
+        await expect(drawerAck).toBeDisabled();
+        await expect(drawerAck).toHaveAttribute('title', REASON);
+      }
 
       // The API side of the same rule: the single and the bulk route answer 403 to a viewer.
       const list = (await call(page, 'GET', '/alarms?view=active')).body as {
