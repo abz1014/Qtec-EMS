@@ -18,6 +18,7 @@ Windows PowerShell 5.1 or later, Node 22, pnpm, Go, and the local PG17 test clus
 | `sql.ps1 <file.sql> \| -Query "..."`  | Read-only psql against `ems_x3q_p<N>` (asserted). `-Csv` for CSV.                                  |
 | `login-state.mjs`                     | Logs in as each role, writes `state-<role>.json` (Playwright storage state), checks `/auth/me`.    |
 | `role-replay.mjs`                     | One gated write per permission for each role; expects 403 or not, from the real permission matrix. |
+| `checks\*.sql`, `checks\README.md`      | Verified SQL for checkpoints A to F and meter rules M1 to M4, each tagged SQL-exact, SQL-tolerance or API-only. Run with `sql.ps1`. |
 | `common.ps1`                          | Shared helpers (not run directly). Nothing here dot-sources `demo-run\lib.ps1`.                    |
 
 Testers and fixers use only these wrappers, never the ones in `demo-run` (their defaults are port 5031 and `ems_demo`).
