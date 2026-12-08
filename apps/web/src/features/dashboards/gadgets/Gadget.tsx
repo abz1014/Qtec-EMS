@@ -69,7 +69,11 @@ function Unavailable({ gadget }: { gadget: GadgetDoc }) {
       title={gadget.title}
       periodLabel="—"
       subtitle={SITE_TIMEZONE}
-      status={{ state: 'error', message: `Gadget type "${gadget.type}" is not available.` }}
+      status={{
+        state: 'empty',
+        title: 'Shown in the new interface',
+        reason: `The "${gadget.type}" gadget is part of the new interface and is not shown here.`,
+      }}
     >
       {() => null}
     </GadgetFrame>

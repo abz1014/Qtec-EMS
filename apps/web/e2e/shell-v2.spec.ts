@@ -1,8 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { UI_V2 } from '../src/app/uiFlags';
 import { settle, watchPage } from './support/watch';
 
-// The redesign shell is opt-in (`?ui=v2`, kept in sessionStorage) until each tab's UI_V2 flag flips.
+// The redesign shell is the default since the cutover. `?ui=v1` (kept in sessionStorage) opens the legacy screens and
+// `?ui=reset` restores the default.
 const V2_ROUTES: [string, string][] = [
   ['/whats-new', "What's New"],
   ['/dashboards/plant-energy/summary?ui=v2', 'Plant Summary'],
@@ -26,6 +28,43 @@ test.describe('redesign shell', () => {
     }
     expect(seen.consoleEntries, 'console errors/warnings').toEqual([]);
     expect(seen.networkEntries, 'failed requests').toEqual([]);
+  });
+
+  test('with no query each top tab follows its flag; ?ui=v1 opens the old page and persists; ?ui=reset restores', async ({
+    page,
+  }) => {
+    // [path, flag, where the redesign lands]; a tab whose flag is off (a per-tab rollback) must open the legacy page.
+    const tabs: [string, keyof typeof UI_V2, string][] = [
+      ['/dashboards', 'dashboards', '/dashboards/plant-energy/summary'],
+      ['/diagrams', 'diagrams', '/diagrams/one-line'],
+      ['/trends', 'trends', '/trends/site-load'],
+      ['/alarms/active', 'alarms', '/alarms/active'],
+      ['/reports', 'reports', '/reports/energy-usage'],
+      ['/saved-reports', 'saved-reports', '/saved-reports'],
+      ['/setup', 'setup', '/setup'],
+    ];
+    for (const [from, flag, to] of tabs) {
+      await page.goto(from);
+      if (UI_V2[flag]) {
+        await expect(page.getByTestId('shell-v2'), from).toBeVisible();
+        await expect(page, from).toHaveURL(new RegExp(`${to}$`));
+      } else {
+        await expect(page.getByTestId('shell-v2'), from).toHaveCount(0);
+      }
+    }
+    await page.goto('/dashboards?ui=v1');
+    await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Plant Summary');
+    // The override persists for the browser tab: a later navigation with no query stays on v1.
+    await page.goto('/alarms/active');
+    await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    await page.goto('/dashboards?ui=reset');
+    if (UI_V2.dashboards) {
+      await expect(page.getByTestId('shell-v2')).toBeVisible();
+      await expect(page).toHaveURL(/\/dashboards\/plant-energy\/summary/);
+    } else {
+      await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+    }
   });
 
   test('top tabs and library navigate between real paths', async ({ page }) => {
@@ -82,10 +121,10 @@ test.describe('redesign shell', () => {
     );
   });
 
-  test('legacy shell is untouched without the flag', async ({ browser }) => {
+  test('legacy shell is untouched with ?ui=v1', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    await page.goto('/dashboards');
+    await page.goto('/dashboards?ui=v1');
     await expect(page.getByTestId('shell-v2')).toHaveCount(0);
     await expect(page.locator('main#main')).toBeVisible();
     await ctx.close();

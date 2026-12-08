@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
 import { ShellV2 } from './shell/ShellV2';
-import { isV2Path } from './uiFlags';
+import { isV2Path, isV2Tab, tabOfPath } from './uiFlags';
 
 // The legacy shell is being retired, so it stays out of the entry chunk (bundle budget, check:chunks).
 const ShellV1 = lazy(() => import('./ShellV1').then((m) => ({ default: m.ShellV1 })));
@@ -13,7 +13,10 @@ const ShellV1 = lazy(() => import('./ShellV1').then((m) => ({ default: m.ShellV1
  */
 export function Shell() {
   const { pathname, search } = useLocation();
-  if (isV2Path(pathname, search)) return <ShellV2 />;
+  // Paths outside every tab (`/`, unknown paths) follow the Dashboards flag, so they never load the legacy chunk in v2.
+  const v2 =
+    tabOfPath(pathname) === null ? isV2Tab('dashboards', search) : isV2Path(pathname, search);
+  if (v2) return <ShellV2 />;
   return (
     <Suspense fallback={<RouteSkeleton />}>
       <ShellV1 />

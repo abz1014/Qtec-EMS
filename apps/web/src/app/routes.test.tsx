@@ -26,7 +26,9 @@ vi.mock('@/features/diagrams/device/DevicePage', async () => {
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
+// These tests cover the legacy (v1) screens, which the cutover turned off by default: pin them with the tab override.
 function renderAt(path: string) {
+  if (!sessionStorage.getItem('qtech-ui')) sessionStorage.setItem('qtech-ui', 'v1');
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Signed in already (the sign-in flow itself is covered in auth/auth.test.tsx).
