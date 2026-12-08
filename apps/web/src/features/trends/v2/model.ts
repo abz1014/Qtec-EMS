@@ -1,4 +1,4 @@
-import { ALARM_TREND_PAD_MS, resolvePeriod, siteParts } from '@qtech-ems/contracts';
+import { ALARM_TREND_PAD_MS, resolvePeriod, siteMidnight, siteParts } from '@qtech-ems/contracts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -137,6 +137,122 @@ export function parseAlarmLink(search: string | URLSearchParams): AlarmLink {
       band = { from: window.from + ALARM_TREND_PAD_MS, to: window.to - ALARM_TREND_PAD_MS };
   }
   return { window, mark: markN, band };
+}
+
+/* ---------- legacy v1 links: /trends/power and /trends/energy keep their query through the redirect ---------- */
+
+/** v1 `qty` value -> v2 builder quantity key (`QTY` in TrendBuilder). */
+export const LEGACY_QTY: Readonly<Record<string, string>> = {
+  kw: 'kw',
+  v: 'vln',
+  a: 'i',
+  hz: 'hz',
+  pf: 'pf',
+};
+
+/** v1 `preset` value -> v2 period (`month` has no v2 id: it becomes the window from the month start). */
+export const LEGACY_PRESET: Readonly<Record<string, Exclude<TrendPeriodId, 'window'>>> = {
+  today: 'today',
+  yesterday: 'yesterday',
+  '7d': 'last_7d',
+  '30d': 'last_30d',
+};
+
+/** What a legacy link asks for. Every field is validated on its own; junk is ignored, never thrown. */
+export interface LegacyQuery {
+  /** Device ids from `meters`, de-duplicated, in link order; empty when absent. */
+  meters: string[];
+  /** Builder quantity key, or null when `qty` is absent or unknown. */
+  qty: string | null;
+  /** Period to open on, or null for the page default. */
+  period: TrendPeriodId | null;
+  /** Window for `period: 'window'`. */
+  window: { from: number; to: number } | null;
+  /** Notes about parts of the link that were not applied (shown on the page). */
+  notes: string[];
+}
+
+const parseInstant = (v: string | null): number | null => {
+  if (!v) return null;
+  const n = /^\d{10,}$/.test(v) ? Number(v) : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+};
+/** `YYYY-MM-DD` (a v1 date input) as site midnight; null for junk and for dates that do not exist (2026-02-31). */
+const dateInput = (v: string | null): number | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v ?? '');
+  if (!m) return null;
+  const ms = siteMidnight(+m[1]!, +m[2]! - 1, +m[3]!);
+  const p = siteParts(ms);
+  return p.y === +m[1]! && p.m === +m[2]! - 1 && p.d === +m[3]! ? ms : null;
+};
+const okWindow = (from: number, to: number) => to > from && to - from <= MAX_WINDOW_MS;
+
+/**
+ * Reads the query of an old link. `power` is `/trends/power` (`meters`, `qty`, and `at` (+/- 1 h) or ISO `from`
+ * and `to`); `energy` is `/trends/energy` (`meters`, `metric`, `preset`, and date-input `from`/`to` for
+ * `preset=custom`). A custom or month window becomes the v2 `'window'` period.
+ */
+export function parseLegacyQuery(
+  kind: 'power' | 'energy',
+  search: string | URLSearchParams,
+  now: number,
+): LegacyQuery {
+  const q = typeof search === 'string' ? new URLSearchParams(search) : search;
+  const out: LegacyQuery = { meters: [], qty: null, period: null, window: null, notes: [] };
+  const m = q.get('meters');
+  if (m)
+    out.meters = [
+      ...new Set(
+        m
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean),
+      ),
+    ];
+  const win = (from: number, to: number, what: string) => {
+    if (okWindow(from, to)) {
+      out.period = 'window';
+      out.window = { from, to };
+    } else out.notes.push(`The ${what} in the link is not usable, so the default period is shown.`);
+  };
+  if (kind === 'power') {
+    const qty = q.get('qty');
+    if (qty !== null && Object.hasOwn(LEGACY_QTY, qty)) out.qty = LEGACY_QTY[qty]!;
+    let at: number | null = null;
+    if (q.has('at')) {
+      at = parseInstant(q.get('at'));
+      if (at === null)
+        out.notes.push('The time in the link is not usable, so the default period is shown.');
+    }
+    if (at !== null) win(at - 3_600_000, at + 3_600_000, 'time');
+    else if (q.has('from') || q.has('to')) {
+      const from = parseInstant(q.get('from'));
+      const to = parseInstant(q.get('to'));
+      if (from !== null && to !== null) win(from, to, 'time window');
+      else
+        out.notes.push(
+          'The time window in the link is not usable, so the default period is shown.',
+        );
+    }
+    return out;
+  }
+  const metric = q.get('metric');
+  if (metric && metric !== 'e_act_del')
+    out.notes.push(
+      'Only active energy (e_act_del) is shown here, so the metric in the link is ignored.',
+    );
+  const preset = q.get('preset');
+  if (preset !== null && Object.hasOwn(LEGACY_PRESET, preset)) out.period = LEGACY_PRESET[preset]!;
+  else if (preset === 'month') {
+    const p = resolvePeriod('this_month', now).current;
+    win(p.from, Math.min(p.to, hourCeil(now)), 'month');
+  } else if (preset === 'custom') {
+    const a = dateInput(q.get('from'));
+    const b = dateInput(q.get('to'));
+    if (a !== null && b !== null) win(a, b + DAY, 'date range');
+    else out.notes.push('The dates in the link are not usable, so the default period is shown.');
+  }
+  return out;
 }
 
 /* ---------- series helpers ---------- */

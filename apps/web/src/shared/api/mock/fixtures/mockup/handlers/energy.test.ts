@@ -192,10 +192,22 @@ describe('fixture GET /data-health', () => {
     expect(h.pct).toBe(91);
     expect(h.devices).toHaveLength(11);
     expect(h.devices.map((x: { id: string }) => x.id)).not.toContain('m12');
-    expect(h.devices.find((x: { id: string }) => x.id === 'm06').pct).toBe(0);
+    // 6.8 h of an open outage in the 14 h of today up to the demo data's "now"
+    expect(h.devices.find((x: { id: string }) => x.id === 'm06').pct).toBeCloseTo(
+      100 * (1 - 6.8 / 14),
+      1,
+    );
     expect(h.devices.find((x: { id: string }) => x.id === 'm06').lastGood).toBe(
       isoOf(D.allMeters().find((m) => m.id === 'm06')!.lastSeen!),
     );
+  });
+
+  it('per-meter data health over 30 days is the mockup dq: Cooling Fan B3 98.6, Loading Dock 99.7, the rest 100', async () => {
+    const h = (await ask(healthHandler, '/data-health', period('last_30d').q))!.body;
+    const pct = (id: string) => h.devices.find((x: { id: string }) => x.id === id).pct;
+    expect(pct('m06')).toBeCloseTo(98.6, 1);
+    expect(pct('m11')).toBeCloseTo(99.7, 1);
+    expect(pct('m01')).toBe(100);
   });
 
   it('node scope, and a node with nothing to measure gives null with a reason', async () => {

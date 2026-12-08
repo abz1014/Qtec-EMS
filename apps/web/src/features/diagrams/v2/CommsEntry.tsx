@@ -1,6 +1,6 @@
-import { V2Placeholder } from '@/app/shell/V2Page';
+import { CommsPage } from './comms/CommsPage';
 
-/** Scaffold stub (X2.0). Owner: G3 (communications, wave 3). Replace the body; never re-create this file. */
+/** /diagrams/comms (G3b). Body only; the route and frame are the scaffold's. */
 export function CommsEntry() {
-  return <V2Placeholder />;
+  return <CommsPage />;
 }

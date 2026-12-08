@@ -9,6 +9,7 @@ import {
   type AlarmDto,
   type BalanceBucket,
   type EnergyBalance,
+  type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
 import { isCountedAd3 } from '@/shared/alarms/counts';
@@ -43,6 +44,10 @@ export function pointLabel(ts: number, resolution: '1m' | '1h' | '1d'): string {
   const mi = Math.floor((ts + SITE_OFFSET_MS) / 60_000) % 60;
   return `${day} ${p2(p.h)}:${p2(mi)}`;
 }
+
+/** "05 Dec 14:00": the mockup's event time (day padded), in site time. */
+export const eventTimeLabel = (ts: number): string =>
+  pointLabel(ts, '1m').replace(/^(\d) /, '0$1 ');
 
 /** "45 min" or "2 h 5 min". */
 export function fmtDuration(ms: number): string {
@@ -517,6 +522,83 @@ export function commEvents(items: readonly AlarmDto[], now: number): CommEvent[]
       };
     })
     .sort((a, b) => b.at - a.at);
+}
+
+/** One row of the Communication Events timeline: a communication-loss alarm or a system event. */
+export interface CommTimelineRow {
+  id: string;
+  at: number;
+  kind: 'comm' | 'system';
+  /** Communication loss only: the outage is still open. */
+  active: boolean;
+  /** Communication loss only: outage length so far (open) or until it cleared. */
+  durationMs: number | null;
+  deviceId: string | null;
+  /** The alarm's own text (communication loss) or the event text (system event). */
+  text: string;
+}
+
+const COMM_LOSS_TEXT = 'No response from meter (timeout)';
+
+/** Event feed items that are not communication entries: the communication alarms already carry those. */
+const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind);
+
+/**
+ * Communication Events (mockup): the period's communication-loss alarms and system events (device-event feed)
+ * merged into one list, newest first. An open outage's length is the alarm's `durationS` when the source gives
+ * one, else `now - start`.
+ */
+export function commTimeline(
+  alarms: readonly (AlarmDto & { durationS?: number | null })[],
+  events: readonly EventItem[],
+  now: number,
+  range: { from: number; to: number },
+): CommTimelineRow[] {
+  const inRange = (t: number) => Number.isFinite(t) && t >= range.from && t < range.to;
+  const rows: CommTimelineRow[] = [];
+  for (const a of alarms) {
+    if (a.kind !== 'comm_loss') continue;
+    const at = Date.parse(a.startedAt);
+    if (!inRange(at)) continue;
+    const active = a.state === 'active';
+    const end = a.clearedAt ? Date.parse(a.clearedAt) : now;
+    const msg = a.detail?.['message'];
+    rows.push({
+      id: a.id,
+      at,
+      kind: 'comm',
+      active,
+      durationMs: Math.max(0, active && a.durationS != null ? a.durationS * 1000 : end - at),
+      deviceId: a.deviceId,
+      text: typeof msg === 'string' && msg ? msg : COMM_LOSS_TEXT,
+    });
+  }
+  for (const e of events) {
+    if (!isSystemEvent(e)) continue;
+    const at = Date.parse(e.time);
+    if (!inRange(at)) continue;
+    const msg = e.detail?.['message'];
+    rows.push({
+      id: e.id,
+      at,
+      kind: 'system',
+      active: false,
+      durationMs: null,
+      deviceId: e.deviceId,
+      text: typeof msg === 'string' && msg ? msg : e.kind.replace(/_/g, ' '),
+    });
+  }
+  return rows.sort((a, b) => b.at - a.at);
+}
+
+/** Header numbers of the timeline: loss events, system events, longest outage (ms). */
+export function commTimelineCounts(rows: readonly CommTimelineRow[]) {
+  const loss = rows.filter((r) => r.kind === 'comm');
+  return {
+    loss: loss.length,
+    system: rows.length - loss.length,
+    longestMs: loss.reduce((m, r) => Math.max(m, r.durationMs ?? 0), 0),
+  };
 }
 
 /* ---------- Site Now ---------- */

@@ -21,20 +21,20 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
 
 /** Trends tab body in the redesign shell (T1): the five system line trends, Energy by Meter and the new-trend builder. */
 export function TrendsEntry() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const route = parseV2Route(pathname);
   const id = route?.id;
   if (route?.folder === 'my') return <SavedTrendEntry />;
   if (id === 'new')
     return (
       <Page title="New trend">
-        <TrendBuilder key="new" />
+        <TrendBuilder key={`new${search}`} />
       </Page>
     );
   if (id === 'energy-meter')
     return (
       <Page title="Energy by Meter">
-        <EnergyByMeter key="energy-meter" />
+        <EnergyByMeter key={`energy-meter${search}`} />
       </Page>
     );
   const def = id ? systemTrend(id) : undefined;

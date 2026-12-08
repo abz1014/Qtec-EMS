@@ -23,9 +23,9 @@ test.describe('alarms v2', () => {
     ).toBeVisible();
     await expect(rows(page)).toHaveCount(6);
     await expect(page.getByText('6 alarms')).toBeVisible();
-    await expect(page.getByText('H 3', { exact: true })).toBeVisible();
-    await expect(page.getByText('M 2', { exact: true })).toBeVisible();
-    await expect(page.getByText('L 3', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('H 3', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('M 2', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('L 3', { exact: true })).toBeVisible();
     const first = rows(page).first();
     await expect(first).toContainText('Voltage L-N low (phase B)');
     await expect(first).toContainText('216.2 V vs 218.5 V');
@@ -39,9 +39,9 @@ test.describe('alarms v2', () => {
     await expect(rows(page)).toHaveCount(6);
     // The mock stream opens after ~250 ms and its first frames used to replace the fixture counts.
     await page.waitForTimeout(3500);
-    await expect(page.getByText('H 3', { exact: true })).toBeVisible();
-    await expect(page.getByText('M 2', { exact: true })).toBeVisible();
-    await expect(page.getByText('L 3', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('H 3', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('M 2', { exact: true })).toBeVisible();
+    await expect(page.locator('#content').getByText('L 3', { exact: true })).toBeVisible();
   });
 
   test('acknowledge one alarm with a note, then everything shown at once', async ({ page }) => {

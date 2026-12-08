@@ -13,6 +13,9 @@ import {
   buildThd,
   buildThdMeters,
   commEvents,
+  commTimeline,
+  commTimelineCounts,
+  eventTimeLabel,
   countedByKind,
   fmtDuration,
   healthColour,
@@ -394,6 +397,87 @@ describe('data health and communication events', () => {
     expect(ev.map((e) => e.id)).toEqual(['open', 'old']);
     expect(ev[0]).toMatchObject({ active: true, durationMs: 5 * HOUR });
     expect(ev[1]).toMatchObject({ active: false, durationMs: 2 * HOUR });
+  });
+});
+
+describe('communication events timeline (merged list)', () => {
+  const NOW = DAY0 + 10 * HOUR;
+  const range = { from: DAY0 - 30 * 24 * HOUR, to: NOW };
+  const iso = (t: number) => new Date(t).toISOString();
+  const loss = (id: string, start: number, extra: object = {}) =>
+    ({
+      id,
+      kind: 'comm_loss',
+      state: 'cleared',
+      deviceId: 'm1',
+      startedAt: iso(start),
+      clearedAt: iso(start + 3 * HOUR),
+      detail: {},
+      ...extra,
+    }) as unknown as AlarmDto;
+  const ev = (id: string, t: number, kind = 'system', message = 'Backup completed') =>
+    ({ id, time: iso(t), deviceId: null, kind, detail: { message } }) as never;
+
+  it('merges communication-loss alarms and system events, newest first', () => {
+    const rows = commTimeline(
+      [
+        loss('a', DAY0 + 1 * HOUR),
+        loss('b', DAY0 + 6 * HOUR, { state: 'active', clearedAt: null }),
+      ],
+      [ev('e1', DAY0 + 4 * HOUR), ev('e2', DAY0 + 8 * HOUR, 'service_start', 'Collector started')],
+      NOW,
+      range,
+    );
+    expect(rows.map((r) => r.id)).toEqual(['e2', 'b', 'e1', 'a']);
+    expect(rows.map((r) => r.kind)).toEqual(['system', 'comm', 'system', 'comm']);
+    expect(rows[0]).toMatchObject({ text: 'Collector started', durationMs: null, active: false });
+    expect(rows[1]).toMatchObject({ active: true, durationMs: 4 * HOUR });
+    expect(rows[3]).toMatchObject({ active: false, durationMs: 3 * HOUR });
+  });
+
+  it('leaves out feed entries that the alarms already carry, other kinds of alarm and times outside the period', () => {
+    const rows = commTimeline(
+      [
+        loss('a', DAY0 + 1 * HOUR),
+        loss('v', DAY0 + 2 * HOUR, { kind: 'voltage_ln' }),
+        loss('old', range.from - HOUR),
+      ],
+      [
+        ev('c1', DAY0, 'comm_fail'),
+        ev('c2', DAY0, 'comm_restored'),
+        ev('c3', DAY0, 'comm_lost'),
+        ev('late', NOW + HOUR),
+      ],
+      NOW,
+      range,
+    );
+    expect(rows.map((r) => r.id)).toEqual(['a']);
+  });
+
+  it('uses the alarm durationS for an open outage when the source gives one', () => {
+    const [r] = commTimeline(
+      [loss('b', DAY0 + 6 * HOUR, { state: 'active', clearedAt: null, durationS: 6.8 * 3600 })],
+      [],
+      NOW,
+      range,
+    );
+    expect(r!.durationMs).toBe(6.8 * HOUR);
+  });
+
+  it('counts loss events, system events and the longest outage for the header', () => {
+    const rows = commTimeline(
+      [loss('a', DAY0), loss('b', DAY0 + 6 * HOUR, { state: 'active', clearedAt: null })],
+      [ev('e1', DAY0 + 1 * HOUR), ev('e2', DAY0 + 2 * HOUR), ev('e3', DAY0 + 3 * HOUR)],
+      NOW,
+      range,
+    );
+    expect(commTimelineCounts(rows)).toEqual({ loss: 2, system: 3, longestMs: 4 * HOUR });
+    expect(commTimelineCounts([])).toEqual({ loss: 0, system: 0, longestMs: 0 });
+  });
+
+  it('labels event times with a padded day like the mockup', () => {
+    expect(eventTimeLabel(DAY0 + 14 * HOUR + 5 * 60_000)).toBe('03 Dec 14:05');
+    expect(eventTimeLabel(DAY0 + 10 * 24 * HOUR)).toBe('13 Dec 00:00');
   });
 });
 

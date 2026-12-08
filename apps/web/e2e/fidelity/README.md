@@ -38,4 +38,4 @@ pnpm --filter @qtech-ems/web exec playwright test -c playwright.fidelity.config.
 
 It builds a `--mode mock` bundle, serves it with `vite preview` on `FIDELITY_PORT` (default 5304) and the mockup on `FIDELITY_MOCKUP_PORT` (default 5305). `FIDELITY_ROUTES=library-01,shell-topbar` runs a subset; `FIDELITY_REUSE=1` reuses a server you started. Reports and images land in `fidelity-report/` (`report.html`, `report.md`, `results.json`). The same files run through the CLI with `pnpm fidelity --app <url> --route-config apps/web/e2e/fidelity/routes`.
 
-CI job `fidelity` (web-ci.yml) is report-only until the first full page passes it: the check stays green and the report is the `fidelity-report` artifact.
+CI: job `fidelity` (web-ci.yml) blocks; the diff images are the `fidelity-report` artifact. Branch protection requires the always-reporting job `fidelity-gate`, not `fidelity`. See `docs/redesign/fidelity-gate.md` (required check, path filter, fallback rule, stability evidence).

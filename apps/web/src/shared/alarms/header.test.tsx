@@ -1,4 +1,6 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
+import { alarmsHandler } from '@/shared/api/mock/fixtures/mockup/handlers/alarms';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -50,32 +52,12 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('useHeaderAlarmCounts', () => {
-  const item = (priority: string, state: string, extra: object = {}) => ({
-    id: Math.random().toString(),
-    priority,
-    state,
-    acknowledgedAt: null,
-    ...extra,
-  });
-  // AD-B3: active or returned-to-normal-unacked count; acked normal, shelved, suppressed and info do not.
-  const polled = {
-    siteId: 's1',
-    counts: { high: 99, medium: 99, low: 99, unacknowledged: 0 },
-    items: [
-      item('high', 'active'),
-      item('high', 'active', { acknowledgedAt: 'x' }),
-      item('high', 'active', { suppressed: true }),
-      item('medium', 'cleared'),
-      item('medium', 'cleared', { acknowledgedAt: 'x' }),
-      item('low', 'active', { shelvedUntil: '2999-01-01T00:00:00Z' }),
-      item('info', 'active'),
-      item('low', 'active'),
-    ],
-  } as unknown as Awaited<ReturnType<typeof api.alarmsActive>>;
+  // The server's AD-B3 counts (GET /alarms/counts); the client does not recount a list.
+  const polled = { high: 2, medium: 1, low: 1, info: 1, unacked: 3, shelved: 1 };
   const POLLED = { high: 2, medium: 1, low: 1 };
 
   it('uses the SSE counts and does not request while the stream is up', async () => {
-    const spy = vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
+    const spy = vi.spyOn(api, 'alarmCounts').mockResolvedValue(polled);
     act(() => {
       alarmStore.getState().setSseUp(true);
       alarmStore.getState().setCounts(c(1, 2, 3));
@@ -86,15 +68,22 @@ describe('useHeaderAlarmCounts', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('falls back to GET /alarms/active while the stream is down', async () => {
-    vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
+  it('falls back to GET /alarms/counts while the stream is down', async () => {
+    vi.spyOn(api, 'alarmCounts').mockResolvedValue(polled);
     const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
     expect(result.current).toBeNull();
     await waitFor(() => expect(result.current).toEqual(POLLED));
   });
 
+  it('fixture mode, stream down: the header shows H3 / M2 / L3 (DEV-020)', async () => {
+    const fx = (await ask(alarmsHandler, '/alarms/counts', '?siteId=site1'))!.body;
+    vi.spyOn(api, 'alarmCounts').mockResolvedValue(fx);
+    const { result } = renderHook(() => useHeaderAlarmCounts('site1'), { wrapper: wrap(newQc()) });
+    await waitFor(() => expect(result.current).toEqual({ high: 3, medium: 2, low: 3 }));
+  });
+
   it('ignores stale pushed counts when the stream is down', async () => {
-    vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
+    vi.spyOn(api, 'alarmCounts').mockResolvedValue(polled);
     act(() => void alarmStore.getState().setCounts(c(9, 9, 9)));
     const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
     await waitFor(() => expect(result.current).not.toBeNull());
@@ -102,7 +91,7 @@ describe('useHeaderAlarmCounts', () => {
   });
 
   it('polls every 15 s while down and stops once SSE counts are back', async () => {
-    const spy = vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
+    const spy = vi.spyOn(api, 'alarmCounts').mockResolvedValue(polled);
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
     await act(async () => {
@@ -126,12 +115,6 @@ describe('useHeaderAlarmCounts', () => {
     });
     expect(spy).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
-  });
-
-  it('does not count info, shelved, suppressed or acknowledged-normal alarms (AD-B3)', async () => {
-    vi.spyOn(api, 'alarmsActive').mockResolvedValue(polled);
-    const { result } = renderHook(() => useHeaderAlarmCounts('s1'), { wrapper: wrap(newQc()) });
-    await waitFor(() => expect(result.current).toEqual(POLLED));
   });
 });
 

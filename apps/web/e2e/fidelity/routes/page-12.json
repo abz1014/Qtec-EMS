@@ -1,0 +1,6 @@
+{
+  "ref": "12",
+  "boxes": ["content", "grid-cell", "gadget", "gadget-header", "gadget-title"],
+  "mask": [".dg-ns"],
+  "note": "G3b Communications diagram. The second line of every node carries a last-seen clock time, so it is masked on both sides."
+}
