@@ -112,9 +112,11 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
       </span>
       <span
         className={`alarms-live${p.live ? ' on' : ''}`}
-        title={p.live ? 'Updates arrive live' : 'Refreshing every 15 s'}
+        title={
+          p.live ? 'Updates arrive live' : 'Polling every 15 s (the live stream is not connected)'
+        }
         role="img"
-        aria-label={p.live ? 'Live updates' : 'Refreshing every 15 seconds'}
+        aria-label={p.live ? 'Live updates' : 'Polling every 15 seconds'}
       >
         <i aria-hidden="true" />
       </span>

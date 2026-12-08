@@ -11,7 +11,7 @@ import {
   QUANTITY_TAGS,
   THD_TAGS,
   buildQuantity,
-  buildThd,
+  buildThdMeters,
   liveUnbalance,
   type QuantityModel,
 } from './model';
@@ -69,11 +69,9 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   const { names, query: devicesQ } = useDeviceNames();
   const live = useLiveOverview(5_000);
   const isThd = quantity === 'thd';
-  // THD reads the first resolved meter only: harmonic distortion is not additive across meters.
-  const ids = useMemo(
-    () => (sources.deviceIds ?? []).slice(0, isThd ? 1 : MAX_METERS),
-    [sources.deviceIds, isThd],
-  );
+  // Every quantity here, THD included, is intensive (never summed): one line per meter.
+  const total = sources.deviceIds?.length ?? 0;
+  const ids = useMemo(() => (sources.deviceIds ?? []).slice(0, MAX_METERS), [sources.deviceIds]);
   const reqs = useMemo(
     () =>
       ids.flatMap((deviceId) =>
@@ -89,11 +87,11 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   const range = { from: period.current.from, to: Math.min(period.current.to, period.now) };
   const q = useTrendBatch(reqs, ids.length ? range : null, { maxPoints: 800, refetchMs: 60_000 });
 
-  const model = useMemo<{ q: QuantityModel | null; measured: boolean } | null>(() => {
+  const model = useMemo<{ q: QuantityModel | null; notMeasured: string[] } | null>(() => {
     if (!q.data) return null;
     if (isThd) {
-      const t = buildThd(q.data, opts?.limit);
-      return { q: t.quantity, measured: t.measured };
+      const t = buildThdMeters(q.data, ids, names, opts?.limit);
+      return { q: t.quantity, notMeasured: t.notMeasured };
     }
     const label = ids.map((id) => names.get(id) ?? id);
     const single = ids.length === 1;
@@ -112,7 +110,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
         label.map((n) => (single ? title : `${title} ${n}`)),
         opts?.limit,
       ),
-      measured: true,
+      notMeasured: [],
     };
   }, [q.data, isThd, quantity, opts?.limit, ids, names]);
 
@@ -166,7 +164,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
   if (state?.kind === 'loading' || !model) return <OpsState kind="loading" />;
-  if (isThd && !model.measured) return <ThdNotMeasured />;
+  if (isThd && !model.q) return <ThdNotMeasured />;
   if (!model.q || model.q.categories.length === 0)
     return <OpsState kind="empty" message="No good readings for this period." />;
 
@@ -177,6 +175,20 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
       {!isThd && (
         <div className="op-now" {...(m.note ? { title: m.note } : {})}>
           Now: <b>{nowText ?? '—'}</b> <span>{names.get(first!) ?? first}, live</span>
+        </div>
+      )}
+      {model.notMeasured.length > 0 && (
+        <ul className="op-thd-missing" aria-label="Meters without THD">
+          {model.notMeasured.map((id) => (
+            <li key={id}>
+              <b>{names.get(id) ?? id}</b>: {NOT_MEASURED}
+            </li>
+          ))}
+        </ul>
+      )}
+      {total > MAX_METERS && (
+        <div className="op-now" role="note">
+          Showing {MAX_METERS} of {total} meters
         </div>
       )}
       <div className="op-pq-chart">

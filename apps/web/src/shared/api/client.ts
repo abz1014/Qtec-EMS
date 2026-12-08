@@ -274,11 +274,12 @@ export const api = {
     request<AlarmRulesResponse>('/alarms/rules', { siteId }, { signal }),
   createAlarmRule: (body: AlarmRuleCreate) =>
     request<AlarmRule>('/alarms/rules', undefined, send('POST', body)),
-  updateAlarmRule: (id: string, body: AlarmRuleUpdate) =>
+  /** `revision` goes in If-Match, so a rule someone else changed is not overwritten blindly. */
+  updateAlarmRule: (id: string, body: AlarmRuleUpdate, revision: number) =>
     request<AlarmRule>(`/alarms/rules/${enc(id)}`, undefined, {
       method: 'PUT',
       body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
     }),
   /** The v2 list: rule documents (demand rules with `doc.source`) and built-in rules, with `unresolvedReason`. */
   alarmRulesAll: (siteId?: string, signal?: AbortSignal) =>

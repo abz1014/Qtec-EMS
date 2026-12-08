@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { AlarmMiniTrend } from './AlarmMiniTrend';
 import { useAlarmDetail } from './hooks';
 import {
   CATEGORY_LABELS,
@@ -43,7 +44,7 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
   const detail = useAlarmDetail(alarm.id);
   const { pathname } = useLocation();
   const a = detail.data?.alarm ?? alarm;
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -53,7 +54,7 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
 
   const trend = trendWindowHref(a, 'drawer', now);
   return (
-    <aside
+    <div
       ref={ref}
       className="alarms-drawer"
       role="dialog"
@@ -127,6 +128,7 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
             </>
           )}
         </dl>
+        <AlarmMiniTrend alarm={a} now={now} />
         <h3>Transitions</h3>
         {detail.isPending ? (
           <p aria-busy="true">Loading...</p>
@@ -164,6 +166,6 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           </Link>
         )}
       </footer>
-    </aside>
+    </div>
   );
 }

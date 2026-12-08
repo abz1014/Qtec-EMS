@@ -1,0 +1,14 @@
+/* Drawer mini trend (B2.2r). Drawer-local: nothing here touches the alarm toolbar or table rules. */
+.alarms-drawer .amt h3 {
+  margin: 12px 0 6px;
+}
+.alarms-drawer .amt-chart {
+  width: 100%;
+  height: 170px;
+  min-width: 0;
+}
+.alarms-drawer .amt-note {
+  margin: 0;
+  padding: 10px 0;
+  color: var(--muted, #6b7280);
+}

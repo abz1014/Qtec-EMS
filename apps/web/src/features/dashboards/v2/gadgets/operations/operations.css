@@ -279,3 +279,14 @@
 .op-thd .g-badge {
   margin-bottom: 6px;
 }
+.op-thd-missing {
+  flex: none;
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.op-thd-missing b {
+  color: var(--ink);
+}
