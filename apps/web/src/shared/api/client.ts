@@ -296,8 +296,12 @@ export const api = {
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json', 'If-Match': String(revision) },
     }),
-  deleteAlarmRule: (id: string) =>
-    request<{ ok: boolean }>(`/alarms/rules/${enc(id)}`, undefined, send('DELETE')),
+  /** `revision` (when known) goes in If-Match, so a rule someone else changed is not deleted blindly. */
+  deleteAlarmRule: (id: string, revision?: number) =>
+    request<{ ok: boolean }>(`/alarms/rules/${enc(id)}`, undefined, {
+      ...send('DELETE'),
+      ...(revision === undefined ? {} : { headers: { 'If-Match': String(revision) } }),
+    }),
   events: (
     q: {
       deviceId?: string;

@@ -14,6 +14,8 @@ export interface HierarchyIndex {
   children: ReadonlyMap<string, readonly HierarchyNode[]>;
   root: HierarchyNode | null;
   retiredDeviceIds: ReadonlySet<string>;
+  /** Live devices that are not placed in the tree. */
+  unassigned: readonly { id: string; name: string }[];
   deviceNames: ReadonlyMap<string, string>;
 }
 
@@ -38,6 +40,7 @@ export function indexHierarchy(h: HierarchyResponse): HierarchyIndex {
     children,
     root,
     retiredDeviceIds: new Set(h.retired.map((r) => r.id)),
+    unassigned: h.unassigned.filter((d) => !h.retired.some((r) => r.id === d.id)),
     deviceNames,
   };
 }
