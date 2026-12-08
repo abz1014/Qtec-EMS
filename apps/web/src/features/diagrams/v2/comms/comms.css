@@ -1,4 +1,10 @@
 /* Communications diagram (port of the mockup's css/views/diagrams.css "communications", .dg- names kept for fidelity). */
+.dg-comms,
+.cm-legend,
+.cm-tree {
+  /* AA for graphics: #c98c14 is 2.9:1 on white, this is 4.2:1 */
+  --cm-warn: #a87000;
+}
 .dg-comms-body {
   display: flex;
   flex-direction: column;
@@ -46,7 +52,7 @@
   stroke: var(--ok);
 }
 .dg-comms .dg-node.warn .cm-frame {
-  stroke: var(--warn);
+  stroke: var(--cm-warn);
   fill: #fffaf0;
 }
 .dg-comms .dg-node.bad .cm-frame {
@@ -63,7 +69,10 @@
   fill: var(--ok);
 }
 .cm-ico.warn circle:first-child {
-  fill: var(--warn);
+  fill: var(--cm-warn);
+}
+.cm-ico.idle circle:first-child {
+  fill: #6b7480;
 }
 .cm-ico.bad circle:first-child {
   fill: var(--bad);
@@ -118,24 +127,26 @@
   stroke: var(--ok);
 }
 .dg-comms .dg-link.warn {
-  stroke: var(--warn);
+  stroke: var(--cm-warn);
+}
+.dg-comms .dg-link.idle {
+  stroke: #aeb6bf;
 }
 .dg-comms .dg-link.bad {
   stroke: var(--bad);
   stroke-dasharray: 6 4;
 }
-.dg-comms .cm-meter {
-  cursor: pointer;
-  outline: none;
-}
 .dg-comms .cm-meter:hover .cm-frame {
   stroke-width: 2.4;
 }
+.dg-comms .cm-link {
+  outline: none;
+  cursor: pointer;
+}
 .dg-comms .cm-hit {
   fill: transparent;
-  outline: none;
 }
-.dg-comms .cm-hit:focus-visible {
+.dg-comms .cm-link:focus-visible .cm-hit {
   stroke: var(--info);
   stroke-width: 3;
 }
@@ -251,17 +262,4 @@
 .cm-tree-tag.offline {
   color: var(--bad-text);
   border-color: #efbcbc;
-}
-
-/* visually hidden page heading (the card title is an h2) */
-.cm-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
 }

@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { StatusIcon } from './CommsDiagram';
+import { StatusIcon, type IconKind } from './CommsDiagram';
 import {
   LEVEL_WORD,
   endpointText,
@@ -9,7 +9,7 @@ import {
   type CommsModel,
 } from './model';
 
-function Icon({ kind, hatched }: { kind: 'ok' | 'warn' | 'bad'; hatched?: boolean }) {
+function Icon({ kind, hatched }: { kind: IconKind; hatched?: boolean }) {
   return (
     <svg
       className={`cm-tree-ico${hatched ? ' hatched' : ''}`}
@@ -27,7 +27,7 @@ interface TreeNode {
   id: string;
   title: string;
   sub: string;
-  icon: 'ok' | 'warn' | 'bad';
+  icon: IconKind;
   hatched?: boolean;
   tag?: string;
   tagKind?: string;
@@ -36,7 +36,7 @@ interface TreeNode {
   children?: TreeNode[];
 }
 
-const levelIcon = (l: CommsLevel): 'ok' | 'warn' | 'bad' => l;
+const levelIcon = (l: CommsLevel): IconKind => l;
 
 function deviceNode(d: CommsDevice): TreeNode {
   return {
@@ -75,7 +75,7 @@ export function treeOf(model: CommsModel): TreeNode {
       {
         id: 'collector',
         title: 'Collector',
-        sub: model.collector.sub,
+        sub: `${model.collector.sub} · ${model.collector.applied}`,
         icon: levelIcon(model.collector.level),
         hatched: model.collector.level === 'bad',
         tag: LEVEL_WORD[model.collector.level],
@@ -101,6 +101,23 @@ export function CommsTree({
   const uid = useId().replace(/:/g, '');
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState('server');
+  const parents = useRef(new Map<string, string | null>());
+  const tree = useMemo(() => treeOf(model), [model]);
+  // Always keep a tab stop: when the active node is gone (collapsed under a closed parent, or no longer in the
+  // data) the nearest visible ancestor takes it, and the root as the last resort.
+  const current = useMemo(() => {
+    const parent = parents.current; // also remembers nodes that have since left the data
+    const visible = new Set<string>();
+    const walk = (n: TreeNode, pid: string | null, shown: boolean) => {
+      parent.set(n.id, pid);
+      if (shown) visible.add(n.id);
+      for (const c of n.children ?? []) walk(c, n.id, shown && !closed.has(n.id));
+    };
+    walk(tree, null, true);
+    let id: string | null = active;
+    while (id !== null && !visible.has(id)) id = parent.get(id) ?? null;
+    return id ?? tree.id;
+  }, [tree, closed, active]);
 
   const rows = () =>
     Array.from(root.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
@@ -167,8 +184,9 @@ export function CommsTree({
     const hasKids = !!n.children?.length;
     const isOpen = !closed.has(n.id);
     const gid = `${uid}-g${seq++}`;
-    // The treeitem is the row only; its group is a sibling that the row owns (aria-owns). That keeps the
-    // item's name to its own text, which axe's label-content-name-mismatch rule needs.
+    // The treeitem is its row only and owns its group (aria-owns), so its name is its own text. The APG nested
+    // form (group inside the item, named by aria-labelledby) fails axe label-content-name-mismatch on every
+    // parent, because the visible text then includes all descendants.
     return (
       <li key={n.id} role="none">
         <div
@@ -178,7 +196,7 @@ export function CommsTree({
           aria-level={level}
           aria-expanded={hasKids ? isOpen : undefined}
           aria-owns={hasKids && isOpen ? gid : undefined}
-          tabIndex={active === n.id ? 0 : -1}
+          tabIndex={current === n.id ? 0 : -1}
           className={`cm-tree-item${n.deviceId ? ' meter' : ''}${n.hatched ? ' off' : ''}`}
           onFocus={(e) => {
             if (e.target === e.currentTarget) setActive(n.id);
@@ -215,7 +233,7 @@ export function CommsTree({
       className="cm-tree"
       data-testid="comms-tree"
     >
-      {render(treeOf(model), 1, null)}
+      {render(tree, 1, null)}
     </ul>
   );
 }

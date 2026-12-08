@@ -105,6 +105,17 @@ describe('mock topology handler', () => {
     }
   });
 
+  it('?mockTopology=fallback answers like the real API today: unknown type, no endpoint, source devices', async () => {
+    sessionStorage.setItem('ems.mock.topology', '1');
+    try {
+      const t = (await ask()).body as TopologyDto;
+      expect(t.source).toBe('devices');
+      expect(t.connections.every((c) => c.type === 'unknown' && c.endpoint === null)).toBe(true);
+    } finally {
+      sessionStorage.removeItem('ems.mock.topology');
+    }
+  });
+
   it('unknown site is 404', async () => {
     expect((await ask('/topology', '?siteId=nope')).status).toBe(404);
   });

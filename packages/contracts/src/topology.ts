@@ -3,21 +3,11 @@
  * Meter-agnostic: built from the site's devices, hierarchy and the newest config revision, never from names.
  */
 /** The collector's connection types; `unknown` when the configuration does not say. */
-export const TOPOLOGY_CONNECTION_TYPES = [
-  "modbus_tcp",
-  "modbus_rtu",
-  "modbus_rtu_over_tcp",
-  "unknown",
-] as const;
+export const TOPOLOGY_CONNECTION_TYPES = ["modbus_tcp", "modbus_rtu", "modbus_rtu_over_tcp", "unknown"] as const;
 export type TopologyConnectionType = (typeof TOPOLOGY_CONNECTION_TYPES)[number];
 
 /** Worst-first is the reverse of this list: good < bad_value < config_error < comm_fail. */
-export const TOPOLOGY_QUALITIES = [
-  "good",
-  "bad_value",
-  "config_error",
-  "comm_fail",
-] as const;
+export const TOPOLOGY_QUALITIES = ["good", "bad_value", "config_error", "comm_fail"] as const;
 export type TopologyQuality = (typeof TOPOLOGY_QUALITIES)[number];
 
 /**

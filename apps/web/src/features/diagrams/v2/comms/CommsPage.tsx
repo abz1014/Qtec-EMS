@@ -28,14 +28,19 @@ export function useNarrow(): boolean {
   return narrow;
 }
 
-/** Ids the live stream reports offline, as one string so a value tick does not rebuild the model. */
+/**
+ * Ids the live stream reports offline, as one string so a value tick does not rebuild the model. Empty unless
+ * the stream is connected: while it is down or reconnecting its flags are stale and are ignored.
+ */
 function useOfflineSignature(): string {
   return useLiveStore((s) =>
-    Object.entries(s.devices)
-      .filter(([, d]) => !d.online)
-      .map(([id]) => id)
-      .sort()
-      .join('\n'),
+    s.status !== 'live'
+      ? ''
+      : Object.entries(s.devices)
+          .filter(([, d]) => !d.online)
+          .map(([id]) => id)
+          .sort()
+          .join('\n'),
   );
 }
 
@@ -112,7 +117,7 @@ export function CommsPage() {
 
   return (
     <>
-      <h1 className="cm-sr">Communications</h1>
+      <h1 className="sr-only">Communications</h1>
       <div
         className="ems-grid"
         style={{

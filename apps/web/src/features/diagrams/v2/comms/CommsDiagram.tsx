@@ -1,7 +1,9 @@
 import { memo, useId } from 'react';
-import type { KeyboardEvent } from 'react';
-import { GEO, layoutOf, type Rect } from './layout';
+import { useHref } from 'react-router-dom';
+import type { MouseEvent } from 'react';
+import { GEO, layoutOf, titleRoom, type Rect } from './layout';
 import {
+  LEVEL_WORD,
   TYPE_DASH,
   connectionLabel,
   deviceLabel,
@@ -15,20 +17,16 @@ import {
 import './comms.css';
 
 /** Status icon centred at (cx, cy): a check, or "!" (amber = attention, red = offline). Drawn as paths, not text. */
-export function StatusIcon({
-  cx,
-  cy,
-  kind,
-}: {
-  cx: number;
-  cy: number;
-  kind: 'ok' | 'warn' | 'bad';
-}) {
+export type IconKind = 'ok' | 'warn' | 'bad' | 'idle';
+
+export function StatusIcon({ cx, cy, kind }: { cx: number; cy: number; kind: IconKind }) {
   return (
     <g className={`cm-ico ${kind}`} aria-hidden="true">
       <circle cx={cx} cy={cy} r={7} />
       {kind === 'ok' ? (
         <path d={`M${cx - 3.4} ${cy + 0.2}l2.4 2.5 4.4-5`} />
+      ) : kind === 'idle' ? (
+        <path d={`M${cx - 3.2} ${cy}H${cx + 3.2}`} />
       ) : (
         <>
           <path d={`M${cx} ${cy - 3.8}V${cy + 0.9}`} />
@@ -39,7 +37,7 @@ export function StatusIcon({
   );
 }
 
-const iconKind = (s: CommsStatus): 'ok' | 'warn' | 'bad' =>
+const iconKind = (s: CommsStatus): IconKind =>
   s === 'ok' ? 'ok' : s === 'attention' ? 'warn' : 'bad';
 
 interface NodeProps {
@@ -49,7 +47,7 @@ interface NodeProps {
   sub: string;
   /** Frame state (the mockup's ok / warn / bad). */
   level: CommsLevel;
-  icon: 'ok' | 'warn' | 'bad';
+  icon: IconKind;
   tag?: string;
   tagKind?: 'ok' | 'warn' | 'bad' | 'type';
   hatch?: string;
@@ -86,12 +84,7 @@ function NodeBody({
       )}
       <StatusIcon cx={r.x + 14} cy={r.y + 16} kind={icon} />
       {/* a nested svg clips a long name to the room left of the tag, and the full text stays readable */}
-      <svg
-        x={r.x + 26}
-        y={r.y}
-        width={Math.max(20, r.w - 26 - (tag ? tag.length * 6.4 + 18 : 8))}
-        height={26}
-      >
+      <svg x={r.x + 26} y={r.y} width={titleRoom(r.w, tag)} height={26}>
         <text className="dg-t dg-nt" x={0} y={20} aria-hidden={hideText || undefined}>
           {title}
         </text>
@@ -126,11 +119,12 @@ const Meter = memo(function Meter({
   onOpen: (id: string) => void;
 }) {
   const level: CommsLevel = d.status === 'offline' ? 'bad' : 'ok';
-  const keyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onOpen(d.id);
-    }
+  const href = useHref(`/diagrams/device/${encodeURIComponent(d.id)}`);
+  // a plain left click navigates in-app; a modified click or middle click is left to the browser (new tab)
+  const click = (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpen(d.id);
   };
   return (
     <g
@@ -142,6 +136,7 @@ const Meter = memo(function Meter({
         hideText
         r={r}
         title={d.name}
+        fullTitle={d.name}
         sub={d.sub}
         level={level}
         icon={iconKind(d.status)}
@@ -149,21 +144,17 @@ const Meter = memo(function Meter({
         tagKind={d.status === 'offline' ? 'bad' : 'warn'}
         hatch={d.status === 'offline' ? hatch : undefined}
       />
-      {/* the link is a transparent rect over the node: it holds no text, so its aria-label never mismatches it */}
-      <rect
-        className="cm-hit"
+      {/* a real link over the node: a transparent rect, no text, so its aria-label never mismatches. Enter
+          follows it; Space does not (links are not buttons). */}
+      <a
+        className="cm-link"
+        href={href}
         data-testid={`comms-link-${d.id}`}
-        x={r.x}
-        y={r.y}
-        width={r.w}
-        height={r.h}
-        rx={6}
-        tabIndex={0}
-        role="link"
         aria-label={deviceLabel(d)}
-        onClick={() => onOpen(d.id)}
-        onKeyDown={keyDown}
-      />
+        onClick={click}
+      >
+        <rect className="cm-hit" x={r.x} y={r.y} width={r.w} height={r.h} rx={6} />
+      </a>
     </g>
   );
 });
@@ -227,7 +218,7 @@ export const CommsDiagram = memo(function CommsDiagram({ model, onOpen }: CommsD
               className={`dg-link ${c.level}`}
               d={b.path}
               data-type={c.type}
-              strokeDasharray={dash || undefined}
+              style={{ strokeDasharray: dash || 'none' }}
             />
             {c.devices.map((d, j) => (
               <path
@@ -249,13 +240,14 @@ export const CommsDiagram = memo(function CommsDiagram({ model, onOpen }: CommsD
       <g
         className={`dg-node ${model.collector.level}`}
         role="group"
-        aria-label={`Collector, ${model.collector.level === 'ok' ? 'online' : model.collector.level === 'warn' ? 'degraded' : 'offline'}, ${model.collector.sub}`}
+        aria-label={`Collector, ${LEVEL_WORD[model.collector.level]}, ${model.collector.sub}. ${model.collector.applied}`}
         data-testid="comms-collector"
         data-level={model.collector.level}
       >
         <NodeBody
           r={L.collector}
           title="Collector"
+          fullTitle={`Collector (${model.collector.applied})`}
           sub={model.collector.sub}
           level={model.collector.level}
           icon={
@@ -287,8 +279,8 @@ export const CommsDiagram = memo(function CommsDiagram({ model, onOpen }: CommsD
                 fullTitle={connTitle(c)}
                 sub={c.sub}
                 level={c.level}
-                icon={c.level === 'ok' ? 'ok' : c.level === 'warn' ? 'warn' : 'bad'}
-                tag={c.typeLabel}
+                icon={c.level}
+                tag={c.typeTag}
                 tagKind="type"
                 hatch={c.level === 'bad' ? patId : undefined}
               />

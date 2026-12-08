@@ -79,7 +79,28 @@ function endpointFor(index: number, type: TopologyConnectionDto['type']) {
   };
 }
 
+const FALLBACK_KEY = 'ems.mock.topology';
+
+/**
+ * `?mockTopology=fallback` (kept for the tab; `?mockTopology=config` clears it) makes the mock answer like the real
+ * API does today: no `connections[]` in the configuration, so every connection is `unknown` with no endpoint.
+ */
+function fallbackMode(): boolean {
+  try {
+    const q = new URLSearchParams(location.search).get('mockTopology');
+    if (q === 'fallback') sessionStorage.setItem(FALLBACK_KEY, '1');
+    else if (q === 'config') sessionStorage.removeItem(FALLBACK_KEY);
+    return sessionStorage.getItem(FALLBACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// read once at load, before any redirect drops the query string
+fallbackMode();
+
 export function mockTopology(): TopologyDto {
+  const fallback = fallbackMode();
   const s = source();
   const nowMs = Date.parse(s.overview.generated_at);
   const seeEndpoint = roleAtLeast(currentMockRole(), 'engineer');
@@ -123,14 +144,18 @@ export function mockTopology(): TopologyDto {
 
   const connections: TopologyConnectionDto[] = [...byConnection.keys()].sort().map((id, i) => {
     // the mockup's connections are all Modbus TCP gateways; the engine mock cycles the types to show each line style
-    const type = isFixtureMode() ? 'modbus_tcp' : TOPOLOGY_CONNECTION_TYPES[i % 3]!;
+    const type = fallback
+      ? 'unknown'
+      : isFixtureMode()
+        ? 'modbus_tcp'
+        : TOPOLOGY_CONNECTION_TYPES[i % 3]!;
     const devices = byConnection
       .get(id)!
       .sort((a, b) => a.unitId - b.unitId || a.id.localeCompare(b.id));
     return {
       id,
       type,
-      endpoint: seeEndpoint ? endpointFor(i, type) : null,
+      endpoint: seeEndpoint && !fallback ? endpointFor(i, type) : null,
       online: devices.some((d) => d.online),
       devices,
     };
@@ -139,7 +164,7 @@ export function mockTopology(): TopologyDto {
   return {
     siteId: s.siteId,
     generatedAt: s.overview.generated_at,
-    source: 'config',
+    source: fallback ? 'devices' : 'config',
     server: { version: 'mock', online: true },
     collector: {
       online: connections.some((c) => c.online),

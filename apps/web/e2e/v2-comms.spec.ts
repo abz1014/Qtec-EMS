@@ -50,20 +50,22 @@ test.describe('v2 communications diagram', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(FIX);
     await settle(page);
-    const nodes = page.locator('.cm-hit');
+    const nodes = page.locator('a.cm-link');
     const n = await nodes.count();
     expect(n).toBe(11);
     for (let i = 0; i < n; i++) {
-      await expect(nodes.nth(i)).toHaveAttribute('tabindex', '0');
-      await expect(nodes.nth(i)).toHaveAttribute('role', 'link');
+      await expect(nodes.nth(i)).toHaveAttribute('href', /^\/diagrams\/device\//);
     }
     const id = (await nodes.nth(2).getAttribute('data-testid'))!.replace('comms-link-', '');
     await nodes.nth(2).focus();
+    // Space does not follow a link; Enter does
+    await page.keyboard.press('Space');
+    await expect(page).not.toHaveURL(/\/diagrams\/device\//);
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp(`/diagrams/device/${id}`));
     await page.goBack();
     await settle(page);
-    const hit5 = page.locator('.cm-hit').nth(5);
+    const hit5 = page.locator('a.cm-link').nth(5);
     const id2 = (await hit5.getAttribute('data-testid'))!.replace('comms-link-', '');
     await hit5.click();
     await expect(page).toHaveURL(new RegExp(`/diagrams/device/${id2}`));
@@ -122,6 +124,34 @@ test.describe('v2 communications diagram', () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
+    expect(await axe(page)).toEqual([]);
+  });
+
+  test('fallback grouping (type unknown, no endpoint): short tag, legend note, full name in the tree, axe clean', async ({
+    page,
+  }) => {
+    await freezeMockupClock(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(`${FIX}&mockTopology=fallback`);
+    await settle(page);
+    const svg = page.getByRole('group', { name: 'Communications diagram' });
+    await expect(svg).toBeVisible();
+    const conn = svg.locator('[data-testid^="comms-conn-"]').first();
+    await expect(conn).toHaveAttribute('data-type', 'unknown');
+    await expect(conn).toContainText('Type n/a');
+    // the connection name is not squeezed out by the tag
+    const room = Number(await conn.locator('svg').first().getAttribute('width'));
+    expect(room).toBeGreaterThan(80);
+    await expect(page.getByTestId('comms-note')).toContainText('does not report connection types');
+    await expect(page.getByTestId('comms-legend')).toContainText('Type not reported');
+    expect(await axe(page)).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const tree = page.getByRole('tree', { name: 'Communications' });
+    await expect(tree).toBeVisible();
+    const first = tree.locator('[data-tid^="conn:"]').first();
+    await expect(first).toContainText('GW-1');
+    await expect(first).toContainText('Type not reported');
     expect(await axe(page)).toEqual([]);
   });
 });

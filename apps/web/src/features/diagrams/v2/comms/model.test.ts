@@ -30,7 +30,7 @@ describe('comms model', () => {
     expect(buildCommsModel(t2, new Map([['dev-1-1', true]]), NOW).onlineCount).toBe(0);
   });
 
-  it('levels: all online ok, none online bad, empty connection warns; collector bad when nothing answers', () => {
+  it('levels: all online ok, none online bad; an empty connection is neutral and does not degrade the collector', () => {
     const t = genTopology(2, 2, { offline: (id) => id.startsWith('dev-2'), now: NOW });
     t.connections.push({
       id: 'empty',
@@ -40,10 +40,51 @@ describe('comms model', () => {
       devices: [],
     });
     const m = buildCommsModel(t, none, NOW);
-    expect(m.connections.map((c) => c.level)).toEqual(['ok', 'bad', 'warn']);
+    expect(m.connections.map((c) => c.level)).toEqual(['ok', 'bad', 'idle']);
     expect(m.connections[2]!.sub).toMatch(/No meters/);
+    expect(m.collector.level).toBe('warn'); // from the offline connection, not the empty one
+    const only = genTopology(1, 2, { now: NOW });
+    only.connections.push({
+      id: 'empty',
+      type: 'unknown',
+      endpoint: null,
+      online: false,
+      devices: [],
+    });
+    expect(buildCommsModel(only, none, NOW).collector.level).toBe('ok');
     const all = buildCommsModel(genTopology(1, 2, { offline: () => true, now: NOW }), none, NOW);
     expect(all.collector.level).toBe('bad');
+  });
+
+  it('the collector follows collector.online and shows configAppliedAt', () => {
+    const t = genTopology(1, 2, { now: NOW });
+    t.collector.online = false;
+    expect(buildCommsModel(t, none, NOW).collector.level).toBe('bad');
+    t.collector.online = true;
+    t.collector.configAppliedAt = new Date(NOW - 3_600_000).toISOString();
+    const m = buildCommsModel(t, none, NOW);
+    expect(m.collector.level).toBe('ok');
+    expect(m.collector.applied).toMatch(/^Configuration applied /);
+    t.collector.configAppliedAt = null;
+    expect(buildCommsModel(t, none, NOW).collector.applied).toBe('No configuration applied yet');
+  });
+
+  it('bad_value or config_error data is attention (reachable); comm_fail or no reading is offline', () => {
+    const t = genTopology(1, 4, { now: NOW });
+    const [a, b, c, d] = t.connections[0]!.devices;
+    for (const x of [a!, b!, c!, d!]) x.online = false;
+    a!.worstQuality = 'bad_value';
+    b!.worstQuality = 'config_error';
+    c!.worstQuality = 'comm_fail';
+    d!.worstQuality = null;
+    const m = buildCommsModel(t, none, NOW).connections[0]!.devices;
+    expect(m.map((x) => x.status)).toEqual(['attention', 'attention', 'offline', 'offline']);
+    expect(m[0]).toMatchObject({ tag: 'Bad value', online: true });
+    expect(m[1]!.tag).toBe('Config error');
+    // the stream reporting a loss still wins
+    expect(
+      buildCommsModel(t, new Map([['dev-1-1', false]]), NOW).connections[0]!.devices[0]!.status,
+    ).toBe('offline');
   });
 
   it('never-connected meter says so; types come from the data', () => {
@@ -53,6 +94,7 @@ describe('comms model', () => {
     expect(m.connections[0]!.devices[0]!.sub).toContain('never connected');
     expect(m.connections[0]!.typeLabel).toBe('Modbus RTU');
     expect(m.types).toEqual(['modbus_rtu']);
+    expect(m.connections[0]!.typeTag).toBe('Modbus RTU');
   });
 
   it('each connection type has its own line style and label', () => {

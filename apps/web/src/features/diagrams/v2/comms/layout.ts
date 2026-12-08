@@ -89,3 +89,7 @@ export function layoutComms(counts: readonly number[]): CommsLayout {
 
 export const layoutOf = (m: CommsModel): CommsLayout =>
   layoutComms(m.connections.map((c) => c.devices.length));
+
+/** Width left for a node's name beside its right-hand tag (the name is clipped to this). */
+export const titleRoom = (boxW: number, tag: string | undefined): number =>
+  Math.max(20, boxW - 26 - (tag ? tag.length * 6.4 + 18 : 8));

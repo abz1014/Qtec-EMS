@@ -4,13 +4,14 @@ import type {
   TopologyEndpoint,
   TopologyQuality,
 } from '@qtech-ems/contracts';
-import { fmtSiteTime } from '@/shared/lib/time';
+import { fmtSiteDateTime, fmtSiteTime } from '@/shared/lib/time';
 import { sinceText } from '../meterlist/model';
 
 /** ok = check, attention = "!", offline = "!" plus hatch and the word "Offline". */
 export type CommsStatus = 'ok' | 'attention' | 'offline';
 /** Frame state of a connection or the collector (the mockup's ok / warn / bad). */
-export type CommsLevel = 'ok' | 'warn' | 'bad';
+/** `idle` = a connection with no meters: neutral, it says nothing about the link. */
+export type CommsLevel = 'ok' | 'warn' | 'bad' | 'idle';
 
 export interface CommsDevice {
   id: string;
@@ -31,6 +32,8 @@ export interface CommsConnection {
   id: string;
   type: TopologyConnectionType;
   typeLabel: string;
+  /** Short tag drawn inside the node (the full wording is in the legend and the tree). */
+  typeTag: string;
   endpoint: TopologyEndpoint | null;
   level: CommsLevel;
   online: number;
@@ -43,7 +46,7 @@ export interface CommsModel {
   siteId: string;
   source: TopologyDto['source'];
   server: { version: string };
-  collector: { level: CommsLevel; sub: string };
+  collector: { level: CommsLevel; sub: string; applied: string };
   connections: CommsConnection[];
   deviceCount: number;
   onlineCount: number;
@@ -58,7 +61,19 @@ export const TYPE_LABEL: Record<TopologyConnectionType, string> = {
   unknown: 'Type not reported',
 };
 
-/** One line style per connection type. Offline meter links keep the mockup's `6 4` dash on top of this. */
+/** In-node tags are short so the connection name keeps its room. */
+export const TYPE_TAG: Record<TopologyConnectionType, string> = {
+  modbus_tcp: 'Modbus TCP',
+  modbus_rtu: 'Modbus RTU',
+  modbus_rtu_over_tcp: 'RTU over TCP',
+  unknown: 'Type n/a',
+};
+
+/**
+ * One line style per connection type, drawn on the collector-to-connection link. An offline connection keeps its
+ * type style: offline shows as colour plus the "!" icon, the hatch and the word. Only the meter links use the
+ * mockup's `6 4` dash for an offline meter.
+ */
 export const TYPE_DASH: Record<TopologyConnectionType, string> = {
   modbus_tcp: '',
   modbus_rtu: '2 4',
@@ -87,24 +102,30 @@ function deviceOf(
   liveOnline: ReadonlyMap<string, boolean>,
   now: number,
 ): CommsDevice {
-  // Both sources must agree: the stream reports a loss at once, the topology is the API's own window.
-  const online = d.online && liveOnline.get(d.id) !== false;
   const last = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
   const lastSeen = Number.isFinite(last) ? last : null;
   const quality = d.worstQuality;
+  // A meter that answers with only bad_value or config_error data is reachable: it needs attention, it is not
+  // offline. comm_fail or no reading at all is offline. The stream reporting a loss always wins.
+  const answering = quality === 'bad_value' || quality === 'config_error';
+  const streamLost = liveOnline.get(d.id) === false;
+  const reachable = !streamLost && (d.online || answering);
   const badData = quality !== null && quality !== 'good';
-  const status: CommsStatus = !online
+  const status: CommsStatus = !reachable
     ? 'offline'
     : d.activeAlarms > 0 || badData
       ? 'attention'
       : 'ok';
+  const online = reachable;
   let sub: string;
-  if (online)
+  if (reachable && d.online)
     sub = `Unit ${d.unitId} · last seen ${lastSeen !== null ? fmtTime(lastSeen, true) : 'just now'}`;
+  else if (reachable)
+    sub = `Unit ${d.unitId} · ${lastSeen !== null ? `last good ${fmtTime(lastSeen, false)}` : 'no good reading yet'}`;
   else if (lastSeen === null) sub = `Unit ${d.unitId} · never connected`;
   else
     sub = `Unit ${d.unitId} · last seen ${fmtTime(lastSeen, false)} (${sinceText(now - lastSeen)} ago)`;
-  const tag = !online
+  const tag = !reachable
     ? 'Offline'
     : d.activeAlarms > 0
       ? `${d.activeAlarms} ${d.activeAlarms === 1 ? 'alarm' : 'alarms'}`
@@ -146,7 +167,7 @@ export function buildCommsModel(
     const newest = on.reduce((m, d) => Math.max(m, d.lastSeen ?? 0), 0);
     const level: CommsLevel =
       devices.length === 0
-        ? 'warn'
+        ? 'idle'
         : on.length === devices.length
           ? 'ok'
           : on.length === 0
@@ -160,6 +181,7 @@ export function buildCommsModel(
       id: c.id,
       type: c.type,
       typeLabel: TYPE_LABEL[c.type],
+      typeTag: TYPE_TAG[c.type],
       endpoint: c.endpoint,
       level,
       online: on.length,
@@ -169,15 +191,24 @@ export function buildCommsModel(
     };
   });
   const lastSeen = t.collector.lastSeen ? Date.parse(t.collector.lastSeen) : NaN;
-  const anyNotOk = connections.some((c) => c.level !== 'ok');
+  // an empty (idle) connection says nothing about the collector; the API's own collector.online counts as well
+  const anyNotOk = connections.some((c) => c.level === 'warn' || c.level === 'bad');
   const collectorLevel: CommsLevel =
-    deviceCount > 0 && onlineCount === 0 ? 'bad' : anyNotOk ? 'warn' : 'ok';
+    deviceCount > 0 && (onlineCount === 0 || !t.collector.online)
+      ? 'bad'
+      : anyNotOk
+        ? 'warn'
+        : 'ok';
+  const applied = t.collector.configAppliedAt ? Date.parse(t.collector.configAppliedAt) : NaN;
   return {
     siteId: t.siteId,
     source: t.source,
     server: { version: t.server.version },
     collector: {
       level: collectorLevel,
+      applied: Number.isFinite(applied)
+        ? `Configuration applied ${fmtSiteDateTime(applied)}`
+        : 'No configuration applied yet',
       sub: `${onlineCount} of ${deviceCount} meters · ${Number.isFinite(lastSeen) ? fmtTime(lastSeen, true) : 'no data'}`,
     },
     connections,
@@ -195,6 +226,7 @@ export const LEVEL_WORD: Record<CommsLevel, string> = {
   ok: 'online',
   warn: 'degraded',
   bad: 'offline',
+  idle: 'no meters',
 };
 
 export const STATUS_WORD: Record<CommsStatus, string> = {

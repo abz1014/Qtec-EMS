@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { CommsDiagram } from './CommsDiagram';
 import { CommsTree } from './CommsTree';
+import { GEO, layoutOf, titleRoom } from './layout';
 import { buildCommsModel } from './model';
 import { genTopology } from './testData';
 
@@ -12,26 +15,29 @@ const model = (
   offline?: (id: string) => boolean,
   type?: 'modbus_tcp',
 ) => buildCommsModel(genTopology(conns, per, { offline, type, now: NOW }), new Map(), NOW);
+const r = (ui: ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe('CommsDiagram', () => {
-  it('draws server, collector, connections and a focusable link per meter', () => {
+  it('draws server, collector, connections and a real link per meter', () => {
     const onOpen = vi.fn();
-    const { container } = render(<CommsDiagram model={model(2, 3)} onOpen={onOpen} />);
+    const { container } = r(<CommsDiagram model={model(2, 3)} onOpen={onOpen} />);
     expect(screen.getByRole('group', { name: 'Communications diagram' })).toBeTruthy();
-    expect(container.querySelectorAll('.cm-meter .cm-hit[role="link"][tabindex="0"]')).toHaveLength(
-      6,
-    );
+    expect(
+      container.querySelectorAll('.cm-meter a.cm-link[href^="/diagrams/device/"]'),
+    ).toHaveLength(6);
     expect(screen.getByTestId('comms-conn-conn-1')).toBeTruthy();
     expect(screen.getByTestId('comms-collector')).toBeTruthy();
-    const first = container.querySelector('.cm-meter[data-device="dev-1-2"] .cm-hit')!;
-    fireEvent.keyDown(first, { key: 'Enter' });
-    fireEvent.click(first);
-    expect(onOpen).toHaveBeenNthCalledWith(1, 'dev-1-2');
-    expect(onOpen).toHaveBeenCalledTimes(2);
+    const a = container.querySelector('.cm-meter[data-device="dev-1-2"] a.cm-link')!;
+    expect(a.getAttribute('href')).toBe('/diagrams/device/dev-1-2');
+    // a plain click navigates in-app; a modified click is left to the browser
+    expect(fireEvent.click(a)).toBe(false);
+    expect(onOpen).toHaveBeenCalledWith('dev-1-2');
+    expect(fireEvent.click(a, { ctrlKey: true })).toBe(true);
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('offline is hatched, worded and given a "!" icon, not colour alone', () => {
-    const { container } = render(
+    const { container } = r(
       <CommsDiagram model={model(1, 3, (id) => id === 'dev-1-2')} onOpen={() => undefined} />,
     );
     const off = container.querySelector('.cm-meter[data-device="dev-1-2"]')!;
@@ -39,39 +45,99 @@ describe('CommsDiagram', () => {
     expect(off.querySelector('.dg-hatch')).toBeTruthy();
     expect(off.querySelector('.cm-ico.bad')).toBeTruthy();
     expect(off.textContent).toContain('Offline');
-    expect(off.querySelector('.cm-hit')!.getAttribute('aria-label')).toContain('offline');
+    expect(off.querySelector('a.cm-link')!.getAttribute('aria-label')).toContain('offline');
     const ok = container.querySelector('.cm-meter[data-device="dev-1-1"]')!;
     expect(ok.querySelector('.dg-hatch')).toBeNull();
     expect(ok.querySelector('.cm-ico.ok')).toBeTruthy();
+  });
+
+  it('a meter sending only bad data is attention with its tag, not hatched offline', () => {
+    const t = genTopology(1, 2, { now: NOW });
+    const d = t.connections[0]!.devices[0]!;
+    d.online = false;
+    d.worstQuality = 'config_error';
+    const { container } = r(
+      <CommsDiagram model={buildCommsModel(t, new Map(), NOW)} onOpen={() => undefined} />,
+    );
+    const n = container.querySelector('.cm-meter[data-device="dev-1-1"]')!;
+    expect(n.getAttribute('data-status')).toBe('attention');
+    expect(n.querySelector('.dg-hatch')).toBeNull();
+    expect(n.textContent).toContain('Config error');
+  });
+
+  it('the clipped name of a meter is available as a tooltip', () => {
+    const { container } = r(<CommsDiagram model={model(1, 1)} onOpen={() => undefined} />);
+    expect(container.querySelector('.cm-meter title')!.textContent).toContain('Meter 1.1');
   });
 
   it('labels each connection with its type and gives each type its own dash', () => {
     const t = genTopology(3, 1, { type: 'modbus_tcp', now: NOW });
     t.connections[1]!.type = 'modbus_rtu';
     t.connections[2]!.type = 'modbus_rtu_over_tcp';
-    const { container } = render(
+    const { container } = r(
       <CommsDiagram model={buildCommsModel(t, new Map(), NOW)} onOpen={() => undefined} />,
     );
     const text = container.textContent ?? '';
     for (const l of ['Modbus TCP', 'Modbus RTU', 'RTU over TCP']) expect(text).toContain(l);
-    const dashes = [...container.querySelectorAll('path[data-type]')].map((p) =>
-      p.getAttribute('stroke-dasharray'),
+    const dashes = [...container.querySelectorAll('path[data-type]')].map(
+      (p) => (p as SVGElement).style.strokeDasharray,
     );
     expect(new Set(dashes).size).toBe(3);
   });
 
-  it('the fallback grouping (unknown type) is labelled, not hidden', () => {
-    const { container } = render(<CommsDiagram model={model(2, 1)} onOpen={() => undefined} />);
-    expect(container.textContent).toContain('Type not reported');
+  it('an offline connection keeps its type line style', () => {
+    const t = genTopology(1, 2, { type: 'modbus_tcp', offline: () => true, now: NOW });
+    t.connections[0]!.type = 'modbus_rtu';
+    const { container } = r(
+      <CommsDiagram model={buildCommsModel(t, new Map(), NOW)} onOpen={() => undefined} />,
+    );
+    const p = container.querySelector('path[data-type]') as SVGElement;
+    expect(p.getAttribute('class')).toContain('bad');
+    expect(p.style.strokeDasharray).toBe('2 4');
+  });
+
+  it('the fallback grouping (unknown type) uses a short tag and leaves the name room', () => {
+    const m = model(2, 1);
+    const { container } = r(<CommsDiagram model={m} onOpen={() => undefined} />);
+    const text = [...container.querySelectorAll('text')].map((t) => t.textContent).join('|');
+    expect(text).toContain('Type n/a');
+    expect(text).not.toContain('Type not reported'); // drawn text only: the full wording is in the tooltip, legend and tree
+    expect(m.connections[0]!.typeLabel).toBe('Type not reported');
+    // the room for the name is at least that of the widest known tag, and several characters of a real name
+    expect(titleRoom(GEO.WD.gw, 'Type n/a')).toBeGreaterThanOrEqual(
+      titleRoom(GEO.WD.gw, 'Modbus TCP'),
+    );
+    expect(titleRoom(GEO.WD.gw, 'Type n/a')).toBeGreaterThan(80);
+    expect(titleRoom(GEO.WD.gw, 'Type not reported')).toBeLessThan(60); // the old tag: why it was shortened
+    const svgs = container.querySelectorAll('[data-testid^="comms-conn-"] svg');
+    expect(Number(svgs[0]!.getAttribute('width'))).toBeGreaterThan(80);
+  });
+
+  it('an empty connection is neutral and does not degrade the collector', () => {
+    const t = genTopology(1, 2, { now: NOW });
+    t.connections.push({
+      id: 'empty',
+      type: 'unknown',
+      endpoint: null,
+      online: false,
+      devices: [],
+    });
+    const m = buildCommsModel(t, new Map(), NOW);
+    expect(m.collector.level).toBe('ok');
+    const { container } = r(<CommsDiagram model={m} onOpen={() => undefined} />);
+    const n = container.querySelector('[data-testid="comms-conn-empty"]')!;
+    expect(n.getAttribute('data-level')).toBe('idle');
+    expect(n.querySelector('.cm-ico.idle')).toBeTruthy();
   });
 
   it('renders 200 meters in under 500 ms', () => {
     const m = model(8, 25);
     const t0 = performance.now();
-    const { container } = render(<CommsDiagram model={m} onOpen={() => undefined} />);
+    const { container } = r(<CommsDiagram model={m} onOpen={() => undefined} />);
     const ms = performance.now() - t0;
     expect(container.querySelectorAll('.cm-meter')).toHaveLength(200);
     expect(ms).toBeLessThan(500);
+    expect(layoutOf(m).blocks).toHaveLength(8);
   });
 });
 
@@ -92,6 +158,16 @@ describe('CommsTree (under 768 px)', () => {
     expect(onOpen).toHaveBeenCalledWith('dev-1-2');
   });
 
+  it('each treeitem is named by its own row and owns its group', () => {
+    render(<CommsTree model={model(1, 2)} onOpen={() => undefined} />);
+    const server = screen.getAllByRole('treeitem')[0]!;
+    expect(server.textContent).toContain('Diagram server');
+    expect(server.textContent).not.toContain('Collector');
+    const group = document.getElementById(server.getAttribute('aria-owns')!)!;
+    expect(group.getAttribute('role')).toBe('group');
+    expect(group.textContent).toContain('Collector');
+  });
+
   it('Left closes a connection and Right opens it again', () => {
     render(<CommsTree model={model(1, 2)} onOpen={() => undefined} />);
     const conn = () =>
@@ -104,5 +180,29 @@ describe('CommsTree (under 768 px)', () => {
     );
     fireEvent.keyDown(conn(), { key: 'ArrowRight' });
     expect(conn().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps a tab stop when the active node disappears (parent collapsed, or removed from the data)', () => {
+    const m = model(1, 2);
+    const { rerender } = render(<CommsTree model={m} onOpen={() => undefined} />);
+    const stops = () => screen.getAllByRole('treeitem').filter((i) => i.tabIndex === 0);
+    const dev = screen.getAllByRole('treeitem').find((i) => i.dataset.tid === 'dev:dev-1-2')!;
+    fireEvent.focus(dev);
+    expect(stops().map((i) => i.dataset.tid)).toEqual(['dev:dev-1-2']);
+    // the meter leaves the data: the stop moves to its connection
+    rerender(<CommsTree model={model(1, 1)} onOpen={() => undefined} />);
+    expect(stops().map((i) => i.dataset.tid)).toEqual(['conn:conn-1']);
+    // the connection collapses while a meter is the active node
+    screen
+      .getAllByRole('treeitem')
+      .find((i) => i.dataset.tid === 'dev:dev-1-1')!
+      .focus();
+    fireEvent.keyDown(
+      screen.getAllByRole('treeitem').find((i) => i.dataset.tid === 'conn:conn-1')!,
+      {
+        key: 'ArrowLeft',
+      },
+    );
+    expect(stops()).toHaveLength(1);
   });
 });
