@@ -450,6 +450,25 @@ describe('drawer mini trend', () => {
     expect(seriesAsked()).toContain('dev:mtr-13:p_total');
     expect(seriesAsked().some((x) => x.startsWith('node:'))).toBe(false);
   });
+  it('the drawer says which occurrence this is, not a pick-up count (X3Q-P3-05)', async () => {
+    store.push(
+      alarm({
+        id: 'c4',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        category: 'system_health',
+        deviceId: 'mtr-13',
+        tagKey: null,
+        occurrences: 4,
+        detail: { message: 'Comm lost mtr-13' },
+      }),
+    );
+    trendsAnswer = answer('mtr-13', 'p_total', 'kW');
+    await openDrawer('c4', 'Comm lost mtr-13');
+    const dlg = screen.getByRole('dialog');
+    expect(dlg).toHaveTextContent('4th occurrence of this rule on this meter');
+    expect(dlg).not.toHaveTextContent('4 pick-ups');
+  });
   it('a demand alarm stays on the site trend by the hierarchy site node id, not the alarm site id, and not its first incomer', async () => {
     store.push(
       alarm({

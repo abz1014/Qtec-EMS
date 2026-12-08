@@ -33,6 +33,31 @@ describe('eventsFromCommAlarms', () => {
     ]);
     expect(out.map((e) => e.text)).toEqual(['Communication failed: Lighting & Office']);
   });
+  it('a row closed at start-up with no clearReason (retired pm-01, detail {}) gets no "restored" line (X3Q-P3-02)', () => {
+    const out = eventsFromCommAlarms([
+      comm({
+        id: 'c3',
+        state: 'cleared',
+        startedAt: '2026-12-08T16:00:00Z',
+        clearedAt: '2026-12-08T16:04:00Z',
+        detail: {},
+        acknowledgedAt: '2026-12-08T16:04:00Z',
+        acknowledgedBy: 'system',
+        ackNote: 'closed at start-up: the engine did not take it over',
+      }),
+    ]);
+    expect(out.map((e) => e.text)).toEqual(['Communication failed: Lighting & Office']);
+    const other = eventsFromCommAlarms([
+      comm({
+        id: 'c4',
+        state: 'cleared',
+        startedAt: '2026-12-08T16:00:00Z',
+        clearedAt: '2026-12-08T16:04:00Z',
+        detail: { clearReason: 'startup_close' },
+      }),
+    ]);
+    expect(other).toHaveLength(1);
+  });
   it('a real recovery still reads "restored"', () => {
     const out = eventsFromCommAlarms([
       comm({

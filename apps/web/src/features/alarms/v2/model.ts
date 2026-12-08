@@ -203,7 +203,30 @@ export function fmtDuration(
   return `${pre}${(s / 3600).toFixed(1)} h`;
 }
 
+/**
+ * "4th occurrence". `occurrences` counts the alarms of this rule on this meter (the API's per-key count, kept across
+ * restarts), not the pick-ups of one alarm, so the text says what it counts (X3Q-P3-05).
+ */
+export function fmtOccurrence(n: number): string {
+  const k = Math.max(1, Math.round(n));
+  const last2 = k % 100;
+  const suffix =
+    last2 >= 11 && last2 <= 13
+      ? 'th'
+      : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[k % 10] ?? 'th');
+  return `${k}${suffix} occurrence`;
+}
+
 const dpFor = (unit: string) => (unit === 'Hz' ? 2 : unit === 'kW' ? 0 : unit === 'V' ? 1 : 2);
+
+/** Smallest extra precision (up to +4 dp) at which `v` and `limit` print differently; `base` when they are equal. */
+function dpApart(v: number, limit: number, base: number): number {
+  if (v === limit) return base;
+  for (let dp = base; dp < base + 4; dp++) {
+    if (fmtNumber(v, dp) !== fmtNumber(limit, dp)) return dp;
+  }
+  return base + 4;
+}
 
 /** "216.2 V vs 218.5 V" (mockup `valLimit`); "-" when there is no reading. */
 export function fmtValueVsLimit(
@@ -212,7 +235,8 @@ export function fmtValueVsLimit(
   const v = a.extremeValue ?? a.peakValue ?? a.lastValue;
   if (v === null || v === undefined) return '-';
   const u = a.unit ? ` ${a.unit}` : '';
-  const dp = dpFor(a.unit);
+  // a value that is not the limit never prints equal to it ("0.90 vs 0.90" for a power factor of 0.896)
+  const dp = a.threshold === null ? dpFor(a.unit) : dpApart(v, a.threshold, dpFor(a.unit));
   const lim = a.threshold === null ? '-' : `${fmtNumber(a.threshold, dp)}${u}`;
   return `${fmtNumber(v, dp)}${u} vs ${lim}`;
 }
