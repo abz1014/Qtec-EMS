@@ -10,6 +10,10 @@
 //   3. starts the built API on a free loopback port (LIVE_URL=off: it does not touch any collector),
 //   4. runs the @qa Playwright project against `vite preview` (production build) proxying /api to that API,
 //   5. stops the API and DROPS the database, whatever happened.
+//
+// The @qa suite runs over the v2 routes (V2_ROUTES), which is the blocking run. `--v1` (pnpm qa:live:v1) runs the
+// legacy v1 routes instead and is non-blocking: it prints its finding count and always exits 0. Both seed the two
+// library items the v2 routes open (/alarms/views/<id>, /trends/my/<id>).
 // It never touches the demo stack (3118/9118/ems_demo), port 5432/ems_dev, or any collector/simulator.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -29,6 +33,34 @@ const PG_PORT = 5433;
 const FORBIDDEN_PORTS = new Set([3118, 9118, 5030, 5031, 5432, 9108, 5020, 5021]);
 const dbName = `ems_qa_live_${randomBytes(4).toString('hex')}`;
 const SITE = 'qa-site';
+const V1 = process.argv.includes('--v1');
+const passArgs = process.argv.slice(2).filter((a) => a !== '--v1');
+// Same ids and names as QA_ALARM_VIEW / QA_TREND in e2e/support/routes.ts and the mock library fixture. The API
+// generates the id of a new library item, so the items are created through the API and then re-keyed (ids are uuids).
+const QA_ITEMS = [
+  {
+    id: '5eeda000-0000-4000-8000-00000000a001',
+    body: {
+      kind: 'alarm_view',
+      scope: 'shared',
+      name: 'QA alarm view',
+      doc: { schemaVersion: 1, view: 'recent' },
+    },
+  },
+  {
+    id: '5eed1000-0000-4000-8000-000000000001',
+    body: {
+      kind: 'trend',
+      scope: 'shared',
+      name: 'QA saved trend',
+      doc: {
+        schemaVersion: 1,
+        series: [{ source: { kind: 'device', id: 'mtr-10' }, tagKey: 'p_total' }],
+        period: 'last_24h',
+      },
+    },
+  },
+];
 
 const password = fs
   .readFileSync(path.join(os.homedir(), '.qtech-ems', 'pgtest5433.txt'), 'utf8')
@@ -283,26 +315,63 @@ async function main() {
   }
   console.log(`API up on ${base} (AUTH=off, LIVE_URL=off)`);
 
+  // Library items for the v2 routes: created through the API (validated, owner row made), then given the fixed id.
+  const k = new Client({ connectionString: dsn });
+  await k.connect();
+  try {
+    for (const q of QA_ITEMS) {
+      const r = await fetch(`${base}/api/v1/library/items`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(q.body),
+      });
+      if (r.status !== 201)
+        throw new Error(`seeding ${q.body.kind} failed: ${r.status} ${await r.text()}`);
+      const { id } = await r.json();
+      // Postgres only (app.library_item; the MSSQL app schema differs). Exactly one row must be re-keyed.
+      const up = await k.query(`UPDATE app.library_item SET id = $1 WHERE id = $2`, [q.id, id]);
+      if (up.rowCount !== 1)
+        throw new Error(`re-keying ${q.body.kind} changed ${up.rowCount} rows`);
+    }
+  } finally {
+    await k.end();
+  }
+  console.log('seeded library items: one alarm_view and one trend');
+
   const e2ePort = await freePort(4700 + Math.floor(Math.random() * 200));
-  const out = path.join(webRoot, 'e2e', process.env.QA_OUT ?? 'qa-report-live');
+  const outName = process.env.QA_OUT ?? (V1 ? 'qa-report-live-v1' : 'qa-report-live');
+  const out = path.join(webRoot, 'e2e', outName);
   fs.rmSync(out, { recursive: true, force: true });
-  const res = spawnSync(
-    'pnpm',
-    ['exec', 'playwright', 'test', '--project=qa', ...process.argv.slice(2)],
-    {
-      cwd: webRoot,
-      env: {
-        ...process.env,
-        QA_LIVE: '1',
-        VITE_API_TARGET: base,
-        E2E_PORT: String(e2ePort),
-      },
-      stdio: 'inherit',
-      shell: true,
+  const res = spawnSync('pnpm', ['exec', 'playwright', 'test', '--project=qa', ...passArgs], {
+    cwd: webRoot,
+    env: {
+      ...process.env,
+      QA_LIVE: '1',
+      QA_OUT: outName,
+      ...(V1 ? { QA_UI: 'v1' } : {}),
+      VITE_API_TARGET: base,
+      E2E_PORT: String(e2ePort),
     },
-  );
+    stdio: 'inherit',
+    shell: true,
+  });
   const summary = path.join(out, 'summary.md');
   if (fs.existsSync(summary)) console.log(`\nQA summary: ${summary}`);
+  const report = path.join(out, 'report.json');
+  if (fs.existsSync(report)) {
+    const t = JSON.parse(fs.readFileSync(report, 'utf8')).totals;
+    console.log(
+      `QA ${V1 ? 'v1' : 'v2'} live finding count: ${t.findings} (errors ${t.errors}, warnings ${t.warnings}, allowlisted ${t.allowlisted}) over ${t.runs} runs`,
+    );
+  }
+  if (V1) {
+    if (res.status === null || res.error)
+      console.log(
+        `qa:live:v1: Playwright did not finish (${res.error?.message ?? res.signal ?? 'no exit status'}); the count above may be missing. Non-blocking: exiting 0.`,
+      );
+    else if (res.status) console.log('qa:live:v1 is non-blocking: exiting 0.');
+    return 0;
+  }
   return res.status ?? 1;
 }
 
