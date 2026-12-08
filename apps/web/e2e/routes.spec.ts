@@ -1,6 +1,7 @@
 import { expect, test } from './support/test';
 import { NAV_LABELS, ROUTES, V2_NAV_LABELS, V2_ROUTES, type AppRoute } from './support/routes';
 import { freezeMockupClock } from './support/clock';
+import { seedQaLibrary } from './support/qaLibrary';
 import { settle, watchPage } from './support/watch';
 
 const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -11,6 +12,7 @@ function renderCases(routes: AppRoute[], v2: boolean) {
   for (const route of routes.filter((r) => !r.signedOut && !r.minRole)) {
     test(`renders ${route.path}`, async ({ page }) => {
       if (v2) await freezeMockupClock(page);
+      if (v2) await seedQaLibrary(page);
       const seen = watchPage(page);
       await page.goto(route.path);
       await settle(page);
