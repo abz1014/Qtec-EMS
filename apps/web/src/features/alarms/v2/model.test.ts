@@ -14,6 +14,7 @@ import {
   fmtValueVsLimit,
   groupByPriority,
   historyFrom,
+  listRefetchInterval,
   ALARMS_PAGES,
   pageFromPath,
   trendWindowHref,
@@ -194,6 +195,18 @@ describe('trend window link (drawer)', () => {
     expect(Number(r.searchParams.get('end'))).toBe(NOW);
     expect(Number(r.searchParams.get('from'))).toBe(Date.parse('2026-12-03T07:00:00Z'));
     expect(Number(r.searchParams.get('to'))).toBe(Date.parse('2026-12-03T09:00:00Z'));
+  });
+});
+
+describe('list refetch interval', () => {
+  it('By Priority does not poll its loaded pages while the stream is up, even before the first frame', () => {
+    expect(listRefetchInterval('priority', true, 15_000)).toBe(false);
+    expect(listRefetchInterval('priority', false, 15_000)).toBe(15_000);
+  });
+  it('the other pages follow the shared poll interval', () => {
+    expect(listRefetchInterval('active', true, 15_000)).toBe(15_000);
+    expect(listRefetchInterval('active', true, false)).toBe(false);
+    expect(listRefetchInterval('history', false, 15_000)).toBe(15_000);
   });
 });
 

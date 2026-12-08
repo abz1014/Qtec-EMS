@@ -15,6 +15,28 @@ import type { AlarmV2Dto } from './contract';
 import { AlarmsPage } from './AlarmsPage';
 import { alarm } from './testData';
 
+// jsdom has no canvas: the lazy ECharts cores would throw once they load.
+vi.mock('@/design/charts/presets', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts/presets')>()),
+  PresetChart: () => <div data-testid="preset-chart" />,
+}));
+interface ChartOption {
+  series: {
+    markLine?: { data: unknown; label: { formatter: string } };
+    markArea?: { data: unknown[] };
+    yAxisIndex?: number;
+  }[];
+  yAxis: unknown;
+}
+const chart = vi.hoisted(() => ({ option: null as ChartOption | null }));
+vi.mock('@/design/charts', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts')>()),
+  EChart: ({ option }: { option: ChartOption }) => {
+    chart.option = option;
+    return <div data-testid="echart" />;
+  },
+}));
+
 const NOW = Date.parse('2026-12-03T16:16:29Z');
 let store: AlarmV2Dto[] = [];
 let calls: {
@@ -25,6 +47,8 @@ let calls: {
   headers: Headers;
 }[] = [];
 let events: unknown[] = [];
+/** Answer of GET /trends in the drawer tests; null = the mock backend's own answer. */
+let trendsAnswer: { status: number; body: unknown } | null = null;
 
 const server = createAlarmsV2Handler({
   alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
@@ -52,6 +76,8 @@ function boot(role: 'operator' | 'viewer', path: string) {
     calls.push({ method, path: p, query: url.searchParams, body, headers });
     if (p === '/events')
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
+    if (p === '/trends' && trendsAnswer)
+      return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
     const ctx = { path: p, url, method, body, headers };
     const r = server(ctx) ?? mockHandlers.map((h) => h(ctx)).find(Boolean);
     return r ?? new Response('{}', { status: 404 });
@@ -71,6 +97,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   resetMockAlarmRevisions();
   events = [];
+  trendsAnswer = null;
+  chart.option = null;
   store = [
     alarm({
       id: 'a1',
@@ -292,6 +320,186 @@ describe('detail drawer', () => {
     fireEvent.keyDown(dlg, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Alarm Demand/ })).toBeNull());
   });
+});
+
+describe('drawer mini trend', () => {
+  const pts = [
+    ['2026-12-03T05:45:00Z', 900],
+    ['2026-12-03T06:30:00Z', 1020],
+    ['2026-12-03T07:00:00Z', 1035],
+  ].map(([ts, v]) => ({ ts, avg: v, min: v, max: v, nGood: 1 }));
+  async function openDrawer(id = 'a1', name = 'Demand above 90 % of contract MDI') {
+    boot('operator', '/alarms/active');
+    await waitFor(() => expect(rowOf(id)).not.toBeNull());
+    fireEvent.click(within(rowOf(id)).getByRole('button', { name }));
+    const dlg = await screen.findByRole('dialog', {
+      name: new RegExp(`Alarm ${name.slice(0, 12)}`),
+    });
+    return within(dlg).getByRole('region', { name: 'Trend around the alarm' });
+  }
+  const answer = (id: string, tagKey: string, unit: string, kind = 'device') => ({
+    status: 200,
+    body: {
+      resolution: '1m',
+      from: '',
+      to: '',
+      series: [{ source: { kind, id }, tagKey, unit, points: pts }],
+    },
+  });
+  it('draws the chart with a screen-reader summary of the window, the setpoint and the band', async () => {
+    trendsAnswer = {
+      status: 200,
+      body: {
+        resolution: '1m',
+        from: '',
+        to: '',
+        series: [
+          { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', unit: 'kW', points: pts },
+        ],
+      },
+    };
+    const sec = await openDrawer();
+    expect(within(sec).getByRole('heading', { level: 3 })).toHaveTextContent('30 min around');
+    const img = await within(sec).findByRole('img');
+    const label = img.getAttribute('aria-label')!;
+    expect(label).toMatch(/^Demand vs MDI/);
+    expect(label).toMatch(/setpoint 990\.0 kW/);
+    expect(label).toMatch(/alarm active since 03 Dec 2026 11:00/);
+    expect(label).toMatch(/ranged from 1,020.0 to 1,035.0 kW/);
+    expect(within(sec).getByTestId('echart')).toBeInTheDocument();
+    // The chart option carries the setpoint line and the active band on the first series.
+    const first = chart.option!.series[0]!;
+    expect(first.markLine!.data).toEqual([{ yAxis: 990 }]);
+    expect(first.markLine!.label.formatter).toBe('Setpoint 990.0 kW');
+    expect(first.markArea!.data).toHaveLength(1);
+    expect(first.yAxisIndex ?? 0).toBe(0);
+  });
+  it('a level rule plots its own meter and tag with its setpoint', async () => {
+    store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));
+    trendsAnswer = answer('m05', 'v_bn', 'V');
+    const sec = await openDrawer('v1', 'Voltage own tag');
+    const chartEl = await within(sec).findByRole('img');
+    expect(
+      calls.some((c) => c.path === '/trends' && c.query.get('series') === 'dev:m05:v_bn'),
+    ).toBe(true);
+    expect(chartEl.getAttribute('aria-label')).toMatch(/setpoint 218\.5 V/);
+    expect(chart.option!.series[0]!.markLine!.data).toEqual([{ yAxis: 218.5 }]);
+  });
+  it('a level in another unit than the plotted series is not drawn', async () => {
+    store.push(alarm({ id: 'v1', priority: 'high', detail: { message: 'Voltage own tag' } }));
+    trendsAnswer = answer('m05', 'v_bn', 'kW');
+    const sec = await openDrawer('v1', 'Voltage own tag');
+    const chartEl = await within(sec).findByRole('img');
+    expect(chartEl.getAttribute('aria-label')).toMatch(/no setpoint/);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+  });
+  it('the site PF trend draws kvar on its own right axis, and no setpoint without an own series', async () => {
+    store.push(
+      alarm({
+        id: 'p1',
+        ruleType: 'power_factor',
+        kind: 'power_factor',
+        deviceId: null,
+        tagKey: null,
+        threshold: 0.9,
+        unit: '',
+        detail: { message: 'Site PF low' },
+      }),
+    );
+    const mk = (tagKey: string) => ({
+      source: { kind: 'node', id: 'site1' },
+      tagKey,
+      unit: '',
+      points: pts,
+    });
+    trendsAnswer = {
+      status: 200,
+      body: { resolution: '1m', from: '', to: '', series: [mk('pf_total'), mk('q_total')] },
+    };
+    const sec = await openDrawer('p1', 'Site PF low');
+    await within(sec).findByRole('img');
+    expect(chart.option!.series.map((x) => x.yAxisIndex)).toEqual([0, 1]);
+    expect(chart.option!.yAxis as unknown[]).toHaveLength(2);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+  });
+  it('a stale alarm draws no setpoint, only the band', async () => {
+    store.push(
+      alarm({
+        id: 's1',
+        ruleType: 'stale',
+        kind: 'stale' as never,
+        threshold: 60,
+        unit: 's',
+        detail: { message: 'Stale reading' },
+      }),
+    );
+    trendsAnswer = answer('site1', 'p_total', 'kW', 'node');
+    const sec = await openDrawer('s1', 'Stale reading');
+    const chartEl = await within(sec).findByRole('img');
+    expect(chartEl.getAttribute('aria-label')).toMatch(/no setpoint/);
+    expect(chart.option!.series[0]!.markLine).toBeUndefined();
+    expect(chart.option!.series[0]!.markArea!.data).toHaveLength(1);
+  });
+  it('says so when there are no readings around the alarm', async () => {
+    trendsAnswer = {
+      status: 200,
+      body: {
+        resolution: '1m',
+        from: '',
+        to: '',
+        series: [
+          { source: { kind: 'node', id: 'site1' }, tagKey: 'p_total', unit: 'kW', points: [] },
+        ],
+      },
+    };
+    const sec = await openDrawer();
+    expect(await within(sec).findByText('No readings around this alarm.')).toBeInTheDocument();
+    expect(within(sec).queryByRole('img')).toBeNull();
+  });
+  it('says so when the trend cannot be loaded', async () => {
+    trendsAnswer = { status: 500, body: { error: 'boom' } };
+    const sec = await openDrawer();
+    expect(await within(sec).findByRole('alert')).toHaveTextContent('Could not load the trend.');
+  });
+});
+
+describe('live dot', () => {
+  it('says "polling" in its tooltip while the live stream is down', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const dot = screen.getByRole('img', { name: 'Polling every 15 seconds' });
+    expect(dot).toHaveAttribute('title', expect.stringMatching(/^Polling every 15 s/));
+  });
+});
+
+describe('By Priority truncation', () => {
+  it('says the list is cut off when the API holds more than 1000 alarms', async () => {
+    store = Array.from({ length: 1001 }, (_, i) =>
+      alarm({
+        id: `bulk${i}`,
+        priority: 'low',
+        startedAt: '2026-12-03T10:00:00Z',
+        ackState: 'normal',
+        acknowledgedAt: '2026-12-03T10:05:00Z',
+        acknowledgedBy: 'operator',
+      }),
+    );
+    boot('operator', '/alarms/priority');
+    expect(
+      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/, undefined, {
+        timeout: 20_000,
+      }),
+    ).toBeInTheDocument();
+  }, 30_000);
+
+  it('shows no note at exactly 1000', async () => {
+    store = Array.from({ length: 1000 }, (_, i) =>
+      alarm({ id: `bulk${i}`, priority: 'low', startedAt: '2026-12-03T10:00:00Z' }),
+    );
+    boot('operator', '/alarms/priority');
+    await screen.findByText(/last 30 days, 1000 active now/, undefined, { timeout: 20_000 });
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+  }, 30_000);
 });
 
 describe('system events', () => {
