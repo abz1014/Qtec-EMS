@@ -168,8 +168,9 @@ export function TagMultiPicker({
       </span>
       <div
         className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2"
-        // A scrollable list with every box disabled (viewer) would have no keyboard way to scroll.
-        tabIndex={disabled ? 0 : undefined}
+        role="group"
+        aria-label={`${label} options`}
+        tabIndex={0}
       >
         {keys.map((k) => {
           const t = info.get(k);
