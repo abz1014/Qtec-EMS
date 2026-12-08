@@ -473,6 +473,17 @@ describe('consistency e2e (API half of X3.2)', () => {
       close(nodeOf(e, 'plant').total, kwh(RATE.inc1 + RATE.inc2, D1.minutes));
     });
 
+    it('7b. a live Total picked with a node it measures is the Total alone (X3.Q)', async () => {
+      // a-tot is the Total of area-a: picking it with one of the area's meters must not add them
+      const tot = await cost(D1, 'a-tot');
+      const both = await cost(D1, 'a-tot,a1');
+      expect(costKwh(both)).toBeCloseTo(costKwh(tot), 6);
+      expect(both.totals.total).toBe(tot.totals.total);
+      expect(both.warnings.join(' ')).toMatch(/not added again/);
+      const flipped = await cost(D1, 'a1,a2,a-tot');
+      expect(flipped.totals.total).toBe(tot.totals.total);
+    });
+
     // ------------------------------------------------------------------------------------------------- 8. grain totals
 
     it('8. hour, day and month grains give one total for the same range', async () => {

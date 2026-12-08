@@ -136,7 +136,7 @@ export class CostService {
     const sel = resolveCostDevices(state.nodes, state.retired, q.nodeIds);
     if (sel.droppedIds.length > 0) {
       warnings.push(
-        `Nodes ${sel.droppedIds.join(', ')} are inside another selected node and were not added again`,
+        `Nodes ${sel.droppedIds.join(', ')} are already measured by another selected node or total meter and were not added again`,
       );
     }
     warnings.push(...sel.warnings);

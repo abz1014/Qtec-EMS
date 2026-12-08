@@ -132,3 +132,57 @@ describe('resolveCostDevices: supply with more than one transformer', () => {
     expect(r.warnings.filter((w) => w.includes('d-i1'))).toHaveLength(1);
   });
 });
+
+describe('resolveCostDevices: a live Total beside the nodes it measures', () => {
+  const nodes: N[] = [
+    n('site', null, 'site'),
+    n('inc', 'site', 'meter', 'd-inc', true),
+    n('m1', 'site', 'meter', 'd-1'),
+    n('m2', 'site', 'meter', 'd-2'),
+    n('ar', 'site', 'area'),
+    n('m3', 'ar', 'meter', 'd-3'),
+  ];
+  it('a Total plus a child keeps the Total and drops the child', () => {
+    const r = resolveCostDevices(nodes, [], ['inc', 'm1']);
+    expect(r.deviceIds).toEqual(['d-inc']);
+    expect(r.droppedIds).toEqual(['m1']);
+  });
+  it('the order of the picks does not matter', () => {
+    const r = resolveCostDevices(nodes, [], ['m1', 'inc']);
+    expect(r.deviceIds).toEqual(['d-inc']);
+    expect(r.droppedIds).toEqual(['m1']);
+  });
+  it('a Total plus two children drops both, including one deeper in the tree', () => {
+    const r = resolveCostDevices(nodes, [], ['m1', 'inc', 'm3']);
+    expect(r.deviceIds).toEqual(['d-inc']);
+    expect(r.droppedIds).toEqual(['m1', 'm3']);
+    expect(resolveCostDevices(nodes, [], ['inc', 'm1', 'm2']).droppedIds).toEqual(['m1', 'm2']);
+  });
+  it('two live Totals under one parent count once: the first in tree order wins', () => {
+    const t = [...nodes, n('inc2', 'site', 'meter', 'd-inc2', true)];
+    const r = resolveCostDevices(t, [], ['inc2', 'inc']);
+    expect(r.deviceIds).toEqual(['d-inc']);
+    expect(r.droppedIds).toEqual(['inc2']);
+  });
+  it('a retired Total covers nothing and adds nothing', () => {
+    const r = resolveCostDevices(nodes, [{ id: 'd-inc' }], ['inc', 'm1']);
+    expect(r.deviceIds).toEqual(['d-1']);
+    expect(r.droppedIds).toEqual([]);
+  });
+  it('a Total does not cover meters of another transformer', () => {
+    const t: N[] = [
+      n('site', null, 'site'),
+      n('tx1', 'site', 'transformer'),
+      n('i1', 'tx1', 'meter', 'd-i1', true),
+      n('tx2', 'site', 'transformer'),
+      n('b', 'tx2', 'meter', 'd-b'),
+    ];
+    expect(resolveCostDevices(t, [], ['i1', 'b']).deviceIds).toEqual(['d-i1', 'd-b']);
+  });
+  it('an empty selection and a sole retired pick keep their rules', () => {
+    expect(resolveCostDevices(nodes, [], []).deviceIds).toEqual(['d-inc']);
+    const r = resolveCostDevices(nodes, [{ id: 'd-1' }], ['m1']);
+    expect(r.deviceIds).toEqual(['d-1']);
+    expect(r.warnings).toEqual(['meter d-1 is retired; showing its own cost']);
+  });
+});

@@ -1,6 +1,7 @@
 import {
   isNonMeteredKind,
   makeNodeLayout,
+  totalNodeIdsCovering,
   type HierarchyNode,
   type HierarchyRetiredDevice,
 } from '@qtech-ems/contracts';
@@ -10,7 +11,7 @@ export interface CostSelection {
   deviceIds: string[];
   /** Selected ids that are not in the hierarchy. */
   unknownIds: string[];
-  /** Selected ids dropped because an ancestor is also selected. */
+  /** Selected ids dropped because an ancestor, or a live Total meter that measures them, is also selected. */
   droppedIds: string[];
   /** Notes for the response, e.g. a retired total meter replaced by its children. */
   warnings: string[];
@@ -24,6 +25,8 @@ type N = Pick<HierarchyNode, 'id' | 'parentId' | 'kind' | 'deviceId' | 'isTotal'
  * - empty `nodeIds` = the site node, which resolves to the site total meter (or the sum of the metered
  *   children when no total meter is marked);
  * - an ancestor wins: a selected node with a selected ancestor is dropped, so nothing is counted twice;
+ * - a live Total meter also wins over what it measures, even beside it in the tree (`totalNodeIdsCovering`, the
+ *   rule web `pruneNested` uses): the covered picks are dropped, and a duplicate live Total counts once;
  * - a node with a total meter is that meter; otherwise the sum of its children, looking through
  *   supply/transformer/non-metered levels;
  * - retired (disabled) devices are never counted in any sum, node total or site total; the one exception is a
@@ -62,8 +65,13 @@ export function resolveCostDevices(
     }
     return false;
   };
-  const droppedIds = known.filter(covered);
-  const roots = known.filter((id) => !covered(id));
+  // A live Total measures the whole node it sits under, so it covers its siblings and everything below them
+  // (a retired Total covers nothing; the first of two live Totals under one parent covers the later one).
+  const coveredByTotal = (id: string): boolean =>
+    totalNodeIdsCovering(nodes, id, retiredIds).some((t) => chosen.has(t));
+  const droppedIds = known.filter((id) => covered(id) || coveredByTotal(id));
+  const dropped = new Set(droppedIds);
+  const roots = known.filter((id) => !dropped.has(id));
 
   // Same layout as the energy and balance plans: supply/transformer levels looked through per direct child,
   // an own Total wins over transformer incomers (no double count), retired meters never used.
