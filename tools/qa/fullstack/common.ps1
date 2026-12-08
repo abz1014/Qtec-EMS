@@ -9,6 +9,7 @@ $script:PgBin = 'C:\Program Files\PostgreSQL\17\bin'
 $script:PgHost = '127.0.0.1'
 $script:PgPort = 5433
 $script:PgUser = 'postgres'
+$script:RoUser = 'x3q_ro'
 $script:PwFile = Join-Path $env:USERPROFILE '.qtech-ems\pgtest5433.txt'   # TESTDB.md: the only documented credential
 $script:PortFirst = 3230
 $script:PortLast = 3239
@@ -19,12 +20,24 @@ $script:SimControlPort = 3234
 $script:SiteId = 'showcase'
 $script:Roles = @('viewer', 'operator', 'engineer', 'admin')
 $script:Meters = @('mtr-10', 'mtr-11', 'mtr-12', 'mtr-13')
-$script:ExpectedSchemaVersion = 12
+# The port each recorded process must be listening on before it may be stopped.
+$script:OwnPort = @{ api = 3231; collector = 3232; sim = 3234 }
 
-# The checkout that holds these scripts. Run state lives in <Repo>\.x3q (git-ignored).
-$script:Repo = ((& git -C $PSScriptRoot rev-parse --show-toplevel) | Select-Object -First 1).Trim() -replace '/', '\'
-$script:X3q = Join-Path $script:Repo '.x3q'
+# Run state lives in a fixed folder outside every git checkout, locked to the current user.
+$script:X3q = 'D:\Qtec-EMS-wt\.x3q-state'
 $script:RunFile = Join-Path $script:X3q 'run.json'
+
+# Environment variables these scripts set; Save-Env / Restore-Env keep them out of the caller's shell.
+$script:EnvNames = @('PGPASSWORD', 'PGOPTIONS', 'DATABASE_URL', 'EMS_ADMIN_PASSWORD_FILE', 'EMS_DB_PASSWORD', 'AUTH', 'API_HOST', 'API_PORT', 'LIVE_URL', 'ONLINE_THRESHOLD_S', 'WEB_DIST')
+
+function Save-Env {
+    $h = @{}
+    foreach ($n in $script:EnvNames) { $h[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
+    return $h
+}
+function Restore-Env([hashtable]$Saved) {
+    foreach ($n in $script:EnvNames) { [Environment]::SetEnvironmentVariable($n, $Saved[$n], 'Process') }
+}
 
 function Set-ToolPath {
     $env:Path = "C:\Program Files\Go\bin;C:\Program Files\nodejs;$env:APPDATA\npm;$script:PgBin;" + $env:Path
@@ -56,21 +69,30 @@ function Write-Step([string]$Text) { Write-Host "[x3q] $Text" }
 
 function Get-DbName([int]$Pass) { return "ems_x3q_p$Pass" }
 
+# Creates the run-state folder, refuses a location inside a git checkout, and locks it to the current user
+# (inherited by everything created later). Must run before any password file or dump is written.
+function Initialize-StateDir {
+    New-Item -ItemType Directory -Force -Path $script:X3q | Out-Null
+    $null = Invoke-Native 'git' @('-C', $script:X3q, 'rev-parse', '--is-inside-work-tree') -AllowFail
+    if ($script:NativeExit -eq 0) { throw "$($script:X3q) is inside a git checkout; the run state must live outside every checkout" }
+    $null = Invoke-Native 'icacls.exe' @($script:X3q, '/inheritance:r', '/grant:r', "$($env:USERNAME):(OI)(CI)F")
+}
+
 # Loads the password of the local 5433 test cluster into this process only (PGPASSWORD). Never printed.
 function Set-PgPassword {
     if (-not (Test-Path -LiteralPath $script:PwFile)) { throw "password file not found: $script:PwFile (see TESTDB.md)" }
     $env:PGPASSWORD = ((Get-Content -LiteralPath $script:PwFile -TotalCount 1) -as [string]).Trim()
 }
 
-# psql against the 5433 cluster. Returns stdout lines; throws on a non-zero exit.
+# psql against the 5433 cluster. Returns stdout lines; throws on a non-zero exit. PGPASSWORD must belong to -User.
 function Invoke-Psql {
-    param([string]$Db, [string[]]$Extra, [switch]$ReadOnly)
+    param([string]$Db, [string[]]$Extra, [string]$User = $script:PgUser, [switch]$ReadOnly)
     $prevOpts = $env:PGOPTIONS
     $opts = '-c client_min_messages=warning'
     if ($ReadOnly) { $opts += ' -c default_transaction_read_only=on' }
     $env:PGOPTIONS = $opts
     try {
-        $a = @('-X', '-q', '-h', $script:PgHost, '-p', "$script:PgPort", '-U', $script:PgUser, '-d', $Db, '-v', 'ON_ERROR_STOP=1') + $Extra
+        $a = @('-X', '-q', '-h', $script:PgHost, '-p', "$script:PgPort", '-U', $User, '-d', $Db, '-v', 'ON_ERROR_STOP=1') + $Extra
         return , (Invoke-Native (Join-Path $script:PgBin 'psql.exe') $a)
     } finally {
         if ($null -eq $prevOpts) { Remove-Item Env:\PGOPTIONS -ErrorAction SilentlyContinue } else { $env:PGOPTIONS = $prevOpts }
@@ -122,23 +144,45 @@ function Get-HttpStatus([string]$Url) {
     return (($o | Out-String).Trim())
 }
 
-# The pid files hold only processes this tooling started. A pid is stopped only when it still looks like ours.
-function Get-OwnedProcess([string]$Name) {
-    $f = Join-Path $script:X3q "$Name.pid"
-    if (-not (Test-Path -LiteralPath $f)) { return $null }
-    $id = 0
-    if (-not [int]::TryParse(((Get-Content -LiteralPath $f -Raw) -as [string]).Trim(), [ref]$id)) { return $null }
-    $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -ErrorAction SilentlyContinue
-    if (-not $cim) { return $null }
-    $ok = switch ($Name) {
-        'sim' { $cim.Name -eq 'x3qsim.exe' }
-        'collector' { $cim.Name -eq 'x3q-collector.exe' }
-        'api' { $cim.Name -eq 'node.exe' -and $cim.CommandLine -match 'dist[\\/]main\.js' }
-        default { $false }
-    }
-    if ($ok) { return (Get-Process -Id $id -ErrorAction SilentlyContinue) }
-    return $null
+# Pid files hold "<pid>,<StartTime ticks>" of a process this tooling started.
+function Write-PidFile([string]$Name, $Proc) {
+    Set-Content -LiteralPath (Join-Path $script:X3q "$Name.pid") -Value "$($Proc.Id),$($Proc.StartTime.Ticks)" -Encoding ascii
 }
+
+# Decides whether a recorded pid is still our process. Returns {Proc, Reason}; Proc is $null unless every check passes:
+# the pid exists, its start time matches the file, its image is the expected one, and (unless -NoListener) it owns the
+# listener on its X3.Q port. A pid that fails any check must never be killed.
+function Get-OwnedProcessInfo {
+    param([string]$Name, [switch]$NoListener)
+    $f = Join-Path $script:X3q "$Name.pid"
+    if (-not (Test-Path -LiteralPath $f)) { return [pscustomobject]@{ Proc = $null; Reason = 'no pid file' } }
+    $parts = ((Get-Content -LiteralPath $f -Raw) -as [string]).Trim() -split ','
+    $id = 0; $ticks = [int64]0
+    if ($parts.Count -ne 2 -or -not [int]::TryParse($parts[0], [ref]$id) -or -not [int64]::TryParse($parts[1], [ref]$ticks)) {
+        return [pscustomobject]@{ Proc = $null; Reason = 'pid file is malformed' }
+    }
+    $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $proc) { return [pscustomobject]@{ Proc = $null; Reason = "pid $id is not running (stale)" } }
+    if ($proc.StartTime.Ticks -ne $ticks) { return [pscustomobject]@{ Proc = $null; Reason = "pid $id was reused by another process (start time differs)" } }
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -ErrorAction SilentlyContinue
+    $imageOk = $false
+    if ($cim) {
+        switch ($Name) {
+            'sim' { $imageOk = ($cim.Name -eq 'x3qsim.exe') }
+            'collector' { $imageOk = ($cim.Name -eq 'x3q-collector.exe') }
+            'api' { $imageOk = ($cim.Name -eq 'node.exe' -and $cim.CommandLine -match 'dist[\\/]main\.js') }
+        }
+    }
+    if (-not $imageOk) { return [pscustomobject]@{ Proc = $null; Reason = "pid $id is not an X3.Q $Name image" } }
+    if (-not $NoListener) {
+        $port = $script:OwnPort[$Name]
+        $owner = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $id })
+        if ($owner.Count -eq 0) { return [pscustomobject]@{ Proc = $null; Reason = "pid $id does not own the listener on port $port" } }
+    }
+    return [pscustomobject]@{ Proc = $proc; Reason = 'ok' }
+}
+
+function Get-OwnedProcess([string]$Name) { return (Get-OwnedProcessInfo $Name).Proc }
 
 function New-Password {
     $b = New-Object byte[] 18
@@ -148,6 +192,7 @@ function New-Password {
 }
 
 # Smoke check shared by up.ps1 and status.ps1. Returns objects {Name, Ok, Detail}. Never prints secrets.
+# PGPASSWORD must already hold the cluster password.
 function Test-Smoke {
     param([int]$Pass, [switch]$SkipLogin)
     $db = Get-DbName $Pass
@@ -178,12 +223,12 @@ function Test-Smoke {
 
     try {
         $list = ($script:Meters | ForEach-Object { "'$_'" }) -join ','
-        $sql = "SELECT t.device_id || '=' || round(extract(epoch FROM now() - max(s.time)))::int FROM tag t JOIN sample s ON s.tag_id = t.id WHERE t.key = 'p_total' AND t.device_id IN ($list) AND s.time > now() - interval '5 minutes' GROUP BY t.device_id ORDER BY t.device_id"
+        $sql = "SELECT t.device_id || '=' || round(extract(epoch FROM now() - max(s.time)))::int FROM tag t JOIN sample s ON s.tag_id = t.id WHERE t.key = 'p_total' AND s.quality = 0 AND t.device_id IN ($list) AND s.time > now() - interval '5 minutes' GROUP BY t.device_id ORDER BY t.device_id"
         $rows = @((Get-PsqlScalar $db $sql) -split "`r?`n" | Where-Object { $_ })
         foreach ($m in $script:Meters) {
             $row = $rows | Where-Object { $_ -like "$m=*" } | Select-Object -First 1
             $age = if ($row) { [int]($row -replace '^.*=', '') } else { -1 }
-            Add-Res "$m p_total sample age" ($age -ge 0 -and $age -lt 10) $(if ($age -ge 0) { "${age}s (want < 10s)" } else { 'no sample in 5 min' })
+            Add-Res "$m p_total sample age" ($age -ge 0 -and $age -lt 10) $(if ($age -ge 0) { "${age}s (want < 10s)" } else { 'no good sample in 5 min' })
         }
         $en = Get-PsqlScalar $db "SELECT enabled::text FROM device WHERE id = 'pm-01'"
         Add-Res 'pm-01 retired (enabled = false)' ($en -eq 'false') $(if ($en) { "enabled=$en" } else { 'no pm-01 row' })

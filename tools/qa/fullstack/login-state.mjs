@@ -1,24 +1,22 @@
 #!/usr/bin/env node
 // Logs in as each X3.Q test user and writes a Playwright storage-state file per role:
-//   .x3q/state-<role>.json   ({ cookies: [...], origins: [] })
-// then checks GET /api/v1/auth/me returns the right role. Passwords come from .x3q/users.local.json (written by
+//   D:/Qtec-EMS-wt/.x3q-state/state-<role>.json   ({ cookies: [...], origins: [] })
+// then checks GET /api/v1/auth/me returns the right role. Passwords come from users.local.json in the same folder (written by
 // up.ps1) and are never printed; neither are the session tokens.
 //
 //   node tools/qa/fullstack/login-state.mjs [--base http://127.0.0.1:3231] [--users <users.local.json>] [--out <dir>]
 //
 // Output: one line per role, "<role> ok (me.role=<role>)" or "<role> FAIL <reason>". Exit 1 if any role failed.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const repo = resolve(here, '..', '..', '..');
+const STATE_DIR = 'D:/Qtec-EMS-wt/.x3q-state'; // fixed, outside every checkout
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2)
   args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1]);
 
 const base = (args.get('base') ?? 'http://127.0.0.1:3231').replace(/\/+$/, '');
-const out = resolve(args.get('out') ?? join(repo, '.x3q'));
+const out = resolve(args.get('out') ?? STATE_DIR);
 const usersFile = resolve(args.get('users') ?? join(out, 'users.local.json'));
 const COOKIE = 'ems_session';
 

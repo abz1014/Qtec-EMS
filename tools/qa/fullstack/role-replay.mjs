@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Replays one gated write per permission with each role's session and checks the API answers 403 for a role that
 // lacks the permission and anything else for a role that holds it. The expectation comes from the real
-// permission matrix (packages/contracts, built in the stack worktree named by .x3q/run.json), not from a copy.
+// permission matrix (packages/contracts, built in the stack worktree named by run.json in the state folder), not from a copy.
 //
 // The probes use bodies that the API rejects after the permission check (empty or invalid documents, unknown
 // ids), so a permitted role gets 400/404/409/428, never a write. Run login-state.mjs first.
@@ -11,16 +11,14 @@
 // Exit 0 when every cell matches, 1 otherwise. Prints a table; never prints cookies.
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const repo = resolve(here, '..', '..', '..');
+const STATE_DIR = 'D:/Qtec-EMS-wt/.x3q-state'; // fixed, outside every checkout
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2)
   args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1]);
 
-const state = resolve(args.get('state') ?? join(repo, '.x3q'));
+const state = resolve(args.get('state') ?? STATE_DIR);
 const run = existsSync(join(state, 'run.json'))
   ? JSON.parse(readFileSync(join(state, 'run.json'), 'utf8'))
   : null;
@@ -41,7 +39,7 @@ if (!existsSync(contracts)) {
 const { ROLES, hasPermission, ROUTE_ACCESS } = createRequire(import.meta.url)(contracts);
 
 const NIL = '00000000-0000-4000-8000-000000000000';
-const libBody = (scope) => ({ kind: 'trend', scope, name: 'x3q-role-probe', doc: {} });
+const libBody = (scope, kind = 'trend') => ({ kind, scope, name: 'x3q-role-probe', doc: {} });
 // One probe per gated permission (plus the audit and user pages the plan names). `route` is the ROUTE_ACCESS key.
 const PROBES = [
   {
@@ -64,6 +62,20 @@ const PROBES = [
     route: null,
     path: '/library/items',
     body: libBody('shared'),
+  },
+  {
+    name: 'private alarm view',
+    perm: 'library.write.private',
+    route: null,
+    path: '/library/items',
+    body: libBody('private', 'alarm_view'),
+  },
+  {
+    name: 'shared alarm view',
+    perm: 'library.write.shared',
+    route: null,
+    path: '/library/items',
+    body: libBody('shared', 'alarm_view'),
   },
   {
     name: 'alarm rule',
