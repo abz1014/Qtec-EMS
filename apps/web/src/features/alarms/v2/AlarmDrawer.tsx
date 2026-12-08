@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAlarmDetail } from './hooks';
 import {
   CATEGORY_LABELS,
@@ -27,6 +27,8 @@ const TRANSITION_LABEL: Record<string, string> = {
   unsuppress: 'Unsuppressed',
 };
 
+const incidentHref = (id: string) => `/alarms/incidents/${encodeURIComponent(id)}`;
+
 export interface AlarmDrawerProps {
   /** The row the user opened; shown at once while the detail loads. */
   alarm: AlarmV2Dto;
@@ -39,6 +41,7 @@ export interface AlarmDrawerProps {
 /** Detail drawer: the alarm, its transitions, and the links to the trend window and the device. */
 export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerProps) {
   const detail = useAlarmDetail(alarm.id);
+  const { pathname } = useLocation();
   const a = detail.data?.alarm ?? alarm;
   const ref = useRef<HTMLElement>(null);
 
@@ -114,7 +117,12 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
             <>
               <dt>Incident</dt>
               <dd>
-                {detail.data.incident.title} ({detail.data.incident.alarmCount} alarms)
+                {detail.data.incident.title} ({detail.data.incident.alarmCount} alarms){' '}
+                {pathname !== incidentHref(detail.data.incident.id) && (
+                  <Link className="alarms-lnk" to={incidentHref(detail.data.incident.id)}>
+                    Show incident
+                  </Link>
+                )}
               </dd>
             </>
           )}

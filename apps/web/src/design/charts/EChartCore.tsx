@@ -1,6 +1,13 @@
 /** The only module that imports echarts. Loaded lazily by EChart.tsx into its own chunk. */
 import * as echarts from 'echarts/core';
-import { LineChart, BarChart, ScatterChart, PieChart, HeatmapChart } from 'echarts/charts';
+import {
+  LineChart,
+  BarChart,
+  ScatterChart,
+  PieChart,
+  HeatmapChart,
+  CustomChart,
+} from 'echarts/charts';
 import {
   GridComponent,
   TooltipComponent,
@@ -24,6 +31,7 @@ echarts.use([
   ScatterChart,
   PieChart,
   HeatmapChart,
+  CustomChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -43,9 +51,16 @@ export interface EChartCoreProps {
   theme: object;
   height: number | string;
   className?: string;
+  onEvents?: Record<string, (params: unknown) => void>;
 }
 
-export default function EChartCore({ option, theme, height, className }: EChartCoreProps) {
+export default function EChartCore({
+  option,
+  theme,
+  height,
+  className,
+  onEvents,
+}: EChartCoreProps) {
   return (
     <ReactEChartsCore
       echarts={echarts}
@@ -55,6 +70,7 @@ export default function EChartCore({ option, theme, height, className }: EChartC
       lazyUpdate
       style={{ height, width: '100%' }}
       className={className}
+      {...(onEvents ? { onEvents } : {})}
     />
   );
 }
