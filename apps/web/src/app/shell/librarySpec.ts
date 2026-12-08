@@ -103,6 +103,7 @@ export const LIBRARY_SPECS: Partial<Record<UiTab, LibrarySpec>> = {
     it('history', 'History'),
     it('priority', 'By Priority'),
     it('events', 'System Events'),
+    it('incidents', 'Incidents'),
   ]),
   reports: flat('reports', 'Report Library', 'Reports', [
     it('energy-usage', 'Energy Usage'),
@@ -143,11 +144,9 @@ export const V2_TABS: { tab: UiTab; label: string; to: string; legacy: string }[
 
 /**
  * Route ids that `parseV2Route` accepts although no library row exists for them yet (scaffold X3.S).
- * B2.3 adds the Alarm library "Incidents" row.
+ * Empty since B2.3 added the Alarm library "Incidents" row (DEV-032).
  */
-export const HIDDEN_ROUTE_IDS: Partial<Record<UiTab, readonly string[]>> = {
-  alarms: ['incidents'],
-};
+export const HIDDEN_ROUTE_IDS: Partial<Record<UiTab, readonly string[]>> = {};
 
 const ROUTE_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const validRouteId = (id: string | undefined): id is string =>

@@ -34,7 +34,9 @@ test('an engineer pins one meter on the site demand rule and the choice is kept'
     'Main Incomer',
     'Compressor Room',
     'HVAC Plant',
+    'Workshop',
   ]);
+  await expect(picker.locator('optgroup[label="Unassigned"]')).toHaveCount(1);
   await picker.selectOption({ label: 'Main Incomer' });
   await card.getByRole('button', { name: /Save demand rule/ }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
@@ -90,6 +92,34 @@ test('the page has no axe violations with a meter picker open', async ({ page })
   await site(page).getByRole('radio', { name: 'Specific meter' }).check();
   const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   expect(res.violations).toEqual([]);
+});
+
+test('the page has no axe violations at 390 px with the delete dialog open', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/setup/alarms');
+  await settle(page);
+  await site(page)
+    .getByRole('button', { name: /Delete demand rule/ })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Delete this rule?' })).toBeVisible();
+  const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  expect(res.violations).toEqual([]);
+});
+
+test('deleting a demand rule asks first', async ({ page }) => {
+  await page.goto('/setup/alarms');
+  await settle(page);
+  await site(page)
+    .getByRole('button', { name: /Delete demand rule/ })
+    .click();
+  const dlg = page.getByRole('dialog', { name: 'Delete this rule?' });
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await expect(site(page)).toBeVisible();
+  await site(page)
+    .getByRole('button', { name: /Delete demand rule/ })
+    .click();
+  await dlg.getByRole('button', { name: 'Delete' }).click();
+  await expect(site(page)).toHaveCount(0);
 });
 
 test('works on the mockup fixture data too', async ({ page }) => {

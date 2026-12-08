@@ -55,8 +55,8 @@ function renderAt(path: string) {
 }
 
 describe('X3.S route parsing', () => {
-  it('hidden route ids', () => {
-    expect(HIDDEN_ROUTE_IDS).toEqual({ alarms: ['incidents'] });
+  it('no hidden route ids since B2.3 (the Incidents row is visible, DEV-032)', () => {
+    expect(HIDDEN_ROUTE_IDS).toEqual({});
   });
   it('parses the new paths', () => {
     expect(parseV2Route('/alarms/incidents')).toMatchObject({
@@ -101,10 +101,17 @@ describe('X3.S route parsing', () => {
     expect(parseV2Route('/trends/my')).toBeNull();
     expect(parseV2Route('/diagrams/device/m1')).toMatchObject({ id: 'device', meterId: 'm1' });
   });
-  it("library panels still list exactly today's rows", () => {
+  it("library panels list today's rows (and Incidents, DEV-032)", () => {
     const rows = (t: 'alarms' | 'trends') =>
       LIBRARY_SPECS[t]!.folders.flatMap((f) => f.items.map((x) => x.id));
-    expect(rows('alarms')).toEqual(['active', 'unacked', 'history', 'priority', 'events']);
+    expect(rows('alarms')).toEqual([
+      'active',
+      'unacked',
+      'history',
+      'priority',
+      'events',
+      'incidents',
+    ]);
     expect(rows('trends')).toEqual([
       'site-load',
       'site-voltage',
@@ -119,8 +126,6 @@ describe('X3.S route parsing', () => {
 
 describe('X3.S dispatch to stubs', () => {
   it.each([
-    ['/alarms/incidents?ui=v2', 'Incidents'],
-    ['/alarms/incidents/inc-1?ui=v2', 'Incident'],
     ['/alarms/views/v1?ui=v2', 'Alarm view'],
     ['/trends/my/t1?ui=v2', 'Saved trend'],
   ])('%s shows the placeholder', async (path, name) => {

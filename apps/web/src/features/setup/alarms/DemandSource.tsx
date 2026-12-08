@@ -25,27 +25,55 @@ export function fromDocSource(doc: Record<string, unknown> | undefined): DemandS
 export const sameSource = (a: DemandSourceValue, b: DemandSourceValue) =>
   a.mode === b.mode && (a.mode === 'sum' || a.deviceId === b.deviceId);
 
-/** Live (non-retired) meters at or below `nodeId` (the whole site for null), by node name. */
-export function meterChoices(
-  index: HierarchyIndex | null,
-  nodeId: string | null,
-): { deviceId: string; name: string }[] {
+export interface MeterChoice {
+  deviceId: string;
+  /** Name shown in the picker: the meter name, with its parent path added when another meter has the same name. */
+  name: string;
+  /** Not placed in the tree (only offered on whole-site rules, which accept any live device). */
+  unassigned: boolean;
+}
+
+/** Names of the ancestors of a node below the site root, joined with " / " (the site name when it hangs on the root). */
+function parentPath(index: HierarchyIndex, n: HierarchyNode): string {
+  const chain: HierarchyNode[] = [];
+  for (let p = n.parentId ? index.byId.get(n.parentId) : undefined; p;) {
+    chain.unshift(p);
+    p = p.parentId ? index.byId.get(p.parentId) : undefined;
+  }
+  const below = chain.filter((x) => x.parentId !== null);
+  return (below.length > 0 ? below : chain).map((x) => x.name).join(' / ');
+}
+
+/**
+ * Live (non-retired) meters at or below `nodeId`. For the whole site (null) the unplaced live devices are listed
+ * too, as the API accepts a pin to any live device of the site. Meters that share a name show their parent path.
+ */
+export function meterChoices(index: HierarchyIndex | null, nodeId: string | null): MeterChoice[] {
   if (!index) return [];
   const start = nodeId ?? index.root?.id ?? null;
-  if (!start) return [];
-  const out = new Map<string, string>();
+  const out = new Map<string, { name: string; path: string; unassigned: boolean }>();
   const walk = (n: HierarchyNode) => {
-    if (n.deviceId && !index.retiredDeviceIds.has(n.deviceId)) out.set(n.deviceId, n.name);
+    if (n.deviceId && !index.retiredDeviceIds.has(n.deviceId))
+      out.set(n.deviceId, { name: n.name, path: parentPath(index, n), unassigned: false });
     for (const c of index.children.get(n.id) ?? []) walk(c);
   };
-  const root = index.byId.get(start);
+  const root = start ? index.byId.get(start) : undefined;
   if (root) walk(root);
-  return [...out].map(([deviceId, name]) => ({ deviceId, name }));
+  if (nodeId === null)
+    for (const d of index.unassigned)
+      if (!out.has(d.id)) out.set(d.id, { name: d.name, path: '', unassigned: true });
+  const count = new Map<string, number>();
+  for (const v of out.values()) count.set(v.name, (count.get(v.name) ?? 0) + 1);
+  return [...out].map(([deviceId, v]) => ({
+    deviceId,
+    unassigned: v.unassigned,
+    name: (count.get(v.name) ?? 0) > 1 && v.path !== '' ? `${v.name} (${v.path})` : v.name,
+  }));
 }
 
 /**
  * "Demand source" of a demand (MDI) rule: sum every incomer (default) or pin one meter. The picker lists live
- * meters under the rule's node only; a meter pinned earlier that no longer qualifies stays visible, marked.
+ * meters under the rule's node (a whole-site rule also lists unplaced meters, as "Unassigned"); a meter pinned earlier that no longer qualifies stays visible, marked.
  */
 export function DemandSourceField({
   value,
@@ -113,11 +141,24 @@ export function DemandSourceField({
                 {index?.deviceNames.get(value.deviceId) ?? value.deviceId} (not available)
               </option>
             )}
-            {choices.map((c) => (
-              <option key={c.deviceId} value={c.deviceId}>
-                {c.name}
-              </option>
-            ))}
+            {choices
+              .filter((c) => !c.unassigned)
+              .map((c) => (
+                <option key={c.deviceId} value={c.deviceId}>
+                  {c.name}
+                </option>
+              ))}
+            {choices.some((c) => c.unassigned) && (
+              <optgroup label="Unassigned">
+                {choices
+                  .filter((c) => c.unassigned)
+                  .map((c) => (
+                    <option key={c.deviceId} value={c.deviceId}>
+                      {c.name}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
           </Select>
         </Field>
       )}
