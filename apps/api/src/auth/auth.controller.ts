@@ -19,7 +19,6 @@ import {
   MeResponse,
   SESSION_COOKIE,
   SessionInfo,
-  SessionProbeResponse,
   permissionsForRole,
 } from '@qtech-ems/contracts';
 import type { FastifyReply } from 'fastify';
@@ -119,29 +118,6 @@ export class AuthController {
   meRoute(@Req() req: AuthedRequest, @Res({ passthrough: true }) reply: FastifyReply): MeResponse {
     reply.header('cache-control', 'no-store');
     return this.me(req.user ?? DEV_USER);
-  }
-
-  /**
-   * The web app's first-load probe: the same body as `me` for a valid session (or AUTH=off), and 200 with
-   * `user: null` when nobody is signed in, so a signed-out first load is not a failed request.
-   */
-  @Public()
-  @Get('session')
-  async sessionRoute(
-    @Req() req: AuthedRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<SessionProbeResponse> {
-    reply.header('cache-control', 'no-store');
-    if (!this.authOn) return this.me(DEV_USER);
-    const token = (req.cookies as Record<string, string | undefined> | undefined)?.[SESSION_COOKIE];
-    const ctx = await this.auth.authenticate(token);
-    if (!ctx) return { user: null, authEnabled: true };
-    return this.me({
-      id: ctx.user.id,
-      username: ctx.user.username,
-      displayName: ctx.user.displayName,
-      role: ctx.user.role,
-    });
   }
 
   @Get('sessions')

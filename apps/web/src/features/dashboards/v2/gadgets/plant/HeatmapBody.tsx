@@ -226,10 +226,9 @@ function PeakHeatInner({
   period: ResolvedPeriod;
 }) {
   const { doc } = props;
-  const HOURS = 3_600_000;
   const { from, to: pTo } = period.current;
   const now = period.now;
-  const to = Math.min(pTo, Math.ceil(now / HOURS) * HOURS);
+  const to = Math.min(pTo, now);
   const q = useTrend(
     deviceId,
     'p_total',

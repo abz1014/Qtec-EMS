@@ -85,7 +85,12 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
       />
     );
   if (q.data.children.length === 0 || !model)
-    return <OpsState kind="empty" message="This node has nothing below it to compare with." />;
+    return (
+      <OpsState
+        kind="empty"
+        message={q.data.warnings[0] ?? 'This node has nothing below it to compare with.'}
+      />
+    );
   const C = readPresetColors();
   const loss = model.lossKwh;
   return (

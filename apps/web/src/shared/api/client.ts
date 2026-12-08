@@ -29,7 +29,6 @@ import type {
   CreateUserRequest,
   LoginRequest,
   MeResponse,
-  SessionProbeResponse,
   SessionInfo,
   SetPasswordRequest,
   UpdateUserRequest,
@@ -178,11 +177,6 @@ export const api = {
   ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
-  /** First-load probe: the session's user, or null when signed out (200, not a 401). */
-  session: async (signal?: AbortSignal): Promise<MeResponse | null> => {
-    const r = await request<SessionProbeResponse>('/auth/session', undefined, { signal });
-    return r.user === null ? null : r;
-  },
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
   logout: () => request<void>('/auth/logout', undefined, send('POST')),
   sessions: () => request<SessionInfo[]>('/auth/sessions'),

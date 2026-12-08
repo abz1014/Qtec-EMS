@@ -45,7 +45,7 @@ beforeEach(() => {
         ifMatch: h.get('If-Match'),
         body: typeof init?.body === 'string' ? init.body : null,
       });
-      if (url.pathname.endsWith('/auth/session'))
+      if (url.pathname.endsWith('/auth/me'))
         return json({
           user: { id: 'u1', username: 'u', displayName: 'U', role: meRole },
           authEnabled: true,

@@ -19,7 +19,7 @@ test.describe('fixture mode (mockup topology)', () => {
     const api = await page.evaluate(async () => {
       const get = (p: string) => fetch(`/api/v1${p}`).then((r) => r.json());
       const [me, h, devices, ov, settings] = await Promise.all([
-        get('/auth/session'),
+        get('/auth/me'),
         get('/hierarchy'),
         get('/devices'),
         get('/overview'),

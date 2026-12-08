@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
-import { BalanceByAreaBody } from './BalanceBodies';
+import { BalanceByAreaBody, EnergyBalanceBody } from './BalanceBodies';
 
 // Wednesday 08 Dec 2026, 18:53 in Pakistan (X3Q-P1-14 / P1-20).
 const NOW = siteMidnight(2026, 11, 8) + (18 * 60 + 53) * 60_000;
@@ -87,5 +87,56 @@ describe('Balance by Area on a node with no live children', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     const req = calls.find((u) => u.pathname.endsWith('/nodes/area-lab/energy-balance'))!;
     expect(Date.parse(req.searchParams.get('to')!)).toBeLessThanOrEqual(NOW);
+  });
+});
+
+describe('Incomer vs Sum of Children with an incomer but no live children', () => {
+  it('shows the warning as an empty state, not an empty chart', async () => {
+    calls = stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'lab-total', name: 'Lab total', kind: 'meter', deviceIds: ['m1'] },
+        children: [],
+        series: [],
+        summary: {
+          incomerKwh: null,
+          childrenKwh: null,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 0,
+          totalBuckets: 0,
+          quality: 'missing',
+        },
+        warnings: ['node "area-lab" has no live child nodes to balance'],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'Balance',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <EnergyBalanceBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/no live child nodes to balance/)).toBeInTheDocument();
   });
 });

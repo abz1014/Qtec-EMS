@@ -446,7 +446,7 @@ export function areaRow(
   /** A child that is itself a meter has no balance of its own: its energy from the parent's balance. */
   ownKwh: number | null = null,
 ): AreaRow {
-  if (!bal)
+  if (!bal || bal.children.length === 0)
     return {
       id: child.nodeId,
       name: child.name,

@@ -246,21 +246,6 @@ describe('auth e2e', () => {
       expect((await request('GET', '/auth/me', { cookie: token })).statusCode).toBe(401);
     });
 
-    it('GET /auth/session answers 200 with user null when signed out, and the user with a session (X3Q-P1-11)', async () => {
-      const anon = await request('GET', '/auth/session');
-      expect(anon.statusCode).toBe(200);
-      expect(anon.json()).toEqual({ user: null, authEnabled: true });
-      expect(
-        (await request('GET', '/auth/session', { cookie: 'garbage-token' })).json().user,
-      ).toBeNull();
-      const { token } = await sessionFor('viewer');
-      const ok = await request('GET', '/auth/session', { cookie: token });
-      expect(ok.statusCode).toBe(200);
-      expect(MeResponseSchema.parse(ok.json()).user.role).toBe('viewer');
-      // /auth/me itself is unchanged: 401 without a session
-      expect((await request('GET', '/auth/me')).statusCode).toBe(401);
-    });
-
     it("revokes one of your own sessions, not someone else's", async () => {
       const a = await sessionFor('viewer');
       const b = await sessionFor('viewer');

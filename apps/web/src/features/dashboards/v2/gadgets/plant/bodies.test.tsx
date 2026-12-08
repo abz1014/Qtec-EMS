@@ -274,6 +274,8 @@ describe('heat maps', () => {
     expect(c['unit']).toBe('kW');
     const call = calls.find((u) => u.pathname.endsWith('/devices/inc/tags/p_total/trend'));
     expect(call?.searchParams.get('maxPoints')).toBe('800');
+    // the window ends no later than now (the old code rounded up to the next hour)
+    expect(Date.parse(call!.searchParams.get('to')!)).toBeLessThanOrEqual(NOW);
   });
   it('peak demand without one total meter says so instead of drawing a sum', async () => {
     const h = serve({ nodes: TREE.filter((n) => n.id !== 'inc') });

@@ -505,22 +505,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { description: no valid session }
-  /auth/session:
-    get:
-      summary: Signed-in probe for the web app's first load (public; 200 with user null when signed out)
-      responses:
-        '200':
-          description: the current user (as /auth/me), or a body with user null when nobody is signed in
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - $ref: '#/components/schemas/Me'
-                  - type: object
-                    required: [user, authEnabled]
-                    properties:
-                      user: { type: 'null' }
-                      authEnabled: { type: boolean, enum: [true] }
   /auth/sessions:
     get:
       summary: The caller's own live sessions

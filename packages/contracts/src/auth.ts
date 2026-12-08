@@ -29,12 +29,6 @@ export const MeResponseSchema = /* @__PURE__ */ z.object({
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
-/**
- * Response of GET /auth/session, the public "who am I" probe the web app makes on load. Unlike GET /auth/me it
- * answers 200 with `user: null` when nobody is signed in, so a signed-out first load is not a failed request.
- */
-export type SessionProbeResponse = MeResponse | { user: null; authEnabled: true };
-
 /** One entry of GET /auth/sessions (the caller's own sessions). Timestamps are ISO UTC. */
 export const SessionInfoSchema = /* @__PURE__ */ z.object({
   id: /* @__PURE__ */ z.string(),

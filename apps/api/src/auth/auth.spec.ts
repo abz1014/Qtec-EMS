@@ -52,12 +52,12 @@ describe('hashToken', () => {
 });
 
 describe('permissions.ts', () => {
-  it('only /health, /auth/login and the signed-out probe /auth/session are public', () => {
+  it('only /health and /auth/login are public', () => {
     const open = Object.entries(ROUTE_ACCESS)
       .filter(([, a]) => a === 'public')
       .map(([k]) => k)
       .sort();
-    expect(open).toEqual(['GET /auth/session', 'GET /health', 'POST /auth/login']);
+    expect(open).toEqual(['GET /health', 'POST /auth/login']);
   });
   it('role ordering and minimums', () => {
     expect(roleAtLeast('admin', 'viewer')).toBe(true);

@@ -52,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryKey: ME_KEY,
     queryFn: async ({ signal }) => {
       try {
-        return await api.session(signal);
+        return await api.me(signal);
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) return null;
         throw e;

@@ -356,6 +356,33 @@ describe('energy balance', () => {
       share: 50,
     });
   });
+  it('an area whose balance has no children uses its own energy path (X3Q-P1-14)', () => {
+    const empty = bal({
+      incomer: null,
+      children: [],
+      series: [],
+      summary: {
+        incomerKwh: null,
+        childrenKwh: null,
+        residualKwh: null,
+        residualPct: null,
+        coveredBuckets: 0,
+        totalBuckets: 0,
+        quality: 'missing',
+      },
+    });
+    expect(areaRow({ nodeId: 'a', name: 'A', deviceIds: [] }, empty, 200, null)).toMatchObject({
+      meters: 0,
+      sumKwh: null,
+      areaKwh: null,
+      diffKwh: null,
+      share: null,
+    });
+    expect(areaRow({ nodeId: 'a', name: 'A', deviceIds: ['m1'] }, empty, 200, 50)).toMatchObject({
+      areaKwh: 50,
+      share: 25,
+    });
+  });
   it('a child that is itself a meter has no balance: its energy comes from the parent', () => {
     expect(areaRow({ nodeId: 'b', name: 'B', deviceIds: ['m4'] }, null, 2000, 710)).toMatchObject({
       meters: 1,

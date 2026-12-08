@@ -139,8 +139,6 @@ export const authHandler: MockHandler = ({ path, method, body }) => {
     return err(401, 'Invalid username or password');
   }
 
-  if (path === '/auth/session' && method === 'GET')
-    return json(signedIn ? me() : { user: null, authEnabled: true });
   if (!signedIn) return err(401, 'Unauthorized');
   if (!isAuthPath) return undefined;
 
