@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import { Link, useNavigate } from 'react-router-dom';
-import { useActiveAlarms, useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
-import { countAlarmsAd3 } from '@/shared/alarms/counts';
+import { useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
+import { useActiveAlarmsByDevice } from '@/features/alarms/v2/hooks';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { fmtSiteTime } from '@/shared/lib/time';
@@ -78,7 +78,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
   const h = useHierarchy();
   const health = useDataHealth();
   const today = useTodayEnergy();
-  const alarms = useActiveAlarms(h.data?.siteId);
+  const alarms = useActiveAlarmsByDevice();
 
   const rows = useMemo(() => {
     if (!devices.data || !overview.data) return null;
@@ -91,12 +91,6 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
         const p = n.parentId ? idx.byId.get(n.parentId) : undefined;
         if (p && p.kind !== 'site') parentOf.set(n.deviceId, p.name);
       }
-    const byDevice = new Map<string, number>();
-    for (const a of alarms.data?.items ?? []) {
-      if (!a.deviceId) continue;
-      const c = countAlarmsAd3([a]);
-      byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + c.high + c.medium + c.low);
-    }
     // no sources = every meter (a status list is not a total); a picked area lists every meter below it
     const want =
       doc.sources.length === 0 || !idx
@@ -112,7 +106,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
       today,
       health: health.data?.devices ?? [],
       parentOf,
-      alarmsByDevice: alarms.isError ? null : byDevice,
+      alarmsByDevice: alarms.isError || !alarms.data ? null : alarms.data,
     });
   }, [
     devices.data,

@@ -35,6 +35,26 @@ export function useAlarmList(
   });
 }
 
+/**
+ * Active alarms per meter, from the list the Active page reads (`GET /alarms?view=active`: suppressed and
+ * shelved ones are left out by the API), so a count beside a meter always matches that page (X3Q-P1-18).
+ * One page of at most 1000, the API's cap. Alarm frames invalidate `['alarms']`.
+ */
+export function useActiveAlarmsByDevice() {
+  const refetchInterval = useAlarmListPoll();
+  return useQuery({
+    queryKey: ['alarms', 'v2', 'active-by-device'] as const,
+    queryFn: async ({ signal }) => {
+      const r = await alarmsV2Api.list({ view: 'active', limit: 1000 }, signal);
+      const byDevice = new Map<string, number>();
+      for (const a of r.items)
+        if (a.deviceId) byDevice.set(a.deviceId, (byDevice.get(a.deviceId) ?? 0) + 1);
+      return byDevice;
+    },
+    refetchInterval,
+  });
+}
+
 /** Alarms of the whole pages loaded so far. */
 export function flattenAlarms(
   data: { pages: readonly { items: AlarmV2Dto[] }[] } | undefined,
@@ -105,7 +125,9 @@ export function useSystemEvents() {
   const comm = useQuery({
     queryKey: ['alarms', 'v2', 'events-comm'] as const,
     queryFn: ({ signal }) =>
-      alarmsV2Api.list({ view: 'system_health', limit: 100, kind: 'comm_loss' }, signal),
+      // `recent` (last 24 h), not `system_health`: that view keeps only active or unacknowledged alarms,
+      // so a communication loss that cleared and was acknowledged would drop out of the event list.
+      alarmsV2Api.list({ view: 'recent', limit: 100, kind: 'comm_loss' }, signal),
     refetchInterval,
   });
   return { events, comm };

@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import type { AlarmV2Dto } from './contract';
+import { LiveDuration } from './LiveDuration';
 import {
   NO_ACK_REASON,
   NO_ACK_REASON_ID,
@@ -9,7 +10,6 @@ import {
   alarmMessage,
   areaOf,
   fmtDateTime,
-  fmtDuration,
   fmtIsoDateTime,
   fmtValueVsLimit,
   groupByPriority,
@@ -118,7 +118,9 @@ function Row({
         </button>
       </td>
       <td className="alarms-nw">{fmtValueVsLimit(a)}</td>
-      <td className="alarms-nw">{fmtDuration(a, now)}</td>
+      <td className="alarms-nw">
+        <LiveDuration alarm={a} now={now} />
+      </td>
       <td className="alarms-act">
         {!acked && (
           <button
