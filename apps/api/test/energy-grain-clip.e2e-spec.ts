@@ -134,4 +134,23 @@ describe('energy grain clipping e2e', () => {
     expect(sum(days)).toBe(sum(hours));
     expect(sum(await series('month', from, to))).toBe(sum(hours));
   });
+
+  it('window edges off the hour: day, month and hour totals agree; clipped expectedMinutes', async () => {
+    const from = '2025-03-30T07:20:00Z'; // 12:20 PKT
+    const to = '2025-04-02T10:40:00Z'; // 15:40 PKT, crosses PKT day and month boundaries
+    const hours = await series('hour', from, to);
+    const days = await series('day', from, to);
+    const months = await series('month', from, to);
+    expect(sum(days)).toBe(sum(hours));
+    expect(sum(months)).toBe(sum(hours));
+
+    // leading-edge day: expected minutes run from `from` to the end of that PKT day (19:00Z)
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/energy?deviceId=hist-1&tagKey=e_multi&grain=day&from=${from}&to=${to}`,
+    });
+    const first = res.json().tags[0].series[0];
+    expect(first.ts).toBe('2025-03-29T19:00:00.000Z');
+    expect(first.expectedMinutes).toBe(11 * 60 + 40);
+  });
 });

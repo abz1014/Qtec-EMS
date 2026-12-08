@@ -46,7 +46,7 @@ BEGIN
   v_fe := time_bucket('1 day', p_to, 'Asia/Karachi');
   v_fs := time_bucket('1 day', p_from, 'Asia/Karachi');
   IF v_fs < p_from THEN
-    v_fs := v_fs + INTERVAL '1 day';
+    v_fs := ((v_fs AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi';
   END IF;
 
   RETURN QUERY
@@ -93,7 +93,7 @@ BEGIN
     SELECT s.*,
            CASE p_grain
              WHEN 'hour'  THEN s.bucket + INTERVAL '1 hour'
-             WHEN 'day'   THEN s.bucket + INTERVAL '1 day'
+             WHEN 'day'   THEN ((s.bucket AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi'
              ELSE ((s.bucket AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 month') AT TIME ZONE 'Asia/Karachi'
            END AS bucket_end
       FROM src s
