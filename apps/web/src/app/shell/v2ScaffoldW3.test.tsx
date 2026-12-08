@@ -124,13 +124,13 @@ describe('X3.S route parsing', () => {
   });
 });
 
-describe('X3.S dispatch to stubs', () => {
+describe('X3.S dispatch to the saved view', () => {
   it.each([['/alarms/views/v1?ui=v2', 'Alarm view']])(
-    '%s shows the placeholder',
+    '%s opens the saved view, not a placeholder',
     async (path, name) => {
       renderAt(path);
       expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument();
-      expect(screen.getByText(/being rebuilt/)).toBeInTheDocument();
+      expect(screen.queryByText(/being rebuilt/)).toBeNull();
     },
   );
 });

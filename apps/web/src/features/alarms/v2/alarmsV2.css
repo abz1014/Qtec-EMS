@@ -518,3 +518,15 @@
 .g-body:has(> .alarms-wrap) {
   overflow: hidden;
 }
+.alarms-wrap .alarms-notes {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--head);
+  color: var(--ink);
+  font-size: 12px;
+}
+.alarms-wrap .alarms-notes p {
+  margin: 2px 0;
+}

@@ -291,10 +291,15 @@ describe('acknowledge', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('2 alarms acknowledged');
   });
 
-  it('a viewer cannot acknowledge', async () => {
+  it('a viewer sees Acknowledge disabled with the reason, as v1 does', async () => {
     boot('viewer', '/alarms/active');
     await screen.findByText('3 alarms');
-    expect(screen.queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
+    const buttons = screen.getAllByRole('button', { name: /^Acknowledge/ });
+    expect(buttons.length).toBeGreaterThan(1);
+    for (const b of buttons) {
+      expect(b).toBeDisabled();
+      expect(b).toHaveAttribute('title', 'Operators can acknowledge alarms');
+    }
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
   });
 });

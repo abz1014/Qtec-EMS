@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import type { AlarmV2Dto } from './contract';
 import {
+  NO_ACK_REASON,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
@@ -118,10 +119,12 @@ function Row({
       <td className="alarms-nw">{fmtValueVsLimit(a)}</td>
       <td className="alarms-nw">{fmtDuration(a, now)}</td>
       <td className="alarms-act">
-        {!acked && canAck && (
+        {!acked && (
           <button
             type="button"
             className="alarms-mini pri"
+            disabled={!canAck}
+            title={canAck ? undefined : NO_ACK_REASON}
             onClick={() => onAck(a)}
             aria-label={`Acknowledge ${alarmMessage(a)}, ${a.deviceName ?? 'system'}`}
           >

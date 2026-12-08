@@ -16,6 +16,7 @@ import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } 
 import {
   CSV_HEAD,
   DEFAULT_TOOLBAR,
+  NO_DEVICE,
   PRIORITY_LABEL,
   ackProblem,
   alarmMessage,
@@ -27,24 +28,36 @@ import {
   type ToolbarState,
 } from './model';
 import type { RowsSink } from './EventsView';
+import { canSaveView } from './views/api';
+import { SaveViewButton } from './views/SaveViewButton';
 import './alarmsV2.css';
 
 const MAX_BULK = 500;
 /** By Priority reads at most this many pages of 100 (the API caps a list at 1000). */
 const MAX_PAGES = 10;
-/** Device filter for a source selection that has no meters: matches nothing. */
-const NO_DEVICE = '__none__';
 
 /** Active, Unacknowledged, History and By Priority: toolbar, table, acknowledge and the detail drawer. */
-export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: RowsSink }) {
+export function AlarmListPage({
+  page,
+  onRows,
+  initial,
+  notes = [],
+}: {
+  page: AlarmsPageDef;
+  onRows: RowsSink;
+  /** Filter a saved view opens with (B2.5b); the page starts on the default toolbar without it. */
+  initial?: { toolbar: ToolbarState; sourceIds: string[] };
+  /** Visible notes of a saved view (meters left out, settings that are not applied). */
+  notes?: readonly string[];
+}) {
   const navigate = useNavigate();
   const { can } = useAuth();
   const canAck = can('alarms.ack');
   const now = useNow(30_000);
   const live = useLiveIndicator();
   const headerStore = useAlarmCounts();
-  const [toolbar, setToolbar] = useState<ToolbarState>(DEFAULT_TOOLBAR);
-  const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const [toolbar, setToolbar] = useState<ToolbarState>(initial?.toolbar ?? DEFAULT_TOOLBAR);
+  const [sourceIds, setSourceIds] = useState<string[]>(initial?.sourceIds ?? []);
   const hierarchy = useHierarchy();
   const priorityPage = page.id === 'priority';
 
@@ -158,7 +171,21 @@ export function AlarmListPage({ page, onRows }: { page: AlarmsPageDef; onRows: R
         onCsv={csv}
         onSources={onSources}
         sourceIds={sourceIds}
+        saveView={
+          canSaveView(page)
+            ? (q) => (
+                <SaveViewButton page={page} toolbar={{ ...toolbar, q }} sourceIds={sourceIds} />
+              )
+            : undefined
+        }
       />
+      {notes.length > 0 && (
+        <div className="alarms-notes" role="status">
+          {notes.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+        </div>
+      )}
       <div className="alarms-scroll">
         {q.isPending ? (
           <div className="alarms-empty" aria-busy="true">

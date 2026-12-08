@@ -4,6 +4,7 @@ import { AlarmMiniTrend } from './AlarmMiniTrend';
 import { useAlarmDetail } from './hooks';
 import {
   CATEGORY_LABELS,
+  NO_ACK_REASON,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
@@ -152,8 +153,14 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
         )}
       </div>
       <footer>
-        {!isAcked(a) && canAck && (
-          <button type="button" className="alarms-btn pri" onClick={() => onAck(a)}>
+        {!isAcked(a) && (
+          <button
+            type="button"
+            className="alarms-btn pri"
+            disabled={!canAck}
+            title={canAck ? undefined : NO_ACK_REASON}
+            onClick={() => onAck(a)}
+          >
             Acknowledge
           </button>
         )}
