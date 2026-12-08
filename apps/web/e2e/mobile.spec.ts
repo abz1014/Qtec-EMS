@@ -1,6 +1,7 @@
 import { expect, test } from './support/test';
 import { V2_NAV_LABELS, V2_ROUTES } from './support/routes';
 import { freezeMockupClock } from './support/clock';
+import { seedQaLibrary } from './support/qaLibrary';
 import { settle } from './support/watch';
 
 test.use({ ui: 'v2', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -82,6 +83,7 @@ test.describe('390 px: no horizontal page overflow', () => {
   for (const route of V2_ROUTES) {
     test(`${route.name} (${route.path})`, async ({ page }) => {
       await page.addInitScript(() => sessionStorage.setItem('ems.mock.role', 'admin'));
+      await seedQaLibrary(page);
       await page.goto(route.path);
       await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(route.heading);
       await settle(page);

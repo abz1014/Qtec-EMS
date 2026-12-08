@@ -11,6 +11,7 @@ import {
   roleAtLeast,
   type Role,
 } from '../support/routes';
+import { seedQaLibrary } from '../support/qaLibrary';
 import { settle, watchPage } from '../support/watch';
 import { auditLayout, findScrollRegions, scrollRegionTo, type LayoutIssue } from './layout-audit';
 import {
@@ -129,6 +130,7 @@ for (const viewport of VIEWPORTS) {
               },
               [THEME_KEY, theme, ROLE_KEY, role, OUT_KEY, route.signedOut ? '1' : '0'],
             );
+            if (!V1) await seedQaLibrary(page);
             await page.goto(route.path);
             const denied = route.minRole && !roleAtLeast(role, route.minRole);
             await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(

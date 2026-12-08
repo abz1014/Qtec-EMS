@@ -1,4 +1,5 @@
 import { chromium, type FullConfig } from '@playwright/test';
+import { seedQaLibrary } from '../support/qaLibrary';
 import { ROUTES, V2_ROUTES } from '../support/routes';
 
 /**
@@ -11,6 +12,7 @@ export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL ?? '';
   const browser = await chromium.launch();
   const page = await browser.newPage();
+  if (process.env.QA_UI !== 'v1') await seedQaLibrary(page);
   for (let pass = 0; pass < 2; pass++) {
     for (const r of process.env.QA_UI === 'v1' ? ROUTES : V2_ROUTES) {
       await page.goto(`${baseURL}${r.path}`, { waitUntil: 'networkidle' }).catch(() => undefined);

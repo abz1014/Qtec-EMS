@@ -328,7 +328,10 @@ async function main() {
       if (r.status !== 201)
         throw new Error(`seeding ${q.body.kind} failed: ${r.status} ${await r.text()}`);
       const { id } = await r.json();
-      await k.query(`UPDATE app.library_item SET id = $1 WHERE id = $2`, [q.id, id]);
+      // Postgres only (app.library_item; the MSSQL app schema differs). Exactly one row must be re-keyed.
+      const up = await k.query(`UPDATE app.library_item SET id = $1 WHERE id = $2`, [q.id, id]);
+      if (up.rowCount !== 1)
+        throw new Error(`re-keying ${q.body.kind} changed ${up.rowCount} rows`);
     }
   } finally {
     await k.end();
@@ -362,7 +365,11 @@ async function main() {
     );
   }
   if (V1) {
-    if (res.status) console.log('qa:live:v1 is non-blocking: exiting 0.');
+    if (res.status === null || res.error)
+      console.log(
+        `qa:live:v1: Playwright did not finish (${res.error?.message ?? res.signal ?? 'no exit status'}); the count above may be missing. Non-blocking: exiting 0.`,
+      );
+    else if (res.status) console.log('qa:live:v1 is non-blocking: exiting 0.');
     return 0;
   }
   return res.status ?? 1;

@@ -172,70 +172,15 @@ function withFixtureCopy(items: Stored[]): Stored[] {
   return copy ? [...items, copy] : items;
 }
 
-/**
- * Plain mock mode only (not fixture mode, so the mockup fidelity pages are unchanged): one shared saved alarm view
- * and one shared saved trend, so the `@qa` routes `/alarms/views/:id` and `/trends/my/:id` open a real item instead of
- * the not-found page. Ids and names match `QA_ALARM_VIEW` / `QA_TREND` in e2e/support/routes.ts and the items
- * `scripts/run-qa-live.mjs` seeds into the real database. A deleted item stays in the store, so it is not re-added.
- */
-const QA_ALARM_VIEW_ID = '5eeda000-0000-4000-8000-00000000a001';
-const QA_TREND_ID = '5eed1000-0000-4000-8000-000000000001';
-const QA_STAMP = '2026-12-03T00:00:00.000Z';
-const qaItem = (id: string, kind: 'alarm_view' | 'trend', name: string, doc: object): Stored => ({
-  id,
-  kind,
-  scope: 'shared',
-  siteId: SITE,
-  ownerId: 'u-engineer',
-  ownerName: 'Mock engineer',
-  name,
-  folder: '',
-  schemaVersion: 1,
-  revision: 1,
-  createdAt: QA_STAMP,
-  updatedAt: QA_STAMP,
-  doc,
-});
-const QA_ITEMS: Stored[] = [
-  qaItem(QA_ALARM_VIEW_ID, 'alarm_view', 'QA alarm view', {
-    schemaVersion: 1,
-    view: 'recent',
-    priority: [],
-    category: [],
-    kind: [],
-    deviceIds: [],
-    nodeId: null,
-    q: '',
-    period: 'last_30d',
-    shelved: 'exclude',
-  }),
-  qaItem(QA_TREND_ID, 'trend', 'QA saved trend', {
-    schemaVersion: 1,
-    series: [
-      { source: { kind: 'device', id: 'mtr-10' }, tagKey: 'p_total', axis: 'left', style: 'line' },
-    ],
-    period: 'last_24h',
-    compare: 'none',
-    live: false,
-    yAxes: {},
-    showQuality: false,
-  }),
-];
-function withQaItems(items: Stored[]): Stored[] {
-  if (isFixtureMode()) return items;
-  const missing = QA_ITEMS.filter((q) => !items.some((i) => i.id === q.id));
-  return missing.length ? [...items, ...missing] : items;
-}
-
 let memory: Stored[] = [DEMO_SHARED];
 function load(): Stored[] {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    return withQaItems(withFixtureCopy(raw ? (JSON.parse(raw) as Stored[]) : [DEMO_SHARED]));
+    return withFixtureCopy(raw ? (JSON.parse(raw) as Stored[]) : [DEMO_SHARED]);
   } catch {
     /* fall back to memory */
   }
-  return withQaItems(withFixtureCopy(memory));
+  return withFixtureCopy(memory);
 }
 function save(items: Stored[]): void {
   memory = items;
