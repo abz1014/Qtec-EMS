@@ -96,7 +96,7 @@ export const V2_NAV_LABELS = [
   'SAVED REPORTS',
 ] as const;
 
-export const THEMES = ['light', 'dark'] as const;
+export const THEMES = ['light'] as const;
 export type ThemeName = (typeof THEMES)[number];
 
 export const VIEWPORTS = [

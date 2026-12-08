@@ -32,7 +32,7 @@ async function highCount(page: Page, phone: boolean): Promise<number> {
   );
 }
 
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   for (const vp of VIEWPORTS) {
     test(`alarm raise, acknowledge and clear (${theme}, ${vp.name})`, async ({ page }) => {
       test.setTimeout(120_000);

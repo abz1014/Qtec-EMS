@@ -10,7 +10,7 @@ import {
 } from "./alarmApi";
 import { ReportParamsSchema, ReportRunRequestSchema, REPORT_PREVIEW_TEMPLATES, REPORT_TEMPLATE_IDS } from "./reports";
 import { PERMISSIONS, ROUTE_ACCESS, hasPermission, permissionsForRole } from "./permissions";
-import { CORE_ROUTES, alarmRulesRoutes, alarmsRoutes, auditRoutes, incidentsRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, trendsRoutes, weatherRoutes } from "./routes";
+import { CORE_ROUTES, alarmRulesRoutes, alarmsRoutes, auditRoutes, incidentsRoutes, costRoutes, deviceExtRoutes, kpiRoutes, reportsRoutes, topologyRoutes, trendsRoutes, weatherRoutes } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
 
@@ -90,7 +90,7 @@ describe("alarm API contracts", () => {
     expect(ShelveRequestSchema.safeParse({ minutes: 60, note: " " }).success).toBe(false);
   });
   it("alarm view doc has defaults", () => {
-    const v = AlarmViewDocSchema.parse({ schemaVersion: 1 });
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1, view: "active" });
     expect(v).toMatchObject({ view: "active", priority: [], nodeId: null, q: "", shelved: "exclude" });
     expect(AlarmViewDocSchema.safeParse({ schemaVersion: 2 }).success).toBe(false);
   });
@@ -124,7 +124,7 @@ describe("permissions and route registry", () => {
   });
   it("composes ROUTE_ACCESS from the per-feature files", () => {
     expect(Object.keys(ROUTE_ACCESS).sort()).toEqual(
-      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(alarmRulesRoutes), ...Object.keys(incidentsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes)].sort(),
+      [...Object.keys(CORE_ROUTES), ...Object.keys(alarmsRoutes), ...Object.keys(alarmRulesRoutes), ...Object.keys(incidentsRoutes), ...Object.keys(auditRoutes), ...Object.keys(trendsRoutes), ...Object.keys(deviceExtRoutes), ...Object.keys(reportsRoutes), ...Object.keys(kpiRoutes), ...Object.keys(costRoutes), ...Object.keys(weatherRoutes), ...Object.keys(topologyRoutes)].sort(),
     );
     expect(ROUTE_ACCESS["GET /health"]).toBe("public");
     expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
@@ -165,5 +165,29 @@ describe("THD and kVAh quantity keys (M1)", () => {
     expect(QUANTITY_KEYS.kvah).toEqual(["e_app_del"]);
     expect(kvahFromVah(1_500_000)).toBe(1500);
     expect(kvahFromVah(null)).toBeNull();
+  });
+});
+
+describe("AlarmViewDoc period and pageSize", () => {
+  it("defaults period to last_30d with no pageSize, and accepts every toolbar period", () => {
+    const v = AlarmViewDocSchema.parse({ schemaVersion: 1, view: "active" });
+    expect(v.period).toBe("last_30d");
+    expect(v.pageSize).toBeUndefined();
+    for (const period of ["last_24h", "last_7d", "this_week", "last_30d", "this_month", "all"]) {
+      expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", period, pageSize: 50 }).success).toBe(true);
+    }
+  });
+  it("requires view and rejects unknown keys", () => {
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", foo: 1 }).success).toBe(false);
+    expect(
+      AlarmViewDocSchema.safeParse({ schemaVersion: 1, series: [{ source: { kind: "device", id: "d1" }, tagKey: "p" }] }).success,
+    ).toBe(false);
+  });
+  it("rejects unknown periods and out-of-range page sizes", () => {
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", period: "today" }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 5 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 101 }).success).toBe(false);
+    expect(AlarmViewDocSchema.safeParse({ schemaVersion: 1, view: "active", pageSize: 25.5 }).success).toBe(false);
   });
 });

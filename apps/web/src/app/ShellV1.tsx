@@ -1,4 +1,4 @@
-import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
+import { Menu, X, Zap } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
@@ -13,7 +13,6 @@ import {
 } from './HeaderParts';
 import { UserMenu } from './auth';
 import { NAV } from './nav';
-import { useTheme } from './theme';
 
 const tab = ({ isActive }: { isActive: boolean }) =>
   `flex items-center rounded-full px-5 py-1.5 text-[12.5px] transition-colors ${
@@ -28,7 +27,6 @@ const mobileTab = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function ShellV1() {
-  const { theme, toggle } = useTheme();
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   // Close the mobile menu after navigating.
@@ -69,18 +67,6 @@ export function ShellV1() {
             <LiveIndicator />
             <Clock />
           </span>
-          <button
-            type="button"
-            onClick={toggle}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="grid h-8 w-8 place-items-center rounded-full bg-head text-muted transition-colors hover:text-ink"
-          >
-            {theme === 'dark' ? (
-              <Sun size={15} aria-hidden="true" />
-            ) : (
-              <Moon size={15} aria-hidden="true" />
-            )}
-          </button>
           <span className="hidden md:inline-flex">
             <UserMenu />
           </span>

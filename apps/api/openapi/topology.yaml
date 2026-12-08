@@ -1,3 +1,19 @@
 # Paths of the topology feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/topology.ts in packages/contracts.
-paths: {}
+paths:
+  /topology:
+    get:
+      summary: Communications topology (server, collector, connections, devices)
+      description: |
+        Query `siteId` (optional when the system has one site). Returns `TopologyDto` (`@qtech-ems/contracts`):
+        the API server, the collector and the site's connections, each with its enabled (non-retired)
+        devices (`online`, `lastSeen`, `worstQuality`, `activeAlarms` by the AD-B3 rule).
+        Connection type and endpoint come from the newest `config_revision.spec` (`connections[]`); when it
+        has none, devices are grouped by their `connection` id and `source` is `devices`. The endpoint
+        (host, port, serial port) is returned to engineer and above only; credentials never.
+      parameters:
+        - { name: siteId, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: TopologyDto }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }

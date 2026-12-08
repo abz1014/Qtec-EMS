@@ -27,6 +27,7 @@ export * from "./metrics";
 export * from "./reports";
 export * from "./system-settings";
 export * from "./tariff";
+export * from "./topology";
 export * from "./trend";
 export * from "./weather";
 export * from "./routes";
