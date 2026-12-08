@@ -96,8 +96,9 @@ jobs:
       - run: pnpm -r build
 
       # The e2e suite creates and drops its own throwaway database and applies the migrations itself.
+      # consistency.e2e-spec.ts runs in its own `consistency` job (below), not twice.
       - name: e2e
-        run: pnpm --filter @qtech-ems/api test:e2e
+        run: pnpm --filter @qtech-ems/api test:e2e -- --testPathIgnorePatterns=consistency
 
       # overview.e2e-spec.ts must hold at any PKT time of day: pin its clock near midnight, morning and end of day.
       - name: overview e2e at pinned PKT times
@@ -217,26 +218,30 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm --filter @qtech-ems/contracts build
-
+      # No contracts build: jest.e2e.config.js maps @qtech-ems/contracts to its source.
       - name: Consistency suite (API)
         run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand consistency
 
-  # Required check. Always runs: passes when `consistency` was skipped (no API paths changed), mirrors it otherwise.
+  # Required check. Always runs: passes when the jobs were skipped (no API paths changed), mirrors them otherwise.
   consistency-gate:
     name: consistency-gate
     if: ${{ !cancelled() }}
-    needs: [changes, consistency]
+    needs: [changes, api, app-mssql, consistency]
     runs-on: ubuntu-latest
     steps:
-      - name: Mirror consistency
+      - name: Mirror the API checks
         env:
           CHANGES: ${{ needs.changes.result }}
+          API: ${{ needs.api.result }}
+          MSSQL: ${{ needs.app-mssql.result }}
           CONSISTENCY: ${{ needs.consistency.result }}
         run: |
-          echo "changes=$CHANGES consistency=$CONSISTENCY"
+          echo "changes=$CHANGES api=$API app-mssql=$MSSQL consistency=$CONSISTENCY"
           [ "$CHANGES" = "success" ] || { echo "path filter job failed"; exit 1; }
-          case "$CONSISTENCY" in
-            success|skipped) exit 0 ;;
-            *) echo "consistency did not pass"; exit 1 ;;
-          esac
+          # skipped means no API path changed (the `changes` job succeeded); failed, cancelled and timed-out all fail the gate.
+          for r in "api=$API" "app-mssql=$MSSQL" "consistency=$CONSISTENCY"; do
+            case "${r#*=}" in
+              success|skipped) ;;
+              *) echo "${r%%=*} did not pass"; exit 1 ;;
+            esac
+          done

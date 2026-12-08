@@ -67,6 +67,7 @@ const RATE = {
   a2: 20,
   b1: 25,
   old: 15,
+  btot: 40,
   atot2: 500,
   inc2b: 700,
 } as const;
@@ -104,6 +105,7 @@ const TREE = [
   node('area-b', 'tx-2', 'area'),
   node('b1', 'area-b', 'meter', { deviceId: 'd-b1' }),
   node('b-old', 'area-b', 'meter', { deviceId: 'd-old' }), // d-old is disabled: retired, never counted
+  node('b-tot', 'area-b', 'meter', { deviceId: 'd-btot', isTotal: true }), // a RETIRED Total: area-b falls back to b1
 ];
 
 interface NodeRow {
@@ -151,12 +153,13 @@ describe('consistency e2e (API half of X3.2)', () => {
            ('d-b1', 's1', 'Meter b1', 'generic', 75, 'tcp1', true),
            ('d-old', 's1', 'Retired meter', 'generic', 76, 'tcp1', false),
            ('d-atot2', 's1', 'Duplicate total A', 'generic', 77, 'tcp1', true),
-           ('d-inc2b', 's1', 'Duplicate incomer 2', 'generic', 78, 'tcp1', true)`,
+           ('d-inc2b', 's1', 'Duplicate incomer 2', 'generic', 78, 'tcp1', true),
+           ('d-btot', 's1', 'Retired Total of area B', 'generic', 79, 'tcp1', false)`,
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter)
          SELECT d, 'e_act_del', 'Wh', true
-           FROM unnest(ARRAY['d-inc1','d-inc2','d-atot','d-a1','d-a2','d-b1','d-old','d-atot2','d-inc2b']) AS d`,
+           FROM unnest(ARRAY['d-inc1','d-inc2','d-atot','d-a1','d-a2','d-b1','d-old','d-atot2','d-inc2b','d-btot']) AS d`,
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
@@ -170,7 +173,7 @@ describe('consistency e2e (API half of X3.2)', () => {
            CROSS JOIN (VALUES
              ('d-inc1', ${RATE.inc1}), ('d-inc2', ${RATE.inc2}), ('d-atot', ${RATE.atot}),
              ('d-a1', ${RATE.a1}), ('d-a2', ${RATE.a2}), ('d-b1', ${RATE.b1}), ('d-old', ${RATE.old}),
-             ('d-atot2', ${RATE.atot2}), ('d-inc2b', ${RATE.inc2b})) AS r(dev, rate)
+             ('d-atot2', ${RATE.atot2}), ('d-inc2b', ${RATE.inc2b}), ('d-btot', ${RATE.btot})) AS r(dev, rate)
            JOIN tag t ON t.device_id = r.dev AND t.key = 'e_act_del'`,
       );
       // Demand for D1 only: a 500 kW peak on incomer 1 and a 300 kW peak on incomer 2 (base 120 kW).
@@ -292,6 +295,7 @@ describe('consistency e2e (API half of X3.2)', () => {
   });
 
   it('9. before any tariff is stored the cost is configured false with no amounts', async () => {
+    expect((await call('GET', '/cost/tariff')).body.peakRatePerKwh).toBeNull();
     const off = await cost(D1);
     expect(off.configured).toBe(false);
     expect(off.totals).toEqual({ offpeak: null, peak: null, mdi: null, fixed: null, total: null });
@@ -299,7 +303,7 @@ describe('consistency e2e (API half of X3.2)', () => {
 
   // ------------------------------------------------------------------------------------ 1. one window, four readers
 
-  it('1. window A: /energy/nodes, the sum of its days, the incomers, the balance and cost agree', async () => {
+  it('1. window A: /energy/nodes, the sum of its days, the incomers and the balance agree', async () => {
     const week = await energy(A);
     const site = nodeOf(week, 'plant');
     expect(site.basis).toBe('total_meter');
@@ -372,285 +376,313 @@ describe('consistency e2e (API half of X3.2)', () => {
     close(bal.summary.childrenKwh, site.childrenTotal!);
   });
 
-  // ---------------------------------------------------------------------------------------------- 5. retired meters
-
-  it('5. a retired meter is in no total: energy nodes, balance, cost and the scope resolver', async () => {
-    const e = await energy(A);
-    // area-b is b1 only; the retired meter (15 Wh/min) adds nothing to any parent
-    close(nodeOf(e, 'area-b').total, kwh(RATE.b1, A.minutes));
-    close(nodeOf(e, 'plant').childrenTotal, kwh(RATE.atot + RATE.b1, A.minutes));
-    // balance of area-b (no Total, so no residual): the retired meter is not a child
-    const bal = await balance('area-b', A);
-    expect(bal.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['b1']);
-    const kids = bal.series.reduce(
-      (a: number, b: { childrenKwh: number | null }) => a + (b.childrenKwh ?? 0),
-      0,
-    );
-    close(kids, kwh(RATE.b1, A.minutes));
-    // cost
-    const put = await call('PUT', '/cost/tariff', TARIFF);
-    expect(put.status).toBe(200);
-    const areaB = await cost(D1, 'area-b');
-    close(costKwh(areaB), kwh(RATE.b1, D1.minutes));
-    const old = await cost(D1, 'b-old');
-    expect(old.offpeakKwh).toBeNull();
-    expect(old.warnings.join(' ')).toMatch(/no active meter/);
-    // the alarm scope resolver
-    const resolver = app.get(ScopeResolver, { strict: false });
-    const dir = await resolver.directory('s1');
-    expect(resolver.nodeDevices(dir, 'area-b', true)).toEqual(['d-b1']);
-    expect(resolver.nodeDevices(dir, 'plant', true)).not.toContain('d-old');
-    expect(resolver.coveringTotals(dir, 'area-b')).toEqual(['d-b1']);
-  });
-
-  // ----------------------------------------------------------------------------------- 6. empty selection = site total
-
-  it('6. cost: an empty selection is the site total (the incomers), not the sum of every meter', async () => {
-    const empty = await cost(D1);
-    const site = await cost(D1, 'plant');
-    expect(costKwh(empty)).toBeCloseTo(costKwh(site), 6);
-    expect(empty.totals.total).toBe(site.totals.total);
-    const e = await energy(D1);
-    close(costKwh(empty), nodeOf(e, 'plant').total!); // the same kWh as /energy/nodes for the same day
-    close(costKwh(empty), kwh(RATE.inc1 + RATE.inc2, D1.minutes));
-    // not every live meter added up
-    const everyMeter = e.devices
-      .filter((d) => d.deviceId !== 'd-old' && d.deviceId !== 'd-atot2' && d.deviceId !== 'd-inc2b')
-      .reduce((a, d) => a + (d.total ?? 0), 0);
-    expect(everyMeter).toBeGreaterThan(costKwh(empty) + 1);
-  });
-
-  // ------------------------------------------------------------------------------------------ 7. no double counting
-
-  it('7. an ancestor wins over its descendants; unrelated groups add', async () => {
-    const area = await cost(D1, 'area-a');
-    close(costKwh(area), kwh(RATE.atot, D1.minutes)); // the Total meter, not Total + a1 + a2
-    // a meter under a selected area is not added again
-    const both = await cost(D1, 'area-a,a1');
-    expect(costKwh(both)).toBeCloseTo(costKwh(area), 6);
-    expect(both.totals.total).toBe(area.totals.total);
-    expect(both.warnings.join(' ')).toMatch(/not added again/);
-    // site plus a node below it is the site
-    const site = await cost(D1, 'plant');
-    const withKid = await cost(D1, 'plant,tx-1,area-b');
-    expect(costKwh(withKid)).toBeCloseTo(costKwh(site), 6);
-    expect(withKid.totals.total).toBe(site.totals.total);
-    // two unrelated areas add: a-tot (60) + b1 (25)
-    const two = await cost(D1, 'area-a,area-b');
-    close(costKwh(two), kwh(RATE.atot + RATE.b1, D1.minutes));
-    close(costKwh(two), costKwh(area) + costKwh(await cost(D1, 'area-b')));
-    // the same rule on the energy plan: the site never includes its areas on top of its incomers
-    const e = await energy(D1);
-    close(nodeOf(e, 'plant').total, kwh(RATE.inc1 + RATE.inc2, D1.minutes));
-  });
-
-  // ------------------------------------------------------------------------------------------------- 8. grain totals
-
-  it('8. hour, day and month grains give one total for the same range', async () => {
-    for (const [, win, grains] of [
-      ['window A', A, ['hour', 'day', 'month']],
-      ['month Nov', NOV, ['hour', 'day', 'month']],
-      ['year 2026', YEAR, ['day', 'month']], // hour grain is limited to 62 days
-    ] as const) {
-      const siteTotals: number[] = [];
-      const incomerTotals: number[] = [];
-      const balanceTotals: number[] = [];
-      for (const grain of grains) {
-        const e = await energy(win, grain);
-        siteTotals.push(nodeOf(e, 'plant').total!);
-        const inc = deviceOf(e, 'd-inc1');
-        incomerTotals.push(inc.total!);
-        // the buckets add up to the stated total
-        const buckets = inc.series.reduce((a, s) => a + (s.energyKwh ?? 0), 0);
-        expect(buckets).toBeCloseTo(inc.total!, 2);
-        const bal = await balance('plant', win, grain);
-        balanceTotals.push(bal.summary.incomerKwh);
-      }
-      // the data lies inside every one of these windows, so all of them hold the same energy
-      for (const t of siteTotals) {
-        expect(t).toBeCloseTo(kwh(RATE.inc1 + RATE.inc2, A.minutes), 2);
-      }
-      for (const t of incomerTotals) {
-        expect(t).toBeCloseTo(kwh(RATE.inc1, A.minutes), 2);
-      }
-      for (const t of balanceTotals) {
-        expect(t).toBeCloseTo(kwh(RATE.inc1 + RATE.inc2, A.minutes), 2);
-      }
-    }
-    // the bucket count is what the grain says
-    const hourly = await energy(A, 'hour', '&deviceId=d-inc1');
-    expect(hourly.devices[0]!.series).toHaveLength(96);
-    expect((await energy(A, 'day', '&deviceId=d-inc1')).devices[0]!.series).toHaveLength(4);
-    expect((await energy(NOV, 'month', '&deviceId=d-inc1')).devices[0]!.series).toHaveLength(1);
-  });
-
-  // ------------------------------------------------------------------------------------------------------- 9. cost
-
-  it('9. cost is the sum of TOU energy x rate, the MDI charge and the fixed charge; no tariff gives configured false', async () => {
-    // Day D1: 100 + 80 Wh/min = 10.8 kWh/h; the peak window is 18:00 to 22:00 (4 h); peaks 500 + 300 kW.
-    const r = await cost(D1);
-    expect(r.configured).toBe(true);
-    close(r.peakKwh, 10.8 * 4, 1);
-    close(r.offpeakKwh, 10.8 * 20, 1);
-    expect(r.mdiPeakKw).toBe(800); // the sum of the two meter peaks (an upper bound, said in a warning)
-    close(r.totals.peak, 10.8 * 4 * TARIFF.peakRatePerKwh, 1);
-    close(r.totals.offpeak, 10.8 * 20 * TARIFF.offPeakRatePerKwh, 1);
-    close(r.totals.mdi, (800 * TARIFF.mdiRatePerKw) / 30, 1); // one day of a 30 day month
-    close(r.totals.fixed, TARIFF.fixedChargePerMonth / 30, 1);
-    const parts = r.totals.offpeak! + r.totals.peak! + r.totals.mdi! + r.totals.fixed!;
-    expect(r.totals.total).toBeCloseTo(parts, 6);
-    // the energy in the cost is the energy of /energy/nodes for the same day
-    close(costKwh(r), nodeOf(await energy(D1), 'plant').total!);
-
-    // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge)
-    expect((await call('PUT', '/cost/tariff', EMPTY_TARIFF)).status).toBe(200);
-    const off = await cost(D1);
-    expect(off.configured).toBe(false);
-    expect(off.totals).toEqual({ offpeak: null, peak: null, mdi: null, fixed: null, total: null });
-    expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
-  });
-
-  // ---------------------------------------------------------------------------------------- 10. demand rule sources
-
-  it('10. a demand rule on a two-incomer node sums the incomers; a pinned meter uses only that meter (#167)', async () => {
-    const resolver = app.get(ScopeResolver, { strict: false });
-    const dir = await resolver.directory('s1');
-    const sum = { mode: 'sum' } as const;
-    // site, supply: both transformer incomers; each transformer: its own incomer
-    for (const id of ['plant', 'utility', null]) {
-      expect(resolver.demandSources(dir, id, sum)).toEqual({
-        ids: ['d-inc1', 'd-inc2'],
-        mode: 'sum',
-      });
-    }
-    expect(resolver.demandSources(dir, 'plant', undefined).ids).toEqual(['d-inc1', 'd-inc2']); // sum is the default
-    expect(resolver.demandSources(dir, 'tx-1', sum).ids).toEqual(['d-inc1']);
-    // an area with its own Total: that meter, never its meters on top
-    expect(resolver.demandSources(dir, 'area-a', sum).ids).toEqual(['d-atot']);
-    // the incomers the rule sums are exactly the ones whose energy makes up the site total
-    const e = await energy(A);
-    close(
-      resolver
-        .demandSources(dir, 'plant', sum)
-        .ids.reduce((a, id) => a + (deviceOf(e, id).total ?? 0), 0),
-      nodeOf(e, 'plant').total!,
-    );
-
-    // pinned: that meter only, whatever else covers the node
-    expect(resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-inc1' })).toEqual({
-      ids: ['d-inc1'],
-      mode: 'meter',
-    });
-    expect(resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-a1' })).toEqual({
-      ids: ['d-a1'],
-      mode: 'meter',
-    });
-    // a pin that cannot be served says why and never falls back to the sum
-    const retired = resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-old' });
-    expect(retired.ids).toEqual([]);
-    expect(retired.unresolved).toMatch(/retired/);
-    const outside = resolver.demandSources(dir, 'tx-1', { mode: 'meter', deviceId: 'd-inc2' });
-    expect(outside.ids).toEqual([]);
-    expect(outside.unresolved).toMatch(/not under the rule node/);
-    const ghost = resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'ghost' });
-    expect(ghost.ids).toEqual([]);
-    expect(ghost.unresolved).toMatch(/does not exist/);
-  });
-
-  // --------------------------------------------------------------- #175: a duplicate live Total under one parent
-
-  describe('a duplicate live Total under one parent counts once (#175)', () => {
-    let before: {
-      site: NodeRow;
-      areaA: NodeRow;
-      areaB: NodeRow;
-      cost: Cost;
-      costArea: Cost;
-    };
-
+  describe('with the tariff stored', () => {
     beforeAll(async () => {
+      expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+    });
+
+    // ---------------------------------------------------------------------------------------------- 5. retired meters
+
+    it('5. a retired meter is in no total: energy nodes, balance, cost and the scope resolver', async () => {
       const e = await energy(A);
-      before = {
-        site: nodeOf(e, 'plant'),
-        areaA: nodeOf(e, 'area-a'),
-        areaB: nodeOf(e, 'area-b'),
-        cost: await cost(D1),
-        costArea: await cost(D1, 'area-a'),
-      };
-      // PUT /hierarchy rejects two Totals under one parent, so the duplicates are written to the repository directly
-      // (the shape an older save or a hand edit can leave behind).
-      const h = await call('GET', '/hierarchy?siteId=s1');
-      const stored = (h.body.nodes as Record<string, unknown>[]).map((n) => ({ ...n }));
-      const inputs = [
-        ...stored,
-        node('a-tot2', 'area-a', 'meter', { deviceId: 'd-atot2', isTotal: true, sortOrder: 99 }),
-        node('inc-2b', 'tx-2', 'meter', { deviceId: 'd-inc2b', isTotal: true, sortOrder: 99 }),
-      ] as unknown as HierarchyNodeInput[];
-      const laid = layoutHierarchy(inputs);
-      const doc = { siteId: 's1', nodes: laid };
-      const res = await app
-        .get(HierarchyRepository)
-        .replace(
-          's1',
-          h.body.revision as number,
-          laid,
-          doc,
-          createHash('sha256').update(JSON.stringify(doc)).digest('hex'),
-          'consistency-spec',
-        );
-      expect(res.kind).not.toBe('conflict');
-      app.get(ScopeResolver, { strict: false }).invalidate();
-    });
-
-    it('the duplicates are stored, two live Totals under each of the two parents', async () => {
-      const h = await call('GET', '/hierarchy?siteId=s1');
-      for (const parent of ['area-a', 'tx-2']) {
-        const totals = h.body.nodes.filter(
-          (n: { parentId: string | null; isTotal: boolean }) => n.parentId === parent && n.isTotal,
-        );
-        expect(totals).toHaveLength(2);
-      }
-    });
-
-    it('7. /energy/nodes: the site, the areas and their children totals are what they were', async () => {
-      const e = await energy(A);
-      close(nodeOf(e, 'plant').total, before.site.total!);
-      close(nodeOf(e, 'plant').childrenTotal, before.site.childrenTotal!);
-      close(nodeOf(e, 'area-a').total, before.areaA.total!);
-      close(nodeOf(e, 'area-a').childrenTotal, before.areaA.childrenTotal!); // the duplicate is not a child
-      close(nodeOf(e, 'area-a').unmeteredTotal, before.areaA.unmeteredTotal!); // so it is never negative
-      expect(nodeOf(e, 'area-a').unmeteredTotal!).toBeGreaterThanOrEqual(0);
-      close(nodeOf(e, 'area-b').total, before.areaB.total!);
-      // the first Total is the node; the duplicate meter is a plain meter row of its own, in no parent
-      close(nodeOf(e, 'area-a').total, kwh(RATE.atot, A.minutes));
-    });
-
-    it('7. balance: the incomer and the children ignore the duplicates', async () => {
-      const site = await balance('plant', A);
-      expect(site.incomer.deviceIds.sort()).toEqual(['d-inc1', 'd-inc2']);
-      close(site.summary.incomerKwh, before.site.total!);
-      close(site.summary.childrenKwh, before.site.childrenTotal!);
-      const a = await balance('area-a', A);
-      expect(a.incomer.deviceIds).toEqual(['d-atot']);
-      expect(a.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['a1', 'a2']);
-      close(a.summary.childrenKwh + a.summary.residualKwh, a.summary.incomerKwh);
-    });
-
-    it('7. cost: the site and the area are counted once', async () => {
-      const site = await cost(D1);
-      expect(costKwh(site)).toBeCloseTo(costKwh(before.cost), 6);
-      expect(site.totals.total).toBe(before.cost.totals.total);
-      const area = await cost(D1, 'area-a');
-      expect(costKwh(area)).toBeCloseTo(costKwh(before.costArea), 6);
-      close(costKwh(area), kwh(RATE.atot, D1.minutes));
-    });
-
-    it('10. demand: the covering incomers do not include a duplicate', async () => {
+      // area-b is b1 only; the retired meter (15 Wh/min) adds nothing to any parent
+      close(nodeOf(e, 'area-b').total, kwh(RATE.b1, A.minutes));
+      close(nodeOf(e, 'plant').childrenTotal, kwh(RATE.atot + RATE.b1, A.minutes));
+      // balance of area-b (no Total, so no residual): the retired meter is not a child
+      const bal = await balance('area-b', A);
+      expect(bal.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['b1']);
+      const kids = bal.series.reduce(
+        (a: number, b: { childrenKwh: number | null }) => a + (b.childrenKwh ?? 0),
+        0,
+      );
+      close(kids, kwh(RATE.b1, A.minutes));
+      // cost
+      const areaB = await cost(D1, 'area-b');
+      close(costKwh(areaB), kwh(RATE.b1, D1.minutes));
+      const old = await cost(D1, 'b-old');
+      expect(old.offpeakKwh).toBeNull();
+      expect(old.warnings.join(' ')).toMatch(/no active meter/);
+      // the alarm scope resolver
       const resolver = app.get(ScopeResolver, { strict: false });
       const dir = await resolver.directory('s1');
-      expect(resolver.coveringTotals(dir, 'plant')).toEqual(['d-inc1', 'd-inc2']);
-      expect(resolver.coveringTotals(dir, 'area-a')).toEqual(['d-atot']);
-      expect(resolver.demandSources(dir, 'tx-2', { mode: 'sum' }).ids).toEqual(['d-inc2']);
+      expect(resolver.nodeDevices(dir, 'area-b', true)).toEqual(['d-b1']);
+      expect(resolver.nodeDevices(dir, 'plant', true)).not.toContain('d-old');
+      expect(resolver.coveringTotals(dir, 'area-b')).toEqual(['d-b1']);
+    });
+
+    it('5. a retired Total is ignored: the node falls back to its meters, with a warning in cost', async () => {
+      const e = await energy(A);
+      const areaB = nodeOf(e, 'area-b');
+      expect(areaB.basis).toBe('children_sum'); // not total_meter: the retired Total (40 Wh/min) is not the node
+      close(areaB.total, kwh(RATE.b1, A.minutes));
+      const bal = await balance('area-b', A);
+      expect(bal.incomer).toBeNull();
+      expect(bal.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['b1']);
+      const c = await cost(D1, 'area-b');
+      close(costKwh(c), kwh(RATE.b1, D1.minutes));
+      expect(c.warnings.join(' ')).toMatch(/total meter d-btot is retired; using sum of children/);
+      const resolver = app.get(ScopeResolver, { strict: false });
+      expect(resolver.coveringTotals(await resolver.directory('s1'), 'area-b')).toEqual(['d-b1']);
+    });
+
+    // ----------------------------------------------------------------------------------- 6. empty selection = site total
+
+    it('6. cost: an empty selection is the site total (the incomers), not the sum of every meter', async () => {
+      const empty = await cost(D1);
+      const site = await cost(D1, 'plant');
+      expect(costKwh(empty)).toBeCloseTo(costKwh(site), 6);
+      expect(empty.totals.total).toBe(site.totals.total);
+      const e = await energy(D1);
+      close(costKwh(empty), nodeOf(e, 'plant').total!); // the same kWh as /energy/nodes for the same day
+      close(costKwh(empty), kwh(RATE.inc1 + RATE.inc2, D1.minutes));
+      // not every live meter added up
+      const everyMeter = e.devices
+        .filter(
+          (d) => d.deviceId !== 'd-old' && d.deviceId !== 'd-atot2' && d.deviceId !== 'd-inc2b',
+        )
+        .reduce((a, d) => a + (d.total ?? 0), 0);
+      expect(everyMeter).toBeGreaterThan(costKwh(empty) + 1);
+    });
+
+    // ------------------------------------------------------------------------------------------ 7. no double counting
+
+    it('7. an ancestor wins over its descendants; unrelated groups add', async () => {
+      const area = await cost(D1, 'area-a');
+      close(costKwh(area), kwh(RATE.atot, D1.minutes)); // the Total meter, not Total + a1 + a2
+      // a meter under a selected area is not added again
+      const both = await cost(D1, 'area-a,a1');
+      expect(costKwh(both)).toBeCloseTo(costKwh(area), 6);
+      expect(both.totals.total).toBe(area.totals.total);
+      expect(both.warnings.join(' ')).toMatch(/not added again/);
+      // site plus a node below it is the site
+      const site = await cost(D1, 'plant');
+      const withKid = await cost(D1, 'plant,tx-1,area-b');
+      expect(costKwh(withKid)).toBeCloseTo(costKwh(site), 6);
+      expect(withKid.totals.total).toBe(site.totals.total);
+      // two unrelated areas add: a-tot (60) + b1 (25)
+      const two = await cost(D1, 'area-a,area-b');
+      close(costKwh(two), kwh(RATE.atot + RATE.b1, D1.minutes));
+      close(costKwh(two), costKwh(area) + costKwh(await cost(D1, 'area-b')));
+      // the same rule on the energy plan: the site never includes its areas on top of its incomers
+      const e = await energy(D1);
+      close(nodeOf(e, 'plant').total, kwh(RATE.inc1 + RATE.inc2, D1.minutes));
+    });
+
+    // ------------------------------------------------------------------------------------------------- 8. grain totals
+
+    it('8. hour, day and month grains give one total for the same range', async () => {
+      for (const [, win, grains] of [
+        ['window A', A, ['hour', 'day', 'month']],
+        ['month Nov', NOV, ['hour', 'day', 'month']],
+        ['year 2026', YEAR, ['day', 'month']], // hour grain is limited to 62 days
+      ] as const) {
+        const siteTotals: number[] = [];
+        const incomerTotals: number[] = [];
+        const balanceTotals: number[] = [];
+        for (const grain of grains) {
+          const e = await energy(win, grain);
+          siteTotals.push(nodeOf(e, 'plant').total!);
+          const inc = deviceOf(e, 'd-inc1');
+          incomerTotals.push(inc.total!);
+          // the buckets add up to the stated total
+          const buckets = inc.series.reduce((a, s) => a + (s.energyKwh ?? 0), 0);
+          expect(buckets).toBeCloseTo(inc.total!, 2);
+          const bal = await balance('plant', win, grain);
+          balanceTotals.push(bal.summary.incomerKwh);
+        }
+        // the data lies inside every one of these windows, so all of them hold the same energy
+        for (const t of siteTotals) {
+          expect(t).toBeCloseTo(kwh(RATE.inc1 + RATE.inc2, A.minutes), 2);
+        }
+        for (const t of incomerTotals) {
+          expect(t).toBeCloseTo(kwh(RATE.inc1, A.minutes), 2);
+        }
+        for (const t of balanceTotals) {
+          expect(t).toBeCloseTo(kwh(RATE.inc1 + RATE.inc2, A.minutes), 2);
+        }
+      }
+      // the bucket count is what the grain says
+      const hourly = await energy(A, 'hour', '&deviceId=d-inc1');
+      expect(hourly.devices[0]!.series).toHaveLength(96);
+      expect((await energy(A, 'day', '&deviceId=d-inc1')).devices[0]!.series).toHaveLength(4);
+      expect((await energy(NOV, 'month', '&deviceId=d-inc1')).devices[0]!.series).toHaveLength(1);
+    });
+
+    // ------------------------------------------------------------------------------------------------------- 9. cost
+
+    it('9. cost is the sum of TOU energy x rate, the MDI charge and the fixed charge; no tariff gives configured false', async () => {
+      // Day D1: 100 + 80 Wh/min = 10.8 kWh/h; the peak window is 18:00 to 22:00 (4 h); peaks 500 + 300 kW.
+      const r = await cost(D1);
+      expect(r.configured).toBe(true);
+      close(r.peakKwh, 10.8 * 4, 1);
+      close(r.offpeakKwh, 10.8 * 20, 1);
+      expect(r.mdiPeakKw).toBe(800); // the sum of the two meter peaks (an upper bound, said in a warning)
+      close(r.totals.peak, 10.8 * 4 * TARIFF.peakRatePerKwh, 1);
+      close(r.totals.offpeak, 10.8 * 20 * TARIFF.offPeakRatePerKwh, 1);
+      close(r.totals.mdi, (800 * TARIFF.mdiRatePerKw) / 30, 1); // one day of a 30 day month
+      close(r.totals.fixed, TARIFF.fixedChargePerMonth / 30, 1);
+      const parts = r.totals.offpeak! + r.totals.peak! + r.totals.mdi! + r.totals.fixed!;
+      expect(r.totals.total).toBeCloseTo(parts, 6);
+      // the energy in the cost is the energy of /energy/nodes for the same day
+      close(costKwh(r), nodeOf(await energy(D1), 'plant').total!);
+
+      // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge)
+      expect((await call('PUT', '/cost/tariff', EMPTY_TARIFF)).status).toBe(200);
+      const off = await cost(D1);
+      expect(off.configured).toBe(false);
+      expect(off.totals).toEqual({
+        offpeak: null,
+        peak: null,
+        mdi: null,
+        fixed: null,
+        total: null,
+      });
+      expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+    });
+
+    // ---------------------------------------------------------------------------------------- 10. demand rule sources
+
+    it('10. a demand rule on a two-incomer node sums the incomers; a pinned meter uses only that meter (#167)', async () => {
+      const resolver = app.get(ScopeResolver, { strict: false });
+      const dir = await resolver.directory('s1');
+      const sum = { mode: 'sum' } as const;
+      // site, supply: both transformer incomers; each transformer: its own incomer
+      for (const id of ['plant', 'utility', null]) {
+        expect(resolver.demandSources(dir, id, sum)).toEqual({
+          ids: ['d-inc1', 'd-inc2'],
+          mode: 'sum',
+        });
+      }
+      expect(resolver.demandSources(dir, 'plant', undefined).ids).toEqual(['d-inc1', 'd-inc2']); // sum is the default
+      expect(resolver.demandSources(dir, 'tx-1', sum).ids).toEqual(['d-inc1']);
+      // an area with its own Total: that meter, never its meters on top
+      expect(resolver.demandSources(dir, 'area-a', sum).ids).toEqual(['d-atot']);
+      // the incomers the rule sums are exactly the ones whose energy makes up the site total
+      const e = await energy(A);
+      close(
+        resolver
+          .demandSources(dir, 'plant', sum)
+          .ids.reduce((a, id) => a + (deviceOf(e, id).total ?? 0), 0),
+        nodeOf(e, 'plant').total!,
+      );
+
+      // pinned: that meter only, whatever else covers the node
+      expect(resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-inc1' })).toEqual({
+        ids: ['d-inc1'],
+        mode: 'meter',
+      });
+      expect(resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-a1' })).toEqual({
+        ids: ['d-a1'],
+        mode: 'meter',
+      });
+      // a pin that cannot be served says why and never falls back to the sum
+      const retired = resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'd-old' });
+      expect(retired.ids).toEqual([]);
+      expect(retired.unresolved).toMatch(/retired/);
+      const outside = resolver.demandSources(dir, 'tx-1', { mode: 'meter', deviceId: 'd-inc2' });
+      expect(outside.ids).toEqual([]);
+      expect(outside.unresolved).toMatch(/not under the rule node/);
+      const ghost = resolver.demandSources(dir, 'plant', { mode: 'meter', deviceId: 'ghost' });
+      expect(ghost.ids).toEqual([]);
+      expect(ghost.unresolved).toMatch(/does not exist/);
+    });
+
+    // --------------------------------------------------------------- #175: a duplicate live Total under one parent
+
+    describe('a duplicate live Total under one parent counts once (#175)', () => {
+      let before: {
+        site: NodeRow;
+        areaA: NodeRow;
+        areaB: NodeRow;
+        cost: Cost;
+        costArea: Cost;
+      };
+
+      beforeAll(async () => {
+        const e = await energy(A);
+        before = {
+          site: nodeOf(e, 'plant'),
+          areaA: nodeOf(e, 'area-a'),
+          areaB: nodeOf(e, 'area-b'),
+          cost: await cost(D1),
+          costArea: await cost(D1, 'area-a'),
+        };
+        // PUT /hierarchy rejects two Totals under one parent, so the duplicates are written to the repository directly
+        // (the shape an older save or a hand edit can leave behind).
+        const h = await call('GET', '/hierarchy?siteId=s1');
+        const stored = (h.body.nodes as Record<string, unknown>[]).map((n) => ({ ...n }));
+        const inputs = [
+          ...stored,
+          node('a-tot2', 'area-a', 'meter', { deviceId: 'd-atot2', isTotal: true, sortOrder: 99 }),
+          node('inc-2b', 'tx-2', 'meter', { deviceId: 'd-inc2b', isTotal: true, sortOrder: 99 }),
+        ] as unknown as HierarchyNodeInput[];
+        const laid = layoutHierarchy(inputs);
+        const doc = { siteId: 's1', nodes: laid };
+        const res = await app
+          .get(HierarchyRepository)
+          .replace(
+            's1',
+            h.body.revision as number,
+            laid,
+            doc,
+            createHash('sha256').update(JSON.stringify(doc)).digest('hex'),
+            'consistency-spec',
+          );
+        expect(res.kind).not.toBe('conflict');
+        app.get(ScopeResolver, { strict: false }).invalidate();
+      });
+
+      it('the duplicates are stored, two live Totals under each of the two parents', async () => {
+        const h = await call('GET', '/hierarchy?siteId=s1');
+        for (const parent of ['area-a', 'tx-2']) {
+          const totals = h.body.nodes.filter(
+            (n: { parentId: string | null; isTotal: boolean }) =>
+              n.parentId === parent && n.isTotal,
+          );
+          expect(totals).toHaveLength(2);
+        }
+      });
+
+      it('7. /energy/nodes: the site, the areas and their children totals are what they were', async () => {
+        const e = await energy(A);
+        close(nodeOf(e, 'plant').total, before.site.total!);
+        close(nodeOf(e, 'plant').childrenTotal, before.site.childrenTotal!);
+        close(nodeOf(e, 'area-a').total, before.areaA.total!);
+        close(nodeOf(e, 'area-a').childrenTotal, before.areaA.childrenTotal!); // the duplicate is not a child
+        close(nodeOf(e, 'area-a').unmeteredTotal, before.areaA.unmeteredTotal!); // so it is never negative
+        expect(nodeOf(e, 'area-a').unmeteredTotal!).toBeGreaterThanOrEqual(0);
+        close(nodeOf(e, 'area-b').total, before.areaB.total!);
+        // the first Total is the node; the duplicate meter is a plain meter row of its own, in no parent
+        close(nodeOf(e, 'area-a').total, kwh(RATE.atot, A.minutes));
+      });
+
+      it('7. balance: the incomer and the children ignore the duplicates', async () => {
+        const site = await balance('plant', A);
+        expect(site.incomer.deviceIds.sort()).toEqual(['d-inc1', 'd-inc2']);
+        close(site.summary.incomerKwh, before.site.total!);
+        close(site.summary.childrenKwh, before.site.childrenTotal!);
+        const a = await balance('area-a', A);
+        expect(a.incomer.deviceIds).toEqual(['d-atot']);
+        expect(a.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['a1', 'a2']);
+        close(a.summary.childrenKwh + a.summary.residualKwh, a.summary.incomerKwh);
+      });
+
+      it('7. cost: the site and the area are counted once', async () => {
+        const site = await cost(D1);
+        expect(costKwh(site)).toBeCloseTo(costKwh(before.cost), 6);
+        expect(site.totals.total).toBe(before.cost.totals.total);
+        const area = await cost(D1, 'area-a');
+        expect(costKwh(area)).toBeCloseTo(costKwh(before.costArea), 6);
+        close(costKwh(area), kwh(RATE.atot, D1.minutes));
+      });
+
+      it('10. demand: the covering incomers do not include a duplicate', async () => {
+        const resolver = app.get(ScopeResolver, { strict: false });
+        const dir = await resolver.directory('s1');
+        expect(resolver.coveringTotals(dir, 'plant')).toEqual(['d-inc1', 'd-inc2']);
+        expect(resolver.coveringTotals(dir, 'area-a')).toEqual(['d-atot']);
+        expect(resolver.demandSources(dir, 'tx-2', { mode: 'sum' }).ids).toEqual(['d-inc2']);
+      });
     });
   });
 });
