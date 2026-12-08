@@ -16,6 +16,8 @@ import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } 
 import {
   CSV_HEAD,
   DEFAULT_TOOLBAR,
+  NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   NO_DEVICE,
   PRIORITY_LABEL,
   ackProblem,
@@ -184,6 +186,11 @@ export function AlarmListPage({
           {notes.map((n) => (
             <p key={n}>{n}</p>
           ))}
+        </div>
+      )}
+      {!canAck && (
+        <div id={NO_ACK_REASON_ID} className="alarms-count alarms-noack">
+          {NO_ACK_REASON}
         </div>
       )}
       <div className="alarms-scroll">

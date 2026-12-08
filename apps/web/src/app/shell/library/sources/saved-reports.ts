@@ -25,18 +25,23 @@ export function buildSavedReportsSource(stored: StoredLibrary = null): LibrarySo
       stored === null && isSampleMode()
         ? base.folders[0]!.items.map((item) => ({ ...item, system: true }))
         : [];
+    const scoped = (i: LibraryItemSummary, scope: 'private' | 'shared') => ({ i, scope });
     const rows: { at: string; item: LibItem }[] = [
       ...memoryRuns().map((m) => ({
         at: m.createdAt,
         item: { id: m.id, name: m.name, badge: 'Preview' } satisfies LibItem,
       })),
-      ...[...(stored?.mine ?? []), ...(stored?.shared ?? [])].map((i: LibraryItemSummary) => ({
+      ...[
+        ...(stored?.mine ?? []).map((i) => scoped(i, 'private')),
+        ...(stored?.shared ?? []).map((i) => scoped(i, 'shared')),
+      ].map(({ i, scope }) => ({
         at: stamp(i),
         item: {
           id: i.id,
           name: i.name,
           apiId: i.id,
           revision: i.revision,
+          scope,
           ...(templateByTitle(i.folder)?.preview ? { badge: 'Preview' } : {}),
         } satisfies LibItem,
       })),

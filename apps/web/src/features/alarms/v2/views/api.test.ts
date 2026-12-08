@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { AlarmViewDocSchema, type HierarchyResponse } from '@qtech-ems/contracts';
 import { ALARMS_PAGES, DEFAULT_TOOLBAR, NO_DEVICE, type ToolbarState } from '../model';
-import { canSaveView, docToState, pageOfView, toolbarToDoc } from './api';
+import {
+  NO_METERS_REASON,
+  TOO_MANY_REASON,
+  canSaveView,
+  docToState,
+  pageOfView,
+  toolbarToDoc as check,
+} from './api';
+
+/** The doc of a toolbar that can be saved (fails the test with the reason otherwise). */
+const toolbarToDoc = (...a: Parameters<typeof check>) => {
+  const r = check(...a);
+  return r.ok ? r.doc : null;
+};
 
 const page = (id: string) => ALARMS_PAGES.find((p) => p.id === id)!;
 const tb = (over: Partial<ToolbarState> = {}): ToolbarState => ({ ...DEFAULT_TOOLBAR, ...over });
@@ -55,16 +68,48 @@ describe('toolbarToDoc', () => {
       nodeId: 'm1',
     });
   });
-  it('leaves the page size out when it is the default, and never stores the no-match marker', () => {
-    const d = toolbarToDoc(page('active'), tb({ deviceIds: [NO_DEVICE] }), [])!;
+  it('leaves the page size out when it is the default', () => {
+    const d = toolbarToDoc(page('active'), tb(), [])!;
     expect(d.view).toBe('active');
     expect(d.pageSize).toBeUndefined();
     expect(d.deviceIds).toEqual([]);
+    expect(d.nodeId).toBeNull();
   });
   it('only list pages with a filter can be saved', () => {
     expect(canSaveView(page('priority'))).toBe(false);
     expect(canSaveView(page('events'))).toBe(false);
-    expect(toolbarToDoc(page('priority'), tb(), [])).toBeNull();
+    expect(check(page('priority'), tb(), []).ok).toBe(false);
+  });
+  it('refuses a filter that matches no meters instead of widening it to the whole site', () => {
+    // Two or more empty nodes picked: the toolbar holds the no-match marker and no single node.
+    const two = check(page('active'), tb({ deviceIds: [NO_DEVICE] }), ['e1', 'e2']);
+    expect(two).toEqual({ ok: false, reason: NO_METERS_REASON });
+    // A saved view whose meters are all retired, opened and saved again.
+    const loaded = docToState(doc({ deviceIds: ['d2'] }), h);
+    expect(check(page('history'), loaded.toolbar, loaded.sourceIds)).toEqual({
+      ok: false,
+      reason: NO_METERS_REASON,
+    });
+    // Sources picked before the hierarchy had loaded: no device ids yet.
+    expect(check(page('active'), tb({ deviceIds: [] }), ['m1'])).toEqual({
+      ok: false,
+      reason: NO_METERS_REASON,
+    });
+    expect(check(page('active'), tb({ deviceIds: [NO_DEVICE] }), [])).toEqual({
+      ok: false,
+      reason: NO_METERS_REASON,
+    });
+  });
+  it('refuses more than 50 meters with a specific reason and drops none', () => {
+    const many = Array.from({ length: 51 }, (_, i) => `d${i}`);
+    expect(check(page('active'), tb({ deviceIds: many }), ['root'])).toEqual({
+      ok: false,
+      reason: TOO_MANY_REASON,
+    });
+    const fifty = many.slice(0, 50);
+    expect(toolbarToDoc(page('active'), tb({ deviceIds: fifty }), ['root'])!.deviceIds).toEqual(
+      fifty,
+    );
   });
 });
 

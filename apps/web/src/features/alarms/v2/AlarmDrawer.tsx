@@ -5,6 +5,7 @@ import { useAlarmDetail } from './hooks';
 import {
   CATEGORY_LABELS,
   NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
@@ -157,9 +158,10 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           <button
             type="button"
             className="alarms-btn pri"
-            disabled={!canAck}
+            aria-disabled={!canAck || undefined}
+            aria-describedby={canAck ? undefined : NO_ACK_REASON_ID}
             title={canAck ? undefined : NO_ACK_REASON}
-            onClick={() => onAck(a)}
+            onClick={() => canAck && onAck(a)}
           >
             Acknowledge
           </button>

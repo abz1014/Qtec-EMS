@@ -33,8 +33,8 @@ describe('trends library source (B3.4, DEV-033)', () => {
     const folders = src.folders();
     expect(folders.map((f) => f.name)).toEqual(['Trends', 'My trends']);
     expect(folders[1]!.items).toEqual([
-      { id: 't1', name: 'Mine', apiId: 't1', revision: 4 },
-      { id: 't2', name: 'Theirs', apiId: 't2', revision: 2, badge: 'Shared' },
+      { id: 't1', name: 'Mine', apiId: 't1', revision: 4, scope: 'private' },
+      { id: 't2', name: 'Theirs', apiId: 't2', revision: 2, scope: 'shared', badge: 'Shared' },
     ]);
     // The library stays flat: the system rows keep their /trends/<id> paths.
     expect(src.spec.flat).toBe(true);

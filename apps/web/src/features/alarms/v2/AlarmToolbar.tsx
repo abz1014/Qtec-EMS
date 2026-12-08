@@ -10,6 +10,7 @@ import {
   KIND_FILTER_KEYS,
   KIND_LABELS,
   NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   type HistoryPeriodId,
@@ -139,9 +140,11 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
       <button
         type="button"
         className="alarms-btn"
-        disabled={!p.canAck || p.unackedShown === 0}
+        disabled={p.canAck && p.unackedShown === 0}
+        aria-disabled={!p.canAck || undefined}
+        aria-describedby={p.canAck ? undefined : NO_ACK_REASON_ID}
         title={p.canAck ? undefined : NO_ACK_REASON}
-        onClick={p.onAckAll}
+        onClick={() => p.canAck && p.onAckAll()}
       >
         Acknowledge all shown
       </button>

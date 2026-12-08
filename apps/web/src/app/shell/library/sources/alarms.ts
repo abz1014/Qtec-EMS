@@ -11,6 +11,7 @@ const toItem = (i: LibraryItemSummary, badge?: string): LibItem => ({
   name: i.name,
   apiId: i.id,
   revision: i.revision,
+  scope: badge ? ('shared' as const) : ('private' as const),
   ...(badge ? { badge } : {}),
 });
 

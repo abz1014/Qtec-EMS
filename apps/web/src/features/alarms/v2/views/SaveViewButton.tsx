@@ -32,7 +32,9 @@ export function SaveViewButton({
   const [shared, setShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const doc = toolbarToDoc(page, toolbar, sourceIds);
+  const check = toolbarToDoc(page, toolbar, sourceIds);
+  const doc = check.ok ? check.doc : null;
+  const reason = !canPrivate ? NO_WRITE : check.ok ? null : check.reason;
 
   const close = () => {
     setOpen(false);
@@ -66,7 +68,8 @@ export function SaveViewButton({
         className="alarms-btn"
         aria-haspopup="dialog"
         disabled={!canPrivate || !doc}
-        title={canPrivate ? 'Save the current filter as a view' : NO_WRITE}
+        title={reason ?? 'Save the current filter as a view'}
+        aria-describedby={reason ? 'alarms-save-reason' : undefined}
         onClick={() => {
           setName('');
           setShared(false);
@@ -75,6 +78,11 @@ export function SaveViewButton({
       >
         Save view
       </button>
+      {reason && (
+        <span id="alarms-save-reason" className="alarms-count" role="status">
+          {reason}
+        </span>
+      )}
       <Dialog open={open} onClose={close} title="Save view">
         <form
           onSubmit={(e) => {

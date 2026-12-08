@@ -172,6 +172,19 @@ test.describe('saved alarm views', () => {
     await expect(rows(page)).toHaveCount(0);
   });
 
+  test('a view whose meters are all retired cannot be saved again, with the reason shown', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await seedView(page, 'seed-all2', 'Only retired', { view: 'recent', deviceIds: ['m12'] });
+    await page.goto(`/alarms/views/seed-all2?${Q}`);
+    const save = page.getByRole('button', { name: 'Save view' });
+    await expect(save).toBeDisabled();
+    await expect(page.locator('#alarms-save-reason')).toHaveText(
+      'This filter matches no meters, so it cannot be saved',
+    );
+  });
+
   test('a deleted view says so, and the v1 screen sends the path to the dashboards', async ({
     page,
   }) => {
@@ -268,8 +281,9 @@ test.describe('roles', () => {
       page.getByRole('button', { name: 'Acknowledge all shown' }),
       page.getByRole('button', { name: /^Acknowledge /, exact: false }).first(),
     ]) {
-      await expect(b).toBeDisabled();
+      await expect(b).toHaveAttribute('aria-disabled', 'true');
       await expect(b).toHaveAttribute('title', 'Operators can acknowledge alarms');
+      await expect(b).toHaveAccessibleDescription('Operators can acknowledge alarms');
     }
   });
 });

@@ -153,7 +153,7 @@ export function LibraryV2({
       ? undefined
       : !auth.can('library.write.private')
         ? 'Your role cannot change library items.'
-        : item.badge === 'Shared' && !auth.can('library.write.shared')
+        : item.scope === 'shared' && !auth.can('library.write.shared')
           ? 'Shared items need an engineer to change.'
           : undefined;
     const noId = !item.apiId || denied !== undefined;

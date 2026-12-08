@@ -530,3 +530,11 @@
 .alarms-wrap .alarms-notes p {
   margin: 2px 0;
 }
+.alarms-wrap .alarms-btn[aria-disabled='true'],
+.alarms-wrap .alarms-mini[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+.alarms-wrap .alarms-noack {
+  padding: 2px 0 4px;
+}

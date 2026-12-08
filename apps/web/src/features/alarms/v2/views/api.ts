@@ -43,31 +43,46 @@ export function pageOfView(view: AlarmView): AlarmsPageDef | null {
   return ALARMS_PAGES.find((p) => p.id === id) ?? null;
 }
 
+export const NO_METERS_REASON = 'This filter matches no meters, so it cannot be saved';
+export const TOO_MANY_REASON = 'Too many meters for a saved view (max 50); pick a smaller area';
+const MAX_DEVICES = 50;
+
+/** The doc of a toolbar, or the reason it cannot be saved. */
+export type SaveCheck = { ok: true; doc: AlarmViewDoc } | { ok: false; reason: string };
+
 /**
  * The doc of the toolbar of a page: period, priority, kind, category, search, the picked sources (device ids, plus
- * the node when one was picked) and the page size when it is not the default. Null on a page without a view.
+ * the node when one was picked) and the page size when it is not the default. A toolbar that matches nothing (sources
+ * picked but no live meter among them) or that names more than 50 meters is refused: a doc without sources means the
+ * whole site, so saving it would widen the filter.
  */
 export function toolbarToDoc(
   page: AlarmsPageDef,
   t: ToolbarState,
   sourceIds: readonly string[],
-): AlarmViewDoc | null {
+): SaveCheck {
   const view = VIEW_OF_PAGE[page.id];
-  if (!view) return null;
+  if (!view) return { ok: false, reason: 'This page has no filter to save' };
+  const real = t.deviceIds.filter((d) => d !== NO_DEVICE);
+  if ((t.deviceIds.length > 0 || sourceIds.length > 0) && real.length === 0)
+    return { ok: false, reason: NO_METERS_REASON };
+  if (real.length > MAX_DEVICES) return { ok: false, reason: TOO_MANY_REASON };
   const doc = {
     schemaVersion: ALARM_VIEW_SCHEMA_VERSION,
     view,
     priority: [...t.priority],
     category: t.category ? t.category.split(',') : [],
     kind: t.kind ? t.kind.split(',') : [],
-    deviceIds: t.deviceIds.filter((d) => d !== NO_DEVICE),
+    deviceIds: real,
     nodeId: sourceIds.length === 1 ? sourceIds[0]! : null,
     q: t.q.trim(),
     period: t.period,
     ...(t.pageSize !== DEFAULT_TOOLBAR.pageSize ? { pageSize: t.pageSize } : {}),
   };
   const r = AlarmViewDocSchema.safeParse(doc);
-  return r.success ? r.data : null;
+  return r.success
+    ? { ok: true, doc: r.data }
+    : { ok: false, reason: 'This filter cannot be saved' };
 }
 
 /** What a stored doc puts on the toolbar, and what could not be applied. */

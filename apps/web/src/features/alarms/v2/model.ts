@@ -252,6 +252,8 @@ export function areaOf(a: Pick<AlarmV2Dto, 'nodePath' | 'deviceName'>): string {
 
 /** Why Acknowledge is disabled for a role without `alarms.ack` (same wording as the v1 screen). */
 export const NO_ACK_REASON = 'Operators can acknowledge alarms';
+/** Id of the visible line that states `NO_ACK_REASON`; the disabled Acknowledge controls point at it. */
+export const NO_ACK_REASON_ID = 'alarms-ack-reason';
 
 export const isAcked = (a: Pick<AlarmV2Dto, 'acknowledgedAt'>) => a.acknowledgedAt !== null;
 

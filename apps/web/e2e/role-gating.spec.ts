@@ -99,13 +99,19 @@ test.describe('alarms: acknowledge (alarms.ack)', () => {
       await expect(rowAcks).toHaveCount(5);
       await expect(ackAll).toHaveCount(1);
       if (allowed) {
-        await expect(rowAcks.first()).toBeEnabled();
+        await expect(rowAcks.first()).not.toHaveAttribute('aria-disabled', 'true');
         await expect(ackAll).toBeEnabled();
       } else {
+        await expect(page.locator('#alarms-ack-reason')).toHaveText(REASON);
         for (const b of [...(await rowAcks.all()), ackAll]) {
-          await expect(b).toBeDisabled();
+          await expect(b).toHaveAttribute('aria-disabled', 'true');
           await expect(b).toHaveAttribute('title', REASON);
+          await expect(b).toHaveAccessibleDescription(REASON);
         }
+        // A click does not start an acknowledge.
+        await rowAcks.first().click({ force: true });
+        await ackAll.click({ force: true });
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         // The detail drawer of an unacknowledged alarm has its Acknowledge button too.
         await page
           .locator('.alarms-tbl tbody tr[data-id]')
@@ -116,8 +122,11 @@ test.describe('alarms: acknowledge (alarms.ack)', () => {
         const drawerAck = page
           .locator('.alarms-drawer')
           .getByRole('button', { name: 'Acknowledge', exact: true });
-        await expect(drawerAck).toBeDisabled();
+        await expect(drawerAck).toHaveAttribute('aria-disabled', 'true');
         await expect(drawerAck).toHaveAttribute('title', REASON);
+        await expect(drawerAck).toHaveAccessibleDescription(REASON);
+        await drawerAck.click({ force: true });
+        await expect(page.getByRole('dialog', { name: 'Acknowledge alarm' })).toHaveCount(0);
       }
 
       // The API side of the same rule: the single and the bulk route answer 403 to a viewer.

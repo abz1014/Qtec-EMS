@@ -297,9 +297,14 @@ describe('acknowledge', () => {
     const buttons = screen.getAllByRole('button', { name: /^Acknowledge/ });
     expect(buttons.length).toBeGreaterThan(1);
     for (const b of buttons) {
-      expect(b).toBeDisabled();
+      expect(b).toHaveAttribute('aria-disabled', 'true');
       expect(b).toHaveAttribute('title', 'Operators can acknowledge alarms');
+      expect(b).toHaveAccessibleDescription('Operators can acknowledge alarms');
     }
+    // The reason is also shown once as a line, and a click does nothing.
+    expect(screen.getByText('Operators can acknowledge alarms')).toBeVisible();
+    fireEvent.click(buttons[0]!);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
   });
 });

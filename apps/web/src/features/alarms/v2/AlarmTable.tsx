@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { AlarmV2Dto } from './contract';
 import {
   NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
@@ -123,9 +124,10 @@ function Row({
           <button
             type="button"
             className="alarms-mini pri"
-            disabled={!canAck}
+            aria-disabled={!canAck || undefined}
+            aria-describedby={canAck ? undefined : NO_ACK_REASON_ID}
             title={canAck ? undefined : NO_ACK_REASON}
-            onClick={() => onAck(a)}
+            onClick={() => canAck && onAck(a)}
             aria-label={`Acknowledge ${alarmMessage(a)}, ${a.deviceName ?? 'system'}`}
           >
             Acknowledge
