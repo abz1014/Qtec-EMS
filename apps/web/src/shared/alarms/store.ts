@@ -71,8 +71,8 @@ function isSilenced(flags?: {
 }
 
 /**
- * The tick for a frame. An alarm not seen before on this connection has no earlier state: a `pickup` is new
- * (it did not count), an `ack` acted on a counted one, any other change is taken as not moving the count.
+ * The tick for a frame. An alarm not seen before on this connection has no earlier state: a `pickup` or `unshelve` is new
+ * (it did not count), an `ack` or `shelve` acted on a counted one, any other change is taken as not moving the count.
  */
 export function tickOf(
   transition: string,
@@ -94,7 +94,13 @@ export function tickOf(
     },
     at,
   );
-  const before = was ?? (transition === 'pickup' ? false : transition === 'ack' ? true : counted);
+  const before =
+    was ??
+    (transition === 'pickup' || transition === 'unshelve'
+      ? false
+      : transition === 'ack' || transition === 'shelve'
+        ? true
+        : counted);
   return { at, alarmId: a.id, deviceId: a.deviceId ?? null, was: before, counted };
 }
 

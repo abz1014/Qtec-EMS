@@ -69,6 +69,9 @@ const COUNTERS: Array<{
   },
 ];
 
+/** The counter labels, for a body that carries no `alarmWrites` (an older API). */
+export const COUNTER_LABELS: readonly string[] = COUNTERS.map((c) => c.label);
+
 const count = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 

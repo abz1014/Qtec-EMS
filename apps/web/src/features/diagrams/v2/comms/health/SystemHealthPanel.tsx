@@ -5,6 +5,7 @@ import { StatusIcon, type IconKind } from '../CommsDiagram';
 import type { CommsModel } from '../model';
 import { useServerHealth, useSystemHealthAlarms } from './api';
 import {
+  COUNTER_LABELS,
   STATE_WORD,
   buildHealthModel,
   type HealthCounter,
@@ -112,11 +113,23 @@ export function SystemHealthPanel({ comms }: { comms: CommsModel }) {
               ))}
             </ul>
           ) : (
-            <p className="hp-note" data-testid="health-writes-none">
-              {health.isError || !health.data
-                ? 'The counters could not be read.'
-                : 'The alarm engine is not running, so there are no write counters.'}
-            </p>
+            <>
+              <p className="hp-note" data-testid="health-writes-none">
+                {health.isError || !health.data
+                  ? 'The counters could not be read.'
+                  : 'No write counters reported'}
+              </p>
+              <ul className="hp-counters" aria-label="Alarm write counters">
+                {COUNTER_LABELS.map((l) => (
+                  <li key={l} className="hp-counter">
+                    <span className="hp-counter-n" aria-label="not reported">
+                      –
+                    </span>
+                    <span className="hp-counter-l">{l}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </section>
       </div>

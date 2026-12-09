@@ -74,7 +74,20 @@ describe('SystemHealthPanel', () => {
     health = { data: { ...ok, alarmWrites: undefined }, isError: false };
     alarms = { isError: true };
     show();
-    expect(screen.getByTestId('health-writes-none').textContent).toContain('not running');
+    expect(screen.getByTestId('health-writes-none').textContent).toBe(
+      'The counters could not be read.',
+    );
     expect(screen.getByTestId('health-comm-loss').textContent).toContain('Unknown');
+  });
+
+  it('an older API without alarmWrites says so and shows a dash per counter', () => {
+    health = { data: { ...ok, alarmWrites: undefined }, isError: false };
+    alarms = { data: { items: [], nextCursor: null }, isError: false };
+    const { container } = show();
+    expect(screen.getByTestId('health-writes-none').textContent).toBe('No write counters reported');
+    expect(container.textContent).not.toContain('not running');
+    expect(
+      [...container.querySelectorAll('.hp-counters .hp-counter-n')].map((n) => n.textContent),
+    ).toEqual(['–', '–', '–', '–', '–']);
   });
 });

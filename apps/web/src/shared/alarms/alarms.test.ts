@@ -245,4 +245,19 @@ describe('alarm store per-meter ticks', () => {
     s.getState().noteAlarm('pickup', 'high', { priority: 'high', state: 'active' });
     expect(s.getState().ticks).toEqual([]);
   });
+
+  it('an unseen alarm: shelve leaves the count, unshelve brings it back', () => {
+    const s = createAlarmStore();
+    s.getState().noteAlarm(
+      'shelve',
+      'high',
+      frame('d1', 'active', { shelvedUntil: Date.now() + 3_600_000 }),
+    );
+    s.getState().noteAlarm('unshelve', 'high', frame('d2', 'active'));
+    s.getState().noteAlarm('unshelve', 'high', frame('d3', 'active', { suppressed: true }));
+    expect(s.getState().ticks.map((t) => [t.alarmId, t.was, t.counted])).toEqual([
+      ['d1', true, false],
+      ['d2', false, true],
+    ]);
+  });
 });
