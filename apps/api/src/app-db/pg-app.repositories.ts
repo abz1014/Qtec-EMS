@@ -10,6 +10,7 @@ import {
   SiteSummary,
   layoutHierarchy,
 } from '@qtech-ems/contracts';
+import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
 import { AppDbService } from './app-db.service';
 import {
   AlarmAckResult,
@@ -349,6 +350,20 @@ export class PgAuditRepository implements AuditRepository {
         e.ip,
       ],
     );
+  }
+
+  async purge(cutoff: Date, batchSize = PURGE_BATCH_SIZE): Promise<number> {
+    const batch = checkBatchSize(batchSize);
+    let total = 0;
+    for (;;) {
+      const n = await this.db.execute(
+        `DELETE FROM audit_event WHERE id IN
+           (SELECT id FROM audit_event WHERE time < $1 ORDER BY id LIMIT $2)`,
+        [cutoff, batch],
+      );
+      total += n;
+      if (n < batch) return total;
+    }
   }
 
   async list(f: AuditFilter): Promise<AuditRecord[]> {

@@ -12,6 +12,9 @@
   Passwords: the 5433 cluster password is read from the TESTDB.md file into this process only; the test users and the
   read-only SQL role x3q_ro get generated passwords kept in locked files in the state folder and never printed.
   Environment variables set here are restored when the script ends, also on failure.
+  -W5Case (D4): restores the dump, migrates the QA DB to version 12, prints whether a W5 demand rule and a site document rule exist
+  (a synthetic W5 rule is inserted when none does), sets W5 pct 85 and the contract MDI 200 kW there (refused for any database not
+  named ems_x3q_*), then migrates up and runs "alarms retire-w5-demand". Nothing else changes.
   Use pass 0 for a trial run. If ems_x3q_p<N> exists, run down.ps1 -Pass <N> -DropDb first.
 #>
 param(
@@ -20,7 +23,8 @@ param(
     [string]$Ref = 'origin/main',
     [string]$DemoRunDir = 'D:\Qtec-EMS-wt\demo-run',
     [int]$SmokeWaitSeconds = 90,
-    [switch]$ProxyAdmin   # also start the admin role proxy on 3238 (off by default)
+    [switch]$ProxyAdmin,   # also start the admin role proxy on 3238 (off by default)
+    [switch]$W5Case        # D4: migrate the QA DB to 12, set the W5 demand rule (pct 85) and MDI 200 kW there, then migrate up and run the converter
 )
 . "$PSScriptRoot\common.ps1"
 Set-ToolPath
@@ -174,12 +178,65 @@ try {
     }
     Write-Step 'dump deleted'
     Set-PgPassword
+    $dbUrl = "postgres://$($script:PgUser)@$($script:PgHost):$($script:PgPort)/${db}?sslmode=disable"   # no password: libpq reads PGPASSWORD
+    $apiDir = Join-Path $StackDir 'apps\api'
+    if ($W5Case) {
+        # D4: reproduce the W5 demand rule case in the QA database ONLY. Writes below are guarded by the database name.
+        if ($db -notmatch '^ems_x3q_') { throw "-W5Case refuses database '$db': only ems_x3q_* QA databases may be changed" }
+        if ((Get-PsqlScalar $db 'SELECT current_database()') -ne $db) { throw '-W5Case: connected to the wrong database; refusing' }
+        $migDir = Join-Path $StackDir 'db\migrations'
+        $vers = @(Get-ChildItem $migDir -Filter '*.up.sql' | ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Sort-Object)
+        if ($vers -notcontains 12) { throw '-W5Case needs migration 0012 in the checkout under test' }
+        $cur = [int64](Get-PsqlScalar $db 'SELECT version FROM schema_migrations')
+        if ($cur -lt 12) {
+            $n = @($vers | Where-Object { $_ -gt $cur -and $_ -le 12 }).Count
+            Write-Step "W5 case: migrating $cur to 12 ($n step(s) up)"
+            $null = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$scripts\apply-migrations.ps1", '-Dsn', "$dsnBase/$db", '-Direction', 'up', '-Steps', "$n")
+        } elseif ($cur -gt 12) {
+            $n = @($vers | Where-Object { $_ -gt 12 -and $_ -le $cur }).Count
+            Write-Step "W5 case: the dump is at $cur, migrating down to 12 ($n step(s)); QA database only"
+            $null = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$scripts\apply-migrations.ps1", '-Dsn', "$dsnBase/$db", '-Direction', 'down', '-Steps', "$n")
+        }
+        if ((Get-PsqlScalar $db 'SELECT version::text || ''/'' || dirty::text FROM schema_migrations') -ne '12/false') { throw 'W5 case: the schema is not at version 12' }
+        $w5n = [int](Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NULL AND deleted_at IS NULL AND NOT is_system_override")
+        $docn = [int](Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NOT NULL AND deleted_at IS NULL AND NOT is_system_override")
+        Write-Step "W5 case at 12: W5 demand rule $(if ($w5n -gt 0) { "exists ($w5n)" } else { 'does not exist' }); site document demand rule $(if ($docn -gt 0) { "exists ($docn)" } else { 'does not exist' })"
+        # No seed workaround is needed here: the restored dump of the demo carries the alarm_rules_seeded marker, as the real
+        # demo does, so the API seed adds no demand rule of its own.
+        if ($w5n -eq 0) {
+            $null = Invoke-Psql -Db $db -Extra @('-c', "INSERT INTO app.alarm_rule (id, site_id, kind, scope_node_id, enabled, priority, params, raise_delay_s, clear_delay_s, name) VALUES (gen_random_uuid(), '$($script:SiteId)', 'demand_mdi', '', true, 'high', jsonb_build_object('pct', 85), 5, 10, '')")
+            Write-Step 'W5 case: synthetic W5 case (no live W5 demand rule in the dump; inserted one: enabled, pct 85, name empty)'
+        } else {
+            $null = Invoke-Psql -Db $db -Extra @('-c', "UPDATE app.alarm_rule SET params = jsonb_set(params, '{pct}', to_jsonb(85)), enabled = true, updated_at = now() WHERE kind = 'demand_mdi' AND doc IS NULL AND deleted_at IS NULL AND NOT is_system_override")
+            Write-Step 'W5 case: W5 demand pct set to 85 (enabled)'
+        }
+        $env:DATABASE_URL = $dbUrl
+        $null = Invoke-Native 'node' @('dist/cli.js', 'settings', 'set', '--site', $script:SiteId, '--contract-mdi', '200') -Dir $apiDir
+        Write-Step 'W5 case: contract MDI 200 kW'
+        Remove-Item Env:\DATABASE_URL -ErrorAction SilentlyContinue
+    }
     Write-Step 'apply-migrations up'
     $null = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$scripts\apply-migrations.ps1", '-Dsn', "$dsnBase/$db", '-Direction', 'up')
     $want = (Get-ChildItem (Join-Path $StackDir 'db\migrations') -Filter '*.up.sql' | ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Measure-Object -Maximum).Maximum
     $ver = Get-PsqlScalar $db 'SELECT version::text || ''/'' || dirty::text FROM schema_migrations'
     if ($ver -ne "$want/false") { throw "schema_migrations is '$ver', expected '$want/false' (newest migration file)" }
     Write-Step "schema version $ver"
+    if ($W5Case) {
+        Write-Step 'W5 case: alarms retire-w5-demand'
+        $env:DATABASE_URL = $dbUrl
+        $conv = Invoke-Native 'node' @('dist/cli.js', 'alarms', 'retire-w5-demand') -Dir $apiDir
+        Remove-Item Env:\DATABASE_URL -ErrorAction SilentlyContinue
+        foreach ($l in $conv) { Write-Step "converter: $l" }
+        $sum = $conv | Where-Object { $_ -match '^(\d+) converted, (\d+) merged, (\d+) site\(s\) failed$' } | Select-Object -Last 1
+        if (-not $sum) { throw 'W5 case: the converter printed no summary line' }
+        $null = $sum -match '^(\d+) converted, (\d+) merged, (\d+) site\(s\) failed$'
+        if (([int]$Matches[1] + [int]$Matches[2]) -ne 1 -or [int]$Matches[3] -ne 0) { throw "W5 case: expected 1 converted or merged and 0 failed, got: $sum" }
+        # Read-only checks on the QA database.
+        $liveW5 = Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NULL AND deleted_at IS NULL AND NOT is_system_override"
+        $liveDoc = Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NOT NULL AND deleted_at IS NULL AND NOT is_system_override"
+        if ($liveW5 -ne '0' -or $liveDoc -ne '1') { throw "W5 case: expected 0 live W5 demand rows and 1 document demand rule, got $liveW5 and $liveDoc" }
+        Write-Step "W5 case: converted ($sum); 0 live W5 demand rows, 1 document demand rule"
+    }
 
     # ---- 3b. Read-only SQL role for sql.ps1 (cluster-wide role on the 5433 test cluster, TESTDB.md credentials) -----------------
     $roPw = New-Password

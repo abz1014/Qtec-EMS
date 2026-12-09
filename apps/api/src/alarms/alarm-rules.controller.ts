@@ -4,6 +4,9 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
   Headers,
   Param,
   Patch,
@@ -11,7 +14,9 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   AlarmRuleCreateSchema,
   AlarmRuleDocSchema,
@@ -24,6 +29,12 @@ import { DEV_USER, type AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { formatIssues } from '../common/zod';
 import { optionalIfMatch, ruleIdParam } from './alarm-http';
+import {
+  AlarmRulePreviewService,
+  PREVIEW_BUSY,
+  PREVIEW_RETRY_AFTER_S,
+  PreviewBusyError,
+} from './alarm-rules.preview';
 import { AlarmRulesService } from './alarm-rules.service';
 
 const isDocBody = (b: unknown): boolean =>
@@ -39,6 +50,7 @@ export class AlarmRulesController {
   constructor(
     private readonly rules: AlarmRulesService,
     private readonly audit: AuditService,
+    private readonly preview: AlarmRulePreviewService,
   ) {}
 
   /** Optional `siteId` query: a built-in rule (`sys.*`) belongs to one site; needed once there are several. */
@@ -92,6 +104,45 @@ export class AlarmRulesController {
       detail: { siteId: rule.siteId, kind: rule.kind, scopeNodeId: rule.scopeNodeId },
     });
     return rule;
+  }
+
+  /**
+   * Dry run of a rule document over the last 7 days of 1-minute min/max history (optional `to`: end of the window,
+   * default now). Read-only, so it is not audited. 422 for a rule type that cannot be previewed.
+   */
+  @Post('preview')
+  @HttpCode(200)
+  @Requires('alarms.rules.write')
+  async previewRule(
+    @Body() body: unknown,
+    @Query() q: Record<string, unknown>,
+    @Req() req: AuthedRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const r = new QueryReader(q);
+    const to = r.instant('to', false);
+    r.done();
+    if (!isDocBody(body)) throw new BadRequestException('a rule document ("type") is required');
+    const parsed = AlarmRuleDocSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    // a client that leaves before the answer stops the queries
+    const ac = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableEnded) ac.abort();
+    };
+    // the response socket closes when the client leaves (the request is already closed once its body is read)
+    reply.raw.once('close', onClose);
+    try {
+      return await this.preview.preview(parsed.data, to, ac.signal);
+    } catch (e) {
+      if (e instanceof PreviewBusyError) {
+        void reply.header('Retry-After', String(PREVIEW_RETRY_AFTER_S));
+        throw new HttpException(PREVIEW_BUSY, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      throw e;
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   }
 
   @Get(':id')
