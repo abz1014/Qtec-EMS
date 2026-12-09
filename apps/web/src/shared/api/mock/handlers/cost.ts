@@ -93,7 +93,13 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
       const b1 =
         starts[i + 1] ??
         (grain === 'day' ? b0 + 24 * HOUR : siteMidnight(siteParts(b0).y, siteParts(b0).m + 1, 1));
-      buckets.push({ ts: toSiteIso(b0), ...parts(tariff, Math.max(b0, from), Math.min(b1, to)) });
+      // the second day, once it is over, is shown as partly reported so the note can be seen in the demo
+      const partial = grain === 'day' && i === 1 && starts.length >= 3 && b1 <= Date.now();
+      buckets.push({
+        ts: toSiteIso(b0),
+        ...parts(tariff, Math.max(b0, from), Math.min(b1, to)),
+        ...(partial ? { partial: true } : {}),
+      });
     });
   }
   const warnings: string[] = [];

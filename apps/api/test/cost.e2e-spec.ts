@@ -304,6 +304,34 @@ describe('cost e2e', () => {
       expect(full.body.buckets[0].partial).toBe(false);
     });
 
+    it('a day in progress is not partial for hours still to come; a past-hour gap is (C4)', async () => {
+      // the c-gap meter reports hours 0..19 of the day. "now" is 20:30, so hours 0..19 are over and 20 is in progress.
+      const from = '2026-11-10T00:00:00+05:00';
+      const to = '2026-11-11T00:00:00+05:00';
+      const url = `/cost?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nodeIds=m-gap&grain=day`;
+      jest.useFakeTimers({
+        now: Date.parse('2026-11-10T20:30:00+05:00'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+      try {
+        const noGap = await call('viewer', 'GET', url);
+        expect(noGap.body.buckets[0].partial).toBe(false);
+        jest.setSystemTime(Date.parse('2026-11-10T23:30:00+05:00'));
+        const gap = await call('viewer', 'GET', url);
+        expect(gap.body.buckets[0].partial).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('a live Total beside a meter it measures is not added to it (X3.Q)', async () => {
       const main = await call('viewer', 'GET', q('&nodeIds=main'));
       const both = await call('viewer', 'GET', q('&nodeIds=main,m-a'));

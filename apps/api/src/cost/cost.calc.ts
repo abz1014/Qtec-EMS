@@ -5,6 +5,7 @@ import {
   siteMidnight,
   siteParts,
   startOfSiteDay,
+  startOfSiteHour,
   startOfSiteMonth,
   toSiteIso,
   TARIFF_CURRENCY,
@@ -21,6 +22,8 @@ export interface CostHour {
   /** Hour start, epoch ms. */
   t: number;
   kwh: number;
+  /** How many of the selected meters reported this hour (all of them when omitted). */
+  meters?: number;
 }
 
 /** Peak demand (kW) of the selection per month segment, keyed by the month start (epoch ms). */
@@ -36,6 +39,10 @@ export interface CostCalcInput {
   hasEnergy: boolean;
   peaks: MonthPeaks;
   warnings?: string[];
+  /** Number of selected meters; an hour counts as reported only when every one of them has it. */
+  meterCount?: number;
+  /** Clock, epoch ms. Hours that have not ended yet are never missing. Default: now. */
+  now?: number;
 }
 
 export interface MonthSegment {
@@ -107,6 +114,7 @@ export function computeCost(i: CostCalcInput): CostResponse {
   if (!i.hasEnergy) warnings.push('No energy data for the selected meters in this period');
 
   const hourKwh = new Map(i.hours.map((h) => [h.t, h.kwh]));
+  const hourMeters = new Map(i.hours.map((h) => [h.t, h.meters ?? i.meterCount ?? 1]));
   const energyIn = (s: number, e: number) => {
     let peak = 0;
     let off = 0;
@@ -124,11 +132,16 @@ export function computeCost(i: CostCalcInput): CostResponse {
   const hoursIn = (s: number, e: number) => {
     let expected = 0;
     let reported = 0;
-    for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < e; h += HOUR_MS) {
+    let any = false;
+    // only hours that have fully passed can be missing; the hour in progress and the future are not
+    const end = Math.min(e, startOfSiteHour(i.now ?? Date.now()));
+    for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < end; h += HOUR_MS) {
       expected++;
-      if (hourKwh.has(h)) reported++;
+      const m = hourMeters.get(h);
+      if (m !== undefined) any = true;
+      if (m !== undefined && m >= (i.meterCount ?? 1)) reported++;
     }
-    return { expected, reported };
+    return { expected, reported, any };
   };
 
   let missingPeak = false;
@@ -173,9 +186,9 @@ export function computeCost(i: CostCalcInput): CostResponse {
             : siteMidnight(siteParts(b0).y, siteParts(b0).m + 1, 1);
       const s = Math.max(b0, i.from);
       const e = Math.min(b1, i.to);
-      const { expected, reported } = hoursIn(s, e);
+      const { expected, reported, any } = hoursIn(s, e);
       // Some hours reported but not all: the energy cost is under-counted. No hour at all is a null, not partial.
-      const partial = i.hasEnergy && reported > 0 && reported < expected;
+      const partial = i.hasEnergy && any && reported < expected;
       buckets.push({ ts: toSiteIso(b0), ...window(s, e), partial });
     }
   }

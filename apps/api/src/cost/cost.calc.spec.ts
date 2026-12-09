@@ -191,6 +191,47 @@ describe('computeCost', () => {
     expect(r.buckets[2]!.offpeak).toBeNull();
   });
 
+  it('a day in progress is partial only when a past hour is missing (future hours are not missing)', () => {
+    const d1 = siteMidnight(2026, 10, 10);
+    const now = d1 + 10 * H + 30 * 60_000; // 10:30: hours 0..9 are over, hour 10 is in progress
+    const run = (hours: CostHour[]) =>
+      computeCost({
+        tariff,
+        from: d1,
+        to: d1 + D,
+        grain: 'day',
+        hours,
+        hasEnergy: true,
+        peaks: new Map(),
+        now,
+      }).buckets[0]!.partial;
+    expect(run(hoursOf(d1, d1 + 10 * H, 1))).toBe(false);
+    expect(run([...hoursOf(d1, d1 + 4 * H, 1), ...hoursOf(d1 + 5 * H, d1 + 10 * H, 1)])).toBe(true);
+  });
+
+  it('a gap in one meter of several makes the hour, and the day, partial (C4)', () => {
+    const d1 = siteMidnight(2026, 10, 10);
+    const now = d1 + 2 * D;
+    const hours: CostHour[] = [
+      ...hoursOf(d1, d1 + 20 * H, 2).map((h) => ({ ...h, meters: 2 })),
+      ...hoursOf(d1 + 20 * H, d1 + D, 1).map((h) => ({ ...h, meters: 1 })),
+    ];
+    const run = (hs: CostHour[]) =>
+      computeCost({
+        tariff,
+        from: d1,
+        to: d1 + D,
+        grain: 'day',
+        hours: hs,
+        hasEnergy: true,
+        peaks: new Map(),
+        meterCount: 2,
+        now,
+      }).buckets[0]!.partial;
+    expect(run(hours)).toBe(true);
+    expect(run(hoursOf(d1, d1 + D, 2).map((h) => ({ ...h, meters: 2 })))).toBe(false);
+  });
+
   it('a clipped last day is judged against the hours inside the period', () => {
     const d1 = siteMidnight(2026, 10, 10);
     const r = computeCost({
