@@ -1,0 +1,233 @@
+/**
+ * Report template 3, Power Factor (B5.4t). Per period, PF = kWh / sqrt(kWh^2 + kvarh^2) from the active and the
+ * reactive energy the energy service reports for the same meters. The average is weighted by energy (a period that
+ * used more energy counts for more), never the plain mean of the periods. No cost.
+ */
+import type { EnergyBucket, NodeEnergy, ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { siteParts } from '@qtech-ems/contracts';
+import {
+  ReportError,
+  throwIfAborted,
+  type ReportRequester,
+  type ReportTemplate,
+} from '../report.model';
+import {
+  ENERGY_TAG,
+  bucketText,
+  bucketValue,
+  clip,
+  guarded,
+  kwhText,
+  rangeText,
+  reportBuckets,
+  reportWindow,
+  resolveScope,
+  scopeNotes,
+  rollupLabel,
+  round1,
+  sourcesText,
+  toSiteIso,
+  trimTrailingEmpty,
+  type ReportDataPorts,
+} from './energy-usage';
+
+export const REACTIVE_TAG = 'e_react_del';
+export const PF_DEFAULT_THRESHOLD = 0.9;
+export const PF_MIN_THRESHOLD = 0.5;
+export const PF_MAX_THRESHOLD = 1;
+
+/** `options.threshold`: absent = 0.90, otherwise a number from 0.5 to 1. */
+export function pfThreshold(options: ReportParams['options']): number {
+  const raw = options.threshold;
+  if (raw === undefined || raw === null) return PF_DEFAULT_THRESHOLD;
+  if (
+    typeof raw !== 'number' ||
+    !Number.isFinite(raw) ||
+    raw < PF_MIN_THRESHOLD ||
+    raw > PF_MAX_THRESHOLD
+  )
+    throw new ReportError('The power factor threshold must be a number from 0.5 to 1.');
+  return raw;
+}
+
+/** PF of one period; null when either energy is missing or the apparent energy is zero (never 0 for no data). */
+export function powerFactor(kwh: number | null, kvarh: number | null): number | null {
+  if (kwh === null || kvarh === null) return null;
+  const apparent = Math.hypot(kwh, kvarh);
+  return apparent > 0 ? kwh / apparent : null;
+}
+
+/** Average PF weighted by energy: sum(pf x kWh) / sum(kWh) over the periods that have both. */
+export function weightedPowerFactor(
+  periods: readonly { kwh: number | null; pf: number | null }[],
+): number | null {
+  let num = 0;
+  let den = 0;
+  for (const p of periods) {
+    if (p.pf === null || p.kwh === null || !(p.kwh > 0)) continue;
+    num += p.pf * p.kwh;
+    den += p.kwh;
+  }
+  return den > 0 ? num / den : null;
+}
+
+type Series = Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>;
+function seriesOf(data: NodeEnergy, tag: string): Series {
+  const out: Series = new Map();
+  for (const d of data.devices) {
+    if (d.tagKey !== tag) continue;
+    const m = out.get(d.deviceId) ?? new Map();
+    for (const b of d.series) m.set(Date.parse(b.ts), { b, unit: d.unit });
+    out.set(d.deviceId, m);
+  }
+  return out;
+}
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
+  return {
+    id: 'power_factor',
+    label: 'Power Factor',
+    description: 'Power factor and the time it spends under a threshold.',
+    async build(
+      ports: ReportDataPorts,
+      params: ReportParams,
+      signal: AbortSignal,
+      requester?: ReportRequester,
+    ): Promise<ReportModel> {
+      const threshold = pfThreshold(params.options);
+      const now = ports.now();
+      const win = reportWindow(params, now);
+      const site = await guarded(signal, () => ports.resolveSite(params.siteId, signal));
+      const hierarchy = await guarded(signal, () => ports.hierarchy(site.siteId, signal));
+      const scope = resolveScope(hierarchy, params.sources);
+      const query = (tagKey: string) =>
+        guarded(signal, () =>
+          ports.nodeEnergy(
+            {
+              siteId: site.siteId,
+              tagKey,
+              from: new Date(win.from),
+              to: new Date(win.to),
+              grain: win.rollup,
+            },
+            signal,
+          ),
+        );
+      const [active, reactive] = await Promise.all([query(ENERGY_TAG), query(REACTIVE_TAG)]);
+      throwIfAborted(signal);
+
+      const kwhSeries = seriesOf(active, ENERGY_TAG);
+      const kvarhSeries = seriesOf(reactive, REACTIVE_TAG);
+      const grain = win.rollup;
+      const multiDay = grain === 'hour' && win.to - win.from > 86_400_000;
+      const multiYear = grain === 'month' && siteParts(win.from).y !== siteParts(win.to - 1).y;
+      let leftOut = false;
+      let bins = reportBuckets(win.from, win.to, grain)
+        .filter((t) => t <= now)
+        .map((ts) => {
+          // A meter counts only when it has both energies in the period, so PF is never mixed up.
+          let kwh: number | null = null;
+          let kvarh: number | null = null;
+          for (const d of scope.deviceIds) {
+            const a = kwhSeries.get(d)?.get(ts);
+            const r = kvarhSeries.get(d)?.get(ts);
+            const ka = a ? bucketValue(a.b, a.unit) : null;
+            const kr = r ? bucketValue(r.b, r.unit) : null;
+            if (ka !== null && kr !== null) {
+              kwh = (kwh ?? 0) + ka;
+              kvarh = (kvarh ?? 0) + kr;
+            } else if (ka !== null || kr !== null) leftOut = true;
+          }
+          return {
+            ts,
+            label: bucketText(ts, grain, { multiDay, multiYear }),
+            kwh,
+            kvarh,
+            pf: powerFactor(kwh, kvarh),
+          };
+        });
+      bins = trimTrailingEmpty(bins, (b) => b.kwh !== null);
+
+      const withPf = bins.filter((b) => b.pf !== null);
+      const avg = weightedPowerFactor(bins);
+      const lowest = withPf.reduce<(typeof bins)[number] | null>(
+        (m, b) => (m === null || (b.pf as number) < (m.pf as number) ? b : m),
+        null,
+      );
+      const below = withPf.filter((b) => (b.pf as number) < threshold).length;
+      const thresholdText = threshold.toFixed(2);
+
+      const notes = [
+        ...(win.notice ? [win.notice] : []),
+        ...scopeNotes(scope),
+        ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
+        ...(leftOut
+          ? [
+              'Some meters had no reactive or no active energy reading in a period, so they are left out of the power factor there.',
+            ]
+          : []),
+        ...(bins.length > 0 && withPf.length === 0
+          ? ['No power factor can be worked out for this period.']
+          : []),
+        ...active.warnings,
+        ...reactive.warnings,
+      ];
+
+      return {
+        title: 'Power Factor',
+        subtitle: `${rollupLabel(grain)} power factor, ${rangeText(win.from, win.to)}`,
+        generatedAt: toSiteIso(now),
+        generatedBy: requester?.name ?? 'Unknown',
+        meta: {
+          siteName: clip(site.name),
+          sourcesText: sourcesText(scope),
+          periodText: `${rangeText(win.from, win.to)} (Pakistan Time)`,
+          rollupText: rollupLabel(grain),
+        },
+        kpis: [
+          {
+            label: 'Average power factor',
+            value: avg === null ? '—' : kwhText(round3(avg), 3),
+            unit: '',
+            note: 'Weighted by energy',
+          },
+          {
+            label: 'Lowest period',
+            value: lowest ? kwhText(round3(lowest.pf as number), 3) : '—',
+            unit: '',
+            note: lowest?.label ?? '',
+          },
+          {
+            label: `Periods below ${thresholdText}`,
+            value: withPf.length ? String(below) : '—',
+            unit: 'periods',
+            note: withPf.length ? `of ${withPf.length} with data` : '',
+          },
+        ],
+        chart: {
+          kind: 'line',
+          categories: bins.map((b) => b.label),
+          series: [
+            { name: 'Power factor', data: bins.map((b) => (b.pf === null ? null : round3(b.pf))) },
+          ],
+          yName: 'Power factor',
+          legend: false,
+          limit: { value: threshold, label: `Threshold ${thresholdText}` },
+        },
+        table: {
+          headers: ['Period', 'Energy (kWh)', 'Reactive (kvarh)', 'Power factor'],
+          rows: bins.map((b) => [
+            b.label,
+            b.kwh === null ? null : round1(b.kwh),
+            b.kvarh === null ? null : round1(b.kvarh),
+            b.pf === null ? null : round3(b.pf),
+          ]),
+        },
+        subTables: [],
+        notes: notes.map((n) => clip(n, 500)),
+      };
+    },
+  };
+}

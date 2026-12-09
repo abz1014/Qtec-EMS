@@ -1,0 +1,161 @@
+import { ReportModelSchema, type ReportParams } from '@qtech-ems/contracts';
+import { ReportError } from '../report.model';
+import { demandMdiTemplate, pickPeak } from './demand-mdi';
+import { dateTimeLabel } from './energy-usage';
+import {
+  DAY1,
+  demandSamples,
+  fakePorts,
+  hangingPorts,
+  params,
+  type DemandSample,
+} from './template.fixtures';
+
+const DAY = 86_400_000;
+const at = (day: number, h: number, m: number) => DAY1 + day * DAY + (h * 60 + m) * 60_000;
+
+// sample_1m of the site total meter: a peak a day at a known minute.
+const TOT = demandSamples([
+  { dayIndex: 0, minute: 14 * 60 + 35, kw: 950 },
+  { dayIndex: 1, minute: 10 * 60, kw: 1000 },
+  { dayIndex: 2, minute: 20 * 60, kw: 900 },
+]);
+const maxOf = (s: DemandSample[], day: number) =>
+  s
+    .filter((x) => x.t >= DAY1 + day * DAY && x.t < DAY1 + (day + 1) * DAY)
+    .reduce((m, x) => (x.kw > m.kw ? x : m));
+
+const samples = {
+  D_TOT: TOT,
+  D1: demandSamples([
+    { dayIndex: 0, minute: 100, kw: 300 },
+    { dayIndex: 1, minute: 200, kw: 320 },
+  ]),
+  D2: demandSamples([{ dayIndex: 0, minute: 700, kw: 200 }]),
+  D3: demandSamples([{ dayIndex: 2, minute: 50, kw: 120 }]),
+  D4: demandSamples([{ dayIndex: 0, minute: 30, kw: 60 }]),
+};
+
+const run = (
+  sources: ReportParams['sources'],
+  mdi: number | null = 1000,
+  extra: Partial<ReportParams> = {},
+) =>
+  demandMdiTemplate().build(
+    fakePorts({ samples, settings: { contractMdiKw: mdi, emissionFactorKgPerKwh: null } }),
+    params({ template: 'demand_mdi', sources, ...extra }),
+    new AbortController().signal,
+  );
+const kpi = (m: { kpis: { label: string; value: string; note?: string | null }[] }, l: string) =>
+  m.kpis.find((k) => k.label === l)!;
+
+describe('Demand / MDI template', () => {
+  it('the peak and its time are the sample_1m maximum of the period', async () => {
+    const m = await run([]);
+    ReportModelSchema.parse(m);
+    const best = [0, 1, 2].map((d) => maxOf(TOT, d)).reduce((a, b) => (b.kw > a.kw ? b : a));
+    expect(kpi(m, 'Peak demand')).toMatchObject({
+      value: '1,000.0',
+      unit: 'kW',
+      note: dateTimeLabel(best.t),
+    });
+    expect(m.table.rows.map((r) => r[2])).toEqual(
+      [0, 1, 2].map((d) => dateTimeLabel(maxOf(TOT, d).t)),
+    );
+    expect(m.table.rows[1]![2]).toBe(dateTimeLabel(at(1, 10, 0)));
+    expect(m.table.headers).toEqual(['Period', 'Peak demand (kW)', 'Occurred at', '% of contract']);
+  });
+
+  it('compares with the contract MDI for the site total, counting periods above 90 %', async () => {
+    const m = await run([]);
+    expect(m.table.rows.map((r) => r[3])).toEqual([95, 100, 90]);
+    expect(kpi(m, 'Contract MDI').value).toBe('1,000');
+    expect(kpi(m, 'Peak vs contract').value).toBe('100.0');
+    expect(kpi(m, 'Periods above 90 %').value).toBe('2');
+    expect(m.chart).toMatchObject({ limit: { value: 1000, label: 'Contract MDI' } });
+  });
+
+  it('says "Contract MDI not set" and shows dashes when the MDI is unset', async () => {
+    const m = await run([], null);
+    expect(kpi(m, 'Contract MDI')).toMatchObject({ value: '—', note: 'Contract MDI not set' });
+    expect(kpi(m, 'Peak vs contract').value).toBe('—');
+    expect(m.table.rows.every((r) => r[3] === null)).toBe(true);
+    expect(m.table.rows[0]![1]).toBe(950);
+  });
+
+  it('with several meters the peak is the sum of the meter peaks, the header says so, and there is no contract %', async () => {
+    const m = await run([{ kind: 'node', id: 'prod' }]);
+    expect(m.table.headers[1]).toBe('Peak demand (kW, sum of meter peaks)');
+    // day 1: D1 300 + D2 200; day 2: D1 320 + D2 base load
+    expect(m.table.rows[0]![1]).toBe(500);
+    expect(m.table.rows[0]![2]).toBeNull();
+    expect(m.table.rows.every((r) => r[3] === null)).toBe(true);
+    expect(kpi(m, 'Contract MDI').note).toBe('The contract MDI applies to the site total only');
+    expect(m.notes.some((n) => n.includes('sum of the meter peaks'))).toBe(true);
+  });
+
+  it('counts an ancestor and its descendant once', async () => {
+    const both = await run([
+      { kind: 'node', id: 'prod' },
+      { kind: 'node', id: 'm1' },
+    ]);
+    const one = await run([{ kind: 'node', id: 'prod' }]);
+    expect(both.table.rows).toEqual(one.table.rows);
+    expect(both.notes).toContain(
+      'Some selected meters are already included in a parent total and were counted once.',
+    );
+  });
+
+  it('a retired meter in a mix adds nothing; a sole retired meter shows its own peak with a note', async () => {
+    const mix = await run([
+      { kind: 'node', id: 'm3' },
+      { kind: 'node', id: 'm4' },
+    ]);
+    const m3 = await run([{ kind: 'node', id: 'm3' }]);
+    expect(mix.table.rows).toEqual(m3.table.rows);
+    expect(mix.notes.some((n) => n.includes('Old pump') && n.includes('not counted'))).toBe(true);
+    const sole = await run([{ kind: 'node', id: 'm4' }]);
+    expect(sole.table.rows[0]![1]).toBe(maxOf(samples.D4, 0).kw);
+    expect(sole.notes.some((n) => n.includes('showing its own history'))).toBe(true);
+  });
+
+  it('a meter with no demand data is a dash, not 0', async () => {
+    const m = await demandMdiTemplate().build(
+      fakePorts({ samples: {} }),
+      params({ template: 'demand_mdi' }),
+      new AbortController().signal,
+    );
+    expect(m.table.rows).toEqual([]);
+    expect(kpi(m, 'Peak demand').value).toBe('—');
+    expect(kpi(m, 'Periods above 90 %').value).toBe('—');
+  });
+
+  it('uses the first demand key that has a supported unit', () => {
+    expect(
+      pickPeak([
+        { key: 'p_dmd_present', unit: 'kVA', max: 5, maxAt: 'x' },
+        { key: 'p_dmd_peak', unit: 'W', max: 5000, maxAt: 't' },
+      ]),
+    ).toEqual({ kw: 5, at: 't', badUnits: ['p_dmd_present in "kVA"'] });
+  });
+
+  it('passes the signal to every stats call and rejects promptly on abort', async () => {
+    const ports = fakePorts({ samples });
+    const ac = new AbortController();
+    await demandMdiTemplate().build(ports, params({ template: 'demand_mdi' }), ac.signal);
+    const stats = ports.calls.filter((c) => c.name === 'stats');
+    expect(stats.length).toBe(3);
+    for (const c of ports.calls) expect(c.signal).toBe(ac.signal);
+
+    const hang = hangingPorts();
+    const ac2 = new AbortController();
+    const p = demandMdiTemplate()
+      .build(hang, params({ template: 'demand_mdi' }), ac2.signal)
+      .catch((e: unknown) => e);
+    await new Promise((r) => setImmediate(r));
+    ac2.abort(new ReportError('The report took too long.'));
+    const t0 = Date.now();
+    expect(await p).toBeInstanceOf(ReportError);
+    expect(Date.now() - t0).toBeLessThan(200);
+  });
+});
