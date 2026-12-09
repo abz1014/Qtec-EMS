@@ -1,3 +1,39 @@
 # Paths of the alarm-rules feature (merged with ../openapi.yaml by src/openapi.spec.ts).
 # Add entries here together with routes/alarm-rules.ts in packages/contracts.
-paths: {}
+paths:
+  /alarms/rules/preview:
+    post:
+      summary: Dry-run a rule document over the last 7 days of history (engineer; read-only, not audited)
+      description: |
+        Body: a rule document (`AlarmRuleDoc`, the same body as POST /alarms/rules). Reads the Timescale `sample_1m`
+        history (1-minute min/max) of the meters the rule covers and counts the pick-ups the rule would have raised
+        in the window: a run of consecutive minutes beyond a setpoint (min for low levels, max for high levels) that
+        lasts at least `delayOnS`. Every level counts on its own. A run continues through minutes inside the deadband (the rule's, or the engine default: PF 0.02, demand 2
+        points) and runs less than `delayOffS` apart are one alarm. The window is the last 7
+        days (the cap), ending at the optional `to` (default now). Response: `AlarmRulePreviewDto`
+        (`{count, perDevice[], from, to, devicesEvaluated, estimate: true, approximations}`; only meters with a pick-up
+        are listed). `estimate` is always true: the numbers come from 1-minute min/max history, not the live engine, and
+        `approximations` says in one sentence what that leaves out. One preview runs at a time: a second one gets 429
+        with a `Retry-After` header (seconds).
+        Supported types: `threshold`, `derived_threshold`, `pf_min`, `demand_mdi`.
+        400: not a rule document, an invalid document or `to`. 422: any other rule type ("Preview is not available for
+        this rule type"), a scope that does not exist, a demand rule without a meter or without the site contract MDI.
+        503: a history query ran past its 8 s limit (narrow the scope).
+      parameters:
+        - name: to
+          in: query
+          required: false
+          description: End of the 7-day window, ISO 8601 with offset. Default now.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: AlarmRulePreviewDto }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }

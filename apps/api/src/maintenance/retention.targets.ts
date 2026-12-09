@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AuditAction } from '@qtech-ems/contracts';
 import { AlarmPurgeRepository, PURGE_BATCH_SIZE } from '../app-db/alarm-purge.repositories';
+import { AuditRepository } from '../app-db/app.repositories';
 import { SystemSettingsService } from '../settings/system-settings.service';
 
 /** What one target did in one run; goes into the audit row. */
@@ -12,7 +13,7 @@ export interface RetentionOutcome {
   counts: Record<string, number>;
 }
 
-/** One kind of history the job purges (AD-B12). B4.5 adds the audit log as a second target. */
+/** One kind of history the job purges (AD-B12): the alarm history and, when set, the audit log. */
 export interface RetentionTarget {
   readonly name: string;
   /** The audit action of the row written after each run of this target. */
@@ -42,5 +43,29 @@ export class AlarmRetentionTarget implements RetentionTarget {
     const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
     const counts = await this.repo.purge(cutoff, PURGE_BATCH_SIZE);
     return { cutoff, retentionDays, counts: { ...counts } };
+  }
+}
+
+/**
+ * Audit log: `audit_retention_days` (B4.5). The default is null = keep forever, which purges nothing and writes no
+ * row. Set, events older than the cut-off are deleted in batches; the job then writes one `audit_purge` row (the
+ * cut-off and the count), after the batches, so the purge never deletes the row that reports it.
+ */
+@Injectable()
+export class AuditRetentionTarget implements RetentionTarget {
+  readonly name = 'audit';
+  readonly auditAction = 'audit_purge' as const;
+
+  constructor(
+    private readonly repo: AuditRepository,
+    private readonly settings: SystemSettingsService,
+  ) {}
+
+  async run(now: Date): Promise<RetentionOutcome | null> {
+    const retentionDays = await this.settings.get('audit_retention_days');
+    if (retentionDays === null) return null;
+    const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
+    const events = await this.repo.purge(cutoff, PURGE_BATCH_SIZE);
+    return { cutoff, retentionDays, counts: { events } };
   }
 }

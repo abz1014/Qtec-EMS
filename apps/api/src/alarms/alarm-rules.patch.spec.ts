@@ -76,7 +76,7 @@ describe('PATCH audit detail', () => {
     const record = jest.fn(async () => undefined);
     const rule = dto({ id: 'sys.comm_lost', siteId: 's1', builtIn: true, type: 'system' });
     const rules = { patch: jest.fn(async () => ({ rule, before: { ...rule, enabled: false } })) };
-    const ctl = new AlarmRulesController(rules as Any, { record } as Any);
+    const ctl = new AlarmRulesController(rules as Any, { record } as Any, {} as Any);
     await ctl.patch('sys.comm_lost', { enabled: true }, { siteId: 's1' }, undefined, {
       user: { username: 'eng' },
     } as Any);
@@ -248,7 +248,7 @@ describe('demand rule source (sum or one pinned meter)', () => {
       patch: jest.fn(async () => ({ rule, before: { ...rule, doc: {} } })),
       createDoc: jest.fn(async () => rule),
     };
-    const ctl = new AlarmRulesController(rules as Any, { record } as Any);
+    const ctl = new AlarmRulesController(rules as Any, { record } as Any, {} as Any);
     const req = { user: { username: 'eng' } } as Any;
     const source = { mode: 'meter', deviceId: 'm2' };
     await ctl.patch(RULE, { source }, {}, undefined, req);
@@ -285,7 +285,7 @@ describe('PUT audits the demand source', () => {
     const record = jest.fn(async () => undefined);
     const rule = { id: RULE, type: 'demand_mdi', name: 'D', revision: 3 };
     const replaceDoc = jest.fn(async () => rule);
-    const ctl = new AlarmRulesController({ replaceDoc } as Any, { record } as Any);
+    const ctl = new AlarmRulesController({ replaceDoc } as Any, { record } as Any, {} as Any);
     return { record, replaceDoc, ctl, req: { user: { username: 'eng' } } as Any };
   };
   const body = (source?: unknown) => ({

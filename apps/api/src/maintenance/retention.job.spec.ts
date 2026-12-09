@@ -1,6 +1,8 @@
+import { AuditRepository } from '../app-db/app.repositories';
 import { AuditService } from '../auth/audit.service';
+import { SystemSettingsService } from '../settings/system-settings.service';
 import { nextRetentionRun, RetentionJob, retentionJobDisabled } from './retention.job';
-import type { RetentionTarget } from './retention.targets';
+import { AuditRetentionTarget, type RetentionTarget } from './retention.targets';
 
 describe('nextRetentionRun (02:00 PKT = 21:00 UTC the day before)', () => {
   const next = (iso: string) => nextRetentionRun(new Date(iso)).toISOString();
@@ -129,5 +131,40 @@ describe('RetentionJob', () => {
       else process.env.RETENTION_JOB = prev;
       jest.useRealTimers();
     }
+  });
+});
+
+describe('AuditRetentionTarget (B4.5)', () => {
+  const NOW = new Date('2026-12-09T12:00:00.000Z');
+  const build = (days: number | null) => {
+    const purge = jest.fn(async () => 5);
+    const get = jest.fn(async () => days);
+    const target = new AuditRetentionTarget(
+      { purge } as unknown as AuditRepository,
+      { get } as unknown as SystemSettingsService,
+    );
+    return { target, purge, get };
+  };
+
+  it('is audited as audit_purge', () => {
+    expect(build(null).target).toMatchObject({ name: 'audit', auditAction: 'audit_purge' });
+  });
+
+  it('does nothing while audit_retention_days is null (the default)', async () => {
+    const { target, purge, get } = build(null);
+    expect(await target.run(NOW)).toBeNull();
+    expect(get).toHaveBeenCalledWith('audit_retention_days');
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it('purges events older than the cut-off, in batches of at most 5000', async () => {
+    const { target, purge } = build(365);
+    const out = await target.run(NOW);
+    expect(out).toEqual({
+      cutoff: new Date('2025-12-09T12:00:00.000Z'),
+      retentionDays: 365,
+      counts: { events: 5 },
+    });
+    expect(purge).toHaveBeenCalledWith(new Date('2025-12-09T12:00:00.000Z'), 5000);
   });
 });

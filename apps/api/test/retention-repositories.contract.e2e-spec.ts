@@ -14,7 +14,7 @@ import { PgSystemSettingRepository } from '../src/app-db/pg-system-setting.repos
 import { SystemSettingRepository } from '../src/app-db/system-setting.repositories';
 import { AuditService } from '../src/auth/audit.service';
 import { RetentionJob } from '../src/maintenance/retention.job';
-import { AlarmRetentionTarget } from '../src/maintenance/retention.targets';
+import { AlarmRetentionTarget, AuditRetentionTarget } from '../src/maintenance/retention.targets';
 import { SystemSettingsService } from '../src/settings/system-settings.service';
 import { AppConfig } from '../src/config';
 import { createFixture } from './db-fixture';
@@ -40,6 +40,8 @@ interface Engine {
     incidents: IncidentRepository;
     audit: AuditRepository;
     settings: SystemSettingRepository;
+    /** Inserts `n` audit events stamped `at` (the repository itself always stamps now()). */
+    seedAudit: (at: Date, n: number) => Promise<void>;
     teardown: () => Promise<void>;
   }>;
 }
@@ -57,6 +59,14 @@ const engines: Engine[] = [
         incidents: a.incidents,
         audit: new PgAppRepositories(db).audit,
         settings: new PgSystemSettingRepository(db),
+        seedAudit: async (at, n) => {
+          for (let i = 0; i < n; i++) {
+            await db.execute(
+              `INSERT INTO audit_event (time, action, actor_name) VALUES ($1, 'seed_event', 'seed')`,
+              [at],
+            );
+          }
+        },
         teardown: async () => {
           await db.onModuleDestroy();
           await fx.drop();
@@ -78,6 +88,14 @@ const engines: Engine[] = [
               incidents: a.incidents,
               audit: new MssqlAppRepositories(db).audit,
               settings: new MssqlSystemSettingRepository(db),
+              seedAudit: async (at: Date, n: number) => {
+                for (let i = 0; i < n; i++) {
+                  await db.execute(
+                    `INSERT INTO app.audit_event ([time], action, actor_name, detail) VALUES (@p1, 'seed_event', 'seed', '{}')`,
+                    [at],
+                  );
+                }
+              },
               teardown: async () => {
                 await db.onModuleDestroy();
                 await fx.drop();
@@ -292,5 +310,79 @@ describe.each(engines)('alarm retention purge: $name', ({ setup }) => {
     expect(again).toHaveLength(2);
     expect(again[0].detail).toMatchObject({ count: 0 });
     expect(await transitionsOf(b)).toBe(1);
+  });
+});
+
+describe.each(engines)('audit retention purge: $name', ({ setup }) => {
+  let teardown: () => Promise<void>;
+  let audit: AuditRepository;
+  let settingsRepo: SystemSettingRepository;
+  let seedAudit: (at: Date, n: number) => Promise<void>;
+  /** A fresh settings service per scenario: no 60 s cache carried over. */
+  const jobFor = (): { job: RetentionJob; settings: SystemSettingsService } => {
+    const svc = new AuditService(audit);
+    const settings = new SystemSettingsService(settingsRepo, svc);
+    return { job: new RetentionJob([new AuditRetentionTarget(audit, settings)], svc), settings };
+  };
+  const events = async (action: string) =>
+    (await audit.list({ actions: [action], limit: 100 })).length;
+
+  beforeAll(async () => {
+    const s = await setup();
+    teardown = s.teardown;
+    ({ audit, seedAudit } = s);
+    settingsRepo = s.settings;
+  });
+  afterAll(async () => {
+    await teardown?.();
+  });
+
+  it('rejects a batch size outside 1..5000', async () => {
+    await expect(audit.purge(ago(365), 0)).rejects.toThrow(RangeError);
+    await expect(audit.purge(ago(365), 5001)).rejects.toThrow(RangeError);
+  });
+
+  it('unset (the default, null) purges nothing and writes no audit_purge row', async () => {
+    await seedAudit(ago(2000), 2);
+    const { job } = jobFor();
+    expect(await job.runOnce(NOW)).toEqual({});
+    expect(await events('seed_event')).toBe(2);
+    expect(await events('audit_purge')).toBe(0);
+  });
+
+  it('at 365 days deletes older rows in batches, writes one audit_purge row after the batches, and a rerun deletes nothing', async () => {
+    await seedAudit(ago(400), 4);
+    await seedAudit(ago(366), 2);
+    await seedAudit(ago(364), 3); // inside the window: stays
+    const { job, settings } = jobFor();
+    await settings.setMany([{ key: 'audit_retention_days', value: 365 }], null);
+
+    // batches: 8 old rows (2 from the first test, 4 + 2) with a batch of 3 take two full batches and a short one
+    expect(await audit.purge(ago(365), 3)).toBe(8);
+    expect(await audit.purge(ago(365), 3)).toBe(0);
+    await seedAudit(ago(500), 7);
+
+    expect(await job.runOnce(NOW)).toEqual({ audit: { events: 7 } });
+    expect(await events('seed_event')).toBe(3);
+    const rows = await audit.list({ actions: ['audit_purge'], limit: 10 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: 'audit_purge',
+      actorName: 'retention-job',
+      targetType: 'audit',
+    });
+    expect(rows[0].detail).toMatchObject({
+      count: 7,
+      events: 7,
+      retentionDays: 365,
+      cutoff: ago(365).toISOString(),
+    });
+
+    // idempotent: the rerun deletes nothing, the first audit_purge row survives (it is newer than the cut-off)
+    expect(await job.runOnce(NOW)).toEqual({ audit: { events: 0 } });
+    expect(await events('seed_event')).toBe(3);
+    const again = await audit.list({ actions: ['audit_purge'], limit: 10 });
+    expect(again).toHaveLength(2);
+    expect(again.map((r) => (r.detail as { count: number }).count).sort()).toEqual([0, 7]);
   });
 });
