@@ -49,6 +49,8 @@ let calls: {
 let events: unknown[] = [];
 /** Answer of GET /trends in the drawer tests; null = the mock backend's own answer. */
 let trendsAnswer: { status: number; body: unknown } | null = null;
+/** Answer of POST /alarms/:id/shelve in the shelve tests; null = the mock backend's own answer. */
+let shelveAnswer: { status: number; body: unknown } | null = null;
 
 const server = createAlarmsV2Handler({
   alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
@@ -78,6 +80,8 @@ function boot(role: 'operator' | 'viewer', path: string) {
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
       return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
+    if (shelveAnswer && method === 'POST' && /^\/alarms\/[^/]+\/shelve$/.test(p))
+      return new Response(JSON.stringify(shelveAnswer.body), { status: shelveAnswer.status });
     const ctx = { path: p, url, method, body, headers };
     const r = server(ctx) ?? mockHandlers.map((h) => h(ctx)).find(Boolean);
     return r ?? new Response('{}', { status: 404 });
@@ -98,6 +102,7 @@ beforeEach(() => {
   resetMockAlarmRevisions();
   events = [];
   trendsAnswer = null;
+  shelveAnswer = null;
   chart.option = null;
   store = [
     alarm({
@@ -326,6 +331,157 @@ describe('acknowledge', () => {
     fireEvent.click(buttons[0]!);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+  });
+});
+
+/** Opens the row's ⋯ menu and picks the item. */
+function rowMenu(id: string, item: string) {
+  fireEvent.click(within(rowOf(id)).getByRole('button', { name: /^More actions for/ }));
+  return screen.getByRole('menuitem', { name: new RegExp(`^${item}`) });
+}
+
+describe('shelve (B2.6b)', () => {
+  it('an operator shelves for 30 min with a note: the row leaves Active, the counts drop, the chip lists it, unshelve brings it back', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    expect(screen.getByText('H 2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Shelved/ })).toBeNull();
+
+    fireEvent.click(rowMenu('a1', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    expect(within(dlg).getByLabelText('Shelve for')).toHaveValue('30');
+    // The note is required: an empty submit says so and sends nothing.
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('A note is required');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    fireEvent.change(within(dlg).getByLabelText(/Note/), {
+      target: { value: '  meter service  ' },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+
+    await waitFor(() => expect(calls.some((c) => c.path === '/alarms/a1/shelve')).toBe(true));
+    const c = calls.find((x) => x.path === '/alarms/a1/shelve')!;
+    expect(c.method).toBe('POST');
+    expect(c.headers.get('If-Match')).toBe('1');
+    expect(c.body).toEqual({ minutes: 30, note: 'meter service' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Shelved');
+    await waitFor(() => expect(rowOf('a1')).toBeNull());
+    expect(screen.getByText('H 1')).toBeInTheDocument();
+    expect(screen.getByText('2 alarms')).toBeInTheDocument();
+
+    // The chip shows the one shelved alarm, with its time left.
+    const chip = await screen.findByRole('button', { name: 'Shelved (1)' });
+    fireEvent.click(chip);
+    await waitFor(() => expect(rowOf('a1')).not.toBeNull());
+    expect(calls.at(-1)?.query.get('shelved')).toBe('only');
+    expect(within(rowOf('a1')).getByText(/30 min left/)).toBeInTheDocument();
+    expect(rowOf('a2')).toBeNull();
+
+    // Unshelve from the drawer.
+    fireEvent.click(within(rowOf('a1')).getByRole('button', { name: /^Demand above/ }));
+    const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Unshelve' }));
+    await waitFor(() =>
+      expect(calls.some((x) => x.method === 'DELETE' && x.path === '/alarms/a1/shelve')).toBe(true),
+    );
+    // The chip stays while it is on (to turn it off); off, the alarm is back in Active and the chip is gone.
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (0)' }));
+    await waitFor(() => expect(rowOf('a1')).not.toBeNull());
+    expect(screen.getByText('H 2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Shelved/ })).toBeNull();
+  });
+
+  it('a viewer sees Shelve disabled with the reason, in the row menu and the drawer', async () => {
+    boot('viewer', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const item = rowMenu('a2', 'Shelve');
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAccessibleDescription('Operators can shelve alarms');
+    fireEvent.click(item);
+    expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
+    fireEvent.keyDown(item, { key: 'Escape' });
+
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Voltage L-N low/ }));
+    const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+    const b = within(drawer).getByRole('button', { name: 'Shelve' });
+    expect(b).toHaveAttribute('aria-disabled', 'true');
+    expect(b).toHaveAccessibleDescription('Operators can shelve alarms');
+    fireEvent.click(b);
+    expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
+  });
+
+  it('the drawer Shelve button opens the dialog', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Voltage L-N low/ }));
+    const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Shelve' }));
+    expect(screen.getByRole('dialog', { name: 'Shelve alarm' })).toBeInTheDocument();
+  });
+
+  it('a 409 keeps the dialog open on the fresh revision and says so; the retry succeeds', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    bumpMockAlarmRevision('a2');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/changed this alarm/);
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path === '/alarms/a2/shelve')).toHaveLength(2),
+    );
+    expect(calls.filter((c) => c.path === '/alarms/a2/shelve')[1]!.headers.get('If-Match')).toBe(
+      '2',
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Shelved');
+    expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
+  });
+
+  it('a 503 (store unavailable) shows an error and keeps the dialog', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    shelveAnswer = { status: 503, body: { statusCode: 503, message: 'not stored yet' } };
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/service unavailable/);
+    expect(screen.getByRole('dialog', { name: 'Shelve alarm' })).toBeInTheDocument();
+  });
+
+  it('a 409 because the alarm was cleared and acknowledged meanwhile closes the dialog, no retry loop', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const a = store.find((x) => x.id === 'a2')!;
+    a.state = 'cleared';
+    a.clearedAt = '2026-12-03T15:00:00Z';
+    a.acknowledgedAt = '2026-12-03T15:01:00Z';
+    a.ackState = 'normal';
+    bumpMockAlarmRevision('a2');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('can no longer be shelved');
+    expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
+  });
+
+  it('a cleared and acknowledged alarm cannot be shelved', async () => {
+    store.push(
+      alarm({
+        id: 'z1',
+        state: 'cleared',
+        clearedAt: '2026-12-03T07:20:00Z',
+        acknowledgedAt: '2026-12-03T07:30:00Z',
+        ackState: 'normal',
+        detail: { message: 'Zed cleared' },
+      }),
+    );
+    boot('operator', '/alarms/history');
+    await waitFor(() => expect(rowOf('z1')).not.toBeNull());
+    expect(rowMenu('z1', 'Shelve')).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
