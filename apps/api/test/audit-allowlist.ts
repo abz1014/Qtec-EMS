@@ -14,4 +14,6 @@ export const AUDIT_ALLOWLIST: Record<string, string> = {
   'PUT /library/items/:id': 'Audited in LibraryService.update (library_update).',
   'PATCH /library/items/:id': 'Audited in LibraryService.rename (library_rename).',
   'DELETE /library/items/:id': 'Audited in LibraryService.remove (library_delete).',
+  'POST /alarms/rules/preview':
+    'Read-only dry run of a rule document over history: it writes nothing, so there is nothing to audit.',
 };
