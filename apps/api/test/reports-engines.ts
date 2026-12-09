@@ -1,3 +1,4 @@
+import sql from 'mssql';
 import { AlarmInstanceRepository, AlarmRuleRepository } from '../src/app-db/alarm.repositories';
 import { AppDbService } from '../src/app-db/app-db.service';
 import { AuditRepository, UserRepository } from '../src/app-db/app.repositories';
@@ -49,6 +50,10 @@ export interface ReportsCtx {
   removeUser: (id: string) => Promise<void>;
   /** A raw INSERT of the given columns (the constraint tests bypass the repositories). */
   insertRaw: (table: string, row: Record<string, unknown>) => Promise<void>;
+  /** Sets file_bytes with a raw UPDATE (bypasses the repository's size assert). */
+  setFileBytesRaw: (id: string, bytes: Buffer) => Promise<void>;
+  /** Rows of report_run requested before `cutoff`, counted directly. */
+  countRunsBefore: (cutoff: Date) => Promise<number>;
   /** The SQL text of every `query` since the last `clearQueries`. */
   queryTexts: () => string[];
   clearQueries: () => void;
@@ -103,6 +108,18 @@ export const reportsEngines: ReportsEngine[] = [
             Object.values(row),
           );
         },
+        setFileBytesRaw: async (id, bytes) => {
+          await db.execute('UPDATE report_run SET file_bytes = $2 WHERE id = $1', [id, bytes]);
+        },
+        countRunsBefore: async (cutoff) =>
+          Number(
+            (
+              await db.query<{ n: string }>(
+                'SELECT count(*) AS n FROM report_run WHERE requested_at < $1',
+                [cutoff],
+              )
+            )[0]!.n,
+          ),
         queryTexts: () => [...texts],
         clearQueries: () => {
           texts.splice(0);
@@ -159,6 +176,21 @@ export const reportsEngines: ReportsEngine[] = [
                   Object.values(row) as never[],
                 );
               },
+              setFileBytesRaw: async (id, bytes) => {
+                await db.execute('UPDATE app.report_run SET file_bytes = @p2 WHERE id = @p1', [
+                  id,
+                  { type: () => sql.VarBinary(sql.MAX), value: bytes },
+                ]);
+              },
+              countRunsBefore: async (cutoff) =>
+                Number(
+                  (
+                    await db.query<{ n: number }>(
+                      'SELECT count(*) AS n FROM app.report_run WHERE requested_at < @p1',
+                      [cutoff],
+                    )
+                  )[0]!.n,
+                ),
               queryTexts: () => [...texts],
               clearQueries: () => {
                 texts.splice(0);

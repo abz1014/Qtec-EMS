@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { REPORT_MAX_FILE_BYTES, REPORT_PURGE_BATCH_SIZE } from '../src/app-db/reports.repositories';
+import { REPORT_MAX_FILE_BYTES } from '@qtech-ems/contracts';
+import { REPORT_PURGE_BATCH_SIZE } from '../src/app-db/reports.repositories';
 import { ReportsCtx, newRunId, reportsEngines } from './reports-engines';
 
 /**
@@ -210,16 +211,21 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     expect(REPORT_PURGE_BATCH_SIZE).toBe(50);
     const old = new Date('2020-01-01T00:00:00Z');
     const keep = new Date('2020-02-01T00:00:00Z');
-    for (let i = 0; i < 120; i++) await queue(alice, new Date(old.getTime() + i * 1000));
+    for (let i = 0; i < 120; i++) {
+      const id = await queue(alice, new Date(old.getTime() + i * 1000));
+      await c.runs.markFailed(id, 'old', at(0)); // finished runs only are purged
+    }
     const fresh = await queue(alice, keep);
     const cutoff = new Date('2020-01-15T00:00:00Z');
 
     await expect(c.runs.purge(cutoff, REPORT_PURGE_BATCH_SIZE + 1)).rejects.toThrow(RangeError);
     await expect(c.runs.purge(cutoff, 0)).rejects.toThrow(RangeError);
     await expect(c.runs.purge(cutoff, 1.5)).rejects.toThrow(RangeError);
-    const oldCount = async () =>
-      (await c.runs.listAll({ limit: 200, offset: 0 })).filter((r) => r.requestedAt < cutoff)
-        .length;
+    // queued and running runs are never purged, however old
+    const running = await queue(alice, new Date(old.getTime() - 5000));
+    await c.runs.markRunning(running, at(0));
+    const stillQueued = await queue(alice, new Date(old.getTime() - 4000));
+    const oldCount = async () => (await c.countRunsBefore(cutoff)) - 2; // minus the two protected runs
     expect(await oldCount()).toBe(120);
 
     const batches: number[] = [];
@@ -231,6 +237,9 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     expect(batches).toEqual([50, 50, 20]);
     expect(await oldCount()).toBe(0);
     expect(await c.runs.get(fresh)).not.toBeNull(); // newer than the cut-off: kept
+    expect((await c.runs.get(running))!.status).toBe('running');
+    expect((await c.runs.get(stillQueued))!.status).toBe('queued');
+    expect(await c.runs.purge(cutoff, REPORT_PURGE_BATCH_SIZE)).toBe(0);
   });
 
   it('deleting a user deletes their runs and files; other users and audit rows stay', async () => {
@@ -264,6 +273,14 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     expect(await c.runs.getFile(mine)).toBeNull();
     expect(await c.runs.get(others)).not.toBeNull();
     expect(await c.count('audit_event')).toBe(auditBefore); // audit rows carry no FK
+  });
+
+  it('the database CHECK on file_bytes rejects 20 MiB + 1 when the JS assert is bypassed', async () => {
+    const id = await queue(alice, at(450));
+    await expect(
+      c.setFileBytesRaw(id, Buffer.alloc(REPORT_MAX_FILE_BYTES + 1, 1)),
+    ).rejects.toThrow();
+    await c.setFileBytesRaw(id, Buffer.alloc(REPORT_MAX_FILE_BYTES, 1)); // the limit itself is accepted
   });
 
   it('the database refuses a bad template, format, status, error length, file size and requester', async () => {

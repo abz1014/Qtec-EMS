@@ -1,8 +1,6 @@
 /** Server-made report runs (B5.2, migration 0015). Raw storage only; the lifecycle rules live in the reports module. */
+import { REPORT_MAX_FILE_BYTES } from '@qtech-ems/contracts';
 import type { ReportFormat, ReportRunStatus, ReportTemplateId } from '@qtech-ems/contracts';
-
-/** Largest stored report file (the column CHECK on both engines is the same number). */
-export const REPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Rows `purge` may delete in one statement. A row holds up to 20 MiB, so one MSSQL delete of 5000 rows would blow
@@ -74,7 +72,7 @@ export abstract class ReportRunRepository {
   abstract countToday(userId: string, dayStart: Date): Promise<number>;
   /** Queued and running runs become failed with `error`; returns how many. */
   abstract sweepInterrupted(error: string, at: Date): Promise<number>;
-  /** Deletes up to `batch` (1 to REPORT_PURGE_BATCH_SIZE) runs requested before `cutoff`; returns how many went. */
+  /** Deletes up to `batch` (1 to REPORT_PURGE_BATCH_SIZE) finished runs requested before `cutoff` (never queued or running ones); returns how many went. */
   abstract purge(cutoff: Date, batch: number): Promise<number>;
 }
 

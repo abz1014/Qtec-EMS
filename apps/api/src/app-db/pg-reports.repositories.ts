@@ -144,7 +144,8 @@ export class PgReportRunRepository extends ReportRunRepository {
     assertPurgeBatch(batch);
     return this.db.execute(
       `DELETE FROM report_run WHERE id IN
-         (SELECT id FROM report_run WHERE requested_at < $1 ORDER BY requested_at, id LIMIT $2)`,
+         (SELECT id FROM report_run WHERE requested_at < $1
+            AND status NOT IN ('queued', 'running') ORDER BY requested_at, id LIMIT $2)`,
       [cutoff, batch],
     );
   }

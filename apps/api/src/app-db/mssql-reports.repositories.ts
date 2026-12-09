@@ -157,7 +157,8 @@ export class MssqlReportRunRepository extends ReportRunRepository {
     assertPurgeBatch(batch);
     return this.db.execute(
       `DELETE FROM app.report_run WHERE id IN
-         (SELECT TOP (@p2) id FROM app.report_run WHERE requested_at < @p1 ORDER BY requested_at, id)`,
+         (SELECT TOP (@p2) id FROM app.report_run WHERE requested_at < @p1
+            AND status NOT IN ('queued', 'running') ORDER BY requested_at, id)`,
       [cutoff, batch],
     );
   }
