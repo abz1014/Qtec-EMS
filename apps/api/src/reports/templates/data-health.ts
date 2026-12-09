@@ -7,7 +7,6 @@ import {
   numText,
   reportWindow,
   siteDateTimeText,
-  type HierarchySnapshot,
   type ScopePorts,
 } from './report-scope';
 
