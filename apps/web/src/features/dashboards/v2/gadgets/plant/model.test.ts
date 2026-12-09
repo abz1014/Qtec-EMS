@@ -14,6 +14,7 @@ import {
   heatCsvRows,
   heatDays,
   heatFromPoints,
+  healthAlarmsByDevice,
   indexNodes,
   leafMeters,
   meteredKids,
@@ -587,5 +588,76 @@ describe('status table with a failed source', () => {
       alarmsByDevice: null,
     });
     expect(rows[0]).toMatchObject({ alarms: null, state: 'online', dq: null, kWh: null });
+  });
+});
+
+describe('status table System Health (DEV-014, AD-B3)', () => {
+  const NOW = Date.parse('2026-12-03T10:00:00Z');
+  const al = (o: Record<string, unknown>) => ({
+    kind: 'comm_loss',
+    deviceId: 'm1',
+    priority: 'high',
+    state: 'active',
+    acknowledgedAt: null,
+    ...o,
+  });
+  it('maps comm_loss and stale alarms to their meter under the AD-B3 rule', () => {
+    const by = healthAlarmsByDevice(
+      [
+        al({}),
+        al({ kind: 'stale', deviceId: 'm2' }),
+        // cleared and unacknowledged still counts; acknowledged-cleared, info, suppressed, shelved never
+        al({ kind: 'stale', state: 'cleared' }),
+        al({ deviceId: 'm3', state: 'cleared', acknowledgedAt: '2026-12-03T09:00:00Z' }),
+        al({ deviceId: 'm4', priority: 'info' }),
+        al({ deviceId: 'm5', suppressed: true }),
+        al({ deviceId: 'm6', shelvedUntil: '2026-12-03T11:00:00Z' }),
+        // not a comm or stale alarm, and no meter
+        al({ deviceId: 'm7', kind: 'voltage_ln' }),
+        al({ deviceId: null }),
+      ],
+      NOW,
+    );
+    expect([...by.keys()].sort()).toEqual(['m1', 'm2']);
+    expect(by.get('m1')).toEqual({ comm: true, stale: true });
+    expect(by.get('m2')).toEqual({ comm: false, stale: true });
+  });
+  const base = {
+    devices: [
+      { id: 'm1', name: 'One' },
+      { id: 'm2', name: 'Two' },
+    ],
+    overview: [
+      { id: 'm1', online: true, last_seen: null, values: {}, today_kwh: null },
+      { id: 'm2', online: true, last_seen: null, values: {}, today_kwh: null },
+    ],
+    health: [],
+    parentOf: new Map<string, string>(),
+    alarmsByDevice: new Map<string, number>(),
+  };
+  it('shows open or clear per meter, and a dash (null) where it is not known', () => {
+    const byDevice = new Map([['m1', { comm: true, stale: false }]]);
+    const full = buildStatus({ ...base, healthAlarms: { byDevice, partial: false } });
+    expect(full.map((r) => [r.comm, r.stale])).toEqual([
+      ['open', 'ok'],
+      ['ok', 'ok'],
+    ]);
+    // a cut-short list cannot say a meter is clear, only that it is not in it
+    const cut = buildStatus({ ...base, healthAlarms: { byDevice, partial: true } });
+    expect(cut.map((r) => [r.comm, r.stale])).toEqual([
+      ['open', null],
+      [null, null],
+    ]);
+    // the alarm service failed: never 'ok'
+    const failed = buildStatus({ ...base, healthAlarms: null });
+    expect(failed.every((r) => r.comm === null && r.stale === null)).toBe(true);
+  });
+  it('sorts open first, then clear, then unknown last', () => {
+    const rows = buildStatus({
+      ...base,
+      healthAlarms: { byDevice: new Map([['m2', { comm: true, stale: false }]]), partial: false },
+    });
+    expect(sortStatus(rows, 'comm', 1).map((r) => r.id)).toEqual(['m2', 'm1']);
+    expect(sortStatus(rows, 'comm', -1).map((r) => r.id)).toEqual(['m1', 'm2']);
   });
 });

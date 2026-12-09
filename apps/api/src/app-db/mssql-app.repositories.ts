@@ -10,6 +10,7 @@ import {
   layoutHierarchy,
 } from '@qtech-ems/contracts';
 import sql from 'mssql';
+import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
 import { MssqlAppDb, MssqlParam, TypedParam, big, json, nv } from './mssql-app-db';
 import {
   AlarmAckResult,
@@ -355,6 +356,20 @@ export class MssqlAuditRepository implements AuditRepository {
        VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7)`,
       [e.actorId, nv(e.actorName), e.action, e.targetType, e.targetId, json(e.detail ?? {}), e.ip],
     );
+  }
+
+  async purge(cutoff: Date, batchSize = PURGE_BATCH_SIZE): Promise<number> {
+    // `n` is a validated integer (1..5000): TOP needs a constant, so it is part of the text; the cut-off is bound.
+    const n = checkBatchSize(batchSize);
+    let total = 0;
+    for (;;) {
+      const done = await this.db.execute(
+        `DELETE TOP (${n}) FROM app.audit_event WHERE [time] < @p1`,
+        [cutoff],
+      );
+      total += done;
+      if (done < n) return total;
+    }
   }
 
   async list(f: AuditFilter): Promise<AuditRecord[]> {

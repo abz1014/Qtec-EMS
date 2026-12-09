@@ -152,6 +152,13 @@ export abstract class AuditRepository {
   abstract record(event: AuditEvent): Promise<void>;
   /** Newest first by event time (ties: id descending), keyset paged by `beforeId`. */
   abstract list(filter: AuditFilter): Promise<AuditRecord[]>;
+  /**
+   * Retention purge (B4.5, AD-B12): deletes the events with `time < cutoff`, in bounded batches of `batchSize` (1 to
+   * 5000, own transaction each) until a batch comes back short. Returns how many rows went. A second call with the
+   * same cut-off deletes nothing. The caller writes its own `audit_purge` row after this returns, so the purge
+   * never deletes the row that reports it.
+   */
+  abstract purge(cutoff: Date, batchSize?: number): Promise<number>;
 }
 
 /** A device of a site, as seen by the hierarchy (read from the collector-owned `device` table). */
