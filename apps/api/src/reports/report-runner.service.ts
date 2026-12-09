@@ -1,0 +1,253 @@
+import { Logger } from '@nestjs/common';
+import {
+  REPORT_MAX_FILE_BYTES,
+  REPORT_MAX_RUN_ROWS,
+  startOfSiteDay,
+  type ReportFormat,
+  type ReportParams,
+} from '@qtech-ems/contracts';
+import { reportFileName, reportPeriodStart } from './report-files';
+import {
+  FORMAT_UNAVAILABLE_TEXT,
+  RESTART_TEXT,
+  ROW_CAP_TEXT,
+  SIZE_CAP_TEXT,
+  ReportError,
+  ReportRateLimitError,
+  modelRowCount,
+  throwIfAborted,
+  yieldToEventLoop,
+  type ReportPorts,
+  type ReportRenderer,
+  type ReportRequester,
+} from './report.model';
+import { csvRenderer } from './render/csv';
+import type { ReportRegistry } from './templates/registry';
+
+export const REPORT_RUN_TIMEOUT_MS = 60_000;
+/** Queued plus running runs, in all. */
+export const REPORT_MAX_PENDING = 20;
+/** Queued plus running runs of one user. */
+export const REPORT_MAX_PENDING_PER_USER = 3;
+/** Runs one user may ask for in a PKT day. */
+export const REPORT_MAX_PER_USER_PER_DAY = 20;
+const DAY_MS = 24 * 3_600_000;
+const MAX_ERROR_CHARS = 500;
+
+export const REPORT_TIMEOUT_TEXT = 'The report took longer than 60 seconds and was stopped.';
+
+export interface ReportFileResult {
+  fileName: string;
+  fileSize: number;
+  bytes: Buffer;
+}
+
+/**
+ * The run table, as the runner needs it. B5.2's repository implements it (it also creates and reads runs, which
+ * the module does). `countToday` counts the user's runs with `requested_at >= dayStart`.
+ */
+export interface ReportRunsPort {
+  markRunning(id: string, at: Date): Promise<void>;
+  markDone(id: string, file: ReportFileResult, at: Date): Promise<void>;
+  markFailed(id: string, error: string, at: Date): Promise<void>;
+  countToday(userId: string, dayStart: Date): Promise<number>;
+  /** Queued and running runs become failed with `error`; returns how many. */
+  sweepInterrupted(error: string, at: Date): Promise<number>;
+}
+
+/** Writes the `report_run` audit row with `outcome: "failed"` as the requester (B5.4e wires the audit service). */
+export interface ReportAuditPort {
+  recordRunFailed(e: {
+    runId: string;
+    requester: ReportRequester;
+    template: ReportParams['template'];
+    format: ReportFormat;
+    error: string;
+  }): Promise<void>;
+}
+
+export interface ReportRunnerDeps {
+  runs: ReportRunsPort;
+  audit: ReportAuditPort;
+  registry: ReportRegistry;
+  ports: ReportPorts;
+  /** Renderers by format; csv by default. B5.1b adds pdf and xlsx. A missing format fails the run. */
+  renderers?: Partial<Record<ReportFormat, ReportRenderer>>;
+  timeoutMs?: number;
+  /** Test hook; defaults to `setImmediate`. */
+  yieldToLoop?: () => Promise<void>;
+}
+
+export interface ReportJobInput {
+  requester: ReportRequester;
+  params: ReportParams;
+  format: ReportFormat;
+}
+
+interface Job extends ReportJobInput {
+  id: string;
+}
+
+/**
+ * Runs report jobs in this process: a FIFO, one at a time, 60 s each. Not registered in a module (B5.4e does).
+ *
+ * Caps (all raise `ReportRateLimitError`, which the module answers as 429 with Retry-After): 20 pending runs
+ * in all and 3 per user (queued plus running), and 20 runs per user per PKT day.
+ */
+export class ReportRunner {
+  private readonly log = new Logger('ReportRunner');
+  private readonly queue: Job[] = [];
+  private readonly renderers: Partial<Record<ReportFormat, ReportRenderer>>;
+  private readonly timeoutMs: number;
+  private readonly yieldToLoop: () => Promise<void>;
+  /** Queued, running and being-created runs, per user. */
+  private readonly pendingByUser = new Map<string, number>();
+  private pending = 0;
+  private busy = false;
+  private idleWaiters: (() => void)[] = [];
+
+  constructor(private readonly deps: ReportRunnerDeps) {
+    this.renderers = deps.renderers ?? { csv: csvRenderer };
+    this.timeoutMs = deps.timeoutMs ?? REPORT_RUN_TIMEOUT_MS;
+    this.yieldToLoop = deps.yieldToLoop ?? yieldToEventLoop;
+  }
+
+  private now(): number {
+    return this.deps.ports.now();
+  }
+
+  /** Startup sweep: a run left queued or running by a dead process becomes failed. */
+  async start(): Promise<number> {
+    const n = await this.deps.runs.sweepInterrupted(RESTART_TEXT, new Date(this.now()));
+    if (n > 0) this.log.warn(`${n} report run(s) were interrupted by a restart`);
+    return n;
+  }
+
+  /**
+   * Admits a run: checks the caps, calls `createRun` (the module inserts the `queued` row and returns its id),
+   * and queues it. Throws `ReportRateLimitError` when a cap is hit, before any row is created.
+   */
+  async submit(input: ReportJobInput, createRun: () => Promise<string>): Promise<string> {
+    const user = input.requester.id;
+    if (this.pending >= REPORT_MAX_PENDING)
+      throw new ReportRateLimitError('Too many reports are waiting. Try again in a minute.', 60);
+    if ((this.pendingByUser.get(user) ?? 0) >= REPORT_MAX_PENDING_PER_USER)
+      throw new ReportRateLimitError(
+        'You already have 3 reports waiting. Wait for one to finish.',
+        30,
+      );
+    // Reserve the slot before the awaits below, so two requests cannot both take the last one.
+    this.hold(user, 1);
+    try {
+      const now = this.now();
+      const dayStart = startOfSiteDay(now);
+      const today = await this.deps.runs.countToday(user, new Date(dayStart));
+      if (today >= REPORT_MAX_PER_USER_PER_DAY)
+        throw new ReportRateLimitError(
+          `You can ask for ${REPORT_MAX_PER_USER_PER_DAY} reports a day. Try again tomorrow.`,
+          Math.max(1, Math.ceil((dayStart + DAY_MS - now) / 1000)),
+        );
+      const id = await createRun();
+      this.queue.push({ ...input, id });
+      this.pump();
+      return id;
+    } catch (e) {
+      this.hold(user, -1);
+      throw e;
+    }
+  }
+
+  /** Resolves when nothing is queued or running (tests, shutdown). */
+  idle(): Promise<void> {
+    if (!this.busy && this.queue.length === 0) return Promise.resolve();
+    return new Promise((r) => this.idleWaiters.push(r));
+  }
+
+  private hold(user: string, delta: number): void {
+    this.pending += delta;
+    const n = (this.pendingByUser.get(user) ?? 0) + delta;
+    if (n <= 0) this.pendingByUser.delete(user);
+    else this.pendingByUser.set(user, n);
+  }
+
+  private pump(): void {
+    if (this.busy) return;
+    const job = this.queue.shift();
+    if (!job) {
+      const w = this.idleWaiters;
+      this.idleWaiters = [];
+      for (const r of w) r();
+      return;
+    }
+    this.busy = true;
+    void this.run(job).finally(() => {
+      this.hold(job.requester.id, -1);
+      this.busy = false;
+      this.pump();
+    });
+  }
+
+  private async run(job: Job): Promise<void> {
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const e = new ReportError(REPORT_TIMEOUT_TEXT, 500);
+        ac.abort(e);
+        reject(e);
+      }, this.timeoutMs);
+    });
+    timeout.catch(() => undefined); // a run that ends first must not leave an unhandled rejection
+    try {
+      await this.deps.runs.markRunning(job.id, new Date(this.now()));
+      const file = await Promise.race([this.produce(job, ac.signal), timeout]);
+      await this.deps.runs.markDone(job.id, file, new Date(this.now()));
+    } catch (e) {
+      await this.fail(job, e);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async produce(job: Job, signal: AbortSignal): Promise<ReportFileResult> {
+    const { params, format, requester } = job;
+    const renderer = this.renderers[format];
+    if (!renderer) throw new ReportError(FORMAT_UNAVAILABLE_TEXT);
+    const template = this.deps.registry[params.template];
+    const model = await template.build(this.deps.ports, params, signal, requester);
+    throwIfAborted(signal);
+    if (modelRowCount(model) > REPORT_MAX_RUN_ROWS) throw new ReportError(ROW_CAP_TEXT);
+    await this.yieldToLoop(); // between the build step and the render step
+    throwIfAborted(signal);
+    const bytes = await renderer.render(model, { signal, yieldToLoop: this.yieldToLoop });
+    throwIfAborted(signal);
+    if (bytes.length > REPORT_MAX_FILE_BYTES) throw new ReportError(SIZE_CAP_TEXT);
+    return {
+      fileName: reportFileName(params.template, reportPeriodStart(params, this.now()), format),
+      fileSize: bytes.length,
+      bytes,
+    };
+  }
+
+  private async fail(job: Job, e: unknown): Promise<void> {
+    const raw = e instanceof Error ? e.message : String(e);
+    const error = (raw || 'The report failed.').slice(0, MAX_ERROR_CHARS);
+    if (!(e instanceof ReportError)) this.log.error(`report run ${job.id} failed: ${raw}`);
+    try {
+      await this.deps.runs.markFailed(job.id, error, new Date(this.now()));
+    } catch (err) {
+      this.log.error(`could not mark report run ${job.id} failed: ${(err as Error).message}`);
+    }
+    try {
+      await this.deps.audit.recordRunFailed({
+        runId: job.id,
+        requester: job.requester,
+        template: job.params.template,
+        format: job.format,
+        error,
+      });
+    } catch (err) {
+      this.log.warn(`report run ${job.id}: audit write failed: ${(err as Error).message}`);
+    }
+  }
+}
