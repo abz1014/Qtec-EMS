@@ -19,6 +19,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   SETTING_CONTRACT_MDI_KW,
@@ -226,6 +227,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private meta = new Map<string, Meta>();
   private idToKey = new Map<string, string>();
+  /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
+  private shelfInfo = new Map<string, { by: string; actorId: string | null; note: string }>();
   /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
   private groups = new Map<string, Set<string>>();
   private published = new Map<string, boolean>();
@@ -979,9 +982,21 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const out = this.engine.shelve(key, minutes, this.now(), actor.actorId, note);
     if (!out.ok) return false;
     m.actorName = actor.by;
+    this.shelfInfo.set(key, { by: actor.by, actorId: actor.actorId, note });
     this.handle(out);
-    await this.flush();
+    await this.stored();
     return true;
+  }
+
+  /** Waits for the queue; a queue that stays busy is a 503 (the change is applied and will be stored by the queue). */
+  private async stored(): Promise<void> {
+    const started = Date.now();
+    await this.flush(15_000);
+    if (Date.now() - started >= 15_000) {
+      throw new ServiceUnavailableException(
+        'the alarm change is queued but not stored yet; reload and check before retrying',
+      );
+    }
   }
 
   /** Clears the shelf of a live alarm for an operator. False when it was not shelved (nothing changes). */
@@ -996,7 +1011,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (!out.ok) return false;
     m.actorName = actor.by;
     this.handle(out);
-    await this.flush();
+    await this.stored();
     return true;
   }
 
@@ -1120,6 +1135,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         };
         const prev = m.supersedes;
         m.supersedes = undefined;
+        // A new episode of a shelved alarm stays shelved until the shelf runs out: the new row carries it, so the
+        // stored counts agree with the engine's (the engine keeps `shelvedUntil` across episodes).
+        const carry =
+          s.shelvedUntil !== null
+            ? {
+                until: new Date(s.shelvedUntil),
+                by: this.shelfInfo.get(key)?.by ?? 'system',
+                note: this.shelfInfo.get(key)?.note ?? '',
+                actorId: this.shelfInfo.get(key)?.actorId ?? null,
+                at: new Date(t.at),
+              }
+            : null;
         this.enqueueState(
           id,
           'pickup',
@@ -1127,6 +1154,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           async () => {
             const res = await this.instances.pickup(input);
             if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
+            if (carry) await this.instances.shelve(res.alarm.id, carry);
             if (prev && prev !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
               await this.instances.ack(
@@ -1203,6 +1231,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         break;
       }
       case 'unshelve': {
+        this.shelfInfo.delete(key);
         const by = m.actorName ?? null;
         m.actorName = undefined;
         this.enqueueState(id, 'unshelve', `unshelve ${key}`, async () => {

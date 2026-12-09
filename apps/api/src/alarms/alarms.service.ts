@@ -366,6 +366,19 @@ export class AlarmsService {
     return { alarm: alarm!, record };
   }
 
+  /** One shelve or unshelve at a time per alarm: the revision check and the engine change must not interleave. */
+  private readonly shelfLocks = new Map<string, Promise<unknown>>();
+
+  private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.shelfLocks.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.shelfLocks.set(id, tail);
+    void tail.then(() => {
+      if (this.shelfLocks.get(id) === tail) this.shelfLocks.delete(id);
+    });
+    return run;
+  }
+
   /**
    * Shelve one live alarm for `minutes` (AD-B3: it leaves the counts and every view but `all`). The engine owns the
    * change and its write goes through the engine queue. `expected` = If-Match revision (null = no check).
@@ -377,21 +390,30 @@ export class AlarmsService {
     note: string,
     expected: number | null,
   ): Promise<ShelveOutcome> {
-    await this.host.settle([id]);
-    const before = await this.get(id);
-    if (expected !== null && before.revision !== expected) {
-      return { kind: 'conflict', currentRevision: before.revision };
-    }
-    if (!(await this.host.applyShelve(id, who, minutes, note))) return { kind: 'not_shelvable' };
-    return { kind: 'ok', ...(await this.shelvedView(id)) };
+    return this.serial(id, async () => {
+      await this.host.settle([id]);
+      // the stored revision must include every queued write before it is compared
+      await this.host.flush();
+      const before = await this.get(id);
+      if (expected !== null && before.revision !== expected) {
+        return { kind: 'conflict', currentRevision: before.revision } as const;
+      }
+      if (!(await this.host.applyShelve(id, who, minutes, note))) {
+        return { kind: 'not_shelvable' } as const;
+      }
+      return { kind: 'ok', ...(await this.shelvedView(id)) } as const;
+    });
   }
 
   /** Clears the shelf. `already` (nothing to do, nothing audited) when the alarm is not shelved. */
   async unshelve(id: string, who: AckWho): Promise<ShelveOutcome> {
-    await this.host.settle([id]);
-    await this.get(id);
-    const done = await this.host.applyUnshelve(id, who);
-    const view = await this.shelvedView(id);
-    return done ? { kind: 'ok', ...view } : { kind: 'already', ...view };
+    return this.serial(id, async () => {
+      await this.host.settle([id]);
+      await this.host.flush();
+      await this.get(id);
+      const done = await this.host.applyUnshelve(id, who);
+      const view = await this.shelvedView(id);
+      return done ? ({ kind: 'ok', ...view } as const) : ({ kind: 'already', ...view } as const);
+    });
   }
 }

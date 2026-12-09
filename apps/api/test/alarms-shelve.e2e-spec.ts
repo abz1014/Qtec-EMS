@@ -253,4 +253,57 @@ describe('alarm shelve API e2e', () => {
     const r = await op.post(`/alarms/${alarm.id}/shelve`, { minutes: 30, note: 'late' });
     expect(r.status).toBe(409);
   });
+  it('drops out and picks up while shelved: REST counts, SSE counts and topology agree, the shelf carries over', async () => {
+    relay.onMessage('snapshot', snapshot({ v_an: 262 }));
+    await tick();
+    const first = (await viewer.get('/alarms?siteId=s1&kind=threshold')).body.items[0];
+    expect(first.ackState).toBe('active_unacked');
+    expect(
+      (await op.post(`/alarms/${first.id}/shelve`, { minutes: 60, note: 'flapping' })).status,
+    ).toBe(201);
+
+    relay.onMessage('snapshot', snapshot({ v_an: 230 }));
+    await tick();
+    relay.onMessage('snapshot', snapshot({ v_an: 262 }));
+    await tick();
+
+    // a new episode: a new row, still shelved (ISA-18.2: the shelf lasts for its time)
+    const all = (await viewer.get('/alarms?siteId=s1&kind=threshold&view=all&shelved=include')).body
+      .items;
+    const live = all.find((a: Body) => a.id !== first.id && a.shelvedUntil !== null);
+    expect(live).toBeTruthy();
+    expect(live.shelvedBy).toBe('u-operator');
+    expect(live.shelveNote).toBe('flapping');
+
+    const rest = await counts();
+    const sse = host.engine.counts();
+    expect({ high: rest.high, shelved: rest.shelved, unacked: rest.unacked }).toEqual({
+      high: sse.high,
+      shelved: sse.shelved,
+      unacked: sse.unacked,
+    });
+    expect(rest.shelved).toBe(1);
+    // topology counts the alarm only when it is not shelved
+    const topo = JSON.stringify((await viewer.get('/topology?siteId=s1')).body);
+    const topoAfterUnshelve = async () => {
+      expect((await op.del(`/alarms/${live.id}/shelve`)).status).toBe(200);
+      return JSON.stringify((await viewer.get('/topology?siteId=s1')).body);
+    };
+    const after = await topoAfterUnshelve();
+    expect(after).not.toEqual(topo); // the unshelved alarm shows up on its device
+    const c2 = await counts();
+    expect(c2.shelved).toBe(0);
+    expect({ high: c2.high }).toEqual({ high: host.engine.counts().high });
+    expect(c2.high).toBe(rest.high + 1);
+  });
+  it('two parallel shelves with the same If-Match: one wins, one gets 409', async () => {
+    const cur = (await viewer.get('/alarms?siteId=s1&kind=threshold')).body.items[0];
+    const body = { minutes: 30, note: 'race' };
+    const [a, b] = await Promise.all([
+      op.post(`/alarms/${cur.id}/shelve`, body, cur.revision),
+      eng.post(`/alarms/${cur.id}/shelve`, body, cur.revision),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect(await audit('alarm_shelve', cur.id)).toHaveLength(1);
+  });
 });
