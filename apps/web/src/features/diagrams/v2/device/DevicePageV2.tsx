@@ -2,10 +2,11 @@ import { useMemo, useRef, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import '@/design/gadget';
 import { SldSymbol } from '@/design/icons';
-import { useDevice, useDeviceLatest, useDeviceTags } from '@/shared/api/queries';
+import { useActiveAlarms, useDevice, useDeviceLatest, useDeviceTags } from '@/shared/api/queries';
 import { mergeReadings } from '@/features/diagrams/device/readings';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { fmtSiteDateTime } from '@/shared/lib/time';
+import { useActiveSite } from '@/shared/site';
 import { useLiveDevice } from '@/shared/live/useLive';
 import { useMeterState } from '@/shared/live/useMeterState';
 import { useDeviceSettings } from './hooks';
@@ -50,6 +51,23 @@ function NotFound({ id }: { id: string }) {
         </Link>
       </div>
     </div>
+  );
+}
+
+/** Active alarms of this meter (v1 header parity, X4.2g G1): a pill to the Active list, only while there is one. */
+function DeviceAlarmCount({ id }: { id: string }) {
+  const { siteId } = useActiveSite();
+  const mine = useActiveAlarms(siteId).data?.items.filter((a) => a.deviceId === id) ?? [];
+  if (mine.length === 0) return null;
+  const high = mine.some((a) => a.priority === 'high');
+  return (
+    <Link
+      to="/alarms/active"
+      className={`dg2-pill dv-alarms ${high ? 'bad' : 'warn'}`}
+      data-testid="device-alarm-count"
+    >
+      {`${mine.length} active alarm${mine.length === 1 ? '' : 's'}`}
+    </Link>
   );
 }
 
@@ -142,6 +160,7 @@ export function DevicePageV2() {
             <span className={`dg2-pill ${online ? 'ok' : 'bad'}`}>
               {online ? 'Online' : 'Offline'}
             </span>
+            <DeviceAlarmCount id={meterId} />
           </div>
         </div>
         <Link className="btn-ghost" to="/diagrams/one-line">

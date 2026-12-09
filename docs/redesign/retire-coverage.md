@@ -10,7 +10,7 @@ Number checks that `consistency.spec.ts` already makes are linked, not repeated 
 
 | Id | v1 behaviour | What v2 does | Proposal |
 |---|---|---|---|
-| G1 | The device page header shows the meter's active alarm count (`alarms.spec` "device page header") | `DevicePageV2` shows no alarm count | Fix in X4.2g |
+| G1 | The device page header shows the meter's active alarm count (`alarms.spec` "device page header") | **Fixed in X4.2g.** The header shows an "N active alarm(s)" pill linking to Active alarms, only while the meter has one (so shot 14 is unchanged). Test: `v2-gap-fixes.spec.ts` | Closed |
 | G2 | `MockFaultPanel`, the demo buttons on Active alarms (mock mode only) | The panel is not rendered. `?mockFault=` and `window.__qtecMock.setFault` still work and RC tests both | Remove with v1: it is a mock-only demo aid and has no mockup shot. Needs the orchestrator's yes |
 | G3 | "Save as" a dashboard as **Shared** (engineer) and Shared disabled with a reason (operator) | v2 only copies to My Dashboards. A shared dashboard can no longer be made in the UI; stored shared ones open, and Edit follows `library.write.shared` (`role-gating.spec.ts:312`). Saved alarm views and trends keep the Shared choice | Owner question: is sharing a dashboard still wanted? Not a 0.5 d fix |
 | G4 | The device page of an **unassigned** offline meter (Workshop, `mtr-13`) reads "Comm fail since 06:55" | v2 device pages exist for hierarchy meters only. `/diagrams/device/mtr-13` says "No active meter ... in the hierarchy". The status table, Communications, Active and System Events all show 06:55 (RC) | Owner question, or removed with v1 if unassigned meters are not meant to have a page |
@@ -23,7 +23,7 @@ Number checks that `consistency.spec.ts` already makes are linked, not repeated 
 | alarm raise, acknowledge and clear (390) | `v2-s1-header.spec.ts:45` (phone chip shows the worst priority); acknowledge as above |
 | a viewer cannot acknowledge or edit rules and is told why | RC "a viewer cannot acknowledge or edit rules"; `role-gating.spec.ts:87` and `:163` for all roles |
 | an engineer changes a rule: a wider voltage band stops the alarm | RC "an engineer widens the voltage band"; `rule-editor.spec.ts:101` (edit and save with If-Match) |
-| the device page header shows its active alarm count | **G1** |
+| the device page header shows its active alarm count | **G1**, fixed: `v2-gap-fixes.spec.ts` |
 | `?mockFault=...` raises an alarm through "/" and a reload | RC "?mockFault=undervoltage:mtr-10 raises an alarm" |
 
 ## dashboards.spec.ts
