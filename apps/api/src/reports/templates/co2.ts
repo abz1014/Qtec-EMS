@@ -17,23 +17,29 @@ export const CO2_BRAND_GREEN = '#41934A';
 export interface Co2Ports extends ScopePorts {
   /** The site's emission factor (kg CO2e per kWh), null when none is set. */
   emissionFactor(siteId: string, signal: AbortSignal): Promise<number | null>;
-  /** The call `GET /energy/nodes` makes, for these devices only (`deviceId=`): `NodeEnergyService.nodeEnergy`. */
+  /**
+   * One meter's energy: the call `GET /energy/nodes` makes with `deviceId=` and `COST_ENERGY_TAG`
+   * (`NodeEnergyService.nodeEnergy`), in the style of `CostService.hourlyEnergy`. A meter without a kWh counter
+   * (404/400 from the service) is not an error: the adapter returns `device: null` and a warning for it.
+   */
   nodeEnergy(
     q: {
       siteId: string;
-      deviceIds: string[];
+      deviceId: string;
       from: Date;
       to: Date;
       grain: 'hour' | 'day' | 'month';
     },
     signal: AbortSignal,
-  ): Promise<{ devices: NodeEnergyDevice[] }>;
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
 }
 
 /** kgCO2e = kWh x factor (the carbon gadget's `toCarbon`); the report shows tonnes. */
 export const toTonnes = (kwh: number, factorKgPerKwh: number): number =>
   (kwh * factorKgPerKwh) / 1000;
 
+/** Meters read at once. */
+const ENERGY_CONCURRENCY = 4;
 const UNIT_TO_KWH: Record<string, number> = { kWh: 1, Wh: 1 / 1000 };
 
 async function build(
@@ -55,23 +61,39 @@ async function build(
   const end = Math.min(w.to, now);
   let incomplete = false;
   if (scope.deviceIds.length > 0 && end > w.from) {
-    const res = await abortable(signal, () =>
-      ports.nodeEnergy(
-        {
-          siteId: snap.siteId,
-          deviceIds: scope.deviceIds,
-          from: new Date(w.from),
-          to: new Date(end),
-          grain: w.grain,
-        },
-        signal,
-      ),
-    );
-    for (const d of res.devices) {
+    const ids = scope.deviceIds;
+    const results: Awaited<ReturnType<Co2Ports['nodeEnergy']>>[] = [];
+    for (let k = 0; k < ids.length; k += ENERGY_CONCURRENCY) {
+      const chunk = ids.slice(k, k + ENERGY_CONCURRENCY);
+      results.push(
+        ...(await Promise.all(
+          chunk.map((deviceId) =>
+            abortable(signal, () =>
+              ports.nodeEnergy(
+                {
+                  siteId: snap.siteId,
+                  deviceId,
+                  from: new Date(w.from),
+                  to: new Date(end),
+                  grain: w.grain,
+                },
+                signal,
+              ),
+            ),
+          ),
+        )),
+      );
+    }
+    for (const r of results) {
+      for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
+      const d = r.device;
+      if (!d) continue;
       const unit = UNIT_TO_KWH[d.unit ?? 'kWh'];
       for (const b of d.series) {
-        if (!b.complete) incomplete = true;
         const i = bucketIndex(w.buckets, Date.parse(b.ts));
+        // The bucket that contains now is still filling; its gap is not a data problem.
+        const bucketEnd = i >= 0 ? (w.buckets[i + 1] ?? w.to) : 0;
+        if (!b.complete && bucketEnd <= now) incomplete = true;
         if (i < 0 || b.energy === null) continue;
         const v = b.energyKwh ?? (unit === undefined ? null : Number(b.energy) * unit);
         if (v === null || !Number.isFinite(v)) continue;

@@ -283,13 +283,20 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
       for (const c of children.get(n.id) ?? []) stack.push(c);
     }
   }
-  const retiredIds = [...ids].filter((id) => allRetired.has(id));
-  const active = [...ids]
+  let retiredIds = [...ids].filter((id) => allRetired.has(id));
+  let active = [...ids]
     .filter((id) => !allRetired.has(id))
     .map((id) => byDevice.get(id) ?? { id, name: id, enabled: true })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const notes: string[] = [];
-  if (sources.length > 0 && retiredIds.length > 0)
+  const only = sources.length === 1 && ids.size === 1 ? [...ids][0] : undefined;
+  if (only !== undefined && allRetired.has(only)) {
+    // Owner decision 2026-12-08: a retired meter that is the only selection shows its own data, with a note.
+    const d = byDevice.get(only) ?? { id: only, name: only, enabled: false };
+    active = [d];
+    retiredIds = [];
+    notes.push(`${d.name} is retired; showing its own data.`);
+  } else if (sources.length > 0 && retiredIds.length > 0)
     notes.push(
       `${retiredIds.length} retired meter${retiredIds.length === 1 ? '' : 's'} in the selection ${retiredIds.length === 1 ? 'was' : 'were'} left out.`,
     );
@@ -303,7 +310,7 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
 }
 
 export interface SumScope {
-  /** Devices whose energy is summed, retired ones removed. Empty selection = the site total. */
+  /** Devices whose energy is summed; retired ones are removed unless one is the only selection. Empty = the site total. */
   deviceIds: string[];
   sourcesText: string;
   notes: string[];
@@ -343,8 +350,14 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
     picked = sel.deviceIds;
   }
   const all = [...new Set([...picked, ...unplaced])];
+  // Owner decision 2026-12-08: a retired meter that is the only selection shows its own data, with a note;
+  // in a sum with other meters it is never counted.
+  if (sources.length === 1 && all.length === 1 && allRetired.has(all[0] as string)) {
+    const name = snap.devices.find((d) => d.id === all[0])?.name ?? (all[0] as string);
+    notes.push(`${name} is retired; showing its own data.`);
+    return { deviceIds: all, sourcesText: sourcesText(snap, sources, 'Site total'), notes };
+  }
   const deviceIds = all.filter((id) => !allRetired.has(id));
-  // A retired meter picked by hand adds nothing (a sole one included); say so.
   const dropped = new Set([
     ...all.filter((id) => allRetired.has(id)),
     ...sources.filter((s) => s.kind === 'device' && allRetired.has(s.id)).map((s) => s.id),

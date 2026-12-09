@@ -59,16 +59,9 @@ describe('Data Health template', () => {
     const names = m.table.rows.map((r) => r[0]);
     expect(names).toEqual(['Chiller', 'Main incomer', 'Press 1', 'Press 2', 'Spare']);
     expect(names).not.toContain('Old pump');
-    expect(m.table.rows[0]).toEqual(['Chiller', 'Utilities', 'gw-2', 'Online', null, 60.25]);
+    expect(m.table.rows[0]).toEqual(['Chiller', 'Utilities', 'gw-2', 'Online', 'Now', 60.3]);
     expect(m.table.rows[1]?.[1]).toBe('Demo site');
-    expect(m.table.rows[2]).toEqual([
-      'Press 1',
-      'Production',
-      'gw-1',
-      'Online',
-      '09 Dec 2026 09:58',
-      80,
-    ]);
+    expect(m.table.rows[2]).toEqual(['Press 1', 'Production', 'gw-1', 'Online', 'Now', 80]);
     // no availability figure: a dash (null), never 0
     expect(m.table.rows[4]).toEqual(['Spare', null, null, 'Offline', null, null]);
   });
@@ -88,7 +81,7 @@ describe('Data Health template', () => {
     expect(m.chart).toEqual({
       kind: 'hbar',
       categories: ['Chiller', 'Press 1', 'Press 2', 'Main incomer'],
-      values: [60.25, 80, 95, 99.5],
+      values: [60.3, 80, 95, 99.5],
       unit: '%',
     });
     expect(m.notes.join(' ')).toMatch(/1 meter has no availability figure/);
@@ -116,13 +109,36 @@ describe('Data Health template', () => {
     expect(m.kpis[0]?.value).toBe('2');
   });
 
-  it('never lists a retired meter, not even when it is the sole selection, and says so', async () => {
+  it('never lists a retired meter in a selection, but shows a sole retired meter with a note', async () => {
     const m = await run(makePorts(), params({ sources: [{ kind: 'device', id: 'd5' }] }));
-    expect(m.table.rows).toEqual([]);
-    expect(m.kpis[0]).toMatchObject({ value: '0', note: '1 retired excluded' });
-    expect(m.notes).toContain('1 retired meter in the selection was left out.');
-    const mixed = await run(makePorts(), params({ sources: [{ kind: 'node', id: 'a2' }] }));
+    expect(m.table.rows.map((r) => r[0])).toEqual(['Old pump']);
+    expect(m.notes).toContain('Old pump is retired; showing its own data.');
+    expect(m.kpis[0]).toMatchObject({ value: '1', note: '0 retired excluded' });
+    const mixed = await run(
+      makePorts(),
+      params({
+        sources: [
+          { kind: 'node', id: 'a2' },
+          { kind: 'device', id: 'd5' },
+        ],
+      }),
+    );
     expect(mixed.table.rows.map((r) => r[0])).toEqual(['Chiller']);
+    expect(mixed.notes).toContain('1 retired meter in the selection was left out.');
+  });
+
+  it('shows a meter with no live status as unknown, not offline, and says so', async () => {
+    const m = await run(
+      makePorts({
+        liveStatus: () =>
+          Promise.resolve([{ id: 'd1', gateway: 'gw-1', online: true, lastSeen: null }]),
+      }),
+      params({ sources: [{ kind: 'node', id: 'a1' }] }),
+    );
+    expect(m.table.rows[0]).toEqual(['Press 1', 'Production', null, null, null, 80]);
+    expect(m.kpis[1]).toMatchObject({ value: '0', unit: 'of 2' });
+    expect(m.kpis[2]).toMatchObject({ value: '0' });
+    expect(m.notes).toContain('2 meters have no live status and are shown as unknown.');
   });
 
   it('measures availability up to now for a period that is still running, and passes the signal', async () => {

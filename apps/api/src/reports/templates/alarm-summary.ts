@@ -67,7 +67,7 @@ export function alarmStateText(
         : 'Active'
       : acked
         ? 'Cleared (acked)'
-        : 'Cleared (unacked)';
+        : 'Cleared';
   return a.shelvedUntil !== null && a.shelvedUntil.getTime() > now ? `${base}, shelved` : base;
 }
 

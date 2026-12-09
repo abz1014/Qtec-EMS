@@ -64,7 +64,7 @@ describe('alarmStateText', () => {
   it.each([
     ['active', null, null, 'Active'],
     ['active', acked, null, 'Active (acked)'],
-    ['cleared', null, null, 'Cleared (unacked)'],
+    ['cleared', null, null, 'Cleared'],
     ['cleared', acked, null, 'Cleared (acked)'],
     ['active', null, future, 'Active, shelved'],
     ['cleared', acked, future, 'Cleared (acked), shelved'],
@@ -151,7 +151,7 @@ describe('Alarm Summary template', () => {
       expect.arrayContaining([
         'Active',
         'Active (acked)',
-        'Cleared (unacked)',
+        'Cleared',
         'Cleared (acked)',
         'Active, shelved',
       ]),
@@ -214,14 +214,23 @@ describe('Alarm Summary template', () => {
     expect(ports.queries[0]?.deviceIds?.sort()).toEqual(['d2', 'd3', 'd4']);
     // d1 and the site-wide alarm are outside the selection; d5 is retired
     expect(m.kpis[0]?.value).toBe('4');
+    // a sole retired meter shows its own alarms, with a note
+    const sole = makePorts(fixture());
+    const own = await run(
+      sole,
+      params({ template: 'alarm_summary', sources: [{ kind: 'device', id: 'd5' }] }),
+    );
+    expect(sole.queries[0]?.deviceIds).toEqual(['d5']);
+    expect(own.kpis[0]?.value).toBe('1');
+    expect(own.notes).toContain('Old pump is retired; showing its own data.');
+    // a node with no active meter reads nothing
     const none = makePorts(fixture());
     const empty = await run(
       none,
-      params({ template: 'alarm_summary', sources: [{ kind: 'device', id: 'd5' }] }),
-    );
+      params({ template: 'alarm_summary', sources: [{ kind: 'node', id: 'nope' }] }),
+    ).catch((e: unknown) => e);
+    expect(empty).toBeInstanceOf(ReportError);
     expect(none.queries).toHaveLength(0);
-    expect(empty.kpis[0]?.value).toBe('0');
-    expect(empty.kpis[4]).toMatchObject({ value: '—', note: null });
   });
 
   it('gives a readable error instead of reading without end', async () => {

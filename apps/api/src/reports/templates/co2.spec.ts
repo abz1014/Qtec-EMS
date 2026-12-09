@@ -37,6 +37,7 @@ const energyByDevice: Record<string, NodeEnergyDevice> = {
     bucket('2026-12-03', 50),
   ]),
   d3: device('d3', [bucket('2026-12-01', 10), bucket('2026-12-02', 20), bucket('2026-12-03', 30)]),
+  d5: device('d5', [bucket('2026-12-01', 40)]),
   d6: device('d6', [bucket('2026-12-01', 5000, false)], 'Wh'),
 };
 
@@ -57,8 +58,12 @@ function makePorts(
     nodeEnergy: (q, signal) => {
       queries.push(q);
       signals.push(signal);
+      const d = energyByDevice[q.deviceId] ?? null;
       return Promise.resolve({
-        devices: q.deviceIds.flatMap((id) => (energyByDevice[id] ? [energyByDevice[id]] : [])),
+        device: d,
+        warnings: d
+          ? []
+          : [`Meter "${q.deviceId}": tag "e_act_del" not found on device "${q.deviceId}"`],
       });
     },
     ...over,
@@ -80,7 +85,7 @@ describe('CO2 template', () => {
     expect(ReportModelSchema.safeParse(m).success).toBe(true);
     // empty selection = the site total meter d1
     const kwh = 1234.567 + 2000.5 + 300;
-    const tonnes = (kwh * 0.4573) / 1000; // the gadget: toCarbon(kwh, factor) kg, here in tonnes
+    const tonnes = (kwh * 0.4573) / 1000; // toCarbon(kwh, factor) kg as the gadget has it, in tonnes (the web function is not importable here)
     expect(toTonnes(kwh, 0.4573)).toBeCloseTo(tonnes, 12);
     expect(m.table.totalRow).toEqual(['Total', 3535.067, Math.round(tonnes * 1000) / 1000]);
     expect(m.table.totalRow?.[2]).toBeCloseTo(tonnes, 3);
@@ -135,7 +140,7 @@ describe('CO2 template', () => {
     it('an empty selection reads the site total meter only', async () => {
       const ports = makePorts();
       await run(ports);
-      expect(ports.queries[0]?.deviceIds).toEqual(['d1']);
+      expect(ports.queries.map((q) => q.deviceId)).toEqual(['d1']);
     });
 
     it('an ancestor wins over its descendant: the meters are not added twice', async () => {
@@ -150,7 +155,7 @@ describe('CO2 template', () => {
           ],
         }),
       );
-      expect(ports.queries[0]?.deviceIds.sort()).toEqual(['d2', 'd3']);
+      expect(ports.queries.map((q) => q.deviceId).sort()).toEqual(['d2', 'd3']);
       expect(m.notes).toContain(
         'Some selected meters are already included in a parent total and were counted once.',
       );
@@ -169,20 +174,18 @@ describe('CO2 template', () => {
           ],
         }),
       );
-      expect(ports.queries[0]?.deviceIds).toEqual(['d2']);
+      expect(ports.queries.map((q) => q.deviceId)).toEqual(['d2']);
       expect(m.notes.join(' ')).toMatch(/retired meter/);
     });
 
-    it('a sole retired source adds nothing, reads nothing and says so', async () => {
+    it('a sole retired source shows its own data with a note, as the cost page does', async () => {
       const ports = makePorts();
       const m = await run(
         ports,
         params({ template: 'co2', sources: [{ kind: 'device', id: 'd5' }] }),
       );
-      expect(ports.queries).toHaveLength(0);
-      expect(m.kpis.map((k) => k.value)).toEqual(['—', '0.4573', '—', '—']);
-      expect(m.table.rows.every((r) => r[1] === null && r[2] === null)).toBe(true);
-      expect(m.notes.join(' ')).toMatch(/1 retired meter is not counted/);
+      expect(ports.queries.map((q) => q.deviceId)).toEqual(['d5']);
+      expect(m.notes).toContain('Old pump is retired; showing its own data.');
     });
 
     it('an unplaced meter is taken as itself, in Wh converted to kWh, and incomplete data is flagged', async () => {
@@ -192,6 +195,38 @@ describe('CO2 template', () => {
       );
       expect(m.table.rows[0]).toEqual(['01 Dec', 5, 0.002]);
       expect(m.notes.join(' ')).toMatch(/incomplete meter data/);
+    });
+
+    it('a meter without a kWh counter becomes a warning note, not a failed report', async () => {
+      const m = await run(
+        makePorts(),
+        params({
+          template: 'co2',
+          sources: [
+            { kind: 'device', id: 'd2' },
+            { kind: 'device', id: 'd4' },
+          ],
+        }),
+      );
+      expect(m.table.totalRow).toEqual(['Total', 150, 0.069]);
+      expect(m.notes).toContain('Meter "d4": tag "e_act_del" not found on device "d4"');
+    });
+
+    it('does not flag the bucket that contains now as incomplete data', async () => {
+      const running = device('d1', [bucket('2026-12-08', 100), bucket('2026-12-09', 40, false)]);
+      const ports = makePorts(0.4, {
+        nodeEnergy: () => Promise.resolve({ device: running, warnings: [] }),
+      });
+      const m = await run(
+        ports,
+        params({
+          template: 'co2',
+          from: '2026-12-08T00:00:00+05:00',
+          to: '2026-12-10T00:00:00+05:00',
+        }),
+      );
+      expect(m.table.rows.map((r) => r[1])).toEqual([100, 40]);
+      expect(m.notes.join(' ')).not.toMatch(/incomplete/);
     });
 
     it('a node that no longer exists is a readable error', async () => {
