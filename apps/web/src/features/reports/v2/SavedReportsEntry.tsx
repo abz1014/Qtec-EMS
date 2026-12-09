@@ -7,7 +7,7 @@ import { parseV2Route } from '@/app/shell/librarySpec';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
-import { downloadText } from '@/features/reports/energy-usage/ReportView';
+import { downloadText } from './export';
 import { useHierarchy } from '@/shared/hierarchy';
 import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';

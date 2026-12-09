@@ -88,10 +88,10 @@ export function sharePct(part: number | null, total: number | null): number | nu
   return (100 * part) / total;
 }
 
-/** On-screen share text: 1 decimal; "<0.1" for a tiny non-zero share; ">99.9" for a part that is not the whole; dash for none. */
+/** On-screen share text: 1 decimal; "<0.1" for a tiny positive share (a negative share prints its signed value); ">99.9" for a part that is not the whole; dash for none. */
 export function shareText(pct: number | null): string {
   if (pct === null) return '-';
-  if (pct !== 0 && pct < 0.05) return '<0.1';
+  if (pct > 0 && pct < 0.05) return '<0.1';
   if (pct < 100 && pct >= 99.95) return '>99.9';
   return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }

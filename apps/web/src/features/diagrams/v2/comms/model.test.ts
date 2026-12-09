@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildCommsModel, endpointText, rememberLastSeen, TYPE_DASH, TYPE_LABEL } from './model';
+import {
+  alarmDeltas,
+  buildCommsModel,
+  endpointText,
+  rememberLastSeen,
+  TYPE_DASH,
+  TYPE_LABEL,
+} from './model';
 import { genTopology } from './testData';
 
 const NOW = Date.UTC(2026, 11, 7, 10, 0, 0);
@@ -129,5 +136,49 @@ describe('comms model', () => {
     expect(endpointText({ host: null, port: null, serialPort: 'COM3', baud: 9600 })).toBe(
       'COM3 at 9600 baud',
     );
+  });
+});
+
+describe('alarm frames move a meter count (SSE store, no topology refetch)', () => {
+  const tick = (at: number, deviceId: string | null, was: boolean, counted: boolean) => ({
+    at,
+    deviceId,
+    was,
+    counted,
+  });
+
+  it('adds a pickup and removes a clear, only for frames newer than the snapshot', () => {
+    const d = alarmDeltas(
+      [
+        tick(100, 'dev-1-1', false, true), // before the snapshot: the topology already has it
+        tick(300, 'dev-1-1', false, true),
+        tick(310, 'dev-1-2', true, false),
+        tick(320, 'dev-1-3', true, true), // no change
+        tick(330, null, false, true), // a site-wide alarm belongs to no meter
+      ],
+      200,
+    );
+    expect([...d]).toEqual([
+      ['dev-1-1', 1],
+      ['dev-1-2', -1],
+    ]);
+  });
+
+  it('the live count is the snapshot plus the frames, never below zero, and sets the tag and status', () => {
+    const t = genTopology(1, 2, { now: NOW });
+    t.connections[0]!.devices[1]!.activeAlarms = 1;
+    const m = buildCommsModel(
+      t,
+      none,
+      NOW,
+      new Map(),
+      new Map([
+        ['dev-1-1', 1],
+        ['dev-1-2', -3],
+      ]),
+    );
+    const [a, b] = m.connections[0]!.devices;
+    expect(a).toMatchObject({ activeAlarms: 1, status: 'attention', tag: '1 alarm' });
+    expect(b).toMatchObject({ activeAlarms: 0, status: 'ok', tag: '' });
   });
 });
