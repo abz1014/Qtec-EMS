@@ -10,7 +10,9 @@ paths:
         site-local (Asia/Karachi) hour. The MDI charge is `mdiRatePerKw` x the peak demand of each calendar
         month inside the range (StatsService, `p_dmd_present`, then `p_dmd_peak`, then `p_total`), the fixed
         charge is per month; both are allocated to a bucket by the share of the month it covers. A rate
-        that is not set gives a null component and a warning. `configured: false` (no off-peak rate, or no
+        that is not set gives a null component and a warning. A bucket with energy for some of its hours but
+        not all of them carries `partial: true` (its energy cost is under-counted); a bucket with no energy
+        is null, not partial. A retired meter picked with other nodes is not counted and gives a warning. `configured: false` (no off-peak rate, or no
         peak rate while peak windows exist) carries no amounts. Type: `CostResponse` in
         `@qtech-ems/contracts`.
       parameters:

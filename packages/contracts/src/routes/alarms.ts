@@ -11,4 +11,6 @@ export const alarmsRoutes: Record<string, RouteAccess> = {
   "GET /alarms/counts": "data.read",
   "GET /alarms/:id": "data.read",
   "POST /alarms/ack": "alarms.ack",
+  "POST /alarms/:id/shelve": "alarms.shelve",
+  "DELETE /alarms/:id/shelve": "alarms.shelve",
 };

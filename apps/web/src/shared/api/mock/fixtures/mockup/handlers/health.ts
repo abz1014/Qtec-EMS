@@ -26,8 +26,18 @@ function availability(meterId: string, from: number, to: number): number {
  * online now (retired never counted), so the site shows `health()` (91 %). An online meter is 100, the
  * offline one 0. A node query scopes it to the meters below the node.
  */
+/** GET /health in the mock: a healthy server with a few alarm write counters (the real body, see contracts `Health`). */
+const MOCK_HEALTH = {
+  status: 'ok',
+  db: 'up',
+  live: 'up',
+  version: 'mock',
+  mock: true,
+  alarmWrites: { queued: 0, coalesced: 3, extremesMerged: 1, dropped: 0, deadLetters: 0 },
+};
+
 export const healthHandler: MockHandler = ({ path, url }) => {
-  if (path === '/health') return json({ status: 'ok', mock: true });
+  if (path === '/health') return json(MOCK_HEALTH);
   if (path !== '/data-health') return undefined;
   const d = data();
   const q = url.searchParams;

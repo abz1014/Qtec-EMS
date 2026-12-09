@@ -110,12 +110,39 @@ export function rememberLastSeen(t: TopologyDto, seen: Map<string, number>): voi
     }
 }
 
+/** An alarm frame as the store keeps it: the change in one meter's counted alarms (AD-B3). */
+export interface AlarmTickLike {
+  at: number;
+  deviceId: string | null;
+  was: boolean;
+  counted: boolean;
+}
+
+/**
+ * Per-meter change in counted alarms since the topology snapshot was read (`since`, epoch ms): the alarm frames
+ * of the SSE store newer than it. The topology count plus this change is the live count, so an alarm frame moves
+ * a meter's count with no topology refetch (the next poll replaces the snapshot and the change starts again).
+ */
+export function alarmDeltas(
+  ticks: readonly AlarmTickLike[],
+  since: number,
+): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  for (const t of ticks) {
+    if (t.deviceId === null || t.at <= since || t.was === t.counted) continue;
+    out.set(t.deviceId, (out.get(t.deviceId) ?? 0) + (t.counted ? 1 : -1));
+  }
+  return out;
+}
+
 function deviceOf(
   d: TopologyDto['connections'][number]['devices'][number],
   liveOnline: ReadonlyMap<string, boolean>,
   now: number,
   seen: ReadonlyMap<string, number>,
+  alarmDelta: ReadonlyMap<string, number>,
 ): CommsDevice {
+  const activeAlarms = Math.max(0, d.activeAlarms + (alarmDelta.get(d.id) ?? 0));
   const last = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
   const lastSeen = Number.isFinite(last) ? last : (seen.get(d.id) ?? null);
   const quality = d.worstQuality;
@@ -127,7 +154,7 @@ function deviceOf(
   const badData = quality !== null && quality !== 'good';
   const status: CommsStatus = !reachable
     ? 'offline'
-    : d.activeAlarms > 0 || badData
+    : activeAlarms > 0 || badData
       ? 'attention'
       : 'ok';
   const online = reachable;
@@ -146,8 +173,8 @@ function deviceOf(
     sub = `Unit ${d.unitId} · last seen ${fmtTime(lastSeen, false)} (${sinceText(now - lastSeen)} ago)`;
   const tag = !reachable
     ? 'Offline'
-    : d.activeAlarms > 0
-      ? `${d.activeAlarms} ${d.activeAlarms === 1 ? 'alarm' : 'alarms'}`
+    : activeAlarms > 0
+      ? `${activeAlarms} ${activeAlarms === 1 ? 'alarm' : 'alarms'}`
       : quality
         ? QUALITY_TAG[quality]
         : '';
@@ -157,7 +184,7 @@ function deviceOf(
     unitId: d.unitId,
     online,
     status,
-    activeAlarms: d.activeAlarms,
+    activeAlarms,
     quality,
     lastSeen,
     sub,
@@ -174,12 +201,13 @@ export function buildCommsModel(
   liveOnline: ReadonlyMap<string, boolean>,
   now: number,
   seen: ReadonlyMap<string, number> = new Map(),
+  alarmDelta: ReadonlyMap<string, number> = new Map(),
 ): CommsModel {
   let deviceCount = 0;
   let onlineCount = 0;
   const present = new Set<TopologyConnectionType>();
   const connections: CommsConnection[] = t.connections.map((c) => {
-    const devices = c.devices.map((d) => deviceOf(d, liveOnline, now, seen));
+    const devices = c.devices.map((d) => deviceOf(d, liveOnline, now, seen, alarmDelta));
     const on = devices.filter((d) => d.online);
     deviceCount += devices.length;
     onlineCount += on.length;

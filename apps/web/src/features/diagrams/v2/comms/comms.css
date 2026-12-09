@@ -263,3 +263,8 @@
   color: var(--bad-text);
   border-color: #efbcbc;
 }
+
+/* The diagram keeps the page's whole height (page 12); the System Health panel sits below it and the content scrolls. */
+.cm-grid {
+  flex: 0 0 100%;
+}
