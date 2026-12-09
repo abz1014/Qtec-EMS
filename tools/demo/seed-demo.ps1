@@ -49,6 +49,9 @@ $api = Join-Path $repo 'apps\api'
 $needsCli = @($Steps | Where-Object { $_ -in 'Hierarchy', 'Settings', 'Admin' }).Count -gt 0
 if ($Steps -contains 'Hierarchy' -and -not (Test-Path -LiteralPath $HierarchyFile)) { throw "hierarchy file not found: $HierarchyFile" }
 if ($Steps -contains 'AlarmRules' -and -not (Test-Path -LiteralPath $AlarmRulesFile)) { throw "alarm rules file not found: $AlarmRulesFile" }
+# Resolve to absolute paths now: Push-Location apps\api below would otherwise re-base relative paths.
+if ($Steps -contains 'Hierarchy') { $HierarchyFile = Convert-Path -LiteralPath $HierarchyFile }
+if ($Steps -contains 'AlarmRules') { $AlarmRulesFile = Convert-Path -LiteralPath $AlarmRulesFile }
 if ($needsCli -and -not $WhatIfPreference) {
     if (-not $env:DATABASE_URL) { throw 'DATABASE_URL is not set' }
     if (-not (Test-Path (Join-Path $api 'dist\cli.js'))) { throw 'API is not built: run pnpm -r build first' }
