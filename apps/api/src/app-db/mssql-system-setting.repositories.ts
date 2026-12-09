@@ -67,4 +67,34 @@ export class MssqlSystemSettingRepository extends SystemSettingRepository {
     }
     return (await this.get(key)) as SystemSettingRecord;
   }
+
+  async putMany(
+    entries: ReadonlyArray<{ key: string; value: unknown }>,
+    actorId: string | null,
+  ): Promise<void> {
+    for (const e of entries) assertSettingValue(e.value);
+    const write = () =>
+      this.db.transaction(async (tx) => {
+        for (const e of entries) {
+          const text = json(e.value);
+          const n = await tx.execute(
+            `UPDATE app.system_setting SET value = @p2, updated_by = @p3, updated_at = SYSUTCDATETIME()
+              WHERE [key] = @p1`,
+            [e.key, text, actorId],
+          );
+          if (n === 0) {
+            await tx.execute(
+              'INSERT INTO app.system_setting ([key], value, updated_by) VALUES (@p1, @p2, @p3)',
+              [e.key, text, actorId],
+            );
+          }
+        }
+      });
+    try {
+      await write();
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      await write();
+    }
+  }
 }
