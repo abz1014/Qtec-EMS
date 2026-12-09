@@ -199,6 +199,14 @@ var appColumns = []appColumn{
 	{"alarm_rule_w5_backup", "target_revision_before", "int", 0, false, true},
 	{"alarm_rule_w5_backup", "target_updated_at_before", "datetime2", 0, false, true},
 	{"alarm_rule_w5_backup", "converted_at", "datetime2", 0, false, true},
+	// 0014_app_security (task B4.4)
+	{"password_history", "id", "bigint", 0, false, false},
+	{"password_history", "user_id", "char", 36, true, false},
+	{"password_history", "password_hash", "varchar", 255, true, false},
+	{"password_history", "created_at", "datetime2", 0, false, false},
+	{"login_attempt", "id", "bigint", 0, false, false},
+	{"login_attempt", "key", "varchar", 64, true, false},
+	{"login_attempt", "attempted_at", "datetime2", 0, false, false},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -437,8 +445,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 14 || len(msCols) != 14 {
-		t.Errorf("app tables: pg %d, mssql %d, want 14 each", len(pgCols), len(msCols))
+	if len(pgCols) != 16 || len(msCols) != 16 {
+		t.Errorf("app tables: pg %d, mssql %d, want 16 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]
