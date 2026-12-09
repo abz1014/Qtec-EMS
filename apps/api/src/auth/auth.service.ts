@@ -8,6 +8,7 @@ import {
 } from '../app-db/app.repositories';
 import { AppConfig, DEFAULT_SESSION_ABSOLUTE_MS, DEFAULT_SESSION_IDLE_MS } from '../config';
 import { APP_CONFIG } from '../db/db.service';
+import { SystemSettingsService } from '../settings/system-settings.service';
 import { LoginLimiter } from './login-limiter';
 import { PasswordService } from './password.service';
 
@@ -51,11 +52,26 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     private readonly sessions: SessionRepository,
     private readonly passwords: PasswordService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly settings: SystemSettingsService,
   ) {}
 
-  /** Idle timeout in ms (sliding). */
+  /** The idle limit of this install (SESSION_IDLE_MINUTES), in ms. The admin setting may only shorten it. */
   get idleMs(): number {
     return this.config.sessionIdleMs ?? IDLE_MS;
+  }
+
+  /**
+   * Idle timeout in ms (sliding): the `session_idle_minutes` setting (B4.3a) when set, capped at the env limit, else
+   * the env limit. Read through the 60 s cache of the settings, which a save invalidates at once.
+   */
+  async effectiveIdleMs(): Promise<number> {
+    try {
+      const minutes = await this.settings.get('session_idle_minutes');
+      return minutes === null ? this.idleMs : Math.min(minutes * 60_000, this.idleMs);
+    } catch (err) {
+      this.log.warn(`idle setting unreadable, using the env limit: ${(err as Error).message}`);
+      return this.idleMs;
+    }
   }
 
   /** Absolute session lifetime in ms. */
@@ -140,7 +156,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     const session = await this.sessions.create({
       tokenHash: hashToken(token),
       userId: user.id,
-      expiresAt: new Date(now.getTime() + Math.min(this.idleMs, this.absoluteMs)),
+      expiresAt: new Date(now.getTime() + Math.min(await this.effectiveIdleMs(), this.absoluteMs)),
       ip,
       userAgent: userAgent?.slice(0, 300) ?? null,
     });
@@ -154,7 +170,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     if (now - ctx.session.lastSeenAt.getTime() >= TOUCH_EVERY_MS) {
       const expires = Math.min(
-        now + this.idleMs,
+        now + (await this.effectiveIdleMs()),
         ctx.session.createdAt.getTime() + this.absoluteMs,
       );
       await this.sessions.touch(ctx.session.id, new Date(now), new Date(expires));
@@ -178,6 +194,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     if (session.expiresAt.getTime() <= now) return null;
     if (session.createdAt.getTime() + this.absoluteMs <= now) return null;
+    // The idle setting applies to sessions that are already open: `last_seen_at` is refreshed at most every
+    // TOUCH_EVERY_MS, so a session ends at most that much late.
+    if (session.lastSeenAt.getTime() + (await this.effectiveIdleMs()) <= now) return null;
     const user = await this.users.findById(session.userId);
     if (!user || user.disabled) return null;
     return { user, session };

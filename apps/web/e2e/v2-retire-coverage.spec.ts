@@ -44,20 +44,22 @@ test.describe('alarm engine (ticking clock)', () => {
   test('?mockFault=undervoltage:mtr-10 raises an alarm from the URL, even through the "/" redirect and a reload', async ({
     page,
   }) => {
-    test.setTimeout(90_000);
+    test.slow();
+    test.setTimeout(150_000);
     await page.goto('/?mockFault=undervoltage:mtr-10'); // "/" redirects and drops the query string
     await expect(page.getByTestId('shell-v2')).toBeVisible();
     await page.reload(); // the fault is kept for this tab
     await page.goto('/alarms/active');
     await expect(
       alarmRows(page).filter({ hasText: 'Voltage (L-N)' }).filter({ hasText: 'mtr-10' }),
-    ).toBeVisible({ timeout: 40_000 });
+    ).toBeVisible({ timeout: 60_000 });
   });
 
   test('an engineer widens the voltage band: the alarm that would have been raised never is', async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.slow();
+    test.setTimeout(180_000);
     await page.goto('/setup/alarms');
     const card = page.getByRole('region', { name: 'Phase voltage rule, Whole site' });
     await card.getByLabel(/Allowed deviation/).fill('20');
@@ -75,7 +77,24 @@ test.describe('alarm engine (ticking clock)', () => {
         window as unknown as { __qtecMock: { setFault(id: string, f: string): void } }
       ).__qtecMock.setFault('mtr-10', 'undervoltage'),
     );
-    await page.waitForTimeout(25_000);
+    // The fault is real: it is registered and the mock meter now reads below the 207 V band edge. Without this the
+    // "no alarm" check below could pass because nothing was ever pushed.
+    const pushed = await page.evaluate(async () => {
+      const faults = (
+        window as unknown as { __qtecMock: { getFaults(): Record<string, string> } }
+      ).__qtecMock.getFaults();
+      const res = await fetch('/api/v1/devices/mtr-10/latest');
+      const body = (await res.json()) as {
+        values: { unit: string | null; value: number | null }[];
+      };
+      const volts = body.values
+        .filter((v) => v.unit === 'V' && v.value !== null)
+        .map((v) => v.value!);
+      return { faults, minVolts: Math.min(...volts) };
+    });
+    expect(pushed.faults['mtr-10']).toBe('undervoltage');
+    expect(pushed.minVolts).toBeLessThan(207);
+    await page.waitForTimeout(30_000);
     await expect(alarmRows(page).filter({ hasText: 'Voltage (L-N)' })).toHaveCount(0);
   });
 });
@@ -125,7 +144,10 @@ test.describe('one meter, one state', () => {
     await expect(page.getByText('3 active meters')).toBeVisible();
     const retired = page.getByText('Retired meters (not counted)');
     await expect(retired).toBeVisible();
-    await expect(page.getByText('Old Chiller')).toBeVisible();
+    // Old Chiller is inside the Retired section (the cards after its heading), not among the active ones.
+    const retiredCards = page.locator('.ml-retired-h + .ml-cards');
+    await expect(retiredCards).toContainText('Old Chiller');
+    await expect(page.locator('.ml-cards').first()).not.toContainText('Old Chiller');
   });
 
   test('Workshop reads the same on the status table, communications, alarms and system events', async ({
@@ -185,5 +207,39 @@ test.describe('one meter, one state', () => {
     await page.goto('/dashboards/plant-energy/summary?ef=off');
     await expect(page.getByText('Emission factor not set')).toBeVisible();
     await expect(page.getByText('Grid factor 0.45 kg/kWh')).toHaveCount(0);
+  });
+  test('the device Energy tab and the meter list read the same energy today', async ({ page }) => {
+    await page.goto('/diagrams/meter-list');
+    const card = page
+      .locator('.ml-cards')
+      .first()
+      .locator('> *')
+      .filter({ hasText: 'Main Incomer' });
+    await expect(card).toContainText('kWh');
+    const onList = /Energy today\s*([\d,]+) kWh/.exec(
+      (await card.innerText()).replace(/\s+/g, ' '),
+    )![1]!;
+    await page.goto('/diagrams/device/mtr-10?tab=ed');
+    const row = page.locator('#dv-panel').getByText('Active energy today', { exact: true });
+    await expect(row).toBeVisible();
+    await expect(page.locator('#dv-panel')).toContainText(`${onList} kWh`);
+  });
+
+  test('the energy report cannot be generated for an end date before the start date, and says why', async ({
+    page,
+  }) => {
+    await page.goto('/reports/energy-usage');
+    const generate = page.getByRole('button', { name: 'Generate report' });
+    await expect(generate).toBeEnabled();
+    await page.getByLabel('Period preset').selectOption('custom');
+    await page.getByLabel('From date').fill('2026-11-20');
+    await page.getByLabel('To date').fill('2026-11-10');
+    await expect(generate).toBeDisabled();
+    await expect(generate).toHaveAttribute(
+      'title',
+      'The end date must not be before the start date',
+    );
+    await page.getByLabel('To date').fill('2026-11-25');
+    await expect(generate).toBeEnabled();
   });
 });

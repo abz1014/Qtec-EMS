@@ -50,13 +50,13 @@ Number checks that `consistency.spec.ts` already makes are linked, not repeated 
 |---|---|
 | landing (light, 1440 and 390) | `v2-oneline.spec.ts:19,88`, `v2-comms.spec.ts:14,90,99`, `v2-g2.spec.ts:13` |
 | device tabs (light, 1440 and 390) | `v2-g2.spec.ts:13,44` |
-| retired device page shows the Retired badge | RC "a retired meter is listed but not counted" (Retired meters section) |
+| retired device page shows the Retired badge | Changed in v2: the page of a retired meter says "Meter not found" (`DevicePageV2.tsx`), there is no Retired badge. The retired meter is listed under "Retired meters (not counted)" on the meter list: RC "a retired meter is listed but not counted" (Old Chiller sits in that section) |
 
 ## energy-truth.spec.ts
 
 | v1 test | v2 test or reason |
 |---|---|
-| Main Incomer energy today is identical on dashboards, diagrams, trends and the device tab | C1, C2 |
+| Main Incomer energy today is identical on dashboards, diagrams, trends and the device tab | C1, C2 for the dashboard, one-line and trend numbers. The device Energy tab: RC "the device Energy tab and the meter list read the same energy today" |
 | the Energy page draws the Total meter as a line and shares add up to 100 % | `view.test.ts` "share column" (shares, signed values), `v2-d2.spec.ts:55` (ranking sums), C4 |
 
 ## gadget-detail.spec.ts
@@ -94,7 +94,7 @@ All five tests are removed with v1. The v1 menu sheet has no v2 place: the phone
 | v1 test | v2 test or reason |
 |---|---|
 | generate Last month by day, totals match, CSV, save, reopen | `v2-r1a.spec.ts:30,87`, C1, C8 |
-| landing lists templates; Generate explains why it is off | `v2-r1a.spec.ts:145` (templates), `:30` (Generate) |
+| landing lists templates; Generate explains why it is off | `v2-r1a.spec.ts:145` (templates). The off state: RC "the energy report cannot be generated for an end date before the start date, and says why" (disabled, with its reason as the title) |
 | prints on A4 without clipping | `v2-reports-print.spec.ts` (X4.0 adds A4 landscape and the no-v1-CSS check) |
 | report and saved list render cleanly (light, 1440 and 390) | `v2-r1a.spec.ts:164,203,221`, `qa` suite |
 

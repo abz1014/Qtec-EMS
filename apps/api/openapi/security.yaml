@@ -1,3 +1,39 @@
 # Paths of the security feature (merged with ../openapi.yaml by src/openapi.spec.ts).
 # Add entries here together with routes/security.ts in packages/contracts.
-paths: {}
+paths:
+  /settings/security:
+    get:
+      summary: Security settings (admin only)
+      description: |
+        `SecuritySettingsDto`: `values` of the nine keys (`session_idle_minutes`, `password_min_length`,
+        `password_history`, `lockout_threshold`, `lockout_minutes`, `alarm_retention_days`, `audit_retention_days`,
+        `incident_window_s`, `incident_quiet_s`), the inclusive `bounds` of each, and `sessionIdleEnvMaxMinutes`
+        (the SESSION_IDLE_MINUTES limit of this install). `session_idle_minutes: null` means the env limit applies;
+        `audit_retention_days: null` keeps the audit log forever.
+
+        Caching: every key is read through a 60 s per-key cache. A save invalidates it at once, so the change is live
+        for this API process immediately. The idle setting also applies to sessions that are already open
+        (`last_seen_at` is refreshed at most once a minute, so a session ends at most a minute late); open live
+        streams close at the next revalidation (within 60 s).
+      responses:
+        '200': { description: SecuritySettingsDto }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Change security settings (admin only; audited)
+      description: |
+        Body: any subset of the nine keys (at least one; unknown keys are refused). The whole save is refused (400,
+        nothing stored) when one value is out of its bounds; the message names the key and the bounds.
+        `session_idle_minutes` may not exceed `sessionIdleEnvMaxMinutes` (400). One audit entry
+        `security_settings_update` holds the old and new value of each key that changed; a save that changes
+        nothing writes none. Answers the new `SecuritySettingsDto`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: SecuritySettingsDto }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
