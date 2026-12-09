@@ -247,3 +247,7 @@
     white-space: nowrap;
   }
 }
+
+.dv-alarms {
+  text-decoration: none;
+}
