@@ -306,4 +306,27 @@ describe('alarm shelve API e2e', () => {
     expect([a.status, b.status].sort()).toEqual([201, 409]);
     expect(await audit('alarm_shelve', cur.id)).toHaveLength(1);
   });
+  it('a queue that does not store in time is 503, and the applied shelve is still audited (stored: false)', async () => {
+    const cur = (await viewer.get('/alarms?siteId=s1&kind=threshold&shelved=include')).body
+      .items[0];
+    const real = host.flush.bind(host);
+    host.storeWaitMs = 60;
+    jest
+      .spyOn(host, 'flush')
+      .mockImplementation((ms) => (ms === 60 ? new Promise((r) => setTimeout(r, 90)) : real(ms)));
+    try {
+      const r = await op.post(`/alarms/${cur.id}/shelve`, { minutes: 30, note: 'slow queue' });
+      expect(r.status).toBe(503);
+    } finally {
+      jest.restoreAllMocks();
+      host.storeWaitMs = 15_000;
+    }
+    await host.flush();
+    const rows = (await audit('alarm_shelve', cur.id)).filter(
+      (x: Body) => x.detail.note === 'slow queue',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail.stored).toBe(false);
+    expect((await viewer.get(`/alarms/${cur.id}`)).body.alarm.shelvedBy).toBe('u-operator');
+  });
 });

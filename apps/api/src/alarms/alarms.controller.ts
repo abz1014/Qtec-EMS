@@ -11,6 +11,7 @@ import {
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ALARM_KINDS,
@@ -182,6 +183,15 @@ export class AlarmsController {
     return result.alarm;
   }
 
+  /** The change is applied and audited; when the queue did not store it in time the caller hears a 503. */
+  private requireStored(stored: boolean | undefined): void {
+    if (stored === false) {
+      throw new ServiceUnavailableException(
+        'the alarm change is applied and audited but not stored yet; reload and check before retrying',
+      );
+    }
+  }
+
   private shelveFailure(o: ShelveFailure): never {
     if (o.kind === 'conflict') {
       throw new ConflictException({
@@ -229,8 +239,10 @@ export class AlarmsController {
         minutes: parsed.data.minutes,
         until: o.record.shelvedUntil?.toISOString() ?? null,
         note: parsed.data.note,
+        stored: o.stored !== false,
       },
     });
+    this.requireStored(o.stored);
     return o.alarm;
   }
 
@@ -248,8 +260,10 @@ export class AlarmsController {
           kind: o.record.kind,
           deviceId: o.record.deviceId,
           priority: o.record.priority,
+          stored: o.stored !== false,
         },
       });
+      this.requireStored(o.stored);
     }
     if (o.kind === 'conflict' || o.kind === 'not_shelvable') this.shelveFailure(o);
     return o.alarm;

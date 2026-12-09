@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   type AlarmAckResult,
   type AlarmCountsDto,
@@ -74,7 +79,8 @@ export interface AckWho {
 export type ShelveFailure =
   { kind: 'conflict'; currentRevision: number } | { kind: 'not_shelvable' };
 export type ShelveOutcome =
-  { kind: 'ok' | 'already'; alarm: AlarmV2Dto; record: AlarmInstanceRecord } | ShelveFailure;
+  | { kind: 'ok' | 'already'; alarm: AlarmV2Dto; record: AlarmInstanceRecord; stored?: boolean }
+  | ShelveFailure;
 
 /** W5 history filters (the v1 screens). */
 export interface W5HistoryFilter {
@@ -393,15 +399,16 @@ export class AlarmsService {
     return this.serial(id, async () => {
       await this.host.settle([id]);
       // the stored revision must include every queued write before it is compared
-      await this.host.flush();
+      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
+        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
+      }
       const before = await this.get(id);
       if (expected !== null && before.revision !== expected) {
         return { kind: 'conflict', currentRevision: before.revision } as const;
       }
-      if (!(await this.host.applyShelve(id, who, minutes, note))) {
-        return { kind: 'not_shelvable' } as const;
-      }
-      return { kind: 'ok', ...(await this.shelvedView(id)) } as const;
+      const done = await this.host.applyShelve(id, who, minutes, note);
+      if (!done) return { kind: 'not_shelvable' } as const;
+      return { kind: 'ok', stored: done.stored, ...(await this.shelvedView(id)) } as const;
     });
   }
 
@@ -409,11 +416,15 @@ export class AlarmsService {
   async unshelve(id: string, who: AckWho): Promise<ShelveOutcome> {
     return this.serial(id, async () => {
       await this.host.settle([id]);
-      await this.host.flush();
+      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
+        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
+      }
       await this.get(id);
       const done = await this.host.applyUnshelve(id, who);
       const view = await this.shelvedView(id);
-      return done ? ({ kind: 'ok', ...view } as const) : ({ kind: 'already', ...view } as const);
+      return done
+        ? ({ kind: 'ok', stored: done.stored, ...view } as const)
+        : ({ kind: 'already', ...view } as const);
     });
   }
 }

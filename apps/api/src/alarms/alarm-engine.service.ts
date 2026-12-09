@@ -19,7 +19,6 @@ import {
   OnModuleDestroy,
   OnModuleInit,
   Optional,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   SETTING_CONTRACT_MDI_KW,
@@ -975,7 +974,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     actor: { by: string; actorId: string | null },
     minutes: number,
     note: string,
-  ): Promise<boolean> {
+  ): Promise<false | { stored: boolean }> {
     const key = this.idToKey.get(alarmId);
     const m = key ? this.meta.get(key) : undefined;
     if (!key || !m) return false;
@@ -984,26 +983,26 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     m.actorName = actor.by;
     this.shelfInfo.set(key, { by: actor.by, actorId: actor.actorId, note });
     this.handle(out);
-    await this.stored();
-    return true;
+    return { stored: await this.drainedWithin(this.storeWaitMs) };
   }
 
-  /** Waits for the queue; a queue that stays busy is a 503 (the change is applied and will be stored by the queue). */
-  private async stored(): Promise<void> {
+  /** How long a shelve waits for the queue to store it; test hook. */
+  storeWaitMs = 15_000;
+  /** How long a shelve waits for the queue before it compares revisions; test hook. */
+  precheckWaitMs = 3_000;
+
+  /** True when the queue drained within `ms`. */
+  async drainedWithin(ms: number): Promise<boolean> {
     const started = Date.now();
-    await this.flush(15_000);
-    if (Date.now() - started >= 15_000) {
-      throw new ServiceUnavailableException(
-        'the alarm change is queued but not stored yet; reload and check before retrying',
-      );
-    }
+    await this.flush(ms);
+    return Date.now() - started < ms;
   }
 
   /** Clears the shelf of a live alarm for an operator. False when it was not shelved (nothing changes). */
   async applyUnshelve(
     alarmId: string,
     actor: { by: string; actorId: string | null },
-  ): Promise<boolean> {
+  ): Promise<false | { stored: boolean }> {
     const key = this.idToKey.get(alarmId);
     const m = key ? this.meta.get(key) : undefined;
     if (!key || !m) return false;
@@ -1011,8 +1010,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (!out.ok) return false;
     m.actorName = actor.by;
     this.handle(out);
-    await this.stored();
-    return true;
+    return { stored: await this.drainedWithin(this.storeWaitMs) };
   }
 
   // ------------------------------------------------------------------------------------------ output
