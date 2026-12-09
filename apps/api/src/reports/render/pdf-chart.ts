@@ -16,6 +16,7 @@ const FONT = 'Inter';
 const FONT_BOLD = 'Inter-SemiBold';
 const GRID = '#E2E6EA';
 const AXIS_TEXT = '#4B5563';
+const INK = '#1F2933';
 const LIMIT = '#C0392B';
 export const CHART_PALETTE = [
   '#41934A',
@@ -64,6 +65,8 @@ export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
           barMaxWidth: 18,
           itemStyle: { color: CHART_PALETTE[0] },
           label: {
+            textBorderWidth: 0, // svg-to-pdfkit ignores paint-order and would paint the outline over the text
+            color: INK,
             show: true,
             position: 'right',
             formatter: (p: { value: number }) => num(p.value),
@@ -113,6 +116,7 @@ export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
               lineStyle: { color: LIMIT, type: 'dashed', width: 1.5 },
               label: {
                 formatter: chart.limit.label,
+                textBorderWidth: 0,
                 position: 'insideEndTop',
                 color: LIMIT,
                 fontSize: 10,

@@ -130,3 +130,19 @@ describe('PDF charts (ECharts SVG through svg-to-pdfkit)', () => {
     expect(svg).toContain('font-family:Inter');
   });
 });
+
+describe('chart SVG for svg-to-pdfkit', () => {
+  it('has no text outline (paint-order is not supported and would hide the text)', () => {
+    for (const chart of [
+      { kind: 'hbar', categories: ['A'], values: [5], unit: 'kWh' },
+      {
+        kind: 'bar',
+        categories: ['A'],
+        series: [{ name: 'S', data: [1] }],
+        yName: 'y',
+        limit: { value: 2, label: 'L' },
+      },
+    ] as const)
+      expect(chartSvg(chart as unknown as ReportChart, 300, 150)).not.toContain('paint-order');
+  });
+});
