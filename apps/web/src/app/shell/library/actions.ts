@@ -20,6 +20,7 @@ export interface LibraryCallbacks {
 }
 
 export const SYSTEM_REASON = 'System items are read-only. Use Copy to My Dashboards.';
+export const SHARED_REASON = 'Only engineers and admins can save shared dashboards.';
 export const NO_ID_REASON = 'This item has no stored copy to change.';
 
 /** Human message for a failed write; a 409 means someone else changed or deleted the item. */
@@ -44,14 +45,14 @@ export function useLibraryWrites() {
     [rename],
   );
   const copyItem = useCallback(
-    async (item: LibItem, name: string) => {
+    async (item: LibItem, name: string, scope: 'private' | 'shared' = 'private') => {
       const full = await api.libraryItem(item.apiId!);
       return create.mutateAsync({
         kind:
           full.kind === 'report' || full.kind === 'trend' || full.kind === 'alarm_view'
             ? full.kind
             : 'dashboard',
-        scope: 'private',
+        scope,
         name,
         folder: '',
         doc: full.doc,

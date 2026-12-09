@@ -7,6 +7,7 @@ import { PopMenu, type PopItem } from './PopMenu';
 import { ConfirmDialog } from './library/ConfirmDialog';
 import {
   NO_ID_REASON,
+  SHARED_REASON,
   SYSTEM_REASON,
   useLibraryWrites,
   writeError,
@@ -126,6 +127,26 @@ export function LibraryV2({
           nav(`/dashboards/${MY_FOLDER}/${encodeURIComponent(created.id)}`);
         });
 
+  /** "Copy to Shared Dashboards": a shared write needs `library.write.shared` (engineer and above; the server decides). */
+  const copyToShared = (item: LibItem) =>
+    void run('copy', 'Copied to Shared Dashboards.', async () => {
+      const created = await writes.copyItem(item, `Copy of ${item.name}`, 'shared');
+      nav(`/dashboards/${MY_FOLDER}/${encodeURIComponent(created.id)}`);
+    });
+  const sharedEntry = (item: LibItem): PopItem => {
+    const roleDenied = auth !== null && !auth.can('library.write.shared');
+    const noCopy = !item.apiId;
+    return {
+      // The reason is in the label as text, so it reads without a tooltip (a disabled entry takes no hover on touch).
+      label: roleDenied
+        ? 'Copy to Shared Dashboards (engineers and admins only)'
+        : 'Copy to Shared Dashboards',
+      disabled: roleDenied || noCopy,
+      title: roleDenied ? SHARED_REASON : noCopy ? NO_ID_REASON : undefined,
+      onClick: () => copyToShared(item),
+    };
+  };
+
   const menuFor = (key: string, item: LibItem): PopItem[] => {
     if (item.system) {
       // A copy is a private write: the role needs `library.write.private` (the server still decides).
@@ -144,6 +165,7 @@ export function LibraryV2({
                     : 'Available once system dashboards are stored.',
                 onClick: () => copyToMy(item),
               },
+              sharedEntry(item),
               { label: '', sep: true },
             ]
           : []),
@@ -181,6 +203,7 @@ export function LibraryV2({
         title: noIdTitle,
         onClick: () => setRenaming({ key, value: item.name }),
       },
+      ...(spec?.tab === 'dashboards' ? [sharedEntry(item)] : []),
       {
         label: 'Duplicate',
         disabled: !item.apiId || (auth !== null && !auth.can('library.write.private')),
