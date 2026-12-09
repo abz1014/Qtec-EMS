@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ALARM_FALLBACKS,
@@ -68,6 +68,13 @@ const KIND_HELP: Record<AlarmKind, string> = {
   demand_mdi: 'Raised when the site demand (incomer, or the sum of meters) nears the contract MDI.',
   comm_loss: 'Raised when a meter stops answering.',
 };
+
+/** The demand rule is a rule document since B2.6w (see "Demand rules by source"): the API refuses a W5 body for it. */
+const ADDABLE_KINDS = ALARM_KINDS.filter((k) => k !== 'demand_mdi');
+
+/** Shown on an unconverted database, where the W5 demand rule still exists. */
+const DEMAND_MIGRATION_NOTE =
+  'This demand rule is being retired. Run the demand rule migration (alarms retire-w5-demand) to turn it into a rule document.';
 
 const toText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v));
 
@@ -348,10 +355,7 @@ function AddRule({
     onError: (e) => setMsg(errorText(e)),
   });
   const dupe = existing.some((r) => r.kind === kind && (r.scopeNodeId ?? '') === scope);
-  const reason =
-    readOnly ??
-    (kind === 'demand_mdi' && scope ? 'The demand rule applies to the whole site only' : null) ??
-    (dupe ? 'A rule of this kind already exists for this scope' : null);
+  const reason = readOnly ?? (dupe ? 'A rule of this kind already exists for this scope' : null);
   return (
     <Panel title="Add a rule for part of the plant">
       <p className="mb-3 mt-0 text-sm text-muted">
@@ -366,7 +370,7 @@ function AddRule({
             title={readOnly ?? undefined}
             onChange={(e) => setKind(e.target.value as AlarmKind)}
           >
-            {ALARM_KINDS.map((k) => (
+            {ADDABLE_KINDS.map((k) => (
               <option key={k} value={k}>
                 {ALARM_KIND_INFO[k].label}
               </option>
@@ -480,22 +484,28 @@ export function AlarmRulesPage() {
         </p>
       )}
       {rules.map((r) => (
-        <RuleCard
-          key={`${r.id}-${r.updatedAt}`}
-          rule={r}
-          scopeName={nameOf(r.scopeNodeId)}
-          index={h.index}
-          unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
-          revision={all.data?.rules.find((x) => x.id === r.id)?.revision}
-          readOnly={readOnly}
-          note={notes[r.id] ?? null}
-          setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
-          onDeleted={() => {
-            setNotes((m) => withoutNote(m, r.id));
-            // The Delete button is about to vanish: keep focus on the page.
-            top.current?.focus();
-          }}
-        />
+        <Fragment key={`${r.id}-${r.updatedAt}`}>
+          {r.kind === 'demand_mdi' && (
+            <p role="status" data-testid="demand-migration-note" className="m-0 text-sm text-muted">
+              {DEMAND_MIGRATION_NOTE}
+            </p>
+          )}
+          <RuleCard
+            rule={r}
+            scopeName={nameOf(r.scopeNodeId)}
+            index={h.index}
+            unresolved={all.data?.rules.find((x) => x.id === r.id)?.unresolvedReason}
+            revision={all.data?.rules.find((x) => x.id === r.id)?.revision}
+            readOnly={readOnly}
+            note={notes[r.id] ?? null}
+            setNote={(n) => setNotes((m) => ({ ...m, [r.id]: n }))}
+            onDeleted={() => {
+              setNotes((m) => withoutNote(m, r.id));
+              // The Delete button is about to vanish: keep focus on the page.
+              top.current?.focus();
+            }}
+          />
+        </Fragment>
       ))}
       {siteId && all.isPending && <Skeleton height={80} />}
       {all.isError && (

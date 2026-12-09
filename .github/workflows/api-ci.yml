@@ -179,7 +179,7 @@ jobs:
 
       # Creates and drops its own throwaway database on each engine.
       - name: Repository contract tests (postgres and mssql)
-        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand repositories.contract
+        run: pnpm --filter @qtech-ems/api exec jest --config jest.e2e.config.js --runInBand 'repositories.contract|w5-demand-retire'
 
   # Consistency suite, API half (X3.2a): the same number read through /energy/nodes, the balance, /cost and the demand scope
   # resolver agrees (retired meters, ancestor wins, duplicate live Total, grains, tariff, two-incomer demand). Own throwaway

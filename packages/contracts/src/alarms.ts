@@ -153,7 +153,10 @@ export function normalizeRuleParams(
   return err ? { ok: false, error: err } : { ok: true, params: out };
 }
 
-/** Default rules of a site (stored the first time its rules are read). Params null = template/fallback. */
+/**
+ * Default rules of a site (stored the first time its rules are read). Params null = template/fallback.
+ * The demand rule is no longer a W5 rule (B2.6w): a new site gets `DEFAULT_DEMAND_RULE_DOC` instead.
+ */
 export function defaultAlarmRules(): Omit<AlarmRule, "id" | "siteId" | "updatedAt">[] {
   const base = { scopeNodeId: null, enabled: true } as const;
   return [
@@ -183,14 +186,6 @@ export function defaultAlarmRules(): Omit<AlarmRule, "id" | "siteId" | "updatedA
     },
     {
       ...base,
-      kind: "demand_mdi",
-      priority: "medium",
-      params: { pct: null },
-      raiseDelayS: 5,
-      clearDelayS: 30,
-    },
-    {
-      ...base,
       kind: "comm_loss",
       priority: "high",
       params: {},
@@ -199,6 +194,22 @@ export function defaultAlarmRules(): Omit<AlarmRule, "id" | "siteId" | "updatedA
     },
   ];
 }
+
+/**
+ * The demand rule a new site starts with (a document rule, B2.6w): the whole site, the share of the contract MDI
+ * defaults to 90 % (no `warnPct`), no `highPct`. Same delays and priority as the retired W5 default.
+ */
+export const DEFAULT_DEMAND_RULE_DOC = {
+  schemaVersion: 1,
+  type: "demand_mdi",
+  name: ALARM_KIND_INFO.demand_mdi.label,
+  enabled: true,
+  category: "energy",
+  priority: "medium",
+  scope: { kind: "all" },
+  delayOnS: 5,
+  delayOffS: 30,
+} as const;
 
 /** One alarm (an occurrence: Active until it clears). */
 export interface AlarmDto {

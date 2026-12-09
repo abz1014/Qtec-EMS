@@ -9,7 +9,16 @@ const repoRoot = resolve(__dirname, '..', '..', '..');
 export interface MssqlFixture {
   /** sqlserver:// URL of the throwaway database for the least-privilege app login (ems_app_role). */
   dsn: string;
+  /** sqlserver:// URL of the same database with the admin login (seeding that the app role may not do). */
+  adminDsn: string;
   drop: () => Promise<void>;
+  /** Runs apply-migrations.ps1 on this database with the admin login: `steps` 0 = all. Throws on failure. */
+  migrate: (direction: 'up' | 'down', steps?: number) => void;
+}
+
+export interface MssqlFixtureOptions {
+  /** Migrate only this many migrations (default: all). Later ones are applied with `migrate('up', 1)`. */
+  migrateTo?: number;
 }
 
 const withDb = (dsn: string, user: string, password: string, db: string): string => {
@@ -26,7 +35,10 @@ const withDb = (dsn: string, user: string, password: string, db: string): string
  * and sqlcmd on PATH), seeded like the PG fixture. The returned DSN is a new login that is only a
  * member of ems_app_role, so the tests also prove the grants of migration 0008.
  */
-export async function createMssqlFixture(adminDsn: string): Promise<MssqlFixture> {
+export async function createMssqlFixture(
+  adminDsn: string,
+  opts: MssqlFixtureOptions = {},
+): Promise<MssqlFixture> {
   const name = `ems_api_e2e_${randomBytes(4).toString('hex')}`;
   const login = `ems_app_${randomBytes(4).toString('hex')}`;
   const password = `Aa1!${randomBytes(12).toString('hex')}`;
@@ -50,25 +62,29 @@ export async function createMssqlFixture(adminDsn: string): Promise<MssqlFixture
 
   const win = process.platform === 'win32';
   const script = resolve(repoRoot, 'db', 'mssql', 'scripts', 'apply-migrations.ps1');
-  const run = spawnSync(
-    win ? 'powershell.exe' : 'pwsh',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-File',
-      script,
-      '-Dsn',
-      withDb(
-        adminDsn,
-        decodeURIComponent(new URL(adminDsn).username),
-        decodeURIComponent(new URL(adminDsn).password),
-        name,
-      ),
-      '-Direction',
-      'up',
-    ],
-    { encoding: 'utf8' },
+  const adminDbDsn = withDb(
+    adminDsn,
+    decodeURIComponent(new URL(adminDsn).username),
+    decodeURIComponent(new URL(adminDsn).password),
+    name,
   );
+  const applier = (direction: 'up' | 'down', steps: number) =>
+    spawnSync(
+      win ? 'powershell.exe' : 'pwsh',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-File',
+        script,
+        '-Dsn',
+        adminDbDsn,
+        '-Direction',
+        direction,
+        ...(steps > 0 ? ['-Steps', String(steps)] : []),
+      ],
+      { encoding: 'utf8' },
+    );
+  const run = applier('up', opts.migrateTo ?? 0);
   if (run.status !== 0) {
     await drop();
     throw new Error(`apply-migrations.ps1 failed (${run.status}): ${run.stdout}\n${run.stderr}`);
@@ -100,5 +116,16 @@ export async function createMssqlFixture(adminDsn: string): Promise<MssqlFixture
     throw err;
   }
   await db.close();
-  return { dsn: withDb(adminDsn, login, password, name), drop };
+  return {
+    dsn: withDb(adminDsn, login, password, name),
+    adminDsn: adminDbDsn,
+    drop,
+    migrate: (direction, steps = 0) => {
+      const r = applier(direction, steps);
+      if (r.status !== 0) {
+        throw new Error(`apply-migrations.ps1 ${direction} failed (${r.status}): ${r.stdout}
+${r.stderr}`);
+      }
+    },
+  };
 }
