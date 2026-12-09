@@ -133,6 +133,8 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(text(8, 4002)).toBe('0.2');
     expect(text(0.5, 4002)).toBe('<0.1');
     expect(text(0, 4002)).toBe('0.0');
+    // a negative part (net export bucket) keeps its sign; it is not a tiny positive share
+    expect(text(-16, 4002)).toBe('-0.4');
     expect(text(null, 4002)).toBe('-');
     // a part that is not the whole never reads 100.0
     expect(text(99.97, 100)).toBe('>99.9');

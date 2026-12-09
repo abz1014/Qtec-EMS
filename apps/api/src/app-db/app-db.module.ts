@@ -28,6 +28,9 @@ import { SystemSettingRepository } from './system-setting.repositories';
 import { DeviceSettingRepository } from './device-setting.repositories';
 import { MssqlDeviceSettingRepository } from './mssql-device-setting.repositories';
 import { PgDeviceSettingRepository } from './pg-device-setting.repositories';
+import { AlarmPurgeRepository } from './alarm-purge.repositories';
+import { MssqlAlarmPurgeRepository } from './mssql-alarm-purge.repositories';
+import { PgAlarmPurgeRepository } from './pg-alarm-purge.repositories';
 
 /** The repository set of the configured engine (config.dbEngine, default postgres). */
 export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
@@ -128,6 +131,14 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
           ? new MssqlDeviceSettingRepository(ms)
           : new PgDeviceSettingRepository(pg),
     },
+    {
+      provide: AlarmPurgeRepository,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
+        c.dbEngine === 'mssql' && ms
+          ? new MssqlAlarmPurgeRepository(ms)
+          : new PgAlarmPurgeRepository(pg),
+    },
   ],
   exports: [
     AppDbService,
@@ -143,6 +154,7 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
     IncidentRepository,
     SystemSettingRepository,
     DeviceSettingRepository,
+    AlarmPurgeRepository,
   ],
 })
 export class AppDbModule {}
