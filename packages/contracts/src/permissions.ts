@@ -52,6 +52,8 @@ export const PERMISSIONS = {
   "security.manage": "admin",
   /** Preview, run and download own reports. */
   "reports.run": "viewer",
+  /** List and download other users' report runs. */
+  "reports.read.all": "engineer",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
   /** Read the audit log. */

@@ -59,6 +59,12 @@ describe("kpi", () => {
     const entry = { id: "k1", name: "Output", unit: "t", periodGrain: "month", periodStart: "2026-11-01T00:00:00+05:00", value: 120 };
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [entry] }).success).toBe(true);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [] }).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({}).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: [] }).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(true);
+    expect(KpiDenominatorsPutSchema.safeParse({ remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(false);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [entry], remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(true);
+    expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: Array.from({ length: 501 }, () => ({ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" })) }).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, value: 0 }] }).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, periodGrain: "week" }] }).success).toBe(false);
   });
@@ -118,6 +124,9 @@ describe("permissions and route registry", () => {
     expect(PERMISSIONS["devices.settings.write"]).toBe("engineer");
     expect(PERMISSIONS["security.manage"]).toBe("admin");
     expect(PERMISSIONS["reports.run"]).toBe("viewer");
+    expect(PERMISSIONS["reports.read.all"]).toBe("engineer");
+    expect(hasPermission("engineer", "reports.read.all")).toBe(true);
+    expect(hasPermission("operator", "reports.read.all")).toBe(false);
     expect(hasPermission("viewer", "reports.run")).toBe(true);
     expect(hasPermission("operator", "devices.settings.write")).toBe(false);
     expect(permissionsForRole("admin")).toContain("security.manage");
