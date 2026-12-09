@@ -15,6 +15,14 @@ export abstract class SystemSettingRepository {
   abstract get(key: string): Promise<SystemSettingRecord | undefined>;
   /** Insert or overwrite (last write wins). Throws TypeError unless value is an object or array. */
   abstract put(key: string, value: unknown, actorId: string | null): Promise<SystemSettingRecord>;
+  /**
+   * Insert or overwrite several keys in ONE transaction: all are stored or none (a failure on any key rolls the
+   * others back). Throws TypeError, before anything is written, unless every value is an object or array.
+   */
+  abstract putMany(
+    entries: ReadonlyArray<{ key: string; value: unknown }>,
+    actorId: string | null,
+  ): Promise<void>;
   abstract list(): Promise<SystemSettingRecord[]>;
 }
 
