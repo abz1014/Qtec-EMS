@@ -7,14 +7,19 @@ import {
   CATEGORY_LABELS,
   NO_ACK_REASON,
   NO_ACK_REASON_ID,
+  NO_SHELVE_REASON,
+  NO_SHELVE_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
   areaOf,
+  canShelveAlarm,
   fmtIsoDateTime,
   fmtOccurrences,
+  fmtShelfLeft,
   fmtValueVsLimit,
   isAcked,
+  isShelved,
   kindLabel,
   trendWindowHref,
 } from './model';
@@ -39,11 +44,28 @@ export interface AlarmDrawerProps {
   now: number;
   canAck: boolean;
   onAck: (a: AlarmV2Dto) => void;
+  /** `alarms.shelve`: without it Shelve stays, disabled, with the reason. */
+  canShelve?: boolean;
+  /** Absent on read-only hosts (the incident page): the drawer then has no shelve controls. */
+  onShelve?: (a: AlarmV2Dto) => void;
+  onUnshelve?: (a: AlarmV2Dto) => void;
+  /** Message of the last failed unshelve. */
+  error?: string | null;
   onClose: () => void;
 }
 
 /** Detail drawer: the alarm, its transitions, and the links to the trend window and the device. */
-export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerProps) {
+export function AlarmDrawer({
+  alarm,
+  now,
+  canAck,
+  onAck,
+  canShelve = false,
+  onShelve,
+  onUnshelve,
+  error,
+  onClose,
+}: AlarmDrawerProps) {
   const detail = useAlarmDetail(alarm.id);
   const { pathname } = useLocation();
   const a = detail.data?.alarm ?? alarm;
@@ -58,6 +80,7 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
   // Empty names (a comm_loss alarm carries none) fall through to the kind label; no label hides the row.
   const ruleName = detail.data?.rule?.name || a.ruleName || kindLabel(a) || '';
   const trend = trendWindowHref(a, 'drawer', now);
+  const shelved = isShelved(a, now);
   return (
     <div
       ref={ref}
@@ -125,6 +148,16 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
               ? `${a.acknowledgedBy ?? 'operator'}, ${fmtIsoDateTime(a.acknowledgedAt)}${a.ackNote ? `: ${a.ackNote}` : ''}`
               : 'Not yet'}
           </dd>
+          {shelved && a.shelvedUntil && (
+            <>
+              <dt>Shelved</dt>
+              <dd>
+                until {fmtIsoDateTime(a.shelvedUntil)} ({fmtShelfLeft(a.shelvedUntil, now)})
+                {a.shelvedBy ? `, by ${a.shelvedBy}` : ''}
+                {a.shelveNote ? `: ${a.shelveNote}` : ''}
+              </dd>
+            </>
+          )}
           {detail.data?.incident && (
             <>
               <dt>Incident</dt>
@@ -163,6 +196,11 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
         )}
       </div>
       <footer>
+        {error && (
+          <p className="alarms-err" role="alert">
+            {error}
+          </p>
+        )}
         {!isAcked(a) && (
           <button
             type="button"
@@ -174,6 +212,34 @@ export function AlarmDrawer({ alarm, now, canAck, onAck, onClose }: AlarmDrawerP
           >
             Acknowledge
           </button>
+        )}
+        {!onShelve ? null : shelved ? (
+          <button
+            type="button"
+            className="alarms-btn"
+            aria-disabled={!canShelve || undefined}
+            aria-describedby={canShelve ? undefined : NO_SHELVE_REASON_ID}
+            title={canShelve ? undefined : NO_SHELVE_REASON}
+            onClick={() => canShelve && onUnshelve?.(a)}
+          >
+            Unshelve
+          </button>
+        ) : canShelveAlarm(a) ? (
+          <button
+            type="button"
+            className="alarms-btn"
+            aria-disabled={!canShelve || undefined}
+            aria-describedby={canShelve ? undefined : NO_SHELVE_REASON_ID}
+            title={canShelve ? undefined : NO_SHELVE_REASON}
+            onClick={() => canShelve && onShelve(a)}
+          >
+            Shelve
+          </button>
+        ) : null}
+        {onShelve && !canShelve && (
+          <span id={NO_SHELVE_REASON_ID} className="alarms-count alarms-shelf-why">
+            {NO_SHELVE_REASON}
+          </span>
         )}
         <Link className="alarms-lnk" to={trend}>
           Open trend

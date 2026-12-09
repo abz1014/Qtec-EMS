@@ -276,6 +276,44 @@ export const NO_ACK_REASON_ID = 'alarms-ack-reason';
 
 export const isAcked = (a: Pick<AlarmV2Dto, 'acknowledgedAt'>) => a.acknowledgedAt !== null;
 
+export const NO_SHELVE_REASON = 'Operators can shelve alarms';
+/** Id of the visible line that states `NO_SHELVE_REASON`; the disabled Shelve controls point at it. */
+export const NO_SHELVE_REASON_ID = 'alarms-shelve-reason';
+
+/** Durations the Shelve dialog offers (the API accepts 5 to 1440 minutes). */
+export const SHELVE_CHOICES = [
+  { minutes: 15, label: '15 minutes' },
+  { minutes: 30, label: '30 minutes' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 240, label: '4 hours' },
+  { minutes: 480, label: '8 hours' },
+  { minutes: 1440, label: '24 hours' },
+] as const;
+export const fmtShelveMinutes = (m: number): string =>
+  SHELVE_CHOICES.find((c) => c.minutes === m)?.label ?? `${m} minutes`;
+export const DEFAULT_SHELVE_MINUTES = 30;
+export const SHELVE_NOTE_MAX = 500;
+
+/** Shelved now: the shelf end is still ahead (a past one no longer silences). */
+export function isShelved(a: Pick<AlarmV2Dto, 'shelvedUntil'>, now: number): boolean {
+  return a.shelvedUntil !== null && Date.parse(a.shelvedUntil) > now;
+}
+
+/** An alarm that cleared and was acknowledged is over: the API refuses to shelve it. */
+export const canShelveAlarm = (a: Pick<AlarmV2Dto, 'state' | 'acknowledgedAt'>): boolean =>
+  a.state === 'active' || a.acknowledgedAt === null;
+
+/** "30 min left", "2 h 5 min left", "1 d left"; "less than 1 min left" in the last minute. */
+export function fmtShelfLeft(shelvedUntil: string, now: number): string {
+  const mins = Math.ceil((Date.parse(shelvedUntil) - now) / 60_000);
+  if (!(mins > 0)) return 'less than 1 min left';
+  if (mins < 60) return `${mins} min left`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h >= 24) return `${Math.floor(h / 24)} d${h % 24 ? ` ${h % 24} h` : ''} left`;
+  return `${h} h${m ? ` ${m} min` : ''} left`;
+}
+
 // ------------------------------------------------------------------------------------------- periods
 
 export type HistoryPeriodId =
@@ -326,6 +364,8 @@ export interface ToolbarState {
   period: HistoryPeriodId;
   pageSize: 10 | 25 | 50 | 100;
   deviceIds: readonly string[];
+  /** Show only the shelved alarms (the "Shelved (N)" chip); absent or false = the page's own list. */
+  shelvedOnly?: boolean;
 }
 /** Device filter for a source selection that has no meters: matches nothing. */
 export const NO_DEVICE = '__none__';
@@ -357,6 +397,7 @@ export function buildListQuery(
   if (t.category) q.category = t.category;
   if (t.q.trim()) q.q = t.q.trim();
   if (t.deviceIds.length) q.deviceId = t.deviceIds.join(',');
+  if (t.shelvedOnly) q.shelved = 'only';
   if (page.id === 'history') {
     const from = historyFrom(t.period, now);
     q.from = from === null ? ALL_AVAILABLE_FROM : new Date(from).toISOString();

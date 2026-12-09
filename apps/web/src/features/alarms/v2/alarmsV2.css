@@ -550,3 +550,59 @@
     position: relative;
   }
 }
+
+/* Shelve (B2.6b): the remaining time under a shelved row's state, and the reason line of a disabled Shelve. */
+.alarms-tbl .alarms-shelf {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.alarms-drawer .alarms-shelf-why {
+  align-self: center;
+}
+.alarms-drawer footer .alarms-err {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--bad-text);
+  font-size: 12.5px;
+}
+.alarms-shelvedlg label {
+  display: block;
+  margin-top: 8px;
+}
+.alarms-shelvedlg label > span {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+/* The pressed Shelved chip has no priority letter: its text is ink, so it keeps 4.5:1 on the brand tint. */
+.alarms-wrap .alarms-chip.shelf.on {
+  color: var(--ink);
+}
+/* The row menu trigger sits over the end of the message cell and takes no width or height from the row, so the table
+   keeps the mockup's columns and row height. The message text wraps before it (max-width, which adds nothing to the column's width). Its menu opens just below it. */
+.alarms-tbl td.alarms-msg {
+  position: relative;
+}
+.alarms-tbl td.alarms-msg .alarms-msgbtn {
+  max-width: calc(100% - 28px);
+}
+.alarms-tbl td.alarms-msg .q-wrap {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+}
+.alarms-tbl td.alarms-msg .q-btn.sm {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
+}
+.alarms-tbl td.alarms-msg .q-menu {
+  top: 24px;
+}

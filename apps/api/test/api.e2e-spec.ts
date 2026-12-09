@@ -42,6 +42,7 @@ describe('API e2e', () => {
       status: 'ok',
       db: 'up',
       live: 'down',
+      loginLimiter: 'db',
       version: expect.any(String),
       alarmWrites: {
         queued: expect.any(Number),
@@ -156,6 +157,7 @@ describe('API e2e with unreachable database', () => {
       status: 'degraded',
       db: 'down',
       live: 'down',
+      loginLimiter: 'memory',
       version: expect.any(String),
       alarmWrites: {
         queued: expect.any(Number),
