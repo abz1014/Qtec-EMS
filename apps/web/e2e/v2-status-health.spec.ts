@@ -23,14 +23,15 @@ test.describe('v2 status table system health', () => {
       // the card is the mockup's: no health columns
       await expect(card.getByRole('columnheader', { name: /Comm alarm/ })).toHaveCount(0);
       await card.getByRole('button', { name: 'Maximize' }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByRole('columnheader', { name: /Comm alarm/ })).toBeVisible();
-      await expect(dialog.getByRole('columnheader', { name: /Stale alarm/ })).toBeVisible();
+      // the dialog repeats the table as plain data under the live one: assert on the live table
+      const dialog = page.getByRole('dialog').locator('.pl-tbl');
+      await expect(dialog.getByRole('columnheader', { name: /Sort by Comm alarm/ })).toBeVisible();
+      await expect(dialog.getByRole('columnheader', { name: /Sort by Stale alarm/ })).toBeVisible();
       // every state is a word: a cell reads Open, Clear or a dash
       const cells = dialog.locator('td[data-k="comm"], td[data-k="stale"]');
       await expect(cells.first()).toHaveText(/^(Open|Clear|—)$/);
       const res = await new AxeBuilder({ page }).analyze();
-      expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+      expect(res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
     });
   }
 });
