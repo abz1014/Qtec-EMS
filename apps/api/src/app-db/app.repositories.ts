@@ -143,14 +143,14 @@ export interface AuditFilter {
   actor?: string;
   targetType?: string;
   targetId?: string;
-  /** Keyset cursor: only rows with id < beforeId. */
+  /** Keyset cursor: only rows strictly after row `beforeId` in (time DESC, id DESC) order. */
   beforeId?: string;
   limit: number;
 }
 
 export abstract class AuditRepository {
   abstract record(event: AuditEvent): Promise<void>;
-  /** Newest first (id descending), keyset paged by `beforeId`. */
+  /** Newest first by event time (ties: id descending), keyset paged by `beforeId`. */
   abstract list(filter: AuditFilter): Promise<AuditRecord[]>;
 }
 
