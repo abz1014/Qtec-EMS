@@ -93,6 +93,28 @@ test.describe('incidents v2', () => {
     await expect(msg).toBeFocused();
   });
 
+  test('the incident drawer acknowledges for an operator and is disabled for a viewer', async ({
+    page,
+  }) => {
+    await page.goto(`/alarms/incidents/${OFF_ID}?${OFF}&mockRole=operator`);
+    await page.locator('.inc-tbl .alarms-msgbtn').first().click();
+    const ack = page.getByRole('dialog', { name: /No response from meter/ }).getByRole('button', {
+      name: 'Acknowledge',
+    });
+    await expect(ack).toBeVisible();
+    await expect(ack).not.toHaveAttribute('aria-disabled', 'true');
+    await ack.click();
+    await expect(page.getByRole('dialog', { name: 'Acknowledge alarm' })).toBeVisible();
+
+    await page.goto(`/alarms/incidents/${OFF_ID}?${OFF}&mockRole=viewer`);
+    await page.locator('.inc-tbl .alarms-msgbtn').first().click();
+    const off = page.getByRole('dialog', { name: /No response from meter/ }).getByRole('button', {
+      name: 'Acknowledge',
+    });
+    await expect(off).toHaveAttribute('aria-disabled', 'true');
+    await expect(off).toHaveAttribute('title', 'Operators can acknowledge alarms');
+  });
+
   test('the drawer of a fixture alarm links to its incident', async ({ page }) => {
     await page.goto(`/alarms/active?${Q}`);
     await page.locator('.alarms-tbl tbody tr[data-id]').first().getByRole('button').first().click();

@@ -1,8 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IncidentDetailDto, IncidentDto } from '@qtech-ems/contracts';
+import { AuthProvider } from '@/app/auth';
+import { backend } from '@/features/setup/testBackend';
 import { alarmsV2Api } from '../api';
 import { alarm } from '../testData';
 import { incidentsApi } from './api';
@@ -28,14 +30,16 @@ const inc = (n: number, over: Partial<IncidentDto> = {}): IncidentDto => ({
   ...over,
 });
 
-const wrap = (ui: React.ReactNode) =>
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <MemoryRouter>{ui}</MemoryRouter>
+const wrap = (ui: React.ReactNode, role: 'operator' | 'viewer' = 'operator') => {
+  const { qc } = backend(role);
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuthProvider>{ui}</AuthProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
+};
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -86,5 +90,53 @@ describe('IncidentDetail partial failure', () => {
     wrap(<IncidentDetail id="inc-1" />);
     expect(await screen.findByText('1 of 3 alarms could not be loaded.')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3)); // header + 2
+  });
+});
+
+describe('IncidentDetail acknowledge', () => {
+  const open = async (role: 'operator' | 'viewer') => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({
+      ...inc(1),
+      alarmIds: ['a1'],
+    });
+    vi.spyOn(alarmsV2Api, 'detail').mockImplementation(async (id) => ({
+      alarm: alarm({ id, deviceId: 'd1', deviceName: 'Unit 1', revision: 3 }),
+      transitions: [],
+      rule: null,
+      incident: null,
+    }));
+    wrap(<IncidentDetail id="inc-1" />, role);
+    await screen.findByRole('table');
+    fireEvent.click(document.querySelector('.alarms-msgbtn')!);
+  };
+
+  it('an operator acknowledges from the drawer', async () => {
+    const ack = vi.spyOn(alarmsV2Api, 'ack').mockResolvedValue(undefined as never);
+    await open('operator');
+    const btn = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Acknowledge',
+    });
+    expect(btn).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(btn);
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Acknowledge alarm' })).getByRole('button', {
+        name: 'Acknowledge',
+      }),
+    );
+    await waitFor(() => expect(ack).toHaveBeenCalledWith('a1', 3, undefined));
+  });
+
+  it('a viewer sees Acknowledge disabled with the reason', async () => {
+    const ack = vi.spyOn(alarmsV2Api, 'ack').mockResolvedValue(undefined as never);
+    await open('viewer');
+    const btn = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Acknowledge',
+    });
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
+    expect(btn).toHaveAttribute('title', 'Operators can acknowledge alarms');
+    expect(btn).toHaveAccessibleDescription('Operators can acknowledge alarms');
+    fireEvent.click(btn);
+    expect(screen.queryByRole('dialog', { name: 'Acknowledge alarm' })).toBeNull();
+    expect(ack).not.toHaveBeenCalled();
   });
 });

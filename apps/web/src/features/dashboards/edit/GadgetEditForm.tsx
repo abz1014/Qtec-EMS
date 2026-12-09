@@ -215,7 +215,10 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
           })}
           <fieldset className="ed-sources">
             <legend>Sources</legend>
-            <p className="q-hint">Leave empty to read every enabled meter.</p>
+            <p className="q-hint">
+              Leave empty to use the site total (lists of meters, such as meters online and events,
+              cover every enabled meter).
+            </p>
             {isBalanceType(draft.type) && hierarchy ? (
               // A balance needs a metered total: supply and transformer nodes are not offered.
               <SourcesPickerView

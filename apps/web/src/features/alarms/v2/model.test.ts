@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { countAlarmsAd3 } from '@/shared/alarms';
+import { countAlarmsAd3, isCountedAd3 } from '@/shared/alarms';
 import { alarm } from './testData';
 import {
   ackProblem,
   alarmMessage,
   areaOf,
   buildListQuery,
+  canShelveAlarm,
   csvRows,
   dailyCounts,
   DEFAULT_TOOLBAR,
   fmtDateTime,
   fmtDuration,
   fmtOccurrences,
+  fmtShelfLeft,
+  isShelved,
   fmtValueVsLimit,
   groupByPriority,
   ALL_AVAILABLE_FROM,
@@ -333,5 +336,41 @@ describe('grouping, daily counts, ack messages, CSV', () => {
       '216.2 V vs 218.5 V',
       'ongoing 7.7 h',
     ]);
+  });
+});
+
+describe('shelve helpers (B2.6b)', () => {
+  const now = Date.parse('2026-12-03T10:00:00Z');
+  it('isShelved is true only while the shelf end is ahead', () => {
+    expect(isShelved({ shelvedUntil: null }, now)).toBe(false);
+    expect(isShelved({ shelvedUntil: '2026-12-03T09:59:00Z' }, now)).toBe(false);
+    expect(isShelved({ shelvedUntil: '2026-12-03T10:30:00Z' }, now)).toBe(true);
+  });
+  it('a shelved alarm never counts (AD-B3, the shared helper)', () => {
+    const a = { priority: 'high', state: 'active', acknowledgedAt: null };
+    expect(isCountedAd3(a, now)).toBe(true);
+    expect(isCountedAd3({ ...a, shelvedUntil: '2026-12-03T10:30:00Z' }, now)).toBe(false);
+  });
+  it('fmtShelfLeft reads minutes, hours and days', () => {
+    const at = (min: number) => new Date(now + min * 60_000).toISOString();
+    expect(fmtShelfLeft(at(30), now)).toBe('30 min left');
+    expect(fmtShelfLeft(at(29.5), now)).toBe('30 min left');
+    expect(fmtShelfLeft(at(0.2), now)).toBe('1 min left');
+    expect(fmtShelfLeft(at(-1), now)).toBe('less than 1 min left');
+    expect(fmtShelfLeft(at(60), now)).toBe('1 h left');
+    expect(fmtShelfLeft(at(125), now)).toBe('2 h 5 min left');
+    expect(fmtShelfLeft(at(1440), now)).toBe('1 d left');
+  });
+  it('canShelveAlarm refuses a cleared and acknowledged alarm', () => {
+    expect(canShelveAlarm({ state: 'active', acknowledgedAt: 'x' })).toBe(true);
+    expect(canShelveAlarm({ state: 'cleared', acknowledgedAt: null })).toBe(true);
+    expect(canShelveAlarm({ state: 'cleared', acknowledgedAt: 'x' })).toBe(false);
+  });
+  it('the chip asks the API for shelved alarms only', () => {
+    const page = ALARMS_PAGES.find((p) => p.id === 'active')!;
+    expect(buildListQuery(page, DEFAULT_TOOLBAR, now).shelved).toBeUndefined();
+    expect(buildListQuery(page, { ...DEFAULT_TOOLBAR, shelvedOnly: true }, now).shelved).toBe(
+      'only',
+    );
   });
 });

@@ -1,20 +1,25 @@
 import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
+import { Menu, type MenuItem } from '@/design';
 import type { AlarmV2Dto } from './contract';
 import { LiveDuration } from './LiveDuration';
 import {
   NO_ACK_REASON,
   NO_ACK_REASON_ID,
+  NO_SHELVE_REASON,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
   alarmMessage,
   areaOf,
+  canShelveAlarm,
   fmtDateTime,
   fmtIsoDateTime,
   fmtOccurrences,
+  fmtShelfLeft,
   fmtValueVsLimit,
   groupByPriority,
   isAcked,
+  isShelved,
   kindLabel,
   trendWindowHref,
 } from './model';
@@ -24,7 +29,11 @@ export interface AlarmTableProps {
   now: number;
   grouped?: boolean;
   canAck: boolean;
+  /** `alarms.shelve`: without it the Shelve item of the row menu stays, disabled, with the reason. */
+  canShelve: boolean;
   onAck: (a: AlarmV2Dto) => void;
+  onShelve: (a: AlarmV2Dto) => void;
+  onUnshelve: (a: AlarmV2Dto) => void;
   onOpen: (a: AlarmV2Dto) => void;
   onTrend: (href: string) => void;
 }
@@ -46,7 +55,10 @@ function Row({
   a,
   now,
   canAck,
+  canShelve,
   onAck,
+  onShelve,
+  onUnshelve,
   onOpen,
   onTrend,
 }: Omit<AlarmTableProps, 'items' | 'grouped'> & { a: AlarmV2Dto }) {
@@ -54,6 +66,28 @@ function Row({
   const acked = isAcked(a);
   const href = trendWindowHref(a, 'row', now);
   const startMs = Date.parse(a.startedAt);
+  const shelved = isShelved(a, now);
+  const menu: MenuItem[] = shelved
+    ? [
+        {
+          id: 'unshelve',
+          label: 'Unshelve',
+          onSelect: () => onUnshelve(a),
+          disabledReason: canShelve ? undefined : NO_SHELVE_REASON,
+        },
+      ]
+    : [
+        {
+          id: 'shelve',
+          label: 'Shelve...',
+          onSelect: () => onShelve(a),
+          disabledReason: !canShelve
+            ? NO_SHELVE_REASON
+            : canShelveAlarm(a)
+              ? undefined
+              : 'Cleared and acknowledged: nothing to shelve',
+        },
+      ];
   return (
     <tr data-id={a.id}>
       <td>
@@ -68,6 +102,14 @@ function Row({
         <span className={`alarms-st ${active ? 'active' : 'cleared'}`}>
           {active ? 'Active' : 'Cleared'}
         </span>
+        {shelved && a.shelvedUntil && (
+          <span
+            className="alarms-shelf"
+            title={`Shelved until ${fmtIsoDateTime(a.shelvedUntil)}${a.shelvedBy ? ` by ${a.shelvedBy}` : ''}${a.shelveNote ? `: ${a.shelveNote}` : ''}`}
+          >
+            Shelved, {fmtShelfLeft(a.shelvedUntil, now)}
+          </span>
+        )}
       </td>
       <td>
         {acked ? (
@@ -117,6 +159,12 @@ function Row({
         >
           {alarmMessage(a)}
         </button>
+        <Menu
+          icon="⋯"
+          alignEnd
+          label={`More actions for ${alarmMessage(a)}, ${a.deviceName ?? 'system'}`}
+          items={menu}
+        />
       </td>
       <td className="alarms-nw">{fmtValueVsLimit(a)}</td>
       <td className="alarms-nw">
