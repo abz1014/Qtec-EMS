@@ -1,7 +1,7 @@
 /**
  * Report template 3, Power Factor (B5.4t). Per period, PF = kWh / sqrt(kWh^2 + kvarh^2) from the active and the
- * reactive energy the energy service reports for the same meters. The average is weighted by energy (a period that
- * used more energy counts for more), never the plain mean of the periods. No cost.
+ * reactive energy the energy service reports for the same meters. The average is the aggregate PF of the period
+ * (total kWh against total kvarh), never the plain mean of the periods. No cost.
  */
 import type { EnergyBucket, NodeEnergy, ReportModel, ReportParams } from '@qtech-ems/contracts';
 import { siteParts } from '@qtech-ems/contracts';
@@ -57,18 +57,23 @@ export function powerFactor(kwh: number | null, kvarh: number | null): number | 
   return apparent > 0 ? kwh / apparent : null;
 }
 
-/** Average PF weighted by energy: sum(pf x kWh) / sum(kWh) over the periods that have both. */
-export function weightedPowerFactor(
-  periods: readonly { kwh: number | null; pf: number | null }[],
+/**
+ * The aggregate PF of the period, as utilities bill it: sum(kWh) / sqrt(sum(kWh)^2 + sum(kvarh)^2) over the
+ * periods that have both energies. It is not the plain mean of the periods' PF.
+ */
+export function aggregatePowerFactor(
+  periods: readonly { kwh: number | null; kvarh: number | null }[],
 ): number | null {
-  let num = 0;
-  let den = 0;
+  let kwh = 0;
+  let kvarh = 0;
+  let any = false;
   for (const p of periods) {
-    if (p.pf === null || p.kwh === null || !(p.kwh > 0)) continue;
-    num += p.pf * p.kwh;
-    den += p.kwh;
+    if (p.kwh === null || p.kvarh === null) continue;
+    kwh += p.kwh;
+    kvarh += p.kvarh;
+    any = true;
   }
-  return den > 0 ? num / den : null;
+  return any ? powerFactor(kwh, kvarh) : null;
 }
 
 type Series = Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>;
@@ -151,7 +156,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       bins = trimTrailingEmpty(bins, (b) => b.kwh !== null);
 
       const withPf = bins.filter((b) => b.pf !== null);
-      const avg = weightedPowerFactor(bins);
+      const avg = aggregatePowerFactor(bins);
       const lowest = withPf.reduce<(typeof bins)[number] | null>(
         (m, b) => (m === null || (b.pf as number) < (m.pf as number) ? b : m),
         null,
@@ -191,7 +196,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
             label: 'Average power factor',
             value: avg === null ? '—' : kwhText(round3(avg), 3),
             unit: '',
-            note: 'Weighted by energy',
+            note: 'Total energy against total reactive energy',
           },
           {
             label: 'Lowest period',

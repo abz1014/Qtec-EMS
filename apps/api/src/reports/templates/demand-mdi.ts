@@ -93,7 +93,9 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
           );
           const p = pickPeak(st.stats);
           for (const u of p.badUnits)
-            badUnits.add(`Meter "${t.d}": demand ${u} is not W, kW or MW`);
+            badUnits.add(
+              `Meter "${scope.deviceNames.get(t.d) ?? t.d}": demand ${u} is not W, kW or MW`,
+            );
           return { kw: p.kw, at: p.at } satisfies PeakCell;
         } catch (e) {
           throwIfAborted(signal);

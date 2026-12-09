@@ -1,6 +1,11 @@
 import { ReportModelSchema, type ReportParams } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
-import { pfThreshold, powerFactor, powerFactorTemplate, weightedPowerFactor } from './power-factor';
+import {
+  pfThreshold,
+  powerFactor,
+  powerFactorTemplate,
+  aggregatePowerFactor,
+} from './power-factor';
 import { fakePorts, hangingPorts, params, type Counters } from './template.fixtures';
 
 const run = (
@@ -30,21 +35,21 @@ describe('Power Factor template', () => {
     expect(powerFactor(0, 5)).toBe(0);
   });
 
-  it('two periods with different kWh give the energy-weighted mean, not the plain mean', async () => {
+  it('the average is the aggregate PF of the period (total kWh against total kvarh), not the plain mean', async () => {
     const m = await run([], TWO);
     ReportModelSchema.parse(m);
     const pf2 = 300 / Math.hypot(300, 300);
-    const weighted = (1 * 100 + pf2 * 300) / 400;
     const plain = (1 + pf2) / 2;
-    expect(weighted).not.toBeCloseTo(plain, 2);
-    expect(kpi(m, 'Average power factor').value).toBe(weighted.toFixed(3));
+    expect(kpi(m, 'Average power factor').value).toBe('0.800');
     expect(kpi(m, 'Average power factor').value).not.toBe(plain.toFixed(3));
     expect(
-      weightedPowerFactor([
-        { kwh: 100, pf: 1 },
-        { kwh: 300, pf: pf2 },
+      aggregatePowerFactor([
+        { kwh: 100, kvarh: 0 },
+        { kwh: 300, kvarh: 300 },
+        { kwh: null, kvarh: 5 },
       ]),
-    ).toBeCloseTo(weighted, 12);
+    ).toBeCloseTo(0.8, 12);
+    expect(aggregatePowerFactor([{ kwh: null, kvarh: null }])).toBeNull();
   });
 
   it('columns, lowest period and periods below the threshold', async () => {

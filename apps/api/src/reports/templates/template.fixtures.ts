@@ -72,6 +72,15 @@ export function siteHierarchy(): HierarchyResponse {
   };
 }
 
+/** The site plus D6, a disabled meter that is not placed in the tree (the adapter lists it under `retired`). */
+export function siteWithUnplacedRetired(): HierarchyResponse {
+  const h = siteHierarchy();
+  return {
+    ...h,
+    retired: [...h.retired, { id: 'D6', name: 'Scrapped meter', enabled: false, nodeId: '' }],
+  };
+}
+
 /** A hierarchy with no Total meter at the site, so the site total is a sum of its meters. */
 export function sumSiteHierarchy(): HierarchyResponse {
   const h = siteHierarchy();

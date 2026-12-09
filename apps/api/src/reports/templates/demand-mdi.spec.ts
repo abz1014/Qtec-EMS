@@ -8,6 +8,7 @@ import {
   fakePorts,
   hangingPorts,
   params,
+  siteWithUnplacedRetired,
   type DemandSample,
 } from './template.fixtures';
 
@@ -157,5 +158,57 @@ describe('Demand / MDI template', () => {
     const t0 = Date.now();
     expect(await p).toBeInstanceOf(ReportError);
     expect(Date.now() - t0).toBeLessThan(200);
+  });
+
+  it('validates device sources: an unknown or other-site id is an error', async () => {
+    for (const src of [
+      { kind: 'device' as const, id: 'D_OTHER_SITE' },
+      { kind: 'node' as const, id: 'nope' },
+    ])
+      await expect(run([src])).rejects.toThrow(ReportError);
+    await expect(run([{ kind: 'device', id: 'D_OTHER_SITE' }])).rejects.toThrow(
+      'A selected meter no longer exists.',
+    );
+  });
+
+  it('an unplaced retired device in a mix adds nothing; alone it shows its own peak with a note', async () => {
+    const h = siteWithUnplacedRetired();
+    const s = { ...samples, D6: demandSamples([{ dayIndex: 0, minute: 5, kw: 177 }]) };
+    const go = (sources: ReportParams['sources']) =>
+      demandMdiTemplate().build(
+        fakePorts({ hierarchy: h, samples: s }),
+        params({ template: 'demand_mdi', sources }),
+        new AbortController().signal,
+      );
+    const mix = await go([
+      { kind: 'node', id: 'm3' },
+      { kind: 'device', id: 'D6' },
+    ]);
+    const m3 = await go([{ kind: 'node', id: 'm3' }]);
+    expect(mix.table.rows).toEqual(m3.table.rows);
+    expect(mix.notes.some((n) => n.includes('Scrapped meter') && n.includes('not counted'))).toBe(
+      true,
+    );
+    const sole = await go([{ kind: 'device', id: 'D6' }]);
+    expect(sole.table.rows[0]![1]).toBe(177);
+    expect(sole.notes.some((n) => n.includes('Scrapped meter') && n.includes('own history'))).toBe(
+      true,
+    );
+  });
+
+  it('names the meter, not its id, in the bad-unit note', async () => {
+    const ports = fakePorts({ samples });
+    const orig = ports.stats;
+    ports.stats = async (...a) => {
+      const r = await orig(...a);
+      return { stats: r.stats.map((e) => ({ ...e, unit: 'kVA' })) };
+    };
+    const m = await demandMdiTemplate().build(
+      ports,
+      params({ template: 'demand_mdi' }),
+      new AbortController().signal,
+    );
+    expect(m.notes.some((n) => n.startsWith('Meter "Main incomer"'))).toBe(true);
+    expect(m.notes.some((n) => n.includes('D_TOT'))).toBe(false);
   });
 });

@@ -406,10 +406,27 @@ export function resolveScope(h: HierarchyResponse, refs: ReportParams['sources']
     };
   };
 
+  const placedIds = new Set(nodes.map((n) => n.deviceId).filter(Boolean));
+  const unassignedIds = new Set(h.unassigned.map((d) => d.id));
+  // Server-side validation: a source must exist in this site's hierarchy (never trust the request).
+  for (const id of requested) {
+    if (id.startsWith(UNASSIGNED_PREFIX)) {
+      const dev = id.slice(UNASSIGNED_PREFIX.length);
+      if (!unassignedIds.has(dev) && !(retired.has(dev) && !placedIds.has(dev)))
+        throw new ReportError('A selected meter no longer exists.');
+    } else if (!byId.has(id)) throw new ReportError('A selected node no longer exists.');
+  }
+
   const sources = selection.map((id): ScopeSource => {
     if (id.startsWith(UNASSIGNED_PREFIX)) {
       const dev = id.slice(UNASSIGNED_PREFIX.length);
-      return make(id, unassignedNames.get(dev) ?? dev, 'device', [dev]);
+      const name = deviceNames.get(dev) ?? dev;
+      if (retired.has(dev)) {
+        // A retired meter that is not placed: alone it shows its own history, in a mix it adds nothing.
+        if (alone) return make(id, name, 'device', [dev]);
+        return make(id, name, 'empty', [], { retiredExcluded: true });
+      }
+      return make(id, unassignedNames.get(dev) ?? name, 'device', [dev]);
     }
     const node = byId.get(id);
     if (!node) return make(id, id, 'unknown', []);
@@ -479,7 +496,9 @@ export type CostTile =
   | { state: 'value'; total: number; note: string }
   | { state: 'unset' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
-  | { state: 'na' };
+  | { state: 'na' }
+  /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
+  | { state: 'error' };
 
 export interface EnergyUsageInput {
   site: { id: string | null; name: string };
@@ -720,7 +739,11 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'unset' ? 'Set tariff in Setup' : 'Not available for unassigned meters',
+            cost.state === 'unset'
+              ? 'Set tariff in Setup'
+              : cost.state === 'error'
+                ? 'Cost not available right now'
+                : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -808,10 +831,10 @@ async function costTile(
       return { state: 'value', total: c.totals.total, note: '' };
     return { state: 'unset' };
   } catch (e) {
-    // A run that was stopped stays stopped; a cost that cannot be read leaves the tile on "Set tariff".
+    // A run that was stopped stays stopped; a cost that cannot be read says so.
     throwIfAborted(signal);
     if (e instanceof ReportError) throw e;
-    return { state: 'unset' };
+    return { state: 'error' };
   }
 }
 

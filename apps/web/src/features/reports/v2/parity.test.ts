@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
@@ -43,12 +43,11 @@ interface Golden {
   cases: GoldenCase[];
 }
 
-const golden = JSON.parse(
-  readFileSync(
-    resolve(__dirname, '../../../../../../packages/contracts/fixtures/report-energy-parity.json'),
-    'utf8',
-  ),
-) as Golden;
+const GOLDEN_PATH = resolve(
+  __dirname,
+  '../../../../../../packages/contracts/fixtures/report-energy-parity.json',
+);
+const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
 
 /** The page's own pipeline (`useEnergyReport`) for the golden's inputs. */
 function webResult(g: Golden, c: GoldenCase) {
@@ -108,6 +107,17 @@ function webResult(g: Golden, c: GoldenCase) {
       },
     },
   };
+}
+
+// `UPDATE_GOLDEN=1 pnpm vitest run src/features/reports/v2/parity.test.ts` regenerates the expected values of the
+// golden from this page's code (the inputs stay); review the diff, then the server spec must still pass.
+if (process.env.UPDATE_GOLDEN === '1') {
+  for (const c of golden.cases) c.expected = webResult(golden, c) as GoldenCase['expected'];
+  writeFileSync(
+    GOLDEN_PATH,
+    `${JSON.stringify(golden, null, 2)}
+`,
+  );
 }
 
 describe('Energy Usage parity with the server template (golden)', () => {

@@ -195,6 +195,34 @@ describe('Energy Usage template: missing data is a dash, never 0', () => {
   });
 });
 
+describe('Energy Usage template: cost port failure', () => {
+  it('says the cost is not available right now, not "Set tariff in Setup"', async () => {
+    const ports = fakePorts();
+    ports.cost = () => Promise.reject(new Error('db down'));
+    const m = await energyUsageTemplate().build(ports, params(), new AbortController().signal);
+    expect(m.kpis.find((k) => k.label === 'Energy cost')).toMatchObject({
+      value: '—',
+      note: 'Cost not available right now',
+    });
+  });
+});
+
+describe('Energy Usage template: source validation', () => {
+  it('rejects unknown meters and nodes with a readable error', async () => {
+    const go = (s: ReportParams['sources']) =>
+      energyUsageTemplate().build(
+        fakePorts(),
+        params({ sources: s }),
+        new AbortController().signal,
+      );
+    await expect(go([{ kind: 'device', id: 'D_OTHER_SITE' }])).rejects.toThrow(
+      'A selected meter no longer exists.',
+    );
+    await expect(go([{ kind: 'node', id: 'unassigned:D_OTHER' }])).rejects.toThrow(ReportError);
+    await expect(go([{ kind: 'node', id: 'gone' }])).rejects.toThrow(ReportError);
+  });
+});
+
 describe('Energy Usage template: period and buckets (site time)', () => {
   it('keeps a partial first month and never uses the estimate as the bucket list', () => {
     const from = Date.parse('2026-11-15T00:00:00+05:00');
