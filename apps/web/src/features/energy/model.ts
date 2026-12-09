@@ -1,3 +1,4 @@
+import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket, EnergyGrain } from '@/shared/api/types';
 import { fmtKwh, type Formatted } from '@/shared/lib/format';
 
@@ -235,11 +236,15 @@ export interface EnergyModel {
   flaggedBuckets: number;
 }
 
-/** Wh-family decimal string -> kWh. Falls back to energyKwh. null when unusable. */
+/**
+ * Counter-unit decimal string -> the k-unit (kWh, kvarh or kVAh), using the API's unit map. Falls back to
+ * energyKwh. null when the unit is unknown or the value unusable; never 0.
+ */
 export function bucketKwh(b: EnergyBucket, unit: string | null): number | null {
-  if (b.energy !== null && b.energy !== undefined && (unit === 'Wh' || unit === 'VARh')) {
+  const u = unit ? NODE_ENERGY_COUNTER_UNITS[unit] : undefined;
+  if (u && b.energy !== null && b.energy !== undefined) {
     const n = Number(b.energy);
-    if (Number.isFinite(n)) return n / 1000;
+    if (Number.isFinite(n)) return n * u[0];
   }
   if (typeof b.energyKwh === 'number' && Number.isFinite(b.energyKwh)) return b.energyKwh;
   return null;
