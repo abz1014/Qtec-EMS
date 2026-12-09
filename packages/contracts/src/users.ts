@@ -83,6 +83,7 @@ export const AUDIT_ACTIONS = [
   "logout",
   "session_revoke",
   "password_change",
+  "password_policy_rejected",
   "user_create",
   "user_update",
   "user_password_reset",
@@ -145,6 +146,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   logout: "Sign-out",
   session_revoke: "Session revoked",
   password_change: "Password changed",
+  password_policy_rejected: "Password refused by policy",
   user_create: "User created",
   user_update: "User updated",
   user_password_reset: "Password reset",
@@ -193,6 +195,7 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
       "logout",
       "session_revoke",
       "password_change",
+      "password_policy_rejected",
     ],
   },
   {
