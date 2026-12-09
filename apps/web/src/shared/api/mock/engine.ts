@@ -379,8 +379,9 @@ export function trend(
   const points: TrendPoint[] = [];
   const stride = 1;
   const cutoff = offlineSinceOf(id);
-  // daily buckets sample every 10 minutes to keep a year of them cheap
-  const subStep = step > 3_600_000 ? 600_000 : 60_000;
+  // daily buckets, and hourly ones over more than 3 days, sample every 10 minutes to keep a year of them cheap
+  // (the Annual dashboard reads 24 monthly demand buckets; at 1 minute they kept the page busy for 40 s)
+  const subStep = step > 3_600_000 || span > 3 * 86_400_000 ? 600_000 : 60_000;
   for (let t = Math.ceil(from / step) * step; t < to; t += step * stride) {
     // an offline meter has history up to the moment it stopped answering, and nothing after
     const down = (m: number) => inMockOutage(m) || (cutoff !== null && m >= cutoff);

@@ -78,12 +78,12 @@ test('acknowledge and Save view abort no alarm request', async ({ page }) => {
 // gadgets g1, g2, ..., and the card was keyed by that id alone, so the page kept the previous dashboard's cards (and
 // their period) for one render: the new gadget asked for the old period's data and abandoned that request in the
 // next render. The sweep leaves each page only when nothing is pending, so any abort is the navigation's own.
-// (Annual and Last 30 days are left out: the mock answers their 24 monthly demand reads so slowly that the
-// sweep would wait a minute for them. Their gadgets are the same cards.)
 const SWEEPS: Record<string, string[]> = {
   'plant-energy': [
     'status',
     'summary',
+    'annual',
+    'last30',
     'cost',
     'ranking',
     'heatmaps',
