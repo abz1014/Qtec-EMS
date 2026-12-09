@@ -117,4 +117,30 @@ describe.each(engines)('system setting repository contract: $name', ({ setup }) 
     await Promise.all([repo.put('race', { v: 1 }, null), repo.put('race', { v: 2 }, null)]);
     expect([1, 2]).toContain(((await repo.get('race'))?.value as { v: number }).v);
   });
+  it('putMany stores all keys in one transaction, or none when the 3rd fails', async () => {
+    await repo.putMany(
+      [
+        { key: 'pm_a', value: { v: 1 } },
+        { key: 'pm_b', value: { v: 2 } },
+      ],
+      'actor-2',
+    );
+    expect((await repo.get('pm_a'))?.value).toEqual({ v: 1 });
+    expect(await repo.get('pm_b')).toMatchObject({ value: { v: 2 }, updatedBy: 'actor-2' });
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular; // JSON.stringify throws while the 3rd key is written, after two writes
+    await expect(
+      repo.putMany(
+        [
+          { key: 'pm_a', value: { v: 10 } },
+          { key: 'pm_c', value: { v: 3 } },
+          { key: 'pm_d', value: circular },
+        ],
+        null,
+      ),
+    ).rejects.toThrow();
+    expect((await repo.get('pm_a'))?.value).toEqual({ v: 1 });
+    expect(await repo.get('pm_c')).toBeUndefined();
+    await expect(repo.putMany([{ key: 'pm_e', value: 5 }], null)).rejects.toThrow(TypeError);
+  });
 });

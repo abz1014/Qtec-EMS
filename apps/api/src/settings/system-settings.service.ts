@@ -51,14 +51,41 @@ export class SystemSettingsService {
   }
 
   /**
+   * Validate every entry, then store them all in ONE transaction (all or none) and invalidate the cache. No audit
+   * entry: the caller records one for the save. Throws 400 with the zod path on a bad value or unknown key.
+   */
+  async setMany(
+    entries: ReadonlyArray<{ key: SystemSettingKey; value: unknown }>,
+    actor: SystemSettingActor,
+  ): Promise<void> {
+    const rows: { key: string; value: { v: unknown } }[] = [];
+    for (const { key, value } of entries) {
+      if (!(SYSTEM_SETTING_KEYS as readonly string[]).includes(key)) {
+        throw new BadRequestException(`unknown system setting "${String(key)}"`);
+      }
+      const parsed = SYSTEM_SETTING_SCHEMAS[key].safeParse(value);
+      if (!parsed.success) throw new BadRequestException(`${key}: ${formatIssues(parsed.error)}`);
+      rows.push({ key, value: { v: parsed.data } });
+    }
+    const user = isRequest(actor) ? (actor.user ?? null) : actor;
+    try {
+      await this.repo.putMany(rows, user?.id ?? null);
+    } finally {
+      // a failed save may or may not have reached the database: never serve a stale cache entry for these keys
+      for (const r of rows) this.cache.delete(r.key);
+    }
+  }
+
+  /**
    * Validate, store, invalidate the cache and record `auditAction` once. Throws 400 with the zod
-   * path on a bad value or unknown key.
+   * path on a bad value or unknown key. `auditAction: null` stores without an audit entry: the caller records
+   * one for the whole save (SecuritySettingsService writes several keys under one entry).
    */
   async set<K extends SystemSettingKey>(
     key: K,
     value: SystemSettingValue<K>,
     actor: SystemSettingActor,
-    auditAction: AuditAction,
+    auditAction: AuditAction | null,
   ): Promise<SystemSettingValue<K>> {
     if (!(SYSTEM_SETTING_KEYS as readonly string[]).includes(key)) {
       throw new BadRequestException(`unknown system setting "${String(key)}"`);
@@ -70,12 +97,14 @@ export class SystemSettingsService {
     const user = isRequest(actor) ? (actor.user ?? null) : actor;
     await this.repo.put(key, { v: parsed.data }, user?.id ?? null);
     this.cache.delete(key);
-    await this.audit.record(isRequest(actor) ? actor : null, {
-      action: auditAction,
-      actor: user,
-      targetType: 'system_setting',
-      targetId: key,
-    });
+    if (auditAction) {
+      await this.audit.record(isRequest(actor) ? actor : null, {
+        action: auditAction,
+        actor: user,
+        targetType: 'system_setting',
+        targetId: key,
+      });
+    }
     return parsed.data as SystemSettingValue<K>;
   }
 }
