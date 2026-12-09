@@ -3,12 +3,16 @@ import { useGadgetCsv } from '@/design/gadget';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
 import { useActiveAlarmsByDevice } from '@/features/alarms/v2/hooks';
+import { useSystemHealthAlarms } from '@/features/diagrams/v2/comms/health/api';
+import { useActiveSite } from '@/shared/site';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { fmtSiteTime } from '@/shared/lib/time';
 import type { V2GadgetProps } from '../registry';
 import {
   buildStatus,
+  healthAlarmsByDevice,
+  type HealthMark,
   devicesBelow,
   dateTimeYear,
   sortStatus,
@@ -30,6 +34,14 @@ const seen = (r: StatusRow) => {
   const t = Date.parse(r.lastSeen);
   return r.state === 'offline' ? dateTimeYear(t) : fmtSiteTime(t, true);
 };
+
+const MARK_WORD: Record<'open' | 'ok', string> = { open: 'Open', ok: 'Clear' };
+
+const csvMark = (m: HealthMark | undefined) => (m ? MARK_WORD[m] : '');
+
+/** Maximize detail (DEV-014): text for every state, a dash when it is not known. */
+const mark = (m: HealthMark | undefined) =>
+  m ? <span className={`pl-mark ${m}`}>{MARK_WORD[m]}</span> : '—';
 
 const COLS: Col[] = [
   {
@@ -69,8 +81,14 @@ const COLS: Col[] = [
   },
 ];
 
+/** The two columns of the Maximize detail: the meter's open communication-loss and stale-value alarms. */
+const HEALTH_COLS: Col[] = [
+  { k: 'comm', h: 'Comm alarm', td: (r) => mark(r.comm) },
+  { k: 'stale', h: 'Stale alarm', td: (r) => mark(r.stale) },
+];
+
 /** Live meter status table: state, last seen, live values, kWh since PKT midnight, data quality, alarms. */
-export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
+export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
   const navigate = useNavigate();
   const [sort, setSort] = useState<{ key: StatusKey; dir: 1 | -1 }>({ key: 'name', dir: 1 });
   const devices = useDevices();
@@ -79,6 +97,20 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
   const health = useDataHealth();
   const today = useTodayEnergy();
   const alarms = useActiveAlarmsByDevice();
+  const { siteId } = useActiveSite();
+  // The card is the mockup's; the comm and stale state is read only for the Maximize detail.
+  const sysAlarms = useSystemHealthAlarms(siteId, maximized);
+  const cols = maximized ? [...COLS, ...HEALTH_COLS] : COLS;
+  const healthAlarms = useMemo(
+    () =>
+      !maximized || sysAlarms.isError || !sysAlarms.data
+        ? null
+        : {
+            byDevice: healthAlarmsByDevice(sysAlarms.data.items, sysAlarms.dataUpdatedAt),
+            partial: !!sysAlarms.data.nextCursor,
+          },
+    [maximized, sysAlarms.data, sysAlarms.isError, sysAlarms.dataUpdatedAt],
+  );
 
   const rows = useMemo(() => {
     if (!devices.data || !overview.data || alarms.isPending) return null;
@@ -107,6 +139,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
       health: health.data?.devices ?? [],
       parentOf,
       alarmsByDevice: alarms.isError || !alarms.data ? null : alarms.data,
+      healthAlarms,
     });
   }, [
     devices.data,
@@ -119,6 +152,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
     sources.groups,
     today,
     health.data,
+    healthAlarms,
   ]);
 
   const sorted = useMemo(() => (rows ? sortStatus(rows, sort.key, sort.dir) : []), [rows, sort]);
@@ -140,6 +174,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
               'kWh today',
               'Data quality %',
               'Active alarms',
+              ...(maximized ? ['Comm alarm', 'Stale alarm'] : []),
             ],
             rows: sorted.map((r) => [
               r.state,
@@ -154,11 +189,12 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
               csvNum(r.kWh, 0),
               csvNum(r.dq, 1),
               r.alarms ?? '',
+              ...(maximized ? [csvMark(r.comm), csvMark(r.stale)] : []),
             ]),
             filename: 'meter-status',
           }
         : null,
-    [rows, sorted],
+    [rows, sorted, maximized],
   );
   useGadgetCsv(csv);
 
@@ -187,11 +223,15 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
         <b>{on}</b> online &middot; <span className="pl-dot offline" />
         <b>{rows.length - on}</b> offline &middot; <span className="pl-dot alarm" />
         <b>{alarms.isError ? '—' : al}</b> in alarm <em>Live, updated {updated} (PKT)</em>
-        {(alarms.isError || health.isError) && (
+        {(alarms.isError || health.isError || (maximized && sysAlarms.isError)) && (
           <em role="alert">
             {' '}
             Unavailable:{' '}
-            {[alarms.isError && 'alarms', health.isError && 'data quality']
+            {[
+              alarms.isError && 'alarms',
+              health.isError && 'data quality',
+              maximized && sysAlarms.isError && 'comm and stale alarms',
+            ]
               .filter(Boolean)
               .join(', ')}
             .
@@ -202,7 +242,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
         <table className="pl-tbl">
           <thead>
             <tr>
-              {COLS.map((c) => {
+              {cols.map((c) => {
                 const active = sort.key === c.k;
                 return (
                   <th
@@ -244,7 +284,7 @@ export function DeviceStatusBody({ doc, sources }: V2GadgetProps) {
                     void navigate(`/diagrams/device/${encodeURIComponent(r.id)}`);
                 }}
               >
-                {COLS.map((c) => (
+                {cols.map((c) => (
                   <td key={c.k} className={c.num ? 'num' : ''} data-k={c.k}>
                     {c.td(r)}
                   </td>

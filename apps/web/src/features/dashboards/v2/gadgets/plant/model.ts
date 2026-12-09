@@ -19,6 +19,7 @@ import {
   type TrendPoint,
 } from '@qtech-ems/contracts';
 import { alignEnergy, sumBuckets, totalOf, toKw } from '@/features/dashboards/gadgets/model';
+import { isCountedAd3, type CountableAlarm } from '@/shared/alarms/counts';
 import type { Energy } from '@/shared/api/types';
 
 const DAY = 86_400_000;
@@ -524,6 +525,48 @@ export interface StatusRow {
   Hz: number | null;
   kWh: number | null;
   dq: number | null;
+  /**
+   * Maximize detail (DEV-014): an open communication-loss alarm on this meter. 'ok' = none, 'open' = one is open,
+   * null = not known (the alarm service failed, or the list is cut short and this meter is not in it): a dash.
+   */
+  comm?: HealthMark;
+  /** Maximize detail (DEV-014): an open stale-value alarm, as `comm`. */
+  stale?: HealthMark;
+}
+
+export type HealthMark = 'ok' | 'open' | null;
+
+/** The open system-health alarms of one meter. */
+export interface MeterHealthAlarms {
+  comm: boolean;
+  stale: boolean;
+}
+
+/** The alarm fields the System Health mapping reads (an `AlarmV2Dto` fits). */
+export interface HealthAlarmLike extends CountableAlarm {
+  kind: string;
+  deviceId: string | null;
+}
+
+/**
+ * Open communication-loss and stale-value alarms per meter, under the AD-B3 rule the Comms page and the H/M/L
+ * counters use (`isCountedAd3`): active, or cleared and not yet acknowledged; never info, suppressed or shelved.
+ * Alarms with no meter are left out. Only meters that have one are in the map.
+ */
+export function healthAlarmsByDevice(
+  items: readonly HealthAlarmLike[],
+  now: number,
+): Map<string, MeterHealthAlarms> {
+  const out = new Map<string, MeterHealthAlarms>();
+  for (const a of items) {
+    if (!a.deviceId || (a.kind !== 'comm_loss' && a.kind !== 'stale')) continue;
+    if (!isCountedAd3(a, now)) continue;
+    const m = out.get(a.deviceId) ?? { comm: false, stale: false };
+    if (a.kind === 'comm_loss') m.comm = true;
+    else m.stale = true;
+    out.set(a.deviceId, m);
+  }
+  return out;
 }
 
 type Reading = { value: number | null; quality: number } | undefined;
@@ -547,6 +590,11 @@ export interface StatusInput {
   parentOf: ReadonlyMap<string, string>;
   /** Active alarms per device; null when the alarm service failed (the column shows a dash, not 0). */
   alarmsByDevice: ReadonlyMap<string, number> | null;
+  /**
+   * Open comm-loss and stale alarms per device; null when the alarm service failed (the detail shows dashes).
+   * `partial` = the list was cut short, so a meter that is not in it is unknown, not clear.
+   */
+  healthAlarms?: { byDevice: ReadonlyMap<string, MeterHealthAlarms>; partial: boolean } | null;
 }
 
 /**
@@ -568,6 +616,10 @@ export function buildStatus(i: StatusInput): StatusRow[] {
         ? (phases as number[]).reduce((a, b) => a + b, 0) / 3
         : null);
     const live = <T>(x: T): T | null => (online ? x : null);
+    const ha = i.healthAlarms ?? null;
+    const mine = ha?.byDevice.get(d.id);
+    const mark = (open: boolean | undefined): HealthMark =>
+      !ha ? null : open ? 'open' : ha.partial ? null : 'ok';
     return {
       id: d.id,
       name: d.name,
@@ -583,14 +635,32 @@ export function buildStatus(i: StatusInput): StatusRow[] {
       Hz: live(good(v['freq'])),
       kWh: live(i.today?.get(d.id)?.kwh ?? o?.today_kwh ?? null),
       dq: hp.get(d.id) ?? null,
+      comm: mark(mine?.comm),
+      stale: mark(mine?.stale),
     };
   });
 }
 
 export type StatusKey =
-  'state' | 'name' | 'parent' | 'seen' | 'kw' | 'v' | 'a' | 'pf' | 'hz' | 'kwh' | 'dq' | 'al';
+  | 'state'
+  | 'name'
+  | 'parent'
+  | 'seen'
+  | 'kw'
+  | 'v'
+  | 'a'
+  | 'pf'
+  | 'hz'
+  | 'kwh'
+  | 'dq'
+  | 'al'
+  | 'comm'
+  | 'stale';
 
 const STATE_RANK: Record<MeterTone, number> = { alarm: 0, offline: 1, online: 2 };
+
+const markRank = (m: HealthMark | undefined): number | null =>
+  m === 'open' ? 0 : m === 'ok' ? 1 : null;
 
 /** Sort value of a column; null sorts last in both directions. */
 export function statusSortValue(r: StatusRow, k: StatusKey): string | number | null {
@@ -619,6 +689,10 @@ export function statusSortValue(r: StatusRow, k: StatusKey): string | number | n
       return r.dq;
     case 'al':
       return r.alarms;
+    case 'comm':
+      return markRank(r.comm);
+    case 'stale':
+      return markRank(r.stale);
   }
 }
 
