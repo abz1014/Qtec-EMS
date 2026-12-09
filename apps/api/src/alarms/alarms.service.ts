@@ -70,6 +70,12 @@ export interface AckWho {
   actorId: string | null;
 }
 
+/** Result of a shelve or unshelve: `already` = an unshelve of an alarm that was not shelved. */
+export type ShelveFailure =
+  { kind: 'conflict'; currentRevision: number } | { kind: 'not_shelvable' };
+export type ShelveOutcome =
+  { kind: 'ok' | 'already'; alarm: AlarmV2Dto; record: AlarmInstanceRecord } | ShelveFailure;
+
 /** W5 history filters (the v1 screens). */
 export interface W5HistoryFilter {
   siteId: string;
@@ -348,5 +354,44 @@ export class AlarmsService {
       results.push(await this.result(id, o));
     }
     return { response: { acked: acked.length, results }, acked };
+  }
+
+  // ------------------------------------------------------------------------------------------------ shelve
+
+  private async shelvedView(
+    id: string,
+  ): Promise<{ alarm: AlarmV2Dto; record: AlarmInstanceRecord }> {
+    const record = await this.get(id);
+    const [alarm] = await this.toDtos(record.siteId, [record]);
+    return { alarm: alarm!, record };
+  }
+
+  /**
+   * Shelve one live alarm for `minutes` (AD-B3: it leaves the counts and every view but `all`). The engine owns the
+   * change and its write goes through the engine queue. `expected` = If-Match revision (null = no check).
+   */
+  async shelve(
+    id: string,
+    who: AckWho,
+    minutes: number,
+    note: string,
+    expected: number | null,
+  ): Promise<ShelveOutcome> {
+    await this.host.settle([id]);
+    const before = await this.get(id);
+    if (expected !== null && before.revision !== expected) {
+      return { kind: 'conflict', currentRevision: before.revision };
+    }
+    if (!(await this.host.applyShelve(id, who, minutes, note))) return { kind: 'not_shelvable' };
+    return { kind: 'ok', ...(await this.shelvedView(id)) };
+  }
+
+  /** Clears the shelf. `already` (nothing to do, nothing audited) when the alarm is not shelved. */
+  async unshelve(id: string, who: AckWho): Promise<ShelveOutcome> {
+    await this.host.settle([id]);
+    await this.get(id);
+    const done = await this.host.applyUnshelve(id, who);
+    const view = await this.shelvedView(id);
+    return done ? { kind: 'ok', ...view } : { kind: 'already', ...view };
   }
 }

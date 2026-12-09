@@ -131,6 +131,8 @@ interface Meta {
   ruleRevision: number;
   nominal?: number;
   ack: LiveMeta['ack'];
+  /** Display name of the operator whose shelve or unshelve is being stored (read once by the queued write). */
+  actorName?: string;
   /** Row of the previous, cleared-and-unacknowledged occurrence of this key: closed once this pick-up is stored. */
   supersedes?: string;
   /** Last extreme queued as a history row (the deadband of the next one is measured from it). */
@@ -960,6 +962,44 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.handle(this.engine.ack(key, at, actor.actorId, note), true);
   }
 
+  /**
+   * Shelves a live alarm for an operator (B2.6a1). The engine applies it (counts, frame, `shelve` transition) and the
+   * write goes through the queue like every engine change; `flush` waits for it. False when the alarm is not live or
+   * cannot be shelved (cleared and acknowledged, or suppressed).
+   */
+  async applyShelve(
+    alarmId: string,
+    actor: { by: string; actorId: string | null },
+    minutes: number,
+    note: string,
+  ): Promise<boolean> {
+    const key = this.idToKey.get(alarmId);
+    const m = key ? this.meta.get(key) : undefined;
+    if (!key || !m) return false;
+    const out = this.engine.shelve(key, minutes, this.now(), actor.actorId, note);
+    if (!out.ok) return false;
+    m.actorName = actor.by;
+    this.handle(out);
+    await this.flush();
+    return true;
+  }
+
+  /** Clears the shelf of a live alarm for an operator. False when it was not shelved (nothing changes). */
+  async applyUnshelve(
+    alarmId: string,
+    actor: { by: string; actorId: string | null },
+  ): Promise<boolean> {
+    const key = this.idToKey.get(alarmId);
+    const m = key ? this.meta.get(key) : undefined;
+    if (!key || !m) return false;
+    const out = this.engine.unshelve(key, this.now(), actor.actorId);
+    if (!out.ok) return false;
+    m.actorName = actor.by;
+    this.handle(out);
+    await this.flush();
+    return true;
+  }
+
   // ------------------------------------------------------------------------------------------ output
 
   /** Applies engine output: stores the commands (unless `persisted`) and publishes the frames. */
@@ -1148,25 +1188,31 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           );
         });
         break;
-      case 'shelve':
+      case 'shelve': {
+        const by = m.actorName ?? t.actorId ?? 'system';
+        m.actorName = undefined;
         this.enqueueState(id, 'shelve', `shelve ${key}`, async () => {
           await this.instances.shelve(this.meta.get(key)?.id ?? id, {
             until: new Date(s.shelvedUntil ?? t.at),
-            by: t.actorId ?? 'system',
+            by,
             note: t.note ?? '',
             actorId: t.actorId ?? null,
             at: new Date(t.at),
           });
         });
         break;
-      case 'unshelve':
+      }
+      case 'unshelve': {
+        const by = m.actorName ?? null;
+        m.actorName = undefined;
         this.enqueueState(id, 'unshelve', `unshelve ${key}`, async () => {
           await this.instances.unshelve(this.meta.get(key)?.id ?? id, new Date(t.at), {
-            by: null,
+            by,
             actorId: t.actorId ?? null,
           });
         });
         break;
+      }
       case 'extreme': {
         const value = s.extremeValue;
         if (value === null) break;

@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   Headers,
   NotFoundException,
@@ -19,6 +20,7 @@ import {
   AckRequestSchema,
   AlarmListQuerySchema,
   BulkAckRequestSchema,
+  ShelveRequestSchema,
 } from '@qtech-ems/contracts';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
@@ -27,7 +29,7 @@ import { QueryReader } from '../common/query-reader';
 import { formatIssues } from '../common/zod';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { idParam, optionalIfMatch, whoAcks } from './alarm-http';
-import { AlarmsService } from './alarms.service';
+import { AlarmsService, type ShelveFailure } from './alarms.service';
 
 /**
  * Alarms (v2). `GET /alarms` is the list with the views, `/alarms/active` and `/alarms/history` keep the W5
@@ -178,5 +180,78 @@ export class AlarmsController {
       });
     }
     return result.alarm;
+  }
+
+  private shelveFailure(o: ShelveFailure): never {
+    if (o.kind === 'conflict') {
+      throw new ConflictException({
+        message: `alarm was changed by someone else (current revision ${o.currentRevision}); reload and retry`,
+        details: { currentRevision: o.currentRevision },
+      });
+    }
+    throw new ConflictException(
+      'alarm is cleared and acknowledged (or suppressed): nothing to shelve',
+    );
+  }
+
+  /**
+   * Shelve (`alarms.shelve`): the alarm leaves the counts until the time is up or it is unshelved (AD-B3). The body
+   * is `{minutes (5 to 1440), note}`; `If-Match: <revision>` is optional, a stale one answers 409.
+   */
+  @Post(':id/shelve')
+  @Requires('alarms.shelve')
+  async shelve(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Req() req: AuthedRequest,
+  ) {
+    const alarmId = idParam(id);
+    const parsed = ShelveRequestSchema.safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const expected = optionalIfMatch(ifMatch);
+    const o = await this.alarms.shelve(
+      alarmId,
+      whoAcks(req),
+      parsed.data.minutes,
+      parsed.data.note,
+      expected,
+    );
+    if (o.kind === 'conflict' || o.kind === 'not_shelvable') this.shelveFailure(o);
+    await this.audit.record(req, {
+      action: 'alarm_shelve',
+      targetType: 'alarm',
+      targetId: o.record.id,
+      detail: {
+        kind: o.record.kind,
+        deviceId: o.record.deviceId,
+        priority: o.record.priority,
+        minutes: parsed.data.minutes,
+        until: o.record.shelvedUntil?.toISOString() ?? null,
+        note: parsed.data.note,
+      },
+    });
+    return o.alarm;
+  }
+
+  /** Unshelve early. Idempotent: an alarm that is not shelved comes back unchanged and is not audited. */
+  @Delete(':id/shelve')
+  @Requires('alarms.shelve')
+  async unshelve(@Param('id') id: string, @Req() req: AuthedRequest) {
+    const o = await this.alarms.unshelve(idParam(id), whoAcks(req));
+    if (o.kind === 'ok') {
+      await this.audit.record(req, {
+        action: 'alarm_unshelve',
+        targetType: 'alarm',
+        targetId: o.record.id,
+        detail: {
+          kind: o.record.kind,
+          deviceId: o.record.deviceId,
+          priority: o.record.priority,
+        },
+      });
+    }
+    if (o.kind === 'conflict' || o.kind === 'not_shelvable') this.shelveFailure(o);
+    return o.alarm;
   }
 }
