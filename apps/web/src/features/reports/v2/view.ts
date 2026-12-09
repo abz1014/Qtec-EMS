@@ -31,6 +31,8 @@ export interface ReportView {
   headers: string[];
   rows: Cell[][];
   totalRow?: Cell[];
+  /** Index of a percentage column: the cells stay numbers (CSV) and show through shareText on screen. */
+  shareCol?: number;
   sub?: { title: string; headers: string[]; rows: Cell[][] };
   /** Plain-language data-quality notes (retired meters, gaps); empty when everything is complete. */
   notes: string[];
@@ -80,13 +82,18 @@ export function cellText(c: Cell): string {
   return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
-/** Share of the total as text: always 1 decimal; a non-zero share below 0.05 reads "<0.1"; no data stays null (a dash). */
-export function shareCell(part: number | null, total: number | null): Cell {
-  if (part === null) return null;
-  const pct = total ? (100 * part) / total : 0;
-  const r = Math.round(pct * 10) / 10;
-  if (r === 0 && pct !== 0) return '<0.1';
-  return r.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** A part as a percentage of the total (full precision); null for no data or a total that is zero, negative or missing. */
+export function sharePct(part: number | null, total: number | null): number | null {
+  if (part === null || total === null || !(total > 0)) return null;
+  return (100 * part) / total;
+}
+
+/** On-screen share text: 1 decimal; "<0.1" for a tiny non-zero share; ">99.9" for a part that is not the whole; dash for none. */
+export function shareText(pct: number | null): string {
+  if (pct === null) return '-';
+  if (pct !== 0 && pct < 0.05) return '<0.1';
+  if (pct < 100 && pct >= 99.95) return '>99.9';
+  return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
 export const kwhText = (v: number | null, dp = 0): string =>
@@ -181,9 +188,10 @@ export function energyView(
       b.label,
       // A period with no data is a dash, never 0.
       b.v === null ? null : Math.round(b.v),
-      shareCell(b.v, total),
+      sharePct(b.v, total),
     ]),
-    totalRow: ['Total', total === null ? null : Math.round(total), total === null ? null : '100.0'],
+    shareCol: 2,
+    totalRow: ['Total', total === null ? null : Math.round(total), sharePct(total, total)],
     notes: overlap
       ? [
           ...doc.notes,

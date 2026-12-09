@@ -10,7 +10,14 @@ import {
 } from '@/design/charts/presets';
 import logo from '@/assets/logo-qtech-mark.png';
 import { PreviewBadge } from '@/design/gadget';
-import { cellText, type Cell, type ReportChart, type ReportMeta, type ReportView } from './view';
+import {
+  cellText,
+  shareText,
+  type Cell,
+  type ReportChart,
+  type ReportMeta,
+  type ReportView,
+} from './view';
 import './reports-v2.css';
 
 /**
@@ -51,17 +58,19 @@ function Table({
   headers,
   rows,
   totalRow,
+  shareCol,
   label,
 }: {
   headers: string[];
   rows: Cell[][];
   totalRow?: Cell[];
+  shareCol?: number;
   label: string;
 }) {
   const numeric = (i: number) => i > 0 && typeof (rows[0] ?? [])[i] === 'number';
-  const td = (c: Cell, k: string) => (
+  const td = (c: Cell, k: string, i: number) => (
     <td key={k} className={typeof c === 'number' ? 'num' : undefined}>
-      {cellText(c)}
+      {i === shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c)}
     </td>
   );
   return (
@@ -77,7 +86,7 @@ function Table({
       </thead>
       <tbody>
         {rows.map((r, ri) => (
-          <tr key={ri}>{r.map((c, i) => td(c, `${ri}-${i}`))}</tr>
+          <tr key={ri}>{r.map((c, i) => td(c, `${ri}-${i}`, i))}</tr>
         ))}
         {rows.length === 0 && (
           <tr>
@@ -87,7 +96,7 @@ function Table({
       </tbody>
       {totalRow && (
         <tfoot>
-          <tr>{totalRow.map((c, i) => td(c, `t-${i}`))}</tr>
+          <tr>{totalRow.map((c, i) => td(c, `t-${i}`, i))}</tr>
         </tfoot>
       )}
     </table>
@@ -180,6 +189,7 @@ export function ReportDocument({
               headers={view.headers}
               rows={view.rows}
               totalRow={view.totalRow}
+              shareCol={view.shareCol}
               label={`${meta.title} table`}
             />
           </div>
