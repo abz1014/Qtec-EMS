@@ -1,0 +1,249 @@
+import { ReportModelSchema } from '@qtech-ems/contracts';
+import { ReportError } from '../report.model';
+import {
+  ALARM_LIST_CAP,
+  ALARM_MAX_PAGES,
+  alarmStateText,
+  alarmSummaryTemplate,
+  type AlarmPage,
+  type AlarmRow,
+  type AlarmSummaryPorts,
+} from './alarm-summary';
+import { NOW, never, params, snapshot } from './scope.fixtures';
+
+const at = (iso: string): Date => new Date(iso);
+let seq = 0;
+const alarm = (over: Partial<AlarmRow> = {}): AlarmRow => ({
+  id: `a${String(++seq).padStart(4, '0')}`,
+  deviceId: 'd2',
+  priority: 'medium',
+  state: 'cleared',
+  startedAt: at('2026-12-02T10:00:00+05:00'),
+  acknowledgedAt: at('2026-12-02T11:00:00+05:00'),
+  shelvedUntil: null,
+  suppressed: false,
+  type: 'Voltage unbalance',
+  message: 'Voltage unbalance on Press 1',
+  ...over,
+});
+
+type Q = Parameters<AlarmSummaryPorts['alarmPage']>[0];
+
+function makePorts(
+  pages: AlarmRow[][],
+  over: Partial<AlarmSummaryPorts> = {},
+): AlarmSummaryPorts & { queries: Q[]; signals: AbortSignal[] } {
+  const queries: Q[] = [];
+  const signals: AbortSignal[] = [];
+  return {
+    now: () => NOW,
+    hierarchy: () => Promise.resolve(snapshot()),
+    alarmPage: (q, signal) => {
+      queries.push(q);
+      signals.push(signal);
+      const i = q.after === null ? 0 : (q.after as number);
+      const out: AlarmPage = { items: pages[i] ?? [], next: i + 1 < pages.length ? i + 1 : null };
+      return Promise.resolve(out);
+    },
+    ...over,
+    queries,
+    signals,
+  };
+}
+
+const run = (
+  ports: AlarmSummaryPorts,
+  p = params({ template: 'alarm_summary' }),
+  signal = new AbortController().signal,
+) => alarmSummaryTemplate.build(ports, p, signal, { id: 'u1', name: 'Ayesha' });
+
+describe('alarmStateText', () => {
+  const past = at('2026-12-08T00:00:00Z');
+  const future = new Date(NOW + 3_600_000);
+  const acked = at('2026-12-02T00:00:00Z');
+  it.each([
+    ['active', null, null, 'Active'],
+    ['active', acked, null, 'Active (acked)'],
+    ['cleared', null, null, 'Cleared (unacked)'],
+    ['cleared', acked, null, 'Cleared (acked)'],
+    ['active', null, future, 'Active, shelved'],
+    ['cleared', acked, future, 'Cleared (acked), shelved'],
+    ['active', acked, past, 'Active (acked)'], // a shelf that already ended is not shown
+  ] as const)(
+    '%s, acknowledged %s, shelved until %s -> %s',
+    (state, acknowledgedAt, shelvedUntil, text) => {
+      expect(alarmStateText({ state, acknowledgedAt, shelvedUntil }, NOW)).toBe(text);
+    },
+  );
+});
+
+describe('Alarm Summary template', () => {
+  const fixture = (): AlarmRow[][] => [
+    [
+      alarm({
+        priority: 'high',
+        state: 'active',
+        acknowledgedAt: null,
+        type: 'Demand above limit',
+        deviceId: 'd1',
+      }),
+      alarm({ priority: 'high', state: 'active', startedAt: at('2026-12-03T09:00:00+05:00') }), // active, acked
+      alarm({
+        priority: 'medium',
+        state: 'cleared',
+        acknowledgedAt: null,
+        type: 'Demand above limit',
+        deviceId: 'd3',
+      }),
+      alarm({ priority: 'low', state: 'cleared' }),
+      alarm({
+        priority: 'medium',
+        state: 'active',
+        acknowledgedAt: null,
+        shelvedUntil: new Date(NOW + 3_600_000),
+      }),
+      alarm({ priority: 'info', state: 'active', acknowledgedAt: null }), // info: never counted
+      alarm({ priority: 'high', state: 'active', suppressed: true }), // suppressed: never counted
+      alarm({ priority: 'high', deviceId: 'd5' }), // retired meter: never counted
+      alarm({ priority: 'high', startedAt: at('2026-11-30T23:00:00+05:00') }), // started before the period
+      alarm({ priority: 'high', startedAt: at('2026-12-04T00:00:00+05:00') }), // started after it
+      alarm({
+        priority: 'low',
+        deviceId: '',
+        type: 'Communication loss',
+        state: 'active',
+        acknowledgedAt: null,
+      }), // site wide
+    ],
+  ];
+
+  it('counts what was raised in the period, with info, suppressed, retired and out-of-period alarms left out', async () => {
+    const m = await run(makePorts(fixture()));
+    expect(ReportModelSchema.safeParse(m).success).toBe(true);
+    expect(m.title).toBe('Alarm Summary');
+    // raised: 2 high + 2 medium + 2 low = 6
+    expect(m.kpis.map((k) => [k.label, k.value])).toEqual([
+      ['Alarms raised', '6'],
+      ['High priority', '2'],
+      // AD-B3 "open": active (acked or not) not shelved: d1 high, d2 high, site-wide low = 3
+      ['Still active', '3'],
+      // unacknowledged and counted: d1 high, d3 medium (cleared, unacked), site-wide low = 3; the shelved one is out
+      ['Unacknowledged', '3'],
+      ['Most frequent', 'Voltage unbalance'],
+    ]);
+    expect(m.kpis[4]?.note).toBe('3 alarms');
+  });
+
+  it('has the mockup columns, newest first, with the meter name and the state text', async () => {
+    const m = await run(makePorts(fixture()));
+    expect(m.table.headers).toEqual(['Time', 'Meter', 'Type', 'Priority', 'Message', 'State']);
+    expect(m.table.rows).toHaveLength(6);
+    expect(m.table.rows[0]).toEqual([
+      '03 Dec 2026 09:00',
+      'Press 1',
+      'Voltage unbalance',
+      'High',
+      'Voltage unbalance on Press 1',
+      'Active (acked)',
+    ]);
+    const states = m.table.rows.map((r) => r[5]);
+    expect(states).toEqual(
+      expect.arrayContaining([
+        'Active',
+        'Active (acked)',
+        'Cleared (unacked)',
+        'Cleared (acked)',
+        'Active, shelved',
+      ]),
+    );
+    expect(m.table.rows.find((r) => r[2] === 'Communication loss')?.[1]).toBe('Site');
+    expect(m.table.rows.map((r) => r[3])).not.toContain('Info');
+  });
+
+  it('stacks High, Medium and Low per bucket and shows only buckets that have started', async () => {
+    const m = await run(makePorts(fixture()));
+    expect(m.chart).toMatchObject({
+      kind: 'stackedBar',
+      categories: ['01 Dec', '02 Dec', '03 Dec'],
+      yName: 'Alarms',
+    });
+    if (m.chart.kind !== 'stackedBar') throw new Error('stacked bars expected');
+    expect(m.chart.series.map((s) => [s.name, s.data])).toEqual([
+      ['High', [0, 1, 1]],
+      ['Medium', [0, 2, 0]],
+      ['Low', [0, 2, 0]],
+    ]);
+  });
+
+  it('caps the list at 300 rows with the note, while the KPIs count every alarm', async () => {
+    const many = Array.from({ length: 305 }, () => alarm());
+    const m = await run(makePorts([many]));
+    expect(m.table.rows).toHaveLength(ALARM_LIST_CAP);
+    expect(m.kpis[0]?.value).toBe('305');
+    expect(m.notes).toContain('Showing the first 300 of 305 alarms.');
+    const small = await run(makePorts([many.slice(0, 3)]));
+    expect(small.notes.join(' ')).not.toMatch(/Showing the first/);
+  });
+
+  it('reads every page and passes the signal and the period start to each query', async () => {
+    const pages = [[alarm()], [alarm({ priority: 'high' })], [alarm({ priority: 'low' })]];
+    const ports = makePorts(pages);
+    const ctl = new AbortController();
+    const m = await run(ports, params({ template: 'alarm_summary' }), ctl.signal);
+    expect(m.kpis[0]?.value).toBe('3');
+    expect(ports.queries.map((q) => q.after)).toEqual([null, 1, 2]);
+    expect(ports.queries.every((q) => q.from.toISOString() === '2026-11-30T19:00:00.000Z')).toBe(
+      true,
+    );
+    expect(ports.signals.every((s) => s === ctl.signal)).toBe(true);
+    expect(ports.queries[0]?.deviceIds).toBeUndefined();
+  });
+
+  it('scopes to the meters below the sources, passes them to the query and drops retired ones', async () => {
+    const ports = makePorts(fixture());
+    const m = await run(
+      ports,
+      params({
+        template: 'alarm_summary',
+        sources: [
+          { kind: 'node', id: 'a1' },
+          { kind: 'node', id: 'a2' },
+        ],
+      }),
+    );
+    expect(ports.queries[0]?.deviceIds?.sort()).toEqual(['d2', 'd3', 'd4']);
+    // d1 and the site-wide alarm are outside the selection; d5 is retired
+    expect(m.kpis[0]?.value).toBe('4');
+    const none = makePorts(fixture());
+    const empty = await run(
+      none,
+      params({ template: 'alarm_summary', sources: [{ kind: 'device', id: 'd5' }] }),
+    );
+    expect(none.queries).toHaveLength(0);
+    expect(empty.kpis[0]?.value).toBe('0');
+    expect(empty.kpis[4]).toMatchObject({ value: '—', note: null });
+  });
+
+  it('gives a readable error instead of reading without end', async () => {
+    const forever = makePorts([], {
+      alarmPage: () => Promise.resolve({ items: [alarm()], next: 1 }),
+    });
+    const err = await run(forever).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReportError);
+    expect((err as Error).message).toMatch(/too many alarms/);
+    expect(ALARM_MAX_PAGES).toBe(50);
+  });
+
+  it('rejects promptly when the run is aborted, whichever query is pending', async () => {
+    for (const hang of [{ hierarchy: () => never<never>() }, { alarmPage: () => never<never>() }]) {
+      const ctl = new AbortController();
+      const p = run(
+        makePorts([[alarm()]], hang),
+        params({ template: 'alarm_summary' }),
+        ctl.signal,
+      );
+      setTimeout(() => ctl.abort(new ReportError('The report took too long.')), 5);
+      await expect(p).rejects.toThrow('The report took too long.');
+    }
+  });
+});
