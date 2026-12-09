@@ -14,14 +14,23 @@ import { getV2Gadget } from '../registry';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 
 const chart = vi.hoisted(() => ({
-  calls: [] as Array<{ preset: string; data: Record<string, unknown> }>,
+  calls: [] as Array<{
+    preset: string;
+    data: Record<string, unknown>;
+    option?: Record<string, unknown>;
+  }>,
 }));
 const perm = vi.hoisted(() => ({ canSetup: true }));
 vi.mock('@/design/charts/presets', () => ({
-  PresetChart: (p: { preset: string; data: Record<string, unknown> }) => {
-    chart.calls.push({ preset: p.preset, data: p.data });
+  PresetChart: (p: {
+    preset: string;
+    data: Record<string, unknown>;
+    option?: Record<string, unknown>;
+  }) => {
+    chart.calls.push({ preset: p.preset, data: p.data, option: p.option });
     return <div data-testid={`chart-${p.preset}`} />;
   },
+  axisTooltip: () => ({ formatter: () => '<b>day</b>' }),
   readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
 }));
 vi.mock('@/app/auth/AuthProvider', () => ({ useCan: () => perm.canSetup }));
@@ -45,7 +54,7 @@ const parts = (k: number) => ({
   fixed: 5 * k,
   total: 175 * k,
 });
-function costResponse(u: URL, configured: boolean): CostResponse {
+function costResponse(u: URL, configured: boolean, partialDay = -1): CostResponse {
   const day = 86_400_000;
   const from = Date.parse(u.searchParams.get('from')!);
   const grain = u.searchParams.get('grain');
@@ -62,20 +71,24 @@ function costResponse(u: URL, configured: boolean): CostResponse {
       : { offpeak: null, peak: null, mdi: null, fixed: null, total: null },
     buckets:
       configured && grain === 'day'
-        ? Array.from({ length: 7 }, (_, i) => ({ ts: iso(from + i * day), ...parts(1) }))
+        ? Array.from({ length: 7 }, (_, i) => ({
+            ts: iso(from + i * day),
+            ...parts(1),
+            ...(i === partialDay ? { partial: true } : {}),
+          }))
         : [],
     warnings: configured ? [] : ['No tariff is set'],
   };
 }
 
-function stub(configured: boolean) {
+function stub(configured: boolean, partialDay = -1) {
   const calls: URL[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const u = new URL(String(input), 'http://localhost');
       calls.push(u);
-      return new Response(JSON.stringify(costResponse(u, configured)), {
+      return new Response(JSON.stringify(costResponse(u, configured, partialDay)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -201,6 +214,50 @@ describe('cost gadgets', () => {
     const csv = reported.find((c) => c)!;
     expect(csv.filename).toBe('energy-cost-by-day-preview-sample');
     expect(csv.headers[0]).toContain('Preview — sample values');
+  });
+
+  it('a partly reported day says so in the tooltip and the table; the others do not (C4)', async () => {
+    stub(true, 2);
+    const reported: Array<{
+      rows: unknown[][];
+      screenRows: unknown[][];
+      headers: string[];
+    } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
+    await screen.findByTestId('chart-stackedBar');
+    const csv = reported.filter((c) => c).at(-1)!;
+    expect(csv.headers.at(-1)).toBe('Total (PKR)');
+    // the export is exactly as before: no partial text anywhere in it
+    expect(csv.rows.flat().some((c) => /partial/.test(String(c)))).toBe(false);
+    // the on-screen table marks only the partly reported day
+    expect(csv.screenRows.map((r) => /\(partial\)$/.test(String(r[0])))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    const opt = chart.calls.at(-1)!.option as {
+      tooltip: { formatter: (ps: unknown) => string };
+    };
+    expect(opt.tooltip.formatter([{ dataIndex: 2 }])).toMatch(/partial/);
+    expect(opt.tooltip.formatter([{ dataIndex: 1 }])).not.toMatch(/partial/);
+  });
+
+  it('with no partial day the chart gets no option override and no label is marked', async () => {
+    stub(true);
+    const reported: Array<{ rows: unknown[][] } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
+    await screen.findByTestId('chart-stackedBar');
+    expect(chart.calls.at(-1)!.option).toBeUndefined();
+    expect(
+      reported
+        .filter((c) => c)
+        .at(-1)!
+        .rows.every((r) => !/partial/.test(String(r[0]))),
+    ).toBe(true);
   });
 
   it('a configured table keeps the plain published file name', async () => {
