@@ -30,8 +30,8 @@ export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
   .object({
     entries: /* @__PURE__ */ z
       .array(KpiDenominatorSchema.omit({ siteId: true, enteredBy: true, enteredAt: true }))
-      .min(0)
-      .max(500),
+      .max(500)
+      .default([]),
     remove: /* @__PURE__ */ z
       .array(
         /* @__PURE__ */ z.object({

@@ -60,8 +60,15 @@ export type ReportRollup = (typeof REPORT_ROLLUPS)[number];
 const DAY_MS = 24 * 3_600_000;
 const toMs = (v: number | string): number => (typeof v === "number" ? v : Date.parse(v));
 
-export const ReportParamsSchema = /* @__PURE__ */ z
-  .object({
+/** Offset-carrying site/UTC ISO time: ends in Z or +-HH:MM, so a request means the same instant on every server. */
+const OffsetIso = /* @__PURE__ */ z
+  .string()
+  .min(10)
+  .max(40)
+  .regex(/(Z|[+-]\d{2}:\d{2})$/, "Use a time with an offset, e.g. 2026-12-01T00:00:00+05:00");
+
+/** The unrefined params object, for `.pick/.omit/.partial/.extend`; `ReportParamsSchema` adds the custom-range checks. */
+export const ReportParamsBaseSchema = /* @__PURE__ */ z.object({
     template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS),
     /** Site the report is for; absent = the caller's only/default site (older clients). */
     siteId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
@@ -73,8 +80,8 @@ export const ReportParamsSchema = /* @__PURE__ */ z
     /** A preset, or "custom" with `from`/`to`. */
     period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("custom")]),
     /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
-    from: /* @__PURE__ */ z.string().min(10).max(40).optional(),
-    to: /* @__PURE__ */ z.string().min(10).max(40).optional(),
+    from: OffsetIso.optional(),
+    to: OffsetIso.optional(),
     /** Requested rollup; the effective one is `reportRollup(from, to, rollup)`. */
     rollup: /* @__PURE__ */ z.enum(REPORT_ROLLUPS).default("day"),
     /** Compare with the previous period of the same shape. */
@@ -82,8 +89,9 @@ export const ReportParamsSchema = /* @__PURE__ */ z
     includeQuality: /* @__PURE__ */ z.boolean().default(false),
     /** Template-specific extras (power-factor threshold, ...); validated by the template. */
     options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
-  })
-  .superRefine((p, ctx) => {
+});
+
+export const ReportParamsSchema = /* @__PURE__ */ ReportParamsBaseSchema.superRefine((p, ctx) => {
     if (p.period !== "custom") return;
     for (const k of ["from", "to"] as const) {
       if (p[k] === undefined) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required for a custom range` });
@@ -162,7 +170,7 @@ export interface ReportRunDto {
   error: string | null;
   /** The requesting user's id. */
   requestedBy: string;
-  /** Display name of the requester (joined from `app_user`; null when the user is gone). */
+  /** Display name of the requester (joined from `app_user`). A user's runs are deleted with the user (ON DELETE CASCADE), so this is null only if the join finds no name. */
   requestedByName: string | null;
   requestedAt: string;
   /** When the runner picked the run up; null while queued. */

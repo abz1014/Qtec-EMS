@@ -62,7 +62,9 @@ describe("kpi", () => {
     expect(KpiDenominatorsPutSchema.safeParse({}).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: [] }).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(true);
-    expect(KpiDenominatorsPutSchema.safeParse({ remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(false);
+    const bare = KpiDenominatorsPutSchema.safeParse({ remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] });
+    expect(bare.success).toBe(true);
+    expect(bare.data?.entries).toEqual([]);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [entry], remove: [{ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" }] }).success).toBe(true);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [], remove: Array.from({ length: 501 }, () => ({ id: "k1", periodStart: "2026-11-01T00:00:00+05:00" })) }).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, value: 0 }] }).success).toBe(false);

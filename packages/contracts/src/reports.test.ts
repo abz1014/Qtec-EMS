@@ -5,6 +5,7 @@ import {
   REPORT_MAX_RUN_ROWS,
   REPORT_TEMPLATE_IDS,
   ReportModelSchema,
+  ReportParamsBaseSchema,
   ReportParamsSchema,
   estimateReportRows,
   reportRollup,
@@ -30,6 +31,18 @@ describe("ReportParamsSchema custom range and rollup", () => {
     expect(ReportParamsSchema.safeParse({ ...base, from: iso("2026-12-01"), to: iso("2026-12-01") }).success).toBe(false);
     expect(ReportParamsSchema.safeParse({ ...base, from: iso("2025-12-01"), to: iso("2026-12-03") }).success).toBe(false);
     expect(ReportParamsSchema.safeParse({ ...base, from: "not a date....", to: iso("2026-12-01") }).success).toBe(false);
+  });
+  it("requires an explicit offset on from and to", () => {
+    const ok = (from: string, to: string) => ReportParamsSchema.safeParse({ ...base, from, to }).success;
+    expect(ok("2026-11-01T00:00:00+05:00", "2026-12-01T00:00:00Z")).toBe(true);
+    expect(ok("2026-11-01T00:00:00-03:30", "2026-12-01T00:00:00+05:00")).toBe(true);
+    expect(ok("2026-11-01T00:00:00", "2026-12-01T00:00:00+05:00")).toBe(false);
+    expect(ok("2026-11-01", "2026-12-01T00:00:00+05:00")).toBe(false);
+    expect(ok("2026-11-01T00:00:00+05:00", "2026-12-01T00:00:00+0500")).toBe(false);
+  });
+  it("exposes an unrefined base schema", () => {
+    expect(ReportParamsBaseSchema.partial().safeParse({}).success).toBe(true);
+    expect(ReportParamsBaseSchema.pick({ template: true }).safeParse({ template: "co2" }).success).toBe(true);
   });
   it("accepts exactly 366 days", () => {
     expect(ReportParamsSchema.safeParse({ ...base, from: iso("2026-01-01"), to: iso("2027-01-02") }).success).toBe(true);
