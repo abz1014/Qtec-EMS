@@ -222,15 +222,15 @@ describe('cost gadgets', () => {
     mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
     await screen.findByTestId('chart-stackedBar');
     const csv = reported.filter((c) => c).at(-1)!;
-    expect(csv.headers.at(-1)).toBe('Note');
-    expect(csv.rows.map((r) => r.at(-1))).toEqual([
-      '',
-      '',
-      expect.stringMatching(/partial/),
-      '',
-      '',
-      '',
-      '',
+    expect(csv.headers.at(-1)).toBe('Total (PKR)');
+    expect(csv.rows.map((r) => /partial/.test(String(r[0])))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
     ]);
     const opt = chart.calls.at(-1)!.option as {
       tooltip: { formatter: (ps: unknown) => string };
@@ -239,7 +239,7 @@ describe('cost gadgets', () => {
     expect(opt.tooltip.formatter([{ dataIndex: 1 }])).not.toMatch(/partial/);
   });
 
-  it('with no partial day the chart gets no option override and the notes are blank', async () => {
+  it('with no partial day the chart gets no option override and no label is marked', async () => {
     stub(true);
     const reported: Array<{ rows: unknown[][] } | null> = [];
     mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
@@ -249,7 +249,7 @@ describe('cost gadgets', () => {
       reported
         .filter((c) => c)
         .at(-1)!
-        .rows.every((r) => r.at(-1) === ''),
+        .rows.every((r) => !/partial/.test(String(r[0]))),
     ).toBe(true);
   });
 

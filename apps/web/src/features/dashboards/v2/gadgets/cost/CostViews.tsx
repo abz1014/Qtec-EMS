@@ -132,17 +132,16 @@ export function DayCostView({
         grain === 'month' ? 'Month' : 'Day',
         ...COMPONENTS.map(([, n]) => `${n} (PKR)`),
         'Total (PKR)',
-        'Note',
       ],
       'energy-cost-by-day',
     );
     return {
       ...meta,
       rows: buckets.map((b) => [
-        csvLabel(Date.parse(b.ts), grain),
+        // the header stays as published; a partly reported bucket says so in its label
+        csvLabel(Date.parse(b.ts), grain) + (b.partial ? ` (${PARTIAL_NOTE})` : ''),
         ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
         roundOrNull(b.total),
-        b.partial ? PARTIAL_NOTE : '',
       ]),
     };
   }, [buckets, cost, grain]);
