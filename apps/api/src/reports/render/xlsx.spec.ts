@@ -1,0 +1,189 @@
+import ExcelJS from 'exceljs';
+import { bigModel, mockupModel } from '../report.fixtures';
+import { renderXlsx, xlsxRenderer } from './xlsx';
+
+async function read(buf: Buffer): Promise<ExcelJS.Workbook> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
+  return wb;
+}
+
+/** The 1-based row number of the table header in the Report sheet. */
+function headerRow(ws: ExcelJS.Worksheet, first: string): number {
+  let found = 0;
+  ws.eachRow((row, n) => {
+    const f = row.getCell(1).fill as ExcelJS.FillPattern | undefined;
+    if (!found && row.getCell(1).value === first && f?.fgColor?.argb === 'FF377D3F') found = n;
+  });
+  return found;
+}
+
+describe('xlsx renderer', () => {
+  it('has the format, content type and extension of the registry entry', () => {
+    expect(xlsxRenderer.format).toBe('xlsx');
+    expect(xlsxRenderer.extension).toBe('xlsx');
+    expect(xlsxRenderer.contentType).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  });
+
+  it('writes the sheets "Report" and "Notes", in that order', async () => {
+    const wb = await read(await renderXlsx(mockupModel()));
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Report', 'Notes']);
+  });
+
+  it('reads back equal to the model, cell for cell, numbers as numbers', async () => {
+    const m = mockupModel();
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report') as ExcelJS.Worksheet;
+    expect(ws.getCell('A1').value).toBe('Energy Usage');
+    expect(ws.getCell('A1').font?.bold).toBe(true);
+    const h = headerRow(ws, 'Period');
+    expect(h).toBeGreaterThan(1);
+    m.table.headers.forEach((t, i) => expect(ws.getRow(h).getCell(i + 1).value).toBe(t));
+    expect(ws.getRow(h).getCell(1).font?.bold).toBe(true);
+    m.table.rows.forEach((row, r) =>
+      row.forEach((v, c) => {
+        const cell = ws.getRow(h + 1 + r).getCell(c + 1);
+        // null is an empty cell, never 0
+        expect(cell.value).toBe(v);
+        expect(cell.type).toBe(
+          v === null
+            ? ExcelJS.ValueType.Null
+            : typeof v === 'number'
+              ? ExcelJS.ValueType.Number
+              : ExcelJS.ValueType.String,
+        );
+      }),
+    );
+    const total = ws.getRow(h + 1 + m.table.rows.length);
+    (m.table.totalRow ?? []).forEach((v, c) =>
+      expect(total.getCell(c + 1).value).toBe(v === '' ? null : v),
+    ); // an empty string is an empty cell
+    expect(total.getCell(1).font?.bold).toBe(true);
+    // nothing after the total row
+    expect(ws.rowCount).toBe(h + 1 + m.table.rows.length);
+  });
+
+  it('keeps null as an empty cell and 0 as the number 0', async () => {
+    const ws = (await read(await renderXlsx(mockupModel()))).getWorksheet(
+      'Report',
+    ) as ExcelJS.Worksheet;
+    const h = headerRow(ws, 'Period');
+    const costRow2 = ws.getRow(h + 2).getCell(4); // null in the model
+    expect(costRow2.value).toBeNull();
+    const zero = ws.getRow(h + 3).getCell(3); // 0 in the model
+    expect(zero.value).toBe(0);
+    expect(zero.type).toBe(ExcelJS.ValueType.Number);
+  });
+
+  it('never writes a formula: =HYPERLINK(...) in a meter name stays a string', async () => {
+    const m = mockupModel();
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report') as ExcelJS.Worksheet;
+    const h = headerRow(ws, 'Period');
+    const cell = ws.getRow(h + 2).getCell(2);
+    expect(cell.value).toBe('=HYPERLINK("http://x")');
+    expect(cell.type).toBe(ExcelJS.ValueType.String);
+    expect(cell.formula).toBeUndefined();
+    // and no cell in the file is a formula, hyperlink or error
+    for (const sheet of (await read(await renderXlsx(m))).worksheets)
+      sheet.eachRow((row) =>
+        row.eachCell((c) => {
+          expect(c.formula).toBeUndefined();
+          expect([ExcelJS.ValueType.Formula, ExcelJS.ValueType.Hyperlink]).not.toContain(c.type);
+        }),
+      );
+  });
+
+  it('does not put a formula in the file XML for any text starting with = + - @', async () => {
+    const m = mockupModel({
+      title: '=1+1',
+      notes: ['+cmd|x', '@SUM(A1)', '-2+3'],
+      table: {
+        headers: ['A', 'B'],
+        rows: [['=SUM(1,2)', '@x']],
+      },
+    });
+    const wb = await read(await renderXlsx(m));
+    const xml = await new ExcelJS.Workbook().xlsx.load(
+      (await renderXlsx(m)) as unknown as ExcelJS.Buffer,
+    );
+    expect(xml.worksheets).toHaveLength(2);
+    for (const sheet of wb.worksheets)
+      sheet.eachRow((row) =>
+        row.eachCell((c) => expect(c.type).not.toBe(ExcelJS.ValueType.Formula)),
+      );
+    expect((wb.getWorksheet('Report') as ExcelJS.Worksheet).getCell('A1').value).toBe('=1+1');
+  });
+
+  it('writes the meta and KPI rows above the table', async () => {
+    const ws = (await read(await renderXlsx(mockupModel()))).getWorksheet(
+      'Report',
+    ) as ExcelJS.Worksheet;
+    const at = new Map<string, number>();
+    ws.eachRow((r, n) => at.set(String(r.getCell(1).value ?? ''), n));
+    for (const k of ['Site', 'Sources', 'Period', 'Rollup', 'Generated by', 'Energy'])
+      expect(at.has(k)).toBe(true);
+    expect(ws.getRow(at.get('Site') as number).getCell(2).value).toBe('Demo site');
+    expect(ws.getRow(at.get('Energy') as number).getCell(2).value).toBe('1 222');
+    expect(ws.getRow(at.get('Energy') as number).getCell(3).value).toBe('kWh');
+    expect(at.get('Energy')).toBeLessThan(headerRow(ws, 'Period'));
+  });
+
+  it('puts the notes on the Notes sheet, and a line when there are none', async () => {
+    const withNotes = (await read(await renderXlsx(mockupModel()))).getWorksheet(
+      'Notes',
+    ) as ExcelJS.Worksheet;
+    expect(withNotes.getCell('A2').value).toBe('Meter B had a gap on 2 Dec.');
+    const none = (await read(await renderXlsx(mockupModel({ notes: [] })))).getWorksheet(
+      'Notes',
+    ) as ExcelJS.Worksheet;
+    expect(none.getCell('A2').value).toBe('No data-quality notes for this report.');
+  });
+
+  it('gives each unit its number format', async () => {
+    const m = mockupModel({
+      table: {
+        headers: ['Source', 'Energy (kWh)', 'Cost (PKR)', 'Share (%)'],
+        rows: [['a', 1.5, 1000, 12.34]],
+        shareCol: 3,
+      },
+    });
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report') as ExcelJS.Worksheet;
+    const h = headerRow(ws, 'Source');
+    expect(ws.getRow(h + 1).getCell(2).numFmt).toBe('#,##0.###');
+    expect(ws.getRow(h + 1).getCell(3).numFmt).toBe('#,##0');
+    expect(ws.getRow(h + 1).getCell(4).numFmt).toBe('#,##0.0');
+  });
+
+  it('writes sub-tables below the main table, each with its title', async () => {
+    const m = mockupModel({
+      subTables: [{ title: 'By meter', headers: ['Meter', 'kWh'], rows: [['M1', 5]] }],
+    });
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report') as ExcelJS.Worksheet;
+    const t = headerRow(ws, 'Meter');
+    expect(ws.getRow(t - 1).getCell(1).value).toBe('By meter');
+    expect(ws.getRow(t + 1).getCell(2).value).toBe(5);
+  });
+
+  it('renders 10 000 rows, yielding to the event loop and honouring an abort', async () => {
+    let yields = 0;
+    const buf = await renderXlsx(bigModel(10_000), {
+      yieldToLoop: async () => {
+        yields++;
+      },
+    });
+    expect(yields).toBe(20);
+    const ws = (await read(buf)).getWorksheet('Report') as ExcelJS.Worksheet;
+    const h = headerRow(ws, 'Row');
+    expect(ws.getRow(h + 10_000).getCell(2).value).toBe(9999);
+
+    const ac = new AbortController();
+    const stop = new Error('stopped');
+    await expect(
+      renderXlsx(bigModel(2000), {
+        signal: ac.signal,
+        yieldToLoop: async () => ac.abort(stop),
+      }),
+    ).rejects.toBe(stop);
+  });
+});
