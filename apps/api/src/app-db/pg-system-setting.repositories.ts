@@ -63,4 +63,33 @@ export class PgSystemSettingRepository extends SystemSettingRepository {
     }
     return (await this.get(key)) as SystemSettingRecord;
   }
+
+  async putMany(
+    entries: ReadonlyArray<{ key: string; value: unknown }>,
+    actorId: string | null,
+  ): Promise<void> {
+    for (const e of entries) assertSettingValue(e.value);
+    const write = () =>
+      this.db.transaction(async (tx) => {
+        for (const e of entries) {
+          const text = JSON.stringify(e.value);
+          const n = await tx.execute(
+            'UPDATE system_setting SET value = $2, updated_by = $3, updated_at = now() WHERE key = $1',
+            [e.key, text, actorId],
+          );
+          if (n === 0) {
+            await tx.execute(
+              'INSERT INTO system_setting (key, value, updated_by) VALUES ($1, $2, $3)',
+              [e.key, text, actorId],
+            );
+          }
+        }
+      });
+    try {
+      await write();
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      await write();
+    }
+  }
 }
