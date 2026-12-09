@@ -52,13 +52,14 @@ export class SystemSettingsService {
 
   /**
    * Validate, store, invalidate the cache and record `auditAction` once. Throws 400 with the zod
-   * path on a bad value or unknown key.
+   * path on a bad value or unknown key. `auditAction: null` stores without an audit entry: the caller records
+   * one for the whole save (SecuritySettingsService writes several keys under one entry).
    */
   async set<K extends SystemSettingKey>(
     key: K,
     value: SystemSettingValue<K>,
     actor: SystemSettingActor,
-    auditAction: AuditAction,
+    auditAction: AuditAction | null,
   ): Promise<SystemSettingValue<K>> {
     if (!(SYSTEM_SETTING_KEYS as readonly string[]).includes(key)) {
       throw new BadRequestException(`unknown system setting "${String(key)}"`);
@@ -70,12 +71,14 @@ export class SystemSettingsService {
     const user = isRequest(actor) ? (actor.user ?? null) : actor;
     await this.repo.put(key, { v: parsed.data }, user?.id ?? null);
     this.cache.delete(key);
-    await this.audit.record(isRequest(actor) ? actor : null, {
-      action: auditAction,
-      actor: user,
-      targetType: 'system_setting',
-      targetId: key,
-    });
+    if (auditAction) {
+      await this.audit.record(isRequest(actor) ? actor : null, {
+        action: auditAction,
+        actor: user,
+        targetType: 'system_setting',
+        targetId: key,
+      });
+    }
     return parsed.data as SystemSettingValue<K>;
   }
 }

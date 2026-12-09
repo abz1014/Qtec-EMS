@@ -25,6 +25,7 @@ export * from "./gadgets";
 export * from "./kpi";
 export * from "./metrics";
 export * from "./reports";
+export * from "./security";
 export * from "./system-settings";
 export * from "./tariff";
 export * from "./topology";

@@ -1,7 +1,10 @@
 import type { RouteAccess } from "../permissions";
 
 /**
- * Routes of the `security` feature. Empty until the feature's controller task adds its entries here (and the
- * matching fragment in apps/api/openapi/security.yaml). A route that is not listed cannot ship.
+ * Routes of the `security` feature (B4.3a): the admin-only security settings. Their documentation is in
+ * apps/api/openapi/security.yaml.
  */
-export const securityRoutes: Record<string, RouteAccess> = {};
+export const securityRoutes: Record<string, RouteAccess> = {
+  "GET /settings/security": "security.manage",
+  "PUT /settings/security": "security.manage",
+};
