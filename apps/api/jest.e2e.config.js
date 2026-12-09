@@ -9,5 +9,7 @@ module.exports = {
   transformIgnorePatterns: [
     'node_modules/(?!\\.pnpm/(path-to-regexp|content-disposition)|path-to-regexp|content-disposition)',
   ],
+  // RETENTION_JOB=off: the 02:00 PKT purge timer never starts inside an e2e run (B2.6c).
+  setupFiles: ['<rootDir>/test/e2e-env.ts'],
   testTimeout: 120000,
 };

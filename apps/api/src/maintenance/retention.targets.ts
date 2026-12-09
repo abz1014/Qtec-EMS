@@ -1,0 +1,46 @@
+import { Injectable } from '@nestjs/common';
+import type { AuditAction } from '@qtech-ems/contracts';
+import { AlarmPurgeRepository, PURGE_BATCH_SIZE } from '../app-db/alarm-purge.repositories';
+import { SystemSettingsService } from '../settings/system-settings.service';
+
+/** What one target did in one run; goes into the audit row. */
+export interface RetentionOutcome {
+  /** Rows older than this were eligible. */
+  cutoff: Date;
+  retentionDays: number;
+  /** Rows deleted per table. */
+  counts: Record<string, number>;
+}
+
+/** One kind of history the job purges (AD-B12). B4.5 adds the audit log as a second target. */
+export interface RetentionTarget {
+  readonly name: string;
+  /** The audit action of the row written after each run of this target. */
+  readonly auditAction: AuditAction;
+  /** Null when the target is switched off (for example a setting of null = keep forever). */
+  run(now: Date): Promise<RetentionOutcome | null>;
+}
+
+/** Injection token for the ordered target list. */
+export const RETENTION_TARGETS = Symbol('RETENTION_TARGETS');
+
+const DAY_MS = 86_400_000;
+
+/** Alarm history: `alarm_retention_days` (default 730). */
+@Injectable()
+export class AlarmRetentionTarget implements RetentionTarget {
+  readonly name = 'alarms';
+  readonly auditAction = 'alarm_purge' as const;
+
+  constructor(
+    private readonly repo: AlarmPurgeRepository,
+    private readonly settings: SystemSettingsService,
+  ) {}
+
+  async run(now: Date): Promise<RetentionOutcome> {
+    const retentionDays = await this.settings.get('alarm_retention_days');
+    const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
+    const counts = await this.repo.purge(cutoff, PURGE_BATCH_SIZE);
+    return { cutoff, retentionDays, counts: { ...counts } };
+  }
+}

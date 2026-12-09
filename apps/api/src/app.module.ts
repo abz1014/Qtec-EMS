@@ -15,6 +15,7 @@ import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { HistoryModule } from './history/history.module';
 import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import { OverviewModule } from './overview/overview.module';
 import { SettingsModule } from './settings/settings.module';
 import { TopologyModule } from './topology/topology.module';
@@ -41,6 +42,7 @@ export class AppModule {
         CostModule,
         WeatherModule,
         TopologyModule,
+        MaintenanceModule,
       ],
       controllers: [HealthController],
       providers: [
