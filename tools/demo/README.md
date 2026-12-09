@@ -25,46 +25,54 @@ sources). Mock mode (`vite --mode mock`) seeds it on first load. On a real API i
 
 ## Demo database step (Wave 4, D4): `apply-demo-migrations.ps1`
 
-Wave 4 changes the demo database schema (migration 0013, later 0014) and retires the W5 demand rule. The API never migrates by itself, and nothing in Wave 4 writes the demo database except this script, which the owner runs once. Until it has run, the demo is kept on a build that does not need the new schema.
+The demo database is at schema version 8 today. Wave 4 needs more: this run applies migrations 9 to 13 (and 14 once it lands) and retires the W5 demand rule. Migrations 9 to 12 are additive. The API never migrates by itself, and nothing in Wave 4 writes the demo database except this script, which the owner runs once. The old build cannot run on the new schema, so the demo is stopped while the script runs and the new build is deployed before the smoke check.
 
 ### Owner steps
 
-1. Open PowerShell in the repo checkout the demo is built from (the checkout must contain the migration and `apps/api/dist`, so run `pnpm install` and `pnpm -r build` first).
-2. Give the script the database password without putting it on the command line: either set `PGPASSWORD` in this shell or pass `-PasswordFile <file>` (first line of the file). A DSN that contains a password is refused.
-3. Give the script one login per role for the smoke check, again from the environment: for each of `VIEWER`, `OPERATOR`, `ENGINEER` and `ADMIN` set `EMS_SMOKE_<ROLE>_USER` and either `EMS_SMOKE_<ROLE>_PASSWORD_FILE` (first line of a file) or `EMS_SMOKE_<ROLE>_PASSWORD`. The demo API must be running (the old build is fine).
-4. Run:
+1. **Record the build the demo runs today** (its commit SHA, for example from `update-ui` output or the demo checkout's `git rev-parse HEAD`). A full rollback needs it (see Revert steps).
+2. Open PowerShell in the repo checkout the demo is built from; run `pnpm install` and `pnpm -r build` first (the script needs `apps/api/dist` and the migrations of that checkout).
+3. Give the script the database password without putting it on the command line: set `PGPASSWORD` in this shell or pass `-PasswordFile <file>` (first line of the file). A DSN that contains a password, also as a query parameter, is refused. Your own `PGPASSWORD` is restored when the script ends.
+4. **Stop the demo API** and anything else that writes `app.*` (collector writes to the `public` tables are not affected, but stop the alarm engine's host, which is the API).
+5. Run steps 1 to 3 of the script (backup, migrate, convert):
 
    ```powershell
    .\tools\demo\apply-demo-migrations.ps1 -Dsn postgres://<user>@127.0.0.1:<port>/ems_demo `
-       -BackupDir D:\Backups\ems -ApiUrl http://127.0.0.1:<api-port>
+       -BackupDir D:\Backups\ems -SkipSmoke
    ```
 
-5. The script asks you to type the database name. Nothing is written before you type it exactly.
-6. It prints and runs four steps, and stops at the first error:
-   1. `pg_dump` backup through `db/scripts/backup.ps1` into `<BackupDir>\ems_demo-<yyyyMMdd-HHmmss>.dump` (plus a `.sha256` file). Dumps older than 30 days (`-KeepDays`) are deleted.
-   2. `db/scripts/apply-migrations.ps1 up`.
-   3. `alarms retire-w5-demand` (the converter; it is audited as `alarm_rule_migrate` and safe to run again).
-   4. The smoke check against the running API: one login per role, `/setup/alarms` (the rules list, `GET /api/v1/alarms/rules?include=all`) holds exactly one demand rule, and no live W5 demand row is left. The `/health` `loginLimiter` field is checked only when the running build reports it (B4.4 adds it): if it is there it must be `"db"`; if it is not, the output says `SKIPPED` and the check passes.
-7. After it prints `done`, tell the orchestrator. The orchestrator then runs `update-ui.ps1`, checks `/health` and `/setup/alarms` on the new build, and you sign in once by hand.
+   It asks you to type the database name; nothing is done before you type it exactly. It prints each step and stops at the first error:
+   1. `pg_dump` backup through `db/scripts/backup.ps1` into `<BackupDir>\ems_demo-<yyyyMMdd-HHmmss>.dump` (plus a `.sha256` file). Before it migrates, the script checks the `.sha256` and runs `pg_restore --list` on the dump; if either fails it stops. Dumps older than 30 days (`-KeepDays`) are deleted.
+   2. `db/scripts/apply-migrations.ps1 up` (version 8 to the newest).
+   3. `alarms retire-w5-demand` (the converter; audited as `alarm_rule_migrate`, safe to run again).
+6. Tell the orchestrator. The orchestrator deploys the new build (`update-ui.ps1`) and starts the API.
+7. Set one login per role for the smoke check in the environment: for each of `VIEWER`, `OPERATOR`, `ENGINEER` and `ADMIN`, `EMS_SMOKE_<ROLE>_USER` and either `EMS_SMOKE_<ROLE>_PASSWORD_FILE` (first line of a file) or `EMS_SMOKE_<ROLE>_PASSWORD`. Then run the smoke check:
 
-`-ConfirmDb <name>` replaces the typed name and exists only for automated tests (it must equal the database in the DSN).
+   ```powershell
+   .\tools\demo\apply-demo-migrations.ps1 -Dsn postgres://<user>@127.0.0.1:<port>/ems_demo `
+       -BackupDir D:\Backups\ems -ApiUrl http://127.0.0.1:<api-port> -SmokeOnly
+   ```
+
+   It checks: the schema version, no unconverted W5 demand row, exactly one live demand rule (a soft-deleted W5 row does not count) in the database and in the rules list behind `/setup/alarms` (`GET /api/v1/alarms/rules?include=all`), one login per role, and `/health` `loginLimiter`. The `loginLimiter` field is checked only when the running build reports it (B4.4 adds it): if it is there it must be `"db"`; if it is not, the output says `SKIPPED` and the check passes.
+8. Sign in once by hand and tell the orchestrator the result.
+
+Without `-SkipSmoke` or `-SmokeOnly` all four steps run in one go; that needs an API that already works on the new schema (the automated test does this). `-ConfirmDb <name>` replaces the typed name and exists only for automated tests (it must equal the database in the DSN). The script never prints the DSN or a password.
 
 Developer databases and MSSQL sites are not touched by this script. Nothing runs the converter for them, so they keep the W5 demand card with its "Run the demand rule migration" note, which is safe. To convert one on purpose, run `node apps/api/dist/cli.js alarms retire-w5-demand` with `DATABASE_URL` set (no password in it; use `PGPASSWORD`) after `apply-migrations up`.
 
 ### Revert steps
 
-Use the lightest one that fixes the problem. Stop the demo API before steps 2 and 3.
+Stop the demo API first. Use the lightest step that fixes the problem.
 
-1. **Undo the conversion only (keep the schema).** Run `node apps/api/dist/cli.js alarms retire-w5-demand --revert` with `DATABASE_URL` set. It copies a setpoint edited after the conversion back into the backup table. A merged rule that closed alarms with the note "rule removed" does not reopen them.
-2. **Undo the schema.** After step 1, run `db/scripts/apply-migrations.ps1 -Dsn <dsn> -Direction down -Steps 1` once per migration to undo, newest first (the 0013 down restores every touched rule from the backup table column for column and drops it; if 0014 is applied, its down runs first). Fields that exist only in the converted document (`highPct`, a pinned `source`, a renamed rule) are not restored.
-3. **Restore the whole database from the backup.** This returns it to the state before the script ran and loses everything written since. With the API stopped:
+1. **Undo the conversion and the new schema (partial rollback, back to version 12).** The undo is the migration down, not the converter's `--revert`. Run `node apps/api/dist/cli.js alarms retire-w5-demand --revert` first (it only copies a changed `warnPct` of a converted rule back into the backup table, so that the down keeps an edit made after the conversion). Then run `db/scripts/apply-migrations.ps1 -Dsn <dsn> -Direction down -Steps 1` once per migration, newest first: the 0014 down first (when 0014 exists), then the 0013 down. The 0013 down restores every touched rule from the backup table column for column and drops it. Fields that exist only in the converted document (`highPct`, a pinned `source`, a renamed rule) are not restored, and alarms of a merged rule that were closed with "rule removed" stay closed.
+2. **NEVER go below version 12 with a down migration.** The 0009 down deletes `app.alarm` rows and drops `incident` and `alarm_transition`: alarm history is lost for good. Going back to version 8 is only done by restoring the backup (step 3).
+3. **Full rollback to version 8: restore the backup and redeploy the build from before.** This returns the database to the state before the script ran and loses everything written since:
 
    ```powershell
    .\db\scripts\restore.ps1 -Backup D:\Backups\ems\ems_demo-<yyyyMMdd-HHmmss>.dump `
        -AdminDsn postgres://<user>@127.0.0.1:<port>/postgres -Target ems_demo -Force -SkipVersionCheck
    ```
 
-   `-Force` drops the existing database first, so check the dump with its `.sha256` file and try the restore into a different `-Target` name first when in doubt. Then run the demo on the build from before the migration (`update-ui.ps1 -Ref pre-wave4-retire`).
+   `-Force` drops the existing database first, so check the dump against its `.sha256` file, and try the restore into a different `-Target` name first when in doubt. Then redeploy the build you recorded in step 1 of the owner steps. The build `pre-wave4-retire` needs version 12, so it does NOT run on a version 8 restore: use the recorded SHA.
 
 ### QA stack option `-W5Case`
 
@@ -72,4 +80,4 @@ Use the lightest one that fixes the problem. Stop the demo API before steps 2 an
 
 ### Test
 
-`powershell -NoProfile -ExecutionPolicy Bypass -File tools\demo\apply-demo-migrations.test.ps1` builds a throwaway database on the 5433 test cluster at version 12 with a W5 demand row, runs the script against it and a throwaway API, checks the backup file, the final schema version, the conversion and the smoke check, and drops everything.
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools\demo\apply-demo-migrations.test.ps1` uses a throwaway database on the 5433 test cluster: it creates one at version 8 with a W5 demand row, runs the script in the owner order (`-SkipSmoke`, then a throwaway API, then `-SmokeOnly`), a second full run (a no-op), and checks that the smoke fails with 0 and with 2 demand rules. It drops everything at the end.

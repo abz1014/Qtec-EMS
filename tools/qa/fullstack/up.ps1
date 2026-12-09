@@ -222,8 +222,18 @@ try {
     if ($W5Case) {
         Write-Step 'W5 case: alarms retire-w5-demand'
         $env:DATABASE_URL = $dbUrl
-        $null = Invoke-Native 'node' @('dist/cli.js', 'alarms', 'retire-w5-demand') -Dir $apiDir
+        $conv = Invoke-Native 'node' @('dist/cli.js', 'alarms', 'retire-w5-demand') -Dir $apiDir
         Remove-Item Env:\DATABASE_URL -ErrorAction SilentlyContinue
+        foreach ($l in $conv) { Write-Step "converter: $l" }
+        $sum = $conv | Where-Object { $_ -match '^(\d+) converted, (\d+) merged, (\d+) site\(s\) failed$' } | Select-Object -Last 1
+        if (-not $sum) { throw 'W5 case: the converter printed no summary line' }
+        $null = $sum -match '^(\d+) converted, (\d+) merged, (\d+) site\(s\) failed$'
+        if (([int]$Matches[1] + [int]$Matches[2]) -ne 1 -or [int]$Matches[3] -ne 0) { throw "W5 case: expected 1 converted or merged and 0 failed, got: $sum" }
+        # Read-only checks on the QA database.
+        $liveW5 = Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NULL AND deleted_at IS NULL AND NOT is_system_override"
+        $liveDoc = Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NOT NULL AND deleted_at IS NULL AND NOT is_system_override"
+        if ($liveW5 -ne '0' -or $liveDoc -ne '1') { throw "W5 case: expected 0 live W5 demand rows and 1 document demand rule, got $liveW5 and $liveDoc" }
+        Write-Step "W5 case: converted ($sum); 0 live W5 demand rows, 1 document demand rule"
     }
 
     # ---- 3b. Read-only SQL role for sql.ps1 (cluster-wide role on the 5433 test cluster, TESTDB.md credentials) -----------------
