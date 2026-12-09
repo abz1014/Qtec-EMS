@@ -1,4 +1,5 @@
 import type { AlarmWriteStats, Health } from '@qtech-ems/contracts';
+import { isCountedAd3, type CountableAlarm } from '@/shared/alarms/counts';
 import type { CommsLevel, CommsModel } from '../model';
 
 /** ok = check, warn = amber "!", bad = red "!", unknown = a dash (nothing to report). */
@@ -99,21 +100,18 @@ const LEVEL_STATE: Record<CommsLevel, HealthState> = {
   idle: 'unknown',
 };
 
-export interface SystemAlarmLike {
+export interface SystemAlarmLike extends CountableAlarm {
   kind: string;
-  state: string;
-  acknowledgedAt?: string | null;
 }
 
-/** Open communication-loss and stale-value alarms: active, or cleared and not yet acknowledged. */
+/** Open communication-loss and stale-value alarms by the shared AD-B3 rule (info, suppressed and shelved are not counted). */
 export function countSystemAlarms(items: readonly SystemAlarmLike[] | undefined): {
   commLoss: number;
   stale: number;
 } {
   const out = { commLoss: 0, stale: 0 };
   for (const a of items ?? []) {
-    const open = a.state === 'active' || (a.state === 'cleared' && !a.acknowledgedAt);
-    if (!open) continue;
+    if (!isCountedAd3(a)) continue;
     if (a.kind === 'comm_loss') out.commLoss += 1;
     else if (a.kind === 'stale') out.stale += 1;
   }

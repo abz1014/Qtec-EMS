@@ -1,17 +1,26 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { useAuth } from '@/app/auth';
 import { EChart } from '@/design/charts';
 import { useNow } from '../../useNow';
+import { AckDialog } from '../AckDialog';
 import { AlarmDrawer } from '../AlarmDrawer';
+import { alarmsV2Api } from '../api';
 import type { AlarmV2Dto } from '../contract';
 import {
+  NO_ACK_REASON,
+  NO_ACK_REASON_ID,
   PRIORITY_LABEL,
   PRIORITY_LETTER,
+  ackProblem,
   alarmMessage,
   fmtDuration,
   fmtIsoDateTime,
+  isAcked,
   kindLabel,
 } from '../model';
+import { useAckOne } from '../hooks';
 import { useIncident, useIncidentAlarms } from './api';
 import {
   buildRows,
@@ -29,6 +38,44 @@ export function IncidentDetail({ id }: { id: string }) {
   const al = useIncidentAlarms(inc.data?.alarmIds);
   const [grouped, setGrouped] = useState(false);
   const [open, setOpen] = useState<AlarmV2Dto | null>(null);
+  const { can } = useAuth();
+  const canAck = can('alarms.ack');
+  const ackOne = useAckOne();
+  const qc = useQueryClient();
+  const [ackTarget, setAckTarget] = useState<AlarmV2Dto | null>(null);
+  const [ackError, setAckError] = useState<string | null>(null);
+  const closeAck = () => {
+    setAckTarget(null);
+    setAckError(null);
+  };
+  // Same single-alarm acknowledge as the list pages: a conflict re-reads the alarm and retries on its revision.
+  const submitAck = async (note: string) => {
+    if (ackTarget === null) return;
+    setAckError(null);
+    const r = await ackOne.mutateAsync({
+      id: ackTarget.id,
+      revision: ackTarget.revision,
+      ...(note ? { note } : {}),
+    });
+    // The incident's own alarm reads are not under ['alarms']: refresh them so the drawer shows the new state.
+    void qc.invalidateQueries({ queryKey: ['incidents', 'alarm'] });
+    if (r.kind === 'ok') {
+      setOpen(null);
+      closeAck();
+    } else if (r.kind === 'conflict') {
+      try {
+        const fresh = (await alarmsV2Api.detail(ackTarget.id)).alarm;
+        if (isAcked(fresh)) {
+          closeAck();
+        } else {
+          setAckTarget(fresh);
+          setAckError(ackProblem([{ id: fresh.id, outcome: 'conflict' }])!);
+        }
+      } catch {
+        setAckError(ackProblem([{ id: ackTarget.id, outcome: 'conflict' }])!);
+      }
+    } else setAckError(r.message);
+  };
   const fromChart = useRef(false);
   const chartBox = useRef<HTMLDivElement>(null);
   // The canvas has no focusable bar: after a bar click, hand focus back to the chart group on close.
@@ -194,10 +241,25 @@ export function IncidentDetail({ id }: { id: string }) {
         <AlarmDrawer
           alarm={open}
           now={now}
-          canAck={false}
-          onAck={() => undefined}
+          canAck={canAck}
+          onAck={(a) => setAckTarget(a)}
           onClose={() => setOpen(null)}
         />
+      )}
+      {ackTarget !== null && (
+        <AckDialog
+          count={1}
+          label={`${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`}
+          busy={ackOne.isPending}
+          error={ackError}
+          onSubmit={(n) => void submitAck(n)}
+          onClose={closeAck}
+        />
+      )}
+      {!canAck && (
+        <div id={NO_ACK_REASON_ID} className="sr-only">
+          {NO_ACK_REASON}
+        </div>
       )}
     </div>
   );
