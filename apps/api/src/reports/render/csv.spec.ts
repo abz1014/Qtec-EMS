@@ -32,6 +32,14 @@ describe('CSV renderer', () => {
     expect((await renderCsv(m)).toString('utf8')).toBe('﻿a,b,c\r\n-5,,0\r\n');
   });
 
+  it('writes NaN and infinite numbers as empty cells', async () => {
+    const m = mockupModel();
+    m.table.headers = ['a', 'b', 'c'];
+    m.table.rows = [[Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]];
+    delete m.table.totalRow;
+    expect((await renderCsv(m)).toString('utf8')).toBe('﻿a,b,c\r\n,,\r\n');
+  });
+
   it('gives the event loop a turn every 500 rows', async () => {
     const yields = jest.fn(() => Promise.resolve());
     await renderCsv(bigModel(YIELD_EVERY_ROWS * 3 + 1), { yieldToLoop: yields });

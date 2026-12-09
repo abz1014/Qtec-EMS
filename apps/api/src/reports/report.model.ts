@@ -53,7 +53,9 @@ export interface ReportTemplate<P extends ReportPorts = ReportPorts> {
   readonly description: string;
   /**
    * Builds the model. It never throws a bare string; user-facing failures are `ReportError`. It must stop
-   * work when `signal` aborts (the runner times a run out after 60 s, a preview after 10 s).
+   * work when `signal` aborts (the runner times a run out after 60 s, a preview after 10 s). Templates must
+   * pass `signal` to their queries: the runner keeps its queue busy until a timed-out build settles (at most
+   * one more timeout), so a build that ignores it holds up every later run.
    */
   build(
     ports: P,

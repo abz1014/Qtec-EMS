@@ -1,6 +1,8 @@
 import { REPORT_MAX_FILE_BYTES, type ReportParams } from '@qtech-ems/contracts';
 import { bigModel, mockupModel } from './report.fixtures';
 import {
+  REPORT_GENERIC_FAILURE_TEXT,
+  REPORT_INVALID_MODEL_TEXT,
   REPORT_MAX_PENDING,
   REPORT_MAX_PER_USER_PER_DAY,
   REPORT_TIMEOUT_TEXT,
@@ -47,6 +49,7 @@ class FakeRuns implements ReportRunsPort {
   rows = new Map<string, Row>();
   today = new Map<string, number>();
   swept = 0;
+  countArgs: Date[] = [];
   private seq = 0;
   create(userId: string): Promise<string> {
     const id = `run-${++this.seq}`;
@@ -66,7 +69,8 @@ class FakeRuns implements ReportRunsPort {
     Object.assign(this.rows.get(id)!, { status: 'failed', error });
     return Promise.resolve();
   }
-  countToday(userId: string): Promise<number> {
+  countToday(userId: string, dayStart: Date): Promise<number> {
+    this.countArgs.push(dayStart);
     return Promise.resolve(this.today.get(userId) ?? 0);
   }
   sweepInterrupted(error: string): Promise<number> {
@@ -185,8 +189,9 @@ describe('ReportRunner', () => {
     await jest.advanceTimersByTimeAsync(59_999);
     expect(runs.rows.get(id)!.status).toBe('running');
     await jest.advanceTimersByTimeAsync(1);
-    await runner.idle();
     expect(runs.rows.get(id)).toMatchObject({ status: 'failed', error: REPORT_TIMEOUT_TEXT });
+    await jest.advanceTimersByTimeAsync(60_000); // the never-ending build is given up on after 2x
+    await runner.idle();
     expect(signal!.aborted).toBe(true);
     expect(audit.rows).toEqual([
       {
@@ -270,6 +275,9 @@ describe('ReportRunner', () => {
     await runner.idle();
     const err = await submit('u1').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ReportRateLimitError);
+    expect(runs.countArgs.map((d) => d.toISOString())).toEqual(
+      Array(2).fill(new Date('2026-12-09T00:00:00+05:00').toISOString()),
+    );
     // 10:00 PKT: 14 h to the next site midnight
     expect((err as ReportRateLimitError).retryAfterSeconds).toBe(14 * 3600);
     expect(runs.rows.size).toBe(1);
@@ -402,6 +410,91 @@ describe('ReportRunner', () => {
     );
     await runner.idle();
     expect(order).toEqual(['build', 'yield', 'render']);
+  });
+
+  it('stores a fixed text for a non-ReportError and keeps the raw message out of the row and the audit', async () => {
+    const { runs, audit, runner, submit } = setup(() =>
+      Promise.reject(new Error('connect ECONNREFUSED db-host.internal:5432 relation "app.x"')),
+    );
+    const id = await submit();
+    await runner.idle();
+    expect(runs.rows.get(id)).toMatchObject({
+      status: 'failed',
+      error: REPORT_GENERIC_FAILURE_TEXT,
+    });
+    expect(REPORT_GENERIC_FAILURE_TEXT).toBe(
+      'The report failed. Try again or contact the administrator.',
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]!.error).toBe(REPORT_GENERIC_FAILURE_TEXT);
+    expect(JSON.stringify([...runs.rows.values(), ...audit.rows])).not.toContain('db-host');
+  });
+
+  it('lets exactly one of 3 parallel requests through at 19 runs today', async () => {
+    const { runs, runner, submit } = setup();
+    runs.today.set('u1', REPORT_MAX_PER_USER_PER_DAY - 1);
+    const results = await Promise.allSettled([submit('u1'), submit('u1'), submit('u1')]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.filter((r) => r.status === 'rejected');
+    expect(refused).toHaveLength(2);
+    for (const r of refused)
+      expect((r as PromiseRejectedResult).reason).toBeInstanceOf(ReportRateLimitError);
+    expect(runs.rows.size).toBe(1);
+    await runner.idle();
+  });
+
+  it('keeps the queue busy while a timed-out build that ignores its signal is still running', async () => {
+    const started: string[] = [];
+    let release!: () => void;
+    let n = 0;
+    const { runs, runner, submit } = setup(() => {
+      const i = n++;
+      started.push(`job${i}`);
+      if (i === 0)
+        return new Promise<ReportModel>((r) => {
+          release = () => r(mockupModel());
+        }); // ignores the signal
+      return Promise.resolve(mockupModel());
+    });
+    const a = await submit('u1');
+    const b = await submit('u2');
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(runs.rows.get(a)).toMatchObject({ status: 'failed', error: REPORT_TIMEOUT_TEXT });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(started).toEqual(['job0']); // job1 has not started beside the still-running build
+    release();
+    await jest.advanceTimersByTimeAsync(0);
+    await runner.idle();
+    expect(started).toEqual(['job0', 'job1']);
+    expect(runs.rows.get(a)!.status).toBe('failed'); // a late result never overwrites the failure
+    expect(runs.rows.get(b)!.status).toBe('done');
+  });
+
+  it('moves on after twice the timeout when a build never settles', async () => {
+    const started: string[] = [];
+    let n = 0;
+    const { runs, runner, submit } = setup(() => {
+      started.push(`job${n}`);
+      if (n++ === 0) return new Promise<ReportModel>(() => undefined);
+      return Promise.resolve(mockupModel());
+    });
+    await submit('u1');
+    const b = await submit('u2');
+    await jest.advanceTimersByTimeAsync(119_999);
+    expect(started).toEqual(['job0']);
+    await jest.advanceTimersByTimeAsync(1);
+    await runner.idle();
+    expect(started).toEqual(['job0', 'job1']);
+    expect(runs.rows.get(b)!.status).toBe('done');
+  });
+
+  it('fails a model with a non-finite number with a fixed text', async () => {
+    const bad = mockupModel();
+    bad.table.rows = [['x', Number.NaN]];
+    const { runs, runner, submit } = setup(() => Promise.resolve(bad));
+    const id = await submit();
+    await runner.idle();
+    expect(runs.rows.get(id)).toMatchObject({ status: 'failed', error: REPORT_INVALID_MODEL_TEXT });
   });
 
   it('sweeps queued and running runs to failed at start', async () => {

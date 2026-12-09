@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import {
   REPORT_MAX_FILE_BYTES,
+  ReportModelSchema,
   REPORT_MAX_RUN_ROWS,
   startOfSiteDay,
   type ReportFormat,
@@ -35,6 +36,11 @@ const DAY_MS = 24 * 3_600_000;
 const MAX_ERROR_CHARS = 500;
 
 export const REPORT_TIMEOUT_TEXT = 'The report took longer than 60 seconds and was stopped.';
+/** Stored for any failure that is not a `ReportError`: raw messages (hosts, table names) never reach a user. */
+export const REPORT_GENERIC_FAILURE_TEXT =
+  'The report failed. Try again or contact the administrator.';
+export const REPORT_INVALID_MODEL_TEXT =
+  'The report could not be built because its data was not valid. Contact the administrator.';
 
 export interface ReportFileResult {
   fileName: string;
@@ -102,6 +108,8 @@ export class ReportRunner {
   private readonly yieldToLoop: () => Promise<void>;
   /** Queued, running and being-created runs, per user. */
   private readonly pendingByUser = new Map<string, number>();
+  /** Per-user admission chain: one admission (count + create) at a time per user. */
+  private readonly admission = new Map<string, Promise<unknown>>();
   private pending = 0;
   private busy = false;
   private idleWaiters: (() => void)[] = [];
@@ -116,7 +124,10 @@ export class ReportRunner {
     return this.deps.ports.now();
   }
 
-  /** Startup sweep: a run left queued or running by a dead process becomes failed. */
+  /**
+   * Startup sweep: a run left queued or running by a dead process becomes failed. It must run before the first
+   * `submit` (B5.4e calls it in `onModuleInit`, before routes serve), or it would fail runs that are live.
+   */
   async start(): Promise<number> {
     const n = await this.deps.runs.sweepInterrupted(RESTART_TEXT, new Date(this.now()));
     if (n > 0) this.log.warn(`${n} report run(s) were interrupted by a restart`);
@@ -125,9 +136,25 @@ export class ReportRunner {
 
   /**
    * Admits a run: checks the caps, calls `createRun` (the module inserts the `queued` row and returns its id),
-   * and queues it. Throws `ReportRateLimitError` when a cap is hit, before any row is created.
+   * and queues it. Throws `ReportRateLimitError` when a cap is hit, before any row is created. Admissions of
+   * one user are serialised, so parallel requests cannot all pass the daily count.
    */
-  async submit(input: ReportJobInput, createRun: () => Promise<string>): Promise<string> {
+  submit(input: ReportJobInput, createRun: () => Promise<string>): Promise<string> {
+    const user = input.requester.id;
+    const prev = this.admission.get(user) ?? Promise.resolve();
+    const mine = prev.then(
+      () => this.admit(input, createRun),
+      () => this.admit(input, createRun),
+    );
+    const tail = mine.catch(() => undefined);
+    this.admission.set(user, tail);
+    void tail.then(() => {
+      if (this.admission.get(user) === tail) this.admission.delete(user);
+    });
+    return mine;
+  }
+
+  private async admit(input: ReportJobInput, createRun: () => Promise<string>): Promise<string> {
     const user = input.requester.id;
     if (this.pending >= REPORT_MAX_PENDING)
       throw new ReportRateLimitError('Too many reports are waiting. Try again in a minute.', 60);
@@ -136,7 +163,7 @@ export class ReportRunner {
         'You already have 3 reports waiting. Wait for one to finish.',
         30,
       );
-    // Reserve the slot before the awaits below, so two requests cannot both take the last one.
+    // Reserve the slot before the awaits below (other users admit at the same time).
     this.hold(user, 1);
     try {
       const now = this.now();
@@ -190,23 +217,48 @@ export class ReportRunner {
   private async run(job: Job): Promise<void> {
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        timedOut = true;
         const e = new ReportError(REPORT_TIMEOUT_TEXT, 500);
         ac.abort(e);
         reject(e);
       }, this.timeoutMs);
     });
     timeout.catch(() => undefined); // a run that ends first must not leave an unhandled rejection
+    let work: Promise<ReportFileResult> | undefined;
     try {
       await this.deps.runs.markRunning(job.id, new Date(this.now()));
-      const file = await Promise.race([this.produce(job, ac.signal), timeout]);
+      work = this.produce(job, ac.signal);
+      const file = await Promise.race([work, timeout]);
       await this.deps.runs.markDone(job.id, file, new Date(this.now()));
     } catch (e) {
       await this.fail(job, e);
     } finally {
       clearTimeout(timer);
     }
+    if (timedOut && work) await this.settleAfterTimeout(job, work);
+  }
+
+  /**
+   * A template that ignores `signal` may still be working after the timeout. Keep the queue busy until it
+   * settles, at most one more timeout, so it never runs beside the next job.
+   */
+  private async settleAfterTimeout(job: Job, work: Promise<unknown>): Promise<void> {
+    let hard: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<boolean>((r) => {
+      hard = setTimeout(() => r(true), this.timeoutMs);
+    });
+    const settled = work.then(
+      () => false,
+      () => false,
+    );
+    if (await Promise.race([settled, gaveUp]))
+      this.log.error(
+        `report run ${job.id} ignored its abort signal and is still running ${this.timeoutMs * 2} ms after it started; moving on`,
+      );
+    clearTimeout(hard);
   }
 
   private async produce(job: Job, signal: AbortSignal): Promise<ReportFileResult> {
@@ -217,6 +269,11 @@ export class ReportRunner {
     const model = await template.build(this.deps.ports, params, signal, requester);
     throwIfAborted(signal);
     if (modelRowCount(model) > REPORT_MAX_RUN_ROWS) throw new ReportError(ROW_CAP_TEXT);
+    const checked = ReportModelSchema.safeParse(model);
+    if (!checked.success) {
+      this.log.error(`report run ${job.id} built an invalid model: ${checked.error.message}`);
+      throw new ReportError(REPORT_INVALID_MODEL_TEXT, 500);
+    }
     await this.yieldToLoop(); // between the build step and the render step
     throwIfAborted(signal);
     const bytes = await renderer.render(model, { signal, yieldToLoop: this.yieldToLoop });
@@ -231,7 +288,11 @@ export class ReportRunner {
 
   private async fail(job: Job, e: unknown): Promise<void> {
     const raw = e instanceof Error ? e.message : String(e);
-    const error = (raw || 'The report failed.').slice(0, MAX_ERROR_CHARS);
+    // Only a ReportError carries text meant for users; anything else (DB errors, TypeErrors) stays in the log.
+    const error =
+      e instanceof ReportError
+        ? (raw || REPORT_GENERIC_FAILURE_TEXT).slice(0, MAX_ERROR_CHARS)
+        : REPORT_GENERIC_FAILURE_TEXT;
     if (!(e instanceof ReportError)) this.log.error(`report run ${job.id} failed: ${raw}`);
     try {
       await this.deps.runs.markFailed(job.id, error, new Date(this.now()));

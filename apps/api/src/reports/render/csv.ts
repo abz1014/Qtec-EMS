@@ -16,7 +16,7 @@ type Cell = string | number | null;
  * never 0.
  */
 const cell = (c: Cell | undefined): string =>
-  typeof c === 'number' ? String(c) : csvCell(c ?? null);
+  typeof c === 'number' ? (Number.isFinite(c) ? String(c) : '') : csvCell(c ?? null);
 
 const line = (cells: readonly (Cell | undefined)[]): string => cells.map(cell).join(',') + '\r\n';
 
