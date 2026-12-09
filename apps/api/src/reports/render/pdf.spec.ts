@@ -61,7 +61,7 @@ describe('pdf renderer', () => {
       'Demo site',
       'Site total',
       'Energy',
-      '1 222',
+      '1,222',
       'kWh',
       'Meter B had a gap on 2 Dec.',
     ]) {
@@ -116,6 +116,18 @@ describe('pdf renderer', () => {
     expect(rows).toHaveLength(200);
     expect(rows[0]).toBe('r0');
     expect(rows[199]).toBe('r199');
+  });
+
+  it('round-trips accents, curly quotes and dashes through the embedded font', async () => {
+    const samples = ['Café', '“quoted”', 'it’s', 'a–b', 'a—b', 'Zürich ñ'];
+    const m = mockupModel({
+      table: { headers: ['Name'], rows: samples.map((x) => [x]) },
+      notes: [],
+    });
+    const lines = pdfText(await plain(m))
+      .pages.join('\n')
+      .split('\n');
+    for (const x of samples) expect(lines).toContain(x);
   });
 
   it('a one-row report is one page', async () => {

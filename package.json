@@ -24,7 +24,8 @@
     "overrides": {
       "exceljs>unzipper": "0.12.4",
       "exceljs>uuid": "11.1.1",
-      "archiver-utils>glob": "14.0.6"
+      "archiver-utils>glob": "14.0.7",
+      "svg-to-pdfkit>pdfkit": "0.20.2"
     }
   }
 }

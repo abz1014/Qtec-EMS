@@ -1,5 +1,5 @@
 /**
- * Minimal types for the parts of pdfkit and svg-to-pdfkit the PDF renderer uses. pdfkit 0.21 and svg-to-pdfkit
+ * Minimal types for the parts of pdfkit and svg-to-pdfkit the PDF renderer uses. pdfkit 0.20.2 and svg-to-pdfkit
  * 0.1.8 ship no types, and `@types/*` packages were not part of the approved dependency list.
  */
 declare module 'pdfkit' {

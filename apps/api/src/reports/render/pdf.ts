@@ -7,7 +7,10 @@ import {
   type ReportModel,
   type ReportRenderer,
 } from '../report.model';
+import { pktText } from './format';
 import { drawChart } from './pdf-chart';
+
+export { pktText };
 
 /**
  * Assets sit next to the compiled output (`dist/reports/assets`, copied by scripts/copy-assets.mjs). They are
@@ -51,32 +54,16 @@ const PDF_YIELD_ROWS = 40;
 export function cellText(c: Cell | undefined): string {
   if (c === null || c === undefined) return '-';
   if (typeof c === 'string') return c;
+  if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
   const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
   return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
 function shareText(pct: number | null | undefined): string {
-  if (pct === null || pct === undefined) return '-';
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return '-';
   if (pct > 0 && pct < 0.05) return '<0.1';
   if (pct < 100 && pct >= 99.95) return '>99.9';
   return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-}
-
-/** "10 Dec 2026, 15:04" in Pakistan time from an ISO time. */
-export function pktText(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const p = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Karachi',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(d);
-  const g = (t: string): string => p.find((x) => x.type === t)?.value ?? '';
-  return `${g('day')} ${g('month')} ${g('year')}, ${g('hour')}:${g('minute')}`;
 }
 
 interface Table {
@@ -272,16 +259,19 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   if (hasSeries) {
     const ch = chart.kind === 'hbar' ? Math.min(60 + chart.categories.length * 20, 250) : 190;
     ensure(ch + 6);
-    if (drawChart(doc, chart, left, y, contentW, ch)) y += ch + 10;
-    else notes.push('The chart could not be drawn; the table has the same data.');
+    // The space is kept even on failure: a half-drawn chart may have marked part of the box.
+    if (!drawChart(doc, chart, left, y, contentW, ch))
+      notes.push('The chart could not be drawn; the table has the same data.');
+    y += ch + 10;
     await yieldToLoop();
   }
   throwIfAborted(opts.signal);
 
   const drawTable = async (t: Table, title?: string): Promise<void> => {
     const widths = columnWidths(doc, t, contentW);
+    // A column is right-aligned when any of its cells is a finite number (not just the first rows).
     const numeric = t.headers.map((_, i) =>
-      t.rows.slice(0, 20).some((r) => typeof r[i] === 'number'),
+      [...t.rows, t.totalRow ?? []].some((r) => typeof r[i] === 'number' && Number.isFinite(r[i])),
     );
     const head = (): void => {
       doc
