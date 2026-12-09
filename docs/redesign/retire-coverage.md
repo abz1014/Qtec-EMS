@@ -1,0 +1,137 @@
+# v1 test coverage port (X4.2)
+
+Before X4.1 deletes the v1 specs, every test in the 13 v1-pinned e2e specs and in the v1 parts of `routes`, `shell-v2`, `v2-alarm-views` and `redirects` has a row here. A row names the v2 test that proves the behaviour, or says it is removed with v1 and why, or is a **GAP**: the behaviour exists in v1, v2 does not implement it, and a decision is open.
+
+New tests are in `apps/web/e2e/v2-retire-coverage.spec.ts` (short name **RC** below). They run with `ui: 'v2'` on the default mock site. All use `freezeMockupClock`, except the two alarm engine tests: the mock engine raises an alarm only after its "raise after" delay has passed on the page clock, and a frozen clock never gets there, so those two keep the ticking clock of `support/test`.
+
+Number checks that `consistency.spec.ts` already makes are linked, not repeated (C1 to C9 are its tests 1 to 9).
+
+## Gap rows (open until X4.2g or the orchestrator closes them)
+
+| Id | v1 behaviour | What v2 does | Proposal |
+|---|---|---|---|
+| G1 | The device page header shows the meter's active alarm count (`alarms.spec` "device page header") | `DevicePageV2` shows no alarm count | Fix in X4.2g |
+| G2 | `MockFaultPanel`, the demo buttons on Active alarms (mock mode only) | The panel is not rendered. `?mockFault=` and `window.__qtecMock.setFault` still work and RC tests both | Remove with v1: it is a mock-only demo aid and has no mockup shot. Needs the orchestrator's yes |
+| G3 | "Save as" a dashboard as **Shared** (engineer) and Shared disabled with a reason (operator) | v2 only copies to My Dashboards. A shared dashboard can no longer be made in the UI; stored shared ones open, and Edit follows `library.write.shared` (`role-gating.spec.ts:312`). Saved alarm views and trends keep the Shared choice | Owner question: is sharing a dashboard still wanted? Not a 0.5 d fix |
+| G4 | The device page of an **unassigned** offline meter (Workshop, `mtr-13`) reads "Comm fail since 06:55" | v2 device pages exist for hierarchy meters only. `/diagrams/device/mtr-13` says "No active meter ... in the hierarchy". The status table, Communications, Active and System Events all show 06:55 (RC) | Owner question, or removed with v1 if unassigned meters are not meant to have a page |
+
+## alarms.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| alarm raise, acknowledge and clear (1440) | Raise: RC "?mockFault=undervoltage:mtr-10 raises an alarm". Acknowledge: `v2-alarms.spec.ts:47`, `role-gating.spec.ts:151`. Clear on restore: `src/shared/api/mock/alarms.test.ts:23` (engine) |
+| alarm raise, acknowledge and clear (390) | `v2-s1-header.spec.ts:45` (phone chip shows the worst priority); acknowledge as above |
+| a viewer cannot acknowledge or edit rules and is told why | RC "a viewer cannot acknowledge or edit rules"; `role-gating.spec.ts:87` and `:163` for all roles |
+| an engineer changes a rule: a wider voltage band stops the alarm | RC "an engineer widens the voltage band"; `rule-editor.spec.ts:101` (edit and save with If-Match) |
+| the device page header shows its active alarm count | **G1** |
+| `?mockFault=...` raises an alarm through "/" and a reload | RC "?mockFault=undervoltage:mtr-10 raises an alarm" |
+
+## dashboards.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| Carbon gadget today and this month, or the emission factor | `v2-d1.spec.ts:14`, `summary.test.tsx` (Carbon Emissions with the grid factor) |
+| Carbon gadget without a factor shows the empty state, never 0 | RC "an empty hierarchy and a missing emission factor are explicit states" (`?ef=off`) |
+| Plant Summary shows every gadget, with MDI set | `v2-d1.spec.ts:14`, `v2-d3.spec.ts:23`; C2 |
+| MDI not configured is an explicit state | `EnergyBodies.test.tsx` (Demand vs MDI body) |
+| an empty hierarchy points engineers to Setup and falls back to listing meters | RC "an empty hierarchy ... explicit states" (one-line and meter list say so). The Setup pointer and the meter-list fallback on the summary are removed with v1: the v2 summary has no hierarchy-dependent KPI row |
+| no overlap or overflow, light, 1440 and 390 | `v2-d1.spec.ts:14,31`, `v2-d2.spec.ts:25`, `v2-d3.spec.ts:23`, `v2-d4.spec.ts:52` and the `qa` suite (`layout:outside-parent`, axe) |
+
+## data-rules.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| Operations overview shows the same load and Energy today as Plant Summary | C2, C6 (empty selection is the site total) |
+| the Diagrams tree counts live meters only | RC "a retired meter is listed but not counted on the meter list"; C5 |
+
+## diagrams.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| landing (light, 1440 and 390) | `v2-oneline.spec.ts:19,88`, `v2-comms.spec.ts:14,90,99`, `v2-g2.spec.ts:13` |
+| device tabs (light, 1440 and 390) | `v2-g2.spec.ts:13,44` |
+| retired device page shows the Retired badge | RC "a retired meter is listed but not counted" (Retired meters section) |
+
+## energy-truth.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| Main Incomer energy today is identical on dashboards, diagrams, trends and the device tab | C1, C2 |
+| the Energy page draws the Total meter as a line and shares add up to 100 % | `view.test.ts` "share column" (shares, signed values), `v2-d2.spec.ts:55` (ranking sums), C4 |
+
+## gadget-detail.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| every gadget's maximize shows a real chart and numbers (light, 1440 and 390) | `v2-d2.spec.ts:183`, `v2-d3.spec.ts:79`, `v2-dashboards.spec.ts:46` |
+| Device status opens its detail from an unsaved dashboard | `v2-d2.spec.ts:202` (status table opens the meter page). The unsaved "New dashboard" flow is removed with v1: v2 copies a dashboard instead (`v2-dashboards.spec.ts:21`) |
+| the detail is linkable; Back closes it; period and compare change the data; CSV downloads | CSV: `v2-d2.spec.ts:183`, `v2-d3.spec.ts:79`. The linkable URL goes to the dashboard (`redirects.spec.ts`, `/dashboards/plant-summary/gadgets/g1`). Removed with v1: v2 Maximize is a dialog (Escape closes it, `v2-dashboards.spec.ts:46`) and the period lives on the gadget card, as in the mockup |
+| Back closes the detail opened from the dashboard | Removed with v1, same reason: a v2 dialog has no URL |
+| Trends opens with the meters and period from the link | `v2-t1.spec.ts:193` (`trendsHref` preset 7d) |
+
+## library.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| save as, edit, reload keeps the dashboard (engineer, shared) | RC "copy a dashboard, edit it, reload"; `v2-dashboards.spec.ts:21`. The Shared choice is **G3** |
+| edit a gadget period, save, reload; no raw tag keys | `v2-dashboards.spec.ts:21` (edit and persist); `periodRules.test.ts` (Compare locked with a comparison period); `GadgetEditForm` is unchanged and stays |
+| operator: Shared is disabled with a reason, My works | RC "copy a dashboard ... an operator cannot share a view"; `v2-alarm-views.spec.ts:239`; `role-gating.spec.ts:312`. For dashboards: **G3** |
+
+## mobile-v1.spec.ts
+
+All five tests are removed with v1. The v1 menu sheet has no v2 place: the phone header of v2 is one chip with the worst priority (`v2-s1-header.spec.ts:45`) and the library is the navigation. Owner answer A8 of 2026-12-07 (v1 phone menu not carried over).
+
+| v1 test | Reason |
+|---|---|
+| desktop nav is hidden and the menu button opens a full navigation list | removed with v1 (A8) |
+| choosing an activity navigates and closes the menu | removed with v1 (A8) |
+| tapping the link of the page you are already on closes the menu | removed with v1 (A8) |
+| menu button toggles closed again | removed with v1 (A8) |
+| phone header is one compact bar; full status lives in the menu sheet | `v2-s1-header.spec.ts:45` for the chip; the menu sheet is removed with v1 (A8) |
+
+## reports.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| generate Last month by day, totals match, CSV, save, reopen | `v2-r1a.spec.ts:30,87`, C1, C8 |
+| landing lists templates; Generate explains why it is off | `v2-r1a.spec.ts:145` (templates), `:30` (Generate) |
+| prints on A4 without clipping | `v2-reports-print.spec.ts` (X4.0 adds A4 landscape and the no-v1-CSS check) |
+| report and saved list render cleanly (light, 1440 and 390) | `v2-r1a.spec.ts:164,203,221`, `qa` suite |
+
+## singleline.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| single-line (light, 1440 and 390) | `v2-oneline.spec.ts:19,43,52,88` and `oneline/layout.test.ts` (no overlap) |
+| single-line alarm badge (390) | `v2-oneline.spec.ts:66` (the voltage alarm navigator replaces the node badge, as in the mockup) |
+
+## sources.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| mock mode renders the sources picker and resolves a selection | RC "/dev/sources renders the sources picker" |
+
+## status-v1.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| Workshop reads the same on header, dashboards, diagrams, device page and events | RC "Workshop reads the same on the status table, communications, alarms and system events" (06:55 on all four, stable across a reload). Device page: **G4**. The header carries alarm counters, not "Offline meters" (`v2-s1-header.spec.ts`) |
+
+## trends.spec.ts
+
+| v1 test | v2 test or reason |
+|---|---|
+| overlay two meters and export CSV (1440 and 390) | `v2-t1.spec.ts:35,65,137` |
+| an event opens the trend centred on it, +/- 1 h | `v2-alarms.spec.ts:107` (drawer links to the trend window), `v2-t1.spec.ts:99,161` |
+
+## v1 parts of the mixed specs
+
+| v1 test | v2 test or reason |
+|---|---|
+| `routes.spec.ts` v1 mode: render the 8 legacy routes | The `v2 mode` loop of the same file renders every v2 route |
+| `routes.spec.ts` v1 mode: shell chrome on every activity | `routes.spec.ts:40` |
+| `routes.spec.ts` v1 mode: unknown device shows a not-found state | `routes.spec.ts:69`, `v2-g2.spec.ts:44` |
+| `shell-v2.spec.ts`: each top tab follows its flag; `?ui=v1` opens the old page and persists; `?ui=reset` | Removed with v1: X4.1 deletes the switch and adds the check that `?ui=v1` is stripped (plan section 4, step 5) |
+| `shell-v2.spec.ts`: legacy shell is untouched with `?ui=v1` | Removed with v1 |
+| `v2-alarm-views.spec.ts`: the v1 screen sends the path to the dashboards | The v2 half stays in the same test; the v1 half goes with X4.1 |
+| `redirects.spec.ts`: the 17 legacy paths in v1 mode | The v2 loop of the same file (same table, v2 column) |
