@@ -205,3 +205,44 @@ describe('noteAlarm silencing (frame flags)', () => {
     expect(silenced({ shelvedUntil: null, suppressed: false })).toBe(false);
   });
 });
+
+describe('alarm store per-meter ticks', () => {
+  const frame = (id: string, state: string, over: Record<string, unknown> = {}) => ({
+    id,
+    deviceId: 'dev-a',
+    priority: 'high',
+    state,
+    acknowledgedAt: null,
+    ...over,
+  });
+
+  it('records a pickup as +1 and a clear plus acknowledge as -1 for the meter', () => {
+    const s = createAlarmStore();
+    s.getState().noteAlarm('pickup', 'high', frame('a1', 'active'));
+    s.getState().noteAlarm('dropout', 'high', frame('a1', 'cleared')); // cleared, unacked: still counted
+    s.getState().noteAlarm('ack', 'high', frame('a1', 'cleared', { acknowledgedAt: 'x' }));
+    expect(s.getState().ticks.map((t) => [t.alarmId, t.deviceId, t.was, t.counted])).toEqual([
+      ['a1', 'dev-a', false, true],
+      ['a1', 'dev-a', true, false],
+    ]);
+  });
+
+  it('an unseen alarm: pickup is new, an ack acted on a counted one, a repeat adds nothing', () => {
+    const s = createAlarmStore();
+    s.getState().noteAlarm('ack', 'high', frame('b1', 'cleared', { acknowledgedAt: 'x' }));
+    s.getState().noteAlarm('pickup', 'high', frame('b2', 'active'));
+    s.getState().noteAlarm('pickup', 'high', frame('b2', 'active'));
+    expect(s.getState().ticks.map((t) => [t.alarmId, t.was, t.counted])).toEqual([
+      ['b1', true, false],
+      ['b2', false, true],
+    ]);
+  });
+
+  it('info, shelved and suppressed alarms never count, and a frame without an id is ignored', () => {
+    const s = createAlarmStore();
+    s.getState().noteAlarm('pickup', 'info', frame('c1', 'active', { priority: 'info' }));
+    s.getState().noteAlarm('pickup', 'high', frame('c2', 'active', { suppressed: true }));
+    s.getState().noteAlarm('pickup', 'high', { priority: 'high', state: 'active' });
+    expect(s.getState().ticks).toEqual([]);
+  });
+});
