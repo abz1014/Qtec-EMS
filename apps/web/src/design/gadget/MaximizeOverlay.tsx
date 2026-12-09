@@ -10,6 +10,8 @@ export interface GadgetCsv {
   rows: CsvCell[][];
   /** File name without extension. */
   filename?: string;
+  /** Rows for the on-screen table when they differ from the exported `rows` (e.g. a marked cell). */
+  screenRows?: CsvCell[][];
 }
 
 const FOCUSABLE =
@@ -206,7 +208,7 @@ export function MaximizeOverlay({
                     </tr>
                   </thead>
                   <tbody>
-                    {csv.rows.map((r, i) => (
+                    {(csv.screenRows ?? csv.rows).map((r, i) => (
                       <tr key={i}>
                         {r.map((c, j) => (
                           <td key={j}>{csvCellText(c)}</td>

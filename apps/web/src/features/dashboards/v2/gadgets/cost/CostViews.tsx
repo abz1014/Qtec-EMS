@@ -7,7 +7,7 @@ import {
   type GadgetDoc,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
-import { PresetChart, readPresetColors } from '@/design/charts/presets';
+import { PresetChart, axisTooltip, readPresetColors } from '@/design/charts/presets';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
 import {
   EnState,
@@ -39,6 +39,8 @@ interface ViewProps {
 const NO_AMOUNT = 'No cost could be computed for this period.';
 const NO_SOURCE = 'The selected sources have no meters in the hierarchy to price.';
 const PREVIEW_CSV = 'Preview — sample values';
+/** Shown in the tooltip and the table when a bucket has energy for only some of its hours. */
+export const PARTIAL_NOTE = 'partial: some hours have no data, so the cost is under-counted';
 
 /** Header and file name of an exported cost table: sample values say so in both. */
 const csvMeta = (configured: boolean, header: string[], filename: string) => ({
@@ -140,8 +142,29 @@ export function DayCostView({
         ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
         roundOrNull(b.total),
       ]),
+      // the on-screen table marks a partly reported bucket; the export keeps plain dates and numbers
+      screenRows: buckets.map((b) => [
+        csvLabel(Date.parse(b.ts), grain) + (b.partial ? ' (partial)' : ''),
+        ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
+        roundOrNull(b.total),
+      ]),
     };
   }, [buckets, cost, grain]);
+  // Partly reported buckets get a note in the tooltip; the bars themselves are drawn as before.
+  const tooltipOption = useMemo(() => {
+    if (!buckets?.some((b) => b.partial)) return undefined;
+    const base = axisTooltip('PKR').formatter as (ps: unknown) => string;
+    return {
+      tooltip: {
+        formatter: (ps: unknown) => {
+          const list = (Array.isArray(ps) ? ps : [ps]) as Array<{ dataIndex?: number }>;
+          const i = list[0]?.dataIndex;
+          const note = i !== undefined && buckets[i]?.partial ? `<br/><i>${PARTIAL_NOTE}</i>` : '';
+          return base(ps) + note;
+        },
+      },
+    };
+  }, [buckets]);
   usePublishCsv(doc.id, preset, csv);
 
   if (failed) return <EnState kind="error" message={failed.message} onRetry={failed.retry} />;
@@ -172,6 +195,7 @@ export function DayCostView({
           height="100%"
           ariaLabel={`${doc.title}: cost per ${grain} by component, PKR`}
           data={data}
+          {...(tooltipOption ? { option: tooltipOption } : {})}
         />
       </div>
     </Wrapped>

@@ -124,6 +124,13 @@ export function resolveCostDevices(
   }
 
   const deviceIds: string[] = [];
-  for (const id of roots) collect(id, deviceIds);
+  for (const id of roots) {
+    const node = byId.get(id);
+    // A retired meter picked beside other nodes adds nothing; say so (the sole pick is handled above).
+    if (node?.kind === 'meter' && node.deviceId && retiredIds.has(node.deviceId)) {
+      warnings.push(`meter ${node.deviceId} is retired and was not counted`);
+    }
+    collect(id, deviceIds);
+  }
   return { deviceIds: [...new Set(deviceIds)], unknownIds, droppedIds, warnings };
 }

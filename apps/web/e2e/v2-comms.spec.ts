@@ -154,4 +154,88 @@ test.describe('v2 communications diagram', () => {
     await expect(first).toContainText('Type not reported');
     expect(await axe(page)).toEqual([]);
   });
+
+  test('an alarm frame moves a meter count with no topology refetch', async ({ page }) => {
+    // The first GET /topology is answered; every later one hangs (the mock answers inside the page, so
+    // page.route cannot hold it). A count that changes after that can only have come from the alarm frame.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __topo: number };
+      w.__topo = 0; // topology reads answered so far
+      let inner: typeof fetch = window.fetch;
+      const wrapped: typeof fetch = (input, init) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (/\/api\/v1\/topology/.test(url)) {
+          if (w.__topo > 0)
+            return new Promise<Response>((_, reject) =>
+              init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('aborted', 'AbortError')),
+              ),
+            );
+          return inner(input, init).then((r) => {
+            w.__topo++;
+            return r;
+          });
+        }
+        return inner(input, init);
+      };
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        get: () => wrapped,
+        set: (v: typeof fetch) => {
+          inner = v;
+        },
+      });
+    });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(MOCK);
+    const meter = page.locator('.cm-meter[data-device="mtr-10"]');
+    await expect(meter).toHaveAttribute('data-status', /ok|attention/);
+    await expect(meter).not.toContainText('alarm');
+    await page.evaluate(() =>
+      (
+        window as unknown as { __qtecMock: { setFault: (id: string, f: string | null) => void } }
+      ).__qtecMock.setFault('mtr-10', 'undervoltage'),
+    );
+    // raised after the rule's raise delay (5 s), then one frame; no topology read can deliver it
+    await expect(meter).toContainText('1 alarm', { timeout: 25_000 });
+    await expect(meter).toHaveAttribute('data-status', 'attention');
+    await expect(page.getByTestId('comms-health')).toBeVisible();
+  });
+
+  test('System Health panel: states with icon and word, counters, counts and the id hint', async ({
+    page,
+  }) => {
+    await freezeMockupClock(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(FIX);
+    await settle(page);
+    const panel = page.getByTestId('comms-health');
+    await panel.scrollIntoViewIfNeeded();
+    await expect(panel.getByRole('heading', { name: 'System health', level: 2 })).toBeVisible();
+    for (const id of ['server', 'upstream', 'live', 'collector']) {
+      const card = page.getByTestId(`health-${id}`);
+      await expect(card).toBeVisible();
+      await expect(card.locator('.cm-ico')).toHaveCount(1);
+      await expect(card.locator('.hp-state')).toHaveText(/^(OK|Attention|Problem|Unknown)$/);
+    }
+    // the mockup plant has one offline meter: the collector needs attention and the meter is listed
+    await expect(page.getByTestId('health-collector')).toContainText('Attention');
+    await expect(page.getByTestId('health-offline').locator('li')).toHaveCount(1);
+    await expect(page.getByTestId('health-writes-coalesced')).toContainText('Merged');
+    await expect(page.getByTestId('health-comm-loss')).toContainText('Communication loss');
+    await expect(page.getByTestId('health-stale')).toContainText('Stale values');
+    await expect(page.getByTestId('health-hint')).toContainText('host name or an IP address');
+    // counts only: no endpoint appears in the panel
+    expect(await panel.innerText()).not.toMatch(/\d+\.\d+\.\d+\.\d+|:502/);
+    expect(await axe(page)).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.scrollIntoViewIfNeeded();
+    await expect(panel).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    expect(await axe(page)).toEqual([]);
+  });
 });

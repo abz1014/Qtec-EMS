@@ -406,7 +406,8 @@ describe('consistency e2e (API half of X3.2)', () => {
       expect(old.warnings.join(' ')).not.toMatch(/no active meter/);
       const both = await cost(D1, 'b-old,b1');
       close(costKwh(both), kwh(RATE.b1, D1.minutes));
-      expect(both.warnings.join(' ')).not.toMatch(/retired/);
+      // C4: left out of the sum, and the response says so
+      expect(both.warnings.join(' ')).toMatch(/meter d-old is retired and was not counted/);
       // the alarm scope resolver
       const resolver = app.get(ScopeResolver, { strict: false });
       const dir = await resolver.directory('s1');
