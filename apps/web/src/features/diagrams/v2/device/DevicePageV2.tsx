@@ -2,13 +2,13 @@ import { useMemo, useRef, type KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import '@/design/gadget';
 import { SldSymbol } from '@/design/icons';
-import { useActiveAlarms, useDevice, useDeviceLatest, useDeviceTags } from '@/shared/api/queries';
+import { useDevice, useDeviceLatest, useDeviceTags } from '@/shared/api/queries';
 import { mergeReadings } from '@/features/diagrams/device/readings';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { fmtSiteDateTime } from '@/shared/lib/time';
-import { useActiveSite } from '@/shared/site';
 import { useLiveDevice } from '@/shared/live/useLive';
 import { useMeterState } from '@/shared/live/useMeterState';
+import { DeviceAlarmCount } from './DeviceAlarmCount';
 import { useDeviceSettings } from './hooks';
 import { sinceText } from '../meterlist/model';
 import {
@@ -54,23 +54,6 @@ function NotFound({ id }: { id: string }) {
   );
 }
 
-/** Active alarms of this meter (v1 header parity, X4.2g G1): a pill to the Active list, only while there is one. */
-function DeviceAlarmCount({ id }: { id: string }) {
-  const { siteId } = useActiveSite();
-  const mine = useActiveAlarms(siteId).data?.items.filter((a) => a.deviceId === id) ?? [];
-  if (mine.length === 0) return null;
-  const high = mine.some((a) => a.priority === 'high');
-  return (
-    <Link
-      to="/alarms/active"
-      className={`dg2-pill dv-alarms ${high ? 'bad' : 'warn'}`}
-      data-testid="device-alarm-count"
-    >
-      {`${mine.length} active alarm${mine.length === 1 ? '' : 's'}`}
-    </Link>
-  );
-}
-
 /** Device page (mockup shot 14): header, five tabs, live values, the B3.5 metrics. */
 export function DevicePageV2() {
   const { meterId = '' } = useParams();
@@ -95,7 +78,10 @@ export function DevicePageV2() {
     [latest.data, live, tagsQ.data],
   );
 
-  if (h.isPending) {
+  // A meter that exists and is not retired but is not placed in the hierarchy (it is "Unassigned") still has a page:
+  // Status Table, Communications and the alarm lists link to it (X4.2g, G4).
+  const unassigned = !node && !retired && device.data?.enabled === true;
+  if (h.isPending || (!node && device.isPending)) {
     return (
       <div className="gadget dv">
         <h1 className="sr-only">{`Meter ${meterId}`}</h1>
@@ -105,10 +91,16 @@ export function DevicePageV2() {
       </div>
     );
   }
-  if (!node || retired) return <NotFound id={meterId} />;
+  if (retired || (!node && !unassigned)) return <NotFound id={meterId} />;
 
-  const parent = node.parentId ? idx?.byId.get(node.parentId) : undefined;
-  const area = node.isTotal || !parent || parent.kind === 'site' ? 'Site' : parent.name;
+  const meterName = node?.name ?? device.data!.name;
+  const isTotal = node?.isTotal ?? false;
+  const parent = node?.parentId ? idx?.byId.get(node.parentId) : undefined;
+  const area = !node
+    ? 'Unassigned'
+    : node.isTotal || !parent || parent.kind === 'site'
+      ? 'Site'
+      : parent.name;
   const online = state?.online ?? live?.online ?? false;
   const tab = parseTab(params.get('tab'));
   const setTab = (t: TabId) =>
@@ -131,10 +123,10 @@ export function DevicePageV2() {
 
   const common: TabProps = {
     id: meterId,
-    name: node.name,
+    name: meterName,
     readings,
     online,
-    isTotal: node.isTotal,
+    isTotal,
     tags: tagsQ.data ?? [],
     settings,
   };
@@ -152,11 +144,11 @@ export function DevicePageV2() {
               {area}
             </Link>
             <span>›</span>
-            <b>{node.name}</b>
+            <b>{meterName}</b>
           </nav>
           <div className="dv-title">
             <SldSymbol name="meter" size={30} />
-            <h2 className="g-title">{node.name}</h2>
+            <h2 className="g-title">{meterName}</h2>
             <span className={`dg2-pill ${online ? 'ok' : 'bad'}`}>
               {online ? 'Online' : 'Offline'}
             </span>

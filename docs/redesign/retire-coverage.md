@@ -6,14 +6,14 @@ New tests are in `apps/web/e2e/v2-retire-coverage.spec.ts` (short name **RC** be
 
 Number checks that `consistency.spec.ts` already makes are linked, not repeated (C1 to C9 are its tests 1 to 9).
 
-## Gap rows (open until X4.2g or the orchestrator closes them)
+## Gap rows (all closed)
 
-| Id | v1 behaviour | What v2 does | Proposal |
+| Id | v1 behaviour | Decision | Test |
 |---|---|---|---|
-| G1 | The device page header shows the meter's active alarm count (`alarms.spec` "device page header") | **Fixed in X4.2g.** The header shows an "N active alarm(s)" pill linking to Active alarms, only while the meter has one (so shot 14 is unchanged). Test: `v2-gap-fixes.spec.ts` | Closed |
-| G2 | `MockFaultPanel`, the demo buttons on Active alarms (mock mode only) | The panel is not rendered. `?mockFault=` and `window.__qtecMock.setFault` still work and RC tests both | Remove with v1: it is a mock-only demo aid and has no mockup shot. Needs the orchestrator's yes |
-| G3 | "Save as" a dashboard as **Shared** (engineer) and Shared disabled with a reason (operator) | v2 only copies to My Dashboards. A shared dashboard can no longer be made in the UI; stored shared ones open, and Edit follows `library.write.shared` (`role-gating.spec.ts:312`). Saved alarm views and trends keep the Shared choice | Owner question: is sharing a dashboard still wanted? Not a 0.5 d fix |
-| G4 | The device page of an **unassigned** offline meter (Workshop, `mtr-13`) reads "Comm fail since 06:55" | v2 device pages exist for hierarchy meters only. `/diagrams/device/mtr-13` says "No active meter ... in the hierarchy". The status table, Communications, Active and System Events all show 06:55 (RC) | Owner question, or removed with v1 if unassigned meters are not meant to have a page |
+| G1 | The device page header shows the meter's active alarm count | Fixed in X4.2g. The header shows an "N active alarm(s)" pill, only while the meter has one, with the AD-B3 count of `GET /topology` (the one Status Table and Communications use). Shot 14 is unchanged | `v2-gap-fixes.spec.ts` (G1), `DeviceAlarmCount.test.tsx` (cleared and unacknowledged; threshold and stale alarms; none) |
+| G2 | `MockFaultPanel`, the demo buttons on Active alarms (mock mode only) | Removed with v1. The demo uses demosim, and `?mockFault=` and `window.__qtecMock.setFault` stay and are tested | `v2-retire-coverage.spec.ts` (mockFault, widen the band) |
+| G3 | "Save as" a dashboard as Shared (engineer); Shared disabled with a reason (operator) | Fixed in X4.2g. The dashboard library menu has "Copy to Shared Dashboards" (system items and the user's own dashboards). An operator sees it disabled, with "(engineers and admins only)" in the label and the reason as its tooltip. A DEV row (Record, no mockup shot) is needed | `v2-gap-fixes.spec.ts` (G3 engineer, G3 operator) |
+| G4 | The device page of an unassigned offline meter (Workshop, `mtr-13`) | Fixed in X4.2g. A meter that exists, is not retired and is not in the hierarchy shows its normal device page with the area "Unassigned". A retired or unknown meter keeps "Meter not found" | `v2-gap-fixes.spec.ts` (G4: link from Status Table) |
 
 ## alarms.spec.ts
 
@@ -23,7 +23,7 @@ Number checks that `consistency.spec.ts` already makes are linked, not repeated 
 | alarm raise, acknowledge and clear (390) | `v2-s1-header.spec.ts:45` (phone chip shows the worst priority); acknowledge as above |
 | a viewer cannot acknowledge or edit rules and is told why | RC "a viewer cannot acknowledge or edit rules"; `role-gating.spec.ts:87` and `:163` for all roles |
 | an engineer changes a rule: a wider voltage band stops the alarm | RC "an engineer widens the voltage band"; `rule-editor.spec.ts:101` (edit and save with If-Match) |
-| the device page header shows its active alarm count | **G1**, fixed: `v2-gap-fixes.spec.ts` |
+| the device page header shows its active alarm count | G1, fixed: `v2-gap-fixes.spec.ts`, `DeviceAlarmCount.test.tsx` |
 | `?mockFault=...` raises an alarm through "/" and a reload | RC "?mockFault=undervoltage:mtr-10 raises an alarm" |
 
 ## dashboards.spec.ts
@@ -73,9 +73,9 @@ Number checks that `consistency.spec.ts` already makes are linked, not repeated 
 
 | v1 test | v2 test or reason |
 |---|---|
-| save as, edit, reload keeps the dashboard (engineer, shared) | RC "copy a dashboard, edit it, reload"; `v2-dashboards.spec.ts:21`. The Shared choice is **G3** |
+| save as, edit, reload keeps the dashboard (engineer, shared) | RC "copy a dashboard, edit it, reload"; `v2-dashboards.spec.ts:21`. Copy to Shared: G3, fixed (`v2-gap-fixes.spec.ts`) |
 | edit a gadget period, save, reload; no raw tag keys | `v2-dashboards.spec.ts:21` (edit and persist); `periodRules.test.ts` (Compare locked with a comparison period); `GadgetEditForm` is unchanged and stays |
-| operator: Shared is disabled with a reason, My works | RC "copy a dashboard ... an operator cannot share a view"; `v2-alarm-views.spec.ts:239`; `role-gating.spec.ts:312`. For dashboards: **G3** |
+| operator: Shared is disabled with a reason, My works | RC "copy a dashboard ... an operator cannot share a view"; `v2-alarm-views.spec.ts:239`; `role-gating.spec.ts:312`. For dashboards: G3, fixed (`v2-gap-fixes.spec.ts`) |
 
 ## mobile-v1.spec.ts
 
@@ -115,7 +115,7 @@ All five tests are removed with v1. The v1 menu sheet has no v2 place: the phone
 
 | v1 test | v2 test or reason |
 |---|---|
-| Workshop reads the same on header, dashboards, diagrams, device page and events | RC "Workshop reads the same on the status table, communications, alarms and system events" (06:55 on all four, stable across a reload). Device page: **G4**. The header carries alarm counters, not "Offline meters" (`v2-s1-header.spec.ts`) |
+| Workshop reads the same on header, dashboards, diagrams, device page and events | RC "Workshop reads the same on the status table, communications, alarms and system events" (06:55 on all four, stable across a reload). Device page of the unassigned meter: G4, fixed (`v2-gap-fixes.spec.ts`). The header carries alarm counters, not "Offline meters" (`v2-s1-header.spec.ts`) |
 
 ## trends.spec.ts
 
