@@ -207,7 +207,7 @@ export const bumpMockAlarmRevision = (id: string): void =>
   void revisions.set(id, mockAlarmRevision(id) + 1);
 
 /** Shelf state of each alarm (B2.6b): the end of the shelve, who and why. Module state, like the revisions. */
-const shelves = new Map<string, { until: number; by: string; note: string }>();
+const shelves = new Map<string, { at: number; until: number; by: string; note: string }>();
 
 /** The source with the shelf state applied, so lists, counts and details all see a shelved alarm (AD-B3). */
 function withShelf(source: AlarmsV2Source): AlarmsV2Source {
@@ -318,7 +318,7 @@ function transitionsOf(a: AlarmV2Dto): AlarmTransitionDto[] {
     out.push({
       id: `${a.id}-t4`,
       alarmId: a.id,
-      time: new Date(Date.parse(a.shelvedUntil) - 1).toISOString(),
+      time: new Date(shelves.get(a.id)?.at ?? Date.parse(a.startedAt)).toISOString(),
       kind: 'shelve',
       value: null,
       actorId: null,
@@ -450,6 +450,7 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
           409,
         );
       shelves.set(id, {
+        at: source.now(),
         until: source.now() + parsed.data.minutes * 60_000,
         by: currentMockRole(),
         note: parsed.data.note,

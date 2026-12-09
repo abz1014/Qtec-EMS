@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { pruneNested, resolveSources, resolvedDeviceIds, useHierarchy } from '@/shared/hierarchy';
 import { useAuth } from '@/app/auth';
@@ -32,6 +32,7 @@ import {
   NO_DEVICE,
   PRIORITY_LABEL,
   ackProblem,
+  canShelveAlarm,
   alarmMessage,
   csvRows,
   fmtShelveMinutes,
@@ -119,7 +120,15 @@ export function AlarmListPage({
   const unshelveOne = useUnshelveOne();
   const [shelveTarget, setShelveTarget] = useState<AlarmV2Dto | null>(null);
   const [shelveError, setShelveError] = useState<string | null>(null);
-  const [unshelveError, setUnshelveError] = useState<string | null>(null);
+  const [unshelveError, setUnshelveError] = useState<{ id: string; message: string } | null>(null);
+  // After a shelve the row leaves the list: focus moves to the list so keyboard users are not dropped on the page.
+  const [refocusId, setRefocusId] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (refocusId === null || items.some((a) => a.id === refocusId)) return;
+    scrollRef.current?.focus();
+    setRefocusId(null);
+  }, [refocusId, items]);
 
   useEffect(() => {
     if (!toast) return;
@@ -203,6 +212,7 @@ export function AlarmListPage({
       setToast(`Shelved ${alarmMessage(shelveTarget)} for ${fmtShelveMinutes(minutes)}`);
       setOpen(null);
       closeShelve();
+      setRefocusId(shelveTarget.id);
       return;
     }
     if (r.kind === 'conflict') {
@@ -213,6 +223,12 @@ export function AlarmListPage({
           setToast(
             `${alarmMessage(fresh)} was already shelved by ${fresh.shelvedBy ?? 'someone else'}`,
           );
+          closeShelve();
+          return;
+        }
+        if (!canShelveAlarm(fresh)) {
+          // Cleared and acknowledged meanwhile: a retry would only fail again.
+          setToast('This alarm can no longer be shelved');
           closeShelve();
           return;
         }
@@ -230,7 +246,8 @@ export function AlarmListPage({
     if (r.kind === 'ok') {
       setToast(`Unshelved ${alarmMessage(a)}`);
       setOpen(null);
-    } else if (open) setUnshelveError(failureText(r, 'unshelve'));
+    } else if (open?.id === a.id)
+      setUnshelveError({ id: a.id, message: failureText(r, 'unshelve') });
     else setToast(failureText(r, 'unshelve'));
   };
 
@@ -299,7 +316,7 @@ export function AlarmListPage({
           {NO_ACK_REASON}
         </div>
       )}
-      <div className="alarms-scroll">
+      <div className="alarms-scroll" ref={scrollRef} tabIndex={-1}>
         {q.isPending ? (
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
@@ -378,7 +395,7 @@ export function AlarmListPage({
           canShelve={canShelve}
           onShelve={(a) => setShelveTarget(a)}
           onUnshelve={(a) => void unshelve(a)}
-          error={unshelveError}
+          error={unshelveError?.id === open.id ? unshelveError.message : null}
           onClose={() => {
             setOpen(null);
             setUnshelveError(null);

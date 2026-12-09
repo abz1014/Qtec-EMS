@@ -451,6 +451,23 @@ describe('shelve (B2.6b)', () => {
     expect(screen.getByRole('dialog', { name: 'Shelve alarm' })).toBeInTheDocument();
   });
 
+  it('a 409 because the alarm was cleared and acknowledged meanwhile closes the dialog, no retry loop', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    const a = store.find((x) => x.id === 'a2')!;
+    a.state = 'cleared';
+    a.clearedAt = '2026-12-03T15:00:00Z';
+    a.acknowledgedAt = '2026-12-03T15:01:00Z';
+    a.ackState = 'normal';
+    bumpMockAlarmRevision('a2');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('can no longer be shelved');
+    expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
+  });
+
   it('a cleared and acknowledged alarm cannot be shelved', async () => {
     store.push(
       alarm({
