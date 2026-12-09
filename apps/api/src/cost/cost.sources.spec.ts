@@ -61,8 +61,19 @@ describe('resolveCostDevices', () => {
   it('a retired meter in a multi-select is excluded', () => {
     const r = resolveCostDevices(tree, [{ id: 'd-1' }], ['m1', 'm2']);
     expect(r.deviceIds).toEqual(['d-2']);
-    expect(r.warnings).toEqual([]);
+    expect(r.warnings).toEqual(['meter d-1 is retired and was not counted']);
     expect(resolveCostDevices(tree, [{ id: 'd-1' }], ['m1', 'old']).deviceIds).toEqual(['d-old']);
+  });
+  it('a retired Total picked with other nodes warns and adds nothing (C4)', () => {
+    const r = resolveCostDevices(tree, [{ id: 'd-main' }], ['main', 'old']);
+    expect(r.deviceIds).toEqual(['d-old']);
+    expect(r.warnings).toEqual(['meter d-main is retired and was not counted']);
+    // a live meter alone gets no such warning
+    expect(resolveCostDevices(tree, [], ['m1', 'm2']).warnings).toEqual([]);
+  });
+  it('a retired meter dropped under a selected ancestor raises no warning', () => {
+    const r = resolveCostDevices(tree, [{ id: 'd-1' }], ['hall', 'm1']);
+    expect(r.warnings).toEqual([]);
   });
   it('a retired meter under a node is excluded', () => {
     const t = tree.filter((x) => x.id !== 'hall-tot');
@@ -158,6 +169,8 @@ describe('resolveCostDevices: a live Total beside the nodes it measures', () => 
     expect(r.droppedIds).toEqual(['m1', 'm3']);
     expect(resolveCostDevices(nodes, [], ['inc', 'm1', 'm2']).droppedIds).toEqual(['m1', 'm2']);
   });
+  // The winner is the first Total in the repository's order, which is (sort_order, id): the tree array here
+  // is already in that order, so `inc` precedes `inc2` whichever way the picks are listed.
   it('two live Totals under one parent count once: the first in tree order wins', () => {
     const t = [...nodes, n('inc2', 'site', 'meter', 'd-inc2', true)];
     const r = resolveCostDevices(t, [], ['inc2', 'inc']);
@@ -168,6 +181,19 @@ describe('resolveCostDevices: a live Total beside the nodes it measures', () => 
     const r = resolveCostDevices(nodes, [{ id: 'd-inc' }], ['inc', 'm1']);
     expect(r.deviceIds).toEqual(['d-1']);
     expect(r.droppedIds).toEqual([]);
+  });
+  it('a Total under an area does not cover a meter outside that area', () => {
+    const t: N[] = [
+      n('site', null, 'site'),
+      n('a', 'site', 'area'),
+      n('a-tot', 'a', 'meter', 'd-atot', true),
+      n('a1', 'a', 'meter', 'd-a1'),
+      n('b', 'site', 'area'),
+      n('b1', 'b', 'meter', 'd-b1'),
+    ];
+    const r = resolveCostDevices(t, [], ['a-tot', 'a1', 'b1']);
+    expect(r.deviceIds).toEqual(['d-atot', 'd-b1']);
+    expect(r.droppedIds).toEqual(['a1']);
   });
   it('a Total does not cover meters of another transformer', () => {
     const t: N[] = [
