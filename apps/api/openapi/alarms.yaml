@@ -59,3 +59,49 @@ paths:
         '200': { description: AlarmDetailDto }
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /alarms/{id}/shelve:
+    post:
+      summary: Shelve an alarm (operator or above; audited)
+      description: |
+        Body `{minutes, note}`: 5 to 1440 minutes (at most 24 h) and a required note of at most 500 characters. The
+        alarm leaves the counts and every view but `all` until the time is up or it is unshelved (AD-B3); when the
+        time is up it returns with its old acknowledge state. `If-Match: <revision>` is optional, a stale revision
+        answers 409. A cleared and acknowledged (or suppressed) alarm cannot be shelved (409). The change goes through
+        the alarm engine queue; one audit entry `alarm_shelve`. Answers the `AlarmV2Dto`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: AlarmV2Dto }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Unshelve an alarm early (operator or above; audited)
+      description: |
+        Clears the shelf; the alarm returns to the counts with its old acknowledge state. Idempotent: an alarm that is
+        not shelved comes back unchanged and writes no audit entry. One audit entry `alarm_unshelve`. Answers the
+        `AlarmV2Dto`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: AlarmV2Dto }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
