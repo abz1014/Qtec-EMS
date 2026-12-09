@@ -70,23 +70,30 @@ export async function ensureSeeded(
       if (!(e instanceof DuplicateError)) throw e;
     }
   }
+  // A live demand rule of any kind (W5 row or document, not a system override) means the site already has its one demand
+  // rule: a database from before B2.6w can hold a W5 row without the marker. Soft-deleted rows do not count (list() leaves
+  // them out).
+  const hasDemand = (await rules.list(siteId)).some(
+    (r) => r.kind === 'demand_mdi' && !r.isSystemOverride,
+  );
   const demandId = seededDemandRuleId(siteId);
   try {
-    await rules.create({
-      id: demandId,
-      siteId,
-      name: DEFAULT_DEMAND_RULE_DOC.name,
-      kind: 'demand_mdi',
-      category: DEFAULT_DEMAND_RULE_DOC.category,
-      enabled: DEFAULT_DEMAND_RULE_DOC.enabled,
-      priority: DEFAULT_DEMAND_RULE_DOC.priority,
-      scopeNodeId: null,
-      params: {},
-      raiseDelayS: DEFAULT_DEMAND_RULE_DOC.delayOnS,
-      clearDelayS: DEFAULT_DEMAND_RULE_DOC.delayOffS,
-      doc: { ...DEFAULT_DEMAND_RULE_DOC, id: demandId, siteId },
-      at: new Date(),
-    });
+    if (!hasDemand)
+      await rules.create({
+        id: demandId,
+        siteId,
+        name: DEFAULT_DEMAND_RULE_DOC.name,
+        kind: 'demand_mdi',
+        category: DEFAULT_DEMAND_RULE_DOC.category,
+        enabled: DEFAULT_DEMAND_RULE_DOC.enabled,
+        priority: DEFAULT_DEMAND_RULE_DOC.priority,
+        scopeNodeId: null,
+        params: {},
+        raiseDelayS: DEFAULT_DEMAND_RULE_DOC.delayOnS,
+        clearDelayS: DEFAULT_DEMAND_RULE_DOC.delayOffS,
+        doc: { ...DEFAULT_DEMAND_RULE_DOC, id: demandId, siteId },
+        at: new Date(),
+      });
   } catch (e) {
     if (!(e instanceof DuplicateError)) throw e;
   }

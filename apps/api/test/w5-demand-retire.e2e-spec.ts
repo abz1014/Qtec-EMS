@@ -816,6 +816,32 @@ describe('W5 demand retirement, engine path (postgres)', () => {
     }
   });
 
+  it('an unseeded site with a live W5 demand row keeps one demand rule through the API seed and the converter', async () => {
+    // No alarm_rules_seeded marker: the API seeds the site's defaults when it starts. It must not add a document demand
+    // rule next to the W5 row (before the fix the converter then merged them and left two live demand rules).
+    let w5Id = '';
+    const r = await rig(async (c) => {
+      w5Id = (await c.rules.create(w5Input('s1', { params: { pct: 85 } }))).id;
+    }, false);
+    try {
+      // the seed has run (the engine loaded the site, and the list read seeds too)
+      await r.get('/alarms/rules?siteId=s1&include=all');
+      const run = await runCliOn(r.c);
+      expect(run.code).toBe(0);
+      expect(run.out.at(-1)).toBe('1 converted, 0 merged, 0 site(s) failed');
+      const live = await r.c.all(
+        `SELECT id FROM app.alarm_rule WHERE kind = 'demand_mdi' AND deleted_at IS NULL AND NOT is_system_override`,
+      );
+      expect(live).toEqual([{ id: w5Id }]);
+      const listed = (await r.get('/alarms/rules?siteId=s1&include=all')).body.rules.filter(
+        (x: Row) => x.type === 'demand_mdi',
+      );
+      expect(listed).toHaveLength(1);
+    } finally {
+      await r.close();
+    }
+  });
+
   it('a legacy demand POST returns 400 after the retirement; a document demand POST works; the W5 list has four kinds', async () => {
     const r = await rig(async () => undefined, false);
     try {
