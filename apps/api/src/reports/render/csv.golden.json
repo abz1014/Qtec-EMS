@@ -1,0 +1,10 @@
+{
+  "about": "Golden CSV of mockupModel(): a BOM, then these lines, each ended by CRLF. Stored as lines because git normalises line endings.",
+  "lines": [
+    "Period,Source,Energy (kWh),Cost (PKR),Note",
+    "2026-12-01,Main incomer,1234.5,45678,",
+    "2026-12-02,\"'=HYPERLINK(\"\"http://x\"\")\",-12.25,,\"partial, gap\"",
+    "2026-12-03,\"Café \"\"B\"\" – line\",0,0,ok",
+    "Total,,1222.25,45678,"
+  ]
+}
