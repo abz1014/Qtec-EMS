@@ -371,6 +371,10 @@ export interface AlarmRulePreviewDto {
   to: string;
   /** Meters the rule was evaluated over (demand: the incomers that are summed). */
   devicesEvaluated: number;
+  /** Always true: the numbers are an estimate from 1-minute min/max history, not the live engine. */
+  estimate: true;
+  /** What the estimate leaves out, in one sentence. */
+  approximations: string;
 }
 
 /**

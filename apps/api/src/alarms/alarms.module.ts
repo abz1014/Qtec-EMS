@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { PreviewDb } from '../db/preview-db';
 import { SettingsModule } from '../settings/settings.module';
 import { HierarchyModule } from '../hierarchy/hierarchy.module';
 import { LiveModule } from '../live/live.module';
@@ -21,6 +22,7 @@ import { SystemHealthChecks } from './system-health.checks';
     AlarmsService,
     AlarmRulesService,
     AlarmRulePreviewService,
+    PreviewDb,
     ScopeResolver,
     SystemHealthChecks,
     { provide: AlarmNotifier, useClass: NoopAlarmNotifier },

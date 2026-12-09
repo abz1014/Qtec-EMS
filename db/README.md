@@ -72,6 +72,12 @@ scripts/apply-migrations.sh postgres://ems@localhost:5432/ems_dev down 1   # one
 
 PowerShell: add `-Steps N` to limit (0 or omitted = all). Down leaves the timescaledb extension installed.
 
+## After a bulk device import
+
+Run `ANALYZE tag;` (and `ANALYZE device;`) after a bulk device or tag import. Autovacuum analyzes a table only after its
+next naptime, and until then the planner has no statistics for `tag`: the rule preview (`POST /alarms/rules/preview`)
+and other history reads can pick a plan that runs past their statement limit and answer 503.
+
 ## Quality codes
 
 0 good, 2 comm_fail, 3 bad_value, 4 config_error. 1 (stale) is cache-only and never stored.

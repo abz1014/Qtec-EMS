@@ -15,6 +15,7 @@ import {
   SettingsRepository,
   UserRepository,
 } from '../src/app-db/app.repositories';
+import { PreviewDb } from '../src/db/preview-db';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -96,14 +97,15 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     await pg.query(
       `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
          ('p-a', 's1', 'Feeder A', 'generic', 30, 'tcp1', true),
-         ('p-b', 's1', 'Feeder B', 'generic', 31, 'tcp1', true)`,
+         ('p-b', 's1', 'Feeder B', 'generic', 31, 'tcp1', true),
+         ('p-c', 's1', 'Feeder C', 'generic', 32, 'tcp1', true)`,
     );
     await pg.query(
       `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
          ('p-a', 'v_an', 'V', false), ('p-a', 'v_bn', 'V', false), ('p-a', 'v_cn', 'V', false),
          ('p-a', 'pf_total', '', false), ('p-a', 'pf_total_lead', '', false), ('p-a', 'p_total', 'W', false),
          ('p-b', 'v_an', 'V', false), ('p-b', 'p_total', 'kW', false), ('p-b', 'p_dmd_present', 'kW', false),
-         ('mtr-11', 'v_an', 'V', false)`,
+         ('p-c', 'v_flap', 'V', false), ('mtr-11', 'v_an', 'V', false)`,
     );
     const high: Cell = [258, 262, 260];
     // p-a voltage: runs of 5, 1, 5 (across the border of two parts of a split preview) and (a missing minute splits it) 4 + 4
@@ -128,6 +130,8 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       ...range(2000, 2001, low),
       ...range(3000, 3001, low),
       '-20': low,
+      // a sign flip near unity is not a low power factor
+      ...range(4000, 4002, [-0.99, 0.99, 0]),
     });
     await series('p-a', 'pf_total_lead', [0, 0, 0], range(2000, 2001, [0, 1, 1]));
     await series('p-a', 'p_total', [40000, 40000, 40000], {
@@ -141,6 +145,11 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       ...range(6004, 6005, [1050, 1050, 1050]),
       ...range(8000, 8002, [920, 920, 920]),
     });
+    // p-c: a reading that flaps around 250 V every minute: 260 (beyond) and 248 (inside a 5 V deadband), 20 minutes
+    const flap: Record<string, Cell> = {};
+    for (let i = 0; i < 20; i++)
+      flap[String(9000 + i)] = i % 2 === 0 ? [258, 262, 260] : [246, 248, 247];
+    await series('p-c', 'v_flap', [229, 231, 230], flap);
     // the retired meter swings as well: it must never count
     await series('mtr-11', 'v_an', [229, 231, 230], range(600, 604, high));
     await pg.query('ANALYZE sample_1m');
@@ -192,7 +201,9 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       perDevice: [{ deviceId: 'p-a', deviceName: 'Feeder A', count: 5 }],
       from: FROM.replace('Z', '.000Z'),
       to: TO.replace('Z', '.000Z'),
-      devicesEvaluated: 4,
+      devicesEvaluated: 5,
+      estimate: true,
+      approximations: expect.any(String),
     });
   });
 
@@ -244,7 +255,7 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     expect((await eng({ ...doc, metric: 'i_unbalance' })).body.count).toBe(0);
     expect((await eng({ ...doc, metric: 'i_load_pct_max' })).body).toMatchObject({
       count: 0,
-      devicesEvaluated: 4,
+      devicesEvaluated: 5,
     });
   });
 
@@ -295,6 +306,114 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       expect((await eng(demand({ source: { mode: 'meter', deviceId: 'mtr-11' } }))).status).toBe(
         400,
       );
+    });
+  });
+
+  describe('hysteresis and estimate', () => {
+    const flap = (extra: Record<string, unknown> = {}) =>
+      threshold({
+        tagKey: 'v_flap',
+        scope: { kind: 'devices', ids: ['p-c'] },
+        ...extra,
+      });
+
+    it('marks the answer as an estimate', async () => {
+      const res = await eng(threshold());
+      expect(res.body.estimate).toBe(true);
+      expect(typeof res.body.approximations).toBe('string');
+      expect(res.body.approximations.length).toBeGreaterThan(10);
+    });
+
+    it('counts a signal that crosses the setpoint again and again inside the deadband once', async () => {
+      // without a deadband each of the 10 minutes beyond 250 V is its own alarm
+      expect((await eng(flap())).body.count).toBe(10);
+      // with a 5 V deadband 248 V still holds the alarm
+      expect((await eng(flap({ deadband: { abs: 5 } }))).body.count).toBe(1);
+      expect((await eng(flap({ deadband: { pct: 2 } }))).body.count).toBe(1);
+      // a narrow deadband (1 V) lets 248 V clear it again
+      expect((await eng(flap({ deadband: { abs: 1 } }))).body.count).toBe(10);
+    });
+
+    it('joins alarms that are less than delayOffS apart', async () => {
+      expect((await eng(flap({ delayOffS: 60 }))).body.count).toBe(10); // a gap of 60 s is not shorter
+      expect((await eng(flap({ delayOffS: 61 }))).body.count).toBe(1);
+      expect((await eng(flap({ delayOffS: 3600 }))).body.count).toBe(1);
+    });
+
+    it('needs the raise delay of consecutive violating minutes, not of a region', async () => {
+      // the region is 20 minutes long with a deadband, but never 2 violating minutes in a row
+      expect((await eng(flap({ deadband: { abs: 5 }, delayOnS: 120 }))).body.count).toBe(0);
+    });
+
+    it('uses the engine deadband for the power factor and ignores a sign flip near unity', async () => {
+      const doc = { type: 'pf_min', name: 'PF', priority: 'low', min: 0.9, lagOnly: false };
+      // runs A (3 minutes), B (2) and C (2) are far from each other: 3 alarms, the flip at 4000 is none
+      expect((await eng(doc)).body.count).toBe(3);
+    });
+
+    it('reads tagKey only when no phase tag has a reading', async () => {
+      // v_bn has a reading in every minute, so the v_an excursions are not read
+      const phased = threshold({
+        scope: { kind: 'devices', ids: ['p-a'] },
+        phaseTagKeys: ['v_bn'],
+      });
+      expect((await eng(phased)).body.count).toBe(0);
+      expect((await eng(threshold({ scope: { kind: 'devices', ids: ['p-a'] } }))).body.count).toBe(
+        5,
+      );
+    });
+  });
+
+  describe('load safety', () => {
+    const derived = {
+      type: 'derived_threshold',
+      name: 'Unbalance',
+      priority: 'medium',
+      metric: 'v_unbalance',
+      levels: { hi: { setpoint: 2, priority: 'medium' } },
+    };
+    const raw = (body: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/alarms/rules/preview?to=${TO}`,
+        headers: {
+          [CSRF_HEADER]: CSRF_VALUE,
+          cookie: `${SESSION_COOKIE}=${tokens.get('u-engineer')}`,
+        },
+        payload: body as object,
+      });
+
+    it('lets one preview run at a time: the second gets 429 with Retry-After', async () => {
+      const [a, b] = await Promise.all([raw(derived), raw(derived)]);
+      expect([a.statusCode, b.statusCode].sort()).toEqual([200, 429]);
+      const busy = a.statusCode === 429 ? a : b;
+      expect(busy.headers['retry-after']).toBe('5');
+      expect(JSON.parse(busy.body).message).toContain('Another rule preview');
+      // the slot is free again afterwards
+      expect((await raw(derived)).statusCode).toBe(200);
+    });
+
+    it('answers a statement over its limit with a clean 503 and frees the slot', async () => {
+      const svc = app.get(PreviewDb);
+      svc.timeoutMs = 1;
+      try {
+        const res = await raw(derived);
+        expect(res.statusCode).toBe(503);
+        expect(JSON.parse(res.body).message).toContain('took too long');
+      } finally {
+        svc.timeoutMs = 8000;
+      }
+      expect((await raw(derived)).statusCode).toBe(200);
+    });
+
+    it('keeps /health answering while a preview runs', async () => {
+      const preview = raw(derived);
+      const t0 = Date.now();
+      const health = await app.inject({ method: 'GET', url: '/api/v1/health' });
+      expect(health.statusCode).toBe(200);
+      expect(JSON.parse(health.body).db).toBe('up');
+      expect(Date.now() - t0).toBeLessThan(2000);
+      expect((await preview).statusCode).toBe(200);
     });
   });
 
