@@ -82,7 +82,9 @@ try {
     $null = Invoke-Sql $db "INSERT INTO site (id, name) VALUES ('showcase', 'Q-Tech Demo Plant') ON CONFLICT DO NOTHING"
     $null = Invoke-Sql $db "INSERT INTO app.alarm_rule (id, site_id, kind, scope_node_id, enabled, priority, params, raise_delay_s, clear_delay_s) VALUES (gen_random_uuid(), 'showcase', 'demand_mdi', '', true, 'high', jsonb_build_object('pct', 85), 5, 10)"
     Assert-That 'W5 demand row seeded' ((Invoke-Sql $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi'") -eq '1')
-    # The demo has long been seeded; without this marker the throwaway API would add a default demand rule of its own.
+    # The real demo always has this marker next to its W5 row (it was seeded long ago), so the test sets it too. Without it
+    # the API seed adds a second, document demand rule next to the W5 row (a gap fixed separately in PR #237, not a risk for
+    # ems_demo); the smoke would then rightly see 2 demand rules.
     $null = Invoke-Sql $db "INSERT INTO app.site_setting (site_id, key, value) VALUES ('showcase', 'alarm_rules_seeded', jsonb_build_object('v', true))"
 
     # One user per role through the CLI (generated passwords, files only, removed in finally).

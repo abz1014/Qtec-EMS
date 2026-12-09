@@ -201,6 +201,8 @@ try {
         $w5n = [int](Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NULL AND deleted_at IS NULL AND NOT is_system_override")
         $docn = [int](Get-PsqlScalar $db "SELECT count(*) FROM app.alarm_rule WHERE kind = 'demand_mdi' AND doc IS NOT NULL AND deleted_at IS NULL AND NOT is_system_override")
         Write-Step "W5 case at 12: W5 demand rule $(if ($w5n -gt 0) { "exists ($w5n)" } else { 'does not exist' }); site document demand rule $(if ($docn -gt 0) { "exists ($docn)" } else { 'does not exist' })"
+        # No seed workaround is needed here: the restored dump of the demo carries the alarm_rules_seeded marker, as the real
+        # demo does, so the API seed adds no demand rule of its own.
         if ($w5n -eq 0) {
             $null = Invoke-Psql -Db $db -Extra @('-c', "INSERT INTO app.alarm_rule (id, site_id, kind, scope_node_id, enabled, priority, params, raise_delay_s, clear_delay_s, name) VALUES (gen_random_uuid(), '$($script:SiteId)', 'demand_mdi', '', true, 'high', jsonb_build_object('pct', 85), 5, 10, '')")
             Write-Step 'W5 case: synthetic W5 case (no live W5 demand rule in the dump; inserted one: enabled, pct 85, name empty)'
