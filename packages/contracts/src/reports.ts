@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { PeriodPresetSchema } from "./periodSchemas";
+import { bucketStarts, resolvePeriod, type PeriodGrain } from "./periods";
 
 export const REPORT_TEMPLATE_IDS = [
   "energy_usage",
@@ -45,21 +46,101 @@ export type ReportRunStatus = (typeof REPORT_RUN_STATUSES)[number];
 
 export const REPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
-export const ReportParamsSchema = /* @__PURE__ */ z.object({
-  template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS),
-  /** Hierarchy node ids or device ids; empty = the site total meter. */
-  sources: /* @__PURE__ */ z
-    .array(/* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.enum(["device", "node"]), id: /* @__PURE__ */ z.string().min(1).max(64) }))
-    .max(200)
-    .default([]),
-  period: PeriodPresetSchema,
-  /** Compare with the previous period of the same shape. */
-  compare: /* @__PURE__ */ z.boolean().default(false),
-  includeQuality: /* @__PURE__ */ z.boolean().default(false),
-  /** Template-specific extras (power-factor threshold, ...); validated by the template. */
-  options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
+/** Rows a single run may hold; B5.1a fails a bigger model and B5.4e refuses such a request up front (422). */
+export const REPORT_MAX_RUN_ROWS = 10_000;
+/** Longest custom range, in days. */
+export const REPORT_MAX_CUSTOM_DAYS = 366;
+/** The hourly rollup is offered for at most this many days. */
+export const REPORT_MAX_HOURLY_DAYS = 7;
+export const REPORT_HOURLY_NOTICE = "Hourly rollup is limited to 7 days, so this report uses Daily.";
+
+export const REPORT_ROLLUPS = ["hour", "day", "month"] as const;
+export type ReportRollup = (typeof REPORT_ROLLUPS)[number];
+
+const DAY_MS = 24 * 3_600_000;
+const toMs = (v: number | string): number => (typeof v === "number" ? v : Date.parse(v));
+
+/** Offset-carrying site/UTC ISO time: ends in Z or +-HH:MM, so a request means the same instant on every server. */
+const OffsetIso = /* @__PURE__ */ z
+  .string()
+  .min(10)
+  .max(40)
+  .regex(/(Z|[+-]\d{2}:\d{2})$/, "Use a time with an offset, e.g. 2026-12-01T00:00:00+05:00");
+
+/** The unrefined params object, for `.pick/.omit/.partial/.extend`; `ReportParamsSchema` adds the custom-range checks. */
+export const ReportParamsBaseSchema = /* @__PURE__ */ z.object({
+    template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS),
+    /** Site the report is for; absent = the caller's only/default site (older clients). */
+    siteId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
+    /** Hierarchy node ids or device ids; empty = the site total meter. */
+    sources: /* @__PURE__ */ z
+      .array(/* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.enum(["device", "node"]), id: /* @__PURE__ */ z.string().min(1).max(64) }))
+      .max(200)
+      .default([]),
+    /** A preset, or "custom" with `from`/`to`. */
+    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("custom")]),
+    /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
+    from: OffsetIso.optional(),
+    to: OffsetIso.optional(),
+    /** Requested rollup; the effective one is `reportRollup(from, to, rollup)`. */
+    rollup: /* @__PURE__ */ z.enum(REPORT_ROLLUPS).default("day"),
+    /** Compare with the previous period of the same shape. */
+    compare: /* @__PURE__ */ z.boolean().default(false),
+    includeQuality: /* @__PURE__ */ z.boolean().default(false),
+    /** Template-specific extras (power-factor threshold, ...); validated by the template. */
+    options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
 });
+
+export const ReportParamsSchema = /* @__PURE__ */ ReportParamsBaseSchema.superRefine((p, ctx) => {
+    if (p.period !== "custom") return;
+    for (const k of ["from", "to"] as const) {
+      if (p[k] === undefined) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required for a custom range` });
+      else if (!Number.isFinite(Date.parse(p[k]!))) ctx.addIssue({ code: "custom", path: [k], message: `${k} is not a valid date` });
+    }
+    if (p.from === undefined || p.to === undefined) return;
+    const a = Date.parse(p.from);
+    const b = Date.parse(p.to);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return;
+    if (b <= a) ctx.addIssue({ code: "custom", path: ["to"], message: "The end must be after the start" });
+    else if (b - a > REPORT_MAX_CUSTOM_DAYS * DAY_MS)
+      ctx.addIssue({ code: "custom", path: ["to"], message: `A custom range is at most ${REPORT_MAX_CUSTOM_DAYS} days` });
+  });
 export type ReportParams = z.infer<typeof ReportParamsSchema>;
+
+/** The rollup a report really uses: hourly is limited to 7 days and falls back to Daily with a notice. */
+export function reportRollup(
+  from: number | string,
+  to: number | string,
+  rollup: ReportRollup,
+): { rollup: ReportRollup; notice: string | null } {
+  if (rollup === "hour" && toMs(to) - toMs(from) > REPORT_MAX_HOURLY_DAYS * DAY_MS)
+    return { rollup: "day", notice: REPORT_HOURLY_NOTICE };
+  return { rollup, notice: null };
+}
+
+/**
+ * Rows a run of these params builds: buckets x sources when a per-source table is built (the default), else
+ * the bucket count. An empty source list counts as one source (the site total). A preset resolves against `now`.
+ */
+export function estimateReportRows(
+  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources">,
+  opts: { now?: number; perSource?: boolean } = {},
+): number {
+  let from: number;
+  let to: number;
+  if (params.period === "custom") {
+    from = Date.parse(params.from ?? "");
+    to = Date.parse(params.to ?? "");
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
+  } else {
+    const c = resolvePeriod(params.period, opts.now ?? Date.now()).current;
+    from = c.from;
+    to = c.to;
+  }
+  const grain: PeriodGrain = reportRollup(from, to, params.rollup).rollup;
+  const buckets = bucketStarts(from, to, grain).length;
+  return opts.perSource === false ? buckets : buckets * Math.max(1, params.sources.length);
+}
 
 /** POST /reports/preview body. */
 export const ReportPreviewRequestSchema = ReportParamsSchema;
@@ -75,6 +156,8 @@ export interface ReportTemplateInfo {
   label: string;
   description: string;
   preview: boolean;
+  /** Formats the server can make now, so the web never offers one it cannot get. */
+  formats: ReportFormat[];
 }
 
 export interface ReportRunDto {
@@ -85,21 +168,100 @@ export interface ReportRunDto {
   format: ReportFormat;
   status: ReportRunStatus;
   error: string | null;
+  /** The requesting user's id. */
   requestedBy: string;
+  /** Display name of the requester (joined from `app_user`). A user's runs are deleted with the user (ON DELETE CASCADE), so this is null only if the join finds no name. */
+  requestedByName: string | null;
   requestedAt: string;
+  /** When the runner picked the run up; null while queued. */
+  startedAt: string | null;
   finishedAt: string | null;
   fileName: string | null;
   fileSize: number | null;
 }
 
-/** The common table model a template produces and every renderer (CSV, XLSX, PDF) consumes. */
-export interface ReportModel {
-  title: string;
-  subtitle: string;
-  generatedAt: string;
-  generatedBy: string;
-  columns: { key: string; label: string; unit?: string; align?: "left" | "right" }[];
-  rows: (string | number | null)[][];
+const Cell = /* @__PURE__ */ z.union([z.string().max(1000), z.number().finite(), z.null()]);
+const Table = /* @__PURE__ */ z.object({
+  headers: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(60),
+  rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS),
+});
+
+/** Chart of a report document (mirrors the web `ReportChart`). */
+export const ReportChartSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
+  /* @__PURE__ */ z.object({
+    kind: /* @__PURE__ */ z.enum(["bar", "line", "stackedBar"]),
+    categories: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(100)).max(2000),
+    series: /* @__PURE__ */ z
+      .array(
+        /* @__PURE__ */ z.object({
+          name: /* @__PURE__ */ z.string().max(200),
+          data: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite().nullable()).max(2000),
+          color: /* @__PURE__ */ z.string().max(32).optional(),
+        }),
+      )
+      .max(50),
+    /** Axis name. */
+    yName: /* @__PURE__ */ z.string().max(100),
+    unit: /* @__PURE__ */ z.string().max(32).optional(),
+    limit: /* @__PURE__ */ z.object({ value: /* @__PURE__ */ z.number().finite(), label: /* @__PURE__ */ z.string().max(100) }).optional(),
+    legend: /* @__PURE__ */ z.boolean().optional(),
+  }),
+  /* @__PURE__ */ z.object({
+    kind: /* @__PURE__ */ z.literal("hbar"),
+    categories: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(2000),
+    values: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite()).max(2000),
+    unit: /* @__PURE__ */ z.string().max(32),
+  }),
+]);
+export type ReportChart = z.infer<typeof ReportChartSchema>;
+
+/**
+ * The model a template produces and every renderer (screen, CSV, XLSX, PDF) consumes; it mirrors the web
+ * `ReportView` so one model feeds all of them. `columns`/`rows` are the first-cut flat table, kept optional
+ * for compatibility; new code reads `table`.
+ */
+export const ReportModelSchema = /* @__PURE__ */ z.object({
+  title: /* @__PURE__ */ z.string().max(200),
+  subtitle: /* @__PURE__ */ z.string().max(500),
+  generatedAt: /* @__PURE__ */ z.string().min(10).max(40),
+  generatedBy: /* @__PURE__ */ z.string().max(200),
+  meta: /* @__PURE__ */ z.object({
+    siteName: /* @__PURE__ */ z.string().max(200),
+    sourcesText: /* @__PURE__ */ z.string().max(1000),
+    periodText: /* @__PURE__ */ z.string().max(200),
+    rollupText: /* @__PURE__ */ z.string().max(100),
+  }),
+  kpis: /* @__PURE__ */ z
+    .array(
+      /* @__PURE__ */ z.object({
+        label: /* @__PURE__ */ z.string().max(100),
+        value: /* @__PURE__ */ z.string().max(100),
+        unit: /* @__PURE__ */ z.string().max(32),
+        note: /* @__PURE__ */ z.string().max(300).nullable().optional(),
+      }),
+    )
+    .max(12),
+  chart: ReportChartSchema,
+  table: /* @__PURE__ */ Table.extend({
+    totalRow: /* @__PURE__ */ z.array(Cell).max(60).optional(),
+    /** Index of a percentage column (cells stay numbers; the screen shows them as shares). */
+    shareCol: /* @__PURE__ */ z.number().int().min(0).max(59).optional(),
+  }),
+  subTables: /* @__PURE__ */ z.array(/* @__PURE__ */ Table.extend({ title: /* @__PURE__ */ z.string().max(200) })).max(10),
   /** Data-quality notes; incomplete data is flagged, never filled. */
-  notes: string[];
-}
+  notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
+  /** First-cut flat table (B5.0), optional. */
+  columns: /* @__PURE__ */ z
+    .array(
+      /* @__PURE__ */ z.object({
+        key: /* @__PURE__ */ z.string().max(64),
+        label: /* @__PURE__ */ z.string().max(200),
+        unit: /* @__PURE__ */ z.string().max(32).optional(),
+        align: /* @__PURE__ */ z.enum(["left", "right"]).optional(),
+      }),
+    )
+    .max(60)
+    .optional(),
+  rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS).optional(),
+});
+export type ReportModel = z.infer<typeof ReportModelSchema>;
