@@ -173,6 +173,38 @@ describe('computeCost', () => {
     expect(r.warnings.join(' ')).toMatch(/No energy data/);
   });
 
+  it('a day with 20 of 24 hours reported is partial; a full day and an empty day are not (C4)', () => {
+    const d1 = siteMidnight(2026, 10, 10);
+    const d2 = d1 + D;
+    const d3 = d2 + D;
+    const r = computeCost({
+      tariff,
+      from: d1,
+      to: d3 + D,
+      grain: 'day',
+      // day 1 complete, day 2 has 20 of 24 hours, day 3 has none
+      hours: [...hoursOf(d1, d2, 1), ...hoursOf(d2, d2 + 20 * H, 1)],
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.buckets.map((b) => b.partial)).toEqual([false, true, false]);
+    expect(r.buckets[2]!.offpeak).toBeNull();
+  });
+
+  it('a clipped last day is judged against the hours inside the period', () => {
+    const d1 = siteMidnight(2026, 10, 10);
+    const r = computeCost({
+      tariff,
+      from: d1,
+      to: d1 + 12 * H,
+      grain: 'day',
+      hours: hoursOf(d1, d1 + 12 * H, 1),
+      hasEnergy: true,
+      peaks: new Map(),
+    });
+    expect(r.buckets[0]!.partial).toBe(false);
+  });
+
   it('a day inside a data gap has null energy cost, never 0 (X3Q-P1-05)', () => {
     const d0 = siteMidnight(2026, 10, 10);
     // day 0 and day 2 have data, day 1 has none although other days do

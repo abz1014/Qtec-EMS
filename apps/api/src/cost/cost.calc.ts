@@ -120,6 +120,16 @@ export function computeCost(i: CostCalcInput): CostResponse {
     }
     return { peak, off, seen };
   };
+  /** Site hours of [s, e) and how many of them have an energy reading. */
+  const hoursIn = (s: number, e: number) => {
+    let expected = 0;
+    let reported = 0;
+    for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < e; h += HOUR_MS) {
+      expected++;
+      if (hourKwh.has(h)) reported++;
+    }
+    return { expected, reported };
+  };
 
   let missingPeak = false;
   const window = (s: number, e: number): CostComponents => {
@@ -161,7 +171,12 @@ export function computeCost(i: CostCalcInput): CostResponse {
           : i.grain === 'day'
             ? b0 + 86_400_000
             : siteMidnight(siteParts(b0).y, siteParts(b0).m + 1, 1);
-      buckets.push({ ts: toSiteIso(b0), ...window(Math.max(b0, i.from), Math.min(b1, i.to)) });
+      const s = Math.max(b0, i.from);
+      const e = Math.min(b1, i.to);
+      const { expected, reported } = hoursIn(s, e);
+      // Some hours reported but not all: the energy cost is under-counted. No hour at all is a null, not partial.
+      const partial = i.hasEnergy && reported > 0 && reported < expected;
+      buckets.push({ ts: toSiteIso(b0), ...window(s, e), partial });
     }
   }
   if (missingPeak) warnings.push('No demand reading for part of the period; MDI charge incomplete');
