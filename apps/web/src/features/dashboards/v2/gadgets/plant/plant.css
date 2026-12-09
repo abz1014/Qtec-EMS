@@ -271,3 +271,19 @@
   color: var(--brand-dark);
   text-decoration: underline;
 }
+
+/* Maximize detail (DEV-014): comm and stale alarm state, a word and a flat tint, never colour alone. */
+.pl-mark {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-weight: 600;
+}
+.pl-mark.open {
+  background: var(--bad-bg);
+  color: var(--bad-text);
+}
+.pl-mark.ok {
+  background: #e7eaee;
+  color: #4a5565;
+}

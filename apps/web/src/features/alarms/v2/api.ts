@@ -1,6 +1,6 @@
 import type { EventsPage } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
-import type { AlarmDetailDto, AlarmListResponse, BulkAckResponse } from './contract';
+import type { AlarmDetailDto, AlarmListResponse, AlarmV2Dto, BulkAckResponse } from './contract';
 
 type Query = Record<string, string | number | undefined>;
 const json = (method: string, body: unknown): RequestInit => ({
@@ -22,6 +22,20 @@ export const alarmsV2Api = {
         'Content-Type': 'application/json',
         ...(revision !== null ? { 'If-Match': String(revision) } : {}),
       },
+    }),
+  /** Shelve one alarm for 5 to 1440 minutes; the note is required. `If-Match` as for acknowledge (409 = changed). */
+  shelve: (id: string, revision: number | null, minutes: number, note: string) =>
+    request<AlarmV2Dto>(`/alarms/${encodeURIComponent(id)}/shelve`, undefined, {
+      ...json('POST', { minutes, note }),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(revision !== null ? { 'If-Match': String(revision) } : {}),
+      },
+    }),
+  /** Unshelve early. Idempotent: an alarm that is not shelved comes back unchanged. */
+  unshelve: (id: string) =>
+    request<AlarmV2Dto>(`/alarms/${encodeURIComponent(id)}/shelve`, undefined, {
+      method: 'DELETE',
     }),
   bulkAck: (ids: string[], note?: string) =>
     request<BulkAckResponse>(

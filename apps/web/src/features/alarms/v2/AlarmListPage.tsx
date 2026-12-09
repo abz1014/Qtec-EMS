@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { pruneNested, resolveSources, resolvedDeviceIds, useHierarchy } from '@/shared/hierarchy';
 import { useAuth } from '@/app/auth';
@@ -12,7 +12,17 @@ import { AlarmTable } from './AlarmTable';
 import { AlarmToolbar } from './AlarmToolbar';
 import { alarmsV2Api } from './api';
 import type { AlarmPriorityV2, AlarmV2Dto } from './contract';
-import { flattenAlarms, useAckOne, useAlarmList, useBulkAck, useLiveIndicator } from './hooks';
+import { ShelveDialog } from './ShelveDialog';
+import {
+  flattenAlarms,
+  useAckOne,
+  useAlarmList,
+  useBulkAck,
+  useLiveIndicator,
+  useShelveOne,
+  useUnshelveOne,
+  type ShelveOutcome,
+} from './hooks';
 import {
   CHIP_PRIORITIES,
   CSV_HEAD,
@@ -22,11 +32,14 @@ import {
   NO_DEVICE,
   PRIORITY_LABEL,
   ackProblem,
+  canShelveAlarm,
   alarmMessage,
   csvRows,
+  fmtShelveMinutes,
   dailyCounts,
   headerCounts,
   isAcked,
+  isShelved,
   type AlarmsPageDef,
   type ToolbarState,
 } from './model';
@@ -62,6 +75,7 @@ export function AlarmListPage({
   const navigate = useNavigate();
   const { can } = useAuth();
   const canAck = can('alarms.ack');
+  const canShelve = can('alarms.shelve');
   const now = useNow(30_000);
   const live = useLiveIndicator();
   const headerStore = useAlarmCounts();
@@ -102,6 +116,19 @@ export function AlarmListPage({
   const [toast, setToast] = useState<string | null>(null);
   const ackOne = useAckOne();
   const bulk = useBulkAck();
+  const shelveOne = useShelveOne();
+  const unshelveOne = useUnshelveOne();
+  const [shelveTarget, setShelveTarget] = useState<AlarmV2Dto | null>(null);
+  const [shelveError, setShelveError] = useState<string | null>(null);
+  const [unshelveError, setUnshelveError] = useState<{ id: string; message: string } | null>(null);
+  // After a shelve the row leaves the list: focus moves to the list so keyboard users are not dropped on the page.
+  const [refocusId, setRefocusId] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (refocusId === null || items.some((a) => a.id === refocusId)) return;
+    scrollRef.current?.focus();
+    setRefocusId(null);
+  }, [refocusId, items]);
 
   useEffect(() => {
     if (!toast) return;
@@ -160,6 +187,70 @@ export function AlarmListPage({
     } else setAckError(r.message);
   };
 
+  const closeShelve = () => {
+    setShelveTarget(null);
+    setShelveError(null);
+  };
+
+  const failureText = (o: Exclude<ShelveOutcome, { kind: 'ok' }>, verb: string): string =>
+    o.kind === 'conflict'
+      ? 'Someone else changed this alarm. The list was refreshed; check it and try again.'
+      : o.kind === 'unavailable'
+        ? `The ${verb} could not be stored (service unavailable). Reload and check the alarm before trying again.`
+        : o.message;
+
+  const submitShelve = async (minutes: number, note: string) => {
+    if (!shelveTarget) return;
+    setShelveError(null);
+    const r = await shelveOne.mutateAsync({
+      id: shelveTarget.id,
+      revision: shelveTarget.revision,
+      minutes,
+      note,
+    });
+    if (r.kind === 'ok') {
+      setToast(`Shelved ${alarmMessage(shelveTarget)} for ${fmtShelveMinutes(minutes)}`);
+      setOpen(null);
+      closeShelve();
+      setRefocusId(shelveTarget.id);
+      return;
+    }
+    if (r.kind === 'conflict') {
+      // Read the alarm again so the retry sends the current revision (and shows if it is already shelved).
+      try {
+        const fresh = (await alarmsV2Api.detail(shelveTarget.id)).alarm;
+        if (isShelved(fresh, now)) {
+          setToast(
+            `${alarmMessage(fresh)} was already shelved by ${fresh.shelvedBy ?? 'someone else'}`,
+          );
+          closeShelve();
+          return;
+        }
+        if (!canShelveAlarm(fresh)) {
+          // Cleared and acknowledged meanwhile: a retry would only fail again.
+          setToast('This alarm can no longer be shelved');
+          closeShelve();
+          return;
+        }
+        setShelveTarget(fresh);
+      } catch {
+        /* keep the stale target: the message below asks the user to check */
+      }
+    }
+    setShelveError(failureText(r, 'shelve'));
+  };
+
+  const unshelve = async (a: AlarmV2Dto) => {
+    setUnshelveError(null);
+    const r = await unshelveOne.mutateAsync({ id: a.id });
+    if (r.kind === 'ok') {
+      setToast(`Unshelved ${alarmMessage(a)}`);
+      setOpen(null);
+    } else if (open?.id === a.id)
+      setUnshelveError({ id: a.id, message: failureText(r, 'unshelve') });
+    else setToast(failureText(r, 'unshelve'));
+  };
+
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
   const onSources = (nodeIds: string[]) => {
     setSourceIds(nodeIds);
@@ -199,6 +290,7 @@ export function AlarmListPage({
         countText={countText}
         live={live}
         unackedShown={unacked.length}
+        shelvedCount={counts?.shelved ?? 0}
         canAck={canAck}
         onAckAll={() => setAckTarget('all')}
         onCsv={csv}
@@ -224,7 +316,7 @@ export function AlarmListPage({
           {NO_ACK_REASON}
         </div>
       )}
-      <div className="alarms-scroll">
+      <div className="alarms-scroll" ref={scrollRef} tabIndex={-1}>
         {q.isPending ? (
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
@@ -244,7 +336,10 @@ export function AlarmListPage({
             now={now}
             grouped={priorityPage}
             canAck={canAck}
+            canShelve={canShelve}
             onAck={(a) => setAckTarget(a)}
+            onShelve={(a) => setShelveTarget(a)}
+            onUnshelve={(a) => void unshelve(a)}
             onOpen={setOpen}
             onTrend={(href) => navigate(href)}
           />
@@ -297,7 +392,14 @@ export function AlarmListPage({
           now={now}
           canAck={canAck}
           onAck={(a) => setAckTarget(a)}
-          onClose={() => setOpen(null)}
+          canShelve={canShelve}
+          onShelve={(a) => setShelveTarget(a)}
+          onUnshelve={(a) => void unshelve(a)}
+          error={unshelveError?.id === open.id ? unshelveError.message : null}
+          onClose={() => {
+            setOpen(null);
+            setUnshelveError(null);
+          }}
         />
       )}
       {ackTarget !== null && (
@@ -312,6 +414,15 @@ export function AlarmListPage({
           error={ackError}
           onSubmit={(n) => void submitAck(n)}
           onClose={closeAck}
+        />
+      )}
+      {shelveTarget !== null && (
+        <ShelveDialog
+          label={`${alarmMessage(shelveTarget)} (${shelveTarget.deviceName ?? 'System'})`}
+          busy={shelveOne.isPending}
+          error={shelveError}
+          onSubmit={(m, n) => void submitShelve(m, n)}
+          onClose={closeShelve}
         />
       )}
       {toast && (

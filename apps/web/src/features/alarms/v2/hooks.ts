@@ -104,6 +104,59 @@ export function useAckOne() {
   });
 }
 
+export type ShelveOutcome =
+  | { kind: 'ok' }
+  | { kind: 'conflict' }
+  | { kind: 'unavailable' }
+  | { kind: 'error'; message: string };
+
+/** Map a failed shelve or unshelve call: 409 (changed by someone), 503 (the store is unavailable), the rest. */
+export function shelveFailure(
+  e: unknown,
+  fallback: string,
+): Exclude<ShelveOutcome, { kind: 'ok' }> {
+  if (e instanceof ApiError && e.status === 409) return { kind: 'conflict' };
+  if (e instanceof ApiError && e.status === 503) return { kind: 'unavailable' };
+  return { kind: 'error', message: e instanceof Error ? e.message : fallback };
+}
+
+/** Shelve one alarm with If-Match. The lists and counts are read again whatever the outcome. */
+export function useShelveOne() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: {
+      id: string;
+      revision: number | null;
+      minutes: number;
+      note: string;
+    }): Promise<ShelveOutcome> => {
+      try {
+        await alarmsV2Api.shelve(v.id, v.revision, v.minutes, v.note);
+        return { kind: 'ok' };
+      } catch (e) {
+        return shelveFailure(e, 'Could not shelve');
+      }
+    },
+    onSettled: () => refreshQueries(qc, ['alarms']),
+  });
+}
+
+/** Unshelve one alarm early. */
+export function useUnshelveOne() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string }): Promise<ShelveOutcome> => {
+      try {
+        await alarmsV2Api.unshelve(v.id);
+        return { kind: 'ok' };
+      } catch (e) {
+        return shelveFailure(e, 'Could not unshelve');
+      }
+    },
+    onSettled: () => refreshQueries(qc, ['alarms']),
+  });
+}
+
 /** Acknowledge many alarms in one call (`POST /alarms/ack`). */
 export function useBulkAck() {
   const qc = useQueryClient();

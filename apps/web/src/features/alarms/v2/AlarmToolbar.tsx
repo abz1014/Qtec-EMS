@@ -25,6 +25,8 @@ export interface AlarmToolbarProps {
   countText: string;
   live: boolean;
   unackedShown: number;
+  /** Alarms shelved now (AD-B3 counts): the "Shelved (N)" chip shows only while this is above 0 or the chip is on. */
+  shelvedCount?: number;
   canAck: boolean;
   onAckAll: () => void;
   onCsv: () => void;
@@ -76,6 +78,16 @@ export function AlarmToolbar(p: AlarmToolbarProps) {
           </button>
         );
       })}
+      {((p.shelvedCount ?? 0) > 0 || v.shelvedOnly) && (
+        <button
+          type="button"
+          className={`alarms-chip shelf${v.shelvedOnly ? ' on' : ''}`}
+          aria-pressed={!!v.shelvedOnly}
+          onClick={() => onChange({ ...v, shelvedOnly: !v.shelvedOnly })}
+        >
+          Shelved ({p.shelvedCount ?? 0})
+        </button>
+      )}
       <select
         className="alarms-sel"
         aria-label="Kind filter"
