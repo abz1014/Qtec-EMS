@@ -67,3 +67,41 @@ test('prints the v2 energy usage report on A4 without clipping', async ({ page }
   expect((text.match(/\/Type\s*\/Page[^s]/g) ?? []).length).toBeGreaterThanOrEqual(1);
   expect(text).toMatch(A4_BOX);
 });
+
+// X4.0: the A4 landscape page comes from the v2 stylesheet itself, not from the v1 reports.css that
+// ReportView.tsx used to pull in. A4_BOX above accepts either orientation, so landscape is checked here.
+test('the v2 report sets A4 landscape itself and does not load the v1 reports.css', async ({
+  page,
+}) => {
+  await generate(page);
+  const r = await page.evaluate(() => {
+    const pageRules: { size: string; sheetHasV2: boolean }[] = [];
+    let v1Rules = 0;
+    const walk = (rules: CSSRuleList, sheetHasV2: boolean) => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSPageRule) {
+          pageRules.push({ size: rule.style.getPropertyValue('size').trim(), sheetHasV2 });
+        } else if (rule instanceof CSSStyleRule && /\.q-rpt/.test(rule.selectorText)) {
+          v1Rules += 1;
+        }
+        const inner = (rule as CSSGroupingRule).cssRules;
+        if (inner) walk(inner, sheetHasV2);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      const sheetHasV2 = Array.from(rules).some((r) => /\.rep-doc/.test(r.cssText));
+      walk(rules, sheetHasV2);
+    }
+    return { pageRules, v1Rules };
+  });
+  expect(r.v1Rules, 'rules from the v1 reports.css (.q-rpt*)').toBe(0);
+  expect(
+    r.pageRules.filter((p) => p.size.toLowerCase() === 'a4 landscape' && p.sheetHasV2).length,
+  ).toBeGreaterThan(0);
+});
