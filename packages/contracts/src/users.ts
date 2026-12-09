@@ -3,8 +3,10 @@ import { z } from "zod";
 import { RoleSchema } from "./auth";
 
 export const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,64}$/;
-/** Minimum length for any new password (no composition rules: length wins). */
+/** Default minimum length of a new password (no composition rules: length wins); the `password_min_length` setting overrides it. */
 export const PASSWORD_MIN_LENGTH = 10;
+/** Lowest value the `password_min_length` setting accepts; the request schema lets this much through and the API enforces the setting. */
+export const PASSWORD_MIN_LENGTH_FLOOR = 8;
 export const PASSWORD_MAX_LENGTH = 256;
 
 export const UsernameSchema = /* @__PURE__ */ z
@@ -12,7 +14,7 @@ export const UsernameSchema = /* @__PURE__ */ z
   .regex(USERNAME_PATTERN, "3-64 letters, digits, . _ -");
 export const NewPasswordSchema = /* @__PURE__ */ z
   .string()
-  .min(PASSWORD_MIN_LENGTH)
+  .min(PASSWORD_MIN_LENGTH_FLOOR)
   .max(PASSWORD_MAX_LENGTH);
 
 /** A user as listed by the admin endpoints. Never contains the password hash. */
@@ -184,12 +186,24 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
   {
     id: "auth",
     label: "Sign-in and sessions",
-    actions: ["login_ok", "login_fail", "login_locked", "logout", "session_revoke", "password_change"],
+    actions: [
+      "login_ok",
+      "login_fail",
+      "login_locked",
+      "logout",
+      "session_revoke",
+      "password_change",
+    ],
   },
   {
     id: "users",
     label: "Users",
-    actions: ["user_create", "user_update", "user_password_reset", "user_sessions_revoke"],
+    actions: [
+      "user_create",
+      "user_update",
+      "user_password_reset",
+      "user_sessions_revoke",
+    ],
   },
   {
     id: "alarms",
@@ -216,7 +230,12 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
   {
     id: "library",
     label: "Library",
-    actions: ["library_create", "library_update", "library_rename", "library_delete"],
+    actions: [
+      "library_create",
+      "library_update",
+      "library_rename",
+      "library_delete",
+    ],
   },
   {
     id: "reports",
@@ -263,7 +282,10 @@ export const AuditListQuerySchema = /* @__PURE__ */ z.object({
   actor: /* @__PURE__ */ z.string().min(1).max(200).optional(),
   targetType: /* @__PURE__ */ z.string().min(1).max(64).optional(),
   targetId: /* @__PURE__ */ z.string().min(1).max(128).optional(),
-  before: /* @__PURE__ */ z.string().regex(/^\d{1,18}$/).optional(),
+  before: /* @__PURE__ */ z
+    .string()
+    .regex(/^\d{1,18}$/)
+    .optional(),
   limit: /* @__PURE__ */ z.coerce.number().int().min(1).max(500).default(100),
 });
 export type AuditListQuery = z.infer<typeof AuditListQuerySchema>;

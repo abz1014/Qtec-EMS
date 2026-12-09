@@ -6,6 +6,7 @@ import {
   UserRecord,
   UserRepository,
 } from '../app-db/app.repositories';
+import { PasswordPolicyService } from '../auth/password-policy.service';
 import { PasswordService } from '../auth/password.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -36,6 +37,7 @@ export class UsersService {
     private readonly users: UserRepository,
     private readonly sessions: SessionRepository,
     private readonly passwords: PasswordService,
+    private readonly policy: PasswordPolicyService,
   ) {}
 
   async list(): Promise<UserRecord[]> {
@@ -43,13 +45,17 @@ export class UsersService {
   }
 
   async create(req: CreateUserRequest): Promise<UserRecord> {
+    await this.policy.assertAllowed(req.password);
     try {
-      return await this.users.create({
+      const passwordHash = await this.passwords.hash(req.password);
+      const user = await this.users.create({
         username: req.username,
         displayName: req.displayName,
         role: req.role,
-        passwordHash: await this.passwords.hash(req.password),
+        passwordHash,
       });
+      await this.policy.remember(user.id, passwordHash);
+      return user;
     } catch (err) {
       if (err instanceof DuplicateError) throw new ConflictException('Username already exists');
       throw err;
@@ -99,8 +105,11 @@ export class UsersService {
 
   /** Admin password reset: also clears any lockout and revokes every session. */
   async resetPassword(id: string, password: string): Promise<number> {
-    await this.find(id);
-    await this.users.setPassword(id, await this.passwords.hash(password));
+    const user = await this.find(id);
+    await this.policy.assertAllowed(password, user);
+    const passwordHash = await this.passwords.hash(password);
+    await this.users.setPassword(id, passwordHash);
+    await this.policy.remember(id, passwordHash);
     return this.sessions.deleteForUser(id);
   }
 

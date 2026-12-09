@@ -1186,6 +1186,13 @@ components:
         db: { type: string, enum: [up, down] }
         live: { type: string, enum: [up, down] }
         version: { type: string }
+        loginLimiter:
+          type: string
+          enum: [db, memory]
+          description: >-
+            'db': failed-login counts per client address are stored (app.login_attempt) and survive a restart.
+            'memory': the table is missing or the database is unreachable; the in-memory limiter still enforces the
+            limits but its counts reset on a restart
         alarmWrites:
           type: object
           description: Alarm engine write queue since start (absent when the engine is not running)

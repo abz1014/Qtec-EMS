@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { NewPasswordSchema, ROLES, USERNAME_PATTERN, type AuditAction } from '@qtech-ems/contracts';
+import {
+  NewPasswordSchema,
+  PASSWORD_MIN_LENGTH,
+  ROLES,
+  USERNAME_PATTERN,
+  type AuditAction,
+} from '@qtech-ems/contracts';
 import { AppDbService } from '../app-db/app-db.service';
 import { DuplicateError, Role, type AppRepositorySet } from '../app-db/app.repositories';
 import { MssqlAppDb } from '../app-db/mssql-app-db';
@@ -104,7 +110,9 @@ async function obtainPassword(
     }
   }
   const ok = NewPasswordSchema.safeParse(password);
-  if (!ok.success) throw new Error(`password must be at least 10 characters`);
+  if (!ok.success || password.length < PASSWORD_MIN_LENGTH) {
+    throw new Error(`password must be at least ${PASSWORD_MIN_LENGTH} characters`);
+  }
   return password;
 }
 
