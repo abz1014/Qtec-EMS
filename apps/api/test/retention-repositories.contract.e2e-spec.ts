@@ -169,6 +169,47 @@ describe.each(engines)('alarm retention purge: $name', ({ setup }) => {
     await expect(purge.purge(ago(730), 5001)).rejects.toThrow(RangeError);
   });
 
+  it('never purges an alarm that is shelved into the future, or one that belongs to an open incident', async () => {
+    const shelved = await seed({ picked: 800, cleared: 790, acked: 780 });
+    await instances.shelve(shelved, {
+      until: new Date(NOW.getTime() + DAY),
+      by: 'op',
+      note: 'maintenance',
+      actorId: null,
+      at: ago(779),
+    });
+    const inOpen = await seed({ picked: 800, cleared: 790, acked: 780 });
+    const open = await incidents.create({
+      siteId: 's1',
+      signature: 'guard-open',
+      category: 'power_quality',
+      title: 'open',
+      startedAt: ago(800),
+      maxPriority: 'high',
+    });
+    await incidents.attach(open.id, inOpen);
+    const inClosed = await seed({ picked: 800, cleared: 790, acked: 780 });
+    const closed = await incidents.create({
+      siteId: 's1',
+      signature: 'guard-closed',
+      category: 'power_quality',
+      title: 'closed',
+      startedAt: ago(800),
+      maxPriority: 'high',
+    });
+    await incidents.attach(closed.id, inClosed);
+    await incidents.close(closed.id, ago(790));
+
+    const counts = await purge.purge(ago(730));
+    expect(counts.instances).toBe(1);
+    expect(await instances.get(shelved)).not.toBeNull();
+    expect(await instances.get(inOpen)).not.toBeNull();
+    expect(await instances.get(inClosed)).toBeNull();
+    // the open incident keeps its row too
+    expect(await incidents.get(open.id)).not.toBeNull();
+    expect(await incidents.get(closed.id)).toBeNull();
+  });
+
   it('with the default 730 days: old transitions go, active and recent rows stay, one audit row, a rerun is a no-op', async () => {
     // A: cleared and acked long ago, nothing since -> deleted with its 3 transitions
     const a = await seed({ picked: 800, cleared: 750, acked: 740 });
