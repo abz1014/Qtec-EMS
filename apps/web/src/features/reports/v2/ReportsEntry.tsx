@@ -5,7 +5,7 @@ import { useAuth } from '@/app/auth';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
-import { downloadText } from '@/features/reports/energy-usage/ReportView';
+import { downloadText } from './export';
 import { toSiteIso } from '@/features/energy/model';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
 import { useHierarchy } from '@/shared/hierarchy';

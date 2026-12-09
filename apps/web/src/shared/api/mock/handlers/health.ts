@@ -18,8 +18,18 @@ function perDevice(from: number, to: number) {
   });
 }
 
+/** GET /health in the mock: a healthy server with a few alarm write counters (the real body, see contracts `Health`). */
+const MOCK_HEALTH = {
+  status: 'ok',
+  db: 'up',
+  live: 'up',
+  version: 'mock',
+  mock: true,
+  alarmWrites: { queued: 0, coalesced: 3, extremesMerged: 1, dropped: 0, deadLetters: 0 },
+};
+
 export const healthHandler: MockHandler = ({ path, url }) => {
-  if (path === '/health') return json({ status: 'ok', mock: true });
+  if (path === '/health') return json(MOCK_HEALTH);
   if (path === '/data-health') {
     const nodeId = url.searchParams.get('nodeId');
     // A node id containing "empty" mimics a node with no devices (pct null with a reason).

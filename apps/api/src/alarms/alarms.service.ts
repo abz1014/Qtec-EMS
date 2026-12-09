@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   type AlarmAckResult,
   type AlarmCountsDto,
@@ -69,6 +74,13 @@ export interface AckWho {
   by: string;
   actorId: string | null;
 }
+
+/** Result of a shelve or unshelve: `already` = an unshelve of an alarm that was not shelved. */
+export type ShelveFailure =
+  { kind: 'conflict'; currentRevision: number } | { kind: 'not_shelvable' };
+export type ShelveOutcome =
+  | { kind: 'ok' | 'already'; alarm: AlarmV2Dto; record: AlarmInstanceRecord; stored?: boolean }
+  | ShelveFailure;
 
 /** W5 history filters (the v1 screens). */
 export interface W5HistoryFilter {
@@ -348,5 +360,71 @@ export class AlarmsService {
       results.push(await this.result(id, o));
     }
     return { response: { acked: acked.length, results }, acked };
+  }
+
+  // ------------------------------------------------------------------------------------------------ shelve
+
+  private async shelvedView(
+    id: string,
+  ): Promise<{ alarm: AlarmV2Dto; record: AlarmInstanceRecord }> {
+    const record = await this.get(id);
+    const [alarm] = await this.toDtos(record.siteId, [record]);
+    return { alarm: alarm!, record };
+  }
+
+  /** One shelve or unshelve at a time per alarm: the revision check and the engine change must not interleave. */
+  private readonly shelfLocks = new Map<string, Promise<unknown>>();
+
+  private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.shelfLocks.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.shelfLocks.set(id, tail);
+    void tail.then(() => {
+      if (this.shelfLocks.get(id) === tail) this.shelfLocks.delete(id);
+    });
+    return run;
+  }
+
+  /**
+   * Shelve one live alarm for `minutes` (AD-B3: it leaves the counts and every view but `all`). The engine owns the
+   * change and its write goes through the engine queue. `expected` = If-Match revision (null = no check).
+   */
+  async shelve(
+    id: string,
+    who: AckWho,
+    minutes: number,
+    note: string,
+    expected: number | null,
+  ): Promise<ShelveOutcome> {
+    return this.serial(id, async () => {
+      await this.host.settle([id]);
+      // the stored revision must include every queued write before it is compared
+      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
+        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
+      }
+      const before = await this.get(id);
+      if (expected !== null && before.revision !== expected) {
+        return { kind: 'conflict', currentRevision: before.revision } as const;
+      }
+      const done = await this.host.applyShelve(id, who, minutes, note);
+      if (!done) return { kind: 'not_shelvable' } as const;
+      return { kind: 'ok', stored: done.stored, ...(await this.shelvedView(id)) } as const;
+    });
+  }
+
+  /** Clears the shelf. `already` (nothing to do, nothing audited) when the alarm is not shelved. */
+  async unshelve(id: string, who: AckWho): Promise<ShelveOutcome> {
+    return this.serial(id, async () => {
+      await this.host.settle([id]);
+      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
+        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
+      }
+      await this.get(id);
+      const done = await this.host.applyUnshelve(id, who);
+      const view = await this.shelvedView(id);
+      return done
+        ? ({ kind: 'ok', stored: done.stored, ...view } as const)
+        : ({ kind: 'already', ...view } as const);
+    });
   }
 }

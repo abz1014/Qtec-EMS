@@ -56,12 +56,21 @@ describe('cost e2e', () => {
       await c.query(
         `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
            ('c-main', 's1', 'Cost main', 'generic', 60, 'tcp1', true),
-           ('c-a', 's1', 'Cost area', 'generic', 61, 'tcp1', true)`,
+           ('c-a', 's1', 'Cost area', 'generic', 61, 'tcp1', true),
+           ('c-gap', 's1', 'Cost gap', 'generic', 62, 'tcp1', true)`,
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
            ('c-main', 'e_act_del', 'Wh', true),
-           ('c-main', 'p_dmd_present', 'kW', false)`,
+           ('c-main', 'p_dmd_present', 'kW', false),
+           ('c-gap', 'e_act_del', 'Wh', true)`,
+      );
+      // c-gap reports only the first 20 hours of the day (00:00 to 20:00), so the day is partly reported
+      await c.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT TIMESTAMPTZ '2026-11-09T19:00:00Z' + i * INTERVAL '1 minute', t.id, 1000000 + 1000 * i, 0
+           FROM generate_series(0, 1200) AS i
+           CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'c-gap' AND key = 'e_act_del') t`,
       );
       await c.query(
         `INSERT INTO counter_reading (time, tag_id, value, quality)
@@ -226,6 +235,7 @@ describe('cost e2e', () => {
             node('area-1', 'plant', 'area'),
             node('m-a', 'area-1', 'meter', { deviceId: 'c-a' }),
             node('m-old', 'area-1', 'meter', { deviceId: 'mtr-11' }), // disabled -> retired
+            node('m-gap', 'area-1', 'meter', { deviceId: 'c-gap' }),
           ],
         },
         { 'if-match': '0' },
@@ -272,14 +282,54 @@ describe('cost e2e', () => {
       expect(old.body.offpeakKwh).toBeNull();
       expect(old.body.warnings.join(' ')).toMatch(/meter mtr-11 is retired; showing its own cost/);
       expect(old.body.warnings.join(' ')).not.toMatch(/no active meter/);
-      // never counted in a sum: with another meter it adds nothing and raises no retired warning
-      const main = await call('viewer', 'GET', q('&nodeIds=main'));
-      const mixed = await call('viewer', 'GET', q('&nodeIds=main,m-old'));
+      // never counted in a sum: with another meter it adds nothing, and the response says it was left out
+      const main = await call('viewer', 'GET', q('&nodeIds=m-gap'));
+      const mixed = await call('viewer', 'GET', q('&nodeIds=m-gap,m-old'));
       expect(mixed.body.totals.total).toBe(main.body.totals.total);
-      expect(mixed.body.warnings.join(' ')).not.toMatch(/retired/);
+      expect(mixed.body.warnings.join(' ')).toMatch(/meter mtr-11 is retired and was not counted/);
+      expect(mixed.body.warnings.join(' ')).not.toMatch(/showing its own cost/);
+      expect(main.body.warnings.join(' ')).not.toMatch(/retired/);
       // nor under a node: the area holding it is priced without it
       const area = await call('viewer', 'GET', q('&nodeIds=area-1'));
       expect(area.body.warnings.join(' ')).not.toMatch(/mtr-11/);
+    });
+
+    it('a day with 20 of 24 hours reported is partial; a full day is not (C4)', async () => {
+      const gap = await call('viewer', 'GET', q('&nodeIds=m-gap&grain=day'));
+      expect(gap.status).toBe(200);
+      expect(gap.body.buckets).toHaveLength(1);
+      expect(gap.body.buckets[0].partial).toBe(true);
+      expect(gap.body.buckets[0].total).not.toBeNull();
+      const full = await call('viewer', 'GET', q('&nodeIds=main&grain=day'));
+      expect(full.body.buckets[0].partial).toBe(false);
+    });
+
+    it('a day in progress is not partial for hours still to come; a past-hour gap is (C4)', async () => {
+      // the c-gap meter reports hours 0..19 of the day. "now" is 20:30, so hours 0..19 are over and 20 is in progress.
+      const from = '2026-11-10T00:00:00+05:00';
+      const to = '2026-11-11T00:00:00+05:00';
+      const url = `/cost?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nodeIds=m-gap&grain=day`;
+      jest.useFakeTimers({
+        now: Date.parse('2026-11-10T20:30:00+05:00'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+      try {
+        const noGap = await call('viewer', 'GET', url);
+        expect(noGap.body.buckets[0].partial).toBe(false);
+        jest.setSystemTime(Date.parse('2026-11-10T23:30:00+05:00'));
+        const gap = await call('viewer', 'GET', url);
+        expect(gap.body.buckets[0].partial).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('a live Total beside a meter it measures is not added to it (X3.Q)', async () => {

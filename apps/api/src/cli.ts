@@ -1,6 +1,9 @@
 import { stdin, stdout } from 'node:process';
 import { runCli } from './cli/run';
 
+// A CLI run never starts the daily retention timer, even if a command boots the app (B2.6c).
+process.env.RETENTION_JOB = 'off';
+
 /** Reads a line without echo on a TTY; reads the first line of piped stdin otherwise. */
 function readPassword(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
