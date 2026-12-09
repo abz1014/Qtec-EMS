@@ -29,6 +29,21 @@ export interface Energy {
 /** What the amounts of a node-energy response are in: Wh/kWh tags give kWh, VARh/kvarh tags kvarh. */
 export type NodeEnergyUnit = "kWh" | "kvarh" | "kVAh";
 
+/**
+ * Every counter unit the energy service accepts -> [factor to the k-unit, k-unit]. The API and the web app both
+ * convert through this one map so a bucket and a node total can never disagree.
+ */
+export const NODE_ENERGY_COUNTER_UNITS: Record<string, [number, NodeEnergyUnit]> = {
+  Wh: [1 / 1000, "kWh"],
+  kWh: [1, "kWh"],
+  VARh: [1 / 1000, "kvarh"],
+  kVARh: [1, "kvarh"],
+  varh: [1 / 1000, "kvarh"],
+  kvarh: [1, "kvarh"],
+  VAh: [1 / 1000, "kVAh"],
+  kVAh: [1, "kVAh"],
+};
+
 /** How a node's own amount is obtained. */
 export type NodeEnergyBasis =
   /** A meter node: that device. */
