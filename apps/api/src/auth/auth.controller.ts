@@ -28,6 +28,7 @@ import { formatIssues } from '../common/zod';
 import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
 import { AuthService } from './auth.service';
+import { PasswordPolicyError } from './password-policy.service';
 import { AuthedRequest, DEV_USER } from './auth.guard';
 
 @Controller('auth')
@@ -161,13 +162,26 @@ export class AuthController {
     }
     const parsed = ChangePasswordRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const r = await this.auth.changePassword(
-      req.user.id,
-      parsed.data.currentPassword,
-      parsed.data.newPassword,
-      req.ip ?? null,
-      req.headers['user-agent'] ?? null,
-    );
+    let r: Awaited<ReturnType<AuthService['changePassword']>>;
+    try {
+      r = await this.auth.changePassword(
+        req.user.id,
+        parsed.data.currentPassword,
+        parsed.data.newPassword,
+        req.ip ?? null,
+        req.headers['user-agent'] ?? null,
+      );
+    } catch (err) {
+      if (err instanceof PasswordPolicyError) {
+        await this.audit.record(req, {
+          action: 'password_policy_rejected',
+          targetType: 'user',
+          targetId: req.user.id,
+          detail: { reason: err.reason },
+        });
+      }
+      throw err;
+    }
     if (!r.ok) throw new BadRequestException('Current password is incorrect');
     this.setSessionCookie(reply, r.token);
     reply.header('cache-control', 'no-store');

@@ -1,5 +1,5 @@
 import {
-  PASSWORD_MIN_LENGTH,
+  PASSWORD_MIN_LENGTH_FLOOR,
   ROLES,
   USERNAME_PATTERN,
   type Role,
@@ -73,7 +73,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
     onError: (e) => setErr(errorText(e)),
   });
   const userOk = USERNAME_PATTERN.test(username);
-  const valid = userOk && displayName.trim() && password.length >= PASSWORD_MIN_LENGTH;
+  const valid = userOk && displayName.trim() && password.length >= PASSWORD_MIN_LENGTH_FLOOR;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
@@ -99,7 +99,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
         <Field label="Role">
           <RoleSelect value={role} onChange={setRole} />
         </Field>
-        <Field label="Initial password" hint={`At least ${PASSWORD_MIN_LENGTH} characters`}>
+        <Field label="Initial password" hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters`}>
           <TextInput
             type="password"
             autoComplete="new-password"
@@ -200,7 +200,7 @@ function PasswordDialog({ user, onClose }: { user: UserDto; onClose: () => void 
     onSuccess: onClose,
     onError: (e) => setErr(errorText(e)),
   });
-  const valid = password.length >= PASSWORD_MIN_LENGTH;
+  const valid = password.length >= PASSWORD_MIN_LENGTH_FLOOR;
   return (
     <Dialog open title={`Set password for ${user.username}`} onClose={onClose}>
       <form
@@ -213,7 +213,7 @@ function PasswordDialog({ user, onClose }: { user: UserDto; onClose: () => void 
       >
         <Field
           label="New password"
-          hint={`At least ${PASSWORD_MIN_LENGTH} characters. All of the user's sessions are signed out.`}
+          hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters. All of the user's sessions are signed out.`}
         >
           <TextInput
             type="password"

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import {
   NewPasswordSchema,
-  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH_FLOOR,
   ROLES,
   USERNAME_PATTERN,
   type AuditAction,
@@ -11,17 +12,26 @@ import { DuplicateError, Role, type AppRepositorySet } from '../app-db/app.repos
 import { MssqlAppDb } from '../app-db/mssql-app-db';
 import { MssqlAppRepositories } from '../app-db/mssql-app.repositories';
 import { MssqlW5DemandRetireRepository } from '../app-db/mssql-w5-retire.repositories';
+import { MssqlSecurityRepository } from '../app-db/mssql-security.repositories';
+import { MssqlSystemSettingRepository } from '../app-db/mssql-system-setting.repositories';
 import { PgAppRepositories } from '../app-db/pg-app.repositories';
+import { PgSecurityRepository } from '../app-db/pg-security.repositories';
+import { PgSystemSettingRepository } from '../app-db/pg-system-setting.repositories';
+import type { SecurityRepository } from '../app-db/security.repositories';
+import type { SystemSettingRepository } from '../app-db/system-setting.repositories';
 import { PgW5DemandRetireRepository } from '../app-db/pg-w5-retire.repositories';
 import {
   W5BackupMissingError,
   type W5DemandRetireRepository,
 } from '../app-db/w5-retire.repositories';
 import { retireW5Demand, revertW5Demand } from '../alarms/w5-demand-retire';
+import { AuditService } from '../auth/audit.service';
+import { PasswordPolicyService } from '../auth/password-policy.service';
 import { PasswordService } from '../auth/password.service';
 import type { AppConfig } from '../config';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { SettingsService } from '../settings/settings.service';
+import { SystemSettingsService } from '../settings/system-settings.service';
 
 export interface CliIo {
   out(line: string): void;
@@ -58,6 +68,8 @@ EMS_ADMIN_PASSWORD_FILE. It is never accepted on the command line.`;
 interface CliDb {
   repos: AppRepositorySet;
   retire: W5DemandRetireRepository;
+  security: SecurityRepository;
+  systemSettings: SystemSettingRepository;
   close(): Promise<void>;
 }
 
@@ -68,6 +80,8 @@ function openDb(env: NodeJS.ProcessEnv, databaseUrl: string): CliDb {
     return {
       repos: new MssqlAppRepositories(db),
       retire: new MssqlW5DemandRetireRepository(db),
+      security: new MssqlSecurityRepository(db),
+      systemSettings: new MssqlSystemSettingRepository(db),
       close: () => db.onModuleDestroy(),
     };
   }
@@ -76,6 +90,8 @@ function openDb(env: NodeJS.ProcessEnv, databaseUrl: string): CliDb {
   return {
     repos: new PgAppRepositories(db),
     retire: new PgW5DemandRetireRepository(db),
+    security: new PgSecurityRepository(db),
+    systemSettings: new PgSystemSettingRepository(db),
     close: () => db.onModuleDestroy(),
   };
 }
@@ -109,9 +125,11 @@ async function obtainPassword(
       throw new Error('passwords do not match');
     }
   }
-  const ok = NewPasswordSchema.safeParse(password);
-  if (!ok.success || password.length < PASSWORD_MIN_LENGTH) {
-    throw new Error(`password must be at least ${PASSWORD_MIN_LENGTH} characters`);
+  // hard bounds only; the password policy (current minimum, deny list, reuse) is applied by the caller
+  if (!NewPasswordSchema.safeParse(password).success) {
+    throw new Error(
+      `password must be ${PASSWORD_MIN_LENGTH_FLOOR}-${PASSWORD_MAX_LENGTH} characters`,
+    );
   }
   return password;
 }
@@ -152,6 +170,12 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
   }
   const repos = db.repos;
   const passwords = new PasswordService();
+  // the same policy as the API (current minimum length with its floor, deny list, reuse of the last N)
+  const policy = new PasswordPolicyService(
+    new SystemSettingsService(db.systemSettings, new AuditService(repos.audit)),
+    db.security,
+    passwords,
+  );
   // CLI changes are accountable too: they are recorded with actor "cli:<OS user>". Best effort, like
   // the API's audit trail; never contains the password.
   const osUser = (env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40);
@@ -197,13 +221,16 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
         io.err('--display-name must be at most 100 characters');
         return 2;
       }
+      await policy.assertAllowed(password);
       try {
+        const passwordHash = await passwords.hash(password);
         const created = await repos.users.create({
           username,
           displayName,
           role: role as Role,
-          passwordHash: await passwords.hash(password),
+          passwordHash,
         });
+        await policy.remember(created.id, passwordHash);
         await audit('user_create', created.id, { username, role, via: 'cli' });
       } catch (err) {
         if (err instanceof DuplicateError) {
@@ -229,7 +256,10 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     }
     // set-password: also revokes the user's sessions
     const password = await obtainPassword(env, io, true);
-    await repos.users.setPassword(user.id, await passwords.hash(password));
+    await policy.assertAllowed(password, user);
+    const passwordHash = await passwords.hash(password);
+    await repos.users.setPassword(user.id, passwordHash);
+    await policy.remember(user.id, passwordHash);
     const revoked = await repos.sessions.deleteForUser(user.id);
     await audit('user_password_reset', user.id, { sessionsRevoked: revoked, via: 'cli' });
     io.out(`password changed for "${username}"; sessions revoked`);

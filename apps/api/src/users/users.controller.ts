@@ -30,6 +30,7 @@ import { Readable } from 'node:stream';
 import { AuditFilter, AuditRepository } from '../app-db/app.repositories';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
+import { PasswordPolicyError } from '../auth/password-policy.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
 import { auditCsvChunks } from './audit-csv';
@@ -43,6 +44,23 @@ export class UsersController {
     private readonly auditRepo: AuditRepository,
   ) {}
 
+  /** Records a policy refusal (the reason code only, never the password) and rethrows the error. */
+  private async auditRejection(
+    req: AuthedRequest,
+    targetId: string | undefined,
+    err: unknown,
+  ): Promise<never> {
+    if (err instanceof PasswordPolicyError) {
+      await this.audit.record(req, {
+        action: 'password_policy_rejected',
+        targetType: 'user',
+        targetId,
+        detail: { reason: err.reason },
+      });
+    }
+    throw err;
+  }
+
   @Get('users')
   @Requires('users.manage')
   async list(): Promise<UserDto[]> {
@@ -54,7 +72,9 @@ export class UsersController {
   async create(@Body() body: unknown, @Req() req: AuthedRequest): Promise<UserDto> {
     const parsed = CreateUserRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const user = await this.users.create(parsed.data);
+    const user = await this.users
+      .create(parsed.data)
+      .catch((err) => this.auditRejection(req, undefined, err));
     await this.audit.record(req, {
       action: 'user_create',
       targetType: 'user',
@@ -93,7 +113,9 @@ export class UsersController {
   ): Promise<void> {
     const parsed = SetPasswordRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const revoked = await this.users.resetPassword(id, parsed.data.password);
+    const revoked = await this.users
+      .resetPassword(id, parsed.data.password)
+      .catch((err) => this.auditRejection(req, id, err));
     await this.audit.record(req, {
       action: 'user_password_reset',
       targetType: 'user',
