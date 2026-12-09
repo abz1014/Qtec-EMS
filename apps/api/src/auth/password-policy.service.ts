@@ -19,6 +19,19 @@ export function commonPasswords(): ReadonlySet<string> {
   return denied;
 }
 
+/** Why the policy refused a password. Safe to store: it says nothing about the password itself. */
+export type PolicyReason = 'too_short' | 'too_common' | 'reused';
+
+/** The 400 the policy throws; `reason` is what the audit trail records (never the password). */
+export class PasswordPolicyError extends BadRequestException {
+  constructor(
+    message: string,
+    readonly reason: PolicyReason,
+  ) {
+    super(message);
+  }
+}
+
 export interface PolicySubject {
   id: string;
   /** The current argon2id hash, which counts as the newest history entry. */
@@ -59,10 +72,13 @@ export class PasswordPolicyService {
   async assertAllowed(password: string, subject?: PolicySubject): Promise<void> {
     const min = await this.settings.get('password_min_length');
     if (password.length < min) {
-      throw new BadRequestException(`Password must be at least ${min} characters`);
+      throw new PasswordPolicyError(`Password must be at least ${min} characters`, 'too_short');
     }
     if (commonPasswords().has(password.toLowerCase())) {
-      throw new BadRequestException('That password is too common; choose a different one');
+      throw new PasswordPolicyError(
+        'That password is too common; choose a different one',
+        'too_common',
+      );
     }
     const keep = await this.settings.get('password_history');
     if (keep <= 0 || !subject) return;
@@ -76,8 +92,9 @@ export class PasswordPolicyService {
     // the current hash is the newest entry even when it predates the history table
     for (const h of new Set([subject.passwordHash, ...hashes])) {
       if (await this.passwords.verify(h, password)) {
-        throw new BadRequestException(
+        throw new PasswordPolicyError(
           `Password was used recently; choose one that is not among your last ${keep} passwords`,
+          'reused',
         );
       }
     }
