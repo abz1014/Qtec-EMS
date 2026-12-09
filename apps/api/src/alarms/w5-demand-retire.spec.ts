@@ -338,7 +338,10 @@ describe('after the retirement', () => {
 
   it('a new site is seeded with the four W5 rules and one valid document demand rule', async () => {
     const created: any[] = [];
-    const rules = { create: jest.fn(async (r: any) => created.push(r)) } as any;
+    const rules = {
+      list: jest.fn(async () => []),
+      create: jest.fn(async (r: any) => created.push(r)),
+    } as any;
     const settings = { get: jest.fn(async () => null), put: jest.fn() } as any;
     await ensureSeeded('s9', rules, settings);
     expect(
@@ -362,6 +365,7 @@ describe('after the retirement', () => {
   it('two seeders at the same time create exactly one demand rule (same id, duplicate ignored)', async () => {
     const stored = new Map<string, any>();
     const rules = {
+      list: jest.fn(async () => []),
       create: jest.fn(async (r: any) => {
         await new Promise((res) => setImmediate(res));
         if (stored.has(r.id)) throw new DuplicateError('alarm rule exists');
