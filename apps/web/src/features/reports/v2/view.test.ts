@@ -9,7 +9,7 @@ import { ask } from '@/shared/api/mock/fixtures/mockup/handlers/testUtil';
 import { indexHierarchy, pruneNested, resolveSources, selectionOverlaps } from '@/shared/hierarchy';
 import { reportRange } from './periods';
 import { costQuery } from './useEnergyReport';
-import { cellText, csvRows, energyView } from './view';
+import { cellText, csvRows, energyView, sharePct, shareText } from './view';
 
 // The frozen mockup clock; every figure below is the energy service's (fixture) answer for the same query.
 const NOW = MOCKUP_NOW - 5 * 3_600_000;
@@ -124,6 +124,38 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     const none = structuredClone(doc);
     none.sources.forEach((s) => (s.total = null));
     expect(energyView(none, { state: 'unset' }, 0.4).totalRow).toEqual(['Total', null, null]);
+  });
+
+  it('share column: one format, dash for no data or no usable total, never 100.0 for a part (X3Q-P4-04)', async () => {
+    const text = (part: number | null, total: number | null) => shareText(sharePct(part, total));
+    expect(text(2530, 4002)).toBe('63.2');
+    expect(text(4002, 4002)).toBe('100.0');
+    expect(text(8, 4002)).toBe('0.2');
+    expect(text(0.5, 4002)).toBe('<0.1');
+    expect(text(0, 4002)).toBe('0.0');
+    expect(text(null, 4002)).toBe('-');
+    // a part that is not the whole never reads 100.0
+    expect(text(99.97, 100)).toBe('>99.9');
+    expect(text(100, 100)).toBe('100.0');
+    // zero, negative or missing total: dashes
+    expect(text(0, 0)).toBe('-');
+    expect(text(5, 0)).toBe('-');
+    expect(text(5, -10)).toBe('-');
+    expect(text(5, null)).toBe('-');
+    const { view, doc } = await build([]);
+    expect(view.shareCol).toBe(2);
+    for (const r of view.rows) expect(typeof r[2]).toBe('number');
+    expect(view.totalRow![2]).toBe(100);
+    expect(shareText(view.totalRow![2] as number)).toBe('100.0');
+    // zero total: every share and the total's share are null (dash)
+    const zero = structuredClone(doc);
+    zero.buckets.forEach((b) => (b.values = b.values.map(() => 0)));
+    zero.sources.forEach((s) => (s.total = 0));
+    const zv = energyView(zero, { state: 'unset' }, 0.4);
+    for (const r of zv.rows) expect(r[2]).toBeNull();
+    expect(zv.totalRow![2]).toBeNull();
+    // CSV keeps numbers (and null for a dash)
+    expect(csvRows(view).every((r) => typeof r[2] === 'number' || r[2] === null)).toBe(true);
   });
 
   it('cost query: empty selection asks for the site total, unassigned-only has no cost', () => {
