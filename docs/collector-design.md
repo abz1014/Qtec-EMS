@@ -64,6 +64,7 @@ packages so parallel work compiles without import cycles.
   Reason: a serial bus (or a gateway port) carries one request at a time; this makes that rule structural.
 - **Gateway vs direct Ethernet need no special modes.** A gateway is a connection shared by several devices; a direct-Ethernet meter is a connection with one device. Parallelism follows from the config.
   Reason: fewer code paths, and the bus rule holds even through a TCP gateway.
+- **Connection ids are visible to every user.** The Communications page and its System Health panel show the id of each connection to viewers as well. Never put a host name or an IP address in a connection id; use a neutral name such as `gateway-1`. Hosts and ports belong in the connection's endpoint, which only engineers see.
 - **Scheduler:** per worker, a min-heap of (device, block, nextDue). Fast blocks every `polling.fast` (2 s), slow blocks every `polling.slow` (60 s, aligned to the wall-clock minute). A late tick skips ahead with no burst catch-up and increments `ems_poll_overrun_total`.
   Reason: deterministic, cannot overload the bus, and minute alignment helps Phase 3 interval energy.
 - **Offline probe mode:** once a device has failed after retries, it gets one probe per fast cycle, on its first block, with no retries.
