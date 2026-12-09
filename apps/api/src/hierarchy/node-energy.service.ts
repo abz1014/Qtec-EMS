@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   DeviceAmount,
+  NODE_ENERGY_COUNTER_UNITS,
   planNodeEnergy,
   type EnergyBucket,
   type NodeEnergy,
@@ -42,17 +43,7 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
   return { siteId, tagKey, deviceIds, from: from!, to: to!, grain: grain! };
 }
 
-/** counter unit -> [factor to the k-unit, k-unit] */
-const UNITS: Record<string, [number, NodeEnergyUnit]> = {
-  Wh: [1 / 1000, 'kWh'],
-  kWh: [1, 'kWh'],
-  VARh: [1 / 1000, 'kvarh'],
-  kVARh: [1, 'kvarh'],
-  varh: [1 / 1000, 'kvarh'],
-  kvarh: [1, 'kvarh'],
-  VAh: [1 / 1000, 'kVAh'],
-  kVAh: [1, 'kVAh'],
-};
+const UNITS = NODE_ENERGY_COUNTER_UNITS;
 
 const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
 
