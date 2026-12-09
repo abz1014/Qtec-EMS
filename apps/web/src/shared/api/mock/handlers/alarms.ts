@@ -4,6 +4,7 @@ import {
   AlarmRuleCreateSchema,
   AlarmRuleUpdateSchema,
   ALARM_KIND_INFO,
+  ShelveRequestSchema,
   hasPermission,
   normalizeRuleParams,
   type AlarmCategory,
@@ -198,9 +199,36 @@ const CATEGORY_OF: Record<string, AlarmCategory> = {
 /** Revision of each alarm for If-Match; bumped by every write. Module state: one mock session. */
 const revisions = new Map<string, number>();
 export const mockAlarmRevision = (id: string): number => revisions.get(id) ?? 1;
-export const resetMockAlarmRevisions = (): void => revisions.clear();
+export const resetMockAlarmRevisions = (): void => {
+  revisions.clear();
+  shelves.clear();
+};
 export const bumpMockAlarmRevision = (id: string): void =>
   void revisions.set(id, mockAlarmRevision(id) + 1);
+
+/** Shelf state of each alarm (B2.6b): the end of the shelve, who and why. Module state, like the revisions. */
+const shelves = new Map<string, { until: number; by: string; note: string }>();
+
+/** The source with the shelf state applied, so lists, counts and details all see a shelved alarm (AD-B3). */
+function withShelf(source: AlarmsV2Source): AlarmsV2Source {
+  return {
+    ...source,
+    alarms: () => {
+      const now = source.now();
+      return source.alarms().map((a) => {
+        const s = shelves.get(a.id);
+        return s && s.until > now
+          ? {
+              ...a,
+              shelvedUntil: new Date(s.until).toISOString(),
+              shelvedBy: s.by,
+              shelveNote: s.note,
+            }
+          : a;
+      });
+    },
+  };
+}
 
 export function ackStateOf(state: string, acknowledgedAt: string | null): AlarmAckState {
   if (state === 'active') return acknowledgedAt ? 'active_acked' : 'active_unacked';
@@ -286,6 +314,17 @@ function transitionsOf(a: AlarmV2Dto): AlarmTransitionDto[] {
       actorName: a.acknowledgedBy,
       note: a.ackNote,
     });
+  if (a.shelvedUntil)
+    out.push({
+      id: `${a.id}-t4`,
+      alarmId: a.id,
+      time: new Date(Date.parse(a.shelvedUntil) - 1).toISOString(),
+      kind: 'shelve',
+      value: null,
+      actorId: null,
+      actorName: a.shelvedBy,
+      note: a.shelveNote,
+    });
   if (a.clearedAt)
     out.push({
       id: `${a.id}-t3`,
@@ -311,7 +350,7 @@ const matches = (a: AlarmV2Dto, q: string): boolean =>
  * `ackAlways` (fixture mode has no W5 store behind it).
  */
 export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = false): MockHandler {
-  const source = withAlloff(rawSource);
+  const source = withShelf(withAlloff(rawSource));
   return ({ path, method, url, body, headers }) => {
     if (!path.startsWith('/alarms')) return undefined;
     const counts = () => countAlarmsAd3(source.alarms(), source.now());
@@ -382,6 +421,41 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
         return { id, outcome: 'ok', alarm: source.alarms().find((a) => a.id === id)! };
       });
       return json({ acked: results.filter((r) => r.outcome === 'ok').length, results });
+    }
+
+    // Shelve (`alarms.shelve`, operator and above): POST shelves with a note, DELETE unshelves early (idempotent).
+    const shelf = /^\/alarms\/([^/]+)\/shelve$/.exec(path);
+    if (shelf && (method === 'POST' || method === 'DELETE')) {
+      if (!hasPermission(currentMockRole(), 'alarms.shelve'))
+        return forbidden('Your role cannot shelve alarms');
+      const id = decodeURIComponent(shelf[1]!);
+      const cur = source.alarms().find((a) => a.id === id);
+      if (!cur) return notFound(`alarm "${id}" not found`);
+      if (method === 'DELETE') {
+        if (shelves.delete(id)) bumpMockAlarmRevision(id);
+        return json(source.alarms().find((a) => a.id === id));
+      }
+      const parsed = ShelveRequestSchema.safeParse(body ?? {});
+      if (!parsed.success) return bad(formatIssues(parsed.error));
+      const ifMatch = headers.get('If-Match');
+      if (ifMatch !== null && Number(ifMatch) !== mockAlarmRevision(id))
+        return conflict(mockAlarmRevision(id));
+      if (cur.state !== 'active' && cur.acknowledgedAt !== null)
+        return json(
+          {
+            statusCode: 409,
+            error: 'Conflict',
+            message: 'alarm is cleared and acknowledged (or suppressed): nothing to shelve',
+          },
+          409,
+        );
+      shelves.set(id, {
+        until: source.now() + parsed.data.minutes * 60_000,
+        by: currentMockRole(),
+        note: parsed.data.note,
+      });
+      bumpMockAlarmRevision(id);
+      return json(source.alarms().find((a) => a.id === id));
     }
 
     const ack = /^\/alarms\/([^/]+)\/ack$/.exec(path);
