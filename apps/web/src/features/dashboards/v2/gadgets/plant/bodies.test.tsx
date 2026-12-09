@@ -152,12 +152,13 @@ function renderBody(
   Body: ComponentType<V2GadgetProps>,
   over: Partial<GadgetDoc> & Pick<GadgetDoc, 'type'>,
   h: HierarchyResponse,
+  maximized = false,
 ) {
   const doc = gadgetDoc(over);
   const props: V2GadgetProps = {
     doc,
     period: doc.period ?? null,
-    maximized: false,
+    maximized,
     sources: resolveGadgetSources(doc.sources, h),
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -448,6 +449,31 @@ describe('Meter Status', () => {
     expect(cell('a1')).toHaveTextContent('2');
     expect(cell('a2')).toHaveTextContent('2');
     expect(cell('inc')).toHaveTextContent('0');
+  });
+  it('adds comm and stale alarm columns only in the Maximize detail (DEV-014)', async () => {
+    const world = {
+      overview: [ov('inc', true, 500), ov('a1', true, 120), ov('a2', true, 300)],
+      alarms: [
+        { id: 'c1', deviceId: 'a1', priority: 'high', state: 'active', kind: 'comm_loss' },
+        { id: 's1', deviceId: 'a2', priority: 'medium', state: 'active', kind: 'stale' },
+      ],
+    };
+    const doc = { type: 'device_status', title: 'Meter Status', period: 'today' } as const;
+    const card = renderBody(DeviceStatusBody, doc, serve(world));
+    await screen.findByRole('table');
+    expect(screen.queryByRole('columnheader', { name: /Comm alarm/ })).toBeNull();
+    expect(calls.some((c) => c.searchParams.get('view') === 'system_health')).toBe(false);
+    card.unmount();
+    renderBody(DeviceStatusBody, doc, serve(world), true);
+    const table = await screen.findByRole('table');
+    expect(screen.getByRole('columnheader', { name: /Comm alarm/ })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Stale alarm/ })).toBeInTheDocument();
+    const cell = (id: string, k: string) =>
+      table.querySelector<HTMLElement>(`tr[data-id="${id}"] td[data-k="${k}"]`)!;
+    await waitFor(() => expect(cell('a1', 'comm')).toHaveTextContent('Open'));
+    expect(cell('a1', 'stale')).toHaveTextContent('Clear');
+    expect(cell('a2', 'stale')).toHaveTextContent('Open');
+    expect(cell('a2', 'comm')).toHaveTextContent('Clear');
   });
   it('never asks the alarm list for a page size the API refuses (X3Q-P2R-01)', async () => {
     const h = serve({
