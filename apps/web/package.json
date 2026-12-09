@@ -18,6 +18,7 @@
     "typecheck": "tsc -b --noEmit && tsc -p e2e/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:tz": "node scripts/run-tz-tests.mjs",
+    "test:clock": "node scripts/run-clock-tests.mjs",
     "e2e": "playwright test --project=e2e",
     "bench": "node scripts/run-bench.mjs",
     "budget": "node scripts/check-bundle.mjs",
