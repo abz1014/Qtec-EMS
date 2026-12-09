@@ -138,8 +138,13 @@ export function DayCostView({
     return {
       ...meta,
       rows: buckets.map((b) => [
-        // the header stays as published; a partly reported bucket says so in its label
-        csvLabel(Date.parse(b.ts), grain) + (b.partial ? ` (${PARTIAL_NOTE})` : ''),
+        csvLabel(Date.parse(b.ts), grain),
+        ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
+        roundOrNull(b.total),
+      ]),
+      // the on-screen table marks a partly reported bucket; the export keeps plain dates and numbers
+      screenRows: buckets.map((b) => [
+        csvLabel(Date.parse(b.ts), grain) + (b.partial ? ' (partial)' : ''),
         ...COMPONENTS.map(([k]) => roundOrNull(b[k])),
         roundOrNull(b.total),
       ]),

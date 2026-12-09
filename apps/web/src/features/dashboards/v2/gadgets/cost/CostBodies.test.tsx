@@ -218,12 +218,19 @@ describe('cost gadgets', () => {
 
   it('a partly reported day says so in the tooltip and the table; the others do not (C4)', async () => {
     stub(true, 2);
-    const reported: Array<{ rows: unknown[][]; headers: string[] } | null> = [];
+    const reported: Array<{
+      rows: unknown[][];
+      screenRows: unknown[][];
+      headers: string[];
+    } | null> = [];
     mount(doc({ type: 'cost_total', period: 'last_7d' }), (_k, c) => reported.push(c as never));
     await screen.findByTestId('chart-stackedBar');
     const csv = reported.filter((c) => c).at(-1)!;
     expect(csv.headers.at(-1)).toBe('Total (PKR)');
-    expect(csv.rows.map((r) => /partial/.test(String(r[0])))).toEqual([
+    // the export is exactly as before: no partial text anywhere in it
+    expect(csv.rows.flat().some((c) => /partial/.test(String(c)))).toBe(false);
+    // the on-screen table marks only the partly reported day
+    expect(csv.screenRows.map((r) => /\(partial\)$/.test(String(r[0])))).toEqual([
       false,
       false,
       true,
