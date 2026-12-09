@@ -3,12 +3,16 @@ import { join } from 'node:path';
 /* eslint-disable @typescript-eslint/no-explicit-any -- partial in-memory records */
 import { AlarmRuleDocSchema, DEFAULT_DEMAND_RULE_DOC } from '@qtech-ems/contracts';
 import { BadRequestException } from '@nestjs/common';
-import { synthesizeLegacyDoc, type AlarmRuleRecord } from '../app-db/alarm.repositories';
+import {
+  DuplicateError,
+  synthesizeLegacyDoc,
+  type AlarmRuleRecord,
+} from '../app-db/alarm.repositories';
 import type { W5Plan } from '../app-db/w5-retire.repositories';
 import { NO_REFS } from './device-refs';
 import { MDI_DEFAULTS } from './engine/evaluate-mdi';
 import { AlarmRulesService } from './alarm-rules.service';
-import { ensureSeeded } from './rule-seed';
+import { ensureSeeded, seededDemandRuleId } from './rule-seed';
 import { docToEngineRule, legacyToEngineRules } from './rule-mapper';
 import { buildW5DemandDoc, planW5Demand, retireW5Demand, revertW5Demand } from './w5-demand-retire';
 
@@ -353,5 +357,24 @@ describe('after the retirement', () => {
     });
     expect(AlarmRuleDocSchema.safeParse(demand[0].doc).success).toBe(true);
     expect(demand[0].doc).not.toHaveProperty('highPct');
+  });
+
+  it('two seeders at the same time create exactly one demand rule (same id, duplicate ignored)', async () => {
+    const stored = new Map<string, any>();
+    const rules = {
+      create: jest.fn(async (r: any) => {
+        await new Promise((res) => setImmediate(res));
+        if (stored.has(r.id)) throw new DuplicateError('alarm rule exists');
+        stored.set(r.id, r);
+      }),
+    } as any;
+    const settings = { get: jest.fn(async () => null), put: jest.fn() } as any;
+    await Promise.all([ensureSeeded('s9', rules, settings), ensureSeeded('s9', rules, settings)]);
+    expect([...stored.values()].filter((r) => r.kind === 'demand_mdi')).toHaveLength(1);
+    expect(seededDemandRuleId('s9')).toBe(seededDemandRuleId('s9'));
+    expect(seededDemandRuleId('s9')).not.toBe(seededDemandRuleId('s8'));
+    expect(seededDemandRuleId('s9')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
   });
 });

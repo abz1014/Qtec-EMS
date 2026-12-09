@@ -41,7 +41,7 @@ document is validated exactly as PUT /hierarchy validates it, and the save is au
 alarms retire-w5-demand (run once after migration 0013) turns the W5 demand rule of every site into a document
 rule, or merges it into the site's document demand rule. The lower setpoint wins when both are enabled; no alarm
 that was off becomes active, and a disabled document is enabled only to carry an enabled W5 setpoint, which was
-already alarming. It is audited as "alarm_rule_migrate" and safe to run again. With --revert (run it before
+already alarming. The engine picks up the converted rule within 5 minutes (REBUILD_MS), with no restart. It is audited as "alarm_rule_migrate" and safe to run again. With --revert (run it before
 "apply-migrations down 1") a setpoint edited after the conversion is copied back into the backup; alarms of a
 merged rule that were closed with "rule removed" stay closed.
 

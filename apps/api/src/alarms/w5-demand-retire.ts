@@ -79,16 +79,21 @@ export function buildW5DemandDoc(w5: AlarmRuleRecord): DemandDocBuild {
   return { ok: true, doc: candidate, warnPct: pct };
 }
 
+/** The document covers the whole site (`scope.kind === 'all'`); the W5 demand rule is always site-wide. */
+function docScopeIsAll(doc: unknown): boolean {
+  const scope = (doc as { scope?: { kind?: unknown } } | null)?.scope;
+  return scope?.kind === 'all';
+}
+
 const eff = (warnPct: number | null | undefined): number => warnPct ?? ALARM_FALLBACKS.mdiPct;
 
 /** Pure plan of one W5 demand row (called by the repository inside the site transaction). */
 export function planW5Demand(input: W5RetireInput): W5Plan {
   const built = buildW5DemandDoc(input.w5);
   if (!built.ok) return built;
-  const w5Scope = input.w5.scopeNodeId;
   // a target must be a valid document that covers the same scope; an invalid one is not evaluated by the engine
   const candidates = input.docRules.filter(
-    (d) => d.scopeNodeId === w5Scope && AlarmRuleDocSchema.safeParse(d.doc).success,
+    (d) => docScopeIsAll(d.doc) && AlarmRuleDocSchema.safeParse(d.doc).success,
   );
   const target = candidates[0];
   const w5Eff = eff(built.warnPct);

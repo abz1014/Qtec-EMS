@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   ALARM_KIND_INFO,
   DEFAULT_DEMAND_RULE_DOC,
@@ -14,6 +14,22 @@ import {
 import { SettingsRepository } from '../app-db/app.repositories';
 
 export const SEEDED_KEY = 'alarm_rules_seeded';
+
+/** Fixed namespace of the seeded demand rule id (UUID v5 of the site id under it). */
+const DEMAND_SEED_NAMESPACE = '6f1d0a52-3b7e-4c9a-8d41-2e5b7c90a1f3';
+
+/**
+ * Id of the seeded demand rule of a site: the same for every seeder, so the engine rebuild and an API read that seed
+ * at the same moment create the one rule (the second insert is a duplicate key and is ignored).
+ */
+export function seededDemandRuleId(siteId: string): string {
+  const ns = Buffer.from(DEMAND_SEED_NAMESPACE.replace(/-/g, ''), 'hex');
+  const h = createHash('sha1').update(ns).update(siteId, 'utf8').digest();
+  h[6] = (h[6]! & 0x0f) | 0x50;
+  h[8] = (h[8]! & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
 
 /** Category of a W5 kind (same mapping as the migration backfill). */
 export const LEGACY_CATEGORY: Record<AlarmKind, AlarmCategory> = {
@@ -54,21 +70,25 @@ export async function ensureSeeded(
       if (!(e instanceof DuplicateError)) throw e;
     }
   }
-  const demandId = randomUUID();
-  await rules.create({
-    id: demandId,
-    siteId,
-    name: DEFAULT_DEMAND_RULE_DOC.name,
-    kind: 'demand_mdi',
-    category: DEFAULT_DEMAND_RULE_DOC.category,
-    enabled: DEFAULT_DEMAND_RULE_DOC.enabled,
-    priority: DEFAULT_DEMAND_RULE_DOC.priority,
-    scopeNodeId: null,
-    params: {},
-    raiseDelayS: DEFAULT_DEMAND_RULE_DOC.delayOnS,
-    clearDelayS: DEFAULT_DEMAND_RULE_DOC.delayOffS,
-    doc: { ...DEFAULT_DEMAND_RULE_DOC, id: demandId, siteId },
-    at: new Date(),
-  });
+  const demandId = seededDemandRuleId(siteId);
+  try {
+    await rules.create({
+      id: demandId,
+      siteId,
+      name: DEFAULT_DEMAND_RULE_DOC.name,
+      kind: 'demand_mdi',
+      category: DEFAULT_DEMAND_RULE_DOC.category,
+      enabled: DEFAULT_DEMAND_RULE_DOC.enabled,
+      priority: DEFAULT_DEMAND_RULE_DOC.priority,
+      scopeNodeId: null,
+      params: {},
+      raiseDelayS: DEFAULT_DEMAND_RULE_DOC.delayOnS,
+      clearDelayS: DEFAULT_DEMAND_RULE_DOC.delayOffS,
+      doc: { ...DEFAULT_DEMAND_RULE_DOC, id: demandId, siteId },
+      at: new Date(),
+    });
+  } catch (e) {
+    if (!(e instanceof DuplicateError)) throw e;
+  }
   await settings.put(siteId, SEEDED_KEY, { v: 1 });
 }
