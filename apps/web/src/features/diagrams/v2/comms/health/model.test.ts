@@ -73,6 +73,14 @@ describe('countSystemAlarms', () => {
         { kind: 'system', state: 'active' },
       ]),
     ).toEqual({ commLoss: 2, stale: 1 });
+    expect(
+      countSystemAlarms([
+        { kind: 'comm_loss', state: 'active', priority: 'info' },
+        { kind: 'comm_loss', state: 'cleared', acknowledgedAt: null, priority: 'info' },
+        { kind: 'comm_loss', state: 'active', priority: 'high' },
+        { kind: 'stale', state: 'active', priority: 'low', suppressed: true },
+      ]),
+    ).toEqual({ commLoss: 1, stale: 0 });
     expect(countSystemAlarms(undefined)).toEqual({ commLoss: 0, stale: 0 });
   });
 });
