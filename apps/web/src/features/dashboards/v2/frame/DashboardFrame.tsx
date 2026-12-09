@@ -176,7 +176,10 @@ export function DashboardGrid({
       >
         {doc.gadgets.map((g) => (
           <GadgetCell
-            key={g.id}
+            // Gadget ids repeat across documents (every system dashboard starts at g1). A key of the gadget id alone
+            // let a card keep the previous dashboard's period for one render, which asked for the wrong data and
+            // aborted that request in the next render (X3Q-P4-01).
+            key={`${doc.id}/${g.id}`}
             g={g}
             hierarchy={h.data}
             hierarchyState={h.isPending ? 'pending' : h.isError ? 'error' : 'ready'}
