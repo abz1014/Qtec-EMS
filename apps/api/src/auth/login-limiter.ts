@@ -25,6 +25,8 @@ const PROBE_EVERY_MS = 10_000;
 export class LoginLimiter {
   private readonly failures = new Map<string, number[]>();
   private readonly hydrated = new Set<string>();
+  /** Loads in flight, so parallel first attempts from one address share one load (merged once). */
+  private readonly loading = new Map<string, Promise<void>>();
   private usable = true;
   private lastError = 0;
   private lastProbe = 0;
@@ -85,8 +87,17 @@ export class LoginLimiter {
   /** Loads the stored failures of an address once per process. Call before isBlocked. */
   async hydrate(ip: string, now = Date.now()): Promise<void> {
     if (!this.store || this.hydrated.has(ip)) return;
+    let load = this.loading.get(ip);
+    if (!load) {
+      load = this.load(this.store, ip, now).finally(() => this.loading.delete(ip));
+      this.loading.set(ip, load);
+    }
+    await load;
+  }
+
+  private async load(store: LoginAttemptStore, ip: string, now: number): Promise<void> {
     try {
-      const rows = await this.store.listLoginFailures(ip, new Date(now - this.windowMs));
+      const rows = await store.listLoginFailures(ip, new Date(now - this.windowMs));
       this.ok();
       this.hydrated.add(ip);
       if (rows.length === 0) return;

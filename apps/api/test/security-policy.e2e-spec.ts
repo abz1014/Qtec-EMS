@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
@@ -7,6 +10,7 @@ import { SessionRepository, UserRepository } from '../src/app-db/app.repositorie
 import { SystemSettingRepository } from '../src/app-db/system-setting.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { PasswordService } from '../src/auth/password.service';
+import { runCli } from '../src/cli/run';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -202,6 +206,121 @@ describe('password policy and persistent login throttle e2e', () => {
       [created!.id],
     );
     expect(n.rows[0].n).toBe(1);
+  });
+
+  it('policy refusals are audited with the reason code only, never the password', async () => {
+    expect((await putSettings({ password_min_length: 12, password_history: 2 })).status).toBe(200);
+    const u = await makeUser('pp-audit', 'viewer', PW_USER);
+    const token = cookieOf((await login('pp-audit', PW_USER, nextIp())).res);
+    const mark = (await pg.query('SELECT coalesce(max(id), 0)::int AS n FROM app.audit_event'))
+      .rows[0].n;
+    const SHORT = 'Short-Aud-1'; // 11 characters
+    const COMMON = 'password12345';
+    expect((await changePassword(token, PW_USER, SHORT)).status).toBe(400);
+    expect(
+      (
+        await call('POST', `/users/${u.id}/password`, {
+          token: adminToken,
+          body: { password: COMMON },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call('POST', '/users', {
+          token: adminToken,
+          body: { username: 'pp-aud-new', displayName: 'N', role: 'viewer', password: SHORT },
+        })
+      ).status,
+    ).toBe(400);
+    // reuse: the current password is the newest history entry
+    expect((await changePassword(token, PW_USER, PW_USER)).status).toBe(400);
+
+    const rows = (
+      await pg.query(
+        `SELECT actor_name, target_id, detail FROM app.audit_event
+         WHERE action = 'password_policy_rejected' AND id > $1 ORDER BY id`,
+        [mark],
+      )
+    ).rows;
+    expect(rows.map((r) => r.detail)).toEqual([
+      { reason: 'too_short' },
+      { reason: 'too_common' },
+      { reason: 'too_short' },
+      { reason: 'reused' },
+    ]);
+    expect(rows[0].actor_name).toBe('pp-audit');
+    expect(rows[0].target_id).toBe(u.id);
+    expect(rows[1].actor_name).toBe('pp-admin');
+    expect(rows[1].target_id).toBe(u.id);
+    expect(rows[2].target_id).toBeNull();
+    const all = JSON.stringify((await pg.query('SELECT * FROM app.audit_event')).rows);
+    for (const secret of [SHORT, COMMON, PW_USER]) expect(all).not.toContain(secret);
+  });
+
+  describe('CLI', () => {
+    let dir: string;
+    let errs: string[];
+    const io = (prompted: string[]) => ({
+      out: () => undefined,
+      err: (l: string) => errs.push(l),
+      readPassword: async () => prompted.shift() ?? '',
+    });
+    const env = () => ({ DATABASE_URL: fixture.dsn });
+    const cli = (args: string[], ...prompts: string[]) =>
+      runCli(args, env(), io(prompts.length ? prompts : []));
+    const historyCount = async (username: string) =>
+      (
+        await pg.query(
+          `SELECT count(*)::int AS n FROM app.password_history h
+           JOIN app.app_user u ON u.id = h.user_id WHERE u.username = $1`,
+          [username],
+        )
+      ).rows[0].n as number;
+
+    beforeAll(() => {
+      dir = mkdtempSync(join(tmpdir(), 'ems-cli-policy-'));
+    });
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    beforeEach(() => {
+      errs = [];
+    });
+
+    it('add and set-password follow the current minimum, the deny list and the history', async () => {
+      expect((await putSettings({ password_min_length: 12, password_history: 2 })).status).toBe(
+        200,
+      );
+      // "Eleven-Char" has 11 characters: the CLI used to accept anything from 10
+      const ELEVEN = 'Eleven-Char';
+      expect(await cli(['users', 'add', 'pp-cli', '--role', 'viewer'], ELEVEN, ELEVEN)).toBe(1);
+      expect(errs.join(' | ')).toBe('Password must be at least 12 characters');
+      expect(
+        await cli(['users', 'add', 'pp-cli', '--role', 'viewer'], 'password12345', 'password12345'),
+      ).toBe(1);
+      expect(errs.join(' | ')).toMatch(/too common/);
+      expect(await users.findByUsername('pp-cli')).toBeNull();
+
+      const ONE = 'Cli-Long-Pass-One';
+      expect(await cli(['users', 'add', 'pp-cli', '--role', 'viewer'], ONE, ONE)).toBe(0);
+      expect(await historyCount('pp-cli')).toBe(1);
+
+      errs = [];
+      expect(await cli(['users', 'set-password', 'pp-cli'], ONE, ONE)).toBe(1); // reuse
+      expect(errs.join(' | ')).toMatch(/last 2 passwords/);
+      expect(await cli(['users', 'set-password', 'pp-cli'], ELEVEN, ELEVEN)).toBe(1);
+      const TWO = 'Cli-Long-Pass-Two';
+      expect(await cli(['users', 'set-password', 'pp-cli'], TWO, TWO)).toBe(0);
+      expect(await historyCount('pp-cli')).toBe(2);
+      expect((await login('pp-cli', TWO, nextIp())).status).toBe(200);
+      expect(errs.join(' | ')).not.toContain(ONE);
+    });
+
+    it('with the minimum at 8 the CLI accepts 8 characters', async () => {
+      expect((await putSettings({ password_min_length: 8 })).status).toBe(200);
+      expect(
+        await cli(['users', 'add', 'pp-cli8', '--role', 'viewer'], 'Zx9!kQ-4', 'Zx9!kQ-4'),
+      ).toBe(0);
+    });
   });
 
   it('a new lockout threshold applies at once on save, and within 60 s when written behind the cache', async () => {

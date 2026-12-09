@@ -1,4 +1,4 @@
-import { PASSWORD_MIN_LENGTH } from '@qtech-ems/contracts';
+import { PASSWORD_MIN_LENGTH_FLOOR } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
@@ -34,8 +34,8 @@ function ChangePassword() {
     onError: (e) => setNote({ ok: false, text: errorText(e) }),
   });
   const mismatch = again.length > 0 && again !== next;
-  const tooShort = next.length > 0 && next.length < PASSWORD_MIN_LENGTH;
-  const valid = current && next.length >= PASSWORD_MIN_LENGTH && next === again;
+  const tooShort = next.length > 0 && next.length < PASSWORD_MIN_LENGTH_FLOOR;
+  const valid = current && next.length >= PASSWORD_MIN_LENGTH_FLOOR && next === again;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setNote(null);
@@ -54,8 +54,8 @@ function ChangePassword() {
         </Field>
         <Field
           label="New password"
-          hint={`At least ${PASSWORD_MIN_LENGTH} characters`}
-          error={tooShort ? `Use at least ${PASSWORD_MIN_LENGTH} characters` : undefined}
+          hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters`}
+          error={tooShort ? `Use at least ${PASSWORD_MIN_LENGTH_FLOOR} characters` : undefined}
         >
           <TextInput
             type="password"
