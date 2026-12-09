@@ -34,6 +34,8 @@ const isEnabled = (dir: SiteDir, id: string): boolean => dir.devices.get(id)?.en
 @Injectable()
 export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   private readonly cache = new Map<string, SiteDir>();
+  /** Bumped by every invalidate(); a load that started before it must not fill the cache with what it read. */
+  private generation = 0;
   private readonly listeners = new Set<() => void>();
   private unsubscribe: (() => void) | undefined;
   /** Overridable clock for tests. */
@@ -60,6 +62,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   }
 
   invalidate(): void {
+    this.generation += 1;
     this.cache.clear();
     for (const l of [...this.listeners]) l();
   }
@@ -71,6 +74,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   async directory(siteId: string): Promise<SiteDir> {
     const hit = this.cache.get(siteId);
     if (hit && this.now() - hit.loadedAt < SCOPE_CACHE_TTL_MS) return hit;
+    const generation = this.generation;
     const [state, devices] = await Promise.all([
       this.repo.getCurrent(siteId),
       this.repo.listSiteDevices(siteId),
@@ -87,7 +91,8 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       retiredIds: devices.filter((d) => !d.enabled).map((d) => d.id),
       loadedAt: this.now(),
     };
-    this.cache.set(siteId, dir);
+    // A save landed while this load was reading: the result may predate it, so hand it out once but do not cache it.
+    if (generation === this.generation) this.cache.set(siteId, dir);
     return dir;
   }
 

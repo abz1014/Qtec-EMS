@@ -32,4 +32,24 @@ describe('ScopeResolver cache and HierarchyService.onSaved', () => {
     r.onModuleDestroy();
     expect(listeners.size).toBe(0);
   });
+
+  it('does not cache a load that was overtaken by an invalidation', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const repo = {
+      getCurrent: jest.fn(async () => {
+        await gate;
+        return { revision: 1, nodes: [] };
+      }),
+      listSiteDevices: jest.fn(async () => []),
+    };
+    const r = new ScopeResolver(repo as never, { onSaved: () => () => undefined } as never);
+    r.now = () => 1_000;
+    const inflight = r.directory('s1');
+    r.invalidate(); // the hierarchy is saved while the first read is still running
+    release();
+    await inflight;
+    await r.directory('s1');
+    expect(repo.getCurrent).toHaveBeenCalledTimes(2); // the stale result was not kept
+  });
 });
