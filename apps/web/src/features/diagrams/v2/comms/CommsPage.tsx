@@ -2,12 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EmptyState, Skeleton } from '@/design';
 import { GadgetCard } from '@/design/gadget';
+import { useAlarmStore } from '@/shared/alarms';
 import { useLiveStore } from '@/shared/live/store';
 import { useActiveSite } from '@/shared/site';
 import { useTopology } from './api';
 import { CommsDiagram, StatusIcon } from './CommsDiagram';
 import { CommsTree } from './CommsTree';
-import { TYPE_DASH, TYPE_LABEL, buildCommsModel, rememberLastSeen, type CommsModel } from './model';
+import { SystemHealthPanel } from './health/SystemHealthPanel';
+import {
+  TYPE_DASH,
+  TYPE_LABEL,
+  alarmDeltas,
+  buildCommsModel,
+  rememberLastSeen,
+  type CommsModel,
+} from './model';
 import './comms.css';
 
 const NARROW = '(max-width: 767.98px)';
@@ -96,6 +105,8 @@ export function CommsPage() {
   const q = useTopology(siteId);
   const offline = useOfflineSignature();
   const narrow = useNarrow();
+  // Alarm frames from the SSE store move the meters' alarm counts between topology polls.
+  const ticks = useAlarmStore((s) => s.ticks);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -112,15 +123,16 @@ export function CommsPage() {
       new Map(offline ? offline.split('\n').map((id) => [id, false] as const) : []),
       now,
       seen.current,
+      alarmDeltas(ticks, q.dataUpdatedAt),
     );
-  }, [q.data, offline, now]);
+  }, [q.data, q.dataUpdatedAt, offline, now, ticks]);
   const open = (id: string) => navigate(`/diagrams/device/${encodeURIComponent(id)}`);
 
   return (
     <>
       <h1 className="sr-only">Communications</h1>
       <div
-        className="ems-grid"
+        className="ems-grid cm-grid"
         style={{
           gridTemplateColumns: 'repeat(1, minmax(0, 1fr))',
           gridTemplateRows: 'repeat(1, minmax(300px, 1fr))',
@@ -183,6 +195,7 @@ export function CommsPage() {
           </GadgetCard>
         </div>
       </div>
+      {model && <SystemHealthPanel comms={model} />}
     </>
   );
 }
