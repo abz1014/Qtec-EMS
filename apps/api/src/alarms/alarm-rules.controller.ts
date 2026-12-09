@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Headers,
   Param,
   Patch,
@@ -24,6 +25,7 @@ import { DEV_USER, type AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { formatIssues } from '../common/zod';
 import { optionalIfMatch, ruleIdParam } from './alarm-http';
+import { AlarmRulePreviewService } from './alarm-rules.preview';
 import { AlarmRulesService } from './alarm-rules.service';
 
 const isDocBody = (b: unknown): boolean =>
@@ -39,6 +41,7 @@ export class AlarmRulesController {
   constructor(
     private readonly rules: AlarmRulesService,
     private readonly audit: AuditService,
+    private readonly preview: AlarmRulePreviewService,
   ) {}
 
   /** Optional `siteId` query: a built-in rule (`sys.*`) belongs to one site; needed once there are several. */
@@ -92,6 +95,23 @@ export class AlarmRulesController {
       detail: { siteId: rule.siteId, kind: rule.kind, scopeNodeId: rule.scopeNodeId },
     });
     return rule;
+  }
+
+  /**
+   * Dry run of a rule document over the last 7 days of 1-minute min/max history (optional `to`: end of the window,
+   * default now). Read-only, so it is not audited. 422 for a rule type that cannot be previewed.
+   */
+  @Post('preview')
+  @HttpCode(200)
+  @Requires('alarms.rules.write')
+  async previewRule(@Body() body: unknown, @Query() q: Record<string, unknown>) {
+    const r = new QueryReader(q);
+    const to = r.instant('to', false);
+    r.done();
+    if (!isDocBody(body)) throw new BadRequestException('a rule document ("type") is required');
+    const parsed = AlarmRuleDocSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    return this.preview.preview(parsed.data, to);
   }
 
   @Get(':id')

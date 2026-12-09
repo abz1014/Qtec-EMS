@@ -128,7 +128,7 @@ export class AlarmRulesService {
     }
   }
 
-  private async checkDocScope(siteId: string, doc: AlarmRuleDoc): Promise<void> {
+  async checkDocScope(siteId: string, doc: AlarmRuleDoc): Promise<void> {
     const dir = await this.resolver.directory(siteId);
     if (doc.scope.kind === 'node' && !dir.nodeById.has(doc.scope.id)) {
       throw new UnprocessableEntityException(`hierarchy node "${doc.scope.id}" not found`);

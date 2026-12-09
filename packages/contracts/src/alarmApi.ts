@@ -346,6 +346,33 @@ export interface AlarmRulesV2Response {
   rules: AlarmRuleV2Dto[];
 }
 
+/** Window of a rule preview: the last 7 days (the cap), ending at `to` (default: now). */
+export const RULE_PREVIEW_DAYS = 7;
+/** Rule types `POST /alarms/rules/preview` can dry-run; every other type is a 422. */
+export const RULE_PREVIEW_TYPES = ["threshold", "derived_threshold", "pf_min", "demand_mdi"] as const;
+
+/** One meter's share of a rule preview (only meters with at least one pick-up are listed). */
+export interface AlarmRulePreviewDevice {
+  deviceId: string;
+  deviceName: string | null;
+  /** Pick-ups the rule would have raised on this meter in the window (every level counts on its own). */
+  count: number;
+}
+
+/**
+ * POST /alarms/rules/preview: a dry run of a rule document over the last 7 days of 1-minute min/max history.
+ * `count` is the sum of `perDevice[].count`; `perDevice` is sorted by count (most first), then by id. A demand
+ * rule reports on its first incomer (like its alarms). `from` and `to` are ISO times (to - from = 7 days).
+ */
+export interface AlarmRulePreviewDto {
+  count: number;
+  perDevice: AlarmRulePreviewDevice[];
+  from: string;
+  to: string;
+  /** Meters the rule was evaluated over (demand: the incomers that are summed). */
+  devicesEvaluated: number;
+}
+
 /**
  * Where a demand (MDI) rule reads its kW. `sum` (the default, also when the field is absent): every incomer (Total
  * meter of a supply, transformer or the node) covering the rule's node is summed, an ancestor and its descendants
