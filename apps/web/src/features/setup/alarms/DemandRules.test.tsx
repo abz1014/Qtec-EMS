@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AlarmRuleV2Dto } from '@qtech-ems/contracts';
+import type { AlarmRule, AlarmRuleV2Dto } from '@qtech-ems/contracts';
 import { mockRules, setMockRules } from '@/shared/api/mock/alarms';
 import { mockRuleDocs } from '@/shared/api/mock/alarmRuleDocs';
 import { json } from '@/shared/api/mock/handlers/types';
@@ -13,6 +13,22 @@ afterEach(() => vi.unstubAllGlobals());
 
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
+
+/** The W5 demand rule of a database the demand migration has not run on yet (B2.6w retired it for new ones). */
+const W5_DEMAND: AlarmRule = {
+  id: 'mock-rule-demand_mdi',
+  siteId: 'site1',
+  kind: 'demand_mdi',
+  scopeNodeId: null,
+  enabled: true,
+  priority: 'medium',
+  params: { pct: null },
+  raiseDelayS: 5,
+  clearDelayS: 30,
+  updatedAt: '2026-12-01T09:00:00.000Z',
+};
+const withW5Demand = (over: Partial<AlarmRule> = {}) =>
+  setMockRules([...mockRules(), { ...W5_DEMAND, ...over }]);
 
 const card = () =>
   screen.findByRole('region', { name: 'Demand rule Site demand (MDI), Whole site' });
@@ -220,6 +236,7 @@ describe('demand source on the alarm rules page', () => {
   it('shows unresolvedReason on the W5 site demand row when no incomer measures the site', async () => {
     const reason = 'no incomer (Total meter) measures the rule node';
     const { qc } = backend('engineer');
+    withW5Demand();
     await putTree([{ id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant' }]);
     wrap(qc, <AlarmRulesPage />);
     const row = await screen.findByRole('region', {
@@ -370,6 +387,7 @@ describe('demand source on the alarm rules page', () => {
 
   it('hints at duplicate alarms while the W5 site demand rule is on', async () => {
     const { qc } = backend('engineer');
+    withW5Demand();
     wrap(qc, <AlarmRulesPage />);
     expect(await screen.findByText(/turn it off to avoid duplicate alarms/)).toBeInTheDocument();
   });
@@ -385,6 +403,7 @@ describe('demand source on the alarm rules page', () => {
 
   it('shows the clear margin on the site-wide demand card too', async () => {
     const { qc } = backend('engineer');
+    withW5Demand();
     wrap(qc, <AlarmRulesPage />);
     await card();
     const field = await screen.findByLabelText(/Alert when demand reaches/);
@@ -395,10 +414,37 @@ describe('demand source on the alarm rules page', () => {
 
   it('hides the duplicate-alarm hint when the W5 site demand rule is off', async () => {
     const { qc } = backend('engineer');
-    mockRules().find((r) => r.kind === 'demand_mdi' && r.scopeNodeId === null)!.enabled = false;
+    withW5Demand({ enabled: false });
     wrap(qc, <AlarmRulesPage />);
     await card();
     expect(screen.queryByText(/turn it off to avoid duplicate alarms/)).toBeNull();
+  });
+
+  it('after the migration (no legacy demand rule) shows no W5 demand card, no hint and no note (B2.6w)', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    await card();
+    expect(
+      screen.queryByRole('region', { name: 'Demand vs contract MDI rule, Whole site' }),
+    ).toBeNull();
+    expect(screen.queryByText(/turn it off to avoid duplicate alarms/)).toBeNull();
+    expect(screen.queryByTestId('demand-migration-note')).toBeNull();
+    // the W5 demand rule can no longer be added: the API refuses it with a 400
+    const add = screen.getByRole('combobox', { name: 'Rule' });
+    expect(optionNames(add)).not.toContain('Demand vs contract MDI');
+  });
+
+  it('on an unconverted database the W5 demand card stays, with a note to run the migration (B2.6w)', async () => {
+    const { qc } = backend('engineer');
+    withW5Demand();
+    wrap(qc, <AlarmRulesPage />);
+    await card();
+    expect(
+      await screen.findByRole('region', { name: 'Demand vs contract MDI rule, Whole site' }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('demand-migration-note')).toHaveTextContent(
+      'Run the demand rule migration',
+    );
   });
 
   it('asks before deleting a demand rule and sends If-Match', async () => {

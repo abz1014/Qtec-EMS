@@ -25,7 +25,19 @@ function toEngine(w5: AlarmRule, refs: Refs = {}, device = 'm'): EngineRule {
 }
 
 const w5Rule = (kind: AlarmRule['kind'], over: Partial<AlarmRule> = {}): AlarmRule => {
-  const dflt = defaultAlarmRules().find((r) => r.kind === kind)!;
+  // the demand rule left the W5 defaults in B2.6w; a stored W5 demand row (not yet migrated) still looks like this
+  const dflt =
+    kind === 'demand_mdi'
+      ? {
+          scopeNodeId: null,
+          enabled: true,
+          kind,
+          priority: 'medium' as const,
+          params: { pct: null },
+          raiseDelayS: 5,
+          clearDelayS: 30,
+        }
+      : defaultAlarmRules().find((r) => r.kind === kind)!;
   return {
     ...dflt,
     id: `r-${kind}`,

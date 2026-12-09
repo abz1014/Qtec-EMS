@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
   ALARM_KIND_INFO,
+  DEFAULT_DEMAND_RULE_DOC,
   defaultAlarmRules,
   type AlarmCategory,
   type AlarmKind,
@@ -22,7 +24,10 @@ export const LEGACY_CATEGORY: Record<AlarmKind, AlarmCategory> = {
   comm_loss: 'system_health',
 };
 
-/** Stores the default W5 rules the first time a site's rules are needed (never again, even if all are deleted). */
+/**
+ * Stores the default rules the first time a site's rules are needed (never again, even if all are deleted): the
+ * W5 rules, and since B2.6w one document demand rule (the demand rule is no longer a W5 rule).
+ */
 export async function ensureSeeded(
   siteId: string,
   rules: AlarmRuleRepository,
@@ -49,5 +54,21 @@ export async function ensureSeeded(
       if (!(e instanceof DuplicateError)) throw e;
     }
   }
+  const demandId = randomUUID();
+  await rules.create({
+    id: demandId,
+    siteId,
+    name: DEFAULT_DEMAND_RULE_DOC.name,
+    kind: 'demand_mdi',
+    category: DEFAULT_DEMAND_RULE_DOC.category,
+    enabled: DEFAULT_DEMAND_RULE_DOC.enabled,
+    priority: DEFAULT_DEMAND_RULE_DOC.priority,
+    scopeNodeId: null,
+    params: {},
+    raiseDelayS: DEFAULT_DEMAND_RULE_DOC.delayOnS,
+    clearDelayS: DEFAULT_DEMAND_RULE_DOC.delayOffS,
+    doc: { ...DEFAULT_DEMAND_RULE_DOC, id: demandId, siteId },
+    at: new Date(),
+  });
   await settings.put(siteId, SEEDED_KEY, { v: 1 });
 }

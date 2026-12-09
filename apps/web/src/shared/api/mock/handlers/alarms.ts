@@ -101,10 +101,13 @@ const legacyAlarmsHandler: MockHandler = ({ path, method, url, body, headers }) 
     const parsed = AlarmRuleCreateSchema.safeParse(body);
     if (!parsed.success) return bad(formatIssues(parsed.error));
     const b = parsed.data;
+    // B2.6w: the demand rule is a rule document now; the API refuses a W5 body for it (400)
+    if (b.kind === 'demand_mdi')
+      return bad(
+        'the demand rule is a rule document: send {"type":"demand_mdi", ...} instead of the W5 body',
+      );
     const p = normalizeRuleParams(b.kind, b.params);
     if (!p.ok) return bad(p.error, 422);
-    if (b.scopeNodeId && b.kind === 'demand_mdi')
-      return bad('the demand rule applies to the whole site only', 422);
     if (mockRules().some((r) => r.kind === b.kind && r.scopeNodeId === (b.scopeNodeId ?? null)))
       return json(
         {

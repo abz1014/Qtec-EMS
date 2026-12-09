@@ -173,6 +173,32 @@ var appColumns = []appColumn{
 	{"device_setting", "value", "nvarchar", -1, false, false},
 	{"device_setting", "updated_by", "nvarchar", 200, false, true},
 	{"device_setting", "updated_at", "datetime2", 0, false, false},
+	// 0013_w5_demand_backup (task B2.6w)
+	{"alarm_rule_w5_backup", "id", "char", 36, true, false},
+	{"alarm_rule_w5_backup", "site_id", "varchar", 64, true, false},
+	{"alarm_rule_w5_backup", "name", "nvarchar", 200, false, false},
+	{"alarm_rule_w5_backup", "kind", "varchar", 32, true, false},
+	{"alarm_rule_w5_backup", "category", "varchar", 32, true, false},
+	{"alarm_rule_w5_backup", "enabled", "bit", 0, false, false},
+	{"alarm_rule_w5_backup", "priority", "varchar", 16, true, false},
+	{"alarm_rule_w5_backup", "scope_node_id", "varchar", 64, true, false},
+	{"alarm_rule_w5_backup", "params", "nvarchar", -1, false, false},
+	{"alarm_rule_w5_backup", "raise_delay_s", "int", 0, false, false},
+	{"alarm_rule_w5_backup", "clear_delay_s", "int", 0, false, false},
+	{"alarm_rule_w5_backup", "doc", "nvarchar", -1, false, true},
+	{"alarm_rule_w5_backup", "is_system_override", "bit", 0, false, false},
+	{"alarm_rule_w5_backup", "revision", "int", 0, false, false},
+	{"alarm_rule_w5_backup", "created_by", "nvarchar", 200, false, true},
+	{"alarm_rule_w5_backup", "created_at", "datetime2", 0, false, false},
+	{"alarm_rule_w5_backup", "updated_at", "datetime2", 0, false, false},
+	{"alarm_rule_w5_backup", "deleted_at", "datetime2", 0, false, true},
+	{"alarm_rule_w5_backup", "action", "varchar", 16, true, true},
+	{"alarm_rule_w5_backup", "merged_into", "char", 36, true, true},
+	{"alarm_rule_w5_backup", "target_doc_before", "nvarchar", -1, false, true},
+	{"alarm_rule_w5_backup", "target_enabled_before", "bit", 0, false, true},
+	{"alarm_rule_w5_backup", "target_revision_before", "int", 0, false, true},
+	{"alarm_rule_w5_backup", "target_updated_at_before", "datetime2", 0, false, true},
+	{"alarm_rule_w5_backup", "converted_at", "datetime2", 0, false, true},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -411,8 +437,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 13 || len(msCols) != 13 {
-		t.Errorf("app tables: pg %d, mssql %d, want 13 each", len(pgCols), len(msCols))
+	if len(pgCols) != 14 || len(msCols) != 14 {
+		t.Errorf("app tables: pg %d, mssql %d, want 14 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]

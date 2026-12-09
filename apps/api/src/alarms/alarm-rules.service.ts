@@ -120,11 +120,8 @@ export class AlarmRulesService {
     private readonly host: AlarmEngineService,
   ) {}
 
-  private async checkNode(siteId: string, scope: string | null, demand: boolean): Promise<void> {
+  private async checkNode(siteId: string, scope: string | null): Promise<void> {
     if (scope === null) return;
-    if (demand) {
-      throw new UnprocessableEntityException('the demand rule applies to the whole site only');
-    }
     const dir = await this.resolver.directory(siteId);
     if (!dir.nodeById.has(scope)) {
       throw new UnprocessableEntityException(`hierarchy node "${scope}" not found`);
@@ -214,10 +211,16 @@ export class AlarmRulesService {
   // --------------------------------------------------------------------------------------------- writes
 
   async createW5(body: AlarmRuleCreate, actor: RuleActor): Promise<AlarmRule> {
+    // B2.6w: the demand rule is a rule document now (`type: "demand_mdi"`); a W5 body for it is refused.
+    if (body.kind === 'demand_mdi') {
+      throw new BadRequestException(
+        'the demand rule is a rule document: send {"type":"demand_mdi", ...} instead of the W5 body',
+      );
+    }
     const site = await this.hierarchy.resolveSite(body.siteId);
     await ensureSeeded(site, this.rules, this.settings);
     const scope = body.scopeNodeId ?? null;
-    await this.checkNode(site, scope, body.kind === 'demand_mdi');
+    await this.checkNode(site, scope);
     const p = normalizeRuleParams(body.kind, body.params);
     if (!p.ok) throw new UnprocessableEntityException(p.error);
     try {

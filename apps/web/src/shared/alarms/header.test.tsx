@@ -211,6 +211,20 @@ describe('alarm sound', () => {
     stop();
   });
 
+  it('the drop-out of a merged W5 demand alarm (rule removed) is silent, and the count falling never sounds (B2.6w)', () => {
+    const { alarms, sound, play, stop } = rig();
+    sound.getState().enable();
+    sound.getState().setMedium(true);
+    alarms.getState().setCounts(c(0, 1, 0));
+    alarms.getState().noteAlarm('dropout', 'medium'); // the W5 alarm closes with the note "rule removed"
+    alarms.getState().setCounts(c(0, 0, 0));
+    expect(play).not.toHaveBeenCalled();
+    // the document rule then raises its own alarm, and that one is a normal pick-up
+    alarms.getState().noteAlarm('pickup', 'medium');
+    expect(play).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('a shelved or suppressed pickup is silent; a normal High pickup sounds', () => {
     const { alarms, sound, play, stop } = rig();
     sound.getState().enable();

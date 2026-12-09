@@ -14,16 +14,17 @@ function withDatabase(dsn: string, db: string): string {
 export interface Fixture {
   dsn: string;
   drop: () => Promise<void>;
+  /** Runs apply-migrations on this database: `steps` 0 = all pending (up) or all applied (down). Throws on failure. */
+  migrate: (direction: 'up' | 'down', steps?: number) => void;
 }
 
-/** Create a throwaway database on the server DATABASE_URL points at, migrate and seed it. */
-export async function createFixture(adminDsn: string): Promise<Fixture> {
-  const name = `ems_api_e2e_${randomBytes(4).toString('hex')}`;
-  const admin = new Client({ connectionString: adminDsn });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE ${name}`);
-  const dsn = withDatabase(adminDsn, name);
+export interface FixtureOptions {
+  /** Migrate only this many migrations (default: all). Later ones are applied with `migrate('up', 1)`. */
+  migrateTo?: number;
+}
 
+/** Runs the versioned applier (`up` or `down`, at most `steps` files when steps > 0). */
+function applyMigrations(dsn: string, direction: 'up' | 'down', steps: number) {
   const win = process.platform === 'win32';
   const script = resolve(
     repoRoot,
@@ -31,13 +32,36 @@ export async function createFixture(adminDsn: string): Promise<Fixture> {
     'scripts',
     win ? 'apply-migrations.ps1' : 'apply-migrations.sh',
   );
-  const run = win
+  return win
     ? spawnSync(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-File', script, '-Dsn', dsn, '-Direction', 'up'],
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-File',
+          script,
+          '-Dsn',
+          dsn,
+          '-Direction',
+          direction,
+          ...(steps > 0 ? ['-Steps', String(steps)] : []),
+        ],
         { encoding: 'utf8' },
       )
-    : spawnSync('bash', [script, dsn, 'up'], { encoding: 'utf8' });
+    : spawnSync('bash', [script, dsn, direction, ...(steps > 0 ? [String(steps)] : [])], {
+        encoding: 'utf8',
+      });
+}
+
+/** Create a throwaway database on the server DATABASE_URL points at, migrate and seed it. */
+export async function createFixture(adminDsn: string, opts: FixtureOptions = {}): Promise<Fixture> {
+  const name = `ems_api_e2e_${randomBytes(4).toString('hex')}`;
+  const admin = new Client({ connectionString: adminDsn });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  const dsn = withDatabase(adminDsn, name);
+
+  const run = applyMigrations(dsn, 'up', opts.migrateTo ?? 0);
   if (run.status !== 0) {
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await admin.end();
@@ -63,6 +87,13 @@ export async function createFixture(adminDsn: string): Promise<Fixture> {
 
   return {
     dsn,
+    migrate: (direction, steps = 0) => {
+      const r = applyMigrations(dsn, direction, steps);
+      if (r.status !== 0) {
+        throw new Error(`apply-migrations ${direction} failed (${r.status}): ${r.stdout}
+${r.stderr}`);
+      }
+    },
     drop: async () => {
       await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.end();

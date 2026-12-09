@@ -13,6 +13,9 @@ import {
   TICK_MS,
 } from './alarm-engine.service';
 
+import { AlarmRuleDocSchema } from '@qtech-ems/contracts';
+import { synthesizeLegacyDoc } from '../app-db/alarm.repositories';
+import { planW5Demand } from './w5-demand-retire';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
 
@@ -96,6 +99,8 @@ async function make(
     noDemandTag?: string[];
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
+    /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
+    contractMdiKw?: number;
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -183,7 +188,14 @@ async function make(
     } as never,
     instances as never,
     incidents as never,
-    { get: jest.fn(async () => ({ v: 1 })), put: jest.fn() } as never,
+    {
+      get: jest.fn(async (_site: string, key: string) =>
+        key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
+          ? { value: { v: opts.contractMdiKw } }
+          : { v: 1 },
+      ),
+      put: jest.fn(),
+    } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
     {
@@ -1866,5 +1878,208 @@ describe('AlarmEngineService', () => {
     };
     await step(f, 'm1', 'v_an', 150);
     expect(userFrames(f)).toHaveLength(1);
+  });
+});
+
+describe('the converted W5 demand rule in the engine host (B2.6w)', () => {
+  const W5_ID = '55555555-5555-4555-8555-555555555555';
+  const TARGET_ID = '66666666-6666-4666-8666-666666666667';
+  const tree = [
+    {
+      id: 'site',
+      parentId: null,
+      kind: 'site',
+      name: 'site',
+      deviceId: null,
+      isTotal: false,
+      sortOrder: 0,
+      path: '/site/',
+      depth: 0,
+    },
+    {
+      id: 'inc',
+      parentId: 'site',
+      kind: 'meter',
+      name: 'inc',
+      deviceId: 'm1',
+      isTotal: true,
+      sortOrder: 0,
+      path: '/site/inc/',
+      depth: 1,
+    },
+  ];
+  const w5Base = {
+    id: W5_ID,
+    siteId: 's1',
+    name: '',
+    kind: 'demand_mdi' as const,
+    category: 'energy' as const,
+    enabled: true,
+    priority: 'medium' as const,
+    scopeNodeId: null,
+    params: { pct: 85 } as Record<string, number | null>,
+    raiseDelayS: 5,
+    clearDelayS: 30,
+  };
+  const w5Rec = {
+    ...w5Base,
+    doc: synthesizeLegacyDoc(w5Base),
+    legacy: true,
+    isSystemOverride: false,
+    revision: 1,
+    createdBy: null,
+    createdAt: new Date(T0),
+    updatedAt: new Date(T0),
+    deletedAt: null,
+  };
+  /** The record the converter leaves behind (the plan, applied as the repository does). */
+  const converted = () => {
+    const p = planW5Demand({ siteId: 's1', w5: w5Rec as never, docRules: [] });
+    if (!p.ok || p.action !== 'converted') throw new Error('not converted');
+    expect(AlarmRuleDocSchema.safeParse(p.doc).success).toBe(true);
+    return { ...w5Rec, name: p.name, enabled: p.enabled, legacy: false, doc: p.doc, revision: 2 };
+  };
+  const activeW5Row = {
+    id: '77777777-7777-4777-8777-777777777778',
+    siteId: 's1',
+    ruleId: W5_ID,
+    ruleRevision: 1,
+    kind: 'demand_mdi',
+    level: 'hi',
+    category: 'energy',
+    deviceId: 'm1',
+    tagKey: 'p_dmd_present',
+    priority: 'medium',
+    state: 'active',
+    ackState: 'active_unacked',
+    startedAt: new Date(T0 - 60_000),
+    lastPickupAt: new Date(T0 - 60_000),
+    lastPickupKey: new Date(T0 - 60_000).toISOString(),
+    clearedAt: null,
+    lastValue: 88,
+    setpoint: 85,
+    unit: '%',
+    direction: 'high',
+    detail: {},
+    extremeValue: 88,
+    extremeAt: new Date(T0 - 30_000),
+    extremePhase: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    incidentId: null,
+    chattering: false,
+    revision: 3,
+  };
+
+  it('loads the converted rule without an invalid-document warning and raises one alarm at 86 % after delayOnS', async () => {
+    const rec = converted();
+    const f = await make({
+      rules: [rec],
+      devices: ['m1'],
+      nodes: tree,
+      contractMdiKw: 1000,
+      noWait: true,
+    });
+    const warn = jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+    await f.host.ready;
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/invalid document/);
+    expect((f.host as any).engineRules.get(W5_ID)).toMatchObject({
+      type: 'demand_mdi',
+      warnPct: 85,
+      delayOnS: 5,
+      delayOffS: 30,
+      enabled: true,
+    });
+    // 860 kW of a 1000 kW contract MDI is 86 %, above the 85 % setpoint: nothing before the 5 s delay
+    for (let i = 0; i < 4; i++) await step(f, 'm1', 'p_dmd_present', 860);
+    expect(alarmFrames(f, 'demand_mdi')).toHaveLength(0);
+    for (let i = 0; i < 4; i++) await step(f, 'm1', 'p_dmd_present', 860);
+    const frames = alarmFrames(f, 'demand_mdi');
+    expect(frames.map((x) => x.transition)).toEqual(['pickup']);
+    expect(frames[0]!.alarm).toMatchObject({
+      ruleId: W5_ID,
+      kind: 'demand_mdi',
+      level: 'hi',
+      priority: 'medium',
+      deviceId: 'm1',
+    });
+    await f.host.flush();
+    expect(
+      f.instances['pickup']!.mock.calls.filter(
+        (c) => (c[0] as { ruleId: string }).ruleId === W5_ID,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('converted case: an active W5 alarm carries on (same rule id): no drop-out, no new pick-up, no frame', async () => {
+    const f = await make({
+      rules: [converted()],
+      devices: ['m1'],
+      nodes: tree,
+      contractMdiKw: 1000,
+      activeRows: [activeW5Row],
+    });
+    expect(f.host.liveOf(activeW5Row.id)).toBeDefined();
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+    const before = f.published.length;
+    // a rule edit and two more cycles change nothing
+    f.saved();
+    await f.host.requestRebuild();
+    await step(f, 'm1', 'p_dmd_present', 880);
+    await step(f, 'm1', 'p_dmd_present', 880);
+    await f.host.flush();
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+    expect(alarmFrames(f, 'demand_mdi').filter((x) => x.transition !== 'extreme')).toHaveLength(0);
+    expect(f.published.length).toBeGreaterThanOrEqual(before);
+    expect(f.host.liveOf(activeW5Row.id)).toBeDefined();
+  });
+
+  it('merged case: the W5 alarm drops out once with "rule removed" (not a recovery), the document rule raises its own', async () => {
+    const target = {
+      ...w5Rec,
+      id: TARGET_ID,
+      legacy: false,
+      name: 'Site demand',
+      doc: {
+        schemaVersion: 1,
+        id: TARGET_ID,
+        siteId: 's1',
+        type: 'demand_mdi',
+        name: 'Site demand',
+        enabled: true,
+        category: 'energy',
+        priority: 'high',
+        scope: { kind: 'all' },
+        delayOnS: 0,
+        delayOffS: 0,
+        warnPct: 85,
+      },
+      revision: 5,
+    };
+    const f = await make({
+      rules: [target],
+      devices: ['m1'],
+      nodes: tree,
+      contractMdiKw: 1000,
+      activeRows: [activeW5Row],
+    });
+    expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    const call = f.instances['dropout']!.mock.calls[0]!;
+    expect(call[0]).toBe(activeW5Row.id);
+    expect(call[3]).toBe('rule_removed');
+    expect(f.host.liveOf(activeW5Row.id)).toBeUndefined();
+    // at most one active demand alarm per site afterwards
+    await step(f, 'm1', 'p_dmd_present', 880);
+    await step(f, 'm1', 'p_dmd_present', 880);
+    const active = f.host.engine
+      .snapshots()
+      .filter((x) => x.ruleType === 'demand_mdi' && x.state.startsWith('active'));
+    expect(active).toHaveLength(1);
+    expect(active[0]!.ruleId).toBe(TARGET_ID);
   });
 });
