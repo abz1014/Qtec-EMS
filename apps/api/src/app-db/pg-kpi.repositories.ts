@@ -1,0 +1,77 @@
+import { AppDbService } from './app-db.service';
+import { KpiRepository, type KpiDenominatorRecord, type KpiRemoval } from './kpi.repositories';
+
+interface KpiRow {
+  site_id: string;
+  id: string;
+  period_start: Date;
+  name: string;
+  unit: string;
+  period_grain: KpiDenominatorRecord['periodGrain'];
+  value: number;
+  entered_by: string | null;
+  entered_at: Date | null;
+}
+
+/** PostgreSQL KPI denominators. */
+export class PgKpiRepository extends KpiRepository {
+  constructor(private readonly db: AppDbService) {
+    super();
+  }
+
+  async list(siteId: string, from?: Date, to?: Date): Promise<KpiDenominatorRecord[]> {
+    const params: unknown[] = [siteId];
+    let where = 'site_id = $1';
+    if (from) where += ` AND period_start >= $${params.push(from)}`;
+    if (to) where += ` AND period_start < $${params.push(to)}`;
+    const rows = await this.db.query<KpiRow>(
+      `SELECT site_id, id, period_start, name, unit, period_grain, value, entered_by, entered_at
+         FROM kpi_denominator WHERE ${where} ORDER BY id, period_start`,
+      params,
+    );
+    return rows.map((r) => ({
+      siteId: r.site_id,
+      id: r.id,
+      periodStart: r.period_start,
+      name: r.name,
+      unit: r.unit,
+      periodGrain: r.period_grain,
+      value: r.value,
+      enteredBy: r.entered_by,
+      enteredAt: r.entered_at,
+    }));
+  }
+
+  async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
+    if (upserts.length === 0 && removes.length === 0) return;
+    await this.db.transaction(async (tx) => {
+      for (const r of removes) {
+        await tx.execute(
+          'DELETE FROM kpi_denominator WHERE site_id = $1 AND id = $2 AND period_start = $3',
+          [r.siteId, r.id, r.periodStart],
+        );
+      }
+      for (const u of upserts) {
+        await tx.execute(
+          `INSERT INTO kpi_denominator
+             (site_id, id, period_start, name, unit, period_grain, value, entered_by, entered_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (site_id, id, period_start) DO UPDATE SET
+             name = EXCLUDED.name, unit = EXCLUDED.unit, period_grain = EXCLUDED.period_grain,
+             value = EXCLUDED.value, entered_by = EXCLUDED.entered_by, entered_at = EXCLUDED.entered_at`,
+          [
+            u.siteId,
+            u.id,
+            u.periodStart,
+            u.name,
+            u.unit,
+            u.periodGrain,
+            u.value,
+            u.enteredBy,
+            u.enteredAt,
+          ],
+        );
+      }
+    });
+  }
+}
