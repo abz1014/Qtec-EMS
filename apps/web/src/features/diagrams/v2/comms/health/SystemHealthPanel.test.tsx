@@ -70,13 +70,11 @@ describe('SystemHealthPanel', () => {
     expect(screen.getByTestId('health-offline-none')).toBeTruthy();
   });
 
-  it('says so when the alarm engine reports no counters', () => {
+  it('says so when /health reports no counters and the alarm list failed', () => {
     health = { data: { ...ok, alarmWrites: undefined }, isError: false };
     alarms = { isError: true };
     show();
-    expect(screen.getByTestId('health-writes-none').textContent).toBe(
-      'The counters could not be read.',
-    );
+    expect(screen.getByTestId('health-writes-none').textContent).toBe('No write counters reported');
     expect(screen.getByTestId('health-comm-loss').textContent).toContain('Unknown');
   });
 
