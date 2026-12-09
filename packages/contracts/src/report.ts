@@ -4,6 +4,7 @@
  * truth), so a saved run reopens exactly as it was printed. Times are site time (Asia/Karachi).
  */
 import { z } from "zod";
+import { REPORT_TEMPLATE_IDS, ReportModelSchema, ReportParamsSchema } from "./reports";
 
 export const REPORT_SCHEMA_VERSION = 1 as const;
 export const REPORT_TEMPLATES = ["energy_usage"] as const;
@@ -68,5 +69,29 @@ export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
   buckets: /* @__PURE__ */ z.array(ReportBucketSchema).max(2000),
   /** Plain-language data-quality notes (empty when not requested). */
   notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
+  /** Energy cost of the period (tariff engine), when the run computed it; absent in older documents. */
+  cost: /* @__PURE__ */ z
+    .object({
+      /** Null when no tariff is set or there is no data. */
+      totalPkr: /* @__PURE__ */ z.number().finite().nullable(),
+      /** True when some buckets had no cost (the total is a lower bound). */
+      partial: /* @__PURE__ */ z.boolean(),
+      computedAt: Iso,
+    })
+    .optional(),
 });
 export type EnergyUsageReportDoc = z.infer<typeof EnergyUsageReportDocSchema>;
+
+/**
+ * A saved server run of templates 2 to 6 (library kind `report`): the model the template built, with the
+ * params it was built from. `energy_usage` keeps its own document above.
+ */
+export const ServerReportDocSchema = /* @__PURE__ */ z.object({
+  schemaVersion: /* @__PURE__ */ z.literal(REPORT_SCHEMA_VERSION),
+  template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS).exclude(["energy_usage"]),
+  params: ReportParamsSchema,
+  model: ReportModelSchema,
+  generatedAt: Iso,
+  generatedBy: /* @__PURE__ */ z.string().max(200),
+});
+export type ServerReportDoc = z.infer<typeof ServerReportDocSchema>;

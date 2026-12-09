@@ -22,15 +22,30 @@ export const KpiDenominatorSchema = /* @__PURE__ */ z.object({
 });
 export type KpiDenominator = z.infer<typeof KpiDenominatorSchema>;
 
-/** PUT /kpi-denominators: upserts entries by (id, periodStart); at most 500 per request. */
+/**
+ * PUT /kpi-denominators: upserts entries by (id, periodStart) and clears the `remove` pairs (a wrong entry);
+ * at most 500 of each per request. A remove-only request is valid; one with neither is not.
+ */
 export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
   .object({
     entries: /* @__PURE__ */ z
       .array(KpiDenominatorSchema.omit({ siteId: true, enteredBy: true, enteredAt: true }))
-      .min(1)
-      .max(500),
+      .max(500)
+      .default([]),
+    remove: /* @__PURE__ */ z
+      .array(
+        /* @__PURE__ */ z.object({
+          id: /* @__PURE__ */ z.string().min(1).max(64),
+          periodStart: /* @__PURE__ */ z.string().min(10).max(40),
+        }),
+      )
+      .max(500)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => p.entries.length > 0 || (p.remove?.length ?? 0) > 0, {
+    message: "entries or remove must not be empty",
+  });
 export type KpiDenominatorsPut = z.infer<typeof KpiDenominatorsPutSchema>;
 
 /** Energy per unit of the denominator; null when either is missing or the denominator is not positive. */
