@@ -100,6 +100,12 @@ export interface CostComponents {
 export interface CostBucket extends CostComponents {
   /** Bucket start, site ISO with +05:00. */
   ts: string;
+  /**
+   * True when the bucket has energy for some of its hours but not all of them, so its energy cost is
+   * under-counted. A bucket with no energy at all is not partial: its amounts are null (a dash).
+   * Optional and additive: older servers and the mocks omit it.
+   */
+  partial?: boolean;
 }
 
 /** GET /api/v1/cost response. `configured: false` carries no amounts (the UI shows sample values + Preview). */

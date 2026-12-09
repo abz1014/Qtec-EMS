@@ -156,7 +156,8 @@ paths:
     get:
       summary: Alarm rules of a site (defaults are stored on first read)
       description: |
-        Default: the W5 rules (`AlarmRules`). With `include=all` the response is `AlarmRulesV2Response`: user
+        Default: the W5 rules (`AlarmRules`): voltage, frequency, power factor and comm loss. The demand rule is a
+        rule document since B2.6w and is listed only with `include=all`. With `include=all` the response is `AlarmRulesV2Response`: user
         rules of every type and the built-in system rules (with their stored enabled/priority override).
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -172,6 +173,9 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
     post:
       summary: Create a rule (engineer)
+      description: |
+        A W5 body (`kind`, `params`) or a rule document. A W5 body with `kind: demand_mdi` returns 400: the demand
+        rule is a rule document (`type: demand_mdi`) since B2.6w (this supersedes AD-B13 for `demand_mdi`).
       requestBody:
         required: true
         content:

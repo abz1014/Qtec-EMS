@@ -154,7 +154,17 @@ export class CostService {
       tariff.mdiRatePerKw === null
         ? new Map()
         : await this.monthPeaks(sel.deviceIds, from, to, warnings);
-    return computeCost({ tariff, from, to, grain: q.grain, hours, hasEnergy, peaks, warnings });
+    return computeCost({
+      tariff,
+      from,
+      to,
+      grain: q.grain,
+      hours,
+      hasEnergy,
+      peaks,
+      warnings,
+      meterCount: sel.deviceIds.length,
+    });
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
@@ -182,6 +192,7 @@ export class CostService {
       }
     });
     const sums = new Map<number, number>();
+    const metersAt = new Map<number, number>();
     let hasEnergy = false;
     let incomplete = false;
     const failed = new Set<string>();
@@ -200,11 +211,14 @@ export class CostService {
         const kwh = b.energyKwh ?? Number(b.energy);
         const t = Date.parse(b.ts);
         sums.set(t, (sums.get(t) ?? 0) + kwh);
+        metersAt.set(t, (metersAt.get(t) ?? 0) + 1);
         hasEnergy = true;
         if (!b.complete) incomplete = true;
       }
     });
-    const hours: CostHour[] = [...sums].map(([t, kwh]) => ({ t, kwh })).sort((a, b) => a.t - b.t);
+    const hours: CostHour[] = [...sums]
+      .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
+      .sort((a, b) => a.t - b.t);
     return { hours, hasEnergy, incomplete };
   }
 

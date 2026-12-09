@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_TARIFF, type AlarmRule, type HierarchyResponse } from '@qtech-ems/contracts';
-import { ruleRows, tariffRows, tileModels, treeRows, userStatus, usersForCard } from './model';
+import {
+  demandDocRules,
+  ruleRows,
+  tariffRows,
+  tileModels,
+  treeRows,
+  userStatus,
+  usersForCard,
+} from './model';
 
 const node = (id: string, parentId: string | null, kind: string, depth: number, extra = {}) => ({
   id,
@@ -97,6 +105,36 @@ describe('ruleRows', () => {
   });
   it('says so when the contract MDI is not set', () => {
     expect(ruleRows([rule('demand_mdi')], null)[0]!.condition).toContain('not set');
+  });
+  it('lists the site-wide demand document rule between power factor and comm loss (B2.6w)', () => {
+    const doc = (over: Record<string, unknown> = {}) =>
+      ({
+        id: 'd1',
+        siteId: 's',
+        name: 'Site demand (MDI)',
+        type: 'demand_mdi',
+        category: 'energy',
+        enabled: true,
+        priority: 'medium',
+        scopeNodeId: null,
+        doc: { warnPct: 85, delayOnS: 5, delayOffS: 30 },
+        revision: 1,
+        builtIn: false,
+        legacy: false,
+        updatedAt: null,
+        ...over,
+      }) as never;
+    const docs = demandDocRules([
+      doc(),
+      doc({ id: 'd2', scopeNodeId: 'area' }),
+      doc({ id: 'd3', legacy: true }),
+      doc({ id: 'd4', type: 'threshold' }),
+    ]);
+    expect(docs.map((d) => d.id)).toEqual(['d1']);
+    const rows = ruleRows([rule('comm_loss'), rule('power_factor')], 1100, docs);
+    expect(rows.map((r) => r.rule)).toEqual(['Power factor', 'Demand / MDI', 'Communication loss']);
+    expect(rows[1]!.condition).toBe('Above 85 % of 1,100 kW (935 kW)');
+    expect(demandDocRules(undefined)).toEqual([]);
   });
 });
 

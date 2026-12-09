@@ -4,6 +4,7 @@ import {
   isTariffConfigured,
   type AlarmKind,
   type AlarmRule,
+  type AlarmRuleV2Dto,
   type HierarchyNode,
   type HierarchyResponse,
   type TariffDoc,
@@ -142,13 +143,39 @@ export function ruleCondition(r: AlarmRule, contractMdiKw: number | null | undef
 
 const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
 
-/** Rows of the Alarm rules card, in the fixed kind order. */
+/**
+ * The site-wide demand rule documents (B2.6w: the demand rule is no longer a W5 rule), shaped like a W5 demand rule
+ * so the card reads them the same way. A rule on a part of the plant is not listed here.
+ */
+export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): AlarmRule[] {
+  return (docs ?? [])
+    .filter((d) => d.type === 'demand_mdi' && !d.legacy && !d.builtIn && d.scopeNodeId === null)
+    .map((d) => {
+      const doc = d.doc as { warnPct?: unknown; delayOnS?: unknown; delayOffS?: unknown };
+      const num = (v: unknown, fallback: number) => (typeof v === 'number' ? v : fallback);
+      return {
+        id: d.id,
+        siteId: d.siteId,
+        kind: 'demand_mdi',
+        scopeNodeId: null,
+        enabled: d.enabled,
+        priority: d.priority as AlarmRule['priority'],
+        params: { pct: typeof doc.warnPct === 'number' ? doc.warnPct : null },
+        raiseDelayS: num(doc.delayOnS, 5),
+        clearDelayS: num(doc.delayOffS, 30),
+        updatedAt: d.updatedAt ?? '',
+      };
+    });
+}
+
+/** Rows of the Alarm rules card, in the fixed kind order (W5 rules plus the site-wide demand document rules). */
 export function ruleRows(
   rules: readonly AlarmRule[],
   contractMdiKw: number | null | undefined,
+  demandDocs: readonly AlarmRule[] = [],
 ): RuleRow[] {
   const order = (k: AlarmKind) => ALARM_KINDS.indexOf(k);
-  return [...rules]
+  return [...rules, ...demandDocs]
     .sort((a, b) => order(a.kind) - order(b.kind))
     .map((r) => ({
       id: r.id,

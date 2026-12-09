@@ -2,10 +2,16 @@ import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
-import { useAlarmRules, useOverview, useSiteSettings } from '@/shared/api/queries';
+import {
+  useAlarmRules,
+  useAlarmRulesAll,
+  useOverview,
+  useSiteSettings,
+} from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import {
+  demandDocRules,
   fmtNum,
   ruleRows,
   tariffRows,
@@ -187,8 +193,13 @@ function AlarmRulesCard() {
   const nav = useNavigate();
   const { siteId } = useActiveSite();
   const rules = useAlarmRules(siteId);
+  const all = useAlarmRulesAll(siteId);
   const s = useSiteSettings(siteId);
-  const rows = ruleRows(rules.data?.rules ?? [], s.data?.contractMdiKw);
+  const rows = ruleRows(
+    rules.data?.rules ?? [],
+    s.data?.contractMdiKw,
+    demandDocRules(all.data?.rules),
+  );
   const cls = (p: string) => (p === 'High' ? 'bad' : p === 'Medium' ? 'warn' : '');
   return (
     <Card title="Alarm rules" sub="Thresholds that raise alarms">
@@ -196,7 +207,7 @@ function AlarmRulesCard() {
         <p role="alert" className="rep-empty">
           Could not load the alarm rules.
         </p>
-      ) : !rules.data ? (
+      ) : !rules.data || all.isPending ? (
         <Loading />
       ) : (
         <Table headers={['Rule', 'Condition', 'Priority', 'Enabled']}>

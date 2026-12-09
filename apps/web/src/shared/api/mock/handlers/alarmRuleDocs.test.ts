@@ -42,7 +42,9 @@ describe('mock alarm rule documents match the API', () => {
     const { body } = await call('GET', '/alarms/rules?include=all');
     const rules = body['rules'] as AlarmRuleV2Dto[];
     expect(rules.some((r) => !r.legacy && !r.builtIn)).toBe(true);
-    expect(rules.some((r) => r.legacy && r.type === 'demand_mdi')).toBe(true);
+    expect(rules.some((r) => r.legacy && r.type === 'voltage_ln')).toBe(true);
+    // the W5 demand rule is retired (B2.6w): the only demand rule is a document
+    expect(rules.some((r) => r.legacy && r.type === 'demand_mdi')).toBe(false);
     expect(rules.some((r) => r.builtIn && r.id === 'sys.comm_lost')).toBe(true);
   });
 

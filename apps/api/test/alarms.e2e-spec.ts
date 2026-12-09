@@ -523,13 +523,15 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       const w5 = await eng.get('/alarms/rules?siteId=s1');
       expect(w5.body.rules.map((x: Body) => x.kind).sort()).toEqual([
         'comm_loss',
-        'demand_mdi',
         'frequency',
         'power_factor',
         'voltage_ln',
       ]);
       const all = (await eng.get('/alarms/rules?siteId=s1&include=all')).body;
+      // 4 W5 rules + the seeded demand rule document (B2.6w: the W5 demand rule is retired)
       expect(all.rules.filter((r: Body) => !r.builtIn)).toHaveLength(5);
+      expect(all.rules.filter((r: Body) => r.legacy && r.type === 'demand_mdi')).toHaveLength(0);
+      expect(all.rules.filter((r: Body) => !r.legacy && r.type === 'demand_mdi')).toHaveLength(1);
       expect(all.rules.filter((r: Body) => r.builtIn).map((r: Body) => r.id)).toEqual(
         expect.arrayContaining(['sys.comm_lost', 'sys.engine_paused', 'sys.write_failures']),
       );
@@ -555,7 +557,7 @@ describe('alarms e2e (host, list, ack, rules, incidents)', () => {
       });
       expect(res.body.doc).toMatchObject({ id: docRuleId, siteId: 's1', tagKey: 'v_an' });
       expect((await viewer.get(`/alarms/rules/${docRuleId}`)).body.id).toBe(docRuleId);
-      expect((await viewer.get('/alarms/rules?siteId=s1')).body.rules).toHaveLength(5); // W5 list: legacy rules only
+      expect((await viewer.get('/alarms/rules?siteId=s1')).body.rules).toHaveLength(4); // W5 list: legacy rules only
       const audit = await pg.query(
         `SELECT detail FROM app.audit_event WHERE action = 'alarm_rule_create' AND target_id = $1`,
         [docRuleId],

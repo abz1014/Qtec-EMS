@@ -1,8 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { NewPasswordSchema, ROLES, USERNAME_PATTERN, type AuditAction } from '@qtech-ems/contracts';
 import { AppDbService } from '../app-db/app-db.service';
-import { DuplicateError, Role } from '../app-db/app.repositories';
+import { DuplicateError, Role, type AppRepositorySet } from '../app-db/app.repositories';
+import { MssqlAppDb } from '../app-db/mssql-app-db';
+import { MssqlAppRepositories } from '../app-db/mssql-app.repositories';
+import { MssqlW5DemandRetireRepository } from '../app-db/mssql-w5-retire.repositories';
 import { PgAppRepositories } from '../app-db/pg-app.repositories';
+import { PgW5DemandRetireRepository } from '../app-db/pg-w5-retire.repositories';
+import {
+  W5BackupMissingError,
+  type W5DemandRetireRepository,
+} from '../app-db/w5-retire.repositories';
+import { retireW5Demand, revertW5Demand } from '../alarms/w5-demand-retire';
 import { PasswordService } from '../auth/password.service';
 import type { AppConfig } from '../config';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -15,7 +24,7 @@ export interface CliIo {
   readPassword(prompt: string): Promise<string>;
 }
 
-export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL)
+export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL; DB_ENGINE=mssql for SQL Server)
 
   users add <username> --role <viewer|operator|engineer|admin> [--display-name <name>]
   users set-password <username>
@@ -23,13 +32,47 @@ export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL)
   users list
   hierarchy import <file.json> --site <siteId> [--revision <n>]
   settings set --site <siteId> [--emission-factor <kgCO2e per kWh>] [--contract-mdi <kW>]
+  alarms retire-w5-demand [--revert]
 
 hierarchy import replaces the site's hierarchy with the document in the file (the file's siteId
 is overridden by --site). Without --revision it replaces whatever revision is current. The
 document is validated exactly as PUT /hierarchy validates it, and the save is audited as "cli".
 
+alarms retire-w5-demand (run once after migration 0013) turns the W5 demand rule of every site into a document
+rule, or merges it into the site's document demand rule. The lower setpoint wins when both are enabled; no alarm
+that was off becomes active, and a disabled document is enabled only to carry an enabled W5 setpoint, which was
+already alarming. The engine picks up the converted rule within 5 minutes (REBUILD_MS), with no restart. It is audited as "alarm_rule_migrate" and safe to run again. With --revert (run it before
+"apply-migrations down 1") a setpoint edited after the conversion is copied back into the backup; alarms of a
+merged rule that were closed with "rule removed" stay closed.
+
 The password is read from an interactive prompt, or from the first line of the file named by
 EMS_ADMIN_PASSWORD_FILE. It is never accepted on the command line.`;
+
+/** The repositories of the configured engine (DB_ENGINE, default postgres), and how to close them. */
+interface CliDb {
+  repos: AppRepositorySet;
+  retire: W5DemandRetireRepository;
+  close(): Promise<void>;
+}
+
+function openDb(env: NodeJS.ProcessEnv, databaseUrl: string): CliDb {
+  const engine = env.DB_ENGINE?.trim().toLowerCase() || 'postgres';
+  if (engine === 'mssql') {
+    const db = new MssqlAppDb(databaseUrl);
+    return {
+      repos: new MssqlAppRepositories(db),
+      retire: new MssqlW5DemandRetireRepository(db),
+      close: () => db.onModuleDestroy(),
+    };
+  }
+  if (engine !== 'postgres') throw new Error(`DB_ENGINE "${engine}" is not supported`);
+  const db = new AppDbService({ databaseUrl } as AppConfig);
+  return {
+    repos: new PgAppRepositories(db),
+    retire: new PgW5DemandRetireRepository(db),
+    close: () => db.onModuleDestroy(),
+  };
+}
 
 function parseFlags(args: string[]): { positional: string[]; flags: Map<string, string> } {
   const positional: string[] = [];
@@ -79,6 +122,9 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
   if (group === 'settings' && action === 'set') {
     return setSettings(flags, env, io);
   }
+  if (group === 'alarms' && action === 'retire-w5-demand') {
+    return retireDemand(flags, env, io);
+  }
   if (group !== 'users' || !['add', 'set-password', 'unlock', 'list'].includes(action ?? '')) {
     io.err(USAGE);
     return 2;
@@ -89,8 +135,14 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     return 2;
   }
 
-  const db = new AppDbService({ databaseUrl } as AppConfig);
-  const repos = new PgAppRepositories(db);
+  let db: CliDb;
+  try {
+    db = openDb(env, databaseUrl);
+  } catch (err) {
+    io.err((err as Error).message);
+    return 2;
+  }
+  const repos = db.repos;
   const passwords = new PasswordService();
   // CLI changes are accountable too: they are recorded with actor "cli:<OS user>". Best effort, like
   // the API's audit trail; never contains the password.
@@ -178,7 +230,7 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     io.err((err as Error).message);
     return 1;
   } finally {
-    await db.onModuleDestroy();
+    await db.close();
   }
 }
 
@@ -210,8 +262,14 @@ async function importHierarchy(
     io.err(`cannot read ${file}: ${(err as Error).message}`);
     return 1;
   }
-  const db = new AppDbService({ databaseUrl } as AppConfig);
-  const repos = new PgAppRepositories(db);
+  let db: CliDb;
+  try {
+    db = openDb(env, databaseUrl);
+  } catch (err) {
+    io.err((err as Error).message);
+    return 2;
+  }
+  const repos = db.repos;
   const service = new HierarchyService(repos.hierarchy, repos.audit);
   try {
     await service.resolveSite(siteId);
@@ -236,7 +294,7 @@ async function importHierarchy(
     for (const i of issues ?? []) io.err(`  - ${i.message}`);
     return 1;
   } finally {
-    await db.onModuleDestroy();
+    await db.close();
   }
 }
 
@@ -266,8 +324,14 @@ async function setSettings(
     io.err('DATABASE_URL is required');
     return 2;
   }
-  const db = new AppDbService({ databaseUrl } as AppConfig);
-  const repos = new PgAppRepositories(db);
+  let db: CliDb;
+  try {
+    db = openDb(env, databaseUrl);
+  } catch (err) {
+    io.err((err as Error).message);
+    return 2;
+  }
+  const repos = db.repos;
   const service = new SettingsService(
     repos.settings,
     new HierarchyService(repos.hierarchy, repos.audit),
@@ -285,6 +349,51 @@ async function setSettings(
     io.err((err as Error).message);
     return 1;
   } finally {
-    await db.onModuleDestroy();
+    await db.close();
+  }
+}
+
+async function retireDemand(
+  flags: Map<string, string>,
+  env: NodeJS.ProcessEnv,
+  io: CliIo,
+): Promise<number> {
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    io.err('DATABASE_URL is required');
+    return 2;
+  }
+  let db: CliDb;
+  try {
+    db = openDb(env, databaseUrl);
+  } catch (err) {
+    io.err((err as Error).message);
+    return 2;
+  }
+  try {
+    if (flags.has('revert')) {
+      const n = await revertW5Demand(db.retire);
+      io.out(
+        `reverted setpoints of ${n} converted demand rule(s); run "down 1" of migration 0013 next`,
+      );
+      return 0;
+    }
+    const osUser = (env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40);
+    const report = await retireW5Demand(db.retire, { actorName: `cli:${osUser}` });
+    for (const s of report.sites) {
+      if (!s.ok) io.err(`site "${s.siteId}" left unconverted: ${s.error}`);
+      else
+        for (const r of s.rules)
+          io.out(`site "${s.siteId}": ${r.action} ${r.w5RuleId} -> ${r.ruleId}`);
+    }
+    io.out(
+      `${report.converted} converted, ${report.merged} merged, ${report.failed} site(s) failed`,
+    );
+    return report.failed > 0 ? 1 : 0;
+  } catch (err) {
+    io.err(err instanceof W5BackupMissingError ? err.message : (err as Error).message);
+    return 1;
+  } finally {
+    await db.close();
   }
 }
