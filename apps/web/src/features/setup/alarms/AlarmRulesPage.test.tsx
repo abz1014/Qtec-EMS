@@ -65,4 +65,30 @@ describe('AlarmRulesPage', () => {
       expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     },
   );
+
+  it.each(['viewer', 'operator'] as const)(
+    '%s: the add-a-rule selects are inert too (X3Q-P4-03)',
+    async (role) => {
+      const { qc } = backend(role);
+      wrap(qc, <AlarmRulesPage />);
+      const panel = (await screen.findByText('Add a rule for part of the plant')).closest(
+        'section',
+      ) as HTMLElement;
+      const selects = panel.querySelectorAll('select');
+      expect(selects).toHaveLength(3);
+      selects.forEach((el) => {
+        expect(el).toBeDisabled();
+        expect(el).toHaveAttribute('title', 'Engineers can change this');
+      });
+    },
+  );
+
+  it('an engineer can use the add-a-rule selects', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = (await screen.findByText('Add a rule for part of the plant')).closest(
+      'section',
+    ) as HTMLElement;
+    panel.querySelectorAll('select').forEach((el) => expect(el).toBeEnabled());
+  });
 });

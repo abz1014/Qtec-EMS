@@ -360,7 +360,12 @@ function AddRule({
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Rule">
-          <Select value={kind} onChange={(e) => setKind(e.target.value as AlarmKind)}>
+          <Select
+            value={kind}
+            disabled={!!readOnly}
+            title={readOnly ?? undefined}
+            onChange={(e) => setKind(e.target.value as AlarmKind)}
+          >
             {ALARM_KINDS.map((k) => (
               <option key={k} value={k}>
                 {ALARM_KIND_INFO[k].label}
@@ -369,7 +374,12 @@ function AddRule({
           </Select>
         </Field>
         <Field label="Applies to">
-          <Select value={scope} onChange={(e) => setScope(e.target.value)}>
+          <Select
+            value={scope}
+            disabled={!!readOnly}
+            title={readOnly ?? undefined}
+            onChange={(e) => setScope(e.target.value)}
+          >
             <option value="">Whole site</option>
             {nodes.map((n) => (
               <option key={n.id} value={n.id}>
@@ -379,7 +389,12 @@ function AddRule({
           </Select>
         </Field>
         <Field label="Priority">
-          <Select value={priority} onChange={(e) => setPriority(e.target.value as AlarmPriority)}>
+          <Select
+            value={priority}
+            disabled={!!readOnly}
+            title={readOnly ?? undefined}
+            onChange={(e) => setPriority(e.target.value as AlarmPriority)}
+          >
             {ALARM_PRIORITIES.map((p) => (
               <option key={p} value={p}>
                 {PRIORITY_META[p].label}

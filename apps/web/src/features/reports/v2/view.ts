@@ -80,6 +80,15 @@ export function cellText(c: Cell): string {
   return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
+/** Share of the total as text: always 1 decimal; a non-zero share below 0.05 reads "<0.1"; no data stays null (a dash). */
+export function shareCell(part: number | null, total: number | null): Cell {
+  if (part === null) return null;
+  const pct = total ? (100 * part) / total : 0;
+  const r = Math.round(pct * 10) / 10;
+  if (r === 0 && pct !== 0) return '<0.1';
+  return r.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 export const kwhText = (v: number | null, dp = 0): string =>
   v === null
     ? '—'
@@ -172,9 +181,9 @@ export function energyView(
       b.label,
       // A period with no data is a dash, never 0.
       b.v === null ? null : Math.round(b.v),
-      b.v === null ? null : total ? +((100 * b.v) / total).toFixed(1) : 0,
+      shareCell(b.v, total),
     ]),
-    totalRow: ['Total', total === null ? null : Math.round(total), total === null ? null : 100],
+    totalRow: ['Total', total === null ? null : Math.round(total), total === null ? null : '100.0'],
     notes: overlap
       ? [
           ...doc.notes,

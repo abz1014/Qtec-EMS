@@ -355,14 +355,15 @@ export class PgAuditRepository implements AuditRepository {
     const rows = await this.db.query<AuditRow>(
       `SELECT id::text AS id, time, actor_id, actor_name, action, target_type, target_id, detail, ip
          FROM audit_event
-        WHERE ($2::bigint IS NULL OR id < $2::bigint)
+        WHERE ($2::bigint IS NULL
+                OR (time, id) < (SELECT c.time, c.id FROM audit_event c WHERE c.id = $2::bigint))
           AND ($3::timestamptz IS NULL OR time >= $3::timestamptz)
           AND ($4::timestamptz IS NULL OR time < $4::timestamptz)
           AND ($5::jsonb IS NULL OR action IN (SELECT jsonb_array_elements_text($5::jsonb)))
           AND ($6::text IS NULL OR actor_name = $6::text)
           AND ($7::text IS NULL OR target_type = $7::text)
           AND ($8::text IS NULL OR target_id = $8::text)
-        ORDER BY id DESC
+        ORDER BY time DESC, id DESC
         LIMIT $1`,
       [
         f.limit,
