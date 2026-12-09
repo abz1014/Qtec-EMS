@@ -89,10 +89,16 @@ export class SecuritySettingsService {
     const old = await this.values();
     const changes: Record<string, { old: unknown; new: unknown }> = {};
     for (const k of keys) {
-      if (old[k] === body[k]) continue;
-      await this.settings.set(k, body[k] as never, req, null);
-      changes[k] = { old: old[k], new: body[k] };
+      if (old[k] !== body[k]) changes[k] = { old: old[k], new: body[k] };
     }
+    // one transaction: a failure on any key leaves every key as it was (and the caller writes no audit entry)
+    await this.settings.setMany(
+      Object.keys(changes).map((k) => ({
+        key: k as SecuritySettingKey,
+        value: body[k as SecuritySettingKey],
+      })),
+      req,
+    );
     return { dto: await this.get(), changes };
   }
 }

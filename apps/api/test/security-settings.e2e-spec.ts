@@ -4,6 +4,7 @@ import { CSRF_HEADER, CSRF_VALUE, ROLES, Role, SESSION_COOKIE } from '@qtech-ems
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { SystemSettingRepository } from '../src/app-db/system-setting.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { LiveRelayService } from '../src/live/live-relay.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -182,6 +183,25 @@ describe('security settings API e2e', () => {
     // saving the same values again changes nothing and writes nothing
     expect((await admin.put({ password_history: 4 })).status).toBe(200);
     expect(await audits()).toHaveLength(before + 1);
+  });
+
+  it('a failure on the 3rd key stores nothing and writes no audit entry', async () => {
+    const before = (await admin.get()).body.values;
+    const auditsBefore = (await audits()).length;
+    const repo = app.get(SystemSettingRepository);
+    const real = repo.putMany.bind(repo);
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular;
+    // the 3rd row cannot be serialised: the first two have been written inside the transaction by then
+    jest.spyOn(repo, 'putMany').mockImplementation((entries, actor) => {
+      const e = entries.map((x, i) => (i === 2 ? { ...x, value: circular } : x));
+      return real(e, actor);
+    });
+    const r = await admin.put({ password_history: 7, lockout_threshold: 9, lockout_minutes: 30 });
+    expect(r.status).toBe(500);
+    jest.restoreAllMocks();
+    expect((await admin.get()).body.values).toEqual(before);
+    expect(await audits()).toHaveLength(auditsBefore);
   });
 
   it('idle at 15 min: a session idle for 16 min is refused and its SSE stream ends on revalidation', async () => {
