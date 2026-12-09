@@ -39,6 +39,21 @@ const MARK_WORD: Record<'open' | 'ok', string> = { open: 'Open', ok: 'Clear' };
 
 const csvMark = (m: HealthMark | undefined) => (m ? MARK_WORD[m] : '');
 
+const csvRow = (r: StatusRow) => [
+  r.state,
+  r.name,
+  r.parent,
+  r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : null,
+  csvNum(r.kW, 1),
+  csvNum(r.V, 1),
+  csvNum(r.A, 1),
+  csvNum(r.PF, 2),
+  csvNum(r.Hz, 2),
+  csvNum(r.kWh, 0),
+  csvNum(r.dq, 1),
+  r.alarms ?? '',
+];
+
 /** Maximize detail (DEV-014): text for every state, a dash when it is not known. */
 const mark = (m: HealthMark | undefined) =>
   m ? <span className={`pl-mark ${m}`}>{MARK_WORD[m]}</span> : '—';
@@ -177,20 +192,19 @@ export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
               ...(maximized ? ['Comm alarm', 'Stale alarm'] : []),
             ],
             rows: sorted.map((r) => [
-              r.state,
-              r.name,
-              r.parent,
-              r.lastSeen ? dateTimeYear(Date.parse(r.lastSeen)) : null,
-              csvNum(r.kW, 1),
-              csvNum(r.V, 1),
-              csvNum(r.A, 1),
-              csvNum(r.PF, 2),
-              csvNum(r.Hz, 2),
-              csvNum(r.kWh, 0),
-              csvNum(r.dq, 1),
-              r.alarms ?? '',
+              ...csvRow(r),
               ...(maximized ? [csvMark(r.comm), csvMark(r.stale)] : []),
             ]),
+            // on screen an unknown comm or stale state is a dash; the CSV keeps its blank
+            ...(maximized
+              ? {
+                  screenRows: sorted.map((r) => [
+                    ...csvRow(r),
+                    r.comm ? MARK_WORD[r.comm] : '—',
+                    r.stale ? MARK_WORD[r.stale] : '—',
+                  ]),
+                }
+              : {}),
             filename: 'meter-status',
           }
         : null,

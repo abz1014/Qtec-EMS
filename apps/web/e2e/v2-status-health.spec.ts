@@ -30,8 +30,15 @@ test.describe('v2 status table system health', () => {
       // every state is a word: a cell reads Open, Clear or a dash
       const cells = dialog.locator('td[data-k="comm"], td[data-k="stale"]');
       await expect(cells.first()).toHaveText(/^(Open|Clear|—)$/);
+      // the fixture has an open communication-loss alarm: at least one meter reads Open, so dashes alone fail
+      await expect(cells.filter({ hasText: /^Open$/ }).first()).toBeVisible();
+      // the plain data table under it shows a dash, not a blank, for an unknown state
+      const plain = page.getByRole('dialog').locator('.m-tbl tbody td');
+      await expect(plain.filter({ hasText: /^$/ })).toHaveCount(0);
       const res = await new AxeBuilder({ page }).analyze();
-      expect(res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+      expect(
+        res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
+      ).toEqual([]);
     });
   }
 });
