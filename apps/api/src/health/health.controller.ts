@@ -2,6 +2,7 @@ import { Controller, Get, Optional, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { AlarmEngineService } from '../alarms/alarm-engine.service';
 import { Public } from '../auth/auth.decorators';
+import { AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 import { LiveRelayService } from '../live/live-relay.service';
 import { version } from '../version';
@@ -13,6 +14,7 @@ export class HealthController {
     private readonly db: DbService,
     private readonly live: LiveRelayService,
     @Optional() private readonly alarms?: AlarmEngineService,
+    @Optional() private readonly auth?: AuthService,
   ) {}
 
   @Get()
@@ -24,6 +26,8 @@ export class HealthController {
       db: up ? 'up' : 'down',
       live: this.live.status(),
       version,
+      // 'memory' while the login_attempt table is unusable: lockouts still hold, but counts do not survive a restart
+      ...(this.auth ? { loginLimiter: await this.auth.limiter.status() } : {}),
       ...(this.alarms ? { alarmWrites: this.alarms.writeStats() } : {}),
     };
   }

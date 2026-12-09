@@ -6,12 +6,15 @@ import {
   UserRecord,
   UserRepository,
 } from '../app-db/app.repositories';
+import { SecurityRepository } from '../app-db/security.repositories';
 import { AppConfig, DEFAULT_SESSION_ABSOLUTE_MS, DEFAULT_SESSION_IDLE_MS } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import { LoginLimiter } from './login-limiter';
+import { PasswordPolicyService } from './password-policy.service';
 import { PasswordService } from './password.service';
 
+/** Defaults of the account lockout; the `lockout_threshold` and `lockout_minutes` settings (B4.3a) override them. */
 export const MAX_FAILURES = 5;
 export const LOCK_MS = 15 * 60_000;
 export const IDLE_MS = DEFAULT_SESSION_IDLE_MS;
@@ -44,7 +47,7 @@ export type LoginResult =
 @Injectable()
 export class AuthService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Auth');
-  readonly limiter = new LoginLimiter();
+  readonly limiter: LoginLimiter;
   private purgeTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -53,7 +56,25 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     private readonly passwords: PasswordService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly settings: SystemSettingsService,
-  ) {}
+    private readonly policy: PasswordPolicyService,
+    security: SecurityRepository,
+  ) {
+    this.limiter = new LoginLimiter(20, 15 * 60_000, security, this.log);
+  }
+
+  /** Account lockout from the settings (60 s cache, a save applies at once); the defaults when unreadable. */
+  private async lockout(): Promise<{ maxFailures: number; lockMs: number }> {
+    try {
+      const [maxFailures, minutes] = await Promise.all([
+        this.settings.get('lockout_threshold'),
+        this.settings.get('lockout_minutes'),
+      ]);
+      return { maxFailures, lockMs: minutes * 60_000 };
+    } catch (err) {
+      this.log.warn(`lockout settings unreadable, using the defaults: ${(err as Error).message}`);
+      return { maxFailures: MAX_FAILURES, lockMs: LOCK_MS };
+    }
+  }
 
   /** The idle limit of this install (SESSION_IDLE_MINUTES), in ms. The admin setting may only shorten it. */
   get idleMs(): number {
@@ -91,6 +112,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   /** Delete session rows that can no longer authenticate anyone. */
   async purgeExpired(): Promise<number> {
     try {
+      void this.limiter.purge();
       return await this.sessions.deleteExpired(new Date());
     } catch (err) {
       this.log.warn(`session purge failed: ${(err as Error).message}`);
@@ -105,10 +127,12 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     userAgent: string | null,
   ): Promise<LoginResult> {
     const ipKey = ip ?? 'unknown';
+    await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
     if (this.limiter.isBlocked(ipKey)) return { ok: false, reason: 'throttled' };
     // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a successful
     // login refunds it below.
     this.limiter.recordFailure(ipKey);
+    await this.limiter.persistFailure(ipKey);
 
     const user = await this.users.findByUsername(username);
     if (!user) {
@@ -129,12 +153,13 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (!good) {
       // The increment and the lock decision are one atomic statement, so parallel guesses cannot
       // all read "0 failures" and slip past the threshold.
+      const { maxFailures, lockMs } = await this.lockout();
       const count = await this.users.recordFailure(
         user.id,
-        new Date(Date.now() + LOCK_MS),
-        MAX_FAILURES,
+        new Date(Date.now() + lockMs),
+        maxFailures,
       );
-      const lockedNow = count >= MAX_FAILURES;
+      const lockedNow = count >= maxFailures;
       if (lockedNow) this.log.warn(`account "${user.username}" locked after repeated failures`);
       return { ok: false, reason: 'invalid', user, lockedNow };
     }
@@ -143,6 +168,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     await this.users.recordSuccess(user.id);
     this.limiter.clear(ipKey);
+    await this.limiter.persistClear(ipKey);
     return { ok: true, ...(await this.openSession(user, ip, userAgent, now)) };
   }
 
@@ -225,10 +251,15 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     // against the same lockout as login, and a locked account cannot change its password.
     if (user.lockedUntil && user.lockedUntil > new Date()) return { ok: false };
     if (!(await this.passwords.verify(user.passwordHash, currentPassword))) {
-      await this.users.recordFailure(user.id, new Date(Date.now() + LOCK_MS), MAX_FAILURES);
+      const { maxFailures, lockMs } = await this.lockout();
+      await this.users.recordFailure(user.id, new Date(Date.now() + lockMs), maxFailures);
       return { ok: false };
     }
-    await this.users.setPassword(userId, await this.passwords.hash(newPassword));
+    // after the current password is proven (no oracle): length, deny list and reuse; throws 400 with the reason
+    await this.policy.assertAllowed(newPassword, user);
+    const newHash = await this.passwords.hash(newPassword);
+    await this.users.setPassword(userId, newHash);
+    await this.policy.remember(userId, newHash);
     await this.sessions.deleteForUser(userId);
     const { token, session } = await this.openSession(user, ip, userAgent, new Date());
     return { ok: true, token, session };
