@@ -19,7 +19,7 @@ export function useServerHealth() {
  * The open system-health alarms (communication loss, stale values, ...). Under the `alarms` key, so an alarm
  * frame refreshes it with the other alarm lists; it never touches the topology query.
  */
-export function useSystemHealthAlarms(siteId: string | undefined) {
+export function useSystemHealthAlarms(siteId: string | undefined, enabled = true) {
   const refetchInterval = useAlarmListPoll();
   return useQuery({
     queryKey: ['alarms', 'v2', 'comms-health', siteId ?? null] as const,
@@ -30,6 +30,7 @@ export function useSystemHealthAlarms(siteId: string | undefined) {
         { signal },
       ),
     refetchInterval,
+    enabled,
     retry: 1,
   });
 }

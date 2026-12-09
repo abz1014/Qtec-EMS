@@ -100,7 +100,7 @@ export function SystemHealthPanel({ comms }: { comms: CommsModel }) {
             </div>
           </dl>
           <p className="hp-note">
-            Open alarms: active, or cleared and not yet acknowledged.{' '}
+            Open alarms: active, or cleared and not yet acknowledged; info priority is not counted.{' '}
             <Link to="/alarms/events">System events</Link>
           </p>
         </section>

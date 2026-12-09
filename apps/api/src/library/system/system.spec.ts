@@ -100,6 +100,12 @@ describe('system dashboards', () => {
       for (const g of doc.gadgets) {
         expect(GADGET_META[g.type]).toBeDefined();
         if (g.periods?.length) expect(g.periods).toContain(g.period);
+        // SD1: the picker never offers a period the gadget type cannot read
+        const bad = (g.periods ?? []).filter((p) => !GADGET_META[g.type].periods.includes(p));
+        expect({ gadget: `${item.id} ${g.title}`, bad }).toEqual({
+          gadget: `${item.id} ${g.title}`,
+          bad: [],
+        });
         expect(g.cell).toBeDefined();
         expect(g.cell!.w).toBeLessThanOrEqual(doc.layout!.cols);
       }

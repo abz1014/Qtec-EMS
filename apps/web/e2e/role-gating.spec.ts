@@ -160,6 +160,41 @@ test.describe('alarms: acknowledge (alarms.ack)', () => {
   });
 });
 
+test.describe('alarms: shelve (alarms.shelve)', () => {
+  for (const role of ROLES) {
+    test(`${role}: ${can(role, 'alarms.shelve') ? 'can' : 'cannot'} shelve`, async ({ page }) => {
+      await page.goto(`/alarms/active?${FIXTURE}&${at(role)}`);
+      const rows = page.locator('.alarms-tbl tbody tr[data-id]');
+      await expect(rows).toHaveCount(6);
+      const allowed = can(role, 'alarms.shelve');
+      await rows
+        .first()
+        .getByRole('button', { name: /^More actions for/ })
+        .click();
+      const item = page.getByRole('menuitem', { name: /^Shelve/ });
+      if (allowed) await expect(item).not.toHaveAttribute('aria-disabled', 'true');
+      else {
+        await expect(item).toHaveAttribute('aria-disabled', 'true');
+        await expect(item).toContainText('Operators can shelve alarms');
+      }
+      // The API enforces the same permission.
+      const list = (await call(page, 'GET', '/alarms?view=active')).body as {
+        items: { id: string }[];
+      };
+      const res = await call(
+        page,
+        'POST',
+        `/alarms/${encodeURIComponent(list.items[0]!.id)}/shelve`,
+        {
+          minutes: 30,
+          note: 'role gating',
+        },
+      );
+      expect(res.status).toBe(allowed ? 200 : 403);
+    });
+  }
+});
+
 test.describe('setup: rule editor (alarms.rules.write)', () => {
   const addPanel = (page: Page) => page.getByRole('region', { name: 'Add a rule' });
   for (const role of ROLES) {

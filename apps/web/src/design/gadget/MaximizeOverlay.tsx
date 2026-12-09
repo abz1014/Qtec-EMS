@@ -195,7 +195,8 @@ export function MaximizeOverlay({
         ) : (
           <>
             <div className="m-chart g-body">{children}</div>
-            <div className="m-table">
+            {/* a wide table scrolls: keyboard users reach it (axe scrollable-region-focusable) */}
+            <div className="m-table" tabIndex={0} role="region" aria-label={`${title} data`}>
               {csv ? (
                 <table className="m-tbl">
                   <thead>

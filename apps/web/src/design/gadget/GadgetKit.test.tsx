@@ -323,7 +323,9 @@ describe('Maximize overlay', () => {
     wrap(card());
     fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
     const dlg = screen.getByRole('dialog');
-    const focusables = [...dlg.querySelectorAll<HTMLElement>('select,button:not([disabled])')];
+    const focusables = [
+      ...dlg.querySelectorAll<HTMLElement>('select,button:not([disabled]),[tabindex="0"]'),
+    ];
     const first = focusables[0]!;
     const last = focusables[focusables.length - 1]!;
     expect(first).toHaveFocus();
