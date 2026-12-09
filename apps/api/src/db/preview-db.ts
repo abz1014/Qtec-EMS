@@ -65,7 +65,13 @@ export class PreviewJob {
 
   /** One statement in a read-only transaction with the limit. */
   async run<T extends object>(st: PreviewStatement): Promise<T[]> {
+    if (this.stopped) throw new PreviewAborted();
     const client = await this.pool.connect();
+    if (this.stopped) {
+      // aborted while waiting for a connection: do not start
+      client.release();
+      throw new PreviewAborted();
+    }
     this.running.add(client);
     const onError = () => undefined; // the backend may be terminated on purpose
     client.on('error', onError);
@@ -124,7 +130,7 @@ export class PreviewDb implements OnModuleDestroy {
   }
 
   async query<T extends object>(text: string, values: unknown[]): Promise<T[]> {
-    return (await this.getPool().query<T & Record<string, unknown>>(text, values)).rows;
+    return this.job().run<T>({ sql: text, values });
   }
 
   job(): PreviewJob {

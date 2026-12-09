@@ -15,7 +15,8 @@ import {
   SettingsRepository,
   UserRepository,
 } from '../src/app-db/app.repositories';
-import { PreviewDb } from '../src/db/preview-db';
+import http from 'node:http';
+import { PreviewDb, PreviewJob } from '../src/db/preview-db';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -29,6 +30,7 @@ type Body = any;
 const FROM = '2025-03-10T00:00:00Z';
 const TO = '2025-03-17T00:00:00Z';
 const MINUTES = 7 * 1440;
+const SLEEP = 'SELECT pg_sleep(30)';
 const UNSUPPORTED = 'Preview is not available for this rule type';
 
 type Cell = [min: number, max: number, avg: number] | null;
@@ -403,6 +405,55 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       } finally {
         svc.timeoutMs = 8000;
       }
+      expect((await raw(derived)).statusCode).toBe(200);
+    });
+
+    it('stops the query and frees the slot when the client disconnects', async () => {
+      await app.listen(0, '127.0.0.1');
+      const url = new URL(await app.getUrl());
+      const original = PreviewJob.prototype.run;
+      // every statement of the preview is a 30 s sleep: the real abort and termination path runs around it
+      const slow = jest.spyOn(PreviewJob.prototype, 'run').mockImplementation(function (
+        this: PreviewJob,
+      ) {
+        return original.call(this, { sql: SLEEP, values: [] });
+      });
+      const active = async () =>
+        Number(
+          (
+            await pg.query(
+              `SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%pg_sleep(30)%' AND pid <> pg_backend_pid()`,
+            )
+          ).rows[0].count,
+        );
+      const until = async (want: (n: number) => boolean) => {
+        for (let i = 0; i < 50; i++) {
+          if (want(await active())) return true;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return false;
+      };
+      const req = http.request({
+        host: url.hostname,
+        port: url.port,
+        path: `/api/v1/alarms/rules/preview?to=${TO}`,
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          [CSRF_HEADER]: CSRF_VALUE,
+          cookie: `${SESSION_COOKIE}=${tokens.get('u-engineer')}`,
+        },
+      });
+      req.on('error', () => undefined);
+      req.end(JSON.stringify(derived));
+      try {
+        expect(await until((n) => n > 0)).toBe(true); // the slow statement is running on the server
+        req.destroy(); // the client leaves
+        expect(await until((n) => n === 0)).toBe(true); // the backend was terminated
+      } finally {
+        slow.mockRestore();
+      }
+      // the slot is free: the next preview is not a 429
       expect((await raw(derived)).statusCode).toBe(200);
     });
 

@@ -130,7 +130,8 @@ export class AlarmRulesController {
     const onClose = () => {
       if (!reply.raw.writableEnded) ac.abort();
     };
-    req.raw.once('close', onClose);
+    // the response socket closes when the client leaves (the request is already closed once its body is read)
+    reply.raw.once('close', onClose);
     try {
       return await this.preview.preview(parsed.data, to, ac.signal);
     } catch (e) {
@@ -140,7 +141,7 @@ export class AlarmRulesController {
       }
       throw e;
     } finally {
-      req.raw.off('close', onClose);
+      reply.raw.off('close', onClose);
     }
   }
 
