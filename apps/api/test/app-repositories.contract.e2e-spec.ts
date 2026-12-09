@@ -37,7 +37,12 @@ const NO_USER = '00000000-0000-4000-8000-000000000000';
 
 interface Engine {
   name: string;
-  setup: () => Promise<{ repos: AppRepositorySet; teardown: () => Promise<void> }>;
+  setup: () => Promise<{
+    repos: AppRepositorySet;
+    /** Sets the event time of every audit row with this action (raw SQL; time is not settable via record). */
+    setAuditTime: (action: string, iso: string) => Promise<void>;
+    teardown: () => Promise<void>;
+  }>;
 }
 
 const engines: Engine[] = [
@@ -48,6 +53,12 @@ const engines: Engine[] = [
       const db = new AppDbService({ databaseUrl: fx.dsn } as AppConfig);
       return {
         repos: new PgAppRepositories(db),
+        setAuditTime: async (action, iso) => {
+          await db.execute('UPDATE audit_event SET time = $2::timestamptz WHERE action = $1', [
+            action,
+            iso,
+          ]);
+        },
         teardown: async () => {
           await db.onModuleDestroy();
           await fx.drop();
@@ -64,6 +75,12 @@ const engines: Engine[] = [
             const db = new MssqlAppDb(fx.dsn);
             return {
               repos: new MssqlAppRepositories(db),
+              setAuditTime: async (action: string, iso: string) => {
+                await db.execute('UPDATE app.audit_event SET [time] = @p2 WHERE action = @p1', [
+                  action,
+                  new Date(iso),
+                ]);
+              },
               teardown: async () => {
                 await db.onModuleDestroy();
                 await fx.drop();
@@ -80,6 +97,7 @@ const meter = (id: string, parentId: string, deviceId: string, sortOrder = 0): H
 
 describe.each(engines)('app repositories contract: $name', ({ setup }) => {
   let teardown: () => Promise<void>;
+  let setAuditTime: (action: string, iso: string) => Promise<void>;
   let users: UserRepository;
   let sessions: SessionRepository;
   let settings: SettingsRepository;
@@ -91,6 +109,7 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
   beforeAll(async () => {
     const s = await setup();
     teardown = s.teardown;
+    setAuditTime = s.setAuditTime;
     ({ users, sessions, settings, audit, hierarchy, library, alarms } = s.repos);
   });
 
@@ -299,6 +318,44 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     }
     expect(new Set(seen).size).toBe(4);
     expect(seen.map(Number)).toEqual([...seen.map(Number)].sort((a, b) => b - a));
+  });
+
+  it('audit: orders by event time, not insertion id, and pages by (time, id)', async () => {
+    // Ids ascend a < b < c < d; times: a newest, c and d tie, b oldest (a restored dump).
+    const act = (n: string) => `ord_${n}`;
+    for (const n of ['a', 'b', 'c', 'd']) {
+      await audit.record({
+        action: act(n),
+        actorId: null,
+        actorName: 'ord',
+        targetType: null,
+        targetId: null,
+        ip: null,
+      });
+    }
+    await setAuditTime(act('a'), '2026-12-09T10:00:00.000Z');
+    await setAuditTime(act('b'), '2026-12-03T08:00:00.000Z');
+    await setAuditTime(act('c'), '2026-12-05T08:00:00.000Z');
+    await setAuditTime(act('d'), '2026-12-05T08:00:00.000Z');
+    const base = { actor: 'ord' };
+    const names = (rs: { action: string }[]) => rs.map((r) => r.action);
+    const all = await audit.list({ ...base, limit: 10 });
+    expect(names(all)).toEqual(['ord_a', 'ord_d', 'ord_c', 'ord_b']);
+    // two-page walk, then a page-of-one walk across the tie: no gap, no repeat
+    const p1 = await audit.list({ ...base, limit: 2 });
+    const p2 = await audit.list({ ...base, limit: 2, beforeId: p1[1].id });
+    expect(names(p1)).toEqual(['ord_a', 'ord_d']);
+    expect(names(p2)).toEqual(['ord_c', 'ord_b']);
+    expect(await audit.list({ ...base, limit: 2, beforeId: p2[1].id })).toEqual([]);
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let i = 0; i < 4; i++) {
+      const p = await audit.list({ ...base, limit: 1, beforeId: before });
+      expect(p).toHaveLength(1);
+      seen.push(p[0].action);
+      before = p[0].id;
+    }
+    expect(seen).toEqual(['ord_a', 'ord_d', 'ord_c', 'ord_b']);
   });
 
   it('hierarchy: sites, devices, replace (revision, conflict, no-op), revisions', async () => {
