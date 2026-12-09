@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { overview } from './engine';
 import { events } from './history';
 
@@ -21,15 +21,36 @@ describe('mock events', () => {
     }
   });
 
-  it('are plausible: no restart storms, a handful of service events in months', () => {
+  // The seeded history runs from 1 Jul 2026 to "now", with one planned maintenance restart (stop + start) every
+  // 70 days after the install start, so the number of service events grows with the date. The bound has to grow
+  // with it: a fixed "at most 7" broke on 8 Feb 2027, when the fourth maintenance restart fell due.
+  const HISTORY_START = Date.UTC(2026, 5, 30, 19); // 1 Jul 2026 00:00 PKT
+  const maxServiceEvents = (now: number) =>
+    1 + 2 * Math.ceil((now - HISTORY_START) / (70 * 86_400_000));
+
+  const expectPlausible = (now: number) => {
     const items = events(new URLSearchParams({ limit: '500' })).items;
     const restarts = items.filter((e) =>
       ['service_start', 'service_stop', 'watchdog_restart'].includes(e.kind),
     );
-    expect(restarts.length).toBeLessThanOrEqual(7);
+    expect(restarts.length).toBeLessThanOrEqual(maxServiceEvents(now));
     expect(items.some((e) => e.kind === 'watchdog_restart')).toBe(false);
-    const last24h = items.filter((e) => Date.now() - Date.parse(e.time) < 86_400_000);
+    const last24h = items.filter((e) => now - Date.parse(e.time) < 86_400_000);
     expect(last24h.length).toBeLessThanOrEqual(12);
+  };
+
+  it('are plausible: no restart storms, a handful of service events in months', () => {
+    expectPlausible(Date.now());
+  });
+
+  it('stay plausible a year and a half later (the service events grow with the date, slowly)', () => {
+    const later = Date.parse('2028-02-29T07:00:00Z');
+    vi.useFakeTimers({ toFake: ['Date'], now: later });
+    try {
+      expectPlausible(later);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -35,7 +35,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    setupFiles: ['./src/test-setup.ts'],
+    setupFiles: ['./src/test-setup.ts', './src/test-clock.ts'],
     // Tests are deterministic; the limit only has to survive a machine running several jsdom workers at once.
     testTimeout: 20_000,
     css: false,
