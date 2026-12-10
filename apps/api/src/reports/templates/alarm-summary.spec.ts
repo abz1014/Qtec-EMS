@@ -5,11 +5,9 @@ import {
   ALARM_MAX_PAGES,
   alarmStateText,
   alarmSummaryTemplate,
-  type AlarmPage,
-  type AlarmRow,
-  type AlarmSummaryPorts,
 } from './alarm-summary';
-import { NOW, never, params, snapshot } from './scope.fixtures';
+import type { AlarmPage, AlarmRow, ReportDataPorts } from './report-scope';
+import { NOW, never, params, snapshot, unusedPorts } from './scope.fixtures';
 
 const at = (iso: string): Date => new Date(iso);
 let seq = 0;
@@ -27,15 +25,16 @@ const alarm = (over: Partial<AlarmRow> = {}): AlarmRow => ({
   ...over,
 });
 
-type Q = Parameters<AlarmSummaryPorts['alarmPage']>[0];
+type Q = Parameters<ReportDataPorts['alarmPage']>[0];
 
 function makePorts(
   pages: AlarmRow[][],
-  over: Partial<AlarmSummaryPorts> = {},
-): AlarmSummaryPorts & { queries: Q[]; signals: AbortSignal[] } {
+  over: Partial<ReportDataPorts> = {},
+): ReportDataPorts & { queries: Q[]; signals: AbortSignal[] } {
   const queries: Q[] = [];
   const signals: AbortSignal[] = [];
   return {
+    ...unusedPorts(),
     now: () => NOW,
     hierarchy: () => Promise.resolve(snapshot()),
     alarmPage: (q, signal) => {
@@ -52,7 +51,7 @@ function makePorts(
 }
 
 const run = (
-  ports: AlarmSummaryPorts,
+  ports: ReportDataPorts,
   p = params({ template: 'alarm_summary' }),
   signal = new AbortController().signal,
 ) => alarmSummaryTemplate.build(ports, p, signal, { id: 'u1', name: 'Ayesha' });

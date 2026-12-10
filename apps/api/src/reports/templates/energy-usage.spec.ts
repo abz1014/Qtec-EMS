@@ -7,15 +7,17 @@ import {
   type ReportParams,
 } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
+import { buildEnergyDoc, energyUsageTemplate, type CostTile } from './energy-usage';
+import { reportWindow, resolveScope } from './report-scope';
 import {
-  buildEnergyDoc,
-  energyUsageTemplate,
-  reportBuckets,
-  reportWindow,
-  resolveScope,
-  type CostTile,
-} from './energy-usage';
-import { DAY1, NOW, fakePorts, hangingPorts, params, siteIso } from './template.fixtures';
+  DAY1,
+  NOW,
+  fakePorts,
+  hangingPorts,
+  params,
+  siteIso,
+  snapshotOf,
+} from './template.fixtures';
 
 interface Case {
   name: string;
@@ -94,7 +96,7 @@ describe('Energy Usage template: parity with the page (golden)', () => {
   it.each(golden.cases.map((c) => [c.name, c] as const))(
     'the document (per source buckets, totals, flags, notes) equals the page document: %s',
     (_n, c) => {
-      const scope = resolveScope(golden.hierarchy, c.sources);
+      const scope = resolveScope(snapshotOf(golden.hierarchy), c.sources);
       const doc = buildEnergyDoc({
         site: golden.site,
         scope,
@@ -102,6 +104,10 @@ describe('Energy Usage template: parity with the page (golden)', () => {
         from: Date.parse(golden.period.from),
         to: Date.parse(golden.period.to),
         rollup: 'day',
+        buckets: reportWindow(
+          params({ from: golden.period.from, to: golden.period.to }),
+          golden.now,
+        ).buckets,
         preset: 'custom',
         now: golden.now,
         includeQuality: true,
@@ -227,10 +233,9 @@ describe('Energy Usage template: period and buckets (site time)', () => {
   it('keeps a partial first month and never uses the estimate as the bucket list', () => {
     const from = Date.parse('2026-11-15T00:00:00+05:00');
     const to = Date.parse('2026-12-04T00:00:00+05:00');
-    expect(reportBuckets(from, to, 'month')).toEqual([
-      Date.parse('2026-11-01T00:00:00+05:00'),
-      Date.parse('2026-12-01T00:00:00+05:00'),
-    ]);
+    expect(
+      reportWindow(params({ from: siteIso(from), to: siteIso(to), rollup: 'month' }), NOW).buckets,
+    ).toEqual([Date.parse('2026-11-01T00:00:00+05:00'), Date.parse('2026-12-01T00:00:00+05:00')]);
   });
 
   it('a custom range uses its offsets, ends at the end of today and falls back from hourly over 7 days', () => {
@@ -245,7 +250,7 @@ describe('Energy Usage template: period and buckets (site time)', () => {
     );
     expect(w.from).toBe(DAY1);
     expect(w.to).toBe(DAY1 + 3 * 86_400_000);
-    expect(w.rollup).toBe('hour');
+    expect(w.grain).toBe('hour');
     const long = reportWindow(
       params({
         period: 'custom',
@@ -255,7 +260,7 @@ describe('Energy Usage template: period and buckets (site time)', () => {
       }),
       NOW,
     );
-    expect(long.rollup).toBe('day');
+    expect(long.grain).toBe('day');
     expect(long.notice).toBe('Hourly rollup is limited to 7 days, so this report uses Daily.');
   });
 
@@ -274,7 +279,7 @@ describe('Energy Usage template: abort', () => {
     const ports = fakePorts({ cost: { configured: true, total: 10 } });
     const ac = new AbortController();
     await energyUsageTemplate().build(ports, params(), ac.signal);
-    expect(ports.calls.length).toBeGreaterThanOrEqual(5);
+    expect(ports.calls.length).toBeGreaterThanOrEqual(4);
     for (const c of ports.calls) expect(c.signal).toBe(ac.signal);
   });
 

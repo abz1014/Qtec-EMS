@@ -7,36 +7,9 @@ import {
   numText,
   reportWindow,
   siteDateTimeText,
-  type ScopePorts,
+  type AvailabilityRow,
+  type ReportDataPorts,
 } from './report-scope';
-
-/** One device's availability over the period, as `DataHealthService.summary` returns it (DEV-005). */
-export interface AvailabilityRow {
-  id: string;
-  /** Percentage 0-100. */
-  pct: number;
-  /** Newest good minute in range (ISO UTC), or null. */
-  lastGood: string | null;
-}
-
-/** Where a device is and whether it reports now (the topology view: connection, online, last good sample). */
-export interface DeviceLiveStatus {
-  id: string;
-  /** The connection (gateway) the device is on, or null when unknown. */
-  gateway: string | null;
-  online: boolean;
-  /** Newest good sample (ISO), or null. */
-  lastSeen: string | null;
-}
-
-export interface DataHealthPorts extends ScopePorts {
-  /** `DataHealthService.summary` for the site: every device that has analog tags. `to` is never in the future. */
-  availability(
-    q: { siteId: string; from: Date; to: Date },
-    signal: AbortSignal,
-  ): Promise<AvailabilityRow[]>;
-  liveStatus(siteId: string, signal: AbortSignal): Promise<DeviceLiveStatus[]>;
-}
 
 const HEADERS = ['Meter', 'Area', 'Gateway', 'Status', 'Last seen', 'Availability (%)'];
 
@@ -57,7 +30,7 @@ function areaOf(
 }
 
 async function build(
-  ports: DataHealthPorts,
+  ports: ReportDataPorts,
   params: ReportParams,
   signal: AbortSignal,
   requester?: ReportRequester,
@@ -168,7 +141,7 @@ async function build(
   };
 }
 
-export const dataHealthTemplate: ReportTemplate<DataHealthPorts> = {
+export const dataHealthTemplate: ReportTemplate<ReportDataPorts> = {
   id: 'data_health',
   label: 'Data Health',
   description: 'How complete the data of each meter is.',

@@ -8,42 +8,10 @@ import {
   modelShell,
   reportWindow,
   siteDateTimeText,
-  type ScopePorts,
+  type AlarmPage,
+  type AlarmRow,
+  type ReportDataPorts,
 } from './report-scope';
-
-/** One alarm occurrence, as the alarm repository holds it, with the texts the port builds from its rule. */
-export interface AlarmRow {
-  id: string;
-  /** '' = a site-wide alarm. */
-  deviceId: string;
-  priority: 'high' | 'medium' | 'low' | 'info';
-  state: 'active' | 'cleared';
-  startedAt: Date;
-  acknowledgedAt: Date | null;
-  shelvedUntil: Date | null;
-  suppressed: boolean;
-  /** The kind of alarm, as a label ("Voltage unbalance"). */
-  type: string;
-  message: string;
-}
-
-export interface AlarmPage {
-  items: AlarmRow[];
-  /** Opaque cursor for the next page, null on the last page. */
-  next: unknown;
-}
-
-export interface AlarmSummaryPorts extends ScopePorts {
-  /**
-   * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', from, deviceIds?, limit,
-   * after })`, newest first by last pick-up. `from` bounds the last pick-up, so every alarm raised in the period
-   * is in the pages; the template keeps the ones that started inside the period.
-   */
-  alarmPage(
-    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
-    signal: AbortSignal,
-  ): Promise<AlarmPage>;
-}
 
 export const ALARM_LIST_CAP = 300;
 /** Most pages one report reads (1000 alarms each). */
@@ -72,7 +40,7 @@ export function alarmStateText(
 }
 
 async function build(
-  ports: AlarmSummaryPorts,
+  ports: ReportDataPorts,
   params: ReportParams,
   signal: AbortSignal,
   requester?: ReportRequester,
@@ -187,7 +155,7 @@ async function build(
   };
 }
 
-export const alarmSummaryTemplate: ReportTemplate<AlarmSummaryPorts> = {
+export const alarmSummaryTemplate: ReportTemplate<ReportDataPorts> = {
   id: 'alarm_summary',
   label: 'Alarm Summary',
   description: 'Alarms raised in the period, by priority and source.',

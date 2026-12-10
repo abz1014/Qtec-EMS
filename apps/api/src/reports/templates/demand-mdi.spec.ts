@@ -1,7 +1,7 @@
 import { ReportModelSchema, type ReportParams } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
 import { demandMdiTemplate, pickPeak } from './demand-mdi';
-import { dateTimeLabel } from './energy-usage';
+import { dateTimeLabel } from './report-scope';
 import {
   DAY1,
   demandSamples,

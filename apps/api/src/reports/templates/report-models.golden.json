@@ -1,0 +1,5981 @@
+{
+  "energy_usage/empty": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "3,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "1,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "1,100",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "1.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [1000, 1100, 900]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 1000, 33.333333333333336],
+        ["02 Dec", 1100, 36.666666666666664],
+        ["03 Dec", 900, 30]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 3000, 100]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "energy_usage/node-prod": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "1,280",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "427",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "500",
+        "unit": "kWh",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.6",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [500, 350, 430]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 500, 39.0625],
+        ["02 Dec", 350, 27.34375],
+        ["03 Dec", 430, 33.59375]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 1280, 100]
+    },
+    "subTables": [],
+    "notes": [
+      "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+    ]
+  },
+  "energy_usage/ancestor-and-descendant": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "1,280",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "427",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "500",
+        "unit": "kWh",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.6",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [500, 350, 430]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 500, 39.0625],
+        ["02 Dec", 350, 27.34375],
+        ["03 Dec", 430, 33.59375]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 1280, 100]
+    },
+    "subTables": [],
+    "notes": [
+      "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+      "Some selected meters are already included in a parent total and were counted once."
+    ]
+  },
+  "energy_usage/two-meters": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Compressor, Lighting",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "1,350",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "450",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "510",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.6",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [450, 510, 390]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 450, 33.333333333333336],
+        ["02 Dec", 510, 37.77777777777778],
+        ["03 Dec", 390, 28.88888888888889]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 1350, 100]
+    },
+    "subTables": [
+      {
+        "title": "By source",
+        "headers": ["Source", "Energy (kWh)"],
+        "rows": [
+          ["Compressor", 900],
+          ["Lighting", 450]
+        ]
+      }
+    ],
+    "notes": []
+  },
+  "energy_usage/sole-retired": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "120",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "40",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "50",
+        "unit": "kWh",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.1",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [50, 40, 30]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 50, 41.666666666666664],
+        ["02 Dec", 40, 33.333333333333336],
+        ["03 Dec", 30, 25]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 120, 100]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "energy_usage/retired-in-mix": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Lighting, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "450",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "150",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "160",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.2",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [150, 160, 140]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 150, 33.333333333333336],
+        ["02 Dec", 160, 35.55555555555556],
+        ["03 Dec", 140, 31.11111111111111]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 450, 100]
+    },
+    "subTables": [
+      {
+        "title": "By source",
+        "headers": ["Source", "Energy (kWh)"],
+        "rows": [
+          ["Lighting", 450],
+          ["Old pump", null]
+        ]
+      }
+    ],
+    "notes": ["Old pump: Retired meter: not counted in totals."]
+  },
+  "energy_usage/unassigned-alone": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "30",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "10",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "10",
+        "unit": "kWh",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "—",
+        "unit": "PKR",
+        "note": "Not available for unassigned meters"
+      },
+      {
+        "label": "Carbon",
+        "value": "0.0",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [10, 10, 10]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 10, 33.333333333333336],
+        ["02 Dec", 10, 33.333333333333336],
+        ["03 Dec", 10, 33.333333333333336]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 30, 100]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "energy_usage/unassigned-in-mix": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "930",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "310",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "360",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [310, 360, 260]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 310, 33.333333333333336],
+        ["02 Dec", 360, 38.70967741935484],
+        ["03 Dec", 260, 27.956989247311828]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 930, 100]
+    },
+    "subTables": [
+      {
+        "title": "By source",
+        "headers": ["Source", "Energy (kWh)"],
+        "rows": [
+          ["Spare meter", 30],
+          ["Compressor", 900]
+        ]
+      }
+    ],
+    "notes": []
+  },
+  "energy_usage/retired-meter-twice": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "120",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "40",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "50",
+        "unit": "kWh",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.1",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [50, 40, 30]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 50, 41.666666666666664],
+        ["02 Dec", 40, 33.333333333333336],
+        ["03 Dec", 30, 25]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 120, 100]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "energy_usage/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "energy_usage/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "energy_usage/unplaced-retired-alone": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "—",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "—",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "-",
+        "unit": "kWh",
+        "note": ""
+      },
+      {
+        "label": "Energy cost",
+        "value": "—",
+        "unit": "PKR",
+        "note": "Not available for unassigned meters"
+      },
+      {
+        "label": "Carbon",
+        "value": "—",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [],
+      "series": [
+        {
+          "name": "Energy",
+          "data": []
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [],
+      "shareCol": 2,
+      "totalRow": ["Total", null, null]
+    },
+    "subTables": [],
+    "notes": [
+      "Scrapped meter: no readings in this period.",
+      "Scrapped meter: 3 days with no data.",
+      "Scrapped meter: retired meter, showing its own history (not counted in any total)."
+    ]
+  },
+  "energy_usage/unplaced-retired-in-mix": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "900",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "300",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "350",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [300, 350, 250]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 300, 33.333333333333336],
+        ["02 Dec", 350, 38.888888888888886],
+        ["03 Dec", 250, 27.77777777777778]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 900, 100]
+    },
+    "subTables": [
+      {
+        "title": "By source",
+        "headers": ["Source", "Energy (kWh)"],
+        "rows": [
+          ["Scrapped meter", null],
+          ["Compressor", 900]
+        ]
+      }
+    ],
+    "notes": ["Scrapped meter: Retired meter: not counted in totals."]
+  },
+  "energy_usage/site-with-unplaced-retired-empty": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "3,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "1,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "1,100",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "1.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [1000, 1100, 900]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 1000, 33.333333333333336],
+        ["02 Dec", 1100, 36.666666666666664],
+        ["03 Dec", 900, 30]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 3000, 100]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "energy_usage/retired-only-area": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "—",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "—",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "-",
+        "unit": "kWh",
+        "note": ""
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "—",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [],
+      "series": [
+        {
+          "name": "Energy",
+          "data": []
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [],
+      "shareCol": 2,
+      "totalRow": ["Total", null, null]
+    },
+    "subTables": [],
+    "notes": ["Annex: no meters below it, so it has no data."]
+  },
+  "energy_usage/retired-only-area-in-mix": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "900",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "300",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "350",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "0.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [300, 350, 250]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 300, 33.333333333333336],
+        ["02 Dec", 350, 38.888888888888886],
+        ["03 Dec", 250, 27.77777777777778]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 900, 100]
+    },
+    "subTables": [
+      {
+        "title": "By source",
+        "headers": ["Source", "Energy (kWh)"],
+        "rows": [
+          ["Annex", null],
+          ["Compressor", 900]
+        ]
+      }
+    ],
+    "notes": ["Annex: no meters below it, so it has no data."]
+  },
+  "energy_usage/this-month-preset": {
+    "title": "Energy Usage",
+    "subtitle": "Daily energy, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "3,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "1,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest day",
+        "value": "1,100",
+        "unit": "kWh",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "1.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [1000, 1100, 900]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [
+        ["01 Dec", 1000, 33.333333333333336],
+        ["02 Dec", 1100, 36.666666666666664],
+        ["03 Dec", 900, 30]
+      ],
+      "shareCol": 2,
+      "totalRow": ["Total", 3000, 100]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "energy_usage/hourly-one-day": {
+    "title": "Energy Usage",
+    "subtitle": "Hourly energy, 02 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Total energy",
+        "value": "3,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per hour",
+        "value": "3,000",
+        "unit": "kWh"
+      },
+      {
+        "label": "Highest hour",
+        "value": "1,100",
+        "unit": "kWh",
+        "note": "00:00"
+      },
+      {
+        "label": "Energy cost",
+        "value": "123,456",
+        "unit": "PKR",
+        "note": ""
+      },
+      {
+        "label": "Carbon",
+        "value": "1.4",
+        "unit": "tCO2e",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["00:00"],
+      "series": [
+        {
+          "name": "Energy",
+          "data": [1100]
+        }
+      ],
+      "yName": "kWh",
+      "unit": "kWh",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Share of total (%)"],
+      "rows": [["00:00", 1100, 36.666666666666664]],
+      "shareCol": 2,
+      "totalRow": ["Total", 3000, 100]
+    },
+    "subTables": [],
+    "notes": ["Site total (Main incomer): 23 hours with no data."]
+  },
+  "energy_usage/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  },
+  "demand_mdi/empty": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "760.0",
+        "unit": "kW",
+        "note": "02 Dec 11:40"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "800",
+        "unit": "kW",
+        "note": ""
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "95.0",
+        "unit": "%",
+        "note": ""
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "1",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [700, 760, 650]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false,
+      "limit": {
+        "value": 800,
+        "label": "Contract MDI"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 700, "01 Dec 10:00", 87.5],
+        ["02 Dec", 760, "02 Dec 11:40", 95],
+        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "demand_mdi/node-prod": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "500.0",
+        "unit": "kW",
+        "note": "Sum of the meter peaks"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [500, 426, 212]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW, sum of meter peaks)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 500, null, null],
+        ["02 Dec", 426, null, null],
+        ["03 Dec", 212, null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
+    ]
+  },
+  "demand_mdi/ancestor-and-descendant": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "500.0",
+        "unit": "kW",
+        "note": "Sum of the meter peaks"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [500, 426, 212]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW, sum of meter peaks)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 500, null, null],
+        ["02 Dec", 426, null, null],
+        ["03 Dec", 212, null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "Some selected meters are already included in a parent total and were counted once.",
+      "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
+    ]
+  },
+  "demand_mdi/two-meters": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Compressor, Lighting",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "426.0",
+        "unit": "kW",
+        "note": "Sum of the meter peaks"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [406, 426, 256]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW, sum of meter peaks)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 406, null, null],
+        ["02 Dec", 426, null, null],
+        ["03 Dec", 256, null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
+    ]
+  },
+  "demand_mdi/sole-retired": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "106.0",
+        "unit": "kW",
+        "note": "01 Dec 00:06"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [106, 106, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 106, "01 Dec 00:06", null],
+        ["02 Dec", 106, "02 Dec 00:06", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "demand_mdi/retired-in-mix": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Lighting, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "150.0",
+        "unit": "kW",
+        "note": "03 Dec 16:40"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [106, 106, 150]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 106, "01 Dec 00:06", null],
+        ["02 Dec", 106, "02 Dec 00:06", null],
+        ["03 Dec", 150, "03 Dec 16:40", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: Retired meter: not counted in totals."]
+  },
+  "demand_mdi/unassigned-alone": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "106.0",
+        "unit": "kW",
+        "note": "01 Dec 00:06"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [106, 106, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 106, "01 Dec 00:06", null],
+        ["02 Dec", 106, "02 Dec 00:06", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "demand_mdi/unassigned-in-mix": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "426.0",
+        "unit": "kW",
+        "note": "Sum of the meter peaks"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [406, 426, 212]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW, sum of meter peaks)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 406, null, null],
+        ["02 Dec", 426, null, null],
+        ["03 Dec", 212, null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
+    ]
+  },
+  "demand_mdi/retired-meter-twice": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "106.0",
+        "unit": "kW",
+        "note": "01 Dec 00:06"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [106, 106, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 106, "01 Dec 00:06", null],
+        ["02 Dec", 106, "02 Dec 00:06", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "demand_mdi/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "demand_mdi/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "demand_mdi/unplaced-retired-alone": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "106.0",
+        "unit": "kW",
+        "note": "01 Dec 00:06"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [106, 106, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 106, "01 Dec 00:06", null],
+        ["02 Dec", 106, "02 Dec 00:06", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Scrapped meter: retired meter, showing its own history (not counted in any total)."]
+  },
+  "demand_mdi/unplaced-retired-in-mix": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "320.0",
+        "unit": "kW",
+        "note": "02 Dec 15:00"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [300, 320, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 300, "01 Dec 01:40", null],
+        ["02 Dec", 320, "02 Dec 15:00", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Scrapped meter: Retired meter: not counted in totals."]
+  },
+  "demand_mdi/site-with-unplaced-retired-empty": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "760.0",
+        "unit": "kW",
+        "note": "02 Dec 11:40"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "800",
+        "unit": "kW",
+        "note": ""
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "95.0",
+        "unit": "%",
+        "note": ""
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "1",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [700, 760, 650]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false,
+      "limit": {
+        "value": 800,
+        "label": "Contract MDI"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 700, "01 Dec 10:00", 87.5],
+        ["02 Dec", 760, "02 Dec 11:40", 95],
+        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "demand_mdi/retired-only-area": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "—",
+        "unit": "kW",
+        "note": ""
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": []
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": ["Annex: no meters below it, so it has no data.", "The selection has no active meter."]
+  },
+  "demand_mdi/retired-only-area-in-mix": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "320.0",
+        "unit": "kW",
+        "note": "02 Dec 15:00"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "—",
+        "unit": "kW",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "—",
+        "unit": "%",
+        "note": "The contract MDI applies to the site total only"
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "—",
+        "unit": "periods",
+        "note": "The contract MDI applies to the site total only"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [300, 320, 106]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 300, "01 Dec 01:40", null],
+        ["02 Dec", 320, "02 Dec 15:00", null],
+        ["03 Dec", 106, "03 Dec 00:06", null]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Annex: no meters below it, so it has no data."]
+  },
+  "demand_mdi/this-month-preset": {
+    "title": "Demand / MDI",
+    "subtitle": "Daily peak demand, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "760.0",
+        "unit": "kW",
+        "note": "02 Dec 11:40"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "800",
+        "unit": "kW",
+        "note": ""
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "95.0",
+        "unit": "%",
+        "note": ""
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "1",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [700, 760, 650]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false,
+      "limit": {
+        "value": 800,
+        "label": "Contract MDI"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["01 Dec", 700, "01 Dec 10:00", 87.5],
+        ["02 Dec", 760, "02 Dec 11:40", 95],
+        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "demand_mdi/hourly-one-day": {
+    "title": "Demand / MDI",
+    "subtitle": "Hourly peak demand, 02 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Peak demand",
+        "value": "760.0",
+        "unit": "kW",
+        "note": "02 Dec 11:40"
+      },
+      {
+        "label": "Contract MDI",
+        "value": "800",
+        "unit": "kW",
+        "note": ""
+      },
+      {
+        "label": "Peak vs contract",
+        "value": "95.0",
+        "unit": "%",
+        "note": ""
+      },
+      {
+        "label": "Periods above 90 %",
+        "value": "1",
+        "unit": "periods",
+        "note": "of 24 with data"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [
+        "00:00",
+        "01:00",
+        "02:00",
+        "03:00",
+        "04:00",
+        "05:00",
+        "06:00",
+        "07:00",
+        "08:00",
+        "09:00",
+        "10:00",
+        "11:00",
+        "12:00",
+        "13:00",
+        "14:00",
+        "15:00",
+        "16:00",
+        "17:00",
+        "18:00",
+        "19:00",
+        "20:00",
+        "21:00",
+        "22:00",
+        "23:00"
+      ],
+      "series": [
+        {
+          "name": "Peak demand",
+          "data": [
+            106, 106, 106, 106, 106, 106, 106, 106, 106, 106, 106, 760, 106, 106, 106, 106, 106,
+            106, 106, 106, 106, 106, 106, 106
+          ]
+        }
+      ],
+      "yName": "kW",
+      "unit": "kW",
+      "legend": false,
+      "limit": {
+        "value": 800,
+        "label": "Contract MDI"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
+      "rows": [
+        ["00:00", 106, "02 Dec 00:06", 13.3],
+        ["01:00", 106, "02 Dec 01:02", 13.3],
+        ["02:00", 106, "02 Dec 02:05", 13.3],
+        ["03:00", 106, "02 Dec 03:01", 13.3],
+        ["04:00", 106, "02 Dec 04:04", 13.3],
+        ["05:00", 106, "02 Dec 05:00", 13.3],
+        ["06:00", 106, "02 Dec 06:03", 13.3],
+        ["07:00", 106, "02 Dec 07:06", 13.3],
+        ["08:00", 106, "02 Dec 08:02", 13.3],
+        ["09:00", 106, "02 Dec 09:05", 13.3],
+        ["10:00", 106, "02 Dec 10:01", 13.3],
+        ["11:00", 760, "02 Dec 11:40", 95],
+        ["12:00", 106, "02 Dec 12:00", 13.3],
+        ["13:00", 106, "02 Dec 13:03", 13.3],
+        ["14:00", 106, "02 Dec 14:06", 13.3],
+        ["15:00", 106, "02 Dec 15:02", 13.3],
+        ["16:00", 106, "02 Dec 16:05", 13.3],
+        ["17:00", 106, "02 Dec 17:01", 13.3],
+        ["18:00", 106, "02 Dec 18:04", 13.3],
+        ["19:00", 106, "02 Dec 19:00", 13.3],
+        ["20:00", 106, "02 Dec 20:03", 13.3],
+        ["21:00", 106, "02 Dec 21:06", 13.3],
+        ["22:00", 106, "02 Dec 22:02", 13.3],
+        ["23:00", 106, "02 Dec 23:05", 13.3]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "demand_mdi/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  },
+  "power_factor/empty": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.894",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.874",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "2",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.928, 0.878, 0.874]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 1000, 400, 0.928],
+        ["02 Dec", 1100, 600, 0.878],
+        ["03 Dec", 900, 500, 0.874]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/node-prod": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.926",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.915",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.941, 0.919, 0.915]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 500, 180, 0.941],
+        ["02 Dec", 350, 150, 0.919],
+        ["03 Dec", 430, 190, 0.915]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/ancestor-and-descendant": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.926",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.915",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.941, 0.919, 0.915]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 500, 180, 0.941],
+        ["02 Dec", 350, 150, 0.919],
+        ["03 Dec", 430, 190, 0.915]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Some selected meters are already included in a parent total and were counted once."]
+  },
+  "power_factor/two-meters": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Compressor, Lighting",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.950",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.937",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.966, 0.943, 0.937]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 450, 120, 0.966],
+        ["02 Dec", 510, 180, 0.943],
+        ["03 Dec", 390, 145, 0.937]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/sole-retired": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.970",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.949",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.981, 0.97, 0.949]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 50, 10, 0.981],
+        ["02 Dec", 40, 10, 0.97],
+        ["03 Dec", 30, 10, 0.949]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "power_factor/retired-in-mix": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Lighting, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.986",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.983",
+        "unit": "",
+        "note": "02 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.991, 0.983, 0.984]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 150, 20, 0.991],
+        ["02 Dec", 160, 30, 0.983],
+        ["03 Dec", 140, 25, 0.984]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: Retired meter: not counted in totals."]
+  },
+  "power_factor/unassigned-alone": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.894",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.894",
+        "unit": "",
+        "note": "01 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "3",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.894, 0.894, 0.894]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 10, 5, 0.894],
+        ["02 Dec", 10, 5, 0.894],
+        ["03 Dec", 10, 5, 0.894]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/unassigned-in-mix": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.924",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.901",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.947, 0.918, 0.901]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 310, 105, 0.947],
+        ["02 Dec", 360, 155, 0.918],
+        ["03 Dec", 260, 125, 0.901]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/retired-meter-twice": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.970",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.949",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.981, 0.97, 0.949]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 50, 10, 0.981],
+        ["02 Dec", 40, 10, 0.97],
+        ["03 Dec", 30, 10, 0.949]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+  },
+  "power_factor/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "power_factor/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "power_factor/unplaced-retired-alone": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "—",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "—",
+        "unit": "",
+        "note": ""
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "—",
+        "unit": "periods",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": [],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": []
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": ["Scrapped meter: retired meter, showing its own history (not counted in any total)."]
+  },
+  "power_factor/unplaced-retired-in-mix": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Scrapped meter, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.925",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.902",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.949, 0.919, 0.902]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 300, 100, 0.949],
+        ["02 Dec", 350, 150, 0.919],
+        ["03 Dec", 250, 120, 0.902]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Scrapped meter: Retired meter: not counted in totals."]
+  },
+  "power_factor/site-with-unplaced-retired-empty": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.894",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.874",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "2",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.928, 0.878, 0.874]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 1000, 400, 0.928],
+        ["02 Dec", 1100, 600, 0.878],
+        ["03 Dec", 900, 500, 0.874]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/retired-only-area": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "—",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "—",
+        "unit": "",
+        "note": ""
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "—",
+        "unit": "periods",
+        "note": ""
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": [],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": []
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": ["Annex: no meters below it, so it has no data.", "The selection has no active meter."]
+  },
+  "power_factor/retired-only-area-in-mix": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Compressor",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.925",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.902",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "0",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.949, 0.919, 0.902]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 300, 100, 0.949],
+        ["02 Dec", 350, 150, 0.919],
+        ["03 Dec", 250, 120, 0.902]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Annex: no meters below it, so it has no data."]
+  },
+  "power_factor/this-month-preset": {
+    "title": "Power Factor",
+    "subtitle": "Daily power factor, 01 Dec 2026 to 03 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.894",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.874",
+        "unit": "",
+        "note": "03 Dec"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "2",
+        "unit": "periods",
+        "note": "of 3 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.928, 0.878, 0.874]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [
+        ["01 Dec", 1000, 400, 0.928],
+        ["02 Dec", 1100, 600, 0.878],
+        ["03 Dec", 900, 500, 0.874]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/hourly-one-day": {
+    "title": "Power Factor",
+    "subtitle": "Hourly power factor, 02 Dec 2026",
+    "generatedAt": "2026-12-03T18:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total (Main incomer)",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Average power factor",
+        "value": "0.878",
+        "unit": "",
+        "note": "Total energy against total reactive energy"
+      },
+      {
+        "label": "Lowest period",
+        "value": "0.878",
+        "unit": "",
+        "note": "00:00"
+      },
+      {
+        "label": "Periods below 0.90",
+        "value": "1",
+        "unit": "periods",
+        "note": "of 1 with data"
+      }
+    ],
+    "chart": {
+      "kind": "line",
+      "categories": ["00:00"],
+      "series": [
+        {
+          "name": "Power factor",
+          "data": [0.878]
+        }
+      ],
+      "yName": "Power factor",
+      "legend": false,
+      "limit": {
+        "value": 0.9,
+        "label": "Threshold 0.90"
+      }
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
+      "rows": [["00:00", 1100, 600, 0.878]]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "power_factor/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  },
+  "data_health/empty": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "5",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "3",
+        "unit": "of 5"
+      },
+      {
+        "label": "Offline now",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "83.7",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Chiller", "Press 1", "Press 2", "Main incomer"],
+      "values": [60.3, 80, 95, 99.5],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80],
+        ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
+        ["Spare", null, null, "Offline", null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "1 meter has no availability figure (no analog data in the period) and is left out of the chart and the average."
+    ]
+  },
+  "data_health/node-a1": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "2",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "1",
+        "unit": "of 2"
+      },
+      {
+        "label": "Offline now",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "87.5",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Press 1", "Press 2"],
+      "values": [80, 95],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80],
+        ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "data_health/ancestor-and-descendant": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production, Press 1",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "2",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "1",
+        "unit": "of 2"
+      },
+      {
+        "label": "Offline now",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "87.5",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Press 1", "Press 2"],
+      "values": [80, 95],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80],
+        ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "data_health/two-meters": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Press 1, Chiller",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "2",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "2",
+        "unit": "of 2"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "70.2",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Chiller", "Press 1"],
+      "values": [60.3, 80],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "data_health/sole-retired-device": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "0",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "10.0",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Old pump"],
+      "values": [10],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Old pump", "Utilities", null, null, null, 10]]
+    },
+    "subTables": [],
+    "notes": [
+      "Old pump is retired; showing its own data.",
+      "1 meter has no live status and is shown as unknown."
+    ]
+  },
+  "data_health/sole-retired-node": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "0",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "10.0",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Old pump"],
+      "values": [10],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Old pump", "Utilities", null, null, null, 10]]
+    },
+    "subTables": [],
+    "notes": [
+      "Old pump is retired; showing its own data.",
+      "1 meter has no live status and is shown as unknown."
+    ]
+  },
+  "data_health/retired-in-mix": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Chiller, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "1",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "60.3",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Chiller"],
+      "values": [60.3],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3]]
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "data_health/unplaced": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "0",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "—",
+        "unit": ""
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": [],
+      "values": [],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Spare", null, null, "Offline", null, null]]
+    },
+    "subTables": [],
+    "notes": [
+      "1 meter has no availability figure (no analog data in the period) and is left out of the chart and the average."
+    ]
+  },
+  "data_health/unplaced-in-mix": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "2",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "1",
+        "unit": "of 2"
+      },
+      {
+        "label": "Offline now",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "99.5",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Main incomer"],
+      "values": [99.5],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
+        ["Spare", null, null, "Offline", null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "1 meter has no availability figure (no analog data in the period) and is left out of the chart and the average."
+    ]
+  },
+  "data_health/retired-meter-twice": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "0 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "0",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "10.0",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Old pump"],
+      "values": [10],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Old pump", "Utilities", null, null, null, 10]]
+    },
+    "subTables": [],
+    "notes": [
+      "Old pump is retired; showing its own data.",
+      "1 meter has no live status and is shown as unknown."
+    ]
+  },
+  "data_health/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "data_health/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "data_health/retired-only-area": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "0",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "0",
+        "unit": "of 0"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "—",
+        "unit": ""
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": [],
+      "values": [],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "data_health/retired-only-area-in-mix": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "1",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "1",
+        "unit": "of 1"
+      },
+      {
+        "label": "Offline now",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "99.5",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Main incomer"],
+      "values": [99.5],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5]]
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "data_health/this-month-preset": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "5",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "3",
+        "unit": "of 5"
+      },
+      {
+        "label": "Offline now",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "83.7",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Chiller", "Press 1", "Press 2", "Main incomer"],
+      "values": [60.3, 80, 95, 99.5],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80],
+        ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
+        ["Spare", null, null, "Offline", null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "1 meter has no availability figure (no analog data in the period) and is left out of the chart and the average."
+    ]
+  },
+  "data_health/hourly-one-day": {
+    "title": "Data Health",
+    "subtitle": "Data availability, 02 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Meters in scope",
+        "value": "5",
+        "unit": "",
+        "note": "1 retired excluded"
+      },
+      {
+        "label": "Online now",
+        "value": "3",
+        "unit": "of 5"
+      },
+      {
+        "label": "Offline now",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Average availability",
+        "value": "83.7",
+        "unit": "%"
+      }
+    ],
+    "chart": {
+      "kind": "hbar",
+      "categories": ["Chiller", "Press 1", "Press 2", "Main incomer"],
+      "values": [60.3, 80, 95, 99.5],
+      "unit": "%"
+    },
+    "table": {
+      "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
+      "rows": [
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
+        ["Press 1", "Production", "gw-1", "Online", "Now", 80],
+        ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
+        ["Spare", null, null, "Offline", null, null]
+      ]
+    },
+    "subTables": [],
+    "notes": [
+      "1 meter has no availability figure (no analog data in the period) and is left out of the chart and the average."
+    ]
+  },
+  "data_health/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  },
+  "alarm_summary/empty": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "6",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "5 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 2, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [1, 1, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 1, 1],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 22:00",
+          "Chiller",
+          "Voltage unbalance",
+          "Low",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        ["02 Dec 2026 10:00", "Site", "Site alarm", "Low", "Site-wide", "Cleared (acked)"],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Main incomer",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Active"
+        ],
+        [
+          "01 Dec 2026 03:00",
+          "Press 2",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/node-a1": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "3",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "3 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 1, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [1, 1, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "01 Dec 2026 03:00",
+          "Press 2",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/ancestor-and-descendant": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production, Press 1",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "3",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "3 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 1, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [1, 1, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "01 Dec 2026 03:00",
+          "Press 2",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/two-meters": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Press 1, Chiller",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "3",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "3 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 1, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 1, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 1],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 22:00",
+          "Chiller",
+          "Voltage unbalance",
+          "Low",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/sole-retired-device": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 1],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 05:00",
+          "Old pump",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "alarm_summary/sole-retired-node": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 1],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 05:00",
+          "Old pump",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "alarm_summary/retired-in-mix": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Chiller, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 1],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 22:00",
+          "Chiller",
+          "Voltage unbalance",
+          "Low",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "alarm_summary/unplaced": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "—",
+        "unit": "",
+        "note": null
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/unplaced-in-mix": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 1, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "02 Dec 2026 10:00",
+          "Main incomer",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Active"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/retired-meter-twice": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 1],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 05:00",
+          "Old pump",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "alarm_summary/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "alarm_summary/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "alarm_summary/retired-only-area": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "0",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "—",
+        "unit": "",
+        "note": null
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": []
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "alarm_summary/retired-only-area-in-mix": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "1 alarm"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 1, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "02 Dec 2026 10:00",
+          "Main incomer",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Active"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": ["1 retired meter in the selection was left out."]
+  },
+  "alarm_summary/this-month-preset": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "6",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "5 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": [
+        "01 Dec",
+        "02 Dec",
+        "03 Dec",
+        "04 Dec",
+        "05 Dec",
+        "06 Dec",
+        "07 Dec",
+        "08 Dec",
+        "09 Dec"
+      ],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 2, 0, 0, 0, 0, 0, 0, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [1, 1, 0, 0, 0, 0, 0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 1, 1, 0, 0, 0, 0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "03 Dec 2026 22:00",
+          "Chiller",
+          "Voltage unbalance",
+          "Low",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        ["02 Dec 2026 10:00", "Site", "Site alarm", "Low", "Site-wide", "Cleared (acked)"],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Main incomer",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Active"
+        ],
+        [
+          "01 Dec 2026 03:00",
+          "Press 2",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/hourly-one-day": {
+    "title": "Alarm Summary",
+    "subtitle": "Alarms raised, 02 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "All active meters",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Alarms raised",
+        "value": "4",
+        "unit": ""
+      },
+      {
+        "label": "High priority",
+        "value": "2",
+        "unit": ""
+      },
+      {
+        "label": "Still active",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Unacknowledged",
+        "value": "1",
+        "unit": ""
+      },
+      {
+        "label": "Most frequent",
+        "value": "Voltage unbalance",
+        "unit": "",
+        "note": "3 alarms"
+      }
+    ],
+    "chart": {
+      "kind": "stackedBar",
+      "categories": [
+        "00:00",
+        "01:00",
+        "02:00",
+        "03:00",
+        "04:00",
+        "05:00",
+        "06:00",
+        "07:00",
+        "08:00",
+        "09:00",
+        "10:00",
+        "11:00",
+        "12:00",
+        "13:00",
+        "14:00",
+        "15:00",
+        "16:00",
+        "17:00",
+        "18:00",
+        "19:00",
+        "20:00",
+        "21:00",
+        "22:00",
+        "23:00"
+      ],
+      "series": [
+        {
+          "name": "High",
+          "data": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "color": "#da5a5a"
+        },
+        {
+          "name": "Medium",
+          "data": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "color": "#e6a423"
+        },
+        {
+          "name": "Low",
+          "data": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "color": "#4f86d9"
+        }
+      ],
+      "yName": "Alarms"
+    },
+    "table": {
+      "headers": ["Time", "Meter", "Type", "Priority", "Message", "State"],
+      "rows": [
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "Medium",
+          "Voltage unbalance on Press 1",
+          "Active, shelved"
+        ],
+        ["02 Dec 2026 10:00", "Site", "Site alarm", "Low", "Site-wide", "Cleared (acked)"],
+        [
+          "02 Dec 2026 10:00",
+          "Press 1",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Cleared (acked)"
+        ],
+        [
+          "02 Dec 2026 10:00",
+          "Main incomer",
+          "Voltage unbalance",
+          "High",
+          "Voltage unbalance on Press 1",
+          "Active"
+        ]
+      ]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "alarm_summary/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  },
+  "co2/empty": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "1.62",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "3,535",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.54",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.565, 0.915, 0.137],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 1234.567, 0.565],
+        ["02 Dec", 2000.5, 0.915],
+        ["03 Dec", 300, 0.137]
+      ],
+      "totalRow": ["Total", 3535.067, 1.617]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "co2/node-a1": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.10",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "210",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.03",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.05, 0.009, 0.037],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 110, 0.05],
+        ["02 Dec", 20, 0.009],
+        ["03 Dec", 80, 0.037]
+      ],
+      "totalRow": ["Total", 210, 0.096]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "co2/ancestor-and-descendant": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Production, Press 1",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.10",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "210",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.03",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.05, 0.009, 0.037],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 110, 0.05],
+        ["02 Dec", 20, 0.009],
+        ["03 Dec", 80, 0.037]
+      ],
+      "totalRow": ["Total", 210, 0.096]
+    },
+    "subTables": [],
+    "notes": ["Some selected meters are already included in a parent total and were counted once."]
+  },
+  "co2/two-meters": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Press 1, Chiller",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.08",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "174",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.03",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.049, 0.004, 0.027],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 107, 0.049],
+        ["02 Dec", 8, 0.004],
+        ["03 Dec", 59, 0.027]
+      ],
+      "totalRow": ["Total", 174, 0.08]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "co2/sole-retired-device": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.02",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "40",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.01",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.018, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 40, 0.018],
+        ["02 Dec", null, null],
+        ["03 Dec", null, null]
+      ],
+      "totalRow": ["Total", 40, 0.018]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "co2/sole-retired-node": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.02",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "40",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.01",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.018, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 40, 0.018],
+        ["02 Dec", null, null],
+        ["03 Dec", null, null]
+      ],
+      "totalRow": ["Total", 40, 0.018]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "co2/retired-in-mix": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Chiller, Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.01",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "24",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.00",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.003, 0.004, 0.004],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 7, 0.003],
+        ["02 Dec", 8, 0.004],
+        ["03 Dec", 9, 0.004]
+      ],
+      "totalRow": ["Total", 24, 0.011]
+    },
+    "subTables": [],
+    "notes": ["1 retired meter is not counted."]
+  },
+  "co2/unplaced": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.00",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "5",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.00",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.002, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 5, 0.002],
+        ["02 Dec", null, null],
+        ["03 Dec", null, null]
+      ],
+      "totalRow": ["Total", 5, 0.002]
+    },
+    "subTables": [],
+    "notes": ["Some periods have incomplete meter data; their energy may be understated."]
+  },
+  "co2/unplaced-in-mix": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Spare, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "1.62",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "3,540",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.54",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.567, 0.915, 0.137],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 1239.567, 0.567],
+        ["02 Dec", 2000.5, 0.915],
+        ["03 Dec", 300, 0.137]
+      ],
+      "totalRow": ["Total", 3540.067, 1.619]
+    },
+    "subTables": [],
+    "notes": ["Some periods have incomplete meter data; their energy may be understated."]
+  },
+  "co2/retired-meter-twice": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Old pump",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "0.02",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "40",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.01",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.018, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 40, 0.018],
+        ["02 Dec", null, null],
+        ["03 Dec", null, null]
+      ],
+      "totalRow": ["Total", 40, 0.018]
+    },
+    "subTables": [],
+    "notes": ["Old pump is retired; showing its own data."]
+  },
+  "co2/unknown-node": {
+    "error": "A selected node no longer exists."
+  },
+  "co2/unknown-device": {
+    "error": "A selected meter no longer exists."
+  },
+  "co2/retired-only-area": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "—",
+        "unit": ""
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "—",
+        "unit": ""
+      },
+      {
+        "label": "Average per day",
+        "value": "—",
+        "unit": ""
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [null, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", null, null],
+        ["02 Dec", null, null],
+        ["03 Dec", null, null]
+      ],
+      "totalRow": ["Total", null, null]
+    },
+    "subTables": [],
+    "notes": [
+      "Annex: no meters below it, so it has no data.",
+      "No active meter is selected, so there is no energy to convert."
+    ]
+  },
+  "co2/retired-only-area-in-mix": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Annex, Main incomer",
+      "periodText": "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "1.62",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "3,535",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.54",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": ["01 Dec", "02 Dec", "03 Dec"],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.565, 0.915, 0.137],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 1234.567, 0.565],
+        ["02 Dec", 2000.5, 0.915],
+        ["03 Dec", 300, 0.137]
+      ],
+      "totalRow": ["Total", 3535.067, 1.617]
+    },
+    "subTables": [],
+    "notes": ["Some selected meters are already included in a parent total and were counted once."]
+  },
+  "co2/this-month-preset": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total",
+      "periodText": "01 Dec 2026 to 09 Dec 2026 (Pakistan Time)",
+      "rollupText": "Daily"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "1.62",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "3,535",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "0.19",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [
+        "01 Dec",
+        "02 Dec",
+        "03 Dec",
+        "04 Dec",
+        "05 Dec",
+        "06 Dec",
+        "07 Dec",
+        "08 Dec",
+        "09 Dec"
+      ],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [0.565, 0.915, 0.137, null, null, null, null, null, null],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["01 Dec", 1234.567, 0.565],
+        ["02 Dec", 2000.5, 0.915],
+        ["03 Dec", 300, 0.137],
+        ["04 Dec", null, null],
+        ["05 Dec", null, null],
+        ["06 Dec", null, null],
+        ["07 Dec", null, null],
+        ["08 Dec", null, null],
+        ["09 Dec", null, null]
+      ],
+      "totalRow": ["Total", 3535.067, 1.617]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "co2/hourly-one-day": {
+    "title": "CO2",
+    "subtitle": "Carbon emissions, 02 Dec 2026 (Pakistan Time)",
+    "generatedAt": "2026-12-09T10:00:00+05:00",
+    "generatedBy": "Ayesha",
+    "meta": {
+      "siteName": "Demo site",
+      "sourcesText": "Site total",
+      "periodText": "02 Dec 2026 (Pakistan Time)",
+      "rollupText": "Hourly"
+    },
+    "kpis": [
+      {
+        "label": "Total emissions",
+        "value": "1.05",
+        "unit": "tCO2e"
+      },
+      {
+        "label": "Emission factor",
+        "value": "0.4573",
+        "unit": "kg/kWh"
+      },
+      {
+        "label": "Energy basis",
+        "value": "2,301",
+        "unit": "kWh"
+      },
+      {
+        "label": "Average per day",
+        "value": "1.05",
+        "unit": "tCO2e"
+      }
+    ],
+    "chart": {
+      "kind": "bar",
+      "categories": [
+        "00:00",
+        "01:00",
+        "02:00",
+        "03:00",
+        "04:00",
+        "05:00",
+        "06:00",
+        "07:00",
+        "08:00",
+        "09:00",
+        "10:00",
+        "11:00",
+        "12:00",
+        "13:00",
+        "14:00",
+        "15:00",
+        "16:00",
+        "17:00",
+        "18:00",
+        "19:00",
+        "20:00",
+        "21:00",
+        "22:00",
+        "23:00"
+      ],
+      "series": [
+        {
+          "name": "Emissions",
+          "data": [
+            0.915,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            0.137
+          ],
+          "color": "#41934A"
+        }
+      ],
+      "yName": "tCO2e",
+      "unit": "tCO2e",
+      "legend": false
+    },
+    "table": {
+      "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
+      "rows": [
+        ["00:00", 2000.5, 0.915],
+        ["01:00", null, null],
+        ["02:00", null, null],
+        ["03:00", null, null],
+        ["04:00", null, null],
+        ["05:00", null, null],
+        ["06:00", null, null],
+        ["07:00", null, null],
+        ["08:00", null, null],
+        ["09:00", null, null],
+        ["10:00", null, null],
+        ["11:00", null, null],
+        ["12:00", null, null],
+        ["13:00", null, null],
+        ["14:00", null, null],
+        ["15:00", null, null],
+        ["16:00", null, null],
+        ["17:00", null, null],
+        ["18:00", null, null],
+        ["19:00", null, null],
+        ["20:00", null, null],
+        ["21:00", null, null],
+        ["22:00", null, null],
+        ["23:00", 300, 0.137]
+      ],
+      "totalRow": ["Total", 2300.5, 1.052]
+    },
+    "subTables": [],
+    "notes": []
+  },
+  "co2/custom-bad-range": {
+    "error": "Choose a valid start and end for the custom range."
+  }
+}

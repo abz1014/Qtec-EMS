@@ -6,30 +6,27 @@
  * header says so. The contract percentage appears only for the site total.
  */
 import { NotFoundException } from '@nestjs/common';
-import { siteParts, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
+import { siteParts, toSiteIso, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
 import { COST_DEMAND_KEYS, toKw } from '../../cost/cost.service';
 import { throwIfAborted, type ReportRequester, type ReportTemplate } from '../report.model';
 import {
-  bucketText,
+  abortable,
+  bucketLabel,
   clip,
   dateTimeLabel,
-  guarded,
-  kwhText,
   mapLimit,
-  nextReportBucket,
+  numText,
   rangeText,
-  reportBuckets,
   reportWindow,
   resolveScope,
-  scopeNotes,
   rollupLabel,
-  round1,
-  sourcesText,
-  toSiteIso,
+  round,
+  scopeNotes,
+  scopeSourcesText,
   trimTrailingEmpty,
-  type ReportDataPorts,
   type PortStatEntry,
-} from './energy-usage';
+  type ReportDataPorts,
+} from './report-scope';
 
 /** Share of the contract MDI above which a period counts in "Periods above 90 %". */
 export const DEMAND_WARN_PCT = 90;
@@ -72,23 +69,22 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await guarded(signal, () => ports.resolveSite(params.siteId, signal));
-      const [hierarchy, settings] = await Promise.all([
-        guarded(signal, () => ports.hierarchy(site.siteId, signal)),
-        guarded(signal, () => ports.siteSettings(site.siteId, signal)),
-      ]);
-      const scope = resolveScope(hierarchy, params.sources);
+      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
+      const scope = resolveScope(site, params.sources);
       const devices = scope.deviceIds;
       const multi = devices.length > 1;
 
-      const starts = reportBuckets(win.from, win.to, win.rollup).filter((t) => t <= now);
-      const tasks = starts.flatMap((ts) => devices.map((d) => ({ ts, d })));
+      const starts = win.buckets.filter((t) => t <= now);
+      const tasks = starts.flatMap((ts, bi) =>
+        devices.map((d) => ({ ts, d, end: win.buckets[bi + 1] ?? win.to })),
+      );
       const badUnits = new Set<string>();
       const peaks = await mapLimit(tasks, STATS_CONCURRENCY, signal, async (t) => {
         const from = new Date(Math.max(t.ts, win.from));
-        const to = new Date(Math.min(nextReportBucket(t.ts, win.rollup), win.to));
+        const to = new Date(Math.min(t.end, win.to));
         try {
-          const st = await guarded(signal, () =>
+          const st = await abortable(signal, () =>
             ports.stats(t.d, [...COST_DEMAND_KEYS], from, to, signal),
           );
           const p = pickPeak(st.stats);
@@ -105,7 +101,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       });
 
       // One value per period: the meter's own peak, or the sum of the meter peaks that have data.
-      const grain = win.rollup;
+      const grain = win.grain;
       const multiDay = grain === 'hour' && win.to - win.from > 86_400_000;
       const multiYear = grain === 'month' && siteParts(win.from).y !== siteParts(win.to - 1).y;
       let incompleteBuckets = 0;
@@ -115,13 +111,13 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         if (have.length < cells.length && have.length > 0) incompleteBuckets++;
         const kw = have.length ? have.reduce((a, c) => a + (c.kw as number), 0) : null;
         const at = !multi && have.length === 1 ? have[0]!.at : null;
-        return { ts, label: bucketText(ts, grain, { multiDay, multiYear }), kw, at };
+        return { ts, label: bucketLabel(ts, grain, { multiDay, multiYear }), kw, at };
       });
       bins = trimTrailingEmpty(bins, (b) => b.kw !== null);
 
       const mdi = scope.siteTotal ? settings.contractMdiKw : null;
       const pctOf = (kw: number | null): number | null =>
-        kw === null || mdi === null ? null : round1((100 * kw) / mdi);
+        kw === null || mdi === null ? null : round((100 * kw) / mdi, 1);
 
       const peak = bins.reduce<(typeof bins)[number] | null>(
         (m, b) => (b.kw !== null && (m === null || b.kw > (m.kw as number)) ? b : m),
@@ -138,7 +134,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       const kpis: ReportModel['kpis'] = [
         {
           label: 'Peak demand',
-          value: peak ? kwhText(peak.kw, 1) : '—',
+          value: peak ? numText(peak.kw, 1) : '—',
           unit: 'kW',
           note: peak
             ? multi
@@ -149,12 +145,12 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
             : '',
         },
         mdi !== null
-          ? { label: 'Contract MDI', value: kwhText(mdi, 0), unit: 'kW', note: '' }
+          ? { label: 'Contract MDI', value: numText(mdi, 0), unit: 'kW', note: '' }
           : { label: 'Contract MDI', value: '—', unit: 'kW', note: mdiNote },
         mdi !== null
           ? {
               label: 'Peak vs contract',
-              value: vsContract === null ? '—' : kwhText(vsContract, 1),
+              value: vsContract === null ? '—' : numText(vsContract, 1),
               unit: '%',
               note: '',
             }
@@ -200,8 +196,8 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         generatedAt: toSiteIso(now),
         generatedBy: requester?.name ?? 'Unknown',
         meta: {
-          siteName: clip(site.name),
-          sourcesText: sourcesText(scope),
+          siteName: clip(site.siteName),
+          sourcesText: scopeSourcesText(scope),
           periodText: `${rangeText(win.from, win.to)} (Pakistan Time)`,
           rollupText: rollupLabel(grain),
         },
@@ -210,7 +206,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
           kind: 'bar',
           categories: bins.map((b) => b.label),
           series: [
-            { name: 'Peak demand', data: bins.map((b) => (b.kw === null ? null : round1(b.kw))) },
+            { name: 'Peak demand', data: bins.map((b) => (b.kw === null ? null : round(b.kw, 1))) },
           ],
           yName: 'kW',
           unit: 'kW',
@@ -226,7 +222,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
           ],
           rows: bins.map((b) => [
             b.label,
-            b.kw === null ? null : round1(b.kw),
+            b.kw === null ? null : round(b.kw, 1),
             b.at === null ? null : dateTimeLabel(Date.parse(b.at)),
             pctOf(b.kw),
           ]),
