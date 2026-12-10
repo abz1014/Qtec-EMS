@@ -142,7 +142,7 @@ test('a group and its meter are never counted twice: the meter shows "via parent
   expect(Math.abs(total - node)).toBeLessThan(1);
 });
 
-test('Preview templates carry the badge, generate a sample report and save it to Saved Reports', async ({
+test('Preview templates carry the badge, generate a report from the server and save it to Saved Reports', async ({
   page,
 }) => {
   await open(page, '/reports/demand-mdi');

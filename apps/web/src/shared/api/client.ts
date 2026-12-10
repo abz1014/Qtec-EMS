@@ -68,6 +68,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly body: ApiErrorBody | null,
     message: string,
+    /** Seconds from a `Retry-After` header, when the server sent one. */
+    readonly retryAfterS?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -121,7 +123,13 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
     } catch {
       /* non-JSON error body */
     }
-    const err = new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+    const ra = Number(res.headers.get('Retry-After'));
+    const err = new ApiError(
+      res.status,
+      body,
+      body?.message ?? `HTTP ${res.status}`,
+      Number.isFinite(ra) && ra > 0 ? ra : undefined,
+    );
     if (res.status === 401) unauthorizedHandler(err);
     throw err;
   }

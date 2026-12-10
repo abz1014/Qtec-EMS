@@ -187,6 +187,81 @@ describe('library e2e', () => {
     ).toBe(204);
   });
 
+  it('stores a server report run (templates 2 to 6) and rejects junk', async () => {
+    const model = {
+      title: 'Demand / MDI',
+      subtitle: 'Peak demand',
+      generatedAt: '2026-12-03T10:00:00+05:00',
+      generatedBy: 'u-operator',
+      meta: {
+        siteName: 'Site',
+        sourcesText: 'Site total',
+        periodText: '01 Dec 2026 to 02 Dec 2026 (Pakistan Time)',
+        rollupText: 'Daily',
+      },
+      kpis: [{ label: 'Peak demand', value: '1,820', unit: 'kW', note: null }],
+      chart: {
+        kind: 'line',
+        categories: ['01 Dec', '02 Dec'],
+        series: [{ name: 'Peak demand', data: [1700, null] }],
+        yName: 'kW',
+      },
+      table: {
+        headers: ['Period', 'Peak (kW)'],
+        rows: [
+          ['01 Dec', 1700],
+          ['02 Dec', null],
+        ],
+      },
+      subTables: [],
+      notes: [],
+    };
+    const run = {
+      schemaVersion: 1,
+      template: 'demand_mdi',
+      params: {
+        template: 'demand_mdi',
+        sources: [],
+        period: 'custom',
+        from: '2026-12-01T00:00:00+05:00',
+        to: '2026-12-03T00:00:00+05:00',
+        rollup: 'day',
+      },
+      model,
+      generatedAt: '2026-12-03T10:00:00+05:00',
+      generatedBy: 'u-operator',
+    };
+    const post = (d: unknown, who = 'u-operator') =>
+      call(who, 'POST', '/library/items', {
+        body: {
+          kind: 'report',
+          scope: 'private',
+          name: 'Demand / MDI, Dec',
+          folder: 'Demand / MDI',
+          doc: d,
+        },
+      });
+    const ok = await post(run);
+    expect(ok.status).toBe(201);
+    expect(ok.body.doc.model.table.rows[1]).toEqual(['02 Dec', null]);
+    expect((await post({ ...run, template: 'energy_usage' })).status).toBe(400);
+    expect((await post({ ...run, template: 'nope' })).status).toBe(400);
+    // the stored template must be the template the params were built for
+    expect((await post({ ...run, template: 'co2' })).status).toBe(400);
+    expect(
+      (await post({ ...run, params: { ...run.params, options: { x: 'y'.repeat(3000) } } })).status,
+    ).toBe(400);
+    expect((await post({ ...run, model: { ...model, chart: { kind: 'pie' } } })).status).toBe(400);
+    expect(
+      (await post({ ...run, params: { ...run.params, period: 'custom', to: undefined } })).status,
+    ).toBe(400);
+    expect((await post({ template: 'co2' })).status).toBe(400);
+    expect((await post(run, 'u-viewer')).status).toBe(403);
+    expect(
+      (await call('u-operator', 'DELETE', `/library/items/${ok.body.id}`, { ifMatch: 1 })).status,
+    ).toBe(204);
+  });
+
   it('stores trend and alarm_view docs; invalid docs are 400 with formatIssues text; role matrix; audited', async () => {
     const trend = {
       schemaVersion: 1,

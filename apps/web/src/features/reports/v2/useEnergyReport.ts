@@ -63,19 +63,20 @@ export function useReportCost(
     retry: false,
   });
   const data = res.data;
+  const isError = res.isError;
   const na = q === 'na';
   const pending = !na && (q === null || res.isPending);
   return useMemo((): CostTile => {
     if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
-    if (!data) return { state: 'unset' };
+    if (isError || !data) return { state: 'error' };
     if (data.configured && data.totals.total !== null)
       return { state: 'value', total: data.totals.total, note: '' };
     const sample = data.sample?.totals.total;
     if (!data.configured && sample != null)
       return { state: 'value', total: sample, note: 'example tariff' };
     return { state: 'unset' };
-  }, [na, pending, data]);
+  }, [na, pending, data, isError]);
 }
 
 /**
@@ -192,15 +193,39 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
 }
 
 /**
- * Cost of a stored run, recomputed at the current tariff rates (the document carries no cost snapshot,
- * B5.6). A run saved with an empty selection (one "Site total" source) asks for the site total exactly
- * like live generation does.
+ * The cost a run stores with it: its total at the rates of the day it was made. Omitted (so a reopened run
+ * recomputes) while loading, for unassigned meters, when the cost call failed, and for an "example tariff" figure.
+ */
+export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
+  if (tile.state === 'value' && tile.note === 'example tariff') return undefined;
+  if (tile.state === 'value')
+    return { totalPkr: tile.total, partial: false, computedAt: toSiteIso(now) };
+  if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };
+  return undefined;
+}
+
+/** The tile of a stored cost snapshot: the figure saved with the run, whatever the tariff says today. */
+export function snapshotTile(cost: NonNullable<EnergyUsageReportDoc['cost']>): CostTile {
+  return cost.totalPkr === null
+    ? { state: 'unset' }
+    : {
+        state: 'value',
+        total: cost.totalPkr,
+        note: cost.partial ? 'as saved, partial' : 'as saved',
+      };
+}
+
+/**
+ * Cost of a stored run. A run saved with its cost snapshot shows that figure and asks nothing; an older
+ * document has no snapshot and is recomputed at the current tariff rates. A run saved with an empty selection
+ * (one "Site total" source) asks for the site total exactly like live generation does.
  */
 export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
   const { siteId } = useActiveSite();
   const rootId = useHierarchy(siteId).index?.root?.id ?? null;
+  const snapshot = doc?.cost ?? null;
   const query = useMemo(() => {
-    if (!doc || rootId === null) return null;
+    if (!doc || snapshot || rootId === null) return null;
     const ids = doc.sources.map((s) => s.id);
     // An empty selection is stored as its one resolved source, the site root, and is costed as the site total.
     const siteTotal = ids.length === 1 && ids[0] === rootId;
@@ -210,13 +235,15 @@ export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
       Date.parse(doc.period.from),
       Date.parse(doc.period.to),
     );
-  }, [doc, rootId]);
+  }, [doc, snapshot, rootId]);
   const tile = useReportCost(query);
   return useMemo(
     (): CostTile =>
-      tile.state === 'value'
-        ? { ...tile, note: tile.note ? `${tile.note}, current rates` : 'at current tariff rates' }
-        : tile,
-    [tile],
+      snapshot
+        ? snapshotTile(snapshot)
+        : tile.state === 'value'
+          ? { ...tile, note: tile.note ? `${tile.note}, current rates` : 'at current tariff rates' }
+          : tile,
+    [snapshot, tile],
   );
 }
