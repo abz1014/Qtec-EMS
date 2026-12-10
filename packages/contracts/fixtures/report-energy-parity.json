@@ -1,0 +1,1339 @@
+{
+  "description": "Golden for the Energy Usage parity of the page and the server template (B5.4t). Expected values were produced by the page code (buildEnergyUsageReport + energyView) for these inputs.",
+  "now": 1796302800000,
+  "site": {
+    "id": "site1",
+    "name": "Demo site"
+  },
+  "hierarchy": {
+    "siteId": "site1",
+    "revision": 1,
+    "nodes": [
+      {
+        "id": "site",
+        "parentId": null,
+        "kind": "site",
+        "name": "Demo site",
+        "deviceId": null,
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/site/",
+        "depth": 0
+      },
+      {
+        "id": "m_tot",
+        "parentId": "site",
+        "kind": "meter",
+        "name": "Main incomer",
+        "deviceId": "D_TOT",
+        "isTotal": true,
+        "sortOrder": 0,
+        "path": "/m_tot/",
+        "depth": 1
+      },
+      {
+        "id": "prod",
+        "parentId": "site",
+        "kind": "area",
+        "name": "Production",
+        "deviceId": null,
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/prod/",
+        "depth": 1
+      },
+      {
+        "id": "m1",
+        "parentId": "prod",
+        "kind": "meter",
+        "name": "Compressor",
+        "deviceId": "D1",
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/m1/",
+        "depth": 2
+      },
+      {
+        "id": "m2",
+        "parentId": "prod",
+        "kind": "meter",
+        "name": "Chiller",
+        "deviceId": "D2",
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/m2/",
+        "depth": 2
+      },
+      {
+        "id": "util",
+        "parentId": "site",
+        "kind": "area",
+        "name": "Utilities",
+        "deviceId": null,
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/util/",
+        "depth": 1
+      },
+      {
+        "id": "m3",
+        "parentId": "util",
+        "kind": "meter",
+        "name": "Lighting",
+        "deviceId": "D3",
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/m3/",
+        "depth": 2
+      },
+      {
+        "id": "m4",
+        "parentId": "util",
+        "kind": "meter",
+        "name": "Old pump",
+        "deviceId": "D4",
+        "isTotal": false,
+        "sortOrder": 0,
+        "path": "/m4/",
+        "depth": 2
+      }
+    ],
+    "unassigned": [
+      {
+        "id": "D5",
+        "name": "Spare meter",
+        "enabled": true
+      }
+    ],
+    "retired": [
+      {
+        "id": "D4",
+        "name": "Old pump",
+        "enabled": false,
+        "nodeId": "m4"
+      }
+    ]
+  },
+  "energy": {
+    "siteId": "site1",
+    "tagKey": "e_act_del",
+    "grain": "day",
+    "from": "2026-11-30T19:00:00.000Z",
+    "to": "2026-12-03T19:00:00.000Z",
+    "unit": "kWh",
+    "nodes": [
+      {
+        "nodeId": "site",
+        "parentId": null,
+        "kind": "site",
+        "name": "Demo site",
+        "deviceId": null,
+        "isTotal": false,
+        "basis": "total_meter",
+        "total": 3000,
+        "complete": true,
+        "childrenTotal": 1730,
+        "unmeteredTotal": 1270,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "m_tot",
+        "parentId": "site",
+        "kind": "meter",
+        "name": "Main incomer",
+        "deviceId": "D_TOT",
+        "isTotal": true,
+        "basis": "meter",
+        "total": 3000,
+        "complete": true,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "prod",
+        "parentId": "site",
+        "kind": "area",
+        "name": "Production",
+        "deviceId": null,
+        "isTotal": false,
+        "basis": "children_sum",
+        "total": 1280,
+        "complete": false,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "m1",
+        "parentId": "prod",
+        "kind": "meter",
+        "name": "Compressor",
+        "deviceId": "D1",
+        "isTotal": false,
+        "basis": "meter",
+        "total": 900,
+        "complete": true,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "m2",
+        "parentId": "prod",
+        "kind": "meter",
+        "name": "Chiller",
+        "deviceId": "D2",
+        "isTotal": false,
+        "basis": "meter",
+        "total": 380,
+        "complete": false,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "util",
+        "parentId": "site",
+        "kind": "area",
+        "name": "Utilities",
+        "deviceId": null,
+        "isTotal": false,
+        "basis": "children_sum",
+        "total": 450,
+        "complete": true,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "m3",
+        "parentId": "util",
+        "kind": "meter",
+        "name": "Lighting",
+        "deviceId": "D3",
+        "isTotal": false,
+        "basis": "meter",
+        "total": 450,
+        "complete": true,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      },
+      {
+        "nodeId": "m4",
+        "parentId": "util",
+        "kind": "meter",
+        "name": "Old pump",
+        "deviceId": "D4",
+        "isTotal": false,
+        "basis": "meter",
+        "total": 120,
+        "complete": true,
+        "childrenTotal": null,
+        "unmeteredTotal": null,
+        "unmeteredPct": null
+      }
+    ],
+    "devices": [
+      {
+        "deviceId": "D1",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "300000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": "350000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "250000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          }
+        ],
+        "total": 900,
+        "complete": true
+      },
+      {
+        "deviceId": "D2",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "200000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": null,
+            "nOk": 0,
+            "nGap": 1440,
+            "nReset": 0,
+            "minutes": 0,
+            "expectedMinutes": 1440,
+            "complete": false
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "180000",
+            "nOk": 1380,
+            "nGap": 60,
+            "nReset": 0,
+            "minutes": 1380,
+            "expectedMinutes": 1440,
+            "complete": false
+          }
+        ],
+        "total": 380,
+        "complete": false
+      },
+      {
+        "deviceId": "D3",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "150000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": "160000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "140000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          }
+        ],
+        "total": 450,
+        "complete": true
+      },
+      {
+        "deviceId": "D4",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "50000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": "40000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "30000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          }
+        ],
+        "total": 120,
+        "complete": true
+      },
+      {
+        "deviceId": "D5",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "10000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": "10000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "10000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          }
+        ],
+        "total": 30,
+        "complete": true
+      },
+      {
+        "deviceId": "D_TOT",
+        "tagKey": "e_act_del",
+        "unit": "Wh",
+        "series": [
+          {
+            "ts": "2026-11-30T19:00:00.000Z",
+            "energy": "1000000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-01T19:00:00.000Z",
+            "energy": "1100000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          },
+          {
+            "ts": "2026-12-02T19:00:00.000Z",
+            "energy": "900000",
+            "nOk": 1440,
+            "nGap": 0,
+            "nReset": 0,
+            "minutes": 1440,
+            "expectedMinutes": 1440,
+            "complete": true
+          }
+        ],
+        "total": 3000,
+        "complete": true
+      }
+    ],
+    "unassigned": [
+      "D5"
+    ],
+    "warnings": []
+  },
+  "period": {
+    "preset": "custom",
+    "from": "2026-12-01T00:00:00+05:00",
+    "to": "2026-12-04T00:00:00+05:00",
+    "rollup": "day"
+  },
+  "factor": 0.45,
+  "cost": {
+    "state": "value",
+    "total": 123456.7,
+    "note": ""
+  },
+  "generatedBy": "Test User",
+  "cases": [
+    {
+      "name": "site total (empty selection)",
+      "sources": [],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "site",
+              "label": "Site total (Main incomer)",
+              "mode": "total",
+              "meterCount": 1,
+              "total": 3000,
+              "complete": true,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                1000
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                1100
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                900
+              ],
+              "flags": 0
+            }
+          ],
+          "notes": []
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "3,000",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "1,000",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "1,100",
+              "unit": "kWh",
+              "note": "02 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "1.4",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              1000,
+              33.333333333333336
+            ],
+            [
+              "02 Dec",
+              1100,
+              36.666666666666664
+            ],
+            [
+              "03 Dec",
+              900,
+              30
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            3000,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              1000,
+              1100,
+              900
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "two areas (By source sub-table)",
+      "sources": [
+        {
+          "kind": "node",
+          "id": "prod"
+        },
+        {
+          "kind": "node",
+          "id": "util"
+        }
+      ],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "prod",
+              "label": "Production",
+              "mode": "sum",
+              "meterCount": 2,
+              "total": 1280,
+              "complete": false,
+              "partialBuckets": 2,
+              "gapBuckets": 2,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            },
+            {
+              "id": "util",
+              "label": "Utilities",
+              "mode": "sum",
+              "meterCount": 1,
+              "total": 450,
+              "complete": true,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                500,
+                150
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                350,
+                160
+              ],
+              "flags": 3
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                430,
+                140
+              ],
+              "flags": 3
+            }
+          ],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+          ]
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "1,730",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "577",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "650",
+              "unit": "kWh",
+              "note": "01 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "0.8",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              650,
+              37.57225433526011
+            ],
+            [
+              "02 Dec",
+              510,
+              29.479768786127167
+            ],
+            [
+              "03 Dec",
+              570,
+              32.947976878612714
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            1730,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [
+            {
+              "title": "By source",
+              "headers": [
+                "Source",
+                "Energy (kWh)"
+              ],
+              "rows": [
+                [
+                  "Production",
+                  1280
+                ],
+                [
+                  "Utilities",
+                  450
+                ]
+              ]
+            }
+          ],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+          ],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              650,
+              510,
+              570
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ancestor and descendant",
+      "sources": [
+        {
+          "kind": "node",
+          "id": "prod"
+        },
+        {
+          "kind": "node",
+          "id": "m1"
+        }
+      ],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "prod",
+              "label": "Production",
+              "mode": "sum",
+              "meterCount": 2,
+              "total": 1280,
+              "complete": false,
+              "partialBuckets": 2,
+              "gapBuckets": 2,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                500
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                350
+              ],
+              "flags": 3
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                430
+              ],
+              "flags": 3
+            }
+          ],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+          ]
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "1,280",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "427",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "500",
+              "unit": "kWh",
+              "note": "01 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "0.6",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              500,
+              39.0625
+            ],
+            [
+              "02 Dec",
+              350,
+              27.34375
+            ],
+            [
+              "03 Dec",
+              430,
+              33.59375
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            1280,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Some selected meters are already included in a parent total and were counted once."
+          ],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              500,
+              350,
+              430
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "retired meter in a mix",
+      "sources": [
+        {
+          "kind": "node",
+          "id": "prod"
+        },
+        {
+          "kind": "node",
+          "id": "m4"
+        }
+      ],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "prod",
+              "label": "Production",
+              "mode": "sum",
+              "meterCount": 2,
+              "total": 1280,
+              "complete": false,
+              "partialBuckets": 2,
+              "gapBuckets": 2,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            },
+            {
+              "id": "m4",
+              "label": "Old pump",
+              "mode": "empty",
+              "meterCount": 0,
+              "total": null,
+              "complete": false,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                500,
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                350,
+                null
+              ],
+              "flags": 3
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                430,
+                null
+              ],
+              "flags": 3
+            }
+          ],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Old pump: Retired meter: not counted in totals."
+          ]
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "1,280",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "427",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "500",
+              "unit": "kWh",
+              "note": "01 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "0.6",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              500,
+              39.0625
+            ],
+            [
+              "02 Dec",
+              350,
+              27.34375
+            ],
+            [
+              "03 Dec",
+              430,
+              33.59375
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            1280,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [
+            {
+              "title": "By source",
+              "headers": [
+                "Source",
+                "Energy (kWh)"
+              ],
+              "rows": [
+                [
+                  "Production",
+                  1280
+                ],
+                [
+                  "Old pump",
+                  null
+                ]
+              ]
+            }
+          ],
+          "notes": [
+            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Old pump: Retired meter: not counted in totals."
+          ],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              500,
+              350,
+              430
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sole retired meter",
+      "sources": [
+        {
+          "kind": "node",
+          "id": "m4"
+        }
+      ],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "m4",
+              "label": "Old pump",
+              "mode": "device",
+              "meterCount": 1,
+              "total": 120,
+              "complete": true,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                50
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                40
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                30
+              ],
+              "flags": 0
+            }
+          ],
+          "notes": [
+            "Old pump: retired meter, showing its own history (not counted in any total)."
+          ]
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "120",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "40",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "50",
+              "unit": "kWh",
+              "note": "01 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "0.1",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              50,
+              41.666666666666664
+            ],
+            [
+              "02 Dec",
+              40,
+              33.333333333333336
+            ],
+            [
+              "03 Dec",
+              30,
+              25
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            120,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [
+            "Old pump: retired meter, showing its own history (not counted in any total)."
+          ],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              50,
+              40,
+              30
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unplaced device",
+      "sources": [
+        {
+          "kind": "device",
+          "id": "D5"
+        }
+      ],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "unassigned:D5",
+              "label": "Spare meter",
+              "mode": "device",
+              "meterCount": 1,
+              "total": 30,
+              "complete": true,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                10
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                10
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                10
+              ],
+              "flags": 0
+            }
+          ],
+          "notes": []
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "30",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per day",
+              "value": "10",
+              "unit": "kWh"
+            },
+            {
+              "label": "Highest day",
+              "value": "10",
+              "unit": "kWh",
+              "note": "01 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "—",
+              "unit": "PKR",
+              "note": "Not available for unassigned meters"
+            },
+            {
+              "label": "Carbon",
+              "value": "0.0",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              10,
+              33.333333333333336
+            ],
+            [
+              "02 Dec",
+              10,
+              33.333333333333336
+            ],
+            [
+              "03 Dec",
+              10,
+              33.333333333333336
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            30,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              10,
+              10,
+              10
+            ]
+          }
+        }
+      },
+      "cost": {
+        "state": "na"
+      }
+    }
+  ]
+}

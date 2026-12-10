@@ -1,5 +1,6 @@
 import {
   SqlDialect,
+  alarmOrderBy,
   buildAlarmWhere,
   clampLimit,
   countsSql,
@@ -104,6 +105,35 @@ describe('alarm repository helpers', () => {
     expect(r.params).toContain('%a\\%b%');
     expect(buildAlarmWhere(PG, 's1', { view: 'all' }, NOW).joinRule).toBe(false);
     expect(buildAlarmWhere(PG, 's1', { view: 'all', deviceIds: [] }, NOW).where).toContain('1 = 0');
+  });
+
+  it('started range: bounds and order on started_at, keyset on (started_at, id), values bound', () => {
+    const from = new Date('2026-12-01T00:00:00Z');
+    const to = new Date('2026-12-02T00:00:00Z');
+    const f = { view: 'all' as const, startedFrom: from, startedTo: to };
+    const r = buildAlarmWhere(PG, 's1', f, NOW);
+    const sql = r.where.join(' AND ');
+    expect(sql).toContain('a.started_at >= ');
+    expect(sql).toContain('a.started_at < ');
+    expect(r.params).toEqual(expect.arrayContaining([from, to]));
+    expect(alarmOrderBy(f)).toBe('a.started_at DESC, a.id DESC');
+    expect(alarmOrderBy({ view: 'all' })).toBe(
+      'COALESCE(a.last_pickup_at, a.started_at) DESC, a.id DESC',
+    );
+    const next = buildAlarmWhere(
+      PG,
+      's1',
+      { ...f, after: { lastPickupAt: NOW, startedKey: '2026-12-01T10:00:00.000001Z', id: 'i' } },
+      NOW,
+    );
+    const w = next.where.join(' AND ');
+    expect(w).toContain('a.started_at <= $');
+    expect(w).toContain('a.started_at = $');
+    expect(w).not.toContain('last_pickup_at) <');
+    expect(next.params).toContain('2026-12-01T10:00:00.000001Z');
+    expect(() =>
+      buildAlarmWhere(PG, 's1', { ...f, after: { lastPickupAt: NOW, id: 'i' } }, NOW),
+    ).toThrow(/startedKey/);
   });
 
   it('counts with the shelved and suppressed exclusions', () => {

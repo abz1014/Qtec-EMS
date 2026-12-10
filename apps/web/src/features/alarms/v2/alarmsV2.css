@@ -606,3 +606,8 @@
 .alarms-tbl td.alarms-msg .q-menu {
   top: 24px;
 }
+.alarms-tbl td.alarms-msg .q-menu.up {
+  top: auto;
+  bottom: 24px;
+  margin-bottom: 0;
+}

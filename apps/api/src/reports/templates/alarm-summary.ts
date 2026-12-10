@@ -1,6 +1,6 @@
 import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
 import { isCountedAd3 } from '../../topology/topology.mapping';
-import { ReportError, type ReportRequester, type ReportTemplate } from '../report.model';
+import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
   abortable,
   bucketIndex,
@@ -8,46 +8,12 @@ import {
   modelShell,
   reportWindow,
   siteDateTimeText,
-  type ScopePorts,
+  type AlarmPage,
+  type AlarmRow,
+  type ReportDataPorts,
 } from './report-scope';
 
-/** One alarm occurrence, as the alarm repository holds it, with the texts the port builds from its rule. */
-export interface AlarmRow {
-  id: string;
-  /** '' = a site-wide alarm. */
-  deviceId: string;
-  priority: 'high' | 'medium' | 'low' | 'info';
-  state: 'active' | 'cleared';
-  startedAt: Date;
-  acknowledgedAt: Date | null;
-  shelvedUntil: Date | null;
-  suppressed: boolean;
-  /** The kind of alarm, as a label ("Voltage unbalance"). */
-  type: string;
-  message: string;
-}
-
-export interface AlarmPage {
-  items: AlarmRow[];
-  /** Opaque cursor for the next page, null on the last page. */
-  next: unknown;
-}
-
-export interface AlarmSummaryPorts extends ScopePorts {
-  /**
-   * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', from, deviceIds?, limit,
-   * after })`, newest first by last pick-up. `from` bounds the last pick-up, so every alarm raised in the period
-   * is in the pages; the template keeps the ones that started inside the period.
-   */
-  alarmPage(
-    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
-    signal: AbortSignal,
-  ): Promise<AlarmPage>;
-}
-
 export const ALARM_LIST_CAP = 300;
-/** Most pages one report reads (1000 alarms each). */
-export const ALARM_MAX_PAGES = 50;
 /** The repository filter takes at most this many device ids; beyond it the template filters in memory. */
 const FILTER_DEVICES_MAX = 500;
 const PRIORITY_TEXT = { high: 'High', medium: 'Medium', low: 'Low' } as const;
@@ -72,7 +38,7 @@ export function alarmStateText(
 }
 
 async function build(
-  ports: AlarmSummaryPorts,
+  ports: ReportDataPorts,
   params: ReportParams,
   signal: AbortSignal,
   requester?: ReportRequester,
@@ -87,20 +53,18 @@ async function build(
   const inScope = (a: AlarmRow): boolean =>
     explicit ? active.has(a.deviceId) : !scope.allRetired.has(a.deviceId);
 
-  // Alarms raised in the period: started inside it; `info` and suppressed alarms are not counted (AD-B3).
+  // Alarms raised in the period: started inside it (the port reads only those); `info` and suppressed alarms are
+  // not counted (AD-B3).
   const raised: AlarmRow[] = [];
   if (!explicit || active.size > 0) {
     let after: unknown = null;
-    for (let page = 0; ; page++) {
-      if (page >= ALARM_MAX_PAGES)
-        throw new ReportError(
-          'There are too many alarms to summarise. Choose a shorter period or fewer sources.',
-        );
+    for (;;) {
       const res: AlarmPage = await abortable(signal, () =>
         ports.alarmPage(
           {
             siteId: snap.siteId,
             from: new Date(w.from),
+            to: new Date(w.to),
             ...(explicit && active.size <= FILTER_DEVICES_MAX ? { deviceIds: [...active] } : {}),
             after,
           },
@@ -108,8 +72,6 @@ async function build(
         ),
       );
       for (const a of res.items) {
-        const t = a.startedAt.getTime();
-        if (t < w.from || t >= w.to) continue;
         if (a.priority === 'info' || a.suppressed || !inScope(a)) continue;
         raised.push(a);
       }
@@ -187,7 +149,7 @@ async function build(
   };
 }
 
-export const alarmSummaryTemplate: ReportTemplate<AlarmSummaryPorts> = {
+export const alarmSummaryTemplate: ReportTemplate<ReportDataPorts> = {
   id: 'alarm_summary',
   label: 'Alarm Summary',
   description: 'Alarms raised in the period, by priority and source.',

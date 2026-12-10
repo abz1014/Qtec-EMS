@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth';
 import { backend } from '@/features/setup/testBackend';
@@ -66,7 +66,26 @@ const server = createAlarmsV2Handler({
   now: () => NOW,
 });
 
-function boot(role: 'operator' | 'viewer', path: string) {
+/** The URL of the router, and a link like the device page pill (`go`) and the plain tab (`plain`). */
+function Where() {
+  const nav = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => nav('/alarms/active?source=mtr-11')}>
+        go
+      </button>
+      <button type="button" onClick={() => nav('/alarms/active')}>
+        plain
+      </button>
+      <Where2 />
+    </>
+  );
+}
+function Where2() {
+  return <span data-testid="where">{useLocation().search}</span>;
+}
+
+function boot(role: 'operator' | 'viewer', path: string, opt: { hierarchyFails?: boolean } = {}) {
   const { qc } = backend(role);
   calls = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,6 +95,8 @@ function boot(role: 'operator' | 'viewer', path: string) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     const headers = new Headers(init?.headers);
     calls.push({ method, path: p, query: url.searchParams, body, headers });
+    if (opt.hierarchyFails && p === '/hierarchy')
+      return new Response('{"message":"down"}', { status: 500 });
     if (p === '/events')
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
@@ -91,6 +112,7 @@ function boot(role: 'operator' | 'viewer', path: string) {
       <MemoryRouter initialEntries={[path]}>
         <AuthProvider>
           <AlarmsPage />
+          <Where />
         </AuthProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -340,6 +362,119 @@ function rowMenu(id: string, item: string) {
   return screen.getByRole('menuitem', { name: new RegExp(`^${item}`) });
 }
 
+describe('?source= pre-applies the Sources filter (L5.1)', () => {
+  const deviceFilters = () =>
+    calls.filter((c) => c.path === '/alarms').map((c) => c.query.get('deviceId'));
+  // While the hierarchy loads the list holds on "nothing" (never on every alarm); then it settles on the meters.
+  const settledOn = async (ids: string) => {
+    await waitFor(() => expect(deviceFilters().at(-1)).toBe(ids));
+    expect(deviceFilters().every((d) => d !== null)).toBe(true);
+  };
+
+  it('a meter id filters the list to that meter, and never asks for the whole site', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await settledOn('mtr-10');
+    expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri');
+  });
+
+  it('a retired meter picked alone shows its own alarms; with another meter it is left out', async () => {
+    boot('operator', '/alarms/active?source=mtr-9');
+    await settledOn('mtr-9');
+  });
+
+  it('a retired meter among several is not counted', async () => {
+    boot('operator', '/alarms/active?source=mtr-9,mtr-10');
+    await settledOn('mtr-10');
+  });
+
+  it('an unknown source matches nothing, never everything', async () => {
+    boot('operator', '/alarms/active?source=nope');
+    await screen.findByText('No alarms match the current filters.');
+    expect(deviceFilters().every((d) => d === '__none__')).toBe(true);
+  });
+
+  it('without ?source= there is no device filter and More filters is not highlighted', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    expect(deviceFilters().every((d) => d === null)).toBe(true);
+    expect(screen.getByRole('button', { name: 'More filters' })).not.toHaveClass('pri');
+  });
+});
+
+describe('?source= follows the Sources picker (L5.1)', () => {
+  const where = () => screen.getByTestId('where').textContent;
+  const deviceFilters = () =>
+    calls.filter((c) => c.path === '/alarms').map((c) => c.query.get('deviceId'));
+  async function pick(search: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
+    const dlg = await screen.findByRole('dialog', { name: 'More filters' });
+    fireEvent.change(within(dlg).getByRole('searchbox'), { target: { value: search } });
+    return dlg;
+  }
+
+  it('picking another meter rewrites the URL, and clearing the Sources removes it', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri'),
+    );
+    const dlg = await pick('');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Clear' }));
+    fireEvent.change(within(dlg).getByRole('searchbox'), { target: { value: 'Compressor' } });
+    fireEvent.click(await within(dlg).findByRole('treeitem', { name: /Compressor Room/ }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Apply sources' }));
+    await waitFor(() => expect(where()).toMatch(/source=/));
+    expect(where()).not.toContain('mtr-10');
+    await waitFor(() => expect(deviceFilters().at(-1)).toContain('mtr-11'));
+
+    const again = await pick('');
+    fireEvent.click(within(again).getByRole('button', { name: 'Clear' }));
+    fireEvent.click(within(again).getByRole('button', { name: 'Apply sources' }));
+    await waitFor(() => expect(where()).not.toContain('source='));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBeNull());
+
+    // With the Sources cleared, the device pill link applies its meter again.
+    fireEvent.click(screen.getByRole('button', { name: 'go' }));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBe('mtr-11'));
+    // The plain tab link has no source: the URL is the truth, so the filter is dropped with it.
+    fireEvent.click(screen.getByRole('button', { name: 'plain' }));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBeNull());
+    expect(screen.getByRole('button', { name: 'More filters' })).not.toHaveClass('pri');
+  });
+
+  it('a hand-picked selection that is in the URL survives a priority chip change', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /High/ }));
+    await waitFor(() => expect(where()).toContain('priority=high'));
+    expect(where()).toContain('source=');
+    expect(deviceFilters().at(-1)).toBe('mtr-10');
+  });
+});
+
+describe('a ?source= link that cannot be applied says so (L5.1)', () => {
+  it('an unknown source shows a note and lists nothing', async () => {
+    boot('operator', '/alarms/active?source=gone');
+    expect(await screen.findByText(/^Source not found:/)).toBeInTheDocument();
+    expect(
+      calls
+        .filter((c) => c.path === '/alarms')
+        .every((c) => c.query.get('deviceId') === '__none__'),
+    ).toBe(true);
+  });
+
+  it('a hierarchy that fails to load shows a note and still never lists everything', async () => {
+    boot('operator', '/alarms/active?source=mtr-10', { hierarchyFails: true });
+    expect(await screen.findByText(/could not be checked/)).toBeInTheDocument();
+    expect(
+      calls
+        .filter((c) => c.path === '/alarms')
+        .every((c) => c.query.get('deviceId') === '__none__'),
+    ).toBe(true);
+  });
+});
+
 describe('shelve (B2.6b)', () => {
   it('an operator shelves for 30 min with a note: the row leaves Active, the counts drop, the chip lists it, unshelve brings it back', async () => {
     boot('operator', '/alarms/active');
@@ -375,6 +510,8 @@ describe('shelve (B2.6b)', () => {
     await waitFor(() => expect(rowOf('a1')).not.toBeNull());
     expect(calls.at(-1)?.query.get('shelved')).toBe('only');
     expect(within(rowOf('a1')).getByText(/30 min left/)).toBeInTheDocument();
+    // The mock records who shelved it by name, as the API does, not by role (L5.1).
+    expect(within(rowOf('a1')).getByTitle(/ by Mock operator: meter service$/)).toBeInTheDocument();
     expect(rowOf('a2')).toBeNull();
 
     // Unshelve from the drawer.
