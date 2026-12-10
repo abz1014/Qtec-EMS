@@ -523,6 +523,24 @@ describe('history', () => {
     expect(puts.at(-1)!.headers.get('If-Match')).toBe('2');
   });
 
+  it('a restore replaces bad rating text and unblocks Save', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Transformer One' } });
+    fireEvent.click(btn('Save'));
+    await screen.findByText('Saved as revision 2.');
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    expect(isOff(btn('Save'))).toBe(true);
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    fireEvent.click(await within(dlg).findByRole('button', { name: 'Restore revision 1' }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('1600');
+    expect(screen.queryByText('Enter a number')).toBeNull();
+  });
+
   it('an operator can look but not restore', async () => {
     wrap(backend('operator').qc, <HierarchyPage />);
     await ready();

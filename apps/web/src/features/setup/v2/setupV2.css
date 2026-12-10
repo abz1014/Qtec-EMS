@@ -341,3 +341,24 @@
     grid-row: auto;
   }
 }
+
+/* Setup frame (X4.5a): breadcrumb above a setup page. */
+.su-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.su-crumb a {
+  color: var(--info);
+  text-decoration: none;
+}
+.su-crumb a:hover {
+  text-decoration: underline;
+}
+.su-frame .rep-card {
+  max-width: 1100px;
+}

@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 import { freezeMockupClock } from './support/clock';
+import { goSetupPage } from './support/setupNav';
 
 // No v2 page for alarm rules yet (R13): it renders inside the v2 shell.
 test.use({ ui: 'v2' });
@@ -41,14 +42,8 @@ test('an engineer pins one meter on the site demand rule and the choice is kept'
   await card.getByRole('button', { name: /Save demand rule/ }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
   // The mock lives in the page: come back through the app.
-  await page
-    .getByRole('navigation', { name: 'Setup' })
-    .getByRole('link', { name: 'Hierarchy' })
-    .click();
-  await page
-    .getByRole('navigation', { name: 'Setup' })
-    .getByRole('link', { name: 'Alarm rules' })
-    .click();
+  await goSetupPage(page, 'hierarchy');
+  await goSetupPage(page, 'alarms');
   await settle(page);
   const again = site(page);
   await expect(again.getByRole('radio', { name: 'Specific meter' })).toBeChecked();

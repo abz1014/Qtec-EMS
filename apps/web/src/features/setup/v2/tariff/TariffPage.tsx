@@ -246,6 +246,11 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
         ))}
       </div>
 
+      {!v.doc && (
+        <p role="alert" className="k2-msg bad" data-testid="form-problem">
+          Some tariff values are not valid, so Save is off. Fix the highlighted fields, then save.
+        </p>
+      )}
       {msg && (
         <p
           role={msg === 'Tariff saved.' ? 'status' : 'alert'}

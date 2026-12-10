@@ -79,6 +79,34 @@ describe('TariffPage', () => {
     expect(screen.getByText('Enter a number, 0 or more')).toBeInTheDocument();
   });
 
+  it('shows a form message when the stored tariff is not valid', async () => {
+    const bad = {
+      schemaVersion: 1,
+      currency: 'PKR',
+      peakWindows: [
+        { startHour: 18, endHour: 22 },
+        { startHour: 20, endHour: 23 },
+      ],
+      peakRatePerKwh: 41,
+      offPeakRatePerKwh: 32,
+      mdiRatePerKw: null,
+      fixedChargePerMonth: null,
+    };
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'GET' && path === '/cost/tariff'
+        ? new Response(JSON.stringify(bad), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        : undefined,
+    );
+    wrap(qc, <TariffPage />);
+    expect(await screen.findByTestId('form-problem')).toHaveTextContent(
+      /not valid, so Save is off/,
+    );
+    expect(off(screen.getByRole('button', { name: 'Save tariff' }))).toBe(true);
+  });
+
   it.each(['operator', 'viewer'] as const)('%s sees the tariff read-only', async (role) => {
     const { qc, calls } = backend(role);
     wrap(qc, <TariffPage />);
