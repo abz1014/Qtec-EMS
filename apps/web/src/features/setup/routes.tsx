@@ -15,29 +15,38 @@ const AlarmRulesPage = lazyPage(() => import('./alarms/AlarmRulesPage'), 'AlarmR
 const SetupLayout = lazyPage(() => import('./SetupLayout'), 'SetupLayout', ['/setup']);
 
 /**
- * R13: hierarchy, settings, alarms and users have no v2 page yet, so they keep the legacy `SetupLayout` frame
- * (inside the v2 shell) until Wave 4. Do not widen this list without a v2 page behind it.
- */
-/** Setup pages of the redesign: they render without the legacy sub-navigation (R1b, K2 own the entries). */
-const isV2SetupPage = (pathname: string) =>
-  /^\/setup\/?$|^\/setup\/(audit|tariff|weather)\/?$/.test(pathname);
-
-/**
- * Setup activity: every legacy sub-page shares one layout with the sub-navigation. `/setup` is the Setup home
- * in the redesign (a redirect to Hierarchy otherwise); audit, tariff and weather are new pages that render
- * in both (inside the legacy layout in v1).
+ * Setup activity. In v1 every sub-page shares `SetupLayout` (sub-navigation). In the redesign each page is a
+ * v2 entry in `V2Entry.tsx` and brings its own frame (X4.5a); `/setup/alarms` is a stub that still renders
+ * `SetupLayout` until X4.5b. The v1 screens stay as the `v1` side of each switch until the v1 retirement.
  */
 export const setupRoutes: RouteObject[] = [
   {
-    element: <V2Switch v1={<SetupLayout />} v2={<Outlet />} v2When={isV2SetupPage} />,
+    element: <V2Switch v1={<SetupLayout />} v2={<Outlet />} />,
     children: [
       {
         path: '/setup',
         element: <V2Switch v1={<Navigate to="/setup/hierarchy" replace />} v2={<V2Entry />} />,
       },
-      { path: '/setup/hierarchy', element: <HierarchyPage /> },
-      { path: '/setup/settings', element: <SiteSettingsPage /> },
-      { path: '/setup/alarms', element: <AlarmRulesPage /> },
+      {
+        path: '/setup/hierarchy',
+        element: <V2Switch v1={<HierarchyPage />} v2={<V2Entry />} />,
+      },
+      {
+        path: '/setup/settings',
+        element: <V2Switch v1={<SiteSettingsPage />} v2={<V2Entry />} />,
+      },
+      {
+        path: '/setup/alarms',
+        element: <V2Switch v1={<AlarmRulesPage />} v2={<V2Entry />} />,
+      },
+      {
+        path: '/setup/security',
+        element: (
+          <RequireRole permission="security.manage">
+            <V2Entry />
+          </RequireRole>
+        ),
+      },
       {
         path: '/setup/audit',
         element: (

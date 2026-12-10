@@ -26,6 +26,8 @@ export interface TariffValidation {
   /** Cross-window problem (overlap). */
   overlap?: string;
   rateErrors: Partial<Record<RateKey, string>>;
+  /** Set only when every field check and the overlap check pass but the contract schema still rejects the document. */
+  schemaError?: string;
   /** True when the saved document would let cost be computed. */
   configured: boolean;
   /** Plain-language peak / off-peak coverage of the 24 hours. */
@@ -137,11 +139,16 @@ export function validateTariff(f: TariffForm): TariffValidation {
   // The contract schema has the last word before anything is saved.
   const parsed = candidate ? TariffDocSchema.safeParse(candidate) : null;
   const doc: TariffDoc | null = parsed?.success ? parsed.data : null;
+  const schemaError =
+    parsed && !parsed.success
+      ? 'This tariff cannot be saved as it stands. Check the number of peak windows (at most 6) and the rates.'
+      : undefined;
   return {
     doc,
     windowErrors,
     overlap,
     rateErrors,
+    schemaError,
     configured: doc ? isTariffConfigured(doc) : false,
     coverage: describe(peakHours, valid.length > 0),
     peakHours,
