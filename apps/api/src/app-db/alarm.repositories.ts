@@ -334,8 +334,7 @@ export interface AlarmListFilter {
   startedTo?: Date;
   /**
    * Keyset position: the last item of the previous page (`lastPickupKey` wins over `lastPickupAt` when present).
-   * In started order the position is `startedKey` (microsecond exact, from `next`), or `lastPickupAt` read as the
-   * `started_at` of the last item when absent.
+   * In started order the position is `startedKey` (microsecond exact, from `next`), which is required there.
    */
   after?: { lastPickupAt: Date; lastPickupKey?: string; startedKey?: string; id: string };
   /** 1 .. ALARM_LIST_MAX (default 25). */
@@ -645,7 +644,9 @@ export function buildAlarmWhere(
     );
   }
   if (f.after && isStartedOrder(f)) {
-    const t = f.after.startedKey ? d.tsParam(add(f.after.startedKey)) : add(f.after.lastPickupAt);
+    if (!f.after.startedKey)
+      throw new Error('A started-order list needs `after.startedKey` (from `next`).');
+    const t = d.tsParam(add(f.after.startedKey));
     // `<= t` is redundant with the pair below but lets the planner bound the index range at the cursor
     where.push(
       `${STARTED_TS} <= ${t}`,

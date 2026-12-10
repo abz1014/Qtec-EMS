@@ -1040,40 +1040,47 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     expect(p3.next).toBeNull();
   });
 
-  it('started range: more than 1000 alarms across pages, in (started_at, id) order, every alarm once', async () => {
-    const N = 1105;
-    const t0 = new Date('2025-06-01T00:00:00.000Z').getTime();
-    const ids: string[] = [];
-    for (let i = 0; i < N; i++) {
-      // 5 alarms share each start instant: the id is the tie-break
-      const at = new Date(t0 + Math.floor(i / 5) * 1000);
-      ids.push((await instances.pickup(pick({ deviceId: `bulk-${i}`, at }))).alarm.id);
-    }
-    const filter = {
-      view: 'all' as const,
-      shelved: 'include' as const,
-      startedFrom: new Date(t0),
-      startedTo: new Date(t0 + 10_000_000),
-      limit: 1000,
-    };
-    const p1 = await instances.list('s1', filter);
-    expect(p1.items).toHaveLength(1000);
-    expect(p1.next).not.toBeNull();
-    // an alarm of the next page is picked up again between the pages
-    const lastId = ids[0] as string;
-    await instances.pickup(pick({ deviceId: 'bulk-0', at: new Date(t0 + 9_000_000) }));
-    const p2 = await instances.list('s1', { ...filter, after: p1.next ?? undefined });
-    expect(p2.next).toBeNull();
-    const seen = [...p1.items, ...p2.items];
-    expect(seen).toHaveLength(N);
-    expect(new Set(seen.map((i) => i.id)).size).toBe(N);
-    expect(new Set(seen.map((i) => i.id))).toEqual(new Set(ids));
-    expect(seen.map((i) => i.id)).toContain(lastId);
-    for (let i = 1; i < seen.length; i++) {
-      const a = seen[i - 1] as AlarmInstanceRecord;
-      const b = seen[i] as AlarmInstanceRecord;
-      const d = a.startedAt.getTime() - b.startedAt.getTime();
-      expect(d).toBeGreaterThanOrEqual(0); // ties: id order (engine collation), proven by once-only above
-    }
-  }, 120_000);
+  // with 3 per instant the 1000-row page boundary splits a tie group
+  it.each([
+    [5, 1105, '2025-06-01T00:00:00.000Z'],
+    [3, 1003, '2025-09-01T00:00:00.000Z'],
+  ])(
+    'started range: %i alarms per instant, %i alarms across pages, in (started_at, id) order, every alarm once',
+    async (perInstant, N, start) => {
+      const t0 = new Date(start).getTime();
+      const ids: string[] = [];
+      for (let i = 0; i < N; i++) {
+        // several alarms share each start instant: the id is the tie-break
+        const at = new Date(t0 + Math.floor(i / perInstant) * 1000);
+        ids.push((await instances.pickup(pick({ deviceId: `bulk-${t0}-${i}`, at }))).alarm.id);
+      }
+      const filter = {
+        view: 'all' as const,
+        shelved: 'include' as const,
+        startedFrom: new Date(t0),
+        startedTo: new Date(t0 + 1_000_000),
+        limit: 1000,
+      };
+      const p1 = await instances.list('s1', filter);
+      expect(p1.items).toHaveLength(1000);
+      expect(p1.next).not.toBeNull();
+      // an alarm of the next page is picked up again between the pages
+      const lastId = ids[0] as string;
+      await instances.pickup(pick({ deviceId: `bulk-${t0}-0`, at: new Date(t0 + 9_000_000) }));
+      const p2 = await instances.list('s1', { ...filter, after: p1.next ?? undefined });
+      expect(p2.next).toBeNull();
+      const seen = [...p1.items, ...p2.items];
+      expect(seen).toHaveLength(N);
+      expect(new Set(seen.map((i) => i.id)).size).toBe(N);
+      expect(new Set(seen.map((i) => i.id))).toEqual(new Set(ids));
+      expect(seen.map((i) => i.id)).toContain(lastId);
+      for (let i = 1; i < seen.length; i++) {
+        const a = seen[i - 1] as AlarmInstanceRecord;
+        const b = seen[i] as AlarmInstanceRecord;
+        const d = a.startedAt.getTime() - b.startedAt.getTime();
+        expect(d).toBeGreaterThanOrEqual(0); // ties: id order (engine collation), proven by once-only above
+      }
+    },
+    120_000,
+  );
 });
