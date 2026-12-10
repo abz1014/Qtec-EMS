@@ -12,7 +12,8 @@ import { conflictOf, useLibraryItem, useUpdateLibraryItem } from '@/shared/libra
 import { GadgetList } from '../../edit/GadgetList';
 import { GadgetEditForm } from '../../edit/lazy';
 import { addGadget, newGadget, replaceGadget } from '../../edit/docOps';
-import { DashboardGrid } from '../frame/DashboardFrame';
+import { DashboardGrid, DashboardLoadError } from '../frame/DashboardFrame';
+import { KIOSK_RETRY_MS } from '../kiosk/kioskParams';
 import { editDeniedReason, isSystemDocId, privateLine } from './model';
 import '../../edit/edit.css';
 import './page.css';
@@ -24,9 +25,13 @@ const sameDoc = (a: DashboardDoc, b: DashboardDoc) => JSON.stringify(a) === JSON
  * them from the library menu). Stored dashboards show the Private line and edit in place with `?edit=1`.
  */
 export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
-  const q = useLibraryItem(docId);
-  const { can, status } = useAuth();
   const [params, setParams] = useSearchParams();
+  // Kiosk (wall screen): nobody can reload, so a failed load is retried on its own.
+  const q = useLibraryItem(
+    docId,
+    params.get('kiosk') === '1' ? { retryErrorMs: KIOSK_RETRY_MS } : {},
+  );
+  const { can, status } = useAuth();
   const update = useUpdateLibraryItem();
   // The draft keeps the document and revision it started from: Save sends that revision (If-Match), so a
   // refetch while editing can never make a stale draft overwrite someone else's change.
@@ -59,13 +64,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   if (wantsEdit && session === null && doc && item)
     setSession({ doc, base: doc, revision: item.revision });
 
-  if (q.isError || (item && !doc))
-    return (
-      <div className="placeholder" role="alert">
-        <h1 className="ph-title">Dashboard not found</h1>
-        <p className="ph-sub">This dashboard could not be loaded.</p>
-      </div>
-    );
+  if (q.isError || (item && !doc)) return <DashboardLoadError error={q.error} />;
   if (!doc || !item) return null;
 
   const leave = () => {
