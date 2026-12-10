@@ -18,6 +18,7 @@ Before you start:
 
 4. Pick a quiet time. Tell the users.
 5. Ask the developer to supply the built API and web files for this release. You do not build anything at the site.
+6. Only one API instance may run against a database at a time. Stop the old API completely before you start the new one (check that no `node` process of the old one is left). A second instance that starts while the first still runs would mark the first one's running reports as failed.
 
 ## Fix
 

@@ -36,6 +36,6 @@ export function createStatsRepository(config: AppConfig, db: DbService): StatsRe
       useFactory: createStatsRepository,
     },
   ],
-  exports: [StatsService],
+  exports: [StatsService, DataHealthService],
 })
 export class HistoryModule {}

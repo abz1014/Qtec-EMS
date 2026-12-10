@@ -1,5 +1,5 @@
 import sql from 'mssql';
-import { MssqlAppDb, nv, type TypedParam } from './mssql-app-db';
+import { MssqlAppDb, nv, type MssqlParam, type TypedParam } from './mssql-app-db';
 import {
   REPORT_ERROR_MAX_CHARS,
   ReportRunRepository,
@@ -53,6 +53,15 @@ const toRecord = (r: RunRow): ReportRunRecord => ({
   fileName: r.file_name,
   fileSize: r.file_size,
 });
+
+/** ` AND (requested_at, id) below the cursor` for a keyset page; pushes its two parameters. */
+function beforeSql(page: ReportPage, params: MssqlParam[]): string {
+  if (!page.before) return '';
+  params.push(page.before.requestedAt, page.before.id);
+  const at = `@p${params.length - 1}`;
+  const id = `@p${params.length}`;
+  return ` AND (r.requested_at < ${at} OR (r.requested_at = ${at} AND r.id < ${id}))`;
+}
 
 /** SQL Server report runs. Same shape as the PostgreSQL repository. */
 export class MssqlReportRunRepository extends ReportRunRepository {
@@ -110,20 +119,24 @@ export class MssqlReportRunRepository extends ReportRunRepository {
 
   async listOwn(userId: string, page: ReportPage): Promise<ReportRunRecord[]> {
     assertPage(page);
+    const params: MssqlParam[] = [userId, page.limit, page.offset];
+    const before = beforeSql(page, params);
     const rows = await this.db.query<RunRow>(
-      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.requested_by = @p1
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.requested_by = @p1${before}
         ORDER BY r.requested_at DESC, r.id DESC OFFSET @p3 ROWS FETCH NEXT @p2 ROWS ONLY`,
-      [userId, page.limit, page.offset],
+      params,
     );
     return rows.map(toRecord);
   }
 
   async listAll(page: ReportPage): Promise<ReportRunRecord[]> {
     assertPage(page);
+    const params: MssqlParam[] = [page.limit, page.offset];
+    const before = beforeSql(page, params);
     const rows = await this.db.query<RunRow>(
-      `SELECT ${RUN_COLS} ${RUN_FROM} ORDER BY r.requested_at DESC, r.id DESC
-        OFFSET @p2 ROWS FETCH NEXT @p1 ROWS ONLY`,
-      [page.limit, page.offset],
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE 1 = 1${before}
+        ORDER BY r.requested_at DESC, r.id DESC OFFSET @p2 ROWS FETCH NEXT @p1 ROWS ONLY`,
+      params,
     );
     return rows.map(toRecord);
   }
@@ -151,6 +164,17 @@ export class MssqlReportRunRepository extends ReportRunRepository {
         WHERE status IN ('queued', 'running')`,
       [nv(error.slice(0, REPORT_ERROR_MAX_CHARS)), at],
     );
+  }
+
+  async listUnfinishedBefore(cutoff: Date, limit: number): Promise<ReportRunRecord[]> {
+    assertPage({ limit, offset: 0 });
+    const rows = await this.db.query<RunRow>(
+      `SELECT TOP (@p2) ${RUN_COLS} ${RUN_FROM}
+        WHERE r.status IN ('queued', 'running') AND r.requested_at < @p1
+        ORDER BY r.requested_at, r.id`,
+      [cutoff, limit],
+    );
+    return rows.map(toRecord);
   }
 
   async purge(cutoff: Date, batch: number): Promise<number> {
