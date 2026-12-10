@@ -54,3 +54,5 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-10 | Every PR starts with a plain-English summary | owner can review | owner |
 | 2026-12-10 | No new dependency, database engine, service, CI workflow or feature area without approval | control | owner |
 | 2026-12-10 | Build a feature only when a client or sale needs it; matching PME is not a reason by itself | focus | owner |
+| 2026-12-10 | The hardware checklist (#260) becomes a general checklist for any meter model, with the PM5560 as the first example | The EMS must work with any meter, not only the PM5500 series | Owner |
+| 2026-12-10 | Runbooks go in the public repo for now | Owner choice; runbooks hold no passwords, client names or site addresses | Owner |
