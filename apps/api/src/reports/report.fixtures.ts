@@ -13,7 +13,7 @@ export function mockupModel(over: Partial<ReportModel> = {}): ReportModel {
       periodText: '1 Dec 2026 to 3 Dec 2026',
       rollupText: 'Daily',
     },
-    kpis: [{ label: 'Energy', value: '1 222', unit: 'kWh' }],
+    kpis: [{ label: 'Energy', value: '1,222', unit: 'kWh' }],
     chart: {
       kind: 'bar',
       categories: ['1 Dec', '2 Dec', '3 Dec'],
