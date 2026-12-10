@@ -5,9 +5,8 @@ import { useAuth } from '@/app/auth';
 import {
   KIOSK_CURSOR_HIDE_MS,
   KIOSK_HEARTBEAT_MS,
-  KIOSK_HEARTBEAT_ROLES,
   parseKiosk,
-  rotatePath,
+  rotateList,
   withoutKiosk,
   type KioskParams,
 } from './kioskParams';
@@ -72,7 +71,11 @@ export function useKioskRotate(active: boolean, params: KioskParams) {
   const { pathname, search } = useLocation();
   const nav = useNavigate();
   const [, , folder = '', item = ''] = pathname.split('/');
-  const list = params.rotate.map((e) => rotatePath(e, folder));
+  // Bare ids mean the folder where kiosk started, kept in a ref so it does not follow the rotation.
+  const start = useRef<string | null>(null);
+  if (!active) start.current = null;
+  else start.current ??= folder;
+  const list = rotateList(params.rotate, start.current ?? folder);
   const here = `/dashboards/${folder}/${item}`;
   const key = list.join('|');
   useEffect(() => {
@@ -87,13 +90,13 @@ export function useKioskRotate(active: boolean, params: KioskParams) {
 }
 
 /**
- * A wall display has no user activity and may rely on the live stream, which does not extend the session
- * (the API only slides the idle timer on authenticated REST calls). The viewer role asks /auth/me every
- * 10 minutes so the session survives.
+ * A wall display has no user activity. Automatic refreshes and the live stream do not extend the session
+ * (the API only slides the idle timer on calls a person makes), so in kiosk mode every signed-in role asks
+ * /auth/me every 4 minutes. This call is deliberately NOT marked as background: it is the keep-alive.
  */
 export function useKioskHeartbeat(active: boolean) {
   const { role } = useAuth();
-  const on = active && role !== null && KIOSK_HEARTBEAT_ROLES.includes(role);
+  const on = active && role !== null;
   useEffect(() => {
     if (!on) return;
     const id = setInterval(() => void api.me().catch(() => undefined), KIOSK_HEARTBEAT_MS);

@@ -2,9 +2,9 @@ import type { SessionRecord, SessionRepository, UserRepository } from '../app-db
 import { AuthService, hashToken } from './auth.service';
 
 /**
- * K4: which calls keep a session alive? A REST call goes through `authenticate` and slides the idle timer; the
- * live stream only re-checks with `isValid`, which does not. So a wall display that shows only live data is
- * not kept alive by the stream, and the kiosk page sends a /auth/me heartbeat for the viewer role.
+ * K4: which calls keep a session alive? A user REST call goes through `authenticate` and slides the idle timer.
+ * An automatic poll (`background`) and the live stream (`isValid`) do not. So the kiosk page sends a /auth/me
+ * heartbeat (a normal call) every 4 minutes.
  */
 describe('session sliding (kiosk idle path)', () => {
   const token = 'tok';
@@ -41,6 +41,11 @@ describe('session sliding (kiosk idle path)', () => {
   it('a REST call (authenticate) slides the idle timer', async () => {
     expect(await svc.authenticate(token)).not.toBeNull();
     expect(touch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a background call is validated but does not slide it', async () => {
+    expect(await svc.authenticate(token, true)).not.toBeNull();
+    expect(touch).not.toHaveBeenCalled();
   });
 
   it('the live stream re-check (isValid) does not slide it', async () => {

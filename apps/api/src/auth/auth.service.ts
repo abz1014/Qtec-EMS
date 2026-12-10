@@ -189,10 +189,15 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     return { token, user, session };
   }
 
-  /** Resolve a cookie token to user + session, sliding the idle timeout. Null when invalid. */
-  async authenticate(token: string | undefined): Promise<AuthContext | null> {
+  /**
+   * Resolve a cookie token to user + session, sliding the idle timeout. Null when invalid.
+   * `background` (an automatic poll, not a person) still validates and enforces expiry but does not slide
+   * the idle timer, so an open dashboard cannot keep a session alive for ever.
+   */
+  async authenticate(token: string | undefined, background = false): Promise<AuthContext | null> {
     const ctx = await this.resolve(token);
     if (!ctx) return null;
+    if (background) return ctx;
     const now = Date.now();
     if (now - ctx.session.lastSeenAt.getTime() >= TOUCH_EVERY_MS) {
       const expires = Math.min(

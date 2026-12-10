@@ -281,6 +281,85 @@ describe('auth e2e', () => {
       expect((await request('GET', '/devices', { cookie: token })).statusCode).toBe(401);
     });
 
+    describe('idle sliding: background polls do not count as activity', () => {
+      const fiveMinAgo = () => new Date(Date.now() - 5 * 60_000);
+      async function aged(role: Role) {
+        const { token } = await sessionFor(role);
+        const rec = await sessions.findByTokenHash(hashToken(token));
+        const seen = fiveMinAgo();
+        await sessions.touch(rec!.id, seen, new Date(Date.now() + 3_600_000));
+        return { token, seen: seen.getTime() };
+      }
+      const lastSeen = async (token: string) =>
+        (await sessions.findByTokenHash(hashToken(token)))!.lastSeenAt.getTime();
+
+      it('a background request is served but does not extend the idle timer', async () => {
+        const { token, seen } = await aged('viewer');
+        const res = await request('GET', '/devices', {
+          cookie: token,
+          headers: { 'X-Background': '1' },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(await lastSeen(token)).toBe(seen);
+      });
+
+      it('a normal request extends it', async () => {
+        const { token, seen } = await aged('viewer');
+        expect((await request('GET', '/devices', { cookie: token })).statusCode).toBe(200);
+        expect(await lastSeen(token)).toBeGreaterThan(seen);
+      });
+
+      it('a write never counts as background, whatever the header says', async () => {
+        const { token, seen } = await aged('admin');
+        // a malformed body is rejected (400) after the guard ran; only the timer matters here
+        await request('POST', '/auth/password', {
+          cookie: token,
+          headers: { ...CSRF, 'X-Background': '1' },
+          body: {},
+        });
+        expect(await lastSeen(token)).toBeGreaterThan(seen);
+      });
+
+      it('an expired session is rejected with or without the marker', async () => {
+        for (const headers of [{}, { 'X-Background': '1' }] as Record<string, string>[]) {
+          const { token } = await sessionFor('viewer');
+          const rec = await sessions.findByTokenHash(hashToken(token));
+          await sessions.touch(rec!.id, new Date(), new Date(Date.now() - 1000));
+          expect((await request('GET', '/devices', { cookie: token, headers })).statusCode).toBe(
+            401,
+          );
+        }
+      });
+
+      it('a session idle past the limit is rejected even for a background request', async () => {
+        const { token } = await sessionFor('viewer');
+        const rec = await sessions.findByTokenHash(hashToken(token));
+        await sessions.touch(
+          rec!.id,
+          new Date(Date.now() - 30 * 24 * 3_600_000),
+          new Date(Date.now() + 3_600_000),
+        );
+        const res = await request('GET', '/devices', {
+          cookie: token,
+          headers: { 'X-Background': '1' },
+        });
+        expect(res.statusCode).toBe(401);
+      });
+
+      it('CORS preflight allows the X-Background header', async () => {
+        const res = await app.inject({
+          method: 'OPTIONS',
+          url: '/api/v1/devices',
+          headers: {
+            origin: 'http://localhost:5173',
+            'access-control-request-method': 'GET',
+            'access-control-request-headers': 'x-background',
+          },
+        });
+        expect(String(res.headers['access-control-allow-headers'])).toContain('x-background');
+      });
+    });
+
     it('a disabled user loses access immediately and cannot log in', async () => {
       const u = await users.create({
         username: 'to-disable',

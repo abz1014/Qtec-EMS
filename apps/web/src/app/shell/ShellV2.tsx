@@ -134,88 +134,89 @@ export function ShellV2() {
         >
           Skip to content
         </a>
-        {kiosk.active ? (
-          <KioskChrome params={kiosk} onExit={exitKiosk} />
-        ) : (
-          <header id="topbar" className="q-noprint">
-            <Link
-              to="/dashboards/plant-energy/summary"
-              className="brand"
-              aria-label="Q-Tech EMS home"
-            >
-              <img src={logo} alt="" width={30} height={30} />
-              <span className="brand-name">Q-Tech EMS</span>
-            </Link>
-            <nav className="tabs" aria-label="Main">
-              {V2_TABS.map((t) => (
-                <NavLink
-                  key={t.tab}
-                  to={tabHref(t)}
-                  className={() => `tab${tab === t.tab ? ' active' : ''}`}
-                  aria-current={tab === t.tab ? 'page' : undefined}
-                  onMouseEnter={() => prefetchRoute(t.legacy)}
-                  onFocus={() => prefetchRoute(t.legacy)}
-                >
-                  {t.label}
-                </NavLink>
-              ))}
-            </nav>
-            <div className="tb-right">
-              {sites.length > 1 ? (
-                <select
-                  className="tb-site"
-                  aria-label="Site"
-                  value={site?.id}
-                  onChange={(e) => setSiteId(e.target.value)}
-                  style={{
-                    background: 'transparent',
-                    color: 'inherit',
-                    border: 0,
-                    font: 'inherit',
-                  }}
-                >
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.id} style={{ color: '#1a2230' }}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="tb-site">{site?.name ?? ''}</span>
-              )}
-              <AlarmAnnunciator />
-              <Link
-                to="/diagrams/comms"
-                className="tb-health"
-                title="Data health: share of active meters reporting"
-                aria-label={`${healthText}, data health`}
-              >
-                <Ico name="heart" size={16} />
-                <span>{healthText}</span>
-              </Link>
-              <Clock />
-              <Link
-                to="/setup"
-                className={`tb-btn${tab === 'setup' ? ' active' : ''}`}
-                title="Setup"
-                aria-label="Setup"
-              >
-                <Ico name="gear" />
-              </Link>
-              <UserButton />
-            </div>
-          </header>
+        {kiosk.active && (
+          <KioskChrome params={kiosk} onExit={exitKiosk}>
+            <AlarmAnnunciator />
+            <span className="tb-health" aria-label={`${healthText}, data health`}>
+              <Ico name="heart" size={16} />
+              <span>{healthText}</span>
+            </span>
+            <Clock />
+          </KioskChrome>
         )}
+        {!kiosk.active &&
+          // prettier-ignore
+          <header id="topbar" className="q-noprint">
+          <Link
+            to="/dashboards/plant-energy/summary"
+            className="brand"
+            aria-label="Q-Tech EMS home"
+          >
+            <img src={logo} alt="" width={30} height={30} />
+            <span className="brand-name">Q-Tech EMS</span>
+          </Link>
+          <nav className="tabs" aria-label="Main">
+            {V2_TABS.map((t) => (
+              <NavLink
+                key={t.tab}
+                to={tabHref(t)}
+                className={() => `tab${tab === t.tab ? ' active' : ''}`}
+                aria-current={tab === t.tab ? 'page' : undefined}
+                onMouseEnter={() => prefetchRoute(t.legacy)}
+                onFocus={() => prefetchRoute(t.legacy)}
+              >
+                {t.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="tb-right">
+            {sites.length > 1 ? (
+              <select
+                className="tb-site"
+                aria-label="Site"
+                value={site?.id}
+                onChange={(e) => setSiteId(e.target.value)}
+                style={{ background: 'transparent', color: 'inherit', border: 0, font: 'inherit' }}
+              >
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id} style={{ color: '#1a2230' }}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="tb-site">{site?.name ?? ''}</span>
+            )}
+            <AlarmAnnunciator />
+            <Link
+              to="/diagrams/comms"
+              className="tb-health"
+              title="Data health: share of active meters reporting"
+              aria-label={`${healthText}, data health`}
+            >
+              <Ico name="heart" size={16} />
+              <span>{healthText}</span>
+            </Link>
+            <Clock />
+            <Link
+              to="/setup"
+              className={`tb-btn${tab === 'setup' ? ' active' : ''}`}
+              title="Setup"
+              aria-label="Setup"
+            >
+              <Ico name="gear" />
+            </Link>
+            <UserButton />
+          </div>
+        </header>}
         <div id="body" data-bg={bodyBackground(route)}>
-          {!kiosk.active && (
-            <aside id="library" aria-label="Library">
-              {showLib && route && (
-                <Suspense fallback={null}>
-                  <LibraryV2 route={route} onCollapsed={setLib} />
-                </Suspense>
-              )}
-            </aside>
-          )}
+          <aside id="library" aria-label="Library">
+            {showLib && !kiosk.active && route && (
+              <Suspense fallback={null}>
+                <LibraryV2 route={route} onCollapsed={setLib} />
+              </Suspense>
+            )}
+          </aside>
           <main id="content" tabIndex={-1}>
             <div className={route ? 'view' : 'ems-legacy'}>
               <Suspense fallback={<RouteSkeleton />}>
