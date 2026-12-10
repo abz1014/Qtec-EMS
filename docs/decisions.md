@@ -59,3 +59,7 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-10 | Keep the demand speed fix, L5.2b work and drafts #250, #252, #257 until Wave 5 restarts | Wave 5 paused | owner |
 | 2026-12-10 | Worker cap raised from 1 to 2 | speed | owner |
 | 2026-12-10 | Every PR gets 2 independent reviewers before it is offered for merge | quality | owner |
+| 2026-12-10 | Wave 5 reports restarted before the hardware test; X4.5a, X4.5b, B4.3b and K4 approved; A4 gadgets stay on hold | demo ready right after the hardware test | owner |
+| 2026-12-10 | X4.1, X4.3 and X4.7 wait for the hardware test | old device screen shows tags needed during the test | owner |
+| 2026-12-10 | PDF reports show Urdu text later, when a client needs it | needs a new font and library | owner |
+| 2026-12-10 | A missing reading is an empty cell in Excel exports, a dash in PDF and on screen | Excel SUM and AVERAGE stay correct | owner |
