@@ -325,8 +325,19 @@ export interface AlarmListFilter {
   /** Bounds on `last_pickup_at`. */
   from?: Date;
   to?: Date;
-  /** Keyset position: the last item of the previous page (`lastPickupKey` wins over `lastPickupAt` when present). */
-  after?: { lastPickupAt: Date; lastPickupKey?: string; id: string };
+  /**
+   * Bounds on `started_at` (`startedFrom` inclusive, `startedTo` exclusive). Either one switches the list to
+   * started order: `ORDER BY started_at DESC, id DESC` with the keyset on (started_at, id), so a re-armed alarm
+   * (its last pick-up moves) can never be skipped or repeated while paging. `alarm_site_started_idx` serves it.
+   */
+  startedFrom?: Date;
+  startedTo?: Date;
+  /**
+   * Keyset position: the last item of the previous page (`lastPickupKey` wins over `lastPickupAt` when present).
+   * In started order the position is `startedKey` (microsecond exact, from `next`), or `lastPickupAt` read as the
+   * `started_at` of the last item when absent.
+   */
+  after?: { lastPickupAt: Date; lastPickupKey?: string; startedKey?: string; id: string };
   /** 1 .. ALARM_LIST_MAX (default 25). */
   limit?: number;
   /** Clock for shelved and recent; default `new Date()`. */
@@ -336,7 +347,7 @@ export interface AlarmListFilter {
 export interface AlarmListPage {
   items: AlarmInstanceRecord[];
   /** Pass back as `after`; null on the last page. */
-  next: { lastPickupAt: Date; lastPickupKey: string; id: string } | null;
+  next: { lastPickupAt: Date; lastPickupKey: string; startedKey: string; id: string } | null;
 }
 
 export interface AlarmTransitionRecord {
@@ -549,6 +560,16 @@ export interface SqlDialect {
 
 /** The expression the list is ordered and paged on. */
 export const PICKUP_TS = 'COALESCE(a.last_pickup_at, a.started_at)';
+/** The expression of the started order (`startedFrom` / `startedTo`). */
+export const STARTED_TS = 'a.started_at';
+
+/** True when the filter asks for started order. */
+export const isStartedOrder = (f: AlarmListFilter): boolean =>
+  f.startedFrom !== undefined || f.startedTo !== undefined;
+
+/** ORDER BY of the list for a filter. */
+export const alarmOrderBy = (f: AlarmListFilter): string =>
+  isStartedOrder(f) ? `${STARTED_TS} DESC, a.id DESC` : `${PICKUP_TS} DESC, a.id DESC`;
 
 /** Escapes LIKE wildcards (the escape character is backslash). */
 export const likeEscape = (s: string): string => s.replace(/[\\%_[]/g, (c) => `\\${c}`);
@@ -611,6 +632,8 @@ export function buildAlarmWhere(
     f.from ?? (f.view === 'recent' ? new Date(now.getTime() - RECENT_WINDOW_MS) : undefined);
   if (from) where.push(`${PICKUP_TS} >= ${add(from)}`);
   if (f.to) where.push(`${PICKUP_TS} < ${add(f.to)}`);
+  if (f.startedFrom) where.push(`${STARTED_TS} >= ${add(f.startedFrom)}`);
+  if (f.startedTo) where.push(`${STARTED_TS} < ${add(f.startedTo)}`);
 
   let joinRule = false;
   const q = f.q?.trim();
@@ -621,7 +644,14 @@ export function buildAlarmWhere(
       `(LOWER(a.device_id) LIKE ${like} ESCAPE '\\' OR LOWER(a.tag_key) LIKE ${like} ESCAPE '\\' OR LOWER(r.name) LIKE ${like} ESCAPE '\\')`,
     );
   }
-  if (f.after) {
+  if (f.after && isStartedOrder(f)) {
+    const t = f.after.startedKey ? d.tsParam(add(f.after.startedKey)) : add(f.after.lastPickupAt);
+    // `<= t` is redundant with the pair below but lets the planner bound the index range at the cursor
+    where.push(
+      `${STARTED_TS} <= ${t}`,
+      `(${STARTED_TS} < ${t} OR (${STARTED_TS} = ${t} AND a.id < ${add(f.after.id)}))`,
+    );
+  } else if (f.after) {
     const t = f.after.lastPickupKey
       ? d.tsParam(add(f.after.lastPickupKey))
       : add(f.after.lastPickupAt);
@@ -635,7 +665,7 @@ export const alarmSelectCols = (
   d: SqlDialect,
 ): string => `a.id, a.site_id, a.rule_id, a.rule_revision, a.kind, a.level, a.category, a.device_id,
   a.tag_key, a.priority, a.state, a.started_at, COALESCE(a.last_pickup_at, a.started_at) AS last_pickup_at,
-  ${d.tsKey(PICKUP_TS)} AS last_pickup_key, a.cleared_at, a.last_value, a.threshold, a.unit, a.direction, a.detail, a.extreme_value, a.extreme_at,
+  ${d.tsKey(PICKUP_TS)} AS last_pickup_key, ${d.tsKey(STARTED_TS)} AS started_key, a.cleared_at, a.last_value, a.threshold, a.unit, a.direction, a.detail, a.extreme_value, a.extreme_at,
   a.extreme_phase, a.acknowledged_at, a.acknowledged_by, a.ack_note, a.shelved_until, a.shelved_by, a.shelve_note,
   a.suppressed, a.incident_id, a.chattering, a.revision`;
 
@@ -655,6 +685,7 @@ export interface AlarmRow {
   started_at: Date;
   last_pickup_at: Date;
   last_pickup_key: string;
+  started_key: string;
   cleared_at: Date | null;
   last_value: number | null;
   threshold: number | null;

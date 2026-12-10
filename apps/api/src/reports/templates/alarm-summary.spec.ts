@@ -1,11 +1,6 @@
 import { ReportModelSchema } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
-import {
-  ALARM_LIST_CAP,
-  ALARM_MAX_PAGES,
-  alarmStateText,
-  alarmSummaryTemplate,
-} from './alarm-summary';
+import { ALARM_LIST_CAP, alarmStateText, alarmSummaryTemplate } from './alarm-summary';
 import type { AlarmPage, AlarmRow, ReportDataPorts } from './report-scope';
 import { NOW, never, params, snapshot, unusedPorts } from './scope.fixtures';
 
@@ -41,7 +36,12 @@ function makePorts(
       queries.push(q);
       signals.push(signal);
       const i = q.after === null ? 0 : (q.after as number);
-      const out: AlarmPage = { items: pages[i] ?? [], next: i + 1 < pages.length ? i + 1 : null };
+      // like the repository: only alarms that started in [from, to)
+      const items = (pages[i] ?? []).filter((a) => {
+        const t = a.startedAt.getTime();
+        return t >= q.from.getTime() && t < q.to.getTime();
+      });
+      const out: AlarmPage = { items, next: i + 1 < pages.length ? i + 1 : null };
       return Promise.resolve(out);
     },
     ...over,
@@ -184,7 +184,24 @@ describe('Alarm Summary template', () => {
     expect(small.notes.join(' ')).not.toMatch(/Showing the first/);
   });
 
-  it('reads every page and passes the signal and the period start to each query', async () => {
+  it('asks only for alarms started in the period, so one started before it and still active is left out', async () => {
+    const ports = makePorts([
+      [
+        alarm({ priority: 'high', state: 'active', startedAt: at('2026-11-20T10:00:00+05:00') }), // before, still active
+        alarm({ priority: 'high', state: 'active', startedAt: at('2026-12-02T10:00:00+05:00') }),
+      ],
+    ]);
+    const m = await run(ports);
+    expect(m.kpis.map((k) => [k.label, k.value]).slice(0, 3)).toEqual([
+      ['Alarms raised', '1'],
+      ['High priority', '1'],
+      ['Still active', '1'],
+    ]);
+    expect(ports.queries[0]?.from.toISOString()).toBe('2026-11-30T19:00:00.000Z');
+    expect(ports.queries[0]?.to.toISOString()).toBe('2026-12-03T19:00:00.000Z');
+  });
+
+  it('reads every page and passes the signal and the period to each query', async () => {
     const pages = [[alarm()], [alarm({ priority: 'high' })], [alarm({ priority: 'low' })]];
     const ports = makePorts(pages);
     const ctl = new AbortController();
@@ -192,6 +209,9 @@ describe('Alarm Summary template', () => {
     expect(m.kpis[0]?.value).toBe('3');
     expect(ports.queries.map((q) => q.after)).toEqual([null, 1, 2]);
     expect(ports.queries.every((q) => q.from.toISOString() === '2026-11-30T19:00:00.000Z')).toBe(
+      true,
+    );
+    expect(ports.queries.every((q) => q.to.toISOString() === '2026-12-03T19:00:00.000Z')).toBe(
       true,
     );
     expect(ports.signals.every((s) => s === ctl.signal)).toBe(true);
@@ -232,14 +252,12 @@ describe('Alarm Summary template', () => {
     expect(none.queries).toHaveLength(0);
   });
 
-  it('gives a readable error instead of reading without end', async () => {
-    const forever = makePorts([], {
-      alarmPage: () => Promise.resolve({ items: [alarm()], next: 1 }),
-    });
-    const err = await run(forever).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ReportError);
-    expect((err as Error).message).toMatch(/too many alarms/);
-    expect(ALARM_MAX_PAGES).toBe(50);
+  it('reads as many pages as the period holds, with no page cap', async () => {
+    const pages = Array.from({ length: 120 }, () => [alarm()]);
+    const ports = makePorts(pages);
+    const m = await run(ports);
+    expect(m.kpis[0]?.value).toBe('120');
+    expect(ports.queries).toHaveLength(120);
   });
 
   it('rejects promptly when the run is aborted, whichever query is pending', async () => {

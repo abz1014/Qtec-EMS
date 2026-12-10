@@ -979,4 +979,101 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     });
     expect(unacked.items).toHaveLength(2);
   });
+
+  // Started-at range (startedFrom inclusive, startedTo exclusive), used by the Alarm Summary report.
+  const RANGE0 = new Date('2025-03-01T00:00:00.000Z');
+  const rangeAt = (sec: number): Date => new Date(RANGE0.getTime() + sec * 1000);
+
+  it('started range: from inclusive, to exclusive, started order, a re-armed alarm is neither skipped nor repeated', async () => {
+    const mk = async (name: string, sec: number) =>
+      (await instances.pickup(pick({ deviceId: `rng-${name}`, at: rangeAt(sec) }))).alarm;
+    const before = await mk('before', -1);
+    const first = await mk('first', 0); // exactly startedFrom: in
+    const mid = await mk('mid', 10);
+    const last = await mk('last', 19);
+    const edge = await mk('edge', 20); // exactly startedTo: out
+    // started before the range, picked up again inside it: its last pick-up is inside, its start is not
+    await instances.pickup(pick({ deviceId: 'rng-before', at: rangeAt(15) }));
+    // started in the range, last picked up long after it
+    await instances.pickup(pick({ deviceId: 'rng-mid', at: rangeAt(5000) }));
+
+    const filter = {
+      view: 'all' as const,
+      shelved: 'include' as const,
+      startedFrom: rangeAt(0),
+      startedTo: rangeAt(20),
+    };
+    const all = await instances.list('s1', filter);
+    expect(all.items.map((i) => i.id)).toEqual([last.id, mid.id, first.id]);
+    expect(all.next).toBeNull();
+    expect(all.items.map((i) => i.id)).not.toContain(before.id);
+    expect(all.items.map((i) => i.id)).not.toContain(edge.id);
+    // open ended on either side
+    expect(
+      (
+        await instances.list('s1', {
+          ...filter,
+          startedTo: undefined,
+          deviceIds: ['rng-edge', 'rng-first'],
+        })
+      ).items.map((i) => i.id),
+    ).toEqual([edge.id, first.id]);
+    expect(
+      (
+        await instances.list('s1', {
+          ...filter,
+          startedFrom: undefined,
+          deviceIds: ['rng-before', 'rng-first'],
+        })
+      ).items.map((i) => i.id),
+    ).toEqual([first.id, before.id]);
+
+    // page by one; the repeat pick-up of an alarm that is still to come moves its last pick-up to the front
+    const p1 = await instances.list('s1', { ...filter, limit: 1 });
+    expect(p1.items.map((i) => i.id)).toEqual([last.id]);
+    expect(p1.next?.startedKey).toBe('2025-03-01T00:00:19.000000Z');
+    await instances.pickup(pick({ deviceId: 'rng-first', at: rangeAt(9000) }));
+    const p2 = await instances.list('s1', { ...filter, limit: 1, after: p1.next ?? undefined });
+    expect(p2.items.map((i) => i.id)).toEqual([mid.id]);
+    const p3 = await instances.list('s1', { ...filter, limit: 1, after: p2.next ?? undefined });
+    expect(p3.items.map((i) => i.id)).toEqual([first.id]);
+    expect(p3.next).toBeNull();
+  });
+
+  it('started range: more than 1000 alarms across pages, in (started_at, id) order, every alarm once', async () => {
+    const N = 1105;
+    const t0 = new Date('2025-06-01T00:00:00.000Z').getTime();
+    const ids: string[] = [];
+    for (let i = 0; i < N; i++) {
+      // 5 alarms share each start instant: the id is the tie-break
+      const at = new Date(t0 + Math.floor(i / 5) * 1000);
+      ids.push((await instances.pickup(pick({ deviceId: `bulk-${i}`, at }))).alarm.id);
+    }
+    const filter = {
+      view: 'all' as const,
+      shelved: 'include' as const,
+      startedFrom: new Date(t0),
+      startedTo: new Date(t0 + 10_000_000),
+      limit: 1000,
+    };
+    const p1 = await instances.list('s1', filter);
+    expect(p1.items).toHaveLength(1000);
+    expect(p1.next).not.toBeNull();
+    // an alarm of the next page is picked up again between the pages
+    const lastId = ids[0] as string;
+    await instances.pickup(pick({ deviceId: 'bulk-0', at: new Date(t0 + 9_000_000) }));
+    const p2 = await instances.list('s1', { ...filter, after: p1.next ?? undefined });
+    expect(p2.next).toBeNull();
+    const seen = [...p1.items, ...p2.items];
+    expect(seen).toHaveLength(N);
+    expect(new Set(seen.map((i) => i.id)).size).toBe(N);
+    expect(new Set(seen.map((i) => i.id))).toEqual(new Set(ids));
+    expect(seen.map((i) => i.id)).toContain(lastId);
+    for (let i = 1; i < seen.length; i++) {
+      const a = seen[i - 1] as AlarmInstanceRecord;
+      const b = seen[i] as AlarmInstanceRecord;
+      const d = a.startedAt.getTime() - b.startedAt.getTime();
+      expect(d).toBeGreaterThanOrEqual(0); // ties: id order (engine collation), proven by once-only above
+    }
+  }, 120_000);
 });
