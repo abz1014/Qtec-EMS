@@ -7,6 +7,7 @@ import {
   EnergyUsageReportDocSchema,
   REPORT_SCHEMA_VERSION,
   ServerReportDocSchema,
+  type ServerReportDoc,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   type LibraryKind,
@@ -29,8 +30,27 @@ interface DocValidator {
 function parseReportDoc(d: unknown): ReturnType<DocValidator['parse']> {
   const server = (d as { template?: unknown } | null)?.template !== 'energy_usage';
   const r = server ? ServerReportDocSchema.safeParse(d) : EnergyUsageReportDocSchema.safeParse(d);
-  return r.success ? { success: true, data: r.data } : { success: false, error: r.error };
+  if (!r.success) return { success: false, error: r.error };
+  if (server) {
+    const doc = r.data as ServerReportDoc;
+    const bad = (path: string, message: string) => ({
+      success: false as const,
+      error: { issues: [{ path: [path], message }] },
+    });
+    if (doc.template !== doc.params.template) return bad('template', 'must match params.template');
+    const keys = Object.keys(doc.params.options);
+    if (
+      keys.length > MAX_OPTION_KEYS ||
+      JSON.stringify(doc.params.options).length > MAX_OPTION_CHARS
+    )
+      return bad('params.options', 'is too large');
+  }
+  return { success: true, data: r.data };
 }
+
+/** Template extras are a few small settings; a stored run never needs more. */
+const MAX_OPTION_KEYS = 20;
+const MAX_OPTION_CHARS = 2000;
 
 /**
  * One validator per library kind; the Record type makes a new kind fail to compile until it is registered.

@@ -54,12 +54,22 @@ export const REPORT_SERVICE_DOWN =
 
 /**
  * What the page says when a preview fails. A refusal the server explains (429 already running, 422 too large,
- * 400) shows the server's own words; anything else is the plain "did not answer" line.
+ * 403 role) shows the server's own words (400 is a request the page built wrongly: the generic line); anything else is the plain "did not answer" line.
  */
 export function reportErrorText(e: unknown): string {
-  if (e instanceof ApiError && [400, 422, 429].includes(e.status) && e.body?.message) {
+  if (e instanceof ApiError && [403, 422, 429].includes(e.status) && e.body?.message) {
     const m = e.body.message;
     return typeof m === 'string' ? m : REPORT_SERVICE_DOWN;
   }
   return REPORT_SERVICE_DOWN;
 }
+
+/** What the API accepts in one request body (Fastify's 1 MiB), less room for the envelope around the document. */
+export const SAVE_LIMIT_BYTES = 1_000_000;
+
+export const REPORT_TOO_LARGE_TO_SAVE =
+  'This report is too large to save; shorten the period or select fewer meters.';
+
+/** True when the saved item would exceed the API body limit. */
+export const tooLargeToSave = (body: unknown): boolean =>
+  new TextEncoder().encode(JSON.stringify(body)).length > SAVE_LIMIT_BYTES;

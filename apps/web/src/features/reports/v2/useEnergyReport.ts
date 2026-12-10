@@ -63,19 +63,20 @@ export function useReportCost(
     retry: false,
   });
   const data = res.data;
+  const isError = res.isError;
   const na = q === 'na';
   const pending = !na && (q === null || res.isPending);
   return useMemo((): CostTile => {
     if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
-    if (!data) return { state: 'unset' };
+    if (isError || !data) return { state: 'error' };
     if (data.configured && data.totals.total !== null)
       return { state: 'value', total: data.totals.total, note: '' };
     const sample = data.sample?.totals.total;
     if (!data.configured && sample != null)
       return { state: 'value', total: sample, note: 'example tariff' };
     return { state: 'unset' };
-  }, [na, pending, data]);
+  }, [na, pending, data, isError]);
 }
 
 /**
@@ -191,8 +192,12 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [run, doc, factor, cost, overlap, failed, refetch]);
 }
 
-/** The cost a run stores with it: its total at the rates of the day it was made. Unknown while loading or for unassigned meters (omitted). */
+/**
+ * The cost a run stores with it: its total at the rates of the day it was made. Omitted (so a reopened run
+ * recomputes) while loading, for unassigned meters, when the cost call failed, and for an "example tariff" figure.
+ */
 export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
+  if (tile.state === 'value' && tile.note === 'example tariff') return undefined;
   if (tile.state === 'value')
     return { totalPkr: tile.total, partial: false, computedAt: toSiteIso(now) };
   if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };

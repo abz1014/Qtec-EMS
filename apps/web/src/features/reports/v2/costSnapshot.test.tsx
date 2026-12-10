@@ -59,7 +59,7 @@ const baseDoc = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function open(doc: unknown, costTotal: number) {
+function open(doc: unknown, costTotal: number, costStatus = 200) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -86,6 +86,8 @@ function open(doc: unknown, costTotal: number) {
           retired: [],
         });
       // the tariff changed since the run was saved: today's cost is a different figure
+      if (p.endsWith('/cost') && costStatus !== 200)
+        return new Response('{}', { status: costStatus });
       if (p.endsWith('/cost')) return json({ configured: true, totals: { total: costTotal } });
       return json({});
     }),
@@ -122,6 +124,19 @@ describe('Energy Usage cost snapshot (B5.6a)', () => {
     const tile = (await screen.findByText('Energy cost')).closest('.rep-kpi')!;
     await vi.waitFor(() => expect(tile.textContent).toContain('99,999'));
     expect(tile.textContent).toContain('current tariff rates');
+  });
+
+  it('a failed cost call shows an error tile, never "no tariff"', async () => {
+    open(baseDoc, 0, 503);
+    const tile = (await screen.findByText('Energy cost')).closest('.rep-kpi')!;
+    await vi.waitFor(() => expect(tile.textContent).toContain('Cost could not be loaded'));
+    expect(tile.textContent).not.toContain('Set tariff');
+  });
+
+  it('an example-tariff figure and a failed cost call are not stored with the run', () => {
+    const at = Date.parse('2026-12-08T13:48:00Z');
+    expect(costSnapshot({ state: 'value', total: 10, note: 'example tariff' }, at)).toBeUndefined();
+    expect(costSnapshot({ state: 'error' }, at)).toBeUndefined();
   });
 
   it('what a run stores: the figure, a null when no tariff is set, nothing while unknown', () => {

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ReportParamsSchema } from '@qtech-ems/contracts';
 import { ApiError } from '@/shared/api/client';
-import { REPORT_SERVICE_DOWN, reportErrorText, reportParams } from './api';
+import {
+  REPORT_SERVICE_DOWN,
+  SAVE_LIMIT_BYTES,
+  reportErrorText,
+  reportParams,
+  tooLargeToSave,
+} from './api';
 import { templateById } from './templates';
 import type { RunParams } from './useEnergyReport';
 
@@ -50,6 +56,16 @@ describe('report error text', () => {
     expect(
       reportErrorText(api(422, 'This report is too large to preview. Shorten the period.')),
     ).toMatch(/too large/);
+  });
+  it('shows the server words for 403, and the generic report-service line for 400', () => {
+    expect(reportErrorText(api(403, 'Your role cannot run reports'))).toBe(
+      'Your role cannot run reports',
+    );
+    expect(reportErrorText(api(400, 'sources.0.id: Too small'))).toBe(REPORT_SERVICE_DOWN);
+  });
+  it('measures a save body against the API limit', () => {
+    expect(tooLargeToSave({ doc: 'x' })).toBe(false);
+    expect(tooLargeToSave({ doc: 'x'.repeat(SAVE_LIMIT_BYTES) })).toBe(true);
   });
   it('says the service did not answer for anything else', () => {
     expect(reportErrorText(api(503, 'down'))).toBe(REPORT_SERVICE_DOWN);

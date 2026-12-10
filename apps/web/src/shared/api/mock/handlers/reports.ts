@@ -101,7 +101,12 @@ export const reportsHandler: MockHandler = ({ path, method, body }) => {
   if (!hasPermission(user.role, 'reports.run'))
     return err(403, 'Forbidden', 'Your role cannot run reports');
   const sw = switchValue();
-  if (sw === 'busy') return err(429, 'Too Many Requests', PREVIEW_USER_BUSY_TEXT);
+  if (sw === 'busy') {
+    // Like the API: a 429 says when to try again (2 s here, so a test waits briefly).
+    const res = err(429, 'Too Many Requests', PREVIEW_USER_BUSY_TEXT);
+    res.headers.set('Retry-After', '2');
+    return res;
+  }
   if (sw === 'big') return err(422, 'Unprocessable Entity', PREVIEW_TOO_LARGE_TEXT);
   if (sw === 'down') return err(503, 'Service Unavailable', 'The report service is not available');
   const parsed = ReportPreviewRequestSchema.safeParse(body);

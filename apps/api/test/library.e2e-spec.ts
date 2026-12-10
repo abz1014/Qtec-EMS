@@ -246,6 +246,11 @@ describe('library e2e', () => {
     expect(ok.body.doc.model.table.rows[1]).toEqual(['02 Dec', null]);
     expect((await post({ ...run, template: 'energy_usage' })).status).toBe(400);
     expect((await post({ ...run, template: 'nope' })).status).toBe(400);
+    // the stored template must be the template the params were built for
+    expect((await post({ ...run, template: 'co2' })).status).toBe(400);
+    expect(
+      (await post({ ...run, params: { ...run.params, options: { x: 'y'.repeat(3000) } } })).status,
+    ).toBe(400);
     expect((await post({ ...run, model: { ...model, chart: { kind: 'pie' } } })).status).toBe(400);
     expect(
       (await post({ ...run, params: { ...run.params, period: 'custom', to: undefined } })).status,

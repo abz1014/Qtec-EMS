@@ -6,6 +6,7 @@ import { parseV2Route } from '@/app/shell/librarySpec';
 import { toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
 import { downloadText } from './export';
+import { REPORT_TOO_LARGE_TO_SAVE, tooLargeToSave } from './api';
 import { toSiteIso } from '@/features/energy/model';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
@@ -33,6 +34,8 @@ const memory = new Map<string, FormState>();
 let runSeq = 0;
 
 interface Run extends RunParams {
+  /** The template this run was started for: a run is shown only under it. */
+  tplId: string;
   saveAfter: boolean;
   /** Shown with the report, e.g. the hourly fallback. */
   notice: string | null;
@@ -63,6 +66,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
   const savedFor = useRef(0);
+  const [tooBig, setTooBig] = useState(false);
   // Save was asked for (the card's Save button, or the button before the cost answered): done once the cost is known.
   const [wanted, setWanted] = useState(run.saveAfter);
   const doc = rep.state === 'ready' ? rep.doc : null;
@@ -74,14 +78,17 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     if (!doc) return;
     savedFor.current = run.id;
     const cost = costTile ? costSnapshot(costTile, Date.now()) : undefined;
-    create.mutate({
-      kind: 'report',
-      scope: 'private',
+    const body = {
+      kind: 'report' as const,
+      scope: 'private' as const,
       siteId,
       name: saveName(tpl, run.preset, run.from, run.to),
       folder: tpl.title,
       doc: cost ? { ...doc, cost } : doc,
-    });
+    };
+    const big = tooLargeToSave(body);
+    setTooBig(big);
+    if (!big) create.mutate(body);
   };
   useEffect(() => {
     if (!doc || !costKnown || !wanted || !mayStore || savedFor.current === run.id) return;
@@ -128,6 +135,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
           mayStore,
           { ...create, isPending: create.isPending || (wanted && !costKnown) },
           () => (costKnown ? save() : setWanted(true)),
+          tooBig,
         ),
         onCsv: () => downloadText(reportFileName(doc), reportCsv(doc)),
       }}
@@ -140,16 +148,19 @@ function saveControls(
   mayStore: boolean,
   create: { isError: boolean; isSuccess: boolean; isPending: boolean },
   save: () => void,
+  tooBig = false,
 ) {
   const status = !mayStore
     ? 'Not saved: your role cannot save reports.'
-    : create.isError
-      ? 'This run could not be saved.'
-      : create.isSuccess
-        ? 'Saved to Saved Reports.'
-        : create.isPending
-          ? 'Saving…'
-          : null;
+    : tooBig
+      ? REPORT_TOO_LARGE_TO_SAVE
+      : create.isError
+        ? 'This run could not be saved.'
+        : create.isSuccess
+          ? 'Saved to Saved Reports.'
+          : create.isPending
+            ? 'Saving…'
+            : null;
   return (
     <>
       {status && (
@@ -178,6 +189,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
   const savedFor = useRef(0);
+  const [tooBig, setTooBig] = useState(false);
   const ready = rep.state === 'ready' ? rep : null;
 
   const save = () => {
@@ -190,14 +202,17 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
       generatedAt: ready.model.generatedAt,
       generatedBy: ready.model.generatedBy || (me?.user.displayName ?? 'Unknown'),
     };
-    create.mutate({
-      kind: 'report',
-      scope: 'private',
+    const body = {
+      kind: 'report' as const,
+      scope: 'private' as const,
       siteId,
       name: saveName(tpl, run.preset, run.from, run.to),
       folder: tpl.title,
       doc,
-    });
+    };
+    const big = tooLargeToSave(body);
+    setTooBig(big);
+    if (!big) create.mutate(body);
   };
   useEffect(() => {
     if (!ready || !run.saveAfter || !mayStore || savedFor.current === run.id) return;
@@ -229,7 +244,9 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   if (!ready || !view)
     return (
       <div className="rep-loading" role="status" aria-busy="true">
-        Generating report…
+        {rep.state === 'loading' && rep.waiting
+          ? 'Waiting for your previous preview to finish…'
+          : 'Generating report…'}
       </div>
     );
   return (
@@ -238,7 +255,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },
-        save: saveControls(mayStore, create, save),
+        save: saveControls(mayStore, create, save, tooBig),
         onCsv: () =>
           downloadText(
             `${tpl.slug}-${toSiteIso(run.from).slice(0, 10)}.csv`,
@@ -285,6 +302,7 @@ export function ReportsEntry() {
     setMessage(null);
     setRun({
       id: ++runSeq,
+      tplId: tpl.id,
       now: t,
       selection: [...form.sel],
       preset: form.preset,
@@ -300,7 +318,9 @@ export function ReportsEntry() {
     });
   };
 
-  if (run) {
+  // A run belongs to the template it was started for: after a template switch it is never shown (the reset
+  // effect above clears it a render later).
+  if (run && run.tplId === tpl.id) {
     const back = () => setRun(null);
     return (
       <div className="rep-page">

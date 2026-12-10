@@ -113,7 +113,9 @@ export type CostTile =
   | { state: 'unset' }
   /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
-  | { state: 'loading' };
+  | { state: 'loading' }
+  /** The cost service did not answer: unknown, never "no tariff". */
+  | { state: 'error' };
 
 const sumOrNull = (xs: (number | null)[]): number | null => {
   const some = xs.filter((x): x is number => x !== null);
@@ -169,7 +171,9 @@ export function energyView(
               ? 'Set tariff in Setup'
               : cost.state === 'na'
                 ? 'Not available for unassigned meters'
-                : '',
+                : cost.state === 'error'
+                  ? 'Cost could not be loaded'
+                  : '',
         },
     {
       l: 'Carbon',

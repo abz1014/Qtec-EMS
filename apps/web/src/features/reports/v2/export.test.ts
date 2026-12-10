@@ -39,6 +39,13 @@ function moduleGraph(entry: string): Set<string> {
   return seen;
 }
 
+describe('mock API bundle', () => {
+  it('reaches no .css file from the mock entry (it must stay loadable without the app styles)', () => {
+    const files = [...moduleGraph(resolve(SRC, 'shared/api/mock/index.ts'))];
+    expect(files.filter((f) => f.endsWith('.css'))).toEqual([]);
+  });
+});
+
 describe('v2 reports export helper', () => {
   it('downloads a UTF-8 BOM file under the given name', () => {
     const click = vi.fn();

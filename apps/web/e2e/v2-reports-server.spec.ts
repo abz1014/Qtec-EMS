@@ -147,6 +147,39 @@ test('a refusal from the server is shown in its own words, and Try again works',
   await expect(page.getByRole('article', { name: 'Power Factor Report' })).toBeVisible();
 });
 
+test('a 429 is retried once after Retry-After with a wait line, and a second refusal shows the server text', async ({
+  page,
+}) => {
+  await open(page, '/reports/power-factor');
+  await page.evaluate((k) => localStorage.setItem(k, 'busy'), SWITCH);
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByText('Waiting for your previous preview to finish…')).toBeVisible();
+  // the earlier preview finished meanwhile: the one automatic retry succeeds
+  await page.evaluate((k) => localStorage.removeItem(k), SWITCH);
+  await expect(page.getByRole('article', { name: 'Power Factor Report' })).toBeVisible();
+  // still busy at the retry: the server's words
+  await page.getByRole('button', { name: 'Back to parameters' }).click();
+  await page.evaluate((k) => localStorage.setItem(k, 'busy'), SWITCH);
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByRole('alert')).toContainText('You already have a preview running.');
+});
+
+test('switching template after an Energy Usage run shows the new template parameters and asks for no preview', async ({
+  page,
+}) => {
+  await open(page, '/reports/energy-usage');
+  await countPreviews(page);
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByRole('article', { name: 'Energy Usage Report' })).toBeVisible();
+  await page
+    .getByRole('link', { name: /Demand \/ MDI Preview/ })
+    .first()
+    .click();
+  await expect(page.getByRole('button', { name: 'Generate report' })).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(0);
+  expect(await previews(page)).toBe(0);
+});
+
 test('when the report service does not answer the page says so', async ({ page }) => {
   await open(page, '/reports/data-health');
   await page.evaluate((k) => localStorage.setItem(k, 'down'), SWITCH);
@@ -157,7 +190,7 @@ test('when the report service does not answer the page says so', async ({ page }
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
-test('an Energy Usage run is saved with its cost, and the saved run shows that cost', async ({
+test('an Energy Usage run on the example tariff is saved without a cost figure (it is recomputed on reopen)', async ({
   page,
 }) => {
   await open(page, '/reports/energy-usage');
@@ -177,8 +210,8 @@ test('an Energy Usage run is saved with its cost, and the saved run shows that c
     };
     return full.doc.cost ?? null;
   });
-  expect(cost).not.toBeNull();
-  expect(cost!.computedAt).toMatch(/\+05:00$/);
+  // the demo has no tariff set: the example figure on screen is never stored as the run's cost
+  expect(cost).toBeNull();
 });
 
 for (const [label, size] of [
