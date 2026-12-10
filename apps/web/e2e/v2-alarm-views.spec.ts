@@ -138,7 +138,7 @@ test.describe('saved alarm views', () => {
     await seedView(page, 'seed-a', 'Several kinds', {
       view: 'recent',
       kind: ['comm_loss', 'stale'],
-      shelved: 'only',
+      shelved: 'include',
     });
     await page.goto(`/alarms/views/seed-a?${Q}`);
     const notes = page.locator('.alarms-notes');

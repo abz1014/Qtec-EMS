@@ -340,6 +340,45 @@ function rowMenu(id: string, item: string) {
   return screen.getByRole('menuitem', { name: new RegExp(`^${item}`) });
 }
 
+describe('?source= pre-applies the Sources filter (L5.1)', () => {
+  const deviceFilters = () =>
+    calls.filter((c) => c.path === '/alarms').map((c) => c.query.get('deviceId'));
+  // While the hierarchy loads the list holds on "nothing" (never on every alarm); then it settles on the meters.
+  const settledOn = async (ids: string) => {
+    await waitFor(() => expect(deviceFilters().at(-1)).toBe(ids));
+    expect(deviceFilters().every((d) => d !== null)).toBe(true);
+  };
+
+  it('a meter id filters the list to that meter, and never asks for the whole site', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await settledOn('mtr-10');
+    expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri');
+  });
+
+  it('a retired meter picked alone shows its own alarms; with another meter it is left out', async () => {
+    boot('operator', '/alarms/active?source=mtr-9');
+    await settledOn('mtr-9');
+  });
+
+  it('a retired meter among several is not counted', async () => {
+    boot('operator', '/alarms/active?source=mtr-9,mtr-10');
+    await settledOn('mtr-10');
+  });
+
+  it('an unknown source matches nothing, never everything', async () => {
+    boot('operator', '/alarms/active?source=nope');
+    await screen.findByText('No alarms match the current filters.');
+    expect(deviceFilters().every((d) => d === '__none__')).toBe(true);
+  });
+
+  it('without ?source= there is no device filter and More filters is not highlighted', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    expect(deviceFilters().every((d) => d === null)).toBe(true);
+    expect(screen.getByRole('button', { name: 'More filters' })).not.toHaveClass('pri');
+  });
+});
+
 describe('shelve (B2.6b)', () => {
   it('an operator shelves for 30 min with a note: the row leaves Active, the counts drop, the chip lists it, unshelve brings it back', async () => {
     boot('operator', '/alarms/active');
@@ -375,6 +414,8 @@ describe('shelve (B2.6b)', () => {
     await waitFor(() => expect(rowOf('a1')).not.toBeNull());
     expect(calls.at(-1)?.query.get('shelved')).toBe('only');
     expect(within(rowOf('a1')).getByText(/30 min left/)).toBeInTheDocument();
+    // The mock records who shelved it by name, as the API does, not by role (L5.1).
+    expect(within(rowOf('a1')).getByTitle(/ by Mock operator: meter service$/)).toBeInTheDocument();
     expect(rowOf('a2')).toBeNull();
 
     // Unshelve from the drawer.
