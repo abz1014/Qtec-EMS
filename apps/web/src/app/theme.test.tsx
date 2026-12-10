@@ -17,11 +17,10 @@ describe('light-only theme', () => {
     expect(initialTheme()).toBe('light');
     expect(localStorage.getItem('qtech-theme')).toBeNull();
   });
-  it('provider forces data-theme=light despite a stored dark choice', () => {
+  it('provider clears the old stored choice and sets no data-theme', () => {
     localStorage.setItem('qtech-theme', 'dark');
-    document.documentElement.dataset.theme = 'dark';
     render(<ThemeProvider>x</ThemeProvider>);
-    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(document.documentElement.dataset.theme).toBeUndefined();
     expect(localStorage.getItem('qtech-theme')).toBeNull();
   });
   it('survives unavailable storage', () => {

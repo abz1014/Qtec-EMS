@@ -15,7 +15,6 @@ function block(selector: string): Record<string, string> {
 }
 
 const light = block(':root');
-const dark = { ...light, ...block(":root[data-theme='dark']") };
 
 function lin(c: number) {
   const s = c / 255;
@@ -31,7 +30,7 @@ export function contrast(a: string, b: string) {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-const themes = { light, dark };
+const themes = { light };
 // [foreground token, background token]
 const pairs: [string, string][] = [
   ['ink', 'ground'],
@@ -48,7 +47,7 @@ const pairs: [string, string][] = [
   ['bad-text', 'surface'],
   ['ink', 'info-bg'],
   ['ink', 'brand-bg'],
-  // white (dark theme: near-black) text on solid brand surfaces: v1 .q-btn.primary, tree ticks, bg-brand
+  // white text on solid brand surfaces: v1 .q-btn.primary, tree ticks, bg-brand
   ['brand-ink', 'brand-dark'],
 ];
 
@@ -69,7 +68,7 @@ describe('design tokens', () => {
     }
   });
 
-  it('defines the full semantic set in both themes', () => {
+  it('defines the full semantic set', () => {
     const required = [
       ...['ok', 'warn', 'bad', 'info'].flatMap((s) => [s, `${s}-bg`]),
       'nd',
@@ -97,12 +96,9 @@ describe('design tokens', () => {
     expect(light['r-pill']).toBe('999px');
   });
 
-  it('dark overrides every colour token', () => {
-    const overrides = block(":root[data-theme='dark']");
-    for (const k of Object.keys(light)) {
-      if (/^(r-|dur-|ease|topbar-h|lib-w|font$)/.test(k)) continue;
-      expect(overrides[k], `dark --${k}`).toBeTruthy();
-    }
+  it('has no dark theme selector (light only, owner decision 2026-12-03)', () => {
+    expect(tokensCss).not.toContain("data-theme='dark'");
+    expect(tokensCss).not.toContain('data-theme');
   });
 
   it('ports the mockup brand tokens literally (green, never orange)', () => {
@@ -136,8 +132,7 @@ describe('design tokens', () => {
       readFileSync('src/shared/hierarchy/sources.css', 'utf8'),
     );
     expect(tick![1]).toContain('background: var(--brand-dark)');
-    for (const t of [light, dark])
-      expect(contrast(t['brand-ink']!, t['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(light['brand-ink']!, light['brand-dark']!)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('white on --brand is large-text only (3:1), as documented', () => {
