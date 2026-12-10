@@ -1,4 +1,4 @@
-/* SourcesPicker / SourcesTree. Tokens only, so light and dark both work. */
+/* SourcesPicker / SourcesTree. Tokens only, light only. */
 .q-picker {
   display: grid;
   gap: 8px;
@@ -71,7 +71,7 @@
 }
 .q-tree-row.sel {
   background: var(--brand-bg);
-  /* --brand-ink is for text on solid brand; on the tinted background it is unreadable in dark */
+  /* --brand-ink is for text on solid brand; on the tinted background it is unreadable on light */
   color: var(--ink);
 }
 .q-tree-row.k-group {
@@ -173,7 +173,7 @@
 }
 .q-lib-item[aria-current='true'] {
   background: var(--brand-bg);
-  /* --brand-ink is for text on solid brand; on the tinted background it is unreadable in dark */
+  /* --brand-ink is for text on solid brand; on the tinted background it is unreadable on light */
   color: var(--ink);
 }
 .q-lib-item:focus-visible {

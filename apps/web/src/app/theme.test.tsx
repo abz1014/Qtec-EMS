@@ -8,6 +8,7 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
 });
 
+// Note: the static data-theme="light" attribute comes from index.html, not from ThemeProvider.
 describe('light-only theme', () => {
   it('is light by default', () => {
     expect(initialTheme()).toBe('light');

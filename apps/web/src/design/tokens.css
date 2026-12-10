@@ -1,7 +1,6 @@
 /*
  * Design tokens v2.1 - single source of truth for colour, radius, shadow and motion.
  * Ported literally from the approved mockup (css/base.css). The new (v2) shell is light only.
- * The dark block below is legacy: it only serves the v1 screens and is deleted with them (X3.1).
  * Brand green (--brand #41934A) is for brand, selection and primary actions only - never for status or data.
  * White on --brand is 3.82:1 (large text only); bars that carry white text use --brand-dark (5.04:1).
  * Status text tokens (--*-text) are the AA-safe foreground for the matching tinted --*-bg.

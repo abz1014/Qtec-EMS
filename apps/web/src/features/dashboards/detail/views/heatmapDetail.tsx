@@ -73,7 +73,7 @@ function HeatGrid({
   const [active, setActive] = useState<string | null>(null);
   const colour = palette.series[0] ?? palette.info;
   const span = grid.max - grid.min || 1;
-  // text on the strongest cells: white on a dark fill, near-black on the lighter dark-theme fill
+  // text on the strongest cells: white on a dark fill, near-black on the lighter fill
   const onStrong = luminance(colour) > 0.45 ? '#0b1118' : '#ffffff';
   return (
     <div className="gd-heat">

@@ -97,7 +97,6 @@ describe('design tokens', () => {
   });
 
   it('has no dark theme selector (light only, owner decision 2026-12-03)', () => {
-    expect(tokensCss).not.toContain("data-theme='dark'");
     expect(tokensCss).not.toContain('data-theme');
   });
 
