@@ -1,10 +1,137 @@
-# Hardware validation checklist: Schneider PM5560 against the EMS
+# Bringing a new meter model into the EMS: validation checklist
 
-Who this is for: the site owner and an electrical (EE) engineer standing at the panel with a real Schneider PM5560 (PM5500 series). It is not for developers. Every fact below was read from the repository (collector template, collector code, web app, database scripts). Where the repository does not say something, this sheet says **"not configured in the EMS"** or **"not stated in the repo"** and you must take the answer from the meter manual or the meter itself.
+Who this is for: the site owner and an electrical (EE) engineer, plus a developer for Step B. The EMS must work with any meter that can be read the supported way, not only the Schneider PM5500 series. This sheet is the checklist to follow for every new meter make and model. The Schneider PM5560 is the first worked example (see "Worked example: Schneider PM5560" at the end).
+
+Every fact about what the EMS supports was read from the repository (collector code, collector template, web and API code). Where the repository does not say something, this sheet says **"not configured in the EMS"** or **"not stated in the repo"** and you must take the answer from the meter manual or the meter itself.
+
+## Purpose and when to use it
+
+- Run this checklist once for **every new meter make and model**, before that model goes onto a client site.
+- Run the on-meter checks (Step C) again for **each site's first meter** of a model, because CT, PT, wiring and comms settings are different on every site.
+- The result is a signed template file whose `verify: true` flags can be cleared (Step D).
+
+## What you need
+
+- The meter's **public Modbus register list** (vendor PDF or spreadsheet) and its user manual.
+- The meter's **comms settings**: slave id, baud, parity, stop bits (serial) or IP and port (Ethernet).
+- A laptop with the EMS collector installed (see `edge/collector/README.md`) and the EMS web page reachable.
+- A USB-RS485 adapter (collector connection type `modbus_rtu`), the site's Ethernet-to-RS485 gateway (`modbus_rtu_over_tcp`), or an Ethernet meter (`modbus_tcp`).
+- A generic Modbus master tool that can read holding registers (function 3) and input registers (function 4) and show raw register values in hex. The repository has no raw-register read tool of its own. The collector itself never writes to a meter.
+- The meter's **own display**, to compare every value.
+- An EE engineer. Only a qualified person works on live panels. Never open a CT secondary while the primary carries current. Do not change meter setup values (CT, PT, wiring, demand) without the owner's agreement, and write the old value down first.
+
+## Step A: Is the meter readable by the EMS at all?
+
+Read from `edge/collector/internal/config/types.go`, `edge/collector/internal/config/validate.go`, `edge/collector/internal/model/types.go` and `edge/collector/internal/decode/decode.go`. Go through the register list and tick each line.
+
+**Supported**
+
+- Connection types: Modbus TCP (`modbus_tcp`), Modbus RTU over RS485 serial (`modbus_rtu`), and Modbus RTU framing carried over TCP (`modbus_rtu_over_tcp`, for an Ethernet-to-RS485 gateway). Nothing else.
+- Read function codes: **3** (holding registers) and **4** (input registers) only. Any other function code in a template is refused when the template is checked.
+- Data types: `int16`, `uint16`, `int32`, `uint32`, `int64`, `float32`, and `pf4q` (Schneider four-quadrant power factor, stored as float32).
+- Word orders: `big_endian` (ABCD), `word_swap` (CDAB), `byte_swap` (BADC), `word_byte_swap` (DCBA). **One word order per template**, so one meter model cannot mix two word orders.
+- Addressing: `one_based` (register number in the vendor list minus 1 goes on the wire) or `zero_based` (the number goes on the wire as written). One setting per template.
+- Scale: **one fixed number per tag**, a positive finite number (default 1). It is multiplied into the value. Negative scales are refused.
+- Optional per-tag minimum and maximum: a value outside the range is stored as a bad value.
+- Counters: a tag can be marked as a counter (integer types only) with an optional counter width (`rollover_bits` 16, 32 or 64) so a wrap can be told apart from a reset.
+- Read blocks: up to 125 registers per block, polled `fast` or `slow`.
+- "Not available" markers that become a bad value (a dash in the EMS, never 0): int16 0x8000, uint16 0xFFFF, int32 0x80000000, uint32 0xFFFFFFFF, int64 0x8000000000000000, float32 0xFFC00000 and any float32 NaN or infinity.
+
+**Not supported (stop and ask the owner)**
+
+- Any protocol other than Modbus. For example BACnet, M-Bus, IEC 61850, DNP3, pulse or contact-counting inputs. The driver folder has only Modbus TCP and Modbus RTU code.
+- Coils and discrete inputs (function codes 1 and 2), and any write function. The collector is read-only.
+- A scale factor or unit multiplier that is **held in a separate register** (for example "value x 10 to the power of the scale register"). The template only has a fixed scale per tag.
+- Data types not in the list above: for example float64, 48-bit values, BCD, strings, single bit flags inside a register, or time stamps.
+- A meter that needs two different word orders, or a mix of one-based and zero-based addresses.
+- Offsets (value plus a constant). Only multiply is supported.
+- A power factor in any four-quadrant form other than the Schneider one. Other vendors' sign conventions are not coded (see Step C, check 9).
+
+Not confirmed in the repo: how a scale on an `int64` counter is stored. The decode code comment says the int64 value is kept raw and unscaled for counters. So an `int64` counter should already be in Wh (or VARh, VAh) in the meter. If the counter is in another unit, ask the developer before relying on it.
+
+**If the meter needs any "not supported" item, stop here and ask the owner.** It needs new collector work and owner approval before anything is built.
+
+## Step B: Write the template
+
+A template is one YAML file per meter model in `edge/collector/templates/`. The shipped example is `edge/collector/templates/schneider_pm5500.yaml`; copy its layout. **Adding a template file needs the owner's approval before work starts** (CLAUDE.md owner rule 2). Do not start the file without it.
+
+1. Set `template` (file/model name), `vendor`, `model`, `addressing`, `word_order`, `max_block`.
+2. List the `blocks`: one contiguous register range per block, with the function code (3 or 4), a `fast` or `slow` rate, and no more than 125 registers. Group live values as `fast`, counters, demand and THD as `slow` (as the PM5560 template does).
+3. Map each register to the EMS's standard tag key. A tag needs `key`, `block`, `addr` (the number printed in the vendor list), `type` and `unit`; add `scale`, `min`, `max`, `counter`, `verify: true` as needed. Keep `verify: true` on every tag until Step C passes.
+4. Run `collector.exe validate -config <path>` (a site config that names the template). It reports any mistake.
+
+**Standard tag keys** (the 43 register tags in `schneider_pm5500.yaml`, plus the computed `pf_total_lead`):
+
+- Currents: `i_a`, `i_b`, `i_c`, `i_n`, `i_avg`
+- Voltages: `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`, `v_an`, `v_bn`, `v_cn`, `v_ln_avg`
+- Power: `p_a`, `p_b`, `p_c`, `p_total`, `q_total`, `s_total`
+- Power factor and frequency: `pf_total`, `freq`
+- Energy counters: `e_act_del`, `e_act_rec`, `e_react_del`, `e_react_rec`, `e_app_del`, `e_app_rec`, `e_app_sum`, `e_app_net`
+- Demand: `p_dmd_present`, `p_dmd_peak`
+- THD: `thd_i_a`, `thd_i_b`, `thd_i_c`, `thd_i_n`, `thd_v_ab`, `thd_v_bc`, `thd_v_ca`, `thd_v_ll`, `thd_v_an`, `thd_v_bn`, `thd_v_cn`, `thd_v_ln`
+
+**Keys the app relies on most** (from a search of `apps/api/src`; the counts include test files, so treat them as a guide):
+
+- `e_act_del` (active energy delivered): the single counter behind "kWh today", "kWh this month", energy by meter and cost (`COST_ENERGY_TAG` in `cost.service.ts`, `TODAY_ENERGY_TAG` in `overview.service.ts`). **Without it, no kWh and no cost.** It must be in Wh.
+- `p_total` (kW total): live power, the most used tag by far.
+- `p_dmd_present` and `p_dmd_peak`: demand and MDI alarms.
+- `pf_total`: power factor.
+- `v_an`, `v_bn`, `v_cn`, `v_ln_avg` and `freq`: voltage and frequency alarms and tiles.
+- `i_a`, `i_b`, `i_c`, `i_n`: currents.
+- `thd_v_*` and `thd_i_*`: the power-quality alarms use them as a group.
+
+**Missing tags are fine.** If the meter does not have a register for a tag, leave the tag out. The app shows a dash and never turns a missing value into 0. (The EMS calculates N current and L-L voltage when the meter does not supply them and labels them "calculated".)
+
+**Units.** The template `unit` must be what the value is after `scale`. The shipped template stores power as kW and energy counters as Wh. If your meter reports W, use `scale: 0.001` and unit kW. If it reports kWh, the counter cannot simply be scaled (see the int64 note in Step A); ask the developer.
+
+## Step C: Checks on real hardware
+
+Do these on the real meter, with a steady load, comparing the EMS value with the meter display taken within a few seconds. The PM5560 example below shows each check done in full, with screen names and numbers.
+
+1. **Word order and data type.** Stop the collector so two masters never share the bus. With a generic Modbus tool read one float32 and one counter in hex and check they decode to the display value with the template's word order. A swapped order gives absurd values. Wrong order is a template fix, not a guess in the field.
+2. **Addressing off by one.** Check the wire address is the vendor number minus 1 for `one_based` (or equal for `zero_based`). Vendors and tools differ; read a known value at the expected address and one register either side. Only the right address gives a clean value. Do not add "4x" or "40001" style prefixes.
+3. **Scale and units.** Compare W against kW and Wh against kWh on the display against the EMS. A factor of 1000 or 10 off means the template scale is wrong.
+4. **Demand.** Find which quantity, method (sliding, fixed, rolling, thermal) and interval the meter's demand registers use. Set 15 minutes if the owner agrees. The EMS "Peak demand today" tile is calculated from the kW trend, not read from the meter demand register.
+5. **CT ratio, PT ratio, wiring mode.** The EMS has no CT, PT or wiring settings; it shows what the meter reports. Check the meter's setup is right against an independent clamp meter. Fix a wrong ratio on the meter, not in the EMS.
+6. **THD on 3-wire.** On a 3-wire meter the neutral and line-to-neutral values may be "not available". They must show a dash, never 0.
+7. **Inverted CT.** Reversed CTs make power negative and push energy into "received". The EMS counts only `e_act_del`, so it silently under-counts kWh. Check `e_act_del` grows and `e_act_rec` stays flat under a normal load.
+8. **RS485 comms (or Ethernet).** Real port, correct baud, parity, stop bits and unit id. Unplug the cable: the meter must go Offline, then come back and re-read the slow tags. Cabling rules (daisy chain, shield grounded one end, 120 ohm at both ends, one bias) are in the PM5560 example.
+9. **Power-factor sign convention.** Vendors differ (lead or lag sign, quadrant coding, 0 to 1 only, or negative for export). **Only the Schneider four-quadrant `pf4q` is coded.** For any other meter, record what the meter sends in lagging, leading and export conditions. If `pf4q` does not match, `pf_total` can be wrong: stop and ask the owner. Do not clear the flag for `pf_total`.
+10. **24-hour kWh test.** EMS daily kWh must equal the meter's own counter difference for the same day. Start and end just after midnight in Pakistan time (site timezone Asia/Karachi, UTC+5), wait 10 minutes for the database job, then compare. Allowed difference: **1 kWh plus about 2 minutes of the load at midnight** (about average kW divided by 30 in kWh; a steady 60 kW load allows 3 kWh). This tolerance is derived from the code, not measured on hardware.
+
+## Step D: Sign-off and clearing the flags
+
+| Item | Value |
+|---|---|
+| Meter make | |
+| Meter model | |
+| Meter firmware version | |
+| Meter serial number | |
+| Template file name | |
+| Date of test (PKT) | |
+| Site / panel | |
+| Tester 1 (name, role) | |
+| Tester 2 (name, role) | |
+| Step A: every register type supported (or owner approved collector work) | Pass / Fail |
+| Step C checks 1 to 10 | Pass / Fail each |
+| Tags passed / failed (list failed) | |
+| Overall result | **PASS / FAIL** |
+| Signature, EE engineer | |
+| Signature, owner | |
+
+When every tag in the template passes, the developer can clear the `verify: true` flags in that template. Clear the flag only for the tags that passed. That change is outside this checklist and needs the owner's approval like any template change.
+
+---
+
+# Worked example: Schneider PM5560
+
+This is the full checklist for the first meter, the Schneider PM5560 (PM5500 series), with every number and screen name. The numbered parts below ("section 2", "4.1" and so on) are the parts of this example, not Steps A to D above. Step C check 1 is example 4.1, check 2 is 4.2, check 4 is 4.3, check 5 is 4.4, check 6 is 4.5, check 7 is 4.6, check 8 is 4.7 and check 10 is 4.8.
 
 All 44 tags of the template come from the public Schneider register list and are still marked `verify: true` in the template. This test is what clears those flags.
 
-## 1. Before you start
+Note: many of the 44 tags (the ones marked ALL in the legend below) are only visible on the older v1 screen; the normal layout does not list them. The exact number was not counted for this sheet.
+
+### 1. Before you start (PM5560)
 
 **You need**
 
@@ -24,7 +151,7 @@ All 44 tags of the template come from the public Schneider register list and are
 
 About 2 to 3 hours at the panel for sections 2 to 4 (4.1 to 4.7), plus the 24-hour kWh test (4.8), which needs the meter read once at the start and once exactly one day later. Plan the 24-hour test so it ends just after a midnight in Pakistan time (see 4.8).
 
-## 2. Setup facts to record first
+### 2. Setup facts to record first
 
 Fill this in before any test. The right-hand column says where the EMS holds the value.
 
@@ -47,7 +174,7 @@ Fill this in before any test. The right-hand column says where the EMS holds the
 
 Where the collector config is, in practice: the file passed to `collector.exe run -config <path>`; for the installed service it is the path stored by `collector.exe install`. Start from `edge/collector/config/site.rtu.example.yaml` (USB adapter) or `site.rtu-over-tcp.example.yaml` (gateway).
 
-## 3. Tag-by-tag table (44 tags)
+### 3. Tag-by-tag table (44 tags)
 
 **Count check.** The template `edge/collector/templates/schneider_pm5500.yaml` lists **43 register tags** (5 currents, 8 voltages, 6 powers, power factor, frequency, 8 energy counters, 2 demand, 12 THD). The collector adds one computed tag, `pf_total_lead`, so each meter has **44 tags**. Rows below: 43 + 1 = 44.
 
@@ -70,7 +197,7 @@ Where the collector config is, in practice: the file passed to `collector.exe ru
 
 Pass rule for live values: the EMS value must agree with the meter display to the display's resolution after the EMS rounding (V, A and kW to 1 decimal, PF and Hz to 2 decimals on the EMS pages). Take both readings within a few seconds, with a steady load.
 
-### 3.1 Instantaneous block `basic` (fast): 21 register tags + 1 computed
+#### 3.1 Instantaneous block `basic` (fast): 21 register tags + 1 computed
 
 | Tag | Register (template -> wire) | Type, word order | EMS unit | Meter display | Where on EMS | Pass/Fail | Notes |
 |---|---|---|---|---|---|---|---|
@@ -97,7 +224,7 @@ Pass rule for live values: the EMS value must agree with the meter display to th
 | pf_total_lead | computed, no register (comes from the same read as 3084) | computed: 1 = leading, 0 = lagging or unity | (none) | meter display: power factor lead/lag indication (see manual) | ALL only ("Power factor lead flag") | [ ] | Compare the 1/0 against the meter's lead/lag symbol. Recorded with pf_total. |
 | freq | 3110 -> 3109 | float32, ABCD | Hz | meter display: frequency | VA tile "Frequency"; PQ tile "Frequency" | [ ] | Template accepts 42 to 70 Hz only. |
 
-### 3.2 Energy counters, block `energy` (slow): 8 tags
+#### 3.2 Energy counters, block `energy` (slow): 8 tags
 
 All int64, ABCD (4 registers, high word first). Counters. The "not available" marker for int64 is 0x8000000000000000 and is shown as a bad value. Raw units on the wire are Wh, VARh and VAh.
 
@@ -112,14 +239,14 @@ All int64, ABCD (4 registers, high word first). Counters. The "not available" ma
 | e_app_sum | 3244 -> 3243 | int64, ABCD | VAh | meter display: apparent energy delivered + received | ALL | [ ] | Counter. Should equal e_app_del + e_app_rec. |
 | e_app_net | 3248 -> 3247 | int64, ABCD | VAh | meter display: apparent energy delivered - received (net) | ALL | [ ] | Signed net value, not a counter. Should equal e_app_del - e_app_rec. |
 
-### 3.3 Demand, block `demand` (slow): 2 tags
+#### 3.3 Demand, block `demand` (slow): 2 tags
 
 | Tag | Register (template -> wire) | Type, word order | EMS unit | Meter display | Where on EMS | Pass/Fail | Notes |
 |---|---|---|---|---|---|---|---|
 | p_dmd_present | 3766 -> 3765 | float32, ABCD | kW | meter display: present demand, active power | ALL only. (The ED tile "Peak demand today" is NOT this register; see 4.3.) | [ ] | Used by the demand/MDI alarms. |
 | p_dmd_peak | 3770 -> 3769 | float32, ABCD | kW | meter display: peak demand, active power | ALL only | [ ] | A fall of more than 50 % in this value is logged by the EMS as a "demand reset" and shown on ED as "Demand last reset". |
 
-### 3.4 Total harmonic distortion, block `thd` (slow): 12 tags
+#### 3.4 Total harmonic distortion, block `thd` (slow): 12 tags
 
 All float32, ABCD, percent, THD-F (fundamental based), accepted range 0 to 100. The template says there is no current-average THD register. Any value outside 0 to 100, or "not available" (NaN), is stored as a bad value.
 
@@ -140,9 +267,9 @@ All float32, ABCD, percent, THD-F (fundamental based), accepted range 0 to 100. 
 
 Row count check: 3.1 has 22 rows (21 register tags + `pf_total_lead`), 3.2 has 8, 3.3 has 2, 3.4 has 12: 22 + 8 + 2 + 12 = 44.
 
-## 4. Specific checks
+### 4. Specific checks
 
-### 4.1 Word order and data type (raw read of one register)
+#### 4.1 Word order and data type (raw read of one register)
 
 Goal: prove the meter really sends float32 high word first (ABCD), which is what the template assumes (`word_order: big_endian`).
 
@@ -173,7 +300,7 @@ If the order is wrong: do not guess in the field. The order is a template proper
 
 Pass: the two raw words, assembled as ABCD, equal the value on the meter display (to display resolution) for both a float32 tag and one int64 counter.
 
-### 4.2 one_based addressing
+#### 4.2 one_based addressing
 
 What the setting means: the template numbers (3000, 3110, 3204, ...) are the Schneider register-list numbers. The collector subtracts 1 before sending. So the first register of the basic block goes on the wire as 2999.
 
@@ -188,7 +315,7 @@ Pass: the read at the template's number minus 1 gives the right value, and the r
 
 Do not type 43110 or 403110: some tools and manuals add a "4x" prefix; enter the plain number.
 
-### 4.3 Demand setting
+#### 4.3 Demand setting
 
 What the repo says and does not say:
 
@@ -206,7 +333,7 @@ Steps:
 
 Pass: `p_dmd_present` and `p_dmd_peak` in ALL match the meter's demand display (allowing for the 60 s refresh of the slow block); the difference with the ED "Peak demand today" tile is understood and written in Notes.
 
-### 4.4 CT ratio, PT ratio and wiring mode (V, A, kW on each phase)
+#### 4.4 CT ratio, PT ratio and wiring mode (V, A, kW on each phase)
 
 The EMS has no CT, PT or wiring settings. It shows what the meter reports, so these checks prove that the meter is set up correctly and that the EMS shows the meter's numbers unchanged.
 
@@ -221,7 +348,7 @@ Pass: EMS and meter agree on every line within display rounding (V and A to 1 de
 
 Sign check: with a normal load, p_a, p_b, p_c and p_total should be positive. A phase where only one of them is negative points at that phase's CT (see 4.6).
 
-### 4.5 THD on 3-wire versus 4-wire
+#### 4.5 THD on 3-wire versus 4-wire
 
 What the template says: "N/L-N rows are N/A (NaN) on 3-wire wiring; the decoder reports that as bad_value."
 
@@ -246,7 +373,7 @@ Steps:
 
 Pass: on 3-wire, the five tags above are dashes and the other seven agree with the meter; on 4-wire, all 12 agree with the meter. No N/A tag appears as 0.
 
-### 4.6 Inverted CT (kWh going into received instead of delivered)
+#### 4.6 Inverted CT (kWh going into received instead of delivered)
 
 What it looks like:
 
@@ -270,7 +397,7 @@ Fix: a qualified person swaps the CT secondary leads on the reversed phase (with
 
 Pass: with a normal load, p_total and every phase power are positive, `e_act_del` grows and `e_act_rec` stays flat.
 
-### 4.7 RS485 on a real COM port
+#### 4.7 RS485 on a real COM port
 
 Cabling (from the shipped example config `edge/collector/config/site.rtu.example.yaml`):
 
@@ -305,7 +432,7 @@ Test it: (a) unplug the A or B wire at the meter and wait about a minute: the me
 
 Pass: the meter goes Online on the real COM port with all 44 tags updating, goes Offline when the cable is removed, and returns when it is reconnected.
 
-### 4.8 24-hour kWh test
+#### 4.8 24-hour kWh test
 
 Goal: the EMS daily kWh must equal the meter's own kWh counter difference over the same day.
 
@@ -329,7 +456,7 @@ Tolerance (derived from the code):
 
 Pass: |EMS day kWh minus meter counter difference| is within the tolerance above, for a day with no meter-offline period.
 
-## 5. Sign-off
+### 5. Sign-off
 
 | Item | Value |
 |---|---|
