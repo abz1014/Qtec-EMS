@@ -10,14 +10,14 @@ Work through these in order. Stop at the first one that explains it.
 
 1. Compare with the meter's own display at the same moment. A small difference of a few seconds of lag is normal. Take a photo of the display and write the time.
 2. Is the meter online and fresh? See [one-meter-offline.md](one-meter-offline.md). A gap or stale value is not a wrong value.
-3. Is the meter set up the way the EMS expects? A wrong CT ratio or PT ratio in the meter, a wrong wiring type, or the wrong template for the meter model gives values that are consistently off by a factor. Use the checklist in [../ops/hardware-validation.md](../ops/hardware-validation.md) (a general check for any meter model, with the PM5560 as the first example). That file is added by PR #260.
+3. Is the meter set up the way the EMS expects? A wrong CT ratio or PT ratio in the meter, a wrong wiring type, or the wrong template for the meter model gives values that are consistently off by a factor. Use the checklist in [../ops/hardware-validation.md](../ops/hardware-validation.md) (a general check for any meter model, with the PM5560 as the first example).
 4. Check the meter template in `site.yaml` (`template:`) matches the real meter model, and the meter's Modbus address matches `unit_id`.
 5. Check the meter is assigned to the right place in Setup > Hierarchy. A meter that is "Unassigned" is not counted in any area. The site total uses the meters chosen for it; a parent and its child meter are never added together.
-6. Check the time zone and clock. The site time zone is in `site.yaml` (`site.timezone`) and the PC clock should be right. Daily values use the site's day. A clock jump is written to the log as a `clock_jump` event:
+6. Check the time zone and clock. The site time zone is in `site.yaml` (`site.timezone`) and the PC clock should be right. Daily values use the site's day. A clock jump is written to the collector log as `system clock jump detected` (and recorded as a `clock_jump` event in the database):
 
    ```powershell
    w32tm /query /status
-   Select-String -Path C:\ProgramData\QtecEMS\logs\collector.log -Pattern 'clock' | Select-Object -Last 10
+   Select-String -Path C:\ProgramData\QtecEMS\logs\collector.log -Pattern 'clock jump' | Select-Object -Last 10
    ```
 
 7. Energy gaps: energy is computed from the meter's counter. After a communication gap, a meter reset or a counter roll-over the interval is marked as gap, reset or rollover (status 1, 2, 3 in `energy_1m`) instead of being guessed.

@@ -17,7 +17,7 @@ Every meter shows offline or stale, and live values and trends have stopped.
 2. Ask the collector how it is doing. `status` is `ok` or `unhealthy`; `scheduler` is the polling loop, `db` is the database, `buffer` is the local backup file:
 
    ```powershell
-   Invoke-RestMethod http://127.0.0.1:9108/healthz
+   curl.exe -s http://127.0.0.1:9108/healthz
    ```
 
 3. If `scheduler` is true but all meters are offline, the problem is the network or the gateway, not the software. From the collector PC, test the meter or gateway address and port from `site.yaml`:
@@ -27,7 +27,7 @@ Every meter shows offline or stale, and live values and trends have stopped.
    ```
 
 4. If `db` is false, readings are still being collected and kept in the local buffer, but the EMS screens will not update. See [database-down.md](database-down.md).
-5. Check the API: `Invoke-RestMethod http://127.0.0.1:<api-port>/health` (default port 3000, set by `API_PORT`). If the collector is healthy but the web screens show offline, the API may be down or cannot reach the database.
+5. Check the API: `curl.exe -s http://127.0.0.1:<api-port>/api/v1/health` (default port 3000, set by `API_PORT`). If the collector is healthy but the web screens show offline, the API may be down or cannot reach the database.
 6. Look for the cause in the log (connection refused, timeouts, "watchdog"):
 
    ```powershell

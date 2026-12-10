@@ -44,7 +44,7 @@ Paths use the layout made by `tools/dev-admin-setup.ps1`. Use the real folder of
   ```powershell
   C:\ProgramData\QtecEMS\bin\collector.exe start  -config C:\ProgramData\QtecEMS\config\site.yaml
   C:\ProgramData\QtecEMS\bin\collector.exe status -config C:\ProgramData\QtecEMS\config\site.yaml
-  Invoke-RestMethod http://127.0.0.1:9108/healthz
+  curl.exe -s http://127.0.0.1:9108/healthz
   ```
 
 - Port in use: stop the other program, or ask the developer before changing `health.listen`.

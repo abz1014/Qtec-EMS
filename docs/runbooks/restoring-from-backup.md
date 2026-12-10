@@ -23,19 +23,20 @@ The full procedure is in [../backup-restore.md](../backup-restore.md). In short:
 
 ## Fix
 
-The restore always goes into a NEW database name. Set `PGPASSWORD` first (or use `-PasswordFile`). `restore.ps1` checks the `.sha256`, creates the database, restores with the TimescaleDB steps and checks the migration version:
+Important: readings written to the live database after the time of the backup are lost when the restored copy becomes the live one. The collector buffer only holds readings that were never delivered to the database; it cannot replace them.
+
+If the old database still accepts writes, stop the collector first (`Stop-Service QtechEmsCollector`) so it is not adding data while you work.
+
+The restore always goes into a NEW database name. Provide the password with `-PasswordFile <file>` (see the Passwords note in [README.md](README.md)) or `$env:PGPASSWORD = Read-Host 'DB password'` (then `Remove-Item Env:PGPASSWORD` afterwards). `restore.ps1` checks the `.sha256`, creates the database, restores with the TimescaleDB steps and checks the migration version:
 
 ```powershell
 .\db\scripts\restore.ps1 -Backup D:\Backups\ems\<database>-<yyyyMMdd-HHmmss>.dump `
-    -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored
+    -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored -PasswordFile <password-file>
 ```
 
-It must print `checksum ok` and `schema_migrations version N ok`. To make the restored copy the live one:
+It must print `checksum ok` and `schema_migrations version N ok`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
 
-1. Stop the collector: `Stop-Service QtechEmsCollector`, and stop the API (how it runs at the site is not stated in the repo - ask the developer).
-2. Rename the databases (`ALTER DATABASE ... RENAME`) or change the connection setting to the restored database name.
-3. Start the collector and the API. The collector sends any rows it kept in its local buffer.
-4. Check: collector `healthz` is `ok`, API `/health` is `ok`, meters online, recent data present.
+Making the restored copy the live one (renaming the databases, or changing the connection setting the API and collector use) is a step the developer does. The repo does not give exact site commands for it. Before that step: stop the collector and the API. Keep the old database, renamed - never drop it. After it: start the collector, then the API, and check that collector `healthz` is `ok`, API `/api/v1/health` is `ok`, meters are online, and recent data is present. Use `curl.exe -s <url>` for the checks (see [README.md](README.md)).
 
 Do not restore into a database that has data. Do not restore next to a running collector that points at the same data. Dumps hold all data in clear text: keep the backup folder protected.
 

@@ -2,7 +2,7 @@
 
 ## Symptom
 
-The web pages show errors or no data. The API `/health` says `"status":"degraded"` with `"db":"down"` (HTTP 503). The collector `healthz` shows `"db": false`.
+The web pages show errors or no data. The API `/api/v1/health` says `"status":"degraded"` with `"db":"down"` (HTTP 503). The collector `healthz` shows `"db": false`.
 
 ## Checks
 
@@ -12,7 +12,7 @@ The web pages show errors or no data. The API `/health` says `"status":"degraded
    Get-Service postgresql-x64-17
    ```
 
-2. Does it answer? (set `PGPASSWORD` in this window first; do not type the password on the command line)
+2. Does it answer? (set the password first with `$env:PGPASSWORD = Read-Host 'DB password'`, and run `Remove-Item Env:PGPASSWORD` afterwards; never type it on the command line)
 
    ```powershell
    & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -p 5432 -U ems -d <database-name> -c 'select now()'
@@ -25,14 +25,14 @@ The web pages show errors or no data. The API `/health` says `"status":"degraded
    Get-ChildItem 'C:\Program Files\PostgreSQL\17\data\log' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 50
    ```
 
-5. Check the collector keeps working: `Invoke-RestMethod http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
+5. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
 
 ## Fix
 
 - Service stopped: `Start-Service postgresql-x64-17` (admin PowerShell), then check the API again:
 
   ```powershell
-  Invoke-RestMethod http://127.0.0.1:<api-port>/health
+  curl.exe -s http://127.0.0.1:<api-port>/api/v1/health
   ```
 
 - Do not restart or delete anything in the collector. It reconnects and sends the buffered rows by itself (retry every 10 s by default).
