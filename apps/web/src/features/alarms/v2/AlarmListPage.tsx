@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { pruneNested, resolveSources, resolvedDeviceIds, useHierarchy } from '@/shared/hierarchy';
+import { useHierarchy } from '@/shared/hierarchy';
 import { useAuth } from '@/app/auth';
 import { useAlarmCounts } from '@/shared/alarms';
 import { PresetChart } from '@/design/charts/presets';
@@ -44,6 +44,15 @@ import {
   type ToolbarState,
 } from './model';
 import type { RowsSink } from './EventsView';
+import {
+  SOURCE_NOT_FOUND,
+  SOURCE_PARTLY_NOT_FOUND,
+  SOURCE_UNCHECKED,
+  deviceFilterOfSources,
+  parseSourceParam,
+  sourceParamOfSelection,
+  sourceParamToSelection,
+} from './sourceParam';
 import { canSaveView } from './views/api';
 import { SaveViewButton } from './views/SaveViewButton';
 import './alarmsV2.css';
@@ -82,8 +91,15 @@ export function AlarmListPage({
   // The header counters link here with `?priority=high` (X3Q-P1-04): the chips follow that query.
   const [search, setSearch] = useSearchParams();
   const urlPriority = initial ? '' : (search.get('priority') ?? '');
+  // `?source=<meter id>` (the device page alarm pill) pre-applies the Sources of More filters (L5.1). Until the
+  // hierarchy is read the filter holds on "nothing", never on every alarm.
+  const urlSource = initial ? '' : parseSourceParam(search.getAll('source')).join(',');
   const [toolbar, setToolbar] = useState<ToolbarState>(
-    initial?.toolbar ?? { ...DEFAULT_TOOLBAR, priority: parsePriorityParam(urlPriority) },
+    initial?.toolbar ?? {
+      ...DEFAULT_TOOLBAR,
+      priority: parsePriorityParam(urlPriority),
+      deviceIds: urlSource ? [NO_DEVICE] : [],
+    },
   );
   const [seenUrlPriority, setSeenUrlPriority] = useState(urlPriority);
   if (seenUrlPriority !== urlPriority) {
@@ -93,6 +109,22 @@ export function AlarmListPage({
   }
   const [sourceIds, setSourceIds] = useState<string[]>(initial?.sourceIds ?? []);
   const hierarchy = useHierarchy();
+  // The `source` query this page has applied (null = none yet, or waiting for the hierarchy).
+  const [appliedSource, setAppliedSource] = useState<string | null>(urlSource ? null : '');
+  if (appliedSource !== urlSource && (urlSource === '' || hierarchy.data)) {
+    setAppliedSource(urlSource);
+    if (urlSource === '') {
+      setSourceIds([]);
+      setToolbar((t) => ({ ...t, deviceIds: [] }));
+    } else {
+      const picked = sourceParamToSelection(urlSource.split(','), hierarchy.data!);
+      setSourceIds(picked);
+      setToolbar((t) => ({
+        ...t,
+        deviceIds: picked.length ? deviceFilterOfSources(picked, hierarchy.data) : [NO_DEVICE],
+      }));
+    }
+  }
   const priorityPage = page.id === 'priority';
 
   const q = useAlarmList(page, toolbar, now);
@@ -254,14 +286,32 @@ export function AlarmListPage({
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
   const onSources = (nodeIds: string[]) => {
     setSourceIds(nodeIds);
-    const ids = hierarchy.data
-      ? resolvedDeviceIds(resolveSources(pruneNested(nodeIds, hierarchy.data), hierarchy.data))
-      : [];
-    setToolbar((t) => ({
-      ...t,
-      deviceIds: nodeIds.length === 0 ? [] : ids.length ? ids : [NO_DEVICE],
-    }));
+    setToolbar((t) => ({ ...t, deviceIds: deviceFilterOfSources(nodeIds, hierarchy.data) }));
+    if (initial) return;
+    // The URL is the source of truth: it follows the picker, so a reload or a copied link keeps the filter.
+    const value = sourceParamOfSelection(nodeIds);
+    setAppliedSource(value);
+    setSearch(
+      (p) => {
+        const n = new URLSearchParams(p);
+        n.delete('source');
+        if (value) n.set('source', value);
+        return n;
+      },
+      { replace: true },
+    );
   };
+
+  // Why a `?source=` link lists nothing (never shown as an empty list without a reason).
+  const linkNotes = useMemo(() => {
+    if (!urlSource) return [];
+    if (hierarchy.isError && !hierarchy.data) return [SOURCE_UNCHECKED];
+    if (!hierarchy.data) return [];
+    const words = urlSource.split(',');
+    const found = sourceParamToSelection(words, hierarchy.data).length;
+    return found === 0 ? [SOURCE_NOT_FOUND] : found < words.length ? [SOURCE_PARTLY_NOT_FOUND] : [];
+  }, [urlSource, hierarchy.data, hierarchy.isError]);
+  const allNotes = [...notes, ...linkNotes];
 
   const countText = `${items.length}${q.hasNextPage ? '+' : ''} alarm${items.length === 1 ? '' : 's'}`;
   const csv = () =>
@@ -304,9 +354,9 @@ export function AlarmListPage({
             : undefined
         }
       />
-      {notes.length > 0 && (
+      {allNotes.length > 0 && (
         <div className="alarms-notes" role="status">
-          {notes.map((n) => (
+          {allNotes.map((n) => (
             <p key={n}>{n}</p>
           ))}
         </div>

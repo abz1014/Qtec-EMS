@@ -7,6 +7,7 @@ import { PopMenu, type PopItem } from './PopMenu';
 import { ConfirmDialog } from './library/ConfirmDialog';
 import {
   NO_ID_REASON,
+  SHARED_CHANGE_REASON,
   SHARED_REASON,
   SYSTEM_REASON,
   useLibraryWrites,
@@ -177,13 +178,18 @@ export function LibraryV2({
       ];
     }
     // Role gate (the server still decides): a private write needs `library.write.private`, a shared item `.shared`.
+    const sharedDenied =
+      auth !== null && item.scope === 'shared' && !auth.can('library.write.shared');
     const denied = !auth
       ? undefined
-      : !auth.can('library.write.private')
-        ? 'Your role cannot change library items.'
-        : item.scope === 'shared' && !auth.can('library.write.shared')
-          ? 'Shared items need an engineer to change.'
+      : sharedDenied
+        ? SHARED_CHANGE_REASON
+        : !auth.can('library.write.private')
+          ? 'Your role cannot change library items.'
           : undefined;
+    // The reason also reads as text in the label, so it shows without a tooltip (as DEV-041).
+    const gated = (label: string) =>
+      sharedDenied ? `${label} (engineers and admins only)` : label;
     const noId = !item.apiId || denied !== undefined;
     const noIdTitle = denied ?? (item.apiId ? undefined : NO_ID_REASON);
     return [
@@ -198,7 +204,7 @@ export function LibraryV2({
           ]
         : []),
       {
-        label: 'Rename',
+        label: gated('Rename'),
         disabled: noId,
         title: noIdTitle,
         onClick: () => setRenaming({ key, value: item.name }),
@@ -217,7 +223,7 @@ export function LibraryV2({
           void run('duplicate', 'Duplicated.', () => writes.copyItem(item, `Copy of ${item.name}`)),
       },
       {
-        label: 'Delete',
+        label: gated('Delete'),
         danger: true,
         disabled: noId,
         title: noIdTitle,

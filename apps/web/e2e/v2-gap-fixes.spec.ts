@@ -20,7 +20,7 @@ test('G1: the device page shows the active alarm count of the meter, and nothing
   await page.goto('/diagrams/device/mtr-10');
   const pill = page.getByTestId('device-alarm-count');
   await expect(pill).toHaveText('1 active alarm', { timeout: 40_000 });
-  await expect(pill).toHaveAttribute('href', '/alarms/active');
+  await expect(pill).toHaveAttribute('href', '/alarms/active?source=mtr-10');
   await page.goto('/diagrams/device/mtr-11');
   await expect(page.getByRole('tab', { name: 'Volts / Amps' })).toBeVisible();
   await expect(page.getByTestId('device-alarm-count')).toHaveCount(0);
@@ -42,7 +42,11 @@ test.describe('frozen clock', () => {
     await expect(page).toHaveURL(/\/diagrams\/device\/mtr-13/);
     await expect(page.getByRole('heading', { level: 2, name: 'Workshop' })).toBeVisible();
     await expect(page.getByText('Meter not found')).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Unassigned');
+    const crumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(crumb).toContainText('Unassigned');
+    // "Unassigned" is a place that does not exist on the diagram, so it is text, not a link (L5.1).
+    await expect(crumb.getByRole('link', { name: 'Unassigned' })).toHaveCount(0);
+    await expect(crumb.getByRole('link')).toHaveCount(1);
     await expect(page.locator('.dv-title .dg2-pill.bad')).toHaveText('Offline');
     await expect(
       page.getByRole('status').filter({ hasText: 'Meter offline - last seen' }),
