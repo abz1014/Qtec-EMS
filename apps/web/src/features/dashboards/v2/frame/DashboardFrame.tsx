@@ -10,6 +10,7 @@ import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { ApiError } from '@/shared/api/client';
 import { useLibraryItem } from '@/shared/library/useLibrary';
 import { useTariffPreviewBadge } from '../gadgets/cost/useTariffPreviewBadge';
 import { getV2Gadget } from '../gadgets/registry';
@@ -193,6 +194,27 @@ export function DashboardGrid({
   );
 }
 
+/** The server could not be reached or failed (network error, 5xx), as opposed to "this item does not exist". */
+const isServerDown = (err: unknown): boolean =>
+  err instanceof ApiError ? err.status >= 500 : err instanceof TypeError;
+
+/** Shown instead of a dashboard that did not load. A down server is not "not found": it is retried (kiosk). */
+export function DashboardLoadError({ error }: { error: unknown }) {
+  if (isServerDown(error))
+    return (
+      <div className="placeholder" role="alert">
+        <h1 className="ph-title">Cannot reach the server, retrying</h1>
+        <p className="ph-sub">The dashboard will appear as soon as the server answers.</p>
+      </div>
+    );
+  return (
+    <div className="placeholder" role="alert">
+      <h1 className="ph-title">Dashboard not found</h1>
+      <p className="ph-sub">This dashboard could not be loaded.</p>
+    </div>
+  );
+}
+
 /** Loads a dashboard document from the library (`GET /library/items/:id`) and renders its grid. */
 export function DashboardFrame({ docId, now }: { docId: string; now?: number }) {
   const q = useLibraryItem(docId);
@@ -201,13 +223,7 @@ export function DashboardFrame({ docId, now }: { docId: string; now?: number }) 
     const r = safeParseDashboardDoc(q.data.doc);
     return r.success ? r.data : null;
   }, [q.data]);
-  if (q.isError || (q.data && !doc))
-    return (
-      <div className="placeholder" role="alert">
-        <h1 className="ph-title">Dashboard not found</h1>
-        <p className="ph-sub">This dashboard could not be loaded.</p>
-      </div>
-    );
+  if (q.isError || (q.data && !doc)) return <DashboardLoadError error={q.error} />;
   if (!doc) return null;
   return <DashboardGrid doc={doc} {...(now != null ? { now } : {})} />;
 }

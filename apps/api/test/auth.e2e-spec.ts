@@ -281,6 +281,111 @@ describe('auth e2e', () => {
       expect((await request('GET', '/devices', { cookie: token })).statusCode).toBe(401);
     });
 
+    describe('idle sliding: background polls do not count as activity', () => {
+      const fiveMinAgo = () => new Date(Date.now() - 5 * 60_000);
+      async function aged(role: Role) {
+        const { token } = await sessionFor(role);
+        const rec = await sessions.findByTokenHash(hashToken(token));
+        const seen = fiveMinAgo();
+        await sessions.touch(rec!.id, seen, new Date(Date.now() + 3_600_000));
+        return { token, seen: seen.getTime() };
+      }
+      const lastSeen = async (token: string) =>
+        (await sessions.findByTokenHash(hashToken(token)))!.lastSeenAt.getTime();
+
+      it('a background request is served but does not extend the idle timer', async () => {
+        const { token, seen } = await aged('viewer');
+        const res = await request('GET', '/devices', {
+          cookie: token,
+          headers: { 'X-Background': '1' },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(await lastSeen(token)).toBe(seen);
+      });
+
+      it('a normal request extends it', async () => {
+        const { token, seen } = await aged('viewer');
+        expect((await request('GET', '/devices', { cookie: token })).statusCode).toBe(200);
+        expect(await lastSeen(token)).toBeGreaterThan(seen);
+      });
+
+      it('a write never counts as background, whatever the header says', async () => {
+        const { token, seen } = await aged('admin');
+        // a malformed body is rejected (400) after the guard ran; only the timer matters here
+        await request('POST', '/auth/password', {
+          cookie: token,
+          headers: { ...CSRF, 'X-Background': '1' },
+          body: {},
+        });
+        expect(await lastSeen(token)).toBeGreaterThan(seen);
+      });
+
+      it('an expired session is rejected with or without the marker', async () => {
+        for (const headers of [{}, { 'X-Background': '1' }] as Record<string, string>[]) {
+          const { token } = await sessionFor('viewer');
+          const rec = await sessions.findByTokenHash(hashToken(token));
+          await sessions.touch(rec!.id, new Date(), new Date(Date.now() - 1000));
+          expect((await request('GET', '/devices', { cookie: token, headers })).statusCode).toBe(
+            401,
+          );
+        }
+      });
+
+      it('a session idle past the limit is rejected even for a background request', async () => {
+        const { token } = await sessionFor('viewer');
+        const rec = await sessions.findByTokenHash(hashToken(token));
+        await sessions.touch(
+          rec!.id,
+          new Date(Date.now() - 30 * 24 * 3_600_000),
+          new Date(Date.now() + 3_600_000),
+        );
+        const res = await request('GET', '/devices', {
+          cookie: token,
+          headers: { 'X-Background': '1' },
+        });
+        expect(res.statusCode).toBe(401);
+      });
+
+      it('GET /auth/me (normal) moves lastSeenAt; with the header it does not; HEAD with header does not', async () => {
+        const a = await aged('viewer');
+        expect((await request('GET', '/auth/me', { cookie: a.token })).statusCode).toBe(200);
+        expect(await lastSeen(a.token)).toBeGreaterThan(a.seen);
+        const b = await aged('viewer');
+        await request('GET', '/auth/me', { cookie: b.token, headers: { 'X-Background': '1' } });
+        expect(await lastSeen(b.token)).toBe(b.seen);
+        const c = await aged('viewer');
+        await request('HEAD', '/devices', { cookie: c.token, headers: { 'X-Background': '1' } });
+        expect(await lastSeen(c.token)).toBe(c.seen);
+      });
+
+      it('connecting to the live stream (no header possible) does not move lastSeenAt', async () => {
+        if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
+        const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+        const { token, seen } = await aged('viewer');
+        const ac = new AbortController();
+        const res = await fetch(`${base}/api/v1/live`, {
+          headers: { cookie: `${SESSION_COOKIE}=${token}` },
+          signal: ac.signal,
+        });
+        expect(res.status).toBe(200);
+        ac.abort();
+        expect(await lastSeen(token)).toBe(seen);
+      });
+
+      it('CORS preflight allows the X-Background header', async () => {
+        const res = await app.inject({
+          method: 'OPTIONS',
+          url: '/api/v1/devices',
+          headers: {
+            origin: 'http://localhost:5173',
+            'access-control-request-method': 'GET',
+            'access-control-request-headers': 'x-background',
+          },
+        });
+        expect(String(res.headers['access-control-allow-headers'])).toContain('x-background');
+      });
+    });
+
     it('a disabled user loses access immediately and cannot log in', async () => {
       const u = await users.create({
         username: 'to-disable',
@@ -364,7 +469,7 @@ describe('auth e2e', () => {
   describe('SSE gate and revalidation', () => {
     let base: string;
     beforeAll(async () => {
-      await app.listen(0, '127.0.0.1');
+      if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
       base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     });
 
