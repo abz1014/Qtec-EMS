@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth';
 import { backend } from '@/features/setup/testBackend';
@@ -66,7 +66,26 @@ const server = createAlarmsV2Handler({
   now: () => NOW,
 });
 
-function boot(role: 'operator' | 'viewer', path: string) {
+/** The URL of the router, and a link like the device page pill (`go`) and the plain tab (`plain`). */
+function Where() {
+  const nav = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => nav('/alarms/active?source=mtr-11')}>
+        go
+      </button>
+      <button type="button" onClick={() => nav('/alarms/active')}>
+        plain
+      </button>
+      <Where2 />
+    </>
+  );
+}
+function Where2() {
+  return <span data-testid="where">{useLocation().search}</span>;
+}
+
+function boot(role: 'operator' | 'viewer', path: string, opt: { hierarchyFails?: boolean } = {}) {
   const { qc } = backend(role);
   calls = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,6 +95,8 @@ function boot(role: 'operator' | 'viewer', path: string) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     const headers = new Headers(init?.headers);
     calls.push({ method, path: p, query: url.searchParams, body, headers });
+    if (opt.hierarchyFails && p === '/hierarchy')
+      return new Response('{"message":"down"}', { status: 500 });
     if (p === '/events')
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
@@ -91,6 +112,7 @@ function boot(role: 'operator' | 'viewer', path: string) {
       <MemoryRouter initialEntries={[path]}>
         <AuthProvider>
           <AlarmsPage />
+          <Where />
         </AuthProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -376,6 +398,80 @@ describe('?source= pre-applies the Sources filter (L5.1)', () => {
     await screen.findByText('3 alarms');
     expect(deviceFilters().every((d) => d === null)).toBe(true);
     expect(screen.getByRole('button', { name: 'More filters' })).not.toHaveClass('pri');
+  });
+});
+
+describe('?source= follows the Sources picker (L5.1)', () => {
+  const where = () => screen.getByTestId('where').textContent;
+  const deviceFilters = () =>
+    calls.filter((c) => c.path === '/alarms').map((c) => c.query.get('deviceId'));
+  async function pick(search: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
+    const dlg = await screen.findByRole('dialog', { name: 'More filters' });
+    fireEvent.change(within(dlg).getByRole('searchbox'), { target: { value: search } });
+    return dlg;
+  }
+
+  it('picking another meter rewrites the URL, and clearing the Sources removes it', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri'),
+    );
+    const dlg = await pick('');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Clear' }));
+    fireEvent.change(within(dlg).getByRole('searchbox'), { target: { value: 'Compressor' } });
+    fireEvent.click(await within(dlg).findByRole('treeitem', { name: /Compressor Room/ }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Apply sources' }));
+    await waitFor(() => expect(where()).toMatch(/source=/));
+    expect(where()).not.toContain('mtr-10');
+    await waitFor(() => expect(deviceFilters().at(-1)).toContain('mtr-11'));
+
+    const again = await pick('');
+    fireEvent.click(within(again).getByRole('button', { name: 'Clear' }));
+    fireEvent.click(within(again).getByRole('button', { name: 'Apply sources' }));
+    await waitFor(() => expect(where()).not.toContain('source='));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBeNull());
+
+    // With the Sources cleared, the device pill link applies its meter again.
+    fireEvent.click(screen.getByRole('button', { name: 'go' }));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBe('mtr-11'));
+    // The plain tab link has no source: the URL is the truth, so the filter is dropped with it.
+    fireEvent.click(screen.getByRole('button', { name: 'plain' }));
+    await waitFor(() => expect(deviceFilters().at(-1)).toBeNull());
+    expect(screen.getByRole('button', { name: 'More filters' })).not.toHaveClass('pri');
+  });
+
+  it('a hand-picked selection that is in the URL survives a priority chip change', async () => {
+    boot('operator', '/alarms/active?source=mtr-10');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More filters' })).toHaveClass('pri'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /High/ }));
+    await waitFor(() => expect(where()).toContain('priority=high'));
+    expect(where()).toContain('source=');
+    expect(deviceFilters().at(-1)).toBe('mtr-10');
+  });
+});
+
+describe('a ?source= link that cannot be applied says so (L5.1)', () => {
+  it('an unknown source shows a note and lists nothing', async () => {
+    boot('operator', '/alarms/active?source=gone');
+    expect(await screen.findByText(/^Source not found:/)).toBeInTheDocument();
+    expect(
+      calls
+        .filter((c) => c.path === '/alarms')
+        .every((c) => c.query.get('deviceId') === '__none__'),
+    ).toBe(true);
+  });
+
+  it('a hierarchy that fails to load shows a note and still never lists everything', async () => {
+    boot('operator', '/alarms/active?source=mtr-10', { hierarchyFails: true });
+    expect(await screen.findByText(/could not be checked/)).toBeInTheDocument();
+    expect(
+      calls
+        .filter((c) => c.path === '/alarms')
+        .every((c) => c.query.get('deviceId') === '__none__'),
+    ).toBe(true);
   });
 });
 

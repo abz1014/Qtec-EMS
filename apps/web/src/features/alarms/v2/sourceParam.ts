@@ -54,3 +54,19 @@ export function sourceParamToSelection(words: readonly string[], h: HierarchyRes
   }
   return out;
 }
+
+/** The `?source=` value of a picker selection (what `sourceParamToSelection` reads back); '' for no selection. */
+export function sourceParamOfSelection(nodeIds: readonly string[]): string {
+  return parseSourceParam([
+    nodeIds
+      .map((id) => (id.startsWith(UNASSIGNED_PREFIX) ? id.slice(UNASSIGNED_PREFIX.length) : id))
+      .join(','),
+  ]).join(',');
+}
+
+export const SOURCE_NOT_FOUND =
+  'Source not found: the meter or area in the link no longer exists, so no alarms are listed.';
+export const SOURCE_PARTLY_NOT_FOUND =
+  'Part of the source in the link no longer exists and is left out.';
+export const SOURCE_UNCHECKED =
+  'The meters of the source in the link could not be checked, so no alarms are listed.';

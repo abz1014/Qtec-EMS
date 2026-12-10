@@ -71,16 +71,18 @@ export function Menu({ label, items, icon, alignEnd }: MenuProps) {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false);
     };
     const onEsc = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // Escape inside the panel is handled by the item (it is already prevented); this covers focus elsewhere.
+      if (e.key !== 'Escape' || e.defaultPrevented || panel.current?.contains(e.target as Node))
+        return;
       setOpen(false);
       trigger.current?.focus();
     };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('touchstart', onDown);
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('touchstart', onDown, true);
     document.addEventListener('keydown', onEsc);
     return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('touchstart', onDown, true);
       document.removeEventListener('keydown', onEsc);
       if (closeOpenMenu === me) closeOpenMenu = null;
     };

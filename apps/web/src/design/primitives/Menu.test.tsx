@@ -20,6 +20,26 @@ describe('Menu (L5.1)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('closes on a click outside even when that element stops the event (capture phase)', () => {
+    render(
+      <div>
+        <Menu label="First" items={items} />
+        <p onMouseDown={(e) => e.stopPropagation()}>elsewhere</p>
+      </div>,
+    );
+    open('First');
+    fireEvent.mouseDown(screen.getByText('elsewhere'));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('Escape on an item closes it once and returns the focus to the trigger', () => {
+    render(<Menu label="First" items={items} />);
+    open('First');
+    fireEvent.keyDown(screen.getByRole('menuitem'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('button', { name: 'First' })).toHaveFocus();
+  });
+
   it('closes on Escape wherever the focus is, and gives the focus back to the trigger', () => {
     render(<Menu label="First" items={items} />);
     open('First');

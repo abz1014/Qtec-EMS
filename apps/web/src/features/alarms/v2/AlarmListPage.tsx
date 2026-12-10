@@ -44,7 +44,15 @@ import {
   type ToolbarState,
 } from './model';
 import type { RowsSink } from './EventsView';
-import { deviceFilterOfSources, parseSourceParam, sourceParamToSelection } from './sourceParam';
+import {
+  SOURCE_NOT_FOUND,
+  SOURCE_PARTLY_NOT_FOUND,
+  SOURCE_UNCHECKED,
+  deviceFilterOfSources,
+  parseSourceParam,
+  sourceParamOfSelection,
+  sourceParamToSelection,
+} from './sourceParam';
 import { canSaveView } from './views/api';
 import { SaveViewButton } from './views/SaveViewButton';
 import './alarmsV2.css';
@@ -279,7 +287,31 @@ export function AlarmListPage({
   const onSources = (nodeIds: string[]) => {
     setSourceIds(nodeIds);
     setToolbar((t) => ({ ...t, deviceIds: deviceFilterOfSources(nodeIds, hierarchy.data) }));
+    if (initial) return;
+    // The URL is the source of truth: it follows the picker, so a reload or a copied link keeps the filter.
+    const value = sourceParamOfSelection(nodeIds);
+    setAppliedSource(value);
+    setSearch(
+      (p) => {
+        const n = new URLSearchParams(p);
+        n.delete('source');
+        if (value) n.set('source', value);
+        return n;
+      },
+      { replace: true },
+    );
   };
+
+  // Why a `?source=` link lists nothing (never shown as an empty list without a reason).
+  const linkNotes = useMemo(() => {
+    if (!urlSource) return [];
+    if (hierarchy.isError && !hierarchy.data) return [SOURCE_UNCHECKED];
+    if (!hierarchy.data) return [];
+    const words = urlSource.split(',');
+    const found = sourceParamToSelection(words, hierarchy.data).length;
+    return found === 0 ? [SOURCE_NOT_FOUND] : found < words.length ? [SOURCE_PARTLY_NOT_FOUND] : [];
+  }, [urlSource, hierarchy.data, hierarchy.isError]);
+  const allNotes = [...notes, ...linkNotes];
 
   const countText = `${items.length}${q.hasNextPage ? '+' : ''} alarm${items.length === 1 ? '' : 's'}`;
   const csv = () =>
@@ -322,9 +354,9 @@ export function AlarmListPage({
             : undefined
         }
       />
-      {notes.length > 0 && (
+      {allNotes.length > 0 && (
         <div className="alarms-notes" role="status">
-          {notes.map((n) => (
+          {allNotes.map((n) => (
             <p key={n}>{n}</p>
           ))}
         </div>
