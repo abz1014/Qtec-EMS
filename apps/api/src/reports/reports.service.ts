@@ -119,6 +119,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   ]);
   private readonly runner: ReportRunner;
   private previewing = 0;
+  private swept = false;
   /** Test hook: a test lowers it to force the 10 s abort quickly. */
   previewTimeoutMs = REPORT_PREVIEW_TIMEOUT_MS;
 
@@ -154,7 +155,20 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   /** The restart sweep runs before the first request is served (a live run would be failed otherwise). */
   async onModuleInit(): Promise<void> {
-    await this.runner.start();
+    await this.sweep();
+  }
+
+  /**
+   * An unreachable database must not stop the API from starting (it answers 503 until it is back): the sweep is
+   * then retried before the first run is admitted.
+   */
+  private async sweep(): Promise<void> {
+    try {
+      await this.runner.start();
+      this.swept = true;
+    } catch (e) {
+      this.log.warn(`restart sweep of report runs failed: ${(e as Error).message}`);
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -238,6 +252,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
+    if (!this.swept) await this.runner.start().then(() => (this.swept = true));
     const siteId = await this.hierarchy.resolveSite(params.siteId);
     const requester = requesterOf(user);
     const id = await this.runner.submit({ requester, params, format }, async () => {

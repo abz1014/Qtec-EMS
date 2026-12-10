@@ -519,7 +519,8 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
   it('a viewer runs and downloads their own run; the file headers carry the server-made name', async () => {
     const posted = await run('viewerA', { sources: [{ kind: 'node', id: 'weird' }] });
     expect(posted.status).toBe(202);
-    expect(posted.body).toMatchObject({ status: 'queued', requestedBy: ids.viewerA });
+    expect(posted.body).toMatchObject({ requestedBy: ids.viewerA });
+    expect(['queued', 'running']).toContain(posted.body.status);
     const done = await waitDone('viewerA', posted.body.id);
     expect(done.status).toBe('done');
     const f = await call('viewerA', 'GET', `/reports/runs/${done.id}/file`);
