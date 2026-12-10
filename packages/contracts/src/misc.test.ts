@@ -70,6 +70,16 @@ describe("kpi", () => {
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, value: 0 }] }).success).toBe(false);
     expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, periodGrain: "week" }] }).success).toBe(false);
   });
+  it("accepts only ASCII ids (SQL Server varchar would collapse other characters to '?')", () => {
+    const entry = { id: "k1", name: "Output", unit: "t", periodGrain: "month", periodStart: "2026-11-01T00:00:00+05:00", value: 120 };
+    for (const id of ["Tonnes_2.a-b", "k1"]) expect(KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, id }] }).success).toBe(true);
+    for (const id of ["پیداوار", "tönnes", "a b", "a/b", "é"]) {
+      const r = KpiDenominatorsPutSchema.safeParse({ entries: [{ ...entry, id }] });
+      expect(r.success).toBe(false);
+      expect(r.error?.issues[0]?.message).toMatch(/letters A-Z/);
+      expect(KpiDenominatorsPutSchema.safeParse({ remove: [{ id, periodStart: entry.periodStart }] }).success).toBe(false);
+    }
+  });
 });
 
 describe("alarm API contracts", () => {
