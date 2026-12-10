@@ -38,6 +38,7 @@ import {
   TRANSITION_SELECT_COLS,
   TransitionQuery,
   TransitionRow,
+  alarmOrderBy,
   buildAlarmWhere,
   clampLimit,
   countsSql,
@@ -637,16 +638,22 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
       `SELECT TOP (@p${params.length}) ${ALARM_SELECT_COLS} FROM app.alarm a
          ${joinRule ? 'LEFT JOIN app.alarm_rule r ON r.id = a.rule_id' : ''}
         WHERE ${where.join(' AND ')}
-        ORDER BY ${PICKUP_TS} DESC, a.id DESC`,
+        ORDER BY ${alarmOrderBy(f)}`,
       params as MssqlParam[],
     );
     const items = rows.slice(0, limit).map(toAlarmInstance);
     const last = items[items.length - 1];
+    const lastRow = rows[items.length - 1];
     return {
       items,
       next:
-        rows.length > limit && last
-          ? { lastPickupAt: last.lastPickupAt, lastPickupKey: last.lastPickupKey, id: last.id }
+        rows.length > limit && last && lastRow
+          ? {
+              lastPickupAt: last.lastPickupAt,
+              lastPickupKey: last.lastPickupKey,
+              startedKey: lastRow.started_key,
+              id: last.id,
+            }
           : null,
     };
   }

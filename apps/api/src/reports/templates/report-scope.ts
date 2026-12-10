@@ -153,12 +153,12 @@ export type ReportDataPorts = ScopePorts & {
   ): Promise<AvailabilityRow[]>;
   liveStatus(siteId: string, signal: AbortSignal): Promise<DeviceLiveStatus[]>;
   /**
-   * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', from, deviceIds?, limit,
-   * after })`, newest first by last pick-up. `from` bounds the last pick-up, so every alarm raised in the period
-   * is in the pages; the template keeps the ones that started inside the period.
+   * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', startedFrom: from,
+   * startedTo: to, deviceIds?, limit, after })`, newest first by start (`started_at`, `id`). `from` is inclusive
+   * and `to` exclusive, so the pages hold exactly the alarms that started in the period.
    */
   alarmPage(
-    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
+    q: { siteId: string; from: Date; to: Date; deviceIds?: string[]; after: unknown },
     signal: AbortSignal,
   ): Promise<AlarmPage>;
 };

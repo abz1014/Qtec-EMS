@@ -287,7 +287,12 @@ const scopePorts = (h: HierarchySnapshot, d: ScopeData): ReportDataPorts => ({
   liveStatus: () => Promise.resolve(d.LIVE),
   alarmPage: (q) =>
     Promise.resolve({
-      items: d.ALARMS.filter((a) => !q.deviceIds || q.deviceIds.includes(a.deviceId)),
+      items: d.ALARMS.filter(
+        (a) =>
+          (!q.deviceIds || q.deviceIds.includes(a.deviceId)) &&
+          a.startedAt.getTime() >= q.from.getTime() &&
+          a.startedAt.getTime() < q.to.getTime(),
+      ),
       next: null,
     }),
 });
