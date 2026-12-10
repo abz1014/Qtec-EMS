@@ -18,6 +18,7 @@ import {
   REPORT_PREVIEW_TEMPLATES,
   REPORT_TEMPLATE_IDS,
   ReportModelSchema,
+  ReportParamsBaseSchema,
   ReportParamsSchema,
   ReportPreviewRequestSchema,
   ReportRunRequestSchema,
@@ -62,13 +63,20 @@ export const REPORT_PREVIEW_TIMEOUT_MS = 10_000;
 export const REPORT_PREVIEW_MAX_ROWS = 2000;
 /** Previews running at once; a third gets 429. */
 export const REPORT_PREVIEW_MAX_CONCURRENT = 2;
+/** Previews running at once for one user; a second gets 429. */
+export const REPORT_PREVIEW_MAX_PER_USER = 1;
 export const REPORT_PREVIEW_RETRY_AFTER_S = 5;
+/** Stale-run check: at most this often before an admission, and on this timer. */
+export const REPORT_RECONCILE_MIN_GAP_MS = 60_000;
+export const REPORT_RECONCILE_EVERY_MS = 10 * 60_000;
 
 export const PREVIEW_TOO_LARGE_TEXT =
   'This report is too large to preview. Shorten the period or choose fewer sources.';
 export const RUN_TOO_MANY_ROWS_TEXT =
   'This report would have more than 10 000 rows. Choose a shorter period, a coarser rollup or fewer sources.';
 export const PREVIEW_BUSY_TEXT = 'Too many previews are running. Try again in a few seconds.';
+export const PREVIEW_USER_BUSY_TEXT =
+  'You already have a preview running. Wait for it to finish, then try again.';
 export const NOT_FOUND_TEXT = 'Report run not found';
 export const NOT_READY_TEXT = 'The report is not ready yet.';
 export const NEEDS_USER_TEXT = 'Report runs need a signed-in user account.';
@@ -119,6 +127,10 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   ]);
   private readonly runner: ReportRunner;
   private previewing = 0;
+  /** Previews running now, per user id. */
+  private readonly previewingByUser = new Map<string, number>();
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null;
+  private lastReconcile = 0;
   /** The one restart sweep: shared by every caller, cleared only when it failed (so it is retried). */
   private sweepP: Promise<void> | null = null;
   /** Test hook: a test lowers it to force the 10 s abort quickly. */
@@ -159,11 +171,32 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     await this.sweep().catch((e: Error) =>
       this.log.warn(`restart sweep of report runs failed: ${e.message}`),
     );
+    this.reconcileTimer = setInterval(() => void this.reconcile(0), REPORT_RECONCILE_EVERY_MS);
+    this.reconcileTimer.unref();
+  }
+
+  /**
+   * Fails stale runs (see `ReportRunner.reconcile`), at most once per `minGapMs`. Never throws: a database that is
+   * down is handled by the request that needs it.
+   */
+  private async reconcile(minGapMs: number): Promise<void> {
+    const t = Date.now();
+    if (t - this.lastReconcile < minGapMs) return;
+    this.lastReconcile = t;
+    try {
+      await this.runner.reconcile();
+    } catch (e) {
+      this.log.warn(`stale report run check failed: ${(e as Error).message}`);
+    }
   }
 
   /**
    * An unreachable database must not stop the API from starting (it answers 503 until it is back): the sweep is
    * then retried before the first run is admitted.
+   *
+   * ASSUMPTION: one API process per database. The sweep fails EVERY queued or running run in the database, so a
+   * second instance starting against the same database would fail the first one's live runs. (Upgrades: stop the
+   * old instance fully before starting the new one; see docs/runbooks/upgrading-the-software.md.)
    */
   private sweep(): Promise<void> {
     this.sweepP ??= this.runner.start().then(
@@ -177,6 +210,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer);
     await Promise.race([this.runner.idle(), new Promise((r) => setTimeout(r, 5000).unref())]);
   }
 
@@ -209,6 +243,10 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     if (this.previewing >= REPORT_PREVIEW_MAX_CONCURRENT)
       throw new ReportRateLimitError(PREVIEW_BUSY_TEXT, REPORT_PREVIEW_RETRY_AFTER_S);
+    const mine = this.previewingByUser.get(user.id) ?? 0;
+    if (mine >= REPORT_PREVIEW_MAX_PER_USER)
+      throw new ReportRateLimitError(PREVIEW_USER_BUSY_TEXT, REPORT_PREVIEW_RETRY_AFTER_S);
+    this.previewingByUser.set(user.id, mine + 1);
     this.previewing++;
     const ac = new AbortController();
     const timer = setTimeout(
@@ -242,6 +280,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     } finally {
       clearTimeout(timer);
       this.previewing--;
+      const left = (this.previewingByUser.get(user.id) ?? 1) - 1;
+      if (left <= 0) this.previewingByUser.delete(user.id);
+      else this.previewingByUser.set(user.id, left);
     }
   }
 
@@ -258,6 +299,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
     await this.sweep(); // single-flight: never a second sweep after a successful one
+    await this.reconcile(REPORT_RECONCILE_MIN_GAP_MS); // frees runs a database blip left queued or running
     const siteId = await this.hierarchy.resolveSite(params.siteId);
     const requester = requesterOf(user);
     const id = await this.runner.submit({ requester, params, format }, async () => {
@@ -343,8 +385,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       params = ReportParamsSchema.parse(JSON.parse(r.params));
     } catch {
       this.log.warn(`report run ${r.id} has unreadable params`);
-      // no period is claimed: a custom period without dates is the "unknown period" placeholder
-      params = ReportParamsSchema.parse({ template: r.template, period: 'custom' });
+      // no period is claimed: a custom period without dates is the "unknown period" placeholder. It is built
+      // without the custom-range refine (which would reject it, and one bad row must not fail the whole list).
+      params = ReportParamsBaseSchema.parse({ template: r.template, period: 'custom' });
     }
     return {
       id: r.id,

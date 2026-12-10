@@ -154,6 +154,16 @@ export class PgReportRunRepository extends ReportRunRepository {
     );
   }
 
+  async listUnfinishedBefore(cutoff: Date, limit: number): Promise<ReportRunRecord[]> {
+    assertPage({ limit, offset: 0 });
+    const rows = await this.db.query<RunRow>(
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.status IN ('queued', 'running') AND r.requested_at < $1
+        ORDER BY r.requested_at, r.id LIMIT $2`,
+      [cutoff, limit],
+    );
+    return rows.map(toRecord);
+  }
+
   async purge(cutoff: Date, batch: number): Promise<number> {
     assertPurgeBatch(batch);
     return this.db.execute(

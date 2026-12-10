@@ -23,8 +23,10 @@ import { RetentionJob } from '../src/maintenance/retention.job';
 import { ReportRetentionTarget } from '../src/maintenance/retention.targets';
 import { ReportPortsService } from '../src/reports/report-ports.service';
 import { RESTART_TEXT, ReportError, ReportRateLimitError } from '../src/reports/report.model';
+import { STALE_RUN_TEXT } from '../src/reports/report-runner.service';
 import {
   PREVIEW_TOO_LARGE_TEXT,
+  PREVIEW_USER_BUSY_TEXT,
   RUN_TOO_MANY_ROWS_TEXT,
   ReportsService,
 } from '../src/reports/reports.service';
@@ -211,6 +213,86 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
     g.resolve();
     await svc.idle();
     for (const id of ids) expect((await svc.get(users.bob, id)).status).toBe('done');
+  });
+
+  it('a run stored with params {} is listed and read, with an unknown-period placeholder', async () => {
+    const id = '00000000-0000-4000-8000-0000000000b1';
+    await c.runs.create({
+      id,
+      siteId: 's1',
+      template: 'co2',
+      format: 'csv',
+      params: '{}',
+      requestedBy: users.bob.id,
+      requestedAt: new Date(),
+    });
+    await c.runs.markFailed(id, 'x', new Date());
+    const listed = (await svc.list(users.eve, { limit: 100 })).find((r) => r.id === id);
+    expect(listed).toMatchObject({ id, template: 'co2' });
+    expect(listed!.params).toMatchObject({ template: 'co2', period: 'custom' });
+    expect(listed!.params.from).toBeUndefined();
+    expect(await svc.get(users.bob, id)).toMatchObject({ id, status: 'failed' });
+  });
+
+  it('a run left queued or running by a database blip is failed before the next admission; a recent one is not', async () => {
+    const clock = Date.now(); // the runner's clock is the ports' clock; the fakes' default is a fixed past date
+    const fresh = new ReportsService(
+      c.runs as ReportRunRepository,
+      new AuditService(c.audit),
+      fakePorts({ now: clock }),
+      { resolveSite: async (s) => s ?? 's1' },
+    );
+    await fresh.onModuleInit(); // its sweep runs now, so the rows below are made after it
+    const mk = (id: string, requestedAt: Date) =>
+      c.runs.create({
+        id,
+        siteId: 's1',
+        template: 'co2',
+        format: 'csv',
+        params: '{}',
+        requestedBy: users.alice.id,
+        requestedAt,
+      });
+    const old = '00000000-0000-4000-8000-0000000000c1';
+    const old2 = '00000000-0000-4000-8000-0000000000c2';
+    const recent = '00000000-0000-4000-8000-0000000000c3';
+    await mk(old, new Date(clock - 3 * 3_600_000));
+    await mk(old2, new Date(clock - 3 * 3_600_000));
+    await c.runs.markRunning(old2, new Date());
+    await mk(recent, new Date(clock));
+    try {
+      await fresh.submit(users.bob, body(), null);
+      await fresh.idle();
+      for (const id of [old, old2])
+        expect(await c.runs.get(id)).toMatchObject({ status: 'failed', error: STALE_RUN_TEXT });
+      expect((await c.runs.get(recent))!.status).toBe('queued');
+    } finally {
+      await c.runs.markFailed(recent, 'test cleanup', new Date());
+      await fresh.onModuleDestroy();
+    }
+  });
+
+  it('a user has one preview at a time (another user still previews); the slot frees afterwards', async () => {
+    const pbody = {
+      template: 'energy_usage',
+      sources: [],
+      period: 'custom',
+      from: '2026-11-10T00:00:00+05:00',
+      to: '2026-11-12T00:00:00+05:00',
+      rollup: 'day',
+    };
+    const g = deferred();
+    gate = g.promise;
+    const first = svc.preview(users.bob, pbody);
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await svc.preview(users.bob, pbody).catch((e: unknown) => e);
+    const other = svc.preview(users.alice, pbody); // a second user is fine: 2 in all
+    g.resolve();
+    gate = null;
+    await Promise.all([first, other]);
+    expect(second).toBeInstanceOf(ReportRateLimitError);
+    expect((second as ReportRateLimitError).message).toBe(PREVIEW_USER_BUSY_TEXT);
+    await expect(svc.preview(users.bob, pbody)).resolves.toBeDefined();
   });
 
   it('hourly, 7 days, 200 sources is a 422 with the text and creates no run', async () => {
@@ -573,6 +655,25 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     const owners = new Set(all.body.map((r: ReportRunDto) => r.requestedBy));
     expect(owners.has(ids.viewerA) && owners.has(ids.viewerB)).toBe(true);
     expect((await call('viewerB', 'GET', '/reports/runs?limit=0')).status).toBe(400);
+  });
+
+  it('a run row stored with params {} gives 200 on the list and on the run, never a 500', async () => {
+    const id = '00000000-0000-4000-8000-0000000000d1';
+    await app.get(ReportRunRepository).create({
+      id,
+      siteId: 'plant',
+      template: 'co2',
+      format: 'csv',
+      params: '{}',
+      requestedBy: ids.viewerA!,
+      requestedAt: new Date(),
+    });
+    const list = await call('viewerA', 'GET', '/reports/runs?limit=100');
+    expect(list.status).toBe(200);
+    expect(list.body.find((r: ReportRunDto) => r.id === id).params.period).toBe('custom');
+    const one = await call('viewerA', 'GET', `/reports/runs/${id}`);
+    expect(one.status).toBe(200);
+    expect(one.body.params.template).toBe('co2');
   });
 
   it("existence leak: viewer B asking for viewer A's queued run gets 404 on the run and the file", async () => {

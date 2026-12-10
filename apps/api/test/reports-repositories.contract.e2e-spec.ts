@@ -221,6 +221,22 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     expect(await c.runs.sweepInterrupted('again', at(206))).toBe(0);
   });
 
+  it('listUnfinishedBefore lists queued and running runs older than the cutoff, oldest first, without finished ones', async () => {
+    const q = await queue(alice, at(300));
+    const r = await queue(alice, at(301));
+    await c.runs.markRunning(r, at(302));
+    const d = await queue(alice, at(303));
+    await c.runs.markDone(d, { fileName: 'd.csv', fileSize: 1, bytes: Buffer.from('d') }, at(304));
+    const late = await queue(alice, at(400));
+    const got = (await c.runs.listUnfinishedBefore(at(350), 200)).map((x) => x.id);
+    expect(got).toEqual(expect.arrayContaining([q, r]));
+    expect(got).not.toContain(d);
+    expect(got).not.toContain(late);
+    expect(got.indexOf(q)).toBeLessThan(got.indexOf(r));
+    expect(await c.runs.listUnfinishedBefore(at(350), 1)).toHaveLength(1);
+    await c.runs.sweepInterrupted('cleanup', at(500));
+  });
+
   it('purge deletes in batches of 50 (120 old rows take 3 batches) and refuses a batch outside 1 to 50', async () => {
     expect(REPORT_PURGE_BATCH_SIZE).toBe(50);
     const old = new Date('2020-01-01T00:00:00Z');

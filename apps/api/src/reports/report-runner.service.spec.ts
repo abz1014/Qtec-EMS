@@ -6,6 +6,7 @@ import {
   REPORT_MAX_PENDING,
   REPORT_MAX_PER_USER_PER_DAY,
   REPORT_TIMEOUT_TEXT,
+  STALE_RUN_TEXT,
   ReportRunner,
   type ReportAuditPort,
   type ReportFileResult,
@@ -43,6 +44,7 @@ interface Row {
   error: string | null;
   file: ReportFileResult | null;
   userId: string;
+  requestedAt: number;
 }
 
 class FakeRuns implements ReportRunsPort {
@@ -50,10 +52,20 @@ class FakeRuns implements ReportRunsPort {
   today = new Map<string, number>();
   swept = 0;
   countArgs: Date[] = [];
+  /** Test hooks: a database that fails on these calls. */
+  failMarkDone = false;
+  failMarkFailed = false;
   private seq = 0;
   create(userId: string): Promise<string> {
     const id = `run-${++this.seq}`;
-    this.rows.set(id, { id, status: 'queued', error: null, file: null, userId });
+    this.rows.set(id, {
+      id,
+      status: 'queued',
+      error: null,
+      file: null,
+      userId,
+      requestedAt: Date.now(),
+    });
     this.today.set(userId, (this.today.get(userId) ?? 0) + 1);
     return Promise.resolve(id);
   }
@@ -62,16 +74,28 @@ class FakeRuns implements ReportRunsPort {
     return Promise.resolve();
   }
   markDone(id: string, file: ReportFileResult): Promise<void> {
+    if (this.failMarkDone) return Promise.reject(new Error('db blip'));
     Object.assign(this.rows.get(id)!, { status: 'done', file });
     return Promise.resolve();
   }
   markFailed(id: string, error: string): Promise<void> {
+    if (this.failMarkFailed) return Promise.reject(new Error('db blip'));
     Object.assign(this.rows.get(id)!, { status: 'failed', error });
     return Promise.resolve();
   }
   countToday(userId: string, dayStart: Date): Promise<number> {
     this.countArgs.push(dayStart);
     return Promise.resolve(this.today.get(userId) ?? 0);
+  }
+  listUnfinishedBefore(cutoff: Date, limit: number): Promise<{ id: string }[]> {
+    return Promise.resolve(
+      [...this.rows.values()]
+        .filter(
+          (r) =>
+            (r.status === 'queued' || r.status === 'running') && r.requestedAt < cutoff.getTime(),
+        )
+        .slice(0, limit),
+    );
   }
   sweepInterrupted(error: string): Promise<number> {
     let n = 0;
@@ -509,5 +533,41 @@ describe('ReportRunner', () => {
     expect(runs.rows.get(b)).toMatchObject({ status: 'failed', error: RESTART_TEXT });
     expect(runs.rows.get(c)!.status).toBe('done');
     expect(RESTART_TEXT).toBe('Interrupted by an API restart. Run it again.');
+  });
+});
+
+describe('ReportRunner.reconcile (stale runs)', () => {
+  const HALF_HOUR = 30 * 60_000;
+
+  it('fails a run left running after the database failed twice, once it is older than the limit', async () => {
+    const { runs, runner, submit } = setup();
+    runs.failMarkDone = true;
+    runs.failMarkFailed = true;
+    const id = await submit();
+    await runner.idle();
+    expect(runs.rows.get(id)!.status).toBe('running'); // stuck: neither mark worked
+    runs.failMarkDone = false;
+    runs.failMarkFailed = false;
+    expect(await runner.reconcile()).toBe(0); // too recent: a live run could be this old
+    expect(runs.rows.get(id)!.status).toBe('running');
+    jest.setSystemTime(NOW + HALF_HOUR);
+    expect(await runner.reconcile()).toBe(1);
+    expect(runs.rows.get(id)).toMatchObject({ status: 'failed', error: STALE_RUN_TEXT });
+    expect(await runner.reconcile()).toBe(0);
+  });
+
+  it('never touches a run this runner is still working on, however old its row looks', async () => {
+    const g = gate();
+    const { runs, runner, submit } = setup(async () => {
+      await g.promise;
+      return mockupModel();
+    });
+    const id = await submit();
+    jest.setSystemTime(NOW + HALF_HOUR); // timers are fake: the 60 s timeout does not fire
+    expect(await runner.reconcile()).toBe(0);
+    expect(runs.rows.get(id)!.status).toBe('running');
+    g.open();
+    await runner.idle();
+    expect(runs.rows.get(id)!.status).toBe('done');
   });
 });

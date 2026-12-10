@@ -166,6 +166,17 @@ export class MssqlReportRunRepository extends ReportRunRepository {
     );
   }
 
+  async listUnfinishedBefore(cutoff: Date, limit: number): Promise<ReportRunRecord[]> {
+    assertPage({ limit, offset: 0 });
+    const rows = await this.db.query<RunRow>(
+      `SELECT TOP (@p2) ${RUN_COLS} ${RUN_FROM}
+        WHERE r.status IN ('queued', 'running') AND r.requested_at < @p1
+        ORDER BY r.requested_at, r.id`,
+      [cutoff, limit],
+    );
+    return rows.map(toRecord);
+  }
+
   async purge(cutoff: Date, batch: number): Promise<number> {
     assertPurgeBatch(batch);
     return this.db.execute(
