@@ -21,6 +21,8 @@ export interface LibraryCallbacks {
 
 export const SYSTEM_REASON = 'System items are read-only. Use Copy to My Dashboards.';
 export const SHARED_REASON = 'Only engineers and admins can save shared dashboards.';
+/** Rename and Delete (and Edit) on a shared item need `library.write.shared` (DEV-044). */
+export const SHARED_CHANGE_REASON = 'Only engineers and admins can change shared dashboards.';
 export const NO_ID_REASON = 'This item has no stored copy to change.';
 
 /** Human message for a failed write; a 409 means someone else changed or deleted the item. */

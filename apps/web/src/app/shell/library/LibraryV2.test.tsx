@@ -28,11 +28,13 @@ const json = (b: unknown, status = 200) =>
 let calls: { method: string; path: string; ifMatch: string | null; body: string | null }[] = [];
 let patch: () => Response;
 let mine: ReturnType<typeof summary>[];
+let shared: ReturnType<typeof summary>[] = [];
 let meRole = 'engineer';
 
 beforeEach(() => {
   calls = [];
   mine = [summary('u-1', 'Night shift')];
+  shared = [];
   patch = () => json(summary('u-1', 'Renamed', 4));
   vi.stubGlobal(
     'fetch',
@@ -51,7 +53,7 @@ beforeEach(() => {
           authEnabled: true,
         });
       if (url.pathname.endsWith('/library') && !init?.method)
-        return json({ system: [], shared: [], mine });
+        return json({ system: [], shared, mine });
       if (init?.method === 'PATCH') return patch();
       if (init?.method === 'DELETE') return new Response(null, { status: 204 });
       if (url.pathname.includes('/library/items/'))
@@ -175,6 +177,42 @@ describe('LibraryV2 (data-driven)', () => {
     await waitFor(() =>
       expect(within(sys).getByRole('menuitem', { name: 'Copy to My Dashboards' })).toBeEnabled(),
     );
+  });
+
+  describe('shared items need library.write.shared (L5.3, DEV-044)', () => {
+    const REASON = 'Only engineers and admins can change shared dashboards.';
+    beforeEach(() => {
+      shared = [{ ...summary('s-1', 'Ops overview'), scope: 'shared' }];
+    });
+
+    for (const role of ['viewer', 'operator']) {
+      it(`${role}: Rename and Delete are disabled with the reason; Duplicate and Edit follow the role`, async () => {
+        meRole = role;
+        const user = setupUser();
+        mount('/dashboards/my/s-1', {}, true);
+        await screen.findByText(/Ops overview/);
+        const menu = await openMenu(user, 'Ops overview');
+        for (const n of ['Rename', 'Delete']) {
+          const item = within(menu).getByRole('menuitem', { name: new RegExp(`^${n}`) });
+          await waitFor(() => expect(item).toBeDisabled());
+          expect(item).toHaveAttribute('title', REASON);
+          expect(item).toHaveTextContent('engineers and admins only');
+        }
+      });
+    }
+
+    it('engineer: Rename and Delete are enabled', async () => {
+      meRole = 'engineer';
+      const user = setupUser();
+      mount('/dashboards/my/s-1', {}, true);
+      await screen.findByText(/Ops overview/);
+      const menu = await openMenu(user, 'Ops overview');
+      for (const n of ['Rename', 'Delete']) {
+        const item = within(menu).getByRole('menuitem', { name: n });
+        await waitFor(() => expect(item).toBeEnabled());
+        expect(item).not.toHaveAttribute('title');
+      }
+    });
   });
 
   it('renames inline with If-Match and Escape cancels', async () => {
