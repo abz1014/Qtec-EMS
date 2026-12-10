@@ -792,7 +792,7 @@ if (!mssqlAdminDsn && process.env.REQUIRE_MSSQL === '1')
     const { createMssqlFixture } = await import('./mssql-fixture');
     const { MssqlAppDb, parseSqlServerUrl } = await import('../src/app-db/mssql-app-db');
     const sql = (await import('mssql')).default;
-    const fx = await createMssqlFixture(mssqlAdminDsn!, { migrateTo: 1 });
+    const fx = await createMssqlFixture(mssqlAdminDsn!);
     const db = new MssqlAppDb(fx.dsn);
     const admin = new sql.ConnectionPool(parseSqlServerUrl(fx.adminDsn));
     await admin.connect();
