@@ -654,3 +654,45 @@
   text-decoration: none;
   color: inherit;
 }
+
+/* Kiosk mode (K4): no top bar, no library; the cursor hides after 5 s of stillness. */
+.ems-v2.kiosk-idle,
+.ems-v2.kiosk-idle * {
+  cursor: none !important;
+}
+.ems-v2 .kiosk-chrome {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ems-v2 .kiosk-exit {
+  background: var(--brand-dark);
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: var(--r-sm);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.ems-v2 .kiosk-exit:hover,
+.ems-v2 .kiosk-exit:focus-visible {
+  opacity: 1;
+}
+.ems-v2.kiosk-idle .kiosk-exit:not(:focus-visible) {
+  opacity: 0;
+}
+.ems-v2 .kiosk-note {
+  background: #fff;
+  color: #1a2230;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  font-size: 12px;
+}

@@ -10,6 +10,15 @@ import { prefetchRoute } from '@/shared/lazy';
 import { useAuth, ROLE_LABEL } from '../auth';
 import { isV2Tab, rememberTabPath, rememberedTabPath, tabOfPath } from '../uiFlags';
 import { barClock } from './clock';
+import {
+  KioskChrome,
+  useExitKiosk,
+  useIdleCursor,
+  useKioskEscape,
+  useKioskHeartbeat,
+  useKioskParams,
+  useKioskRotate,
+} from '@/features/dashboards/v2/kiosk';
 import { Ico } from './icons';
 import { readCollapsed, writeCollapsed } from './library/collapsed';
 
@@ -84,6 +93,12 @@ export function ShellV2() {
   const route = parseV2Route(pathname);
   const showLib = route !== null && LIBRARY_SPECS[route.tab] !== undefined;
   const tab = tabOfPath(pathname);
+  const kiosk = useKioskParams(route?.tab === 'dashboards' && !!route.folder && !!route.item);
+  const exitKiosk = useExitKiosk();
+  const cursorIdle = useIdleCursor(kiosk.active);
+  useKioskEscape(kiosk.active, exitKiosk);
+  useKioskRotate(kiosk.active, kiosk);
+  useKioskHeartbeat(kiosk.active);
   const here = useRef(pathname + search);
   here.current = pathname + search;
 
@@ -105,7 +120,7 @@ export function ShellV2() {
 
   return (
     <div
-      className={`ems-v2${showLib ? '' : ' no-lib'}${collapsed ? ' lib-collapsed' : ''}`}
+      className={`ems-v2${showLib && !kiosk.active ? '' : ' no-lib'}${collapsed ? ' lib-collapsed' : ''}${kiosk.active ? ' kiosk' : ''}${kiosk.active && cursorIdle ? ' kiosk-idle' : ''}`}
       data-testid="shell-v2"
     >
       <div id="app">
@@ -119,77 +134,88 @@ export function ShellV2() {
         >
           Skip to content
         </a>
-        <header id="topbar" className="q-noprint">
-          <Link
-            to="/dashboards/plant-energy/summary"
-            className="brand"
-            aria-label="Q-Tech EMS home"
-          >
-            <img src={logo} alt="" width={30} height={30} />
-            <span className="brand-name">Q-Tech EMS</span>
-          </Link>
-          <nav className="tabs" aria-label="Main">
-            {V2_TABS.map((t) => (
-              <NavLink
-                key={t.tab}
-                to={tabHref(t)}
-                className={() => `tab${tab === t.tab ? ' active' : ''}`}
-                aria-current={tab === t.tab ? 'page' : undefined}
-                onMouseEnter={() => prefetchRoute(t.legacy)}
-                onFocus={() => prefetchRoute(t.legacy)}
-              >
-                {t.label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="tb-right">
-            {sites.length > 1 ? (
-              <select
-                className="tb-site"
-                aria-label="Site"
-                value={site?.id}
-                onChange={(e) => setSiteId(e.target.value)}
-                style={{ background: 'transparent', color: 'inherit', border: 0, font: 'inherit' }}
-              >
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id} style={{ color: '#1a2230' }}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="tb-site">{site?.name ?? ''}</span>
-            )}
-            <AlarmAnnunciator />
+        {kiosk.active ? (
+          <KioskChrome params={kiosk} onExit={exitKiosk} />
+        ) : (
+          <header id="topbar" className="q-noprint">
             <Link
-              to="/diagrams/comms"
-              className="tb-health"
-              title="Data health: share of active meters reporting"
-              aria-label={`${healthText}, data health`}
+              to="/dashboards/plant-energy/summary"
+              className="brand"
+              aria-label="Q-Tech EMS home"
             >
-              <Ico name="heart" size={16} />
-              <span>{healthText}</span>
+              <img src={logo} alt="" width={30} height={30} />
+              <span className="brand-name">Q-Tech EMS</span>
             </Link>
-            <Clock />
-            <Link
-              to="/setup"
-              className={`tb-btn${tab === 'setup' ? ' active' : ''}`}
-              title="Setup"
-              aria-label="Setup"
-            >
-              <Ico name="gear" />
-            </Link>
-            <UserButton />
-          </div>
-        </header>
+            <nav className="tabs" aria-label="Main">
+              {V2_TABS.map((t) => (
+                <NavLink
+                  key={t.tab}
+                  to={tabHref(t)}
+                  className={() => `tab${tab === t.tab ? ' active' : ''}`}
+                  aria-current={tab === t.tab ? 'page' : undefined}
+                  onMouseEnter={() => prefetchRoute(t.legacy)}
+                  onFocus={() => prefetchRoute(t.legacy)}
+                >
+                  {t.label}
+                </NavLink>
+              ))}
+            </nav>
+            <div className="tb-right">
+              {sites.length > 1 ? (
+                <select
+                  className="tb-site"
+                  aria-label="Site"
+                  value={site?.id}
+                  onChange={(e) => setSiteId(e.target.value)}
+                  style={{
+                    background: 'transparent',
+                    color: 'inherit',
+                    border: 0,
+                    font: 'inherit',
+                  }}
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id} style={{ color: '#1a2230' }}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="tb-site">{site?.name ?? ''}</span>
+              )}
+              <AlarmAnnunciator />
+              <Link
+                to="/diagrams/comms"
+                className="tb-health"
+                title="Data health: share of active meters reporting"
+                aria-label={`${healthText}, data health`}
+              >
+                <Ico name="heart" size={16} />
+                <span>{healthText}</span>
+              </Link>
+              <Clock />
+              <Link
+                to="/setup"
+                className={`tb-btn${tab === 'setup' ? ' active' : ''}`}
+                title="Setup"
+                aria-label="Setup"
+              >
+                <Ico name="gear" />
+              </Link>
+              <UserButton />
+            </div>
+          </header>
+        )}
         <div id="body" data-bg={bodyBackground(route)}>
-          <aside id="library" aria-label="Library">
-            {showLib && route && (
-              <Suspense fallback={null}>
-                <LibraryV2 route={route} onCollapsed={setLib} />
-              </Suspense>
-            )}
-          </aside>
+          {!kiosk.active && (
+            <aside id="library" aria-label="Library">
+              {showLib && route && (
+                <Suspense fallback={null}>
+                  <LibraryV2 route={route} onCollapsed={setLib} />
+                </Suspense>
+              )}
+            </aside>
+          )}
           <main id="content" tabIndex={-1}>
             <div className={route ? 'view' : 'ems-legacy'}>
               <Suspense fallback={<RouteSkeleton />}>
