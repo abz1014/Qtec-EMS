@@ -18,13 +18,21 @@ import { dataHealthTemplate } from './data-health';
 import { demandMdiTemplate } from './demand-mdi';
 import { energyUsageTemplate } from './energy-usage';
 import { powerFactorTemplate } from './power-factor';
-import { NOW as SCOPE_NOW, params as scopeParams, snapshot, unusedPorts } from './scope.fixtures';
 import {
+  NOW as SCOPE_NOW,
+  params as scopeParams,
+  siteWithRetiredOnlyArea as scopeRetiredOnlyArea,
+  snapshot,
+  unusedPorts,
+} from './scope.fixtures';
+import {
+  ACTIVE_WH,
   NOW as TMPL_NOW,
   demandSamples,
   fakePorts,
   params as tmplParams,
   siteHierarchy,
+  siteWithRetiredOnlyArea,
   siteWithUnplacedRetired,
 } from './template.fixtures';
 import type { ReportRequester } from '../report.model';
@@ -54,6 +62,7 @@ const TMPL_SOURCES: [string, Src][] = [
   ['retired-in-mix', [dev('D3'), dev('D4')]],
   ['unassigned-alone', [dev('D5')]],
   ['unassigned-in-mix', [dev('D5'), dev('D1')]],
+  ['retired-meter-twice', [node('m4'), dev('D4')]],
   ['unknown-node', [node('nope')]],
   ['unknown-device', [dev('nope')]],
 ];
@@ -76,7 +85,8 @@ const samples = {
 const tmplPorts = (h: HierarchyResponse) =>
   fakePorts({
     hierarchy: h,
-    samples,
+    active: { ...ACTIVE_WH, D7: [70_000, 80_000, 90_000] },
+    samples: { ...samples, D7: demandSamples([{ dayIndex: 0, minute: 5, kw: 55 }]) },
     settings: { contractMdiKw: 800, emissionFactorKgPerKwh: 0.4573 },
     cost: { configured: true, total: 123456 },
   });
@@ -105,6 +115,18 @@ for (const [tid, template] of Object.entries(TMPL_BUILDERS)) {
     add(`${t}/${name}`, () =>
       template.build(
         tmplPorts(siteWithUnplacedRetired()),
+        tmplParams({ template: t, sources }),
+        new AbortController().signal,
+        WHO,
+      ),
+    );
+  for (const [name, sources] of [
+    ['retired-only-area', [node('annex')]],
+    ['retired-only-area-in-mix', [node('annex'), dev('D1')]],
+  ] as [string, Src][])
+    add(`${t}/${name}`, () =>
+      template.build(
+        tmplPorts(siteWithRetiredOnlyArea()),
         tmplParams({ template: t, sources }),
         new AbortController().signal,
         WHO,
@@ -156,6 +178,7 @@ const SCOPE_SOURCES: [string, Src][] = [
   ['retired-in-mix', [dev('d4'), dev('d5')]],
   ['unplaced', [dev('d6')]],
   ['unplaced-in-mix', [dev('d6'), dev('d1')]],
+  ['retired-meter-twice', [node('m5'), dev('d5')]],
   ['unknown-node', [node('nope')]],
   ['unknown-device', [dev('nope')]],
 ];
@@ -192,6 +215,7 @@ const energyByDevice: Record<string, NodeEnergyDevice> = {
   d3: device('d3', [bucket('2026-12-01', 10), bucket('2026-12-02', 20), bucket('2026-12-03', 30)]),
   d4: device('d4', [bucket('2026-12-01', 7), bucket('2026-12-02', 8), bucket('2026-12-03', 9)]),
   d5: device('d5', [bucket('2026-12-01', 40)]),
+  d8: device('d8', [bucket('2026-12-01', 60), bucket('2026-12-02', 61)]),
   d6: device('d6', [bucket('2026-12-01', 5000, false)], 'Wh'),
 };
 const AVAILABILITY = [
@@ -273,9 +297,13 @@ const SCOPE_BUILDERS = {
   alarm_summary: alarmSummaryTemplate,
   co2: co2Template,
 };
-const scopeRun = (t: keyof typeof SCOPE_BUILDERS, p: ReportParams) =>
+const scopeRun = (
+  t: keyof typeof SCOPE_BUILDERS,
+  p: ReportParams,
+  h: HierarchySnapshot = snapshot(),
+) =>
   SCOPE_BUILDERS[t].build(
-    scopePorts(snapshot(), { energyByDevice, AVAILABILITY, LIVE, ALARMS, now: SCOPE_NOW }),
+    scopePorts(h, { energyByDevice, AVAILABILITY, LIVE, ALARMS, now: SCOPE_NOW }),
     p,
     new AbortController().signal,
     WHO,
@@ -283,6 +311,13 @@ const scopeRun = (t: keyof typeof SCOPE_BUILDERS, p: ReportParams) =>
 for (const t of Object.keys(SCOPE_BUILDERS) as (keyof typeof SCOPE_BUILDERS)[]) {
   for (const [name, sources] of SCOPE_SOURCES)
     add(`${t}/${name}`, () => scopeRun(t, scopeParams({ template: t, sources })));
+  for (const [name, sources] of [
+    ['retired-only-area', [node('a3')]],
+    ['retired-only-area-in-mix', [node('a3'), dev('d1')]],
+  ] as [string, Src][])
+    add(`${t}/${name}`, () =>
+      scopeRun(t, scopeParams({ template: t, sources }), scopeRetiredOnlyArea()),
+    );
   add(`${t}/this-month-preset`, () =>
     scopeRun(t, scopeParams({ template: t, period: 'this_month', from: undefined, to: undefined })),
   );

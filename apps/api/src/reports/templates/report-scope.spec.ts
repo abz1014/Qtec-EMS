@@ -10,7 +10,7 @@ import {
   resolveScope,
   sumScope,
 } from './report-scope';
-import { NOW, params, siteWithUnplacedRetired } from './scope.fixtures';
+import { NOW, params, siteWithRetiredOnlyArea, siteWithUnplacedRetired } from './scope.fixtures';
 import {
   ACTIVE_WH,
   fakePorts,
@@ -163,5 +163,50 @@ describe('abortable and mapLimit', () => {
     });
     expect(out).toEqual([2, 4, 6, 8, 10, 12]);
     expect(most).toBe(2);
+  });
+});
+
+describe('one sole-retired rule: a meter node or unplaced meter that is the only explicit selection', () => {
+  const area = siteWithRetiredOnlyArea();
+
+  it('an area whose only meter is retired is empty in every resolver, with a note where the template has one', () => {
+    expect(listScope(area, [node('a3')]).active).toEqual([]);
+    expect(listScope(area, [node('a3')]).notes).toEqual([
+      '1 retired meter in the selection was left out.',
+    ]);
+    expect(sumScope(area, [node('a3')])).toMatchObject({
+      deviceIds: [],
+      notes: ['Annex: no meters below it, so it has no data.'],
+    });
+    const r = resolveScope(area, [node('a3')]);
+    expect(r.deviceIds).toEqual([]);
+    expect(r.sources[0]).toMatchObject({ mode: 'empty' });
+  });
+
+  it('the same retired meter picked as a node and as a device is one explicit selection', () => {
+    const picks = [node('m8'), dev('d8')];
+    expect(sumScope(area, picks).deviceIds).toEqual(['d8']);
+    expect(listScope(area, picks).active.map((d) => d.id)).toEqual(['d8']);
+    expect(resolveScope(area, picks).deviceIds).toEqual(['d8']);
+    expect(sumScope(area, picks).sourcesText).toBe('Old annex meter');
+  });
+});
+
+describe('mapLimit failure and limit', () => {
+  it('stops issuing items after one fails', async () => {
+    const seen: number[] = [];
+    await expect(
+      mapLimit([1, 2, 3, 4, 5, 6], 1, new AbortController().signal, (n) => {
+        seen.push(n);
+        return n === 2 ? Promise.reject(new Error('boom')) : Promise.resolve(n);
+      }),
+    ).rejects.toThrow('boom');
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it('rejects a limit below 1', async () => {
+    await expect(
+      mapLimit([1], 0, new AbortController().signal, (n) => Promise.resolve(n)),
+    ).rejects.toThrow('limit');
   });
 });

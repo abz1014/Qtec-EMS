@@ -87,6 +87,20 @@ export function siteWithUnplacedRetired(): HierarchyResponse {
   };
 }
 
+/** The site plus area "annex" whose only meter, m7 (D7), is retired. */
+export function siteWithRetiredOnlyArea(): HierarchyResponse {
+  const h = siteHierarchy();
+  return {
+    ...h,
+    nodes: [
+      ...h.nodes,
+      node('annex', 'site', 'area', 'Annex', null, false, 1),
+      node('m7', 'annex', 'meter', 'Old annex meter', 'D7', false, 2),
+    ],
+    retired: [...h.retired, { id: 'D7', name: 'Old annex meter', enabled: false, nodeId: 'm7' }],
+  };
+}
+
 /** A hierarchy with no Total meter at the site, so the site total is a sum of its meters. */
 export function sumSiteHierarchy(): HierarchyResponse {
   const h = siteHierarchy();

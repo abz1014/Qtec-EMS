@@ -245,9 +245,7 @@ function qualityNotes(
   const unit = doc.rollup;
   const out: string[] = [];
   doc.sources.forEach((s, k) => {
-    if (s.mode === 'unknown')
-      out.push(`${s.label}: no longer in the hierarchy, so it has no data.`);
-    else if (s.mode === 'empty')
+    if (s.mode === 'empty')
       out.push(
         sources[k]?.retiredExcluded
           ? `${s.label}: ${RETIRED_NOT_COUNTED}.`

@@ -237,13 +237,21 @@ export async function mapLimit<T, R>(
   fn: (item: T) => Promise<R>,
 ): Promise<R[]> {
   const out = new Array<R>(items.length);
+  if (!(limit >= 1)) throw new Error('mapLimit needs a limit of at least 1.');
   let next = 0;
+  let failed = false;
   const worker = async (): Promise<void> => {
     for (;;) {
       throwIfAborted(signal);
+      if (failed) return;
       const i = next++;
       if (i >= items.length) return;
-      out[i] = await fn(items[i]!);
+      try {
+        out[i] = await fn(items[i]!);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
@@ -490,19 +498,25 @@ export function requestedIds(snap: HierarchySnapshot, sources: readonly SourceRe
 }
 
 /**
- * The sole-retired rule, one place (owner decision 2026-12-08): a retired meter that is the ONLY explicit
- * selection shows its own history, with a note; in a selection with anything else it is never counted.
- * Returns that meter, or undefined.
+ * The sole-retired rule, one place (owner decision 2026-12-08). The explicit selection is `requestedIds` (each
+ * meter once, however it was picked). When it is exactly one id and that id is a meter (a meter node, or
+ * `unassigned:<id>`) that is retired, the meter shows its own history with a note; in any other selection it is
+ * never counted, and an area whose only meter is retired is simply empty. Returns that meter, or undefined.
  */
 export function soleRetiredDevice(
+  snap: HierarchySnapshot,
   retired: ReadonlySet<string>,
-  explicitCount: number,
-  deviceIds: readonly string[],
+  requested: readonly string[],
 ): string | undefined {
-  const only = deviceIds[0];
-  return explicitCount === 1 && deviceIds.length === 1 && only !== undefined && retired.has(only)
-    ? only
-    : undefined;
+  const id = requested.length === 1 ? requested[0] : undefined;
+  if (id === undefined) return undefined;
+  const dev = id.startsWith(UNASSIGNED_PREFIX)
+    ? id.slice(UNASSIGNED_PREFIX.length)
+    : (() => {
+        const n = snap.nodes.find((x) => x.id === id);
+        return n?.kind === 'meter' ? (n.deviceId ?? undefined) : undefined;
+      })();
+  return dev !== undefined && retired.has(dev) ? dev : undefined;
 }
 
 const soleRetiredNote = (name: string): string => `${name} is retired; showing its own data.`;
@@ -515,7 +529,16 @@ function sourceNames(
   if (sources.length === 0) return empty;
   const nodeName = new Map(snap.nodes.map((n) => [n.id, n.name]));
   const devName = new Map(snap.devices.map((d) => [d.id, d.name]));
+  const nodeOf = new Map<string, string>();
+  for (const n of snap.nodes)
+    if (n.deviceId && !nodeOf.has(n.deviceId)) nodeOf.set(n.deviceId, n.id);
+  const seen = new Set<string>();
   return sources
+    .filter((s) => {
+      // The same meter picked twice (as a node and as a device) is named once.
+      const key = s.kind === 'node' ? s.id : (nodeOf.get(s.id) ?? `${UNASSIGNED_PREFIX}${s.id}`);
+      return !seen.has(key) && !!seen.add(key);
+    })
     .map((s) => (s.kind === 'node' ? nodeName.get(s.id) : devName.get(s.id)) ?? s.id)
     .join(', ');
 }
@@ -567,7 +590,7 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
     .map((id) => byDevice.get(id) ?? { id, name: id, enabled: true })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const notes: string[] = [];
-  const only = soleRetiredDevice(allRetired, sources.length, [...ids]);
+  const only = soleRetiredDevice(snap, allRetired, requestedIds(snap, sources));
   if (only !== undefined) {
     const d = byDevice.get(only) ?? { id: only, name: only, enabled: false };
     active = [d];
@@ -612,9 +635,17 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
     if (sel.unknownIds.length > 0) throw new ReportError('A selected node no longer exists.');
     if (sel.droppedIds.length > 0) notes.push(OVERLAP_NOTE);
     picked = sel.deviceIds;
+    // A node with no active meter below it adds nothing: say so, so the dashes are explained.
+    const dropped = new Set(sel.droppedIds);
+    for (const id of nodeIds) {
+      if (dropped.has(id) || snap.nodes.every((n) => n.id !== id)) continue;
+      if (resolveCostDevices(snap.nodes, retiredList(snap), [id]).deviceIds.length > 0) continue;
+      const name = snap.nodes.find((n) => n.id === id)?.name ?? id;
+      notes.push(`${name}: no meters below it, so it has no data.`);
+    }
   }
   const all = [...new Set([...picked, ...unplaced])];
-  const sole = soleRetiredDevice(allRetired, requested.length, all);
+  const sole = soleRetiredDevice(snap, allRetired, requested);
   if (sole !== undefined) {
     const name = snap.devices.find((d) => d.id === sole)?.name ?? sole;
     notes.push(soleRetiredNote(name));
@@ -632,7 +663,7 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
 
 // ---------------------------------------------------------------------------------------------- per-source scope
 
-export type ScopeMode = 'device' | 'total' | 'sum' | 'empty' | 'unknown';
+export type ScopeMode = 'device' | 'total' | 'sum' | 'empty';
 
 export interface ScopeSource {
   selectionId: string;
@@ -719,7 +750,7 @@ export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]
     return {
       selectionId: id,
       label,
-      mode: deviceIds.length === 0 && mode !== 'unknown' ? 'empty' : mode,
+      mode: deviceIds.length === 0 ? 'empty' : mode,
       deviceIds,
       meterCount: deviceIds.length,
       retiredDeviceIds: deviceIds.filter((d) => retired.has(d)),
@@ -731,11 +762,10 @@ export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]
     const isUnassigned = id.startsWith(UNASSIGNED_PREFIX);
     const node = isUnassigned ? undefined : byId.get(id);
     const dev = isUnassigned ? id.slice(UNASSIGNED_PREFIX.length) : node?.deviceId;
-    if (!isUnassigned && !node) return make(id, id, 'unknown', []);
     const name = isUnassigned ? (deviceNames.get(dev as string) ?? (dev as string)) : node!.name;
     if (dev && (isUnassigned || node!.kind === 'meter') && retired.has(dev)) {
       // A retired meter alone shows its own history; in a mix it adds nothing.
-      if (soleRetiredDevice(retired, selection.length, [dev]) !== undefined)
+      if (soleRetiredDevice(snap, retired, requested) === dev)
         return make(id, name, 'device', [dev]);
       return make(id, name, 'empty', [], { retiredExcluded: true });
     }
@@ -767,9 +797,7 @@ export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]
 export function scopeNotes(scope: Scope): string[] {
   const out: string[] = [];
   for (const s of scope.sources) {
-    if (s.mode === 'unknown')
-      out.push(`${s.label}: no longer in the hierarchy, so it has no data.`);
-    else if (s.mode === 'empty')
+    if (s.mode === 'empty')
       out.push(
         s.retiredExcluded
           ? `${s.label}: ${RETIRED_NOT_COUNTED}.`

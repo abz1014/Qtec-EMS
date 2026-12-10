@@ -87,6 +87,21 @@ export function siteWithUnplacedRetired(): HierarchySnapshot {
   };
 }
 
+/** `snapshot()` plus area a3 "Annex" whose only meter, m8 (d8 "Old annex meter"), is retired. */
+export function siteWithRetiredOnlyArea(): HierarchySnapshot {
+  const s = snapshot();
+  return {
+    ...s,
+    nodes: [
+      ...s.nodes,
+      node('a3', 'site1', 'area', 'Annex'),
+      node('m8', 'a3', 'meter', 'Old annex meter', 'd8'),
+    ],
+    retired: [...s.retired, { id: 'd8', name: 'Old annex meter', enabled: false, nodeId: 'm8' }],
+    devices: [...s.devices, { id: 'd8', name: 'Old annex meter', enabled: false }],
+  };
+}
+
 const unexpected = (name: string) => (): Promise<never> =>
   Promise.reject(new Error(`unexpected port call: ${name}`));
 
