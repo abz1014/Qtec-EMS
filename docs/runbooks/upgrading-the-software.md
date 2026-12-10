@@ -1,0 +1,77 @@
+# Upgrading the software at a site
+
+## Symptom
+
+You need to put a new version of the EMS on a site PC (collector, database changes, API and web). This is a planned job, not a fault.
+
+## Checks
+
+Before you start:
+
+1. Get the exact build to install from the developer (a version or commit) and ask whether it includes database migrations. Migrations need the owner's approval first.
+2. Note what runs today: `collector.exe version`, and the API version in `curl.exe -s http://127.0.0.1:<api-port>/api/v1/health` (field `version`). Write them down for rollback.
+3. Take a fresh database backup and confirm it exists (see [restoring-from-backup.md](restoring-from-backup.md) and [../backup-restore.md](../backup-restore.md)):
+
+   ```powershell
+   .\db\scripts\backup.ps1 -Dsn postgres://<db-user>@127.0.0.1:5432/<database-name> -Dir D:\Backups\ems -Keep 14 -PasswordFile <password-file>
+   ```
+
+4. Pick a quiet time. Tell the users.
+5. Ask the developer to supply the built API and web files for this release. You do not build anything at the site.
+
+## Fix
+
+Order matters. The collector keeps readings in its local buffer while it is stopped, so nothing is lost during the upgrade.
+
+1. Stop the collector, then the API (admin PowerShell, paths as in the dev layout; adjust to the site). How the API runs as a service at a customer site is not stated in the repo - ask the developer.
+
+   ```powershell
+   C:\ProgramData\QtecEMS\bin\collector.exe stop -config C:\ProgramData\QtecEMS\config\site.yaml
+   ```
+
+2. Back up the database (the `backup.ps1` command above) and confirm the dump and its `.sha256` exist.
+3. Save what runs today: `collector.exe`, `site.yaml` and the whole `templates` folder.
+
+   ```powershell
+   Copy-Item C:\ProgramData\QtecEMS\bin\collector.exe C:\ProgramData\QtecEMS\bin\collector.exe.old
+   Copy-Item C:\ProgramData\QtecEMS\config\site.yaml C:\ProgramData\QtecEMS\config\site.yaml.old
+   Copy-Item C:\ProgramData\QtecEMS\templates C:\ProgramData\QtecEMS\templates.old -Recurse
+   ```
+
+4. Database migrations: only if this release includes them and the developer approved. The API never migrates by itself. Set the password first (see the Passwords note in [README.md](README.md)); do not put it on the command line:
+
+   ```powershell
+   .\db\scripts\apply-migrations.ps1 -Dsn postgres://<db-user>@127.0.0.1:5432/<database-name> -Direction up
+   ```
+
+   A worked, checked example with a backup, a typed-name confirmation and a smoke check is `tools/demo/apply-demo-migrations.ps1` (see `tools/demo/README.md`).
+5. Install the new files: the new collector exe and templates, and the built API and web files supplied by the developer.
+
+   ```powershell
+   Copy-Item <new-build>\collector-windows-amd64.exe C:\ProgramData\QtecEMS\bin\collector.exe -Force
+   Copy-Item <new-build>\templates\*.yaml C:\ProgramData\QtecEMS\templates\ -Force
+   ```
+
+6. Check the configuration. Do not start if it says `INVALID`:
+
+   ```powershell
+   C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml
+   ```
+
+7. Start the collector, then the API:
+
+   ```powershell
+   C:\ProgramData\QtecEMS\bin\collector.exe start -config C:\ProgramData\QtecEMS\config\site.yaml
+   ```
+
+8. Check: `curl.exe -s http://127.0.0.1:9108/healthz` is `ok`, `curl.exe -s http://127.0.0.1:<api-port>/api/v1/health` is `ok`, every meter is online, and a new reading appears within a minute.
+
+Rollback (no migration was applied): stop the collector and the API, put back `collector.exe.old`, `site.yaml.old` (as `site.yaml`) and the `templates.old` folder (as `templates`), put back the old API and web files, run `validate`, start the collector, then the API.
+
+If a migration was applied and must be undone, do not use `-Direction down` on your own (it can drop data). Restore the pre-upgrade backup instead, as described in [restoring-from-backup.md](restoring-from-backup.md), and only with the developer's agreement. `restore.ps1` checks that the dump's `schema_migrations` version equals the highest file in the `db/migrations` folder of the copy of the repo it is run from, so a pre-migration dump fails that check when run from the new release. Run it from the old release's copy of the repo (with the old `db/migrations`), or add `-SkipVersionCheck` (meant for restoring an older backup on purpose) - either way only when the developer agrees.
+
+## When to escalate
+
+- `validate` fails, or a migration stops with an error. Do not retry; send the output.
+- After the upgrade `healthz` stays `unhealthy` or meters stay offline for more than 10 minutes.
+- You need a rollback that involves the database.

@@ -89,4 +89,21 @@ describe('AccountPage', () => {
       expect(screen.queryByText('Mock browser on control-room PC')).not.toBeInTheDocument(),
     );
   });
+
+  it('gates at the contracts floor (8), not a fixed 10, and shows the server message on a 400', async () => {
+    wrap(backend('viewer'), <AccountPage />);
+    await screen.findByLabelText('Current password');
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type('Current password', 'not-the-password');
+    type('New password', 'Short-7');
+    type('Repeat new password', 'Short-7');
+    expect(screen.getByText('Use at least 8 characters')).toBeInTheDocument();
+    type('New password', 'Eight-8!');
+    type('Repeat new password', 'Eight-8!');
+    expect(screen.queryByText('Use at least 8 characters')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    // the form submitted (8 characters pass the client gate); the server's message is shown
+    expect(await screen.findByText('Current password is incorrect')).toBeInTheDocument();
+  });
 });

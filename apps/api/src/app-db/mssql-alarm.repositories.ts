@@ -38,6 +38,7 @@ import {
   TRANSITION_SELECT_COLS,
   TransitionQuery,
   TransitionRow,
+  alarmOrderBy,
   buildAlarmWhere,
   clampLimit,
   countsSql,
@@ -65,8 +66,10 @@ const MS: SqlDialect = {
   text: (v) => nv(v),
   float: (v) => flt(v),
   inList: (col, values, add) => `${col} IN (${values.map((v) => add(v)).join(', ')})`,
-  // style 126 prints the datetime2(6) fraction in full (6 digits); style 127 reads the trailing Z back.
-  tsKey: (e) => `CONVERT(varchar(30), ${e}, 126) + 'Z'`,
+  // Fixed width like PG (always 6 fraction digits): style 126 drops a zero fraction, so the first 19 characters
+  // (to the second) are taken from it and the microseconds are padded. Style 127 reads the trailing Z back.
+  tsKey: (e) =>
+    `CONVERT(varchar(19), ${e}, 126) + '.' + RIGHT('000000' + CAST(DATEPART(microsecond, ${e}) AS varchar(6)), 6) + 'Z'`,
   tsParam: (ph) => `CONVERT(datetime2(6), ${ph}, 127)`,
 };
 const ALARM_SELECT_COLS = alarmSelectCols(MS);
@@ -637,16 +640,22 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
       `SELECT TOP (@p${params.length}) ${ALARM_SELECT_COLS} FROM app.alarm a
          ${joinRule ? 'LEFT JOIN app.alarm_rule r ON r.id = a.rule_id' : ''}
         WHERE ${where.join(' AND ')}
-        ORDER BY ${PICKUP_TS} DESC, a.id DESC`,
+        ORDER BY ${alarmOrderBy(f)}`,
       params as MssqlParam[],
     );
     const items = rows.slice(0, limit).map(toAlarmInstance);
     const last = items[items.length - 1];
+    const lastRow = rows[items.length - 1];
     return {
       items,
       next:
-        rows.length > limit && last
-          ? { lastPickupAt: last.lastPickupAt, lastPickupKey: last.lastPickupKey, id: last.id }
+        rows.length > limit && last && lastRow
+          ? {
+              lastPickupAt: last.lastPickupAt,
+              lastPickupKey: last.lastPickupKey,
+              startedKey: lastRow.started_key,
+              id: last.id,
+            }
           : null,
     };
   }

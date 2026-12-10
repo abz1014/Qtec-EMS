@@ -71,7 +71,7 @@ describe('energyGrid (kWh from the energy counters)', () => {
       {
         deviceId: 'd1',
         tagKey: 'e_act_del',
-        unit: 'kWh',
+        unit: 'Wh',
         total: 3,
         complete: true,
         series: [bucket('2026-12-03T00:00:00Z', 1), bucket('2026-12-03T01:00:00Z', null)],
@@ -97,7 +97,7 @@ describe('energyGrid (kWh from the energy counters)', () => {
         {
           deviceId: 'd1',
           tagKey: 'e_act_del',
-          unit: 'kWh',
+          unit: 'Wh',
           total: 240,
           complete: true,
           series: [bucket('2026-12-03T00:00:00Z', 240)],

@@ -186,7 +186,7 @@ of about 46 B, that index removes most of the columnstore saving.
 
 ### 4.4 Sizing (H8 measured; the original estimates are kept for comparison)
 
-Per PM5500 meter: 28 tags = 24 analog + 4 counters, at 60 s. Per year: `sample_1m` 12.6 M rows;
+Per PM5500 meter (sized on the original 28-register set, 24 analog + 4 counters; the template now gives 44 tags), at 60 s. Per year: `sample_1m` 12.6 M rows;
 `counter_reading` 2.1 M; `energy_1m` 2.1 M; `sample_1h` 0.21 M.
 
 **Method** (`edge/collector/test/mssqlsizing`, build tag `sizing`, run only by `workflow_dispatch` with

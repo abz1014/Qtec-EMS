@@ -1,0 +1,61 @@
+# Decisions log
+
+One line per decision, oldest first. Add a line whenever a decision is made. Sources for the first entries: the orchestrator's system overview and status board (decisions section) and `docs/redesign/deviations.md` (Approved rows). Entries dated 2026-12-02 are the Phase A defaults accepted together. "orchestrator" means the lead AI agent decided within the owner's delegation.
+
+| Date | Decision | Reason | Who decided |
+|---|---|---|---|
+| 2026-12-01 | Phase 2a plan approved (tasks T0 to T22) and the build started | Agreed scope before building | owner |
+| 2026-12-02 | EMS is meter-agnostic: any Modbus meter through a register template; the owner states which meter serves which system; the PM5500 is the first validated template, not the target | Correction to the first requirements document | owner |
+| 2026-12-02 | Phase A defaults accepted: local accounts (AD/LDAP later), four roles, TLS certificate files plus a self-signed script, configurable-lite dashboards, 12 h idle / 7 d absolute session, 5-try / 15 min lockout | Standard defaults for a first release | owner |
+| 2026-12-02 | UI is built as a permanent foundation, not a throw-away demo | Avoid rework after the demo | owner |
+| 2026-12-02 | TimescaleDB stays the system of record; SQL Server is a reporting copy only (hybrid) | Keep one source of truth | owner |
+| 2026-12-02 | Every user sees the whole site; per-area scoping waits for multi-site | Simplest rule for one site | owner |
+| 2026-12-03 | Phase A+ "demo readiness" (waves W1 to W12) approved after the PME gap review | App was "a step down from Schneider PME" | owner |
+| 2026-12-03 | Light theme only; dark mode and toggle removed (DEV-002) | owner preference | owner |
+| 2026-12-03 | Brand colour is white plus Q-Tech green, not orange | brand | owner |
+| 2026-12-03 | Old dashboard and diagram UI rejected; the PME-style mockup is the binding visual spec ("port, don't redesign") | Owner rejected the old look | owner |
+| 2026-12-03 | Meter selection rule: an empty selection means the site total; never sum an ancestor with its descendant (the ancestor wins); retired meters are never counted | correct totals | owner |
+| 2026-12-03 | Tariff and cost built now (PKR time-of-use, MDI on the monthly peak, fixed charge), reversing the earlier non-goal | Needed for the demo | owner |
+| 2026-12-03 | Weather and supply temperature come from Open-Meteo (DEV-008, DEV-011) | Real data instead of placeholders | owner |
+| 2026-12-03 | Extra Phase B pages shown as library items and Setup tiles; System Health merged into Status Table and Communications (DEV-014); kiosk mode `?kiosk=1` (DEV-016) | Keep to the mockup layout | owner |
+| 2026-12-03 | Built-in dashboards are read-only with a Copy action; the library panel stays open at all widths (DEV-001) | Protect the shipped dashboards | owner |
+| 2026-12-03 | Alarm output that writes a coil or register to a non-meter device (admin only, audited, opt-in) approved, then put on hold the same day; nothing merged | Reads-only rule kept until further notice | owner |
+| 2026-12-03 | Plan B question 13: extend the existing alarm tables rather than add new ones (AD-B13) | Smaller change | owner |
+| 2026-12-04 | "Merge and don't stop" for the redesign waves | speed | owner (withdrawn 2026-12-10) |
+| 2026-12-04 | Retired meters are excluded from history too | correct totals | owner |
+| 2026-12-04 | Demand alarms sum all incomers by default; an engineer may pin one meter | Matches how supplies are metered | owner |
+| 2026-12-04 | Weeks start on Monday everywhere (DEV-017) | Contracts and the mockup disagreed; owner chose Monday | owner |
+| 2026-12-04 | THD shows "Not measured" when the meter does not report it (DEV-018, provisional) | Optional meter feature | owner |
+| 2026-12-04 | Top-bar tab text and health pill adjusted for contrast (DEV-019); alarm header counts follow the active-or-unacknowledged rule (DEV-020) | Accessibility; alarm model | owner |
+| 2026-12-07 | Wave 3 defaults accepted, including DEV-013 (extra Setup tiles), DEV-032 and DEV-033 (Incidents, My views, My trends folders), DEV-035 (System Health panel), DEV-036 (THD title), DEV-037 (phones hide clock and wordmark) | Keep Wave 3 moving | owner |
+| 2026-12-07 | One-line diagram, Trends, Reports and What's New contrast and wording fixes approved (DEV-022 to DEV-029) | Accessibility; real data instead of demo text | owner |
+| 2026-12-07 | Priority badges use dark letters, contrast at least 4.5:1 (DEV-031) | readability | owner |
+| 2026-12-08 | A retired meter that is the only selected source shows its own history with a note; retired meters are never counted in multi-source sums; an empty selection means the site total; never sum a meter and its parent | correct totals | owner |
+| 2026-12-08 | A sole retired meter also shows its own cost, with a warning | Consistent with the history rule | owner |
+| 2026-12-08 | Communication-loss alarm raises after 30 s and clears after 10 s; not lowered to 15 s | Avoid flapping | owner |
+| 2026-12-08 | Communications page icons, line styles and tags (DEV-038); Trends Save / Save as and Live/Paused (DEV-039) approved | Usability | owner |
+| 2026-12-08 | Branch protection turned on: fidelity and consistency checks required, branch must be up to date before merging | Two PRs that were green alone broke main together | owner |
+| 2026-12-09 | Worker cap raised to 3 | speed | owner (lowered to 1 on 2026-12-10) |
+| 2026-12-09 | Open items delegated ("whatever is best for the software"): admin tested from pass 4; old W5 demand rule migrated and retired; stale scratch folders deleted | Reduce questions to the owner | owner |
+| 2026-12-09 | Shelve controls on the Alarms pages approved (DEV-040), moving to Wave 5 if late | Operators need to silence known alarms | owner |
+| 2026-12-09 | The owner, not the agents, applies migrations to the demo database with the supplied script | Database changes stay in the owner's hands | owner |
+| 2026-12-09 | Kiosk wall displays use a viewer account; the 10-minute session heartbeat applies to the viewer role only | Keep wall displays logged in | owner |
+| 2026-12-09 | Wave 4 plan rev 2 approved; owner accepted all 5 default answers | Plan reviewed | owner |
+| 2026-12-09 | Wave 5 answers: PDF/Excel libraries (A1), Download menu and Recent files (A2), Preview badges off (A3), migration 0015 at Wave 5 start (A5), audit retention minimum 30 days (A6) approved; three new gadgets (A4) on hold | report plan | owner |
+| 2026-12-09 | Average power factor in reports is the aggregate of the period: sum kWh / sqrt(sum kWh^2 + sum kvarh^2) | matches the mockup and utility billing | orchestrator |
+| 2026-12-09 | react-router security upgrade (v6 to v7) deferred until after the demo; none of the 4 advisories is reachable in the app | risk versus a major upgrade before the demo | orchestrator |
+| 2026-12-10 | "Merge and don't stop" withdrawn; every merge needs the owner's approval in chat after a plain summary | control | owner |
+| 2026-12-10 | Worker cap lowered to 1 | control | owner |
+| 2026-12-10 | Only open or approved work is finished; no new feature cards | focus | owner |
+| 2026-12-10 | Wave 4: only removal/cleanup cards (X4.1, X4.3, X4.6, X4.7) and already-found bugs; K4, X4.5a, X4.5b, B4.3b on hold | focus | owner |
+| 2026-12-10 | Wave 5 (reports) paused until the real-meter hardware test passes | validate on hardware first | owner |
+| 2026-12-10 | No new SQL Server work; existing code and CI kept as they are | focus | owner |
+| 2026-12-10 | Owner approval required before work on the collector, meter templates, migrations, or energy/cost/demand calculations | risk control | owner |
+| 2026-12-10 | Every PR starts with a plain-English summary | owner can review | owner |
+| 2026-12-10 | No new dependency, database engine, service, CI workflow or feature area without approval | control | owner |
+| 2026-12-10 | Build a feature only when a client or sale needs it; matching PME is not a reason by itself | focus | owner |
+| 2026-12-10 | The hardware checklist (#260) becomes a general checklist for any meter model, with the PM5560 as the first example | works with any meter | owner |
+| 2026-12-10 | Runbooks go in the public repo for now | owner choice; no secrets in them | owner |
+| 2026-12-10 | Keep the demand speed fix, L5.2b work and drafts #250, #252, #257 until Wave 5 restarts | Wave 5 paused | owner |
+| 2026-12-10 | Worker cap raised from 1 to 2 | speed | owner |
+| 2026-12-10 | Every PR gets 2 independent reviewers before it is offered for merge | quality | owner |
