@@ -1,3 +1,4 @@
+import { PageHead } from '@/features/setup/v2/PageHead';
 import {
   HIERARCHY_ICONS,
   validateHierarchy,
@@ -88,15 +89,21 @@ function detailsOf(e: unknown): Record<string, unknown> {
 }
 
 /** Page: waits for the site list and the hierarchy, then mounts the editor on that snapshot. */
-export function HierarchyPage() {
+export function HierarchyPage({ v2 = false }: { v2?: boolean } = {}) {
   const { site, siteId, isLoading } = useActiveSite();
   const h = useHierarchy(siteId);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Hierarchy</h1>
-        {site && <span className="text-sm text-muted">{site.name}</span>}
-      </div>
+    <div
+      className={
+        v2 ? 'grid grid-cols-[minmax(0,1fr)] gap-4' : 'grid grid-cols-[minmax(0,1fr)] gap-4 pt-4'
+      }
+    >
+      <PageHead
+        v2={v2}
+        title="Hierarchy"
+        legacyRow="flex flex-wrap items-baseline gap-x-3 gap-y-1"
+        extra={site && <span className="text-sm text-muted">{site.name}</span>}
+      />
       {(isLoading || h.isLoading || (!siteId && !h.isError)) && <Skeleton height={240} />}
       {h.isError && (
         <p role="alert" className="text-sm text-bad-text">
@@ -586,7 +593,9 @@ export function HierarchyEditor({
               adopt(server);
               setNote(null);
             }}
-            disabledReason={writeReason ?? (dirty ? undefined : 'No changes to discard')}
+            disabledReason={
+              writeReason ?? (dirty || ratingBadIds.size > 0 ? undefined : 'No changes to discard')
+            }
           >
             Discard changes
           </Button>

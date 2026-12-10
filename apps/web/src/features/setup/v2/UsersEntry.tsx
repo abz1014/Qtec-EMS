@@ -5,7 +5,7 @@ import { SetupFrame } from './SetupFrame';
 export function UsersEntry() {
   return (
     <SetupFrame page="Users">
-      <UsersPage />
+      <UsersPage v2 />
     </SetupFrame>
   );
 }

@@ -207,3 +207,24 @@ for (const vp of VIEWPORTS) {
     }
   });
 }
+
+test.describe('v1 SetupLayout (?ui=v1)', () => {
+  test.use({ ui: 'v1' });
+
+  test('the legacy Setup sub-navigation still lists the setup pages', async ({ page }) => {
+    await page.goto('/setup/hierarchy?mockRole=admin');
+    await settle(page);
+    const sub = page.getByRole('navigation', { name: 'Setup' });
+    await expect(sub.getByRole('link')).toHaveText([
+      'Hierarchy',
+      'Site settings',
+      'Alarm rules',
+      'Users',
+      'Audit',
+      'Tariff',
+      'Weather',
+    ]);
+    await sub.getByRole('link', { name: 'Users' }).click();
+    await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
+  });
+});

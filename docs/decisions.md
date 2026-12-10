@@ -59,4 +59,3 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-10 | Keep the demand speed fix, L5.2b work and drafts #250, #252, #257 until Wave 5 restarts | Wave 5 paused | owner |
 | 2026-12-10 | Worker cap raised from 1 to 2 | speed | owner |
 | 2026-12-10 | Every PR gets 2 independent reviewers before it is offered for merge | quality | owner |
-| 2026-12-10 | X4.1 (retire v1) waits until after the hardware test; X4.5a (setup pages in the new design) goes first and keeps the v1 routes | hardware test comes first | owner |
