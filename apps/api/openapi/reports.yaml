@@ -1,3 +1,103 @@
 # Paths of the reports feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# Add entries here together with routes/reports.ts in packages/contracts.
-paths: {}
+paths:
+  /reports/templates:
+    get:
+      summary: The report templates and the formats the server can make now
+      description: |
+        Returns `ReportTemplateInfo[]` (`@qtech-ems/contracts`): `id`, `label`, `description`, `preview` and
+        `formats`. `formats` lists only what the server can produce, so a client never offers a format it cannot
+        get (`["csv"]` until the PDF and XLSX renderers are wired).
+      responses:
+        '200': { description: 'ReportTemplateInfo[]' }
+        '401': { $ref: '#/components/responses/Error' }
+  /reports/preview:
+    post:
+      summary: Build a report model for the screen (read-only, not stored)
+      description: |
+        Body is `ReportParams`. Synchronous: at most 10 seconds and 2000 table rows. Over either, or when the
+        10 seconds pass, the answer is 422 "This report is too large to preview. Shorten the period or choose
+        fewer sources." and the database queries still running for it are cancelled. With 2 previews already
+        running the answer is 429 with `Retry-After`. Returns a `ReportModel`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: ReportModel }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /reports/runs:
+    post:
+      summary: Queue a report run
+      description: |
+        Body is `{ params: ReportParams, format }`. Answers 202 with the stored `ReportRunDto` (queued, or already running or done) and writes the
+        audit row `report_run` (`outcome: "queued"`); a run that later fails writes a second row with
+        `outcome: "failed"`. 429 with `Retry-After` when the caps are hit (3 queued or running per user, 20 in
+        all, 20 runs per user per Pakistan day). 422 when the format is not available (only `csv` until the PDF
+        and XLSX renderers are wired) or when the request would build more than 10 000 rows; no run is created
+        then.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '202':
+          {
+            description: 'ReportRunDto (status is queued, or running or done when the runner was quick)',
+          }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    get:
+      summary: Report runs, newest first
+      description: |
+        Your own runs; with `reports.read.all` (engineer) every run. Query: `limit` (1 to 100, default 50) and
+        `before` (the id of the last run of the previous page). Never returns file bytes. Returns
+        `ReportRunDto[]`.
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            required: false,
+            schema: { type: integer, minimum: 1, maximum: 100 },
+          }
+        - { name: before, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: 'ReportRunDto[]' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /reports/runs/{id}:
+    get:
+      summary: One report run (status, error, file name and size)
+      description: |
+        Your own run, or any run with `reports.read.all`. Another user's run, in any status, answers 404 exactly
+        like an unknown id, so its existence never leaks.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: ReportRunDto }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /reports/runs/{id}/file:
+    get:
+      summary: Download the file of a finished run
+      description: |
+        The ownership check comes first (404 for another user's run, in any status). Then 409 while the run is
+        queued or running, and 404 for a failed run or a purged file. The body is the file with the `Content-Type`
+        of its format, `Content-Disposition: attachment; filename="<name>"; filename*=UTF-8''<name>` (the name is
+        made by the server and matches `^[a-z0-9.-]+$`), `X-Content-Type-Options: nosniff` and
+        `Cache-Control: no-store`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: The report file }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }

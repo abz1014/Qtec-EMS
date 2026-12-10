@@ -30,7 +30,8 @@ import {
 
 /** Share of the contract MDI above which a period counts in "Periods above 90 %". */
 export const DEMAND_WARN_PCT = 90;
-const STATS_CONCURRENCY = 4;
+/** Report path only (trends and dashboards keep their own): a preview or run must not starve the history pool. */
+const STATS_CONCURRENCY = 2;
 
 /** The first demand key with a maximum and a supported unit, with the time of that maximum. */
 export function pickPeak(

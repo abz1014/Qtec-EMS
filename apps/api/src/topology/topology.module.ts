@@ -9,5 +9,6 @@ import { TopologyService } from './topology.service';
   imports: [HierarchyModule],
   controllers: [TopologyController],
   providers: [TopologyService, TopologyRepository],
+  exports: [TopologyService],
 })
 export class TopologyModule {}
