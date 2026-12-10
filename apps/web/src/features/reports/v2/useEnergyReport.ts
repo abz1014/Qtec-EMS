@@ -191,16 +191,36 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [run, doc, factor, cost, overlap, failed, refetch]);
 }
 
+/** The cost a run stores with it: its total at the rates of the day it was made. Unknown while loading or for unassigned meters (omitted). */
+export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
+  if (tile.state === 'value')
+    return { totalPkr: tile.total, partial: false, computedAt: toSiteIso(now) };
+  if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };
+  return undefined;
+}
+
+/** The tile of a stored cost snapshot: the figure saved with the run, whatever the tariff says today. */
+export function snapshotTile(cost: NonNullable<EnergyUsageReportDoc['cost']>): CostTile {
+  return cost.totalPkr === null
+    ? { state: 'unset' }
+    : {
+        state: 'value',
+        total: cost.totalPkr,
+        note: cost.partial ? 'as saved, partial' : 'as saved',
+      };
+}
+
 /**
- * Cost of a stored run, recomputed at the current tariff rates (the document carries no cost snapshot,
- * B5.6). A run saved with an empty selection (one "Site total" source) asks for the site total exactly
- * like live generation does.
+ * Cost of a stored run. A run saved with its cost snapshot shows that figure and asks nothing; an older
+ * document has no snapshot and is recomputed at the current tariff rates. A run saved with an empty selection
+ * (one "Site total" source) asks for the site total exactly like live generation does.
  */
 export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
   const { siteId } = useActiveSite();
   const rootId = useHierarchy(siteId).index?.root?.id ?? null;
+  const snapshot = doc?.cost ?? null;
   const query = useMemo(() => {
-    if (!doc || rootId === null) return null;
+    if (!doc || snapshot || rootId === null) return null;
     const ids = doc.sources.map((s) => s.id);
     // An empty selection is stored as its one resolved source, the site root, and is costed as the site total.
     const siteTotal = ids.length === 1 && ids[0] === rootId;
@@ -210,13 +230,15 @@ export function useStoredRunCost(doc: EnergyUsageReportDoc | null): CostTile {
       Date.parse(doc.period.from),
       Date.parse(doc.period.to),
     );
-  }, [doc, rootId]);
+  }, [doc, snapshot, rootId]);
   const tile = useReportCost(query);
   return useMemo(
     (): CostTile =>
-      tile.state === 'value'
-        ? { ...tile, note: tile.note ? `${tile.note}, current rates` : 'at current tariff rates' }
-        : tile,
-    [tile],
+      snapshot
+        ? snapshotTile(snapshot)
+        : tile.state === 'value'
+          ? { ...tile, note: tile.note ? `${tile.note}, current rates` : 'at current tariff rates' }
+          : tile,
+    [snapshot, tile],
   );
 }

@@ -6,6 +6,7 @@ import {
   DashboardDocSchema,
   EnergyUsageReportDocSchema,
   REPORT_SCHEMA_VERSION,
+  ServerReportDocSchema,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   type LibraryKind,
@@ -22,6 +23,16 @@ interface DocValidator {
 }
 
 /**
+ * A saved report run is an Energy Usage document, or a server run of templates 2 to 6 (`ServerReportDoc`).
+ * `template` tells them apart, so a junk document reports the issues of the shape it claims to be.
+ */
+function parseReportDoc(d: unknown): ReturnType<DocValidator['parse']> {
+  const server = (d as { template?: unknown } | null)?.template !== 'energy_usage';
+  const r = server ? ServerReportDocSchema.safeParse(d) : EnergyUsageReportDocSchema.safeParse(d);
+  return r.success ? { success: true, data: r.data } : { success: false, error: r.error };
+}
+
+/**
  * One validator per library kind; the Record type makes a new kind fail to compile until it is registered.
  * Updates restamp the stored schemaVersion from here, so a future v2 must make `parse` accept or migrate v1 docs.
  */
@@ -32,7 +43,7 @@ export const DOC_VALIDATORS: Record<LibraryKind, DocValidator> = {
   },
   report: {
     schemaVersion: REPORT_SCHEMA_VERSION,
-    parse: (d) => EnergyUsageReportDocSchema.safeParse(d),
+    parse: parseReportDoc,
   },
   trend: { schemaVersion: TREND_SCHEMA_VERSION, parse: (d) => TrendDocSchema.safeParse(d) },
   alarm_view: {

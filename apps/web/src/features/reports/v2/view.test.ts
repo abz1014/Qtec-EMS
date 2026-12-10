@@ -135,6 +135,10 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(text(0, 4002)).toBe('0.0');
     // a negative part (net export bucket) keeps its sign; it is not a tiny positive share
     expect(text(-16, 4002)).toBe('-0.4');
+    // #227: a tiny negative share prints 0.0, never -0.0
+    expect(text(-0.4, 4002)).toBe('0.0');
+    expect(text(-0.0001, 4002)).toBe('0.0');
+    expect(shareText(-0)).toBe('0.0');
     expect(text(null, 4002)).toBe('-');
     // a part that is not the whole never reads 100.0
     expect(text(99.97, 100)).toBe('>99.9');
@@ -199,5 +203,51 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(plain.notes).not.toContain(
       'Some selected meters are already included in a parent total and were counted once.',
     );
+  });
+});
+
+describe('modelView (server report model, B5.6a)', () => {
+  it('keeps a missing reading as null (a dash), never 0, and carries the sub-tables and notes', async () => {
+    const { modelView } = await import('./view');
+    const v = modelView({
+      title: 'Power Factor',
+      subtitle: '',
+      generatedAt: '2026-12-03T10:00:00+05:00',
+      generatedBy: 'x',
+      meta: { siteName: 'P', sourcesText: 'Site total', periodText: 'p', rollupText: 'Daily' },
+      kpis: [
+        { label: 'Average', value: '0.93', unit: '', note: null },
+        { label: 'Lowest', value: '0.81', unit: '', note: '02 Dec' },
+      ],
+      chart: {
+        kind: 'line',
+        categories: ['01 Dec', '02 Dec'],
+        series: [{ name: 'PF', data: [0.9, null] }],
+        yName: 'PF',
+      },
+      table: {
+        headers: ['Period', 'PF'],
+        rows: [
+          ['01 Dec', 0.9],
+          ['02 Dec', null],
+        ],
+        totalRow: ['Total', null],
+      },
+      subTables: [
+        { title: 'A', headers: ['x'], rows: [['1']] },
+        { title: 'B', headers: ['y'], rows: [['2']] },
+      ],
+      notes: ['one note'],
+    });
+    expect(v.kpis).toEqual([
+      { l: 'Average', v: '0.93', u: '' },
+      { l: 'Lowest', v: '0.81', u: '', n: '02 Dec' },
+    ]);
+    expect(v.rows[1]).toEqual(['02 Dec', null]);
+    expect(cellText(v.rows[1]![1]!)).toBe('-');
+    expect(v.sub?.title).toBe('A');
+    expect(v.moreSubs?.map((s) => s.title)).toEqual(['B']);
+    expect(v.notes).toEqual(['one note']);
+    expect(v.shareCol).toBeUndefined();
   });
 });
