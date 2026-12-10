@@ -171,6 +171,20 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     await expect(c.runs.listAll({ limit: 0, offset: 0 })).rejects.toThrow();
     await expect(c.runs.listOwn(alice, { limit: 201, offset: 0 })).rejects.toThrow();
     await expect(c.runs.listOwn(alice, { limit: 5, offset: -1 })).rejects.toThrow();
+
+    // keyset paging (B5.4e): `before` is the last run of the previous page; a tie on requested_at goes by id
+    const tieA = await queue(alice, at(200));
+    const tieB = await queue(alice, at(200));
+    const [hi, lo] = tieA > tieB ? [tieA, tieB] : [tieB, tieA];
+    const keyset = (id: string, when: Date) => ({ requestedAt: when, id });
+    const after = await c.runs.listOwn(alice, {
+      limit: 2,
+      offset: 0,
+      before: keyset(hi, at(200)),
+    });
+    expect(after.map((r) => r.id)).toEqual([lo, ids[2]]);
+    const allAfter = await c.runs.listAll({ limit: 1, offset: 0, before: keyset(lo, at(200)) });
+    expect(allAfter[0]!.requestedAt.getTime()).toBeLessThan(at(200).getTime());
   });
 
   it('countToday counts the user requested_at >= dayStart (the boundary is inclusive)', async () => {
@@ -205,6 +219,22 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     }
     expect((await c.runs.get(d))!.status).toBe('done');
     expect(await c.runs.sweepInterrupted('again', at(206))).toBe(0);
+  });
+
+  it('listUnfinishedBefore lists queued and running runs older than the cutoff, oldest first, without finished ones', async () => {
+    const q = await queue(alice, at(300));
+    const r = await queue(alice, at(301));
+    await c.runs.markRunning(r, at(302));
+    const d = await queue(alice, at(303));
+    await c.runs.markDone(d, { fileName: 'd.csv', fileSize: 1, bytes: Buffer.from('d') }, at(304));
+    const late = await queue(alice, at(400));
+    const got = (await c.runs.listUnfinishedBefore(at(350), 200)).map((x) => x.id);
+    expect(got).toEqual(expect.arrayContaining([q, r]));
+    expect(got).not.toContain(d);
+    expect(got).not.toContain(late);
+    expect(got.indexOf(q)).toBeLessThan(got.indexOf(r));
+    expect(await c.runs.listUnfinishedBefore(at(350), 1)).toHaveLength(1);
+    await c.runs.sweepInterrupted('cleanup', at(500));
   });
 
   it('purge deletes in batches of 50 (120 old rows take 3 batches) and refuses a batch outside 1 to 50', async () => {

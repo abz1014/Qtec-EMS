@@ -44,7 +44,10 @@ export interface ReportPorts {
 /** Who asked, for the model's `generatedBy`. */
 export interface ReportRequester {
   id: string;
+  /** Display name (the model's `generatedBy`). */
   name: string;
+  /** Login name, for the audit row of a failed run; falls back to `name`. */
+  username?: string;
 }
 
 export interface ReportTemplate<P extends ReportPorts = ReportPorts> {

@@ -26,6 +26,8 @@ import { csvRenderer } from './render/csv';
 import type { ReportRegistry } from './templates/registry';
 
 export const REPORT_RUN_TIMEOUT_MS = 60_000;
+/** Stored on a run that the database says is unfinished but this process is not working on. */
+export const STALE_RUN_TEXT = 'The report was lost after a database problem. Run it again.';
 /** Queued plus running runs, in all. */
 export const REPORT_MAX_PENDING = 20;
 /** Queued plus running runs of one user. */
@@ -59,6 +61,8 @@ export interface ReportRunsPort {
   countToday(userId: string, dayStart: Date): Promise<number>;
   /** Queued and running runs become failed with `error`; returns how many. */
   sweepInterrupted(error: string, at: Date): Promise<number>;
+  /** Queued or running runs requested before `cutoff` (oldest first, at most `limit`). */
+  listUnfinishedBefore(cutoff: Date, limit: number): Promise<{ id: string }[]>;
 }
 
 /** Writes the `report_run` audit row with `outcome: "failed"` as the requester (B5.4e wires the audit service). */
@@ -110,6 +114,8 @@ export class ReportRunner {
   private readonly pendingByUser = new Map<string, number>();
   /** Per-user admission chain: one admission (count + create) at a time per user. */
   private readonly admission = new Map<string, Promise<unknown>>();
+  /** Ids of the runs this runner holds (being created, queued or running); the reconcile never touches them. */
+  private readonly live = new Set<string>();
   private pending = 0;
   private busy = false;
   private idleWaiters: (() => void)[] = [];
@@ -131,6 +137,31 @@ export class ReportRunner {
   async start(): Promise<number> {
     const n = await this.deps.runs.sweepInterrupted(RESTART_TEXT, new Date(this.now()));
     if (n > 0) this.log.warn(`${n} report run(s) were interrupted by a restart`);
+    return n;
+  }
+
+  /**
+   * Fails runs the database shows as queued or running that this runner is not working on and that are older than
+   * the longest a live run can take (its own timeout, the settle wait after it, and a full queue ahead of it). Such
+   * a run is left over when the database failed while it was being marked done and then failed too; without this it
+   * stays "running" (a download answers 409 for ever and it counts towards the user's pending cap) until a restart.
+   * Returns how many were failed.
+   */
+  async reconcile(): Promise<number> {
+    const at = this.now();
+    const cutoff = new Date(at - (2 + REPORT_MAX_PENDING) * this.timeoutMs);
+    const rows = await this.deps.runs.listUnfinishedBefore(cutoff, 200);
+    let n = 0;
+    for (const r of rows) {
+      if (this.live.has(r.id)) continue;
+      try {
+        await this.deps.runs.markFailed(r.id, STALE_RUN_TEXT, new Date(this.now()));
+        n++;
+      } catch (e) {
+        this.log.error(`could not fail stale report run ${r.id}: ${(e as Error).message}`);
+      }
+    }
+    if (n > 0) this.log.warn(`${n} stale report run(s) were marked failed`);
     return n;
   }
 
@@ -175,6 +206,7 @@ export class ReportRunner {
           Math.max(1, Math.ceil((dayStart + DAY_MS - now) / 1000)),
         );
       const id = await createRun();
+      this.live.add(id);
       this.queue.push({ ...input, id });
       this.pump();
       return id;
@@ -208,6 +240,7 @@ export class ReportRunner {
     }
     this.busy = true;
     void this.run(job).finally(() => {
+      this.live.delete(job.id);
       this.hold(job.requester.id, -1);
       this.busy = false;
       this.pump();
