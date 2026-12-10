@@ -7,9 +7,10 @@ export const KIOSK_EVERY_DEFAULT_S = 60;
 /**
  * How often the heartbeat asks the API who is signed in. Automatic dashboard refreshes no longer keep a
  * session alive (the API ignores them for the idle timer), so a wall screen must check in itself. The idle
- * limit can be set as low as 5 minutes; 4 minutes stays inside it. Every signed-in role does this.
+ * limit can be set as low as 5 minutes and the API records activity at most once a minute, so the screen
+ * checks in at once and then every 2 minutes. Every signed-in role does this.
  */
-export const KIOSK_HEARTBEAT_MS = 4 * 60_000;
+export const KIOSK_HEARTBEAT_MS = 2 * 60_000;
 /** A dashboard that failed to load is asked for again this often while in kiosk mode. */
 export const KIOSK_RETRY_MS = 30_000;
 /** The cursor hides after this long without mouse or key activity. */

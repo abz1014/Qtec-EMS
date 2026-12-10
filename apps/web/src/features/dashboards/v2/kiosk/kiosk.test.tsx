@@ -112,12 +112,14 @@ describe('kiosk heartbeat', () => {
     fetchMock.mock.calls.filter((c) => String((c as unknown[])[0]).endsWith('/auth/me')).length;
 
   it.each(['viewer', 'operator', 'engineer', 'admin'])(
-    'asks /auth/me every 4 minutes for the %s role, as a normal request',
+    'asks /auth/me at once and then every 2 minutes for the %s role, as a normal request',
     async (role) => {
-      expect(KIOSK_HEARTBEAT_MS).toBe(4 * 60_000);
+      expect(KIOSK_HEARTBEAT_MS).toBe(2 * 60_000);
       mount(role);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(meCalls()).toBe(1);
       await act(() => vi.advanceTimersByTimeAsync(KIOSK_HEARTBEAT_MS * 2 + 1000));
-      expect(meCalls()).toBe(2);
+      expect(meCalls()).toBe(3);
       for (const c of fetchMock.mock.calls) {
         const h = ((c as unknown[])[1] as RequestInit | undefined)?.headers ?? {};
         expect((h as Record<string, string>)['X-Background']).toBeUndefined();

@@ -93,17 +93,16 @@ export function useKioskRotate(active: boolean, params: KioskParams) {
 /**
  * A wall display has no user activity. Automatic refreshes and the live stream do not extend the session
  * (the API only slides the idle timer on calls a person makes), so in kiosk mode every signed-in role asks
- * /auth/me every 4 minutes. This call is deliberately NOT marked as background: it is the keep-alive.
+ * /auth/me at once and then every 2 minutes. This call is deliberately NOT marked as background: it is the keep-alive.
  */
 export function useKioskHeartbeat(active: boolean) {
   const { role } = useAuth();
   const on = active && role !== null;
   useEffect(() => {
     if (!on) return;
-    const id = setInterval(
-      () => runAsUser(() => void api.me().catch(() => undefined)),
-      KIOSK_HEARTBEAT_MS,
-    );
+    const beat = () => runAsUser(() => void api.me().catch(() => undefined));
+    beat();
+    const id = setInterval(beat, KIOSK_HEARTBEAT_MS);
     return () => clearInterval(id);
   }, [on]);
 }

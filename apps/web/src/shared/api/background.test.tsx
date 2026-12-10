@@ -63,6 +63,7 @@ describe('background marking', () => {
     const client = mount(false);
     await act(() => vi.advanceTimersByTimeAsync(10));
     fetchMock.mockClear();
+    noteUserInput(); // recent input: the override must still win
     await act(async () => {
       await runAsBackground(() => refreshQueries(client, ALARM_QUERY_PREFIX));
     });
@@ -75,6 +76,17 @@ describe('background marking', () => {
     await act(() => vi.advanceTimersByTimeAsync(10));
     fetchMock.mockClear();
     noteUserInput();
+    await api.me();
+    expect(last()['X-Background']).toBeUndefined();
+  });
+
+  it.each([
+    ['click', () => new MouseEvent('click', { bubbles: true })],
+    ['popstate', () => new PopStateEvent('popstate')],
+  ])('a %s event counts as user input', async (_n, make) => {
+    await api.me();
+    expect(last()['X-Background']).toBe('1');
+    window.dispatchEvent(make());
     await api.me();
     expect(last()['X-Background']).toBeUndefined();
   });
