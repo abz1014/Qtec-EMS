@@ -171,6 +171,20 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     await expect(c.runs.listAll({ limit: 0, offset: 0 })).rejects.toThrow();
     await expect(c.runs.listOwn(alice, { limit: 201, offset: 0 })).rejects.toThrow();
     await expect(c.runs.listOwn(alice, { limit: 5, offset: -1 })).rejects.toThrow();
+
+    // keyset paging (B5.4e): `before` is the last run of the previous page; a tie on requested_at goes by id
+    const tieA = await queue(alice, at(200));
+    const tieB = await queue(alice, at(200));
+    const [hi, lo] = tieA > tieB ? [tieA, tieB] : [tieB, tieA];
+    const keyset = (id: string, when: Date) => ({ requestedAt: when, id });
+    const after = await c.runs.listOwn(alice, {
+      limit: 2,
+      offset: 0,
+      before: keyset(hi, at(200)),
+    });
+    expect(after.map((r) => r.id)).toEqual([lo, ids[2]]);
+    const allAfter = await c.runs.listAll({ limit: 1, offset: 0, before: keyset(lo, at(200)) });
+    expect(allAfter[0]!.requestedAt.getTime()).toBeLessThan(at(200).getTime());
   });
 
   it('countToday counts the user requested_at >= dayStart (the boundary is inclusive)', async () => {

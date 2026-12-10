@@ -233,7 +233,7 @@ describe('consistency e2e (API half of X3.2)', () => {
   });
 
   const call = async (
-    method: 'GET' | 'PUT',
+    method: 'GET' | 'PUT' | 'POST',
     url: string,
     body?: unknown,
     extraHeaders: Record<string, string> = {},
@@ -292,6 +292,34 @@ describe('consistency e2e (API half of X3.2)', () => {
     expect(h.body.nodes).toHaveLength(TREE.length);
     expect(h.body.retired.map((r: { id: string }) => r.id)).toContain('d-old');
     expect(h.body.retired.map((r: { id: string }) => r.id)).not.toContain('d-a1');
+  });
+
+  it('B5.4e: the Energy Usage preview total equals GET /energy/nodes for the same parameters', async () => {
+    const nodes = await energy(B);
+    const preview = await call('POST', '/reports/preview', {
+      template: 'energy_usage',
+      sources: [],
+      period: 'custom',
+      from: B.from,
+      to: B.to,
+      rollup: 'day',
+    });
+    expect(preview.status).toBe(200);
+    const total = preview.body.table.totalRow?.[1] as number;
+    // the report rounds kWh to whole units, as the web document does
+    close(total, nodeOf(nodes, 'plant').total!, 0);
+    close(total, kwh(RATE.inc1 + RATE.inc2, B.minutes), 0);
+    // a node selection reads the same number as that node of /energy/nodes
+    const area = await call('POST', '/reports/preview', {
+      template: 'energy_usage',
+      sources: [{ kind: 'node', id: 'area-a' }],
+      period: 'custom',
+      from: B.from,
+      to: B.to,
+      rollup: 'day',
+    });
+    expect(area.status).toBe(200);
+    close(area.body.table.totalRow?.[1] as number, nodeOf(nodes, 'area-a').total!, 0);
   });
 
   it('9. before any tariff is stored the cost is configured false with no amounts', async () => {

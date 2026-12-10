@@ -184,14 +184,15 @@ export class ReportPortsService implements ReportDataPorts {
   }
 
   alarmPage(
-    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
+    q: { siteId: string; from: Date; to: Date; deviceIds?: string[]; after: unknown },
     signal: AbortSignal,
   ): Promise<AlarmPage> {
     return withQuerySignal(signal, async () => {
       const page = await this.alarms.list(q.siteId, {
         view: 'all',
         shelved: 'include',
-        from: q.from,
+        startedFrom: q.from,
+        startedTo: q.to,
         ...(q.deviceIds ? { deviceIds: q.deviceIds } : {}),
         limit: ALARM_LIST_MAX,
         ...(q.after ? { after: q.after as NonNullable<AlarmListFilter['after']> } : {}),
