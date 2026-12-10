@@ -47,7 +47,7 @@ import type {
   Trend,
   ApiErrorBody,
 } from './types';
-import { BACKGROUND_HEADER, inBackgroundRequest } from './background';
+import { BACKGROUND_HEADER, isBackgroundRequest } from './background';
 
 /** '' in production (API serves the web app on the same origin); Vite proxies /api in development. */
 export const API_BASE = '';
@@ -103,7 +103,7 @@ export function notifyUnauthorized(err: ApiError): void {
 
 export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
-  const background = method === 'GET' && inBackgroundRequest();
+  const background = method === 'GET' && isBackgroundRequest();
   const res = await fetch(buildUrl(path, query), {
     ...init,
     credentials: 'same-origin',

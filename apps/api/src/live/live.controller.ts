@@ -1,5 +1,6 @@
 import { Controller, Get, Req, Res, ServiceUnavailableException } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import { BackgroundRoute } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { CORS_ORIGINS } from '../common/cors';
 import { LiveClient, LiveRelayService } from './live-relay.service';
@@ -12,6 +13,7 @@ export class LiveController {
   constructor(private readonly relay: LiveRelayService) {}
 
   @Get()
+  @BackgroundRoute()
   stream(@Req() req: AuthedRequest, @Res() reply: FastifyReply): void {
     if (this.relay.clientCount() >= this.relay.maxClients) {
       throw new ServiceUnavailableException('too many live clients');

@@ -346,6 +346,32 @@ describe('auth e2e', () => {
         expect(res.statusCode).toBe(401);
       });
 
+      it('GET /auth/me (normal) moves lastSeenAt; with the header it does not; HEAD with header does not', async () => {
+        const a = await aged('viewer');
+        expect((await request('GET', '/auth/me', { cookie: a.token })).statusCode).toBe(200);
+        expect(await lastSeen(a.token)).toBeGreaterThan(a.seen);
+        const b = await aged('viewer');
+        await request('GET', '/auth/me', { cookie: b.token, headers: { 'X-Background': '1' } });
+        expect(await lastSeen(b.token)).toBe(b.seen);
+        const c = await aged('viewer');
+        await request('HEAD', '/devices', { cookie: c.token, headers: { 'X-Background': '1' } });
+        expect(await lastSeen(c.token)).toBe(c.seen);
+      });
+
+      it('connecting to the live stream (no header possible) does not move lastSeenAt', async () => {
+        if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
+        const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+        const { token, seen } = await aged('viewer');
+        const ac = new AbortController();
+        const res = await fetch(`${base}/api/v1/live`, {
+          headers: { cookie: `${SESSION_COOKIE}=${token}` },
+          signal: ac.signal,
+        });
+        expect(res.status).toBe(200);
+        ac.abort();
+        expect(await lastSeen(token)).toBe(seen);
+      });
+
       it('CORS preflight allows the X-Background header', async () => {
         const res = await app.inject({
           method: 'OPTIONS',
@@ -443,7 +469,7 @@ describe('auth e2e', () => {
   describe('SSE gate and revalidation', () => {
     let base: string;
     beforeAll(async () => {
-      await app.listen(0, '127.0.0.1');
+      if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
       base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     });
 

@@ -176,6 +176,12 @@ test.describe('kiosk mode', () => {
       }));
       expect(m.v, 'vertical scrollbar (px)').toBeLessThanOrEqual(0);
       expect(m.h, 'horizontal scrollbar (px)').toBeLessThanOrEqual(0);
+      const doc = await page.evaluate(() => ({
+        v: document.documentElement.scrollHeight - window.innerHeight,
+        h: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+      expect(doc.v, 'page vertical overflow (px)').toBeLessThanOrEqual(0);
+      expect(doc.h, 'page horizontal overflow (px)').toBeLessThanOrEqual(0);
       const exit = await exitButton(page).evaluate((el) => ({
         font: parseFloat(getComputedStyle(el).fontSize),
         height: el.getBoundingClientRect().height,

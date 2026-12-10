@@ -12,7 +12,7 @@ import type { FastifyRequest } from 'fastify';
 import { AppConfig, isLoopbackHost } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { Role } from '../app-db/app.repositories';
-import { IS_PUBLIC_KEY, ROLES_KEY } from './auth.decorators';
+import { BACKGROUND_ROUTE_KEY, IS_PUBLIC_KEY, ROLES_KEY } from './auth.decorators';
 import { AuthService } from './auth.service';
 
 /** Identity attached to the request by the guard. */
@@ -77,8 +77,11 @@ export class AuthGuard implements CanActivate {
 
     const token = (req.cookies as Record<string, string | undefined> | undefined)?.[SESSION_COOKIE];
     // An automatic poll marks itself `X-Background: 1`; only safe (read) methods may, so a write always counts.
+    // @BackgroundRoute() routes (the live stream) are always background.
     const background =
-      SAFE_METHODS.has(req.method.toUpperCase()) && req.headers[BACKGROUND_HEADER] === '1';
+      SAFE_METHODS.has(req.method.toUpperCase()) &&
+      (req.headers[BACKGROUND_HEADER] === '1' ||
+        this.reflector.getAllAndOverride<boolean>(BACKGROUND_ROUTE_KEY, targets) === true);
     const ctx = await this.auth.authenticate(token, background);
     if (!ctx) throw new UnauthorizedException();
     req.user = {

@@ -1,8 +1,16 @@
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createAppQueryClient, noteUserInput, USER_ACTIVE_MS } from './background';
+import {
+  createAppQueryClient,
+  noteUserInput,
+  runAsBackground,
+  runAsUser,
+  USER_ACTIVE_MS,
+} from './background';
 import { api } from './client';
+import { refreshQueries } from '../alarms/refresh';
+import { ALARM_QUERY_PREFIX } from '../alarms/frames';
 
 describe('background marking', () => {
   const fetchMock = vi.fn(
@@ -11,12 +19,14 @@ describe('background marking', () => {
   );
   const headersOf = (i: number) =>
     (fetchMock.mock.calls[i]![1]!.headers ?? {}) as Record<string, string>;
+  const last = () => headersOf(fetchMock.mock.calls.length - 1);
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockClear();
-    noteUserInput(Number.NEGATIVE_INFINITY);
+    // Long after page load and any input.
+    noteUserInput(performance.now() - 10 * USER_ACTIVE_MS);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -25,20 +35,23 @@ describe('background marking', () => {
 
   function Poller({ poll }: { poll: number | false }) {
     useQuery({
-      queryKey: ['t', poll],
+      queryKey: [...ALARM_QUERY_PREFIX, poll],
       queryFn: ({ signal }) => api.devices(signal),
       refetchInterval: poll,
     });
     return null;
   }
-  const mount = (poll: number | false) =>
+  const mount = (poll: number | false) => {
+    const client = createAppQueryClient();
     render(
-      <QueryClientProvider client={createAppQueryClient()}>
+      <QueryClientProvider client={client}>
         <Poller poll={poll} />
       </QueryClientProvider>,
     );
+    return client;
+  };
 
-  it('every request of a polling query carries X-Background: 1', async () => {
+  it('timer refetches carry X-Background: 1', async () => {
     mount(60_000);
     await act(() => vi.advanceTimersByTimeAsync(60_000 * 2 + 100));
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
@@ -46,21 +59,39 @@ describe('background marking', () => {
       expect(headersOf(i)['X-Background']).toBe('1');
   });
 
-  it('a query that does not poll, and a direct call, are normal activity', async () => {
-    mount(false);
+  it('a refetch started by an alarm frame carries X-Background: 1', async () => {
+    const client = mount(false);
     await act(() => vi.advanceTimersByTimeAsync(10));
-    await api.me();
-    expect(fetchMock.mock.calls.length).toBe(2);
-    expect(headersOf(0)['X-Background']).toBeUndefined();
-    expect(headersOf(1)['X-Background']).toBeUndefined();
+    fetchMock.mockClear();
+    await act(async () => {
+      await runAsBackground(() => refreshQueries(client, ALARM_QUERY_PREFIX));
+    });
+    expect(fetchMock).toHaveBeenCalled();
+    expect(last()['X-Background']).toBe('1');
   });
 
-  it('a poll right after a person used the page counts as theirs', async () => {
+  it('a click-triggered fetch does not', async () => {
+    mount(false);
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    fetchMock.mockClear();
     noteUserInput();
+    await api.me();
+    expect(last()['X-Background']).toBeUndefined();
+  });
+
+  it('the same fetch, with no input for 5 s, is background; runAsUser (kiosk) opts out', async () => {
+    await api.me();
+    expect(last()['X-Background']).toBe('1');
+    await runAsUser(() => api.me());
+    expect(last()['X-Background']).toBeUndefined();
+  });
+
+  it('the first fetch after a page load counts as the person (no input yet)', async () => {
+    noteUserInput(performance.now()); // module load / reload sets this
     mount(60_000);
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(headersOf(0)['X-Background']).toBeUndefined();
     await act(() => vi.advanceTimersByTimeAsync(60_000 + USER_ACTIVE_MS));
-    expect(headersOf(fetchMock.mock.calls.length - 1)['X-Background']).toBe('1');
+    expect(last()['X-Background']).toBe('1');
   });
 });

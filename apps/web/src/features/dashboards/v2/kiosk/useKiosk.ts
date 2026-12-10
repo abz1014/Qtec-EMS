@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '@/shared/api/client';
+import { runAsUser } from '@/shared/api/background';
 import { useAuth } from '@/app/auth';
 import {
   KIOSK_CURSOR_HIDE_MS,
@@ -99,7 +100,10 @@ export function useKioskHeartbeat(active: boolean) {
   const on = active && role !== null;
   useEffect(() => {
     if (!on) return;
-    const id = setInterval(() => void api.me().catch(() => undefined), KIOSK_HEARTBEAT_MS);
+    const id = setInterval(
+      () => runAsUser(() => void api.me().catch(() => undefined)),
+      KIOSK_HEARTBEAT_MS,
+    );
     return () => clearInterval(id);
   }, [on]);
 }
