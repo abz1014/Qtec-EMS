@@ -3,14 +3,16 @@ import { alarmSummaryTemplate } from './alarm-summary';
 import { co2Template } from './co2';
 import { createReportRegistry } from './registry';
 import { ReportError } from '../report.model';
-import { dataHealthTemplate, type DataHealthPorts } from './data-health';
-import { NOW, never, params, snapshot } from './scope.fixtures';
+import { dataHealthTemplate } from './data-health';
+import type { ReportDataPorts } from './report-scope';
+import { NOW, never, params, snapshot, unusedPorts } from './scope.fixtures';
 
-function makePorts(over: Partial<DataHealthPorts> = {}): DataHealthPorts & {
+function makePorts(over: Partial<ReportDataPorts> = {}): ReportDataPorts & {
   availabilityCalls: { from: Date; to: Date; siteId: string; signal: AbortSignal }[];
 } {
   const availabilityCalls: { from: Date; to: Date; siteId: string; signal: AbortSignal }[] = [];
   return {
+    ...unusedPorts(),
     now: () => NOW,
     hierarchy: () => Promise.resolve(snapshot()),
     availability: (q, signal) => {
@@ -37,7 +39,7 @@ function makePorts(over: Partial<DataHealthPorts> = {}): DataHealthPorts & {
   };
 }
 
-const run = (ports: DataHealthPorts, p = params(), signal = new AbortController().signal) =>
+const run = (ports: ReportDataPorts, p = params(), signal = new AbortController().signal) =>
   dataHealthTemplate.build(ports, p, signal, { id: 'u1', name: 'Ayesha' });
 
 describe('Data Health template', () => {
