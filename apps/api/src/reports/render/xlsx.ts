@@ -26,8 +26,8 @@ const GREEN_LIGHT = 'FFE6F1E7';
  * one above. A column whose header says (PKR) shows no decimals; a share column or (%) shows one.
  */
 export function numberFormat(header: string, isShare: boolean, v: number): string {
-  if (isShare || /(%)/.test(header)) return '#,##0.0';
-  if (/((PKR|Rs|USD))/i.test(header)) return '#,##0';
+  if (isShare || /%/.test(header)) return '#,##0.0';
+  if (/\((PKR|Rs|USD)\)/i.test(header)) return '#,##0';
   if (Number.isInteger(v)) return '#,##0';
   return Math.abs(v) < 10 ? '#,##0.000' : '#,##0.0';
 }

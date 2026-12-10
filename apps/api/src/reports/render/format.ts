@@ -16,3 +16,14 @@ export function pktText(iso: string): string {
   const g = (t: string): string => p.find((x) => x.type === t)?.value ?? '';
   return `${g('day')} ${g('month')} ${g('year')}, ${g('hour')}:${g('minute')}`;
 }
+
+type Cell = string | number | null;
+
+/** Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none. */
+export function cellText(c: Cell | undefined): string {
+  if (c === null || c === undefined) return '-';
+  if (typeof c === 'string') return c;
+  if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
+  const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
+  return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+}

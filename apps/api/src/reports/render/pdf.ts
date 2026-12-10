@@ -7,10 +7,10 @@ import {
   type ReportModel,
   type ReportRenderer,
 } from '../report.model';
-import { pktText } from './format';
+import { cellText, pktText } from './format';
 import { drawChart } from './pdf-chart';
 
-export { pktText };
+export { cellText, pktText };
 
 /**
  * Assets sit next to the compiled output (`dist/reports/assets`, copied by scripts/copy-assets.mjs). They are
@@ -50,20 +50,38 @@ const ROW_H = 15;
  */
 const PDF_YIELD_ROWS = 40;
 
-/** Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none. */
-export function cellText(c: Cell | undefined): string {
-  if (c === null || c === undefined) return '-';
-  if (typeof c === 'string') return c;
-  if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
-  const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
-  return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
-}
-
 function shareText(pct: number | null | undefined): string {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return '-';
   if (pct > 0 && pct < 0.05) return '<0.1';
   if (pct < 100 && pct >= 99.95) return '>99.9';
   return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+/**
+ * Draws one line of text clipped with "..." to `width`. pdfkit ignores `lineBreak: false` when a width is given and
+ * only ellipsizes when a height is also given, so a long text is cut here, by measure, before it is drawn.
+ * The current font and size must already be set.
+ */
+function oneLine(
+  doc: PDFDocument,
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  align: 'left' | 'right' | 'center' = 'left',
+): void {
+  let s = text.replace(/\s+/g, ' ');
+  if (doc.widthOfString(s) > width) {
+    let lo = 0;
+    let hi = s.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (doc.widthOfString(s.slice(0, mid) + '...') <= width) lo = mid;
+      else hi = mid - 1;
+    }
+    s = s.slice(0, lo) + '...';
+  }
+  doc.text(s, x, y, { width: width + 1, align, lineBreak: false });
 }
 
 interface Table {
@@ -79,10 +97,15 @@ function columnWidths(doc: PDFDocument, t: Table, total: number): number[] {
     doc.font(B).fontSize(8);
     let w = doc.widthOfString(h);
     doc.font(R).fontSize(8);
-    const sample = Math.min(t.rows.length, 120);
-    for (let r = 0; r < sample; r++) {
-      const c = t.rows[r]?.[i];
-      const text = i === t.shareCol && typeof c === 'number' ? shareText(c) : cellText(c);
+    // Number columns are measured in full (a big number may sit in any row, or in the total row); text columns
+    // by a sample, since their width is clamped anyway.
+    const all = t.totalRow ? [...t.rows, t.totalRow] : t.rows;
+    const isNum = all.some((r) => typeof r[i] === 'number');
+    const count = isNum ? all.length : Math.min(all.length, 120);
+    for (let r = 0; r < count; r++) {
+      const c = all[r]?.[i];
+      const text =
+        i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c);
       w = Math.max(w, doc.widthOfString(text));
     }
     return Math.min(Math.max(w + 10, 36), 260);
@@ -106,7 +129,9 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       Author: 'Q-Tech EMS',
       Creator: 'Q-Tech EMS',
       Producer: 'Q-Tech EMS',
-      CreationDate: new Date(model.generatedAt),
+      ...(Number.isNaN(new Date(model.generatedAt).getTime())
+        ? {}
+        : { CreationDate: new Date(model.generatedAt) }),
     },
   });
   const chunks: Buffer[] = [];
@@ -130,24 +155,15 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       .fontSize(11)
       .fillColor(GREEN_DARK)
       .text('Q-Tech EMS', left + 24, MARGIN + 2, { lineBreak: false });
-    doc
-      .font(R)
-      .fontSize(8)
-      .fillColor(MUTED)
-      .text(model.meta.siteName, left + 150, MARGIN + 5, {
-        width: contentW - 150 - 230,
-        lineBreak: false,
-        ellipsis: true,
-      });
-    doc.text(
+    doc.font(R).fontSize(8).fillColor(MUTED);
+    oneLine(doc, model.meta.siteName, left + 150, MARGIN + 5, contentW - 150 - 230);
+    oneLine(
+      doc,
       `Generated ${pktText(model.generatedAt)} (Pakistan Time)`,
       left + contentW - 230,
       MARGIN + 5,
-      {
-        width: 230,
-        align: 'right',
-        lineBreak: false,
-      },
+      230,
+      'right',
     );
     doc
       .moveTo(left, MARGIN + HEADER_H - 2)
@@ -168,11 +184,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   newPage();
 
   // Title and subtitle.
-  doc
-    .font(B)
-    .fontSize(18)
-    .fillColor(INK)
-    .text(model.title, left, y, { width: contentW, lineBreak: false, ellipsis: true });
+  doc.font(B).fontSize(18).fillColor(INK);
+  oneLine(doc, model.title, left, y, contentW);
   y += 24;
   if (model.subtitle) {
     doc.font(R).fontSize(9.5).fillColor(MUTED);
@@ -195,11 +208,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
     for (let j = 0; j < 2 && i + j < meta.length; j++) {
       const [k, v] = meta[i + j] as [string, string];
       const x = left + j * colW;
-      doc
-        .font(B)
-        .fontSize(8.5)
-        .fillColor(MUTED)
-        .text(`${k}:`, x, y, { width: 62, lineBreak: false });
+      doc.font(B).fontSize(8.5).fillColor(MUTED);
+      oneLine(doc, `${k}:`, x, y, 62);
       doc.font(R).fontSize(8.5).fillColor(INK);
       const vw = colW - 70;
       const h = Math.min(doc.heightOfString(v, { width: vw }), 36);
@@ -222,29 +232,19 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       const x = left + (i % perRow) * (tw + gap);
       doc.rect(x, y, tw, th).fillColor(TILE_BG).fill();
       doc.rect(x, y, 3, th).fillColor(GREEN).fill();
-      doc
-        .font(R)
-        .fontSize(7.5)
-        .fillColor(MUTED)
-        .text(k.label, x + 9, y + 5, { width: tw - 14, lineBreak: false, ellipsis: true });
-      doc
-        .font(B)
-        .fontSize(14)
-        .fillColor(INK)
-        .text(k.value, x + 9, y + 16, { width: tw - 14, lineBreak: false, ellipsis: true });
+      doc.font(R).fontSize(7.5).fillColor(MUTED);
+      oneLine(doc, k.label, x + 9, y + 5, tw - 14);
+      doc.font(B).fontSize(14).fillColor(INK);
+      oneLine(doc, k.value, x + 9, y + 16, tw - 14);
       const vw = doc.widthOfString(k.value);
-      if (k.unit && vw < tw - 40)
-        doc
-          .font(R)
-          .fontSize(8)
-          .fillColor(MUTED)
-          .text(k.unit, x + 9 + vw + 3, y + 22, { lineBreak: false });
-      if (k.note)
-        doc
-          .font(R)
-          .fontSize(7)
-          .fillColor(MUTED)
-          .text(k.note, x + 9, y + 35, { width: tw - 14, lineBreak: false, ellipsis: true });
+      if (k.unit && vw < tw - 40) {
+        doc.font(R).fontSize(8).fillColor(MUTED);
+        oneLine(doc, k.unit, x + 9 + vw + 3, y + 22, tw - 14 - vw - 3);
+      }
+      if (k.note) {
+        doc.font(R).fontSize(7).fillColor(MUTED);
+        oneLine(doc, k.note, x + 9, y + 35, tw - 14);
+      }
     });
     y += th + 12;
   }
@@ -281,16 +281,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       let x = left;
       t.headers.forEach((h, i) => {
         const w = widths[i] as number;
-        doc
-          .font(B)
-          .fontSize(8)
-          .fillColor('#FFFFFF')
-          .text(h, x + 4, y + 5, {
-            width: w - 8,
-            align: numeric[i] ? 'right' : 'left',
-            lineBreak: false,
-            ellipsis: true,
-          });
+        doc.font(B).fontSize(8).fillColor('#FFFFFF');
+        oneLine(doc, h, x + 4, y + 5, w - 8, numeric[i] ? 'right' : 'left');
         x += w;
       });
       y += ROW_H + 2;
@@ -306,13 +298,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         doc
           .font(bold ? B : R)
           .fontSize(8)
-          .fillColor(INK)
-          .text(text, x + 4, y + 4, {
-            width: w - 8,
-            align: numeric[i] ? 'right' : 'left',
-            lineBreak: false,
-            ellipsis: true,
-          });
+          .fillColor(INK);
+        oneLine(doc, text, x + 4, y + 4, w - 8, numeric[i] ? 'right' : 'left');
         x += w;
       });
       doc
@@ -325,11 +312,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
     };
     if (title) {
       ensure(ROW_H * 3 + 20);
-      doc
-        .font(B)
-        .fontSize(11)
-        .fillColor(INK)
-        .text(title, left, y, { width: contentW, lineBreak: false, ellipsis: true });
+      doc.font(B).fontSize(11).fillColor(INK);
+      oneLine(doc, title, left, y, contentW);
       y += 18;
     }
     ensure(ROW_H * 3 + 2);

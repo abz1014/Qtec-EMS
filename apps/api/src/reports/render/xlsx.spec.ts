@@ -161,6 +161,20 @@ describe('xlsx renderer', () => {
     expect(ws.getRow(h + 1).getCell(4).numFmt).toBe('#,##0.0');
   });
 
+  it('does not mistake "rs" inside a word for a currency: "Run hours (h)" keeps its decimals', async () => {
+    const m = mockupModel({
+      table: {
+        headers: ['Source', 'Run hours (h)', 'Meters (kWh)', '% of contract'],
+        rows: [['a', 2.75, 2.75, 40.25]],
+      },
+    });
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report') as ExcelJS.Worksheet;
+    const h = headerRow(ws, 'Source');
+    expect(ws.getRow(h + 1).getCell(2).numFmt).toBe('#,##0.000');
+    expect(ws.getRow(h + 1).getCell(3).numFmt).toBe('#,##0.000');
+    expect(ws.getRow(h + 1).getCell(4).numFmt).toBe('#,##0.0');
+  });
+
   it('writes sub-tables below the main table, each with its title', async () => {
     const m = mockupModel({
       subTables: [{ title: 'By meter', headers: ['Meter', 'kWh'], rows: [['M1', 5]] }],

@@ -201,4 +201,49 @@ describe('pdf renderer', () => {
     expect(pktText('2026-12-09T05:00:00Z')).toBe('9 Dec 2026, 10:00');
     expect(pktText('nonsense')).toBe('nonsense');
   });
+
+  it('keeps long cell text on one line: same page count as short text, no wrap', async () => {
+    const mk = (msg: string) =>
+      mockupModel({
+        chart: { kind: 'bar', categories: [], series: [], yName: '' } as never,
+        table: {
+          headers: ['Row', 'Message'],
+          rows: Array.from({ length: 60 }, (_, i) => [`r${i}`, msg]),
+        },
+      });
+    const short = pdfText(await plain(mk('short message')));
+    const long = pdfText(await plain(mk('LONGWORD '.repeat(70))));
+    expect(pageCount(long.raw)).toBe(pageCount(short.raw));
+    const t = long.pages.join('\n');
+    // every row id appears once and the text of a row never continues on a second line
+    for (const l of t.split('\n')) expect(l.length).toBeLessThan(400);
+    expect(t.match(/LONGWORD/g)?.length ?? 0).toBeLessThan(60 * 20);
+    expect(t).toContain('...');
+  });
+
+  it('measures number columns over all rows and the total row (no clipping of a late big number)', async () => {
+    const heads = ['Name', 'A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    const rows = Array.from({ length: 200 }, (_, i) => [
+      'x'.repeat(60),
+      i === 150 ? 123456789.5 : 1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+    ]);
+    const totalRow = ['Total', 987654321.5, 1, 1, 1, 1, 1, 1];
+    const t = pdfText(
+      await plain(mockupModel({ table: { headers: heads, rows, totalRow } })),
+    ).pages.join('\n');
+    expect(t).toContain('123,456,789.5');
+    expect(t).toContain('987,654,321.5');
+  });
+
+  it('omits CreationDate when generatedAt is not a time, and renders', async () => {
+    const buf = await plain(mockupModel({ generatedAt: 'not a time' }));
+    expect(buf.toString('latin1')).toMatch(/\(D:\d{14}Z\)/); // pdfkit's own default, never NaN
+    expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  });
 });

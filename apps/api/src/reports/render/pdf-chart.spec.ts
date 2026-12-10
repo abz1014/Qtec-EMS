@@ -99,6 +99,17 @@ describe('PDF charts (ECharts SVG through svg-to-pdfkit)', () => {
     expect(text).toContain('kWh');
   });
 
+  it('hbar: value labels read like the table cells (1,234.6, not 1,235)', async () => {
+    const { text } = await chartPage({
+      kind: 'hbar',
+      categories: ['A', 'B'],
+      values: [1234.56, 2.5],
+      unit: 'kWh',
+    });
+    expect(text).toContain('1,234.6');
+    expect(text).toContain('2.500');
+  });
+
   it('limit line: a dashed vector line in its own colour with its label as text', async () => {
     const { raw, text } = await chartPage({
       kind: 'bar',
