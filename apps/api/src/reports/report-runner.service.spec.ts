@@ -78,8 +78,10 @@ class FakeRuns implements ReportRunsPort {
     Object.assign(this.rows.get(id)!, { status: 'done', file });
     return Promise.resolve();
   }
+  log?: string[];
   markFailed(id: string, error: string): Promise<void> {
     if (this.failMarkFailed) return Promise.reject(new Error('db blip'));
+    this.log?.push('markFailed');
     Object.assign(this.rows.get(id)!, { status: 'failed', error });
     return Promise.resolve();
   }
@@ -110,8 +112,10 @@ class FakeRuns implements ReportRunsPort {
 }
 
 class FakeAudit implements ReportAuditPort {
+  log?: string[];
   rows: Parameters<ReportAuditPort['recordRunFailed']>[0][] = [];
   recordRunFailed(e: Parameters<ReportAuditPort['recordRunFailed']>[0]): Promise<void> {
+    this.log?.push('recordRunFailed');
     this.rows.push(e);
     return Promise.resolve();
   }
@@ -226,6 +230,18 @@ describe('ReportRunner', () => {
         error: REPORT_TIMEOUT_TEXT,
       },
     ]);
+  });
+
+  it('writes the failed audit row before marking the run failed', async () => {
+    const { runs, audit, runner, submit } = setup(() =>
+      Promise.reject(new ReportError('No data for this period.')),
+    );
+    const log: string[] = [];
+    runs.log = log;
+    audit.log = log;
+    await submit('u1');
+    await runner.idle();
+    expect(log).toEqual(['recordRunFailed', 'markFailed']);
   });
 
   it('keeps going after a failed run', async () => {
