@@ -155,7 +155,8 @@ export type ReportDataPorts = ScopePorts & {
   /**
    * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', startedFrom: from,
    * startedTo: to, deviceIds?, limit, after })`, newest first by start (`started_at`, `id`). `from` is inclusive
-   * and `to` exclusive, so the pages hold exactly the alarms that started in the period.
+   * and `to` exclusive, so the pages hold exactly the alarms that started in the period. `from`/`to` map to
+   * `startedFrom`/`startedTo`, never to the last-pick-up `from`/`to` filter.
    */
   alarmPage(
     q: { siteId: string; from: Date; to: Date; deviceIds?: string[]; after: unknown },

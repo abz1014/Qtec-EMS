@@ -131,6 +131,9 @@ describe('alarm repository helpers', () => {
     expect(w).toContain('a.started_at = $');
     expect(w).not.toContain('last_pickup_at) <');
     expect(next.params).toContain('2026-12-01T10:00:00.000001Z');
+    expect(() =>
+      buildAlarmWhere(PG, 's1', { ...f, after: { lastPickupAt: NOW, id: 'i' } }, NOW),
+    ).toThrow(/startedKey/);
   });
 
   it('counts with the shelved and suppressed exclusions', () => {
