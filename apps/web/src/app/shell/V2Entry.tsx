@@ -32,6 +32,22 @@ const AuditEntry = lazyPage(() => import('@/features/setup/v2/AuditEntry'), 'Aud
 const TariffEntry = lazyPage(() => import('@/features/setup/v2/TariffEntry'), 'TariffEntry');
 const WeatherEntry = lazyPage(() => import('@/features/setup/v2/WeatherEntry'), 'WeatherEntry');
 
+const HierarchyEntry = lazyPage(
+  () => import('@/features/setup/v2/HierarchyEntry'),
+  'HierarchyEntry',
+);
+const SettingsEntry = lazyPage(() => import('@/features/setup/v2/SettingsEntry'), 'SettingsEntry');
+const UsersEntry = lazyPage(() => import('@/features/setup/v2/UsersEntry'), 'UsersEntry');
+const AlarmRulesEntry = lazyPage(
+  () => import('@/features/setup/v2/AlarmRulesEntry'),
+  'AlarmRulesEntry',
+);
+const SecurityEntry = lazyPage(
+  () => import('@/features/setup/security/SecurityEntry'),
+  'SecurityEntry',
+);
+const AccountEntry = lazyPage(() => import('@/features/account/AccountEntry'), 'AccountEntry');
+
 type Entry = LazyExoticComponent<ComponentType>;
 
 /**
@@ -40,6 +56,12 @@ type Entry = LazyExoticComponent<ComponentType>;
  */
 export function entryForPath(pathname: string): Entry | null {
   if (/^\/setup\/?$/.test(pathname)) return SetupHomeEntry;
+  if (/^\/setup\/hierarchy\/?$/.test(pathname)) return HierarchyEntry;
+  if (/^\/setup\/settings\/?$/.test(pathname)) return SettingsEntry;
+  if (/^\/setup\/users\/?$/.test(pathname)) return UsersEntry;
+  if (/^\/setup\/alarms\/?$/.test(pathname)) return AlarmRulesEntry;
+  if (/^\/setup\/security\/?$/.test(pathname)) return SecurityEntry;
+  if (/^\/account\/?$/.test(pathname)) return AccountEntry;
   if (/^\/setup\/audit\/?$/.test(pathname)) return AuditEntry;
   if (/^\/setup\/tariff\/?$/.test(pathname)) return TariffEntry;
   if (/^\/setup\/weather\/?$/.test(pathname)) return WeatherEntry;

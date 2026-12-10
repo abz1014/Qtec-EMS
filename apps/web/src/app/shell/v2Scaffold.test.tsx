@@ -78,6 +78,12 @@ describe('V2Entry table', () => {
       '/setup/audit',
       '/setup/tariff',
       '/setup/weather',
+      '/setup/hierarchy',
+      '/setup/settings',
+      '/setup/alarms',
+      '/setup/users',
+      '/setup/security',
+      '/account',
     ])
       expect(entryForPath(p), p).not.toBeNull();
     expect(entryForPath('/trends/energy')).toBeNull();

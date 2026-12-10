@@ -3,8 +3,9 @@ import { expect, test, type Page } from './support/test';
 import { VIEWPORTS } from './support/routes';
 import { freezeMockupClock } from './support/clock';
 import { settle, watchPage } from './support/watch';
+import { goSetupPage } from './support/setupNav';
 
-// Hierarchy, settings, alarm rules and users have no v2 page yet (R13): they render inside the v2 shell.
+// Hierarchy, settings and users render in the v2 setup frame (X4.5a); alarm rules keep the legacy frame until X4.5b.
 test.use({ ui: 'v2' });
 
 test.beforeEach(async ({ page }) => {
@@ -87,9 +88,8 @@ test('engineer adds a supply and transformer with ratings and the values are kep
   await expect(page.getByText('Saved as revision 2.')).toBeVisible();
 
   // The mock lives in the page, so come back through the app rather than reloading.
-  const nav = page.getByRole('navigation', { name: 'Setup' });
-  await nav.getByRole('link', { name: 'Site settings' }).click();
-  await nav.getByRole('link', { name: 'Hierarchy' }).click();
+  await goSetupPage(page, 'settings');
+  await goSetupPage(page, 'hierarchy');
   await row(page, 'Standby TX').click();
   await expect(page.getByLabel('Rating (kV)')).toHaveValue('0.4');
   await expect(page.getByLabel('Rating (kVA)')).toHaveValue('1250');
@@ -171,34 +171,19 @@ test('engineer changes the site settings', async ({ page }) => {
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved.')).toBeVisible();
   // The mock lives in the page, so come back through the app rather than reloading.
-  await page
-    .getByRole('navigation', { name: 'Setup' })
-    .getByRole('link', { name: 'Hierarchy' })
-    .click();
-  await page
-    .getByRole('navigation', { name: 'Setup' })
-    .getByRole('link', { name: 'Site settings' })
-    .click();
+  await goSetupPage(page, 'hierarchy');
+  await goSetupPage(page, 'settings');
   await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveValue('1800');
 });
 
-test('Setup nav links Hierarchy, Site settings, Users, Audit, Tariff and Weather', async ({
+test('Setup pages have the v2 breadcrumb, which leads to Setup home and on to Users', async ({
   page,
 }) => {
   await page.goto('/setup/hierarchy?mockRole=admin');
   await settle(page);
   await expect(page.getByTestId('shell-v2')).toBeVisible();
-  const sub = page.getByRole('navigation', { name: 'Setup' });
-  await expect(sub.getByRole('link')).toHaveText([
-    'Hierarchy',
-    'Site settings',
-    'Alarm rules',
-    'Users',
-    'Audit',
-    'Tariff',
-    'Weather',
-  ]);
-  await sub.getByRole('link', { name: 'Users' }).click();
+  await expect(page.getByRole('navigation', { name: 'Setup', exact: true })).toHaveCount(0);
+  await goSetupPage(page, 'users');
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
 });
 
@@ -222,3 +207,24 @@ for (const vp of VIEWPORTS) {
     }
   });
 }
+
+test.describe('v1 SetupLayout (?ui=v1)', () => {
+  test.use({ ui: 'v1' });
+
+  test('the legacy Setup sub-navigation still lists the setup pages', async ({ page }) => {
+    await page.goto('/setup/hierarchy?mockRole=admin');
+    await settle(page);
+    const sub = page.getByRole('navigation', { name: 'Setup' });
+    await expect(sub.getByRole('link')).toHaveText([
+      'Hierarchy',
+      'Site settings',
+      'Alarm rules',
+      'Users',
+      'Audit',
+      'Tariff',
+      'Weather',
+    ]);
+    await sub.getByRole('link', { name: 'Users' }).click();
+    await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
+  });
+});
