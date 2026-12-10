@@ -272,6 +272,31 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
     }
   });
 
+  it('the sweep is single-flight: two submits after a failed boot sweep never fail each other', async () => {
+    let calls = 0;
+    const flaky = Object.create(c.runs) as ReportRunRepository;
+    flaky.sweepInterrupted = async (e, at) => {
+      calls++;
+      if (calls === 1) throw new Error('db down at boot');
+      await new Promise((r) => setTimeout(r, 200)); // a slow sweep: a second one would overlap the new runs
+      return c.runs.sweepInterrupted(e, at);
+    };
+    const fresh = new ReportsService(flaky, new AuditService(c.audit), fakePorts(), {
+      resolveSite: async (s) => s ?? 's1',
+    });
+    await fresh.onModuleInit(); // fails and is only logged
+    const [a, b] = await Promise.all([
+      fresh.submit(users.alice, body(), null),
+      fresh.submit(users.bob, body(), null),
+    ]);
+    await fresh.idle();
+    expect(calls).toBe(2); // the failed one and one retry, shared
+    for (const r of [a, b]) expect((await fresh.get(users.eve, r.id)).status).toBe('done');
+    await fresh.submit(users.alice, body(), null);
+    await fresh.idle();
+    expect(calls).toBe(2); // no sweep after a successful one
+  });
+
   it('retention: 91 days is purged, 89 days is kept, in batches of 50; one report_purge row; a rerun deletes nothing', async () => {
     const now = new Date('2026-12-10T00:00:00.000Z');
     const mk = async (n: number, ageDays: number, status: 'done' | 'queued') => {

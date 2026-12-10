@@ -53,17 +53,22 @@ export async function poolQuery<T extends QueryResultRow>(
   if (!signal) return pool.query<T>(text, params);
   if (signal.aborted) throw new QueryCancelled();
   const client = await pool.connect();
-  let cancelled = false;
+  if (signal.aborted) {
+    // aborted while waiting for a connection: send nothing
+    client.release();
+    throw new QueryCancelled();
+  }
+  let cancel: Promise<void> | undefined;
   const onAbort = (): void => {
-    cancelled = true;
-    void cancelBackend(dsn, (client as unknown as { processID: number }).processID);
+    cancel = cancelBackend(dsn, (client as unknown as { processID: number }).processID);
   };
   signal.addEventListener('abort', onAbort, { once: true });
   try {
-    if (signal.aborted) onAbort();
     return await client.query<T>(text, params);
   } finally {
     signal.removeEventListener('abort', onAbort);
-    client.release(cancelled);
+    // The cancel finishes before the connection is ended, so it can never hit another backend that reused the pid.
+    if (cancel) await cancel;
+    client.release(cancel !== undefined);
   }
 }

@@ -119,7 +119,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   ]);
   private readonly runner: ReportRunner;
   private previewing = 0;
-  private swept = false;
+  /** The one restart sweep: shared by every caller, cleared only when it failed (so it is retried). */
+  private sweepP: Promise<void> | null = null;
   /** Test hook: a test lowers it to force the 10 s abort quickly. */
   previewTimeoutMs = REPORT_PREVIEW_TIMEOUT_MS;
 
@@ -155,20 +156,24 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   /** The restart sweep runs before the first request is served (a live run would be failed otherwise). */
   async onModuleInit(): Promise<void> {
-    await this.sweep();
+    await this.sweep().catch((e: Error) =>
+      this.log.warn(`restart sweep of report runs failed: ${e.message}`),
+    );
   }
 
   /**
    * An unreachable database must not stop the API from starting (it answers 503 until it is back): the sweep is
    * then retried before the first run is admitted.
    */
-  private async sweep(): Promise<void> {
-    try {
-      await this.runner.start();
-      this.swept = true;
-    } catch (e) {
-      this.log.warn(`restart sweep of report runs failed: ${(e as Error).message}`);
-    }
+  private sweep(): Promise<void> {
+    this.sweepP ??= this.runner.start().then(
+      () => undefined,
+      (e: unknown) => {
+        this.sweepP = null;
+        throw e;
+      },
+    );
+    return this.sweepP;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -252,7 +257,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
-    if (!this.swept) await this.runner.start().then(() => (this.swept = true));
+    await this.sweep(); // single-flight: never a second sweep after a successful one
     const siteId = await this.hierarchy.resolveSite(params.siteId);
     const requester = requesterOf(user);
     const id = await this.runner.submit({ requester, params, format }, async () => {
@@ -338,7 +343,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       params = ReportParamsSchema.parse(JSON.parse(r.params));
     } catch {
       this.log.warn(`report run ${r.id} has unreadable params`);
-      params = ReportParamsSchema.parse({ template: r.template, period: 'last_30d' });
+      // no period is claimed: a custom period without dates is the "unknown period" placeholder
+      params = ReportParamsSchema.parse({ template: r.template, period: 'custom' });
     }
     return {
       id: r.id,

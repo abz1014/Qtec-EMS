@@ -34,7 +34,7 @@ paths:
     post:
       summary: Queue a report run
       description: |
-        Body is `{ params: ReportParams, format }`. Answers 202 with the queued `ReportRunDto` and writes the
+        Body is `{ params: ReportParams, format }`. Answers 202 with the stored `ReportRunDto` (queued, or already running or done) and writes the
         audit row `report_run` (`outcome: "queued"`); a run that later fails writes a second row with
         `outcome: "failed"`. 429 with `Retry-After` when the caps are hit (3 queued or running per user, 20 in
         all, 20 runs per user per Pakistan day). 422 when the format is not available (only `csv` until the PDF
@@ -46,7 +46,10 @@ paths:
           application/json:
             schema: { type: object }
       responses:
-        '202': { description: 'ReportRunDto (status queued)' }
+        '202':
+          {
+            description: 'ReportRunDto (status is queued, or running or done when the runner was quick)',
+          }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
