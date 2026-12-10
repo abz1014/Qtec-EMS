@@ -353,7 +353,7 @@ Format per task: **Goal / Files / Depends / Acceptance**.
   - 1 connection with 4 devices.
   - The fast block has WireStart 2999 and count 112; `freq` is at offset 110.
   - `e_act_del` is in the energy block at WireStart 3203, offset 0, 4 words.
-  - `AllTags` returns 28 tags per device.
+  - `AllTags` returns 44 tags per device (every template tag; the PM5500 template gives 44).
   - The direct example gives 4 connections.
 
 **T12: Store (Postgres)**

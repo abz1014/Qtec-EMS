@@ -10,7 +10,11 @@ export function DeviceAlarmCount({ id }: { id: string }) {
   const count = useActiveAlarmsByDevice().data?.get(id) ?? 0;
   if (count === 0) return null;
   return (
-    <Link to="/alarms/active" className="dg2-pill dv-alarms warn" data-testid="device-alarm-count">
+    <Link
+      to={`/alarms/active?source=${encodeURIComponent(id)}`}
+      className="dg2-pill dv-alarms warn"
+      data-testid="device-alarm-count"
+    >
       {`${count} active alarm${count === 1 ? '' : 's'}`}
     </Link>
   );

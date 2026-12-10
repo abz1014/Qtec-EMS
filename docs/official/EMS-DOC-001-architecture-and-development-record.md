@@ -426,7 +426,7 @@ The pre-Phase-A `features/overview` and `features/meters` screens were replaced 
 
 ![Figure 7: Data quality table with every tag of one meter.](images/001/screens/s03-data-quality.jpg)
 
-*Figure 7: Data quality (28 tags per meter, each with value, unit, quality badge and update time). This is the operator-facing view of the quality codes in Appendix D.*
+*Figure 7: Data quality (44 tags per meter, each with value, unit, quality badge and update time). This is the operator-facing view of the quality codes in Appendix D.*
 
 **Decision UI-01 Quality-first display.** Decision: show a dash plus the reason for any value that is not good. Reason: a zero on an energy screen is a lie that looks like data. Alternatives: show last value greyed (rejected: easy to misread). Status: implemented and unit tested.
 
@@ -453,18 +453,18 @@ flowchart LR
   C1 --> D3["mtr-12 Production Line, unit 12"]
   C1 --> D4["mtr-13 Lighting and Office, unit 13"]
   C2 --> D5["ms-10 Modbus Slave Meter, unit 10"]
-  D2 --> T["28 tags: 27 register tags + pf_total_lead"]
+  D2 --> T["44 tags: 43 register tags + pf_total_lead"]
   TPL["Template schneider_pm5500<br/>blocks basic, energy, demand"] -.-> D2
 ```
 
 Rules of the hierarchy:
 
-- 28 tags per PM5500: 27 register tags (5 currents, 4 line-to-line and 4 line-to-neutral voltages, 4 powers, reactive, apparent, power factor, frequency, 4 energy counters, 2 demand) plus the derived `pf_total_lead` (1 = leading, 0 = lagging or unity). The full list is in Appendix C.
+- 44 tags per PM5500: 43 register tags (5 currents, 4 line-to-line and 4 line-to-neutral voltages, 4 powers, reactive, apparent, power factor, frequency, 4 active and reactive energy counters, 4 apparent energy counters, 2 demand, 12 THD) plus the derived `pf_total_lead` (1 = leading, 0 = lagging or unity). The full list is in Appendix C.
 - Three read blocks per meter: `basic` (registers 3000 to 3111, fast, 2 s configured), `energy` (3204 to 3227, slow, 60 s) and `demand` (3764 to 3771, slow). The showcase configuration uses a 5 s sample interval.
 - Config is synced from YAML to the database (`site`, `device`, `tag`) at first connection. Devices removed from YAML are disabled, never deleted, so history survives.
 - Unit IDs 1 to 247 are valid on any transport; 255 only on Modbus TCP (direct Ethernet).
 
-**Decision DH-01 Templates define meters.** Reason: a new meter type should be a new YAML file, not new code; the registry resolves device and template into read plans and wire addresses. Alternatives: hard-coded PM5500 decoding (rejected). Status: implemented; the 28-tag count was fixed at plan approval (decision recorded in `docs/phase2a-plan.md`), `p_dmd_last` and `p_dmd_predicted` can be added later as a template-only change.
+**Decision DH-01 Templates define meters.** Reason: a new meter type should be a new YAML file, not new code; the registry resolves device and template into read plans and wire addresses. Alternatives: hard-coded PM5500 decoding (rejected). Status: implemented; the tag count was first fixed at 28 at plan approval (decision recorded in `docs/phase2a-plan.md`) and is now 44 after the apparent energy and THD additions, `p_dmd_last` and `p_dmd_predicted` can be added later as a template-only change.
 
 ### 4.2 Repository (code) hierarchy
 
@@ -1094,7 +1094,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 | 4 | `images/001/diagrams/02-collector-layers.png` | Collector layers |
 | 5 | `images/001/diagrams/04-data-layers.png` | Data layers |
 | 6 | `images/001/screens/s02-meter-detail.jpg` | Meter Detail, HVAC Plant |
-| 7 | `images/001/screens/s03-data-quality.jpg` | Data quality table (28 tags) |
+| 7 | `images/001/screens/s03-data-quality.jpg` | Data quality table (44 tags) |
 | 8 | `images/001/diagrams/05-data-hierarchy.png` | Site, connection, device, tag, template |
 | 9 | `images/001/diagrams/06-org-hierarchy.png` | Development organisation |
 | 10 | `images/001/diagrams/07-environments.png` | Environments |
@@ -1139,7 +1139,7 @@ Environment variables: `DATABASE_URL` (required), `API_HOST` (default `127.0.0.1
 
 ## Appendix C: Tag list (PM5500 template)
 
-Source: `edge/collector/templates/schneider_pm5500.yaml`. Registers are PM5500 Modbus addresses (Base-1 wire addresses are derived by the registry). 27 register tags plus the derived `pf_total_lead`.
+Source: `edge/collector/templates/schneider_pm5500.yaml`. Registers are PM5500 Modbus addresses (Base-1 wire addresses are derived by the registry). 43 register tags plus the derived `pf_total_lead`.
 
 | Group | Tag keys | Registers | Type | Unit | Block |
 |---|---|---|---|---|---|
@@ -1153,7 +1153,10 @@ Source: `edge/collector/templates/schneider_pm5500.yaml`. Registers are PM5500 M
 | Frequency | `freq` | 3110 | float32 | Hz | basic |
 | Energy counters | `e_act_del`, `e_act_rec` | 3204, 3208 | int64 | Wh | energy |
 | Energy counters | `e_react_del`, `e_react_rec` | 3220, 3224 | int64 | VARh | energy |
+| Apparent energy | `e_app_del`, `e_app_rec`, `e_app_sum`, `e_app_net` | 3236, 3240, 3244, 3248 | int64 | VAh | energy |
 | Demand | `p_dmd_present`, `p_dmd_peak` | 3766, 3770 | float32 | kW | demand |
+| THD current | `thd_i_a`, `thd_i_b`, `thd_i_c`, `thd_i_n` | 21300, 21302, 21304, 21306 | float32 | % | thd |
+| THD voltage | `thd_v_ab`, `thd_v_bc`, `thd_v_ca`, `thd_v_ll`, `thd_v_an`, `thd_v_bn`, `thd_v_cn`, `thd_v_ln` | 21322, 21324, 21326, 21328, 21330, 21332, 21334, 21338 | float32 | % | thd |
 
 Power factor convention: `pf_total` keeps the decoded sign (IEC: follows the active power direction); `pf_total_lead` = 1 for leading, 0 for lagging or unity. Planned template additions: `p_dmd_last` (3764) and `p_dmd_predicted` (3768).
 

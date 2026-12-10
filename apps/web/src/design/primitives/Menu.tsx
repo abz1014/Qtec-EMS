@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 
 export interface MenuItem {
   id: string;
@@ -17,18 +25,67 @@ export interface MenuProps {
   alignEnd?: boolean;
 }
 
+/** Closes the menu that is open now, without moving focus (only one menu is open at a time). */
+let closeOpenMenu: (() => void) | null = null;
+
 /**
- * Button + menu. Esc closes and returns focus to the trigger; arrows move; Tab closes.
+ * Button + menu. Esc closes and returns focus to the trigger; arrows move; Tab closes. A click outside closes it,
+ * and so does opening another menu. Near the bottom of a `.alarms-scroll` list (or of the window) it opens upward.
  * Items with a `disabledReason` stay focusable, do nothing, and show why.
  */
 export function Menu({ label, items, icon, alignEnd }: MenuProps) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const id = useId();
 
   useEffect(() => {
     if (open) itemRefs.current[0]?.focus();
+  }, [open]);
+
+  // Flip upward when the menu would run past the bottom of its scroll area and there is room above the trigger.
+  useLayoutEffect(() => {
+    if (!open) {
+      setUp(false);
+      return;
+    }
+    const box = panel.current?.getBoundingClientRect();
+    const from = trigger.current?.getBoundingClientRect();
+    if (!box || !from) return;
+    const area = trigger.current?.closest('.alarms-scroll')?.getBoundingClientRect();
+    const top = area?.top ?? 0;
+    const bottom = area?.bottom ?? window.innerHeight;
+    setUp(box.bottom > bottom && from.top - box.height >= top);
+  }, [open]);
+
+  // One menu at a time; a press outside it, or Escape anywhere, closes it.
+  useEffect(() => {
+    if (!open) return;
+    const me = () => setOpen(false);
+    closeOpenMenu?.();
+    closeOpenMenu = me;
+    const onDown = (e: Event) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      // Escape inside the panel is handled by the item (it is already prevented); this covers focus elsewhere.
+      if (e.key !== 'Escape' || e.defaultPrevented || panel.current?.contains(e.target as Node))
+        return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('touchstart', onDown, true);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('touchstart', onDown, true);
+      document.removeEventListener('keydown', onEsc);
+      if (closeOpenMenu === me) closeOpenMenu = null;
+    };
   }, [open]);
 
   const close = (restore = true) => {
@@ -47,7 +104,7 @@ export function Menu({ label, items, icon, alignEnd }: MenuProps) {
   };
 
   return (
-    <span className="q-wrap">
+    <span className="q-wrap" ref={wrap}>
       <button
         ref={trigger}
         type="button"
@@ -67,7 +124,13 @@ export function Menu({ label, items, icon, alignEnd }: MenuProps) {
         {icon ? <span aria-hidden="true">{icon}</span> : label}
       </button>
       {open && (
-        <div id={id} role="menu" aria-label={label} className={alignEnd ? 'q-menu end' : 'q-menu'}>
+        <div
+          id={id}
+          ref={panel}
+          role="menu"
+          aria-label={label}
+          className={`q-menu${alignEnd ? ' end' : ''}${up ? ' up' : ''}`}
+        >
           {items.map((it, i) => (
             <button
               key={it.id}

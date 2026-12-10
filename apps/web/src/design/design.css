@@ -191,6 +191,11 @@
 .q-menu.end {
   right: 0;
 }
+.q-menu.up {
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 4px;
+}
 .q-menu [role='menuitem'][aria-disabled='true'] {
   color: var(--muted);
   cursor: not-allowed;

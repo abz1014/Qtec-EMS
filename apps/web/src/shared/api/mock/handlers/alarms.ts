@@ -35,7 +35,7 @@ import {
   setMockRules,
 } from '../alarms';
 import { alarmRuleDocsHandler, conflict as revisionConflict, formatIssues } from './alarmRuleDocs';
-import { currentMockRole } from './auth';
+import { currentMockRole, mockUser } from './auth';
 import { incidentOfAlarm } from './incidentModel';
 import { withAlloff } from './mockAlloff';
 import { json, notFound, type MockHandler } from './types';
@@ -452,7 +452,7 @@ export function createAlarmsV2Handler(rawSource: AlarmsV2Source, ackAlways = fal
       shelves.set(id, {
         at: source.now(),
         until: source.now() + parsed.data.minutes * 60_000,
-        by: currentMockRole(),
+        by: mockUser().displayName,
         note: parsed.data.note,
       });
       bumpMockAlarmRevision(id);
