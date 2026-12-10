@@ -52,6 +52,14 @@ describe('device page alarm count follows AD-B3', () => {
     expect(screen.getByTestId('device-alarm-count')).toHaveTextContent('2 active alarms');
   });
 
+  it('links to the Active list filtered to this meter (L5.1)', () => {
+    show([{ kind: 'voltage', state: 'active', priority: 'high' }]);
+    expect(screen.getByTestId('device-alarm-count')).toHaveAttribute(
+      'href',
+      '/alarms/active?source=mtr-10',
+    );
+  });
+
   it('shows nothing for an acknowledged cleared alarm, a shelved one or no alarm', () => {
     show([
       { kind: 'voltage', state: 'cleared', acknowledgedAt: '2026-12-03T10:00:00Z' },

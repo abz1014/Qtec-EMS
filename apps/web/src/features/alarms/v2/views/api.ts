@@ -75,6 +75,7 @@ export function toolbarToDoc(
     kind: t.kind ? t.kind.split(',') : [],
     deviceIds: real,
     nodeId: sourceIds.length === 1 ? sourceIds[0]! : null,
+    shelved: t.shelvedOnly ? 'only' : 'exclude',
     q: t.q.trim(),
     period: t.period,
     ...(t.pageSize !== DEFAULT_TOOLBAR.pageSize ? { pageSize: t.pageSize } : {}),
@@ -155,7 +156,7 @@ export function docToState(doc: AlarmViewDoc, h: HierarchyResponse | undefined):
   if (kinds.length > 1) notes.push(`This view filters several kinds: ${kinds.join(', ')}.`);
   const cats = doc.category.map((c) => CATEGORY_LABELS[c] ?? c);
   if (cats.length > 1) notes.push(`This view filters several categories: ${cats.join(', ')}.`);
-  if (doc.shelved !== 'exclude')
+  if (doc.shelved === 'include')
     notes.push(`The shelved setting of this view (${doc.shelved}) is not applied here.`);
   const sized = PAGE_SIZES.find((n) => n === doc.pageSize);
   if (doc.pageSize !== undefined && sized === undefined)
@@ -171,6 +172,7 @@ export function docToState(doc: AlarmViewDoc, h: HierarchyResponse | undefined):
     period: doc.period,
     pageSize,
     deviceIds: hadSources && deviceIds.length === 0 ? [NO_DEVICE] : deviceIds,
+    ...(doc.shelved === 'only' ? { shelvedOnly: true } : {}),
   };
   return { toolbar, sourceIds, notes };
 }

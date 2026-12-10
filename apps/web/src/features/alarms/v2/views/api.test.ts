@@ -162,7 +162,7 @@ describe('docToState', () => {
       doc({
         kind: ['comm_loss', 'stale'],
         category: ['diagnostics', 'energy'],
-        shelved: 'only',
+        shelved: 'include',
         pageSize: 30,
       }),
       h,
@@ -172,6 +172,19 @@ describe('docToState', () => {
   });
   it('a view with no sources applies no source filter', () => {
     expect(docToState(doc({}), h).toolbar.deviceIds).toEqual([]);
+  });
+});
+
+describe('Save view keeps the Shelved chip (L5.1)', () => {
+  it('stores shelved "only" while the chip is on, and "exclude" otherwise', () => {
+    expect(toolbarToDoc(page('active'), tb({ shelvedOnly: true }), [])!.shelved).toBe('only');
+    expect(toolbarToDoc(page('active'), tb(), [])!.shelved).toBe('exclude');
+  });
+  it('a stored "only" turns the chip on again, without a note', () => {
+    const s = docToState(doc({ shelved: 'only' }), h);
+    expect(s.toolbar.shelvedOnly).toBe(true);
+    expect(s.notes).toEqual([]);
+    expect(docToState(doc({}), h).toolbar.shelvedOnly).toBeUndefined();
   });
 });
 

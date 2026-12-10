@@ -140,9 +140,13 @@ export function DevicePageV2() {
           <nav className="dv-crumb" aria-label="Breadcrumb">
             <Link to="/diagrams/one-line">One-line Diagram</Link>
             <span>›</span>
-            <Link to="/diagrams/one-line" title="Show on the one-line diagram">
-              {area}
-            </Link>
+            {node ? (
+              <Link to="/diagrams/one-line" title="Show on the one-line diagram">
+                {area}
+              </Link>
+            ) : (
+              <span>{area}</span>
+            )}
             <span>›</span>
             <b>{meterName}</b>
           </nav>
