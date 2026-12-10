@@ -5,6 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SavedReportsEntry } from './SavedReportsEntry';
 import { costSnapshot, snapshotTile } from './useEnergyReport';
 
+// jsdom has no canvas: a real ECharts instance throws when it is drawn or disposed (same stub as Incidents.test).
+vi.mock('@/design/charts', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts')>()),
+  EChart: () => <div data-testid="chart" />,
+}));
+
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const summary = {
