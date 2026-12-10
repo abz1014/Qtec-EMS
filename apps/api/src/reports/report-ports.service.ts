@@ -1,0 +1,217 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ALARM_KIND_INFO,
+  type CostResponse,
+  type NodeEnergy,
+  type NodeEnergyDevice,
+} from '@qtech-ems/contracts';
+import {
+  ALARM_LIST_MAX,
+  AlarmInstanceRepository,
+  type AlarmInstanceRecord,
+  type AlarmListFilter,
+} from '../app-db/alarm.repositories';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { withQuerySignal } from '../db/query-cancel';
+import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { DataHealthService } from '../history/data-health.service';
+import { StatsService } from '../history/stats.service';
+import { SettingsService } from '../settings/settings.service';
+import { TopologyService } from '../topology/topology.service';
+import {
+  hierarchySnapshot,
+  type AlarmPage,
+  type AlarmRow,
+  type AvailabilityRow,
+  type DeviceLiveStatus,
+  type HierarchySnapshot,
+  type PortStatEntry,
+  type ReportDataPorts,
+} from './templates/report-scope';
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+/** The alarm rule's name or kind label, as the alarm list shows it (`ruleName`). */
+function alarmType(r: AlarmInstanceRecord): string {
+  const name = r.detail['ruleName'];
+  if (typeof name === 'string' && name !== '') return name;
+  return (
+    (ALARM_KIND_INFO as Record<string, { label: string } | undefined>)[r.kind]?.label ?? r.kind
+  );
+}
+
+/** One line for the report list: the worst value against its limit when the alarm has them. */
+function alarmMessage(r: AlarmInstanceRecord, type: string): string {
+  if (r.extremeValue === null) return type;
+  const unit = r.unit ? ` ${r.unit}` : '';
+  const limit = r.setpoint === null ? '' : ` (limit ${round3(r.setpoint)}${unit})`;
+  return `${type}: worst ${round3(r.extremeValue)}${unit}${limit}`;
+}
+
+/**
+ * The single `ReportDataPorts` implementation (B5.4e): every template reaches the existing services only
+ * through it, and never edits them. Each call runs inside the run's query scope, so when the run's signal aborts
+ * (a preview over 10 s, a run past 60 s) the database statements that are in flight are cancelled at the server
+ * (`common/query-cancel`), not only abandoned.
+ */
+@Injectable()
+export class ReportPortsService implements ReportDataPorts {
+  constructor(
+    private readonly hierarchyService: HierarchyService,
+    private readonly hierarchyRepo: HierarchyRepository,
+    private readonly energy: NodeEnergyService,
+    private readonly statsService: StatsService,
+    private readonly costService: CostService,
+    private readonly settings: SettingsService,
+    private readonly health: DataHealthService,
+    private readonly topology: TopologyService,
+    private readonly alarms: AlarmInstanceRepository,
+  ) {}
+
+  now(): number {
+    return Date.now();
+  }
+
+  hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot> {
+    return withQuerySignal(signal, async () => {
+      const site = await this.hierarchyService.resolveSite(siteId);
+      const [h, devices, sites] = await Promise.all([
+        this.hierarchyService.get(site),
+        this.hierarchyRepo.listSiteDevices(site),
+        this.hierarchyService.listSites(),
+      ]);
+      const name = sites.find((s) => s.id === site)?.name ?? site;
+      return hierarchySnapshot(h, name, devices);
+    });
+  }
+
+  nodeEnergy(
+    q: Parameters<ReportDataPorts['nodeEnergy']>[0],
+    signal: AbortSignal,
+  ): Promise<NodeEnergy> {
+    return withQuerySignal(signal, () =>
+      this.energy.nodeEnergy({
+        siteId: q.siteId,
+        tagKey: q.tagKey,
+        from: q.from,
+        to: q.to,
+        grain: q.grain,
+        deviceIds: [],
+      }),
+    );
+  }
+
+  deviceEnergy(
+    q: Parameters<ReportDataPorts['deviceEnergy']>[0],
+    signal: AbortSignal,
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }> {
+    return withQuerySignal(signal, async () => {
+      try {
+        const r = await this.energy.nodeEnergy({
+          siteId: q.siteId,
+          tagKey: COST_ENERGY_TAG,
+          from: q.from,
+          to: q.to,
+          grain: q.grain,
+          deviceIds: [q.deviceId],
+        });
+        return { device: r.devices[0] ?? null, warnings: r.warnings };
+      } catch (e) {
+        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it).
+        if (e instanceof NotFoundException || e instanceof BadRequestException)
+          return { device: null, warnings: [`Meter "${q.deviceId}": ${e.message}`] };
+        throw e;
+      }
+    });
+  }
+
+  stats(
+    deviceId: string,
+    keys: string[],
+    from: Date,
+    to: Date,
+    signal: AbortSignal,
+  ): Promise<{ stats: PortStatEntry[] }> {
+    return withQuerySignal(signal, async () => {
+      const r = await this.statsService.stats(deviceId, keys, from, to);
+      return {
+        stats: r.stats.map((s) => ({ key: s.key, unit: s.unit, max: s.max, maxAt: s.maxAt })),
+      };
+    });
+  }
+
+  cost(q: Parameters<ReportDataPorts['cost']>[0], signal: AbortSignal): Promise<CostResponse> {
+    return withQuerySignal(signal, () =>
+      this.costService.cost({ nodeIds: q.nodeIds, from: q.from, to: q.to, grain: 'total' }),
+    );
+  }
+
+  siteSettings(
+    siteId: string,
+    signal: AbortSignal,
+  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }> {
+    return withQuerySignal(signal, async () => {
+      const s = await this.settings.getSite(siteId);
+      return { contractMdiKw: s.contractMdiKw, emissionFactorKgPerKwh: s.emissionFactorKgPerKwh };
+    });
+  }
+
+  availability(
+    q: { siteId: string; from: Date; to: Date },
+    signal: AbortSignal,
+  ): Promise<AvailabilityRow[]> {
+    return withQuerySignal(signal, async () => {
+      const r = await this.health.summary({ siteId: q.siteId, from: q.from, to: q.to });
+      return r.devices.map((d) => ({ id: d.id, pct: d.pct, lastGood: d.lastGood }));
+    });
+  }
+
+  liveStatus(siteId: string, signal: AbortSignal): Promise<DeviceLiveStatus[]> {
+    return withQuerySignal(signal, async () => {
+      // Role 'viewer': the report shows the connection id only, never an endpoint.
+      const t = await this.topology.get(siteId, 'viewer');
+      return t.connections.flatMap((c) =>
+        c.devices.map((d) => ({
+          id: d.id,
+          gateway: c.id,
+          online: d.online,
+          lastSeen: d.lastSeen,
+        })),
+      );
+    });
+  }
+
+  alarmPage(
+    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
+    signal: AbortSignal,
+  ): Promise<AlarmPage> {
+    return withQuerySignal(signal, async () => {
+      const page = await this.alarms.list(q.siteId, {
+        view: 'all',
+        shelved: 'include',
+        from: q.from,
+        ...(q.deviceIds ? { deviceIds: q.deviceIds } : {}),
+        limit: ALARM_LIST_MAX,
+        ...(q.after ? { after: q.after as NonNullable<AlarmListFilter['after']> } : {}),
+      });
+      const items: AlarmRow[] = page.items.map((r) => {
+        const type = alarmType(r);
+        return {
+          id: r.id,
+          deviceId: r.deviceId,
+          priority: r.priority,
+          state: r.state,
+          startedAt: r.startedAt,
+          acknowledgedAt: r.acknowledgedAt,
+          shelvedUntil: r.shelvedUntil,
+          suppressed: r.suppressed,
+          type,
+          message: alarmMessage(r, type),
+        };
+      });
+      return { items, next: page.next };
+    });
+  }
+}

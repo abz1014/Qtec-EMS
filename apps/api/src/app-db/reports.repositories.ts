@@ -47,6 +47,8 @@ export interface ReportFileInput {
 export interface ReportPage {
   limit: number;
   offset: number;
+  /** Keyset: only runs older than this one (`requested_at`, then `id`, newest first). With `before`, `offset` is 0. */
+  before?: { requestedAt: Date; id: string };
 }
 
 export abstract class ReportRunRepository {

@@ -10,6 +10,6 @@ import { SystemSettingsService } from './system-settings.service';
   imports: [HierarchyModule],
   controllers: [SettingsController, SecurityController],
   providers: [SettingsService, SystemSettingsService, SecuritySettingsService],
-  exports: [SystemSettingsService],
+  exports: [SystemSettingsService, SettingsService],
 })
 export class SettingsModule {}
