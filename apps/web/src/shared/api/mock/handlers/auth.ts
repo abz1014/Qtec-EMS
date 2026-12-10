@@ -4,6 +4,7 @@ import {
   UpdateUserRequestSchema,
   ChangePasswordRequestSchema,
   LoginRequestSchema,
+  PASSWORD_MIN_LENGTH_FLOOR,
   ROLES,
   permissionsForRole,
   type MeResponse,
@@ -158,7 +159,8 @@ export const authHandler: MockHandler = ({ path, method, body }) => {
   }
   if (path === '/auth/password' && method === 'POST') {
     const p = ChangePasswordRequestSchema.safeParse(body);
-    if (!p.success) return err(400, 'New password must be at least 10 characters');
+    if (!p.success)
+      return err(400, `New password must be at least ${PASSWORD_MIN_LENGTH_FLOOR} characters`);
     if (p.data.currentPassword !== MOCK_PASSWORD) return err(400, 'Current password is incorrect');
     sessions = sessions.filter((s) => s.current);
     return noContent();
@@ -205,7 +207,7 @@ export const authHandler: MockHandler = ({ path, method, body }) => {
     if (m[2] === '/password' && method === 'POST') {
       return SetPasswordRequestSchema.safeParse(body).success
         ? noContent()
-        : err(400, 'Password must be at least 10 characters');
+        : err(400, `Password must be at least ${PASSWORD_MIN_LENGTH_FLOOR} characters`);
     }
     if (m[2] === '/sessions' && method === 'DELETE') return json({ revoked: 1 });
   }

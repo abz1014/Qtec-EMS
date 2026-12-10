@@ -92,6 +92,25 @@ describe('bucketKwh', () => {
     expect(bucketKwh(bucket(0, null), 'Wh')).toBeNull();
     expect(bucketKwh(bucket(0, 'oops'), 'Wh')).toBeNull();
   });
+
+  it.each([
+    ['Wh', 2.5],
+    ['VARh', 2.5],
+    ['varh', 2.5],
+    ['VAh', 2.5],
+    ['kWh', 2500],
+    ['kVARh', 2500],
+    ['kvarh', 2500],
+    ['kVAh', 2500],
+  ])('converts a %s bucket of 2500 to %s of the k-unit', (unit, expected) => {
+    expect(bucketKwh(bucket(0, '2500'), unit)).toBe(expected);
+    expect(bucketKwh(bucket(0, null), unit)).toBeNull();
+  });
+
+  it('leaves an unknown or missing unit null instead of guessing', () => {
+    expect(bucketKwh(bucket(0, '2500'), 'MWh')).toBeNull();
+    expect(bucketKwh(bucket(0, '2500'), null)).toBeNull();
+  });
 });
 
 describe('buildEnergyModel', () => {

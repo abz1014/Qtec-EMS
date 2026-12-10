@@ -1,0 +1,141 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
+import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
+import { indexHierarchy, pruneNested, resolveSources, selectionOverlaps } from '@/shared/hierarchy';
+import { energyView, type CostTile } from './view';
+
+/**
+ * Parity of the server Energy Usage template with this page (B5.4t). The golden file holds one `GET /energy/nodes`
+ * answer, the hierarchy, and the document and display model each case must give. The same file is asserted by the
+ * API's jest spec (`apps/api/src/reports/templates/energy-usage.spec.ts`) against the server template, so the
+ * screen and the files cannot show different numbers for the same parameters.
+ */
+interface GoldenCase {
+  name: string;
+  sources: { kind: 'node' | 'device'; id: string }[];
+  /** Overrides the golden cost tile (only unassigned meters have no cost). */
+  cost?: CostTile;
+  expected: {
+    doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
+    view: {
+      kpis: { label: string; value: string; unit: string; note?: string }[];
+      headers: string[];
+      rows: unknown[][];
+      totalRow: unknown[];
+      shareCol: number;
+      subTables: { title: string; headers: string[]; rows: unknown[][] }[];
+      notes: string[];
+      chart: { categories: string[]; data: (number | null)[] };
+    };
+  };
+}
+interface Golden {
+  now: number;
+  site: { id: string; name: string };
+  hierarchy: HierarchyResponse;
+  energy: NodeEnergy;
+  period: { preset: string; from: string; to: string; rollup: 'hour' | 'day' | 'month' };
+  factor: number | null;
+  cost: CostTile;
+  generatedBy: string;
+  cases: GoldenCase[];
+}
+
+const GOLDEN_PATH = resolve(
+  __dirname,
+  '../../../../../../packages/contracts/fixtures/report-energy-parity.json',
+);
+const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
+
+/** The page's own pipeline (`useEnergyReport`) for the golden's inputs. */
+function webResult(g: Golden, c: GoldenCase) {
+  const idx = indexHierarchy(g.hierarchy);
+  const requested = [
+    ...new Set(
+      c.sources.map((s) =>
+        s.kind === 'node'
+          ? s.id
+          : (g.hierarchy.nodes.find((n) => n.deviceId === s.id)?.id ?? `unassigned:${s.id}`),
+      ),
+    ),
+  ];
+  const selection =
+    requested.length > 0 ? pruneNested(requested, idx) : idx.root ? [idx.root.id] : [];
+  const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
+  const doc = buildEnergyUsageReport({
+    data: g.energy,
+    sources,
+    siteId: g.site.id,
+    siteName: g.site.name,
+    generatedBy: g.generatedBy,
+    now: g.now,
+    preset: g.period.preset as 'custom',
+    range: { from: Date.parse(g.period.from), to: Date.parse(g.period.to) },
+    rollup: g.period.rollup,
+    includeQuality: true,
+    emissionFactorKgPerKwh: g.factor,
+  });
+  if (requested.length === 0 && doc.sources[0]) {
+    const s = sources[0]!;
+    const meter = s.mode === 'total' ? idx.deviceNames.get(s.deviceIds[0]!) : undefined;
+    doc.sources[0] = {
+      ...doc.sources[0],
+      label: `Site total (${meter ?? `sum of ${s.meterCount} meters`})`,
+    };
+  }
+  const view = energyView(doc, c.cost ?? g.cost, g.factor, selectionOverlaps(requested, idx));
+  return {
+    doc: { sources: doc.sources, buckets: doc.buckets, notes: doc.notes },
+    view: {
+      kpis: view.kpis.map((k) => ({
+        label: k.l,
+        value: k.v,
+        unit: k.u,
+        ...(k.n !== undefined ? { note: k.n } : {}),
+      })),
+      headers: view.headers,
+      rows: view.rows,
+      totalRow: view.totalRow,
+      shareCol: view.shareCol,
+      subTables: view.sub ? [view.sub] : [],
+      notes: view.notes,
+      chart: {
+        categories: (view.chart as { categories: string[] }).categories,
+        data: (view.chart as { series: { data: (number | null)[] }[] }).series[0]!.data,
+      },
+    },
+  };
+}
+
+// `UPDATE_GOLDEN=1 pnpm vitest run src/features/reports/v2/parity.test.ts` regenerates the expected values of the
+// golden from this page's code (the inputs stay); review the diff, then the server spec must still pass.
+if (process.env.UPDATE_GOLDEN === '1') {
+  for (const c of golden.cases) c.expected = webResult(golden, c) as GoldenCase['expected'];
+  writeFileSync(
+    GOLDEN_PATH,
+    `${JSON.stringify(golden, null, 2)}
+`,
+  );
+}
+
+describe('Energy Usage parity with the server template (golden)', () => {
+  it('has the cases the server spec asserts too', () => {
+    expect(golden.cases.map((c) => c.name)).toEqual([
+      'site total (empty selection)',
+      'two areas (By source sub-table)',
+      'ancestor and descendant',
+      'retired meter in a mix',
+      'sole retired meter',
+      'unplaced device',
+    ]);
+  });
+
+  it.each(golden.cases.map((c) => [c.name, c] as const))(
+    'the page gives the golden buckets, totals, shares and notes: %s',
+    (_name, c) => {
+      expect(webResult(golden, c)).toEqual(c.expected);
+    },
+  );
+});

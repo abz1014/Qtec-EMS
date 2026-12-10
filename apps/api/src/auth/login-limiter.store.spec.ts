@@ -58,6 +58,22 @@ describe('LoginLimiter with a store', () => {
     expect(b.mode).toBe('db');
   });
 
+  it('two parallel first attempts from one address load the stored failures once', async () => {
+    const store = new FakeStore();
+    const t = 2_000_000;
+    store.rows.push({ key: 'p', at: t - 1000 }, { key: 'p', at: t - 500 });
+    const list = jest.spyOn(store, 'listLoginFailures');
+    const l = new LoginLimiter(3, 15 * MIN, store, log());
+    await Promise.all([l.hydrate('p', t), l.hydrate('p', t)]);
+    expect(list).toHaveBeenCalledTimes(1);
+    l.recordFailure('p', t); // 2 stored + 1 new = 3, not 4 or 6
+    expect(l.isBlocked('p', t)).toBe(true);
+    l.clear('p');
+    store.rows = [{ key: 'p', at: t - 1000 }];
+    await l.hydrate('p', t); // already loaded: no second read
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it('stored failures older than the window do not count, and a success clears the key', async () => {
     const store = new FakeStore();
     const t = 5_000_000;
