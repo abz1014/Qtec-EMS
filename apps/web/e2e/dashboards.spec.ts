@@ -8,7 +8,7 @@ test.use({ ui: 'v1' });
 
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots';
 
-async function open(page: Page, query = '', theme: 'light' | 'dark' = 'light') {
+async function open(page: Page, query = '', theme: 'light' = 'light') {
   const seen = watchPage(page);
   await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
   await page.goto(`/dashboards${query}`);
