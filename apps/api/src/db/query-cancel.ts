@@ -1,0 +1,74 @@
+/**
+ * Cancels the database queries of an aborted job (B5.4e: a report preview over 10 s, a run past its 60 s). A job
+ * runs its work inside `withQuerySignal(signal, fn)`; every query the database services start inside it
+ * (`DbService`, `AppDbService`, `MssqlAppDb`) is cancelled at the server when the signal aborts, not only
+ * abandoned. Outside such a scope nothing changes: a query goes through the pool as before.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Client, type Pool, type QueryResult, type QueryResultRow } from 'pg';
+
+const scope = new AsyncLocalStorage<AbortSignal>();
+
+/** Runs `fn`; the queries it starts (also in awaited callees) stop when `signal` aborts. */
+export function withQuerySignal<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+  return scope.run(signal, fn);
+}
+
+/** The signal of the surrounding job, if any. */
+export function currentQuerySignal(): AbortSignal | undefined {
+  return scope.getStore();
+}
+
+export class QueryCancelled extends Error {
+  constructor() {
+    super('The query was cancelled');
+    this.name = 'QueryCancelled';
+  }
+}
+
+/** Cancels the running statement of a backend from a one-off connection (the pool may be fully busy). */
+async function cancelBackend(dsn: string, pid: number): Promise<void> {
+  const c = new Client({ connectionString: dsn, connectionTimeoutMillis: 3000 });
+  try {
+    await c.connect();
+    await c.query('SELECT pg_cancel_backend($1)', [pid]);
+  } catch {
+    // best effort: the statement limit of the pool stops it anyway
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+/**
+ * `pool.query` that honours the surrounding job's signal: on abort the backend's statement is cancelled and the
+ * connection is dropped (never reused, so a late cancel cannot hit the next statement).
+ */
+export async function poolQuery<T extends QueryResultRow>(
+  pool: Pool,
+  dsn: string,
+  text: string,
+  params: unknown[],
+): Promise<QueryResult<T>> {
+  const signal = scope.getStore();
+  if (!signal) return pool.query<T>(text, params);
+  if (signal.aborted) throw new QueryCancelled();
+  const client = await pool.connect();
+  if (signal.aborted) {
+    // aborted while waiting for a connection: send nothing
+    client.release();
+    throw new QueryCancelled();
+  }
+  let cancel: Promise<void> | undefined;
+  const onAbort = (): void => {
+    cancel = cancelBackend(dsn, (client as unknown as { processID: number }).processID);
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await client.query<T>(text, params);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    // The cancel finishes before the connection is ended, so it can never hit another backend that reused the pid.
+    if (cancel) await cancel;
+    client.release(cancel !== undefined);
+  }
+}

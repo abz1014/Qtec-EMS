@@ -50,6 +50,13 @@ const toRecord = (r: RunRow): ReportRunRecord => ({
   fileSize: r.file_size,
 });
 
+/** ` AND (requested_at, id) < (...)` for a keyset page; pushes its two parameters. */
+function beforeSql(page: ReportPage, params: unknown[]): string {
+  if (!page.before) return '';
+  params.push(page.before.requestedAt, page.before.id);
+  return ` AND (r.requested_at, r.id) < ($${params.length - 1}, $${params.length})`;
+}
+
 /** PostgreSQL report runs. */
 export class PgReportRunRepository extends ReportRunRepository {
   constructor(private readonly db: AppDbService) {
@@ -98,19 +105,26 @@ export class PgReportRunRepository extends ReportRunRepository {
 
   async listOwn(userId: string, page: ReportPage): Promise<ReportRunRecord[]> {
     assertPage(page);
+    const params: unknown[] = [userId];
+    const before = beforeSql(page, params);
+    params.push(page.limit, page.offset);
     const rows = await this.db.query<RunRow>(
-      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.requested_by = $1
-        ORDER BY r.requested_at DESC, r.id DESC LIMIT $2 OFFSET $3`,
-      [userId, page.limit, page.offset],
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.requested_by = $1${before}
+        ORDER BY r.requested_at DESC, r.id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
     );
     return rows.map(toRecord);
   }
 
   async listAll(page: ReportPage): Promise<ReportRunRecord[]> {
     assertPage(page);
+    const params: unknown[] = [];
+    const before = beforeSql(page, params);
+    params.push(page.limit, page.offset);
     const rows = await this.db.query<RunRow>(
-      `SELECT ${RUN_COLS} ${RUN_FROM} ORDER BY r.requested_at DESC, r.id DESC LIMIT $1 OFFSET $2`,
-      [page.limit, page.offset],
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE TRUE${before}
+        ORDER BY r.requested_at DESC, r.id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
     );
     return rows.map(toRecord);
   }
@@ -138,6 +152,16 @@ export class PgReportRunRepository extends ReportRunRepository {
         WHERE status IN ('queued', 'running')`,
       [error.slice(0, REPORT_ERROR_MAX_CHARS), at],
     );
+  }
+
+  async listUnfinishedBefore(cutoff: Date, limit: number): Promise<ReportRunRecord[]> {
+    assertPage({ limit, offset: 0 });
+    const rows = await this.db.query<RunRow>(
+      `SELECT ${RUN_COLS} ${RUN_FROM} WHERE r.status IN ('queued', 'running') AND r.requested_at < $1
+        ORDER BY r.requested_at, r.id LIMIT $2`,
+      [cutoff, limit],
+    );
+    return rows.map(toRecord);
   }
 
   async purge(cutoff: Date, batch: number): Promise<number> {

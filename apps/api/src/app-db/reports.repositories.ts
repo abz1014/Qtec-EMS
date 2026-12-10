@@ -47,6 +47,8 @@ export interface ReportFileInput {
 export interface ReportPage {
   limit: number;
   offset: number;
+  /** Keyset: only runs older than this one (`requested_at`, then `id`, newest first). With `before`, `offset` is 0. */
+  before?: { requestedAt: Date; id: string };
 }
 
 export abstract class ReportRunRepository {
@@ -72,6 +74,8 @@ export abstract class ReportRunRepository {
   abstract countToday(userId: string, dayStart: Date): Promise<number>;
   /** Queued and running runs become failed with `error`; returns how many. */
   abstract sweepInterrupted(error: string, at: Date): Promise<number>;
+  /** Queued or running runs requested before `cutoff`, oldest first, at most `limit` (1 to 200). Never selects the file bytes. */
+  abstract listUnfinishedBefore(cutoff: Date, limit: number): Promise<ReportRunRecord[]>;
   /** Deletes up to `batch` (1 to REPORT_PURGE_BATCH_SIZE) finished runs requested before `cutoff` (never queued or running ones); returns how many went. */
   abstract purge(cutoff: Date, batch: number): Promise<number>;
 }
