@@ -1,5 +1,6 @@
 import {
   bucketStarts,
+  isNonMeteredKind,
   reportRollup,
   resolvePeriod,
   siteParts,
@@ -7,8 +8,15 @@ import {
   startOfSiteHour,
   startOfSiteMonth,
   toSiteIso,
+  SITE_OFFSET_MS,
+  type CostResponse,
+  type EnergyGrain,
+  type HierarchyDeviceRef,
   type HierarchyNode,
+  type HierarchyResponse,
   type HierarchyRetiredDevice,
+  type NodeEnergy,
+  type NodeEnergyDevice,
   type PeriodGrain,
   type ReportModel,
   type ReportParams,
@@ -31,25 +39,161 @@ export interface DeviceRef {
   enabled: boolean;
 }
 
-/** The hierarchy of one site as a template needs it (B5.4e wires it from `HierarchyService` and the device list). */
+/**
+ * The hierarchy of one site as every template needs it, the one hierarchy port (B5.4e wires it from
+ * `HierarchyService` and the device list, see `hierarchySnapshot`).
+ *
+ * `retired` lists EVERY disabled meter: a placed one with its `nodeId`, and a disabled meter that is not placed in
+ * the tree with `nodeId: ''` (`HierarchyService.get` itself lists retired meters only when they are placed).
+ */
 export interface HierarchySnapshot {
   siteId: string;
   siteName: string;
   nodes: HierarchyNode[];
   retired: HierarchyRetiredDevice[];
+  /** Enabled devices of the site that are not placed in the tree. */
+  unassigned: HierarchyDeviceRef[];
   /** Every device of the site, retired and unplaced ones included. */
   devices: DeviceRef[];
 }
 
+/** The part of `StatEntry` the templates read: one analog tag's maximum with its time. */
+export interface PortStatEntry {
+  key: string;
+  unit: string | null;
+  max: number | null;
+  maxAt: string | null;
+}
+
+/** One device's availability over the period, as `DataHealthService.summary` returns it (DEV-005). */
+export interface AvailabilityRow {
+  id: string;
+  /** Percentage 0-100. */
+  pct: number;
+  /** Newest good minute in range (ISO UTC), or null. */
+  lastGood: string | null;
+}
+
+/** Where a device is and whether it reports now (the topology view: connection, online, last good sample). */
+export interface DeviceLiveStatus {
+  id: string;
+  /** The connection (gateway) the device is on, or null when unknown. */
+  gateway: string | null;
+  online: boolean;
+  /** Newest good sample (ISO), or null. */
+  lastSeen: string | null;
+}
+
+/** One alarm occurrence, as the alarm repository holds it, with the texts the port builds from its rule. */
+export interface AlarmRow {
+  id: string;
+  /** '' = a site-wide alarm. */
+  deviceId: string;
+  priority: 'high' | 'medium' | 'low' | 'info';
+  state: 'active' | 'cleared';
+  startedAt: Date;
+  acknowledgedAt: Date | null;
+  shelvedUntil: Date | null;
+  suppressed: boolean;
+  /** The kind of alarm, as a label ("Voltage unbalance"). */
+  type: string;
+  message: string;
+}
+
+export interface AlarmPage {
+  items: AlarmRow[];
+  /** Opaque cursor for the next page, null on the last page. */
+  next: unknown;
+}
+
 export interface ScopePorts extends ReportPorts {
+  /** The site (the only one when `siteId` is absent) with its name, devices and tree. */
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot>;
 }
+
+/**
+ * Everything the six templates may call, the single data-port type they take (B5.4e implements it once, on the
+ * existing services, which the templates never edit). Every method takes the runner's `signal` as its last
+ * argument and must stop work when it aborts.
+ */
+export type ReportDataPorts = ScopePorts & {
+  /** The call `GET /energy/nodes` makes. */
+  nodeEnergy(
+    q: { siteId: string; tagKey: string; from: Date; to: Date; grain: EnergyGrain },
+    signal: AbortSignal,
+  ): Promise<NodeEnergy>;
+  /**
+   * One meter's energy: the call `GET /energy/nodes` makes with `deviceId=` and `COST_ENERGY_TAG`
+   * (`NodeEnergyService.nodeEnergy`), in the style of `CostService.hourlyEnergy`. A meter without a kWh counter
+   * (404/400 from the service) is not an error: the adapter returns `device: null` and a warning for it.
+   */
+  deviceEnergy(
+    q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
+    signal: AbortSignal,
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  /** Stats of one device's analog tags over [from, to): the maximum with its time (`StatsService.stats`). */
+  stats(
+    deviceId: string,
+    keys: string[],
+    from: Date,
+    to: Date,
+    signal: AbortSignal,
+  ): Promise<{ stats: PortStatEntry[] }>;
+  /** `GET /cost` with grain total; empty `nodeIds` is the site total. */
+  cost(q: { nodeIds: string[]; from: Date; to: Date }, signal: AbortSignal): Promise<CostResponse>;
+  /** Site settings: contract MDI and emission factor (null = not set). */
+  siteSettings(
+    siteId: string,
+    signal: AbortSignal,
+  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }>;
+  /** `DataHealthService.summary` for the site: every device that has analog tags. `to` is never in the future. */
+  availability(
+    q: { siteId: string; from: Date; to: Date },
+    signal: AbortSignal,
+  ): Promise<AvailabilityRow[]>;
+  liveStatus(siteId: string, signal: AbortSignal): Promise<DeviceLiveStatus[]>;
+  /**
+   * One page of `AlarmInstanceRepository.list(siteId, { view: 'all', shelved: 'include', from, deviceIds?, limit,
+   * after })`, newest first by last pick-up. `from` bounds the last pick-up, so every alarm raised in the period
+   * is in the pages; the template keeps the ones that started inside the period.
+   */
+  alarmPage(
+    q: { siteId: string; from: Date; deviceIds?: string[]; after: unknown },
+    signal: AbortSignal,
+  ): Promise<AlarmPage>;
+};
+
+/**
+ * The port's snapshot from `HierarchyService.get` and the site's device list: every disabled device that is not
+ * placed is added to `retired` with `nodeId: ''` (the service lists retired meters only when they are placed).
+ */
+export function hierarchySnapshot(
+  h: HierarchyResponse,
+  siteName: string,
+  devices: readonly DeviceRef[],
+): HierarchySnapshot {
+  const listed = new Set(h.retired.map((r) => r.id));
+  const placed = new Set(h.nodes.map((n) => n.deviceId).filter((d): d is string => !!d));
+  const unplacedRetired = devices
+    .filter((d) => !d.enabled && !placed.has(d.id) && !listed.has(d.id))
+    .map((d): HierarchyRetiredDevice => ({ id: d.id, name: d.name, enabled: false, nodeId: '' }));
+  return {
+    siteId: h.siteId,
+    siteName,
+    nodes: h.nodes,
+    retired: [...h.retired, ...unplacedRetired],
+    unassigned: h.unassigned,
+    devices: [...devices],
+  };
+}
+
+const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 
 const abortError = (signal: AbortSignal): Error => {
   try {
     throwIfAborted(signal);
   } catch (e) {
-    return e as Error;
+    return toError(e);
   }
   return new ReportError('The report was stopped.');
 };
@@ -59,26 +203,79 @@ const abortError = (signal: AbortSignal): Error => {
  * work. The port still receives the signal (cancel the DB call); this only guarantees a prompt rejection.
  */
 export function abortable<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
-  throwIfAborted(signal);
+  if (signal.aborted) return Promise.reject(abortError(signal));
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => reject(abortError(signal));
     signal.addEventListener('abort', onAbort, { once: true });
-    Promise.resolve()
-      .then(run)
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener('abort', onAbort));
+    const done = (): void => signal.removeEventListener('abort', onAbort);
+    let p: Promise<T>;
+    try {
+      p = run();
+    } catch (e) {
+      done();
+      reject(toError(e));
+      return;
+    }
+    p.then(
+      (v) => {
+        done();
+        resolve(v);
+      },
+      (e: unknown) => {
+        done();
+        reject(toError(e));
+      },
+    );
   });
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight; stops taking new items once aborted. Order is kept. */
+export async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  signal: AbortSignal,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      throwIfAborted(signal);
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------- formatting
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const p2 = (n: number): string => String(n).padStart(2, '0');
+const DAY = 86_400_000;
 
 export const round = (n: number, dp: number): number => {
   const f = 10 ** dp;
   return Math.round(n * f) / f;
 };
+
+/** A cell string within the contract's limit. */
+export const clip = (s: string, n = 200): string => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+
+/** A part as a percentage of the total (full precision); null for no data or a total that is zero or negative. */
+export function sharePct(part: number | null, total: number | null): number | null {
+  if (part === null || total === null || !(total > 0)) return null;
+  return (100 * part) / total;
+}
+
+/** Trailing buckets with no value are not rows (the period has not produced data yet). */
+export function trimTrailingEmpty<T>(items: T[], has: (x: T) => boolean): T[] {
+  let n = items.length;
+  while (n > 0 && !has(items[n - 1]!)) n--;
+  return n === items.length ? items : items.slice(0, n);
+}
 
 /** "09 Dec 2026" in site time. */
 export function siteDateText(ms: number): string {
@@ -86,18 +283,33 @@ export function siteDateText(ms: number): string {
   return `${p2(p.d)} ${MON[p.m]} ${p.y}`;
 }
 
+const siteMinute = (ms: number): number => new Date(ms + SITE_OFFSET_MS).getUTCMinutes();
+
 /** "09 Dec 2026 14:05" in site time. */
 export function siteDateTimeText(ms: number): string {
-  const p = siteParts(ms);
-  const min = new Date(ms + 5 * 3_600_000).getUTCMinutes();
-  return `${siteDateText(ms)} ${p2(p.h)}:${p2(min)}`;
+  return `${siteDateText(ms)} ${p2(siteParts(ms).h)}:${p2(siteMinute(ms))}`;
 }
+
+/** "04 Nov 14:35" in site time, without the year: when a peak happened. */
+export function dateTimeLabel(ms: number): string {
+  const p = siteParts(ms);
+  return `${p2(p.d)} ${MON[p.m]} ${p2(p.h)}:${p2(siteMinute(ms))}`;
+}
+
+/** "03 Dec 2026" or "04 Nov 2026 to 03 Dec 2026" for a range whose end is exclusive (web `rangeText`). */
+export function rangeText(from: number, to: number): string {
+  const last = to - DAY;
+  return from >= last ? siteDateText(from) : `${siteDateText(from)} to ${siteDateText(last)}`;
+}
+
+export const rollupLabel = (g: PeriodGrain): string =>
+  g === 'hour' ? 'Hourly' : g === 'day' ? 'Daily' : 'Monthly';
 
 /** Bucket label of the tables and charts, as the web document shows it: "09:00", "04 Nov", "Nov". */
 export function bucketLabel(
   ms: number,
   grain: PeriodGrain,
-  o: { multiDay: boolean; multiYear: boolean },
+  o: { multiDay?: boolean; multiYear?: boolean } = {},
 ): string {
   const p = siteParts(ms);
   if (grain === 'hour')
@@ -124,14 +336,16 @@ export interface ReportWindow {
   /** Bucket starts. The first bucket is the one that contains `from` (a partial first month is kept). */
   buckets: number[];
   labels: string[];
+  /** "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)" (the end is the last millisecond of the period). */
   periodText: string;
   rollupText: string;
   notes: string[];
 }
 
 /**
- * The period of a report, in site time (PKT). Always uses the request's `rollup`. The bucket list is built here
- * and never from `estimateReportRows`, which drops a partial first month.
+ * The period of a report, in site time (PKT), the same for all six templates. A running period stops at the end
+ * of today (the web `clampToToday`, which the energy parity test pins). Always uses the request's `rollup`. The
+ * bucket list is built here and never from `estimateReportRows`, which drops a partial first month.
  */
 export function reportWindow(params: ReportParams, now: number): ReportWindow {
   let from: number;
@@ -140,12 +354,13 @@ export function reportWindow(params: ReportParams, now: number): ReportWindow {
     from = Date.parse(params.from ?? '');
     to = Date.parse(params.to ?? '');
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from)
-      throw new ReportError('The custom period is not valid.');
+      throw new ReportError('Choose a valid start and end for the custom range.');
   } else {
     const c = resolvePeriod(params.period, now).current;
     from = c.from;
     to = c.to;
   }
+  to = Math.max(from + DAY, Math.min(to, startOfSiteDay(now) + DAY));
   const r = reportRollup(from, to, params.rollup);
   const grain = r.rollup;
   const first =
@@ -155,7 +370,7 @@ export function reportWindow(params: ReportParams, now: number): ReportWindow {
         ? startOfSiteDay(from)
         : startOfSiteMonth(from);
   const buckets = bucketStarts(first, to, grain);
-  const multiDay = grain === 'hour' && to - from > 86_400_000;
+  const multiDay = grain === 'hour' && to - from > DAY;
   const multiYear = grain === 'month' && siteParts(from).y !== siteParts(to - 1).y;
   const labels = buckets.map((t) => bucketLabel(t, grain, { multiDay, multiYear }));
   const notes: string[] = [];
@@ -171,7 +386,7 @@ export function reportWindow(params: ReportParams, now: number): ReportWindow {
     buckets,
     labels,
     periodText: `${a === b ? a : `${a} to ${b}`} (Pakistan Time)`,
-    rollupText: grain === 'hour' ? 'Hourly' : grain === 'day' ? 'Daily' : 'Monthly',
+    rollupText: rollupLabel(grain),
     notes,
   };
 }
@@ -221,13 +436,78 @@ export interface SourceRef {
   id: string;
 }
 
-const retiredSet = (snap: HierarchySnapshot): Set<string> =>
+export const UNASSIGNED_PREFIX = 'unassigned:';
+export const RETIRED_NOT_COUNTED = 'Retired meter: not counted in totals';
+export const OVERLAP_NOTE =
+  'Some selected meters are already included in a parent total and were counted once.';
+
+/** The retired rule, one place: a meter is retired when the port lists it as retired or its device is disabled. */
+export const retiredSet = (snap: HierarchySnapshot): Set<string> =>
   new Set([
     ...snap.retired.map((r) => r.id),
     ...snap.devices.filter((d) => !d.enabled).map((d) => d.id),
   ]);
 
-function sourcesText(
+const retiredList = (snap: HierarchySnapshot): { id: string }[] =>
+  [...retiredSet(snap)].map((id) => ({ id }));
+
+/**
+ * The validation rule, one place: every selected node and meter must exist in this site (never trust the
+ * request). Unknown ids are a user-safe `ReportError`.
+ */
+export function assertKnownSources(snap: HierarchySnapshot, sources: readonly SourceRef[]): void {
+  const nodeIds = new Set(snap.nodes.map((n) => n.id));
+  const deviceIds = new Set<string>([
+    ...snap.devices.map((d) => d.id),
+    ...snap.unassigned.map((d) => d.id),
+    ...snap.retired.map((d) => d.id),
+    ...snap.nodes.map((n) => n.deviceId).filter((d): d is string => !!d),
+  ]);
+  for (const s of sources) {
+    if (s.kind === 'node' && !nodeIds.has(s.id))
+      throw new ReportError('A selected node no longer exists.');
+    if (s.kind === 'device' && !deviceIds.has(s.id))
+      throw new ReportError('A selected meter no longer exists.');
+  }
+}
+
+/**
+ * Validated, de-duplicated selection: a node id, or for a meter the node that holds it; a meter that is not
+ * placed is `unassigned:<device>`.
+ */
+export function requestedIds(snap: HierarchySnapshot, sources: readonly SourceRef[]): string[] {
+  assertKnownSources(snap, sources);
+  const nodeOf = new Map<string, string>();
+  for (const n of snap.nodes)
+    if (n.deviceId && !nodeOf.has(n.deviceId)) nodeOf.set(n.deviceId, n.id);
+  return [
+    ...new Set(
+      sources.map((s) =>
+        s.kind === 'node' ? s.id : (nodeOf.get(s.id) ?? `${UNASSIGNED_PREFIX}${s.id}`),
+      ),
+    ),
+  ];
+}
+
+/**
+ * The sole-retired rule, one place (owner decision 2026-12-08): a retired meter that is the ONLY explicit
+ * selection shows its own history, with a note; in a selection with anything else it is never counted.
+ * Returns that meter, or undefined.
+ */
+export function soleRetiredDevice(
+  retired: ReadonlySet<string>,
+  explicitCount: number,
+  deviceIds: readonly string[],
+): string | undefined {
+  const only = deviceIds[0];
+  return explicitCount === 1 && deviceIds.length === 1 && only !== undefined && retired.has(only)
+    ? only
+    : undefined;
+}
+
+const soleRetiredNote = (name: string): string => `${name} is retired; showing its own data.`;
+
+function sourceNames(
   snap: HierarchySnapshot,
   sources: readonly SourceRef[],
   empty: string,
@@ -257,6 +537,7 @@ export interface ListScope {
  * Retired meters are never listed.
  */
 export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]): ListScope {
+  assertKnownSources(snap, sources);
   const allRetired = retiredSet(snap);
   const byDevice = new Map(snap.devices.map((d) => [d.id, d]));
   const children = new Map<string, HierarchyNode[]>();
@@ -271,13 +552,10 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
   if (sources.length === 0) for (const d of snap.devices) ids.add(d.id);
   for (const s of sources) {
     if (s.kind === 'device') {
-      if (!byDevice.has(s.id)) throw new ReportError('A selected meter no longer exists.');
       ids.add(s.id);
       continue;
     }
-    const root = byNode.get(s.id);
-    if (!root) throw new ReportError('A selected node no longer exists.');
-    const stack = [root];
+    const stack = [byNode.get(s.id) as HierarchyNode];
     for (let n = stack.pop(); n; n = stack.pop()) {
       if (n.deviceId) ids.add(n.deviceId);
       for (const c of children.get(n.id) ?? []) stack.push(c);
@@ -289,13 +567,12 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
     .map((id) => byDevice.get(id) ?? { id, name: id, enabled: true })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const notes: string[] = [];
-  const only = sources.length === 1 && ids.size === 1 ? [...ids][0] : undefined;
-  if (only !== undefined && allRetired.has(only)) {
-    // Owner decision 2026-12-08: a retired meter that is the only selection shows its own data, with a note.
+  const only = soleRetiredDevice(allRetired, sources.length, [...ids]);
+  if (only !== undefined) {
     const d = byDevice.get(only) ?? { id: only, name: only, enabled: false };
     active = [d];
     retiredIds = [];
-    notes.push(`${d.name} is retired; showing its own data.`);
+    notes.push(soleRetiredNote(d.name));
   } else if (sources.length > 0 && retiredIds.length > 0)
     notes.push(
       `${retiredIds.length} retired meter${retiredIds.length === 1 ? '' : 's'} in the selection ${retiredIds.length === 1 ? 'was' : 'were'} left out.`,
@@ -304,7 +581,7 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
     active,
     retiredIds,
     allRetired,
-    sourcesText: sourcesText(snap, sources, 'All active meters'),
+    sourcesText: sourceNames(snap, sources, 'All active meters'),
     notes,
   };
 }
@@ -323,39 +600,25 @@ export interface SumScope {
  */
 export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[]): SumScope {
   const allRetired = retiredSet(snap);
-  const nodeOfDevice = new Map<string, string>();
-  for (const n of snap.nodes)
-    if (n.deviceId && !nodeOfDevice.has(n.deviceId)) nodeOfDevice.set(n.deviceId, n.id);
-  const known = new Set(snap.devices.map((d) => d.id));
-  const nodeIds: string[] = [];
-  const unplaced: string[] = [];
-  for (const s of sources) {
-    if (s.kind === 'node') nodeIds.push(s.id);
-    else {
-      const node = nodeOfDevice.get(s.id);
-      if (node) nodeIds.push(node);
-      else if (known.has(s.id)) unplaced.push(s.id);
-      else throw new ReportError('A selected meter no longer exists.');
-    }
-  }
+  const requested = requestedIds(snap, sources);
+  const nodeIds = requested.filter((id) => !id.startsWith(UNASSIGNED_PREFIX));
+  const unplaced = requested
+    .filter((id) => id.startsWith(UNASSIGNED_PREFIX))
+    .map((id) => id.slice(UNASSIGNED_PREFIX.length));
   const notes: string[] = [];
   let picked: string[] = [];
   if (sources.length === 0 || nodeIds.length > 0) {
-    const sel = resolveCostDevices(snap.nodes, snap.retired, nodeIds);
+    const sel = resolveCostDevices(snap.nodes, retiredList(snap), nodeIds);
     if (sel.unknownIds.length > 0) throw new ReportError('A selected node no longer exists.');
-    if (sel.droppedIds.length > 0)
-      notes.push(
-        'Some selected meters are already included in a parent total and were counted once.',
-      );
+    if (sel.droppedIds.length > 0) notes.push(OVERLAP_NOTE);
     picked = sel.deviceIds;
   }
   const all = [...new Set([...picked, ...unplaced])];
-  // Owner decision 2026-12-08: a retired meter that is the only selection shows its own data, with a note;
-  // in a sum with other meters it is never counted.
-  if (sources.length === 1 && all.length === 1 && allRetired.has(all[0] as string)) {
-    const name = snap.devices.find((d) => d.id === all[0])?.name ?? (all[0] as string);
-    notes.push(`${name} is retired; showing its own data.`);
-    return { deviceIds: all, sourcesText: sourcesText(snap, sources, 'Site total'), notes };
+  const sole = soleRetiredDevice(allRetired, requested.length, all);
+  if (sole !== undefined) {
+    const name = snap.devices.find((d) => d.id === sole)?.name ?? sole;
+    notes.push(soleRetiredNote(name));
+    return { deviceIds: all, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
   }
   const deviceIds = all.filter((id) => !allRetired.has(id));
   const dropped = new Set([
@@ -364,5 +627,163 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
   ]).size;
   if (dropped > 0)
     notes.push(`${dropped} retired meter${dropped === 1 ? ' is' : 's are'} not counted.`);
-  return { deviceIds, sourcesText: sourcesText(snap, sources, 'Site total'), notes };
+  return { deviceIds, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
+}
+
+// ---------------------------------------------------------------------------------------------- per-source scope
+
+export type ScopeMode = 'device' | 'total' | 'sum' | 'empty' | 'unknown';
+
+export interface ScopeSource {
+  selectionId: string;
+  label: string;
+  mode: ScopeMode;
+  /** Devices to read, de-duplicated, in tree order. */
+  deviceIds: string[];
+  meterCount: number;
+  /** Retired meters among `deviceIds`; only a selection of exactly one retired meter reads one. */
+  retiredDeviceIds: string[];
+  retiredExcluded?: boolean;
+}
+
+export interface Scope {
+  /** What the user asked for, as node ids and `unassigned:<device>`; empty = the site total. */
+  requested: string[];
+  /** After the ancestor-wins pruning (the site root when nothing was asked for). */
+  selection: string[];
+  sources: ScopeSource[];
+  /** The ticked meters overlapped and were counted once. */
+  overlap: boolean;
+  /** The selection is the site total: nothing asked for, or just the site root. */
+  siteTotal: boolean;
+  /** Every device the sources read, once. */
+  deviceIds: string[];
+  deviceNames: ReadonlyMap<string, string>;
+}
+
+/** The mode of a node the way the web resolver names it (total meter, sum of children, a single meter). */
+function modeOf(
+  byId: ReadonlyMap<string, HierarchyNode>,
+  children: ReadonlyMap<string, HierarchyNode[]>,
+  retired: ReadonlySet<string>,
+  id: string,
+  depth = 0,
+): 'total' | 'sum' | 'device' {
+  const node = byId.get(id);
+  if (!node) return 'sum';
+  if (node.kind === 'meter') return 'device';
+  const kids = children.get(node.id) ?? [];
+  if (kids.some((k) => k.kind === 'meter' && k.isTotal && k.deviceId && !retired.has(k.deviceId)))
+    return 'total';
+  if (depth > 8) return 'sum';
+  if (kids.length === 1 && isNonMeteredKind(kids[0]!.kind))
+    return modeOf(byId, children, retired, kids[0]!.id, depth + 1);
+  return 'sum';
+}
+
+/** The sources of an energy-type report (Energy Usage, Demand / MDI, Power Factor), one per selected node or meter. */
+export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]): Scope {
+  const nodes = snap.nodes;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const children = new Map<string, HierarchyNode[]>();
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const l = children.get(n.parentId) ?? [];
+    l.push(n);
+    children.set(n.parentId, l);
+  }
+  const root = nodes.find((n) => n.parentId === null);
+  if (!root) throw new ReportError('This site has no meters set up yet.');
+  const retired = retiredSet(snap);
+  const deviceNames = new Map<string, string>();
+  for (const d of [...snap.unassigned, ...snap.retired]) deviceNames.set(d.id, d.name);
+  for (const n of nodes) if (n.deviceId) deviceNames.set(n.deviceId, n.name);
+  const unassignedNames = new Map(snap.unassigned.map((d) => [d.id, d.name]));
+
+  const requested = requestedIds(snap, refs);
+  const known = requested.filter((id) => byId.has(id));
+  const dropped = new Set(
+    known.length > 0 ? resolveCostDevices(nodes, retiredList(snap), known).droppedIds : [],
+  );
+  const selection = requested.length === 0 ? [root.id] : requested.filter((id) => !dropped.has(id));
+  const overlap = requested.length > 0 && selection.length < requested.length;
+
+  const make = (
+    id: string,
+    label: string,
+    mode: ScopeMode,
+    ids: string[],
+    extra: Partial<ScopeSource> = {},
+  ): ScopeSource => {
+    const deviceIds = [...new Set(ids)];
+    return {
+      selectionId: id,
+      label,
+      mode: deviceIds.length === 0 && mode !== 'unknown' ? 'empty' : mode,
+      deviceIds,
+      meterCount: deviceIds.length,
+      retiredDeviceIds: deviceIds.filter((d) => retired.has(d)),
+      ...extra,
+    };
+  };
+
+  const sources = selection.map((id): ScopeSource => {
+    const isUnassigned = id.startsWith(UNASSIGNED_PREFIX);
+    const node = isUnassigned ? undefined : byId.get(id);
+    const dev = isUnassigned ? id.slice(UNASSIGNED_PREFIX.length) : node?.deviceId;
+    if (!isUnassigned && !node) return make(id, id, 'unknown', []);
+    const name = isUnassigned ? (deviceNames.get(dev as string) ?? (dev as string)) : node!.name;
+    if (dev && (isUnassigned || node!.kind === 'meter') && retired.has(dev)) {
+      // A retired meter alone shows its own history; in a mix it adds nothing.
+      if (soleRetiredDevice(retired, selection.length, [dev]) !== undefined)
+        return make(id, name, 'device', [dev]);
+      return make(id, name, 'empty', [], { retiredExcluded: true });
+    }
+    if (isUnassigned)
+      return make(id, unassignedNames.get(dev as string) ?? name, 'device', [dev as string]);
+    const ids = resolveCostDevices(nodes, retiredList(snap), [id]).deviceIds;
+    return make(id, node!.name, modeOf(byId, children, retired, id), ids);
+  });
+
+  // The site total reads "Site total (<its meter>)" or "Site total (sum of n meters)".
+  if (requested.length === 0 && sources[0]) {
+    const s = sources[0];
+    const meter = s.mode === 'total' ? deviceNames.get(s.deviceIds[0]!) : undefined;
+    sources[0] = { ...s, label: `Site total (${meter ?? `sum of ${s.meterCount} meters`})` };
+  }
+
+  return {
+    requested,
+    selection,
+    sources,
+    overlap,
+    siteTotal: requested.length === 0 || (selection.length === 1 && selection[0] === root.id),
+    deviceIds: [...new Set(sources.flatMap((s) => s.deviceIds))],
+    deviceNames,
+  };
+}
+
+/** Notes every demand-like report gives about what the selection could not read (retired, unknown, empty). */
+export function scopeNotes(scope: Scope): string[] {
+  const out: string[] = [];
+  for (const s of scope.sources) {
+    if (s.mode === 'unknown')
+      out.push(`${s.label}: no longer in the hierarchy, so it has no data.`);
+    else if (s.mode === 'empty')
+      out.push(
+        s.retiredExcluded
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: no meters below it, so it has no data.`,
+      );
+    if (s.retiredDeviceIds.length > 0)
+      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
+  }
+  if (scope.overlap) out.push(OVERLAP_NOTE);
+  return out;
+}
+
+/** Text of the sources line of an energy-type model: labels joined, clipped to the contract's length. */
+export function scopeSourcesText(scope: Scope): string {
+  const t = scope.sources.map((s) => s.label).join(', ');
+  return t.length <= 1000 ? t : `${scope.sources.length} sources`;
 }

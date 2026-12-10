@@ -1,7 +1,8 @@
 import { ReportModelSchema, type EnergyBucket, type NodeEnergyDevice } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
-import { co2Template, toTonnes, type Co2Ports } from './co2';
-import { NOW, never, params, snapshot } from './scope.fixtures';
+import { co2Template, toTonnes } from './co2';
+import type { ReportDataPorts } from './report-scope';
+import { NOW, never, params, snapshot, unusedPorts } from './scope.fixtures';
 
 const bucket = (day: string, kwh: number | null, complete = true): EnergyBucket => ({
   ts: new Date(Date.parse(`${day}T00:00:00+05:00`)).toISOString(),
@@ -22,7 +23,7 @@ const device = (deviceId: string, series: EnergyBucket[], unit = 'kWh'): NodeEne
   complete: true,
 });
 
-type Q = Parameters<Co2Ports['nodeEnergy']>[0];
+type Q = Parameters<ReportDataPorts['deviceEnergy']>[0];
 
 /** The kWh of the fixture: d1 (site total) 1234.567 / 2000.5 / 300; d2 and d3 are smaller. */
 const energyByDevice: Record<string, NodeEnergyDevice> = {
@@ -43,19 +44,20 @@ const energyByDevice: Record<string, NodeEnergyDevice> = {
 
 function makePorts(
   factor: number | null = 0.4573,
-  over: Partial<Co2Ports> = {},
-): Co2Ports & { queries: Q[]; signals: AbortSignal[]; factorSignals: AbortSignal[] } {
+  over: Partial<ReportDataPorts> = {},
+): ReportDataPorts & { queries: Q[]; signals: AbortSignal[]; factorSignals: AbortSignal[] } {
   const queries: Q[] = [];
   const signals: AbortSignal[] = [];
   const factorSignals: AbortSignal[] = [];
   return {
+    ...unusedPorts(),
     now: () => NOW,
     hierarchy: () => Promise.resolve(snapshot()),
-    emissionFactor: (_site, signal) => {
+    siteSettings: (_site, signal) => {
       factorSignals.push(signal);
-      return Promise.resolve(factor);
+      return Promise.resolve({ contractMdiKw: null, emissionFactorKgPerKwh: factor });
     },
-    nodeEnergy: (q, signal) => {
+    deviceEnergy: (q, signal) => {
       queries.push(q);
       signals.push(signal);
       const d = energyByDevice[q.deviceId] ?? null;
@@ -74,7 +76,7 @@ function makePorts(
 }
 
 const run = (
-  ports: Co2Ports,
+  ports: ReportDataPorts,
   p = params({ template: 'co2' }),
   signal = new AbortController().signal,
 ) => co2Template.build(ports, p, signal, { id: 'u1', name: 'Ayesha' });
@@ -215,7 +217,7 @@ describe('CO2 template', () => {
     it('does not flag the bucket that contains now as incomplete data', async () => {
       const running = device('d1', [bucket('2026-12-08', 100), bucket('2026-12-09', 40, false)]);
       const ports = makePorts(0.4, {
-        nodeEnergy: () => Promise.resolve({ device: running, warnings: [] }),
+        deviceEnergy: () => Promise.resolve({ device: running, warnings: [] }),
       });
       const m = await run(
         ports,
@@ -290,8 +292,8 @@ describe('CO2 template', () => {
     expect(ports.factorSignals[0]).toBe(ctl.signal);
     for (const hang of [
       { hierarchy: () => never<never>() },
-      { emissionFactor: () => never<never>() },
-      { nodeEnergy: () => never<never>() },
+      { siteSettings: () => never<never>() },
+      { deviceEnergy: () => never<never>() },
     ]) {
       const c = new AbortController();
       const p = run(makePorts(0.4, hang), params({ template: 'co2' }), c.signal);

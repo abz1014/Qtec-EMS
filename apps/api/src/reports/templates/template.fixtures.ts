@@ -15,7 +15,13 @@ import {
   type NodeEnergyNode,
   type ReportParams,
 } from '@qtech-ems/contracts';
-import type { PortStatEntry, ReportDataPorts } from './energy-usage';
+import {
+  hierarchySnapshot,
+  type DeviceRef,
+  type HierarchySnapshot,
+  type PortStatEntry,
+  type ReportDataPorts,
+} from './report-scope';
 
 const OFFSET = 5 * 3_600_000;
 const DAY = 86_400_000;
@@ -246,26 +252,40 @@ export interface FakePortsOpts {
   activeAnswer?: NodeEnergy;
 }
 
-export interface FakePorts extends ReportDataPorts {
+export type FakePorts = ReportDataPorts & {
   /** Every port call: its name and the signal it received. */
   calls: { name: string; signal: AbortSignal | undefined }[];
+};
+
+/** The port's snapshot of a hierarchy: every device listed, disabled unplaced ones under `retired`. */
+export function snapshotOf(h: HierarchyResponse): HierarchySnapshot {
+  const devices = new Map<string, DeviceRef>();
+  for (const n of h.nodes)
+    if (n.deviceId) devices.set(n.deviceId, { id: n.deviceId, name: n.name, enabled: true });
+  for (const r of h.retired) devices.set(r.id, { id: r.id, name: r.name, enabled: false });
+  for (const u of h.unassigned) devices.set(u.id, { id: u.id, name: u.name, enabled: u.enabled });
+  return hierarchySnapshot(h, 'Demo site', [...devices.values()]);
 }
+
+const unexpected = (name: string) => (): Promise<never> =>
+  Promise.reject(new Error(`unexpected port call: ${name}`));
 
 export function fakePorts(o: FakePortsOpts = {}): FakePorts {
   const h = o.hierarchy ?? siteHierarchy();
+  const snap = snapshotOf(h);
   const calls: FakePorts['calls'] = [];
   const rec = (name: string, signal: AbortSignal | undefined) => calls.push({ name, signal });
   return {
     calls,
     now: () => o.now ?? NOW,
-    resolveSite: (_id, signal) => {
-      rec('resolveSite', signal);
-      return Promise.resolve({ siteId: h.siteId, name: 'Demo site' });
-    },
     hierarchy: (_id, signal) => {
       rec('hierarchy', signal);
-      return Promise.resolve(h);
+      return Promise.resolve(snap);
     },
+    deviceEnergy: unexpected('deviceEnergy'),
+    availability: unexpected('availability'),
+    liveStatus: unexpected('liveStatus'),
+    alarmPage: unexpected('alarmPage'),
     nodeEnergy: (q, signal) => {
       rec('nodeEnergy', signal);
       if (q.tagKey === 'e_react_del')
@@ -328,7 +348,6 @@ export function hangingPorts(): FakePorts {
   };
   return {
     ...base,
-    resolveSite: (_i, s) => never('resolveSite', s),
     hierarchy: (_i, s) => never('hierarchy', s),
     nodeEnergy: (_q, s) => never('nodeEnergy', s),
     stats: (_d, _k, _f, _t, s) => never('stats', s),

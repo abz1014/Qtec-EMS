@@ -1,38 +1,19 @@
-import type { NodeEnergyDevice, ReportModel, ReportParams } from '@qtech-ems/contracts';
+import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
 import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
   abortable,
+  mapLimit,
   bucketIndex,
   modelShell,
   numText,
   reportWindow,
   round,
   sumScope,
-  type ScopePorts,
+  type ReportDataPorts,
 } from './report-scope';
 
 /** Brand green of the CO2 chart. */
 export const CO2_BRAND_GREEN = '#41934A';
-
-export interface Co2Ports extends ScopePorts {
-  /** The site's emission factor (kg CO2e per kWh), null when none is set. */
-  emissionFactor(siteId: string, signal: AbortSignal): Promise<number | null>;
-  /**
-   * One meter's energy: the call `GET /energy/nodes` makes with `deviceId=` and `COST_ENERGY_TAG`
-   * (`NodeEnergyService.nodeEnergy`), in the style of `CostService.hourlyEnergy`. A meter without a kWh counter
-   * (404/400 from the service) is not an error: the adapter returns `device: null` and a warning for it.
-   */
-  nodeEnergy(
-    q: {
-      siteId: string;
-      deviceId: string;
-      from: Date;
-      to: Date;
-      grain: 'hour' | 'day' | 'month';
-    },
-    signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
-}
 
 /** kgCO2e = kWh x factor (the carbon gadget's `toCarbon`); the report shows tonnes. */
 export const toTonnes = (kwh: number, factorKgPerKwh: number): number =>
@@ -43,7 +24,7 @@ const ENERGY_CONCURRENCY = 4;
 const UNIT_TO_KWH: Record<string, number> = { kWh: 1, Wh: 1 / 1000 };
 
 async function build(
-  ports: Co2Ports,
+  ports: ReportDataPorts,
   params: ReportParams,
   signal: AbortSignal,
   requester?: ReportRequester,
@@ -54,7 +35,8 @@ async function build(
   const scope = sumScope(snap, params.sources);
   const notes = [...w.notes, ...scope.notes];
 
-  const factor = await abortable(signal, () => ports.emissionFactor(snap.siteId, signal));
+  const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
+    .emissionFactorKgPerKwh;
 
   // Per bucket kWh: the sum of the resolved meters' buckets; a bucket no meter has a value for stays null.
   const kwh: (number | null)[] = w.buckets.map(() => null);
@@ -62,28 +44,20 @@ async function build(
   let incomplete = false;
   if (scope.deviceIds.length > 0 && end > w.from) {
     const ids = scope.deviceIds;
-    const results: Awaited<ReturnType<Co2Ports['nodeEnergy']>>[] = [];
-    for (let k = 0; k < ids.length; k += ENERGY_CONCURRENCY) {
-      const chunk = ids.slice(k, k + ENERGY_CONCURRENCY);
-      results.push(
-        ...(await Promise.all(
-          chunk.map((deviceId) =>
-            abortable(signal, () =>
-              ports.nodeEnergy(
-                {
-                  siteId: snap.siteId,
-                  deviceId,
-                  from: new Date(w.from),
-                  to: new Date(end),
-                  grain: w.grain,
-                },
-                signal,
-              ),
-            ),
-          ),
-        )),
-      );
-    }
+    const results = await mapLimit(ids, ENERGY_CONCURRENCY, signal, (deviceId) =>
+      abortable(signal, () =>
+        ports.deviceEnergy(
+          {
+            siteId: snap.siteId,
+            deviceId,
+            from: new Date(w.from),
+            to: new Date(end),
+            grain: w.grain,
+          },
+          signal,
+        ),
+      ),
+    );
     for (const r of results) {
       for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
       const d = r.device;
@@ -173,7 +147,7 @@ async function build(
   };
 }
 
-export const co2Template: ReportTemplate<Co2Ports> = {
+export const co2Template: ReportTemplate<ReportDataPorts> = {
   id: 'co2',
   label: 'CO2',
   description: 'Carbon emissions from the energy used.',
