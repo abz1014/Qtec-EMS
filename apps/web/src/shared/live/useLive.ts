@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { runAsBackground } from '../api/background';
 import { queryKeys } from '../api/queries';
 import type { Overview } from '../api/types';
 import { ALARM_QUERY_PREFIX, INCIDENT_QUERY_PREFIX } from '../alarms/frames';
@@ -29,15 +30,22 @@ export function useLiveConnection(): void {
     () =>
       connectLive({
         store: liveStore,
-        onFail: () => void api.me().catch(() => undefined),
+        onFail: () => runAsBackground(() => void api.me().catch(() => undefined)),
         // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
         // The stream missed frames while it was down: refetch the lists once it is back.
-        onReconnect: () => {
-          void refreshQueries(qc, ALARM_QUERY_PREFIX);
-          void refreshQueries(qc, INCIDENT_QUERY_PREFIX);
-        },
+        onReconnect: () =>
+          runAsBackground(() => {
+            void refreshQueries(qc, ALARM_QUERY_PREFIX);
+            void refreshQueries(qc, INCIDENT_QUERY_PREFIX);
+          }),
         onAlarmFrame: (kind) =>
-          void refreshQueries(qc, kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX),
+          runAsBackground(
+            () =>
+              void refreshQueries(
+                qc,
+                kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX,
+              ),
+          ),
       }),
     [qc],
   );

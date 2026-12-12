@@ -40,12 +40,17 @@ export function useLibrary(kind: LibraryKind = 'dashboard', siteId?: string) {
 }
 
 /** One stored item with its document. Pass null for system or unsaved items. */
-export function useLibraryItem(id: string | null) {
+export function useLibraryItem(id: string | null, opts: { retryErrorMs?: number } = {}) {
+  const { retryErrorMs } = opts;
   return useQuery({
     queryKey: libraryItemKey(id ?? ''),
     queryFn: ({ signal }) => api.libraryItem(id as string, signal),
     enabled: id !== null,
     staleTime: 0,
+    // A wall screen cannot be reloaded by hand: while the load is failing, try again on its own.
+    refetchInterval: retryErrorMs
+      ? (q) => (q.state.status === 'error' ? retryErrorMs : false)
+      : false,
   });
 }
 

@@ -146,8 +146,23 @@ function installFaultHooks(): void {
   }
 }
 
+/**
+ * Test hook: `sessionStorage['ems.mock.fail'] = '<path part>|<status>|<times>'` makes the first <times> calls whose
+ * path contains <path part> answer with that HTTP status (a server outage), then the mock answers normally.
+ */
+function readMockFailure(): { part: string; status: number; left: number } | null {
+  try {
+    const [part, status, times] = (sessionStorage.getItem('ems.mock.fail') ?? '').split('|');
+    if (!part || !status || !times) return null;
+    return { part, status: Number(status), left: Number(times) };
+  } catch {
+    return null;
+  }
+}
+
 /** Replace fetch (for the endpoints below) and EventSource with simulated ones. */
 export function installMock(): void {
+  const failure = readMockFailure();
   initMockAuth();
   installFaultHooks();
   startMockAlarms();
@@ -160,6 +175,13 @@ export function installMock(): void {
     if (!url.pathname.startsWith('/api/v1/')) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 120));
     const path = url.pathname.slice('/api/v1'.length);
+    if (failure && failure.left > 0 && path.includes(failure.part)) {
+      failure.left -= 1;
+      return new Response(JSON.stringify({ statusCode: failure.status, message: 'mock outage' }), {
+        status: failure.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     const method = (
       init?.method ?? (input instanceof Request ? input.method : 'GET')
     ).toUpperCase();

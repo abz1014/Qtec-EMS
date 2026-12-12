@@ -1,3 +1,4 @@
+import { PageHead } from '@/features/setup/v2/PageHead';
 import {
   EMISSION_FACTOR_MAX,
   MDI_MAX_KW,
@@ -113,15 +114,23 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   );
 }
 
-export function SiteSettingsPage() {
+export function SiteSettingsPage({ v2 = false }: { v2?: boolean } = {}) {
   const { site, siteId, isLoading } = useActiveSite();
   const q = useSiteSettings(siteId);
   return (
-    <div className="grid max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Site settings</h1>
-        {site && <span className="text-sm text-muted">{site.name}</span>}
-      </div>
+    <div
+      className={
+        v2
+          ? 'grid grid-cols-[minmax(0,1fr)] gap-4'
+          : 'grid max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 pt-4'
+      }
+    >
+      <PageHead
+        v2={v2}
+        title="Site settings"
+        legacyRow="flex flex-wrap items-baseline gap-x-3 gap-y-1"
+        extra={site && <span className="text-sm text-muted">{site.name}</span>}
+      />
       <Panel>
         {(isLoading || q.isLoading) && <Skeleton height={120} />}
         {q.isError && (

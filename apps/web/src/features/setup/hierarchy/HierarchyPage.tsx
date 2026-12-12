@@ -1,3 +1,4 @@
+import { PageHead } from '@/features/setup/v2/PageHead';
 import {
   HIERARCHY_ICONS,
   validateHierarchy,
@@ -88,15 +89,21 @@ function detailsOf(e: unknown): Record<string, unknown> {
 }
 
 /** Page: waits for the site list and the hierarchy, then mounts the editor on that snapshot. */
-export function HierarchyPage() {
+export function HierarchyPage({ v2 = false }: { v2?: boolean } = {}) {
   const { site, siteId, isLoading } = useActiveSite();
   const h = useHierarchy(siteId);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Hierarchy</h1>
-        {site && <span className="text-sm text-muted">{site.name}</span>}
-      </div>
+    <div
+      className={
+        v2 ? 'grid grid-cols-[minmax(0,1fr)] gap-4' : 'grid grid-cols-[minmax(0,1fr)] gap-4 pt-4'
+      }
+    >
+      <PageHead
+        v2={v2}
+        title="Hierarchy"
+        legacyRow="flex flex-wrap items-baseline gap-x-3 gap-y-1"
+        extra={site && <span className="text-sm text-muted">{site.name}</span>}
+      />
       {(isLoading || h.isLoading || (!siteId && !h.isError)) && <Skeleton height={240} />}
       {h.isError && (
         <p role="alert" className="text-sm text-bad-text">
@@ -128,6 +135,8 @@ export function HierarchyEditor({
   const [baseSig, setBaseSig] = useState(() => signature(toEditNodes(hierarchy.nodes)));
   const [rev, setRev] = useState(hierarchy.revision);
   const [selected, setSelected] = useState<string | null>(null);
+  /** Bumped when the tree is replaced from outside (reload, take theirs, restore, import): rating text resyncs. */
+  const [syncGen, setSyncGen] = useState(0);
   /** Rating boxes whose text is not a number: Save is blocked until they are fixed or cleared. */
   const [ratingBadIds, setRatingBadIds] = useState<ReadonlySet<string>>(new Set());
   const setRatingBad = useCallback((id: string, bad: boolean) => {
@@ -160,6 +169,7 @@ export function HierarchyEditor({
     setNodes(n);
     setBaseSig(signature(n));
     setRev(res.revision);
+    setSyncGen((g) => g + 1);
     setSelected((s) =>
       s && n.some((x) => x.id === s) ? s : (n.find((x) => x.parentId === null)?.id ?? null),
     );
@@ -583,7 +593,9 @@ export function HierarchyEditor({
               adopt(server);
               setNote(null);
             }}
-            disabledReason={writeReason ?? (dirty ? undefined : 'No changes to discard')}
+            disabledReason={
+              writeReason ?? (dirty || ratingBadIds.size > 0 ? undefined : 'No changes to discard')
+            }
           >
             Discard changes
           </Button>
@@ -773,6 +785,7 @@ export function HierarchyEditor({
                       key={`${sel.id}-kv`}
                       id={`${sel.id}-kv`}
                       onValidity={setRatingBad}
+                      syncKey={syncGen}
                       label="Rating (kV)"
                       value={sel.ratingKv}
                       readOnly={!writable}
@@ -784,6 +797,7 @@ export function HierarchyEditor({
                       key={`${sel.id}-kva`}
                       id={`${sel.id}-kva`}
                       onValidity={setRatingBad}
+                      syncKey={syncGen}
                       label="Rating (kVA)"
                       value={sel.ratingKva}
                       readOnly={!writable}
@@ -885,6 +899,7 @@ export function HierarchyEditor({
           onClose={() => setDialog(null)}
           onImport={(doc, n) => {
             edit(fromDocNodes(doc.nodes));
+            setSyncGen((g) => g + 1);
             setSelected(null);
             setNote(n ?? 'Imported. Review the tree, then press Save.');
           }}
@@ -925,6 +940,7 @@ export function RatingField({
   readOnly,
   onChange,
   onValidity,
+  syncKey,
 }: {
   id: string;
   label: string;
@@ -932,15 +948,20 @@ export function RatingField({
   readOnly: boolean;
   onChange: (v: number | undefined) => void;
   onValidity: (id: string, bad: boolean) => void;
+  /** Changes when the page replaced the whole tree: the text then follows `value` even if it is equal. */
+  syncKey?: number;
 }) {
   const [text, setText] = useState(value === undefined ? '' : String(value));
   const emitted = useRef(value);
+  const seenKey = useRef(syncKey);
   useEffect(() => {
-    if (value !== emitted.current) {
+    const replaced = seenKey.current !== syncKey;
+    seenKey.current = syncKey;
+    if (replaced || value !== emitted.current) {
       emitted.current = value;
       setText(value === undefined ? '' : String(value));
     }
-  }, [value]);
+  }, [value, syncKey]);
   const bad = text.trim() !== '' && !Number.isFinite(Number(text));
   useEffect(() => {
     onValidity(id, bad);

@@ -246,6 +246,11 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
         ))}
       </div>
 
+      {v.schemaError && !ro && (
+        <p role="alert" className="k2-msg bad" data-testid="form-problem">
+          {v.schemaError}
+        </p>
+      )}
       {msg && (
         <p
           role={msg === 'Tariff saved.' ? 'status' : 'alert'}

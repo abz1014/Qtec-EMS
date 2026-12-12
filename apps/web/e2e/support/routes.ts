@@ -47,8 +47,8 @@ export const ROUTES: AppRoute[] = [
 
 /**
  * Redesign (v2) routes, the default mode since the cutover (specs still pin it with `test.use({ ui: 'v2' })`). Headings are the page `<h1>`, read from the
- * rendered pages (several are `sr-only`). Pages with no v2 version (hierarchy, settings, alarm rules, users,
- * account) render their legacy content inside the v2 shell until Wave 4.
+ * rendered pages (several are `sr-only`). Hierarchy, settings, users and account render in the v2 setup frame
+ * (X4.5a); alarm rules keeps the legacy `SetupLayout` frame inside the v2 shell until X4.5b.
  */
 /**
  * The two stored library items the QA routes open. Ids are fixed uuids (the API only stores uuid ids, so a readable

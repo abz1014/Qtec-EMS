@@ -1,3 +1,4 @@
+import { PageHead } from '@/features/setup/v2/PageHead';
 import { PASSWORD_MIN_LENGTH_FLOOR } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -161,11 +162,17 @@ function Sessions() {
   );
 }
 
-export function AccountPage() {
+export function AccountPage({ v2 = false }: { v2?: boolean } = {}) {
   const { me, authEnabled } = useAuth();
   return (
-    <div className="grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-5 pt-4">
-      <h1 className="text-2xl font-semibold tracking-tight">My account</h1>
+    <div
+      className={
+        v2
+          ? 'grid grid-cols-[minmax(0,1fr)] gap-5'
+          : 'grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-5 pt-4'
+      }
+    >
+      <PageHead v2={v2} title="My account" />
       {me && (
         <p className="text-sm text-muted">
           {me.user.displayName} ({me.user.username}) · {ROLE_LABEL[me.user.role]}

@@ -6,6 +6,8 @@ import {
   DashboardDocSchema,
   EnergyUsageReportDocSchema,
   REPORT_SCHEMA_VERSION,
+  ServerReportDocSchema,
+  type ServerReportDoc,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   type LibraryKind,
@@ -22,6 +24,35 @@ interface DocValidator {
 }
 
 /**
+ * A saved report run is an Energy Usage document, or a server run of templates 2 to 6 (`ServerReportDoc`).
+ * `template` tells them apart, so a junk document reports the issues of the shape it claims to be.
+ */
+function parseReportDoc(d: unknown): ReturnType<DocValidator['parse']> {
+  const server = (d as { template?: unknown } | null)?.template !== 'energy_usage';
+  const r = server ? ServerReportDocSchema.safeParse(d) : EnergyUsageReportDocSchema.safeParse(d);
+  if (!r.success) return { success: false, error: r.error };
+  if (server) {
+    const doc = r.data as ServerReportDoc;
+    const bad = (path: string, message: string) => ({
+      success: false as const,
+      error: { issues: [{ path: [path], message }] },
+    });
+    if (doc.template !== doc.params.template) return bad('template', 'must match params.template');
+    const keys = Object.keys(doc.params.options);
+    if (
+      keys.length > MAX_OPTION_KEYS ||
+      JSON.stringify(doc.params.options).length > MAX_OPTION_CHARS
+    )
+      return bad('params.options', 'is too large');
+  }
+  return { success: true, data: r.data };
+}
+
+/** Template extras are a few small settings; a stored run never needs more. */
+const MAX_OPTION_KEYS = 20;
+const MAX_OPTION_CHARS = 2000;
+
+/**
  * One validator per library kind; the Record type makes a new kind fail to compile until it is registered.
  * Updates restamp the stored schemaVersion from here, so a future v2 must make `parse` accept or migrate v1 docs.
  */
@@ -32,7 +63,7 @@ export const DOC_VALIDATORS: Record<LibraryKind, DocValidator> = {
   },
   report: {
     schemaVersion: REPORT_SCHEMA_VERSION,
-    parse: (d) => EnergyUsageReportDocSchema.safeParse(d),
+    parse: parseReportDoc,
   },
   trend: { schemaVersion: TREND_SCHEMA_VERSION, parse: (d) => TrendDocSchema.safeParse(d) },
   alarm_view: {

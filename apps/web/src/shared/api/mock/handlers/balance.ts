@@ -5,7 +5,8 @@ import {
   type BalanceSource,
   type EnergyBalance,
 } from '@qtech-ems/contracts';
-import { indexHierarchy, isBalanceable } from '@/shared/hierarchy';
+import { indexHierarchy } from '@/shared/hierarchy/model';
+import { isBalanceable } from '@/shared/hierarchy/resolveSources';
 import * as engine from '../engine';
 import * as history from '../history';
 import { mockHierarchy } from './hierarchy';

@@ -5,7 +5,7 @@ import {
   startOfSiteWeek,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
-import { GADGET_PERIOD_LABELS, siteDate } from '@/design/gadget';
+import { GADGET_PERIOD_LABELS, siteDate } from '@/design/gadget/periodText';
 import { customRange } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
 

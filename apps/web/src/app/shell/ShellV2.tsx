@@ -10,6 +10,15 @@ import { prefetchRoute } from '@/shared/lazy';
 import { useAuth, ROLE_LABEL } from '../auth';
 import { isV2Tab, rememberTabPath, rememberedTabPath, tabOfPath } from '../uiFlags';
 import { barClock } from './clock';
+import {
+  KioskChrome,
+  useExitKiosk,
+  useIdleCursor,
+  useKioskEscape,
+  useKioskHeartbeat,
+  useKioskParams,
+  useKioskRotate,
+} from '@/features/dashboards/v2/kiosk';
 import { Ico } from './icons';
 import { readCollapsed, writeCollapsed } from './library/collapsed';
 
@@ -84,6 +93,12 @@ export function ShellV2() {
   const route = parseV2Route(pathname);
   const showLib = route !== null && LIBRARY_SPECS[route.tab] !== undefined;
   const tab = tabOfPath(pathname);
+  const kiosk = useKioskParams(route?.tab === 'dashboards' && !!route.folder && !!route.item);
+  const exitKiosk = useExitKiosk();
+  const cursorIdle = useIdleCursor(kiosk.active);
+  useKioskEscape(kiosk.active, exitKiosk);
+  useKioskRotate(kiosk.active, kiosk);
+  useKioskHeartbeat(kiosk.active);
   const here = useRef(pathname + search);
   here.current = pathname + search;
 
@@ -105,7 +120,7 @@ export function ShellV2() {
 
   return (
     <div
-      className={`ems-v2${showLib ? '' : ' no-lib'}${collapsed ? ' lib-collapsed' : ''}`}
+      className={`ems-v2${showLib && !kiosk.active ? '' : ' no-lib'}${collapsed ? ' lib-collapsed' : ''}${kiosk.active ? ' kiosk' : ''}${kiosk.active && cursorIdle ? ' kiosk-idle' : ''}`}
       data-testid="shell-v2"
     >
       <div id="app">
@@ -119,7 +134,19 @@ export function ShellV2() {
         >
           Skip to content
         </a>
-        <header id="topbar" className="q-noprint">
+        {kiosk.active && (
+          <KioskChrome params={kiosk} onExit={exitKiosk}>
+            <AlarmAnnunciator />
+            <span className="tb-health" aria-label={`${healthText}, data health`}>
+              <Ico name="heart" size={16} />
+              <span>{healthText}</span>
+            </span>
+            <Clock />
+          </KioskChrome>
+        )}
+        {!kiosk.active &&
+          // prettier-ignore
+          <header id="topbar" className="q-noprint">
           <Link
             to="/dashboards/plant-energy/summary"
             className="brand"
@@ -181,10 +208,10 @@ export function ShellV2() {
             </Link>
             <UserButton />
           </div>
-        </header>
+        </header>}
         <div id="body" data-bg={bodyBackground(route)}>
           <aside id="library" aria-label="Library">
-            {showLib && route && (
+            {showLib && !kiosk.active && route && (
               <Suspense fallback={null}>
                 <LibraryV2 route={route} onCollapsed={setLib} />
               </Suspense>

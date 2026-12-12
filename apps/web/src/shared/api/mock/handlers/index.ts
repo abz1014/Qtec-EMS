@@ -15,6 +15,7 @@ import { overviewHandler } from './overview';
 import { balanceHandler } from './balance';
 import { settingsHandler } from './settings';
 import { costHandler } from './cost';
+import { reportsHandler } from './reports';
 import { trendsHandler } from './trends';
 import { weatherHandler } from './weather';
 import { isFixtureMode } from '../fixtureMode';
@@ -34,6 +35,8 @@ import type { MockHandler } from './types';
  *   fixtures/mockup/handlers/w2/{d1,d2,d3,d4,g1,g2,t1,l1,r1a}.ts: the task of the same name
  * Stub owners, wave 3 (scaffold X3.S keeps this file):
  *   handlers/incidents.ts: B2.3    handlers/topology.ts: G3a
+ * Stub owners, wave 5:
+ *   handlers/reports.ts: B5.6a (the report engine's preview, built from the web sample bodies)
  * In fixture mode (?fixture=mockup, mock builds only) the fixture handlers answer first, after auth.
  */
 export const mockHandlers: readonly MockHandler[] = [
@@ -56,5 +59,6 @@ export const mockHandlers: readonly MockHandler[] = [
   sitesHandler,
   trendsHandler,
   costHandler,
+  reportsHandler,
   weatherHandler,
 ];

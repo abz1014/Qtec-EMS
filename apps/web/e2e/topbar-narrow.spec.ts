@@ -1,6 +1,7 @@
 import { expect, test } from './support/test';
 import { V2_NAV_LABELS } from './support/routes';
 import { freezeMockupClock } from './support/clock';
+import { wrappedTabs } from './support/wrap';
 
 test.use({ ui: 'v2' });
 
@@ -22,18 +23,13 @@ for (const [width, height] of [
     const m = await page.evaluate(() => {
       const t = document.querySelector('#topbar')!;
       const right = document.querySelector('#topbar .tb-right')!.getBoundingClientRect();
-      // No tab label may wrap or be squeezed to a second line.
-      const wrapped = [...document.querySelectorAll('#topbar .tab')]
-        .filter((a) => a.getBoundingClientRect().height > 40)
-        .map((a) => a.textContent);
       return {
-        wrapped,
         barOver: t.scrollWidth - t.clientWidth,
         docOver: document.documentElement.scrollWidth - window.innerWidth,
         rightEnd: right.right,
       };
     });
-    expect(m.wrapped, 'tab labels that wrap').toEqual([]);
+    expect(await wrappedTabs(page), 'tab labels that wrap or are squeezed').toEqual([]);
     expect(m.barOver, 'top bar clipped (px)').toBeLessThanOrEqual(0);
     expect(m.docOver, 'page scrolls sideways (px)').toBeLessThanOrEqual(0);
     expect(m.rightEnd, 'right cluster inside the viewport').toBeLessThanOrEqual(width + 0.5);

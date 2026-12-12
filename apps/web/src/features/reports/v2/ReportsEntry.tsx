@@ -1,26 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import type { EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import type { EnergyUsageReportDoc, ServerReportDoc } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
 import { parseV2Route } from '@/app/shell/librarySpec';
-import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
+import { toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
 import { downloadText } from './export';
+import { REPORT_TOO_LARGE_TO_SAVE, tooLargeToSave } from './api';
 import { toSiteIso } from '@/features/energy/model';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
-import { useHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { ParamsForm, initialForm, type FormState } from './ParamsForm';
 import { ReportDocument } from './ReportDocument';
 import { clampToToday, effectiveRollup, periodName, rangeText, reportRange } from './periods';
-import { addMemoryRun, type PreviewRunDoc } from './savedRuns';
-import { sampleView } from './sample';
+import { useServerReport } from './useServerReport';
 import { templateBySlug, type ReportTemplate } from './templates';
-import { useEnergyReport, type RunParams } from './useEnergyReport';
+import { costSnapshot, useEnergyReport, type RunParams } from './useEnergyReport';
 import {
   csvRows,
   dateTimeText,
   energyView,
+  modelMeta,
+  modelView,
   rollupText,
   type ReportMeta,
   type ReportView,
@@ -29,8 +30,12 @@ import './reports-v2.css';
 
 /** Parameters survive switching between templates and tabs for the session (mockup `state[tplId]`). */
 const memory = new Map<string, FormState>();
+/** Run ids are unique for the session, so a run's cached answer is never taken for a later run's. */
+let runSeq = 0;
 
 interface Run extends RunParams {
+  /** The template this run was started for: a run is shown only under it. */
+  tplId: string;
   saveAfter: boolean;
   /** Shown with the report, e.g. the hourly fallback. */
   notice: string | null;
@@ -61,25 +66,35 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
   const savedFor = useRef(0);
+  const [tooBig, setTooBig] = useState(false);
+  // Save was asked for (the card's Save button, or the button before the cost answered): done once the cost is known.
+  const [wanted, setWanted] = useState(run.saveAfter);
   const doc = rep.state === 'ready' ? rep.doc : null;
+  const costTile = rep.state === 'ready' ? rep.cost : null;
+  // A run stores its cost with it; the automatic save waits until the cost has answered.
+  const costKnown = costTile !== null && costTile.state !== 'loading';
 
   const save = () => {
     if (!doc) return;
-    create.mutate({
-      kind: 'report',
-      scope: 'private',
+    savedFor.current = run.id;
+    const cost = costTile ? costSnapshot(costTile, Date.now()) : undefined;
+    const body = {
+      kind: 'report' as const,
+      scope: 'private' as const,
       siteId,
       name: saveName(tpl, run.preset, run.from, run.to),
       folder: tpl.title,
-      doc,
-    });
+      doc: cost ? { ...doc, cost } : doc,
+    };
+    const big = tooLargeToSave(body);
+    setTooBig(big);
+    if (!big) create.mutate(body);
   };
   useEffect(() => {
-    if (!doc || !run.saveAfter || !mayStore || savedFor.current === run.id) return;
-    savedFor.current = run.id;
+    if (!doc || !costKnown || !wanted || !mayStore || savedFor.current === run.id) return;
     save();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per run
-  }, [doc, run.saveAfter, run.id, mayStore, siteId]);
+  }, [doc, costKnown, wanted, run.id, mayStore, siteId]);
 
   const view: ReportView | null = useMemo(
     () =>
@@ -110,38 +125,17 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
         Generating report…
       </div>
     );
-  const status = !mayStore
-    ? 'Not saved: your role cannot save reports.'
-    : create.isError
-      ? 'This run could not be saved.'
-      : create.isSuccess
-        ? 'Saved to Saved Reports.'
-        : create.isPending
-          ? 'Saving…'
-          : null;
   return (
     <ReportDocument
       meta={energyMeta(doc, tpl)}
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },
-        save: (
-          <>
-            {status && (
-              <span className="rep-msg" role="status">
-                {status}
-              </span>
-            )}
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={!mayStore || create.isPending || create.isSuccess}
-              title={mayStore ? undefined : 'Your role cannot save reports'}
-              onClick={save}
-            >
-              Save
-            </button>
-          </>
+        save: saveControls(
+          mayStore,
+          { ...create, isPending: create.isPending || (wanted && !costKnown) },
+          () => (costKnown ? save() : setWanted(true)),
+          tooBig,
         ),
         onCsv: () => downloadText(reportFileName(doc), reportCsv(doc)),
       }}
@@ -149,94 +143,121 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   );
 }
 
-function PreviewRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack: () => void }) {
-  const { siteId, site } = useActiveSite();
-  const hier = useHierarchy(siteId);
-  const meters = useMemo(
-    () =>
-      hier.data
-        ? hier.data.nodes.filter((n) => n.kind === 'meter' && !n.isTotal).map((n) => n.name)
-        : [],
-    [hier.data],
+/** Save button and its status line, shared by every template. */
+function saveControls(
+  mayStore: boolean,
+  create: { isError: boolean; isSuccess: boolean; isPending: boolean },
+  save: () => void,
+  tooBig = false,
+) {
+  const status = !mayStore
+    ? 'Not saved: your role cannot save reports.'
+    : tooBig
+      ? REPORT_TOO_LARGE_TO_SAVE
+      : create.isError
+        ? 'This run could not be saved.'
+        : create.isSuccess
+          ? 'Saved to Saved Reports.'
+          : create.isPending
+            ? 'Saving…'
+            : null;
+  return (
+    <>
+      {status && (
+        <span className="rep-msg" role="status">
+          {status}
+        </span>
+      )}
+      <button
+        type="button"
+        className="btn-ghost"
+        disabled={!mayStore || create.isPending || create.isSuccess}
+        title={mayStore ? undefined : 'Your role cannot save reports'}
+        onClick={save}
+      >
+        Save
+      </button>
+    </>
   );
-  const view = useMemo(
-    () =>
-      withNotice(
-        sampleView({
-          template: tpl.id as Exclude<typeof tpl.id, 'energy_usage'>,
-          from: run.from,
-          to: run.to,
-          grain: run.rollup,
-          meters,
-          now: run.now,
-        }),
-        run.notice,
-      ),
-    [tpl, run, meters],
-  );
-  const [saved, setSaved] = useState(false);
-  const srcText =
-    run.selection.length === 0
-      ? 'Site total'
-      : run.selection.map((id) => hier.index?.byId.get(id)?.name ?? id).join(', ');
-  const doSave = () => {
-    const doc: PreviewRunDoc = {
+}
+
+/** Templates 2 to 6: built by the server (`POST /reports/preview`); Save stores the model as it was shown. */
+function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack: () => void }) {
+  const { can, me } = useAuth();
+  const { siteId } = useActiveSite();
+  const rep = useServerReport(tpl, run);
+  const create = useCreateLibraryItem();
+  const mayStore = can('library.write.private');
+  const savedFor = useRef(0);
+  const [tooBig, setTooBig] = useState(false);
+  const ready = rep.state === 'ready' ? rep : null;
+
+  const save = () => {
+    if (!ready) return;
+    const doc: ServerReportDoc = {
       schemaVersion: 1,
-      template: tpl.id as PreviewRunDoc['template'],
-      preview: true,
-      preset: run.preset,
-      from: toSiteIso(run.from),
-      to: toSiteIso(run.to),
-      rollup: run.rollup,
-      sourcesText: srcText,
-      generatedAt: toSiteIso(run.now),
-      generatedBy: run.generatedBy,
+      template: tpl.id as ServerReportDoc['template'],
+      params: ready.params,
+      model: ready.model,
+      generatedAt: ready.model.generatedAt,
+      generatedBy: ready.model.generatedBy || (me?.user.displayName ?? 'Unknown'),
     };
-    addMemoryRun({
+    const body = {
+      kind: 'report' as const,
+      scope: 'private' as const,
+      siteId,
       name: saveName(tpl, run.preset, run.from, run.to),
-      ownerName: run.generatedBy,
-      createdAt: doc.generatedAt,
+      folder: tpl.title,
       doc,
-    });
-    setSaved(true);
+    };
+    const big = tooLargeToSave(body);
+    setTooBig(big);
+    if (!big) create.mutate(body);
   };
-  const didAuto = useRef(0);
   useEffect(() => {
-    if (run.saveAfter && didAuto.current !== run.id) {
-      didAuto.current = run.id;
-      doSave();
-    }
+    if (!ready || !run.saveAfter || !mayStore || savedFor.current === run.id) return;
+    savedFor.current = run.id;
+    save();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per run
-  }, [run.id, run.saveAfter]);
-  const meta: ReportMeta = {
-    title: tpl.title,
-    preview: true,
-    siteName: site?.name ?? '',
-    generatedText: `Generated ${dateTimeText(run.now)} (Pakistan Time)`,
-    sourcesText: srcText,
-    periodText: `${rangeText(run.from, run.to)} (Pakistan Time)`,
-    rollupText: rollupText(run.rollup),
-  };
+  }, [ready, run.saveAfter, run.id, mayStore, siteId]);
+
+  const view: ReportView | null = useMemo(
+    () => (ready ? withNotice(modelView(ready.model), run.notice) : null),
+    [ready, run.notice],
+  );
+  if (rep.state === 'error')
+    return (
+      <div className="rep-gen">
+        <div className="rep-toolbar rep-noprint">
+          <button type="button" className="btn-ghost" onClick={onBack}>
+            Back to parameters
+          </button>
+        </div>
+        <div className="rep-error" role="alert">
+          {rep.message}{' '}
+          <button type="button" className="btn-ghost" onClick={rep.retry}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  if (!ready || !view)
+    return (
+      <div className="rep-loading" role="status" aria-busy="true">
+        {rep.state === 'loading' && rep.waiting
+          ? 'Waiting for your previous preview to finish…'
+          : 'Generating report…'}
+      </div>
+    );
   return (
     <ReportDocument
-      meta={meta}
+      meta={modelMeta(ready.model, tpl.title, tpl.preview)}
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },
-        save: (
-          <>
-            {saved && (
-              <span className="rep-msg" role="status">
-                Saved to Saved Reports (kept until reload).
-              </span>
-            )}
-            <button type="button" className="btn-ghost" disabled={saved} onClick={doSave}>
-              Save
-            </button>
-          </>
-        ),
+        save: saveControls(mayStore, create, save, tooBig),
         onCsv: () =>
-          downloadCsv(
+          downloadText(
             `${tpl.slug}-${toSiteIso(run.from).slice(0, 10)}.csv`,
             toCsv({ header: view.headers, rows: csvRows(view) }),
           ),
@@ -255,7 +276,6 @@ export function ReportsEntry() {
   const [forms, setForms] = useState(0);
   const [run, setRun] = useState<Run | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const counter = useRef(0);
 
   // A new template starts at its parameter card.
   useEffect(() => {
@@ -281,7 +301,8 @@ export function ReportsEntry() {
     if (rollup !== form.rollup) memory.set(tpl.id, { ...form, rollup });
     setMessage(null);
     setRun({
-      id: ++counter.current,
+      id: ++runSeq,
+      tplId: tpl.id,
       now: t,
       selection: [...form.sel],
       preset: form.preset,
@@ -297,14 +318,16 @@ export function ReportsEntry() {
     });
   };
 
-  if (run) {
+  // A run belongs to the template it was started for: after a template switch it is never shown (the reset
+  // effect above clears it a render later).
+  if (run && run.tplId === tpl.id) {
     const back = () => setRun(null);
     return (
       <div className="rep-page">
         {tpl.id === 'energy_usage' ? (
           <EnergyRun key={run.id} tpl={tpl} run={run} onBack={back} />
         ) : (
-          <PreviewRun key={run.id} tpl={tpl} run={run} onBack={back} />
+          <ServerRun key={run.id} tpl={tpl} run={run} onBack={back} />
         )}
       </div>
     );
@@ -318,7 +341,7 @@ export function ReportsEntry() {
         onChange={change}
         onGenerate={() => start(false)}
         onSave={() => start(true)}
-        saveReason={mayStore || tpl.preview ? null : 'Your role cannot save reports'}
+        saveReason={mayStore ? null : 'Your role cannot save reports'}
         message={message}
         now={now}
       />

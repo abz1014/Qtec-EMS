@@ -13,3 +13,8 @@ export const Roles = (minimum: Role) => SetMetadata(ROLES_KEY, minimum);
 
 /** Require a named permission from packages/contracts permissions.ts (the single definition). */
 export const Requires = (permission: Permission) => SetMetadata(ROLES_KEY, PERMISSIONS[permission]);
+
+export const BACKGROUND_ROUTE_KEY = 'ems:background-route';
+
+/** A route that is never user activity (the live stream: EventSource cannot send X-Background). */
+export const BackgroundRoute = () => SetMetadata(BACKGROUND_ROUTE_KEY, true);

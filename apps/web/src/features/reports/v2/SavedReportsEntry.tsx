@@ -5,7 +5,7 @@ import { api } from '@/shared/api/client';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
-import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
+import { toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
 import { downloadText } from './export';
 import { useHierarchy } from '@/shared/hierarchy';
@@ -13,18 +13,19 @@ import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/use
 import { useActiveSite } from '@/shared/site';
 import { ReportDocument } from './ReportDocument';
 import { rangeText } from './periods';
-import {
-  loadDocs,
-  memoryRun,
-  parseRunDoc,
-  periodCell,
-  useMemoryRuns,
-  type RunDoc,
-} from './savedRuns';
+import { loadDocs, parseRunDoc, periodCell, type RunDoc } from './savedRuns';
 import { sampleView } from './sample';
 import { templateById, templateByTitle } from './templates';
 import { useStoredRunCost } from './useEnergyReport';
-import { csvRows, dateTimeText, energyView, rollupText, type ReportMeta } from './view';
+import {
+  csvRows,
+  dateTimeText,
+  energyView,
+  modelMeta,
+  modelView,
+  rollupText,
+  type ReportMeta,
+} from './view';
 import './reports-v2.css';
 
 interface Row {
@@ -40,11 +41,10 @@ interface Row {
 
 const iso = (s: string | null) => (s ? Date.parse(s) : NaN);
 
-/** Stored runs (newest first) plus the in-memory Preview runs of this session. */
+/** Stored runs, newest first (own and shared). */
 function useRows(): { rows: Row[]; loading: boolean; error: boolean } {
   const { siteId } = useActiveSite();
   const lib = useLibrary('report', siteId);
-  const mem = useMemoryRuns();
   const summaries = useMemo(
     () =>
       [...(lib.data?.mine ?? []), ...(lib.data?.shared ?? [])].sort((a, b) =>
@@ -53,14 +53,6 @@ function useRows(): { rows: Row[]; loading: boolean; error: boolean } {
     [lib.data],
   );
   const rows: Row[] = [
-    ...mem.map((m) => ({
-      id: m.id,
-      name: m.name,
-      by: m.ownerName,
-      createdAt: m.createdAt,
-      savedAt: m.createdAt,
-      doc: m.doc,
-    })),
     ...summaries.map((s) => ({
       id: s.id,
       name: s.name,
@@ -256,34 +248,39 @@ function RunBody({
     [hier.data],
   );
   const tpl = templateById(run.doc.template)!;
-  const from = Date.parse(run.kind === 'energy' ? run.doc.period.from : run.doc.from);
-  const to = Date.parse(run.kind === 'energy' ? run.doc.period.to : run.doc.to);
-  const generatedAt = Date.parse(run.doc.generatedAt);
-  const settingsFactor = run.kind === 'energy' ? (run.doc.emissionFactorKgPerKwh ?? null) : null;
-  const view = useMemo(
-    () =>
-      run.kind === 'energy'
-        ? energyView(run.doc, cost, settingsFactor)
-        : sampleView({
-            template: run.doc.template,
-            from,
-            to,
-            grain: run.doc.rollup,
-            meters,
-            now: generatedAt,
-          }),
-    [run, cost, settingsFactor, from, to, meters, generatedAt],
-  );
-  const meta: ReportMeta = {
-    title: tpl.title,
-    preview: tpl.preview,
-    siteName: run.kind === 'energy' ? run.doc.siteName : (site?.name ?? ''),
-    generatedText: `Generated ${dateTimeText(generatedAt)} (Pakistan Time)`,
-    sourcesText:
-      run.kind === 'energy' ? run.doc.sources.map((s) => s.label).join(', ') : run.doc.sourcesText,
-    periodText: `${rangeText(from, to)} (Pakistan Time)`,
-    rollupText: rollupText(run.doc.rollup),
-  };
+  const legacy = run.kind === 'preview' ? run.doc : null;
+  const energy = run.kind === 'energy' ? run.doc : null;
+  const server = run.kind === 'server' ? run.doc : null;
+  const settingsFactor = energy ? (energy.emissionFactorKgPerKwh ?? null) : null;
+  const view = useMemo(() => {
+    if (energy) return energyView(energy, cost, settingsFactor);
+    // A server run reopens as it was saved: the stored model, nothing recomputed.
+    if (server) return modelView(server.model);
+    const d = legacy!;
+    return sampleView({
+      template: d.template,
+      from: Date.parse(d.from),
+      to: Date.parse(d.to),
+      grain: d.rollup,
+      meters,
+      now: Date.parse(d.generatedAt),
+    });
+  }, [energy, server, legacy, cost, settingsFactor, meters]);
+  const meta: ReportMeta = server
+    ? modelMeta(server.model, tpl.title, tpl.preview)
+    : {
+        title: tpl.title,
+        preview: tpl.preview,
+        sample: legacy !== null,
+        siteName: energy ? energy.siteName : (site?.name ?? ''),
+        generatedText: `Generated ${dateTimeText(Date.parse(run.doc.generatedAt))} (Pakistan Time)`,
+        sourcesText: energy ? energy.sources.map((s) => s.label).join(', ') : legacy!.sourcesText,
+        periodText: `${rangeText(
+          Date.parse(energy ? energy.period.from : legacy!.from),
+          Date.parse(energy ? energy.period.to : legacy!.to),
+        )} (Pakistan Time)`,
+        rollupText: rollupText(energy ? energy.rollup : legacy!.rollup),
+      };
   return (
     <ReportDocument
       meta={meta}
@@ -299,10 +296,10 @@ function RunBody({
       toolbar={{
         back: { label: 'Back to saved reports', onClick: () => nav('/saved-reports') },
         onCsv: () =>
-          run.kind === 'energy'
-            ? downloadText(reportFileName(run.doc), reportCsv(run.doc))
-            : downloadCsv(
-                `${tpl.slug}-${run.doc.from.slice(0, 10)}.csv`,
+          energy
+            ? downloadText(reportFileName(energy), reportCsv(energy))
+            : downloadText(
+                `${tpl.slug}-${(server?.params.from ?? legacy?.from ?? run.doc.generatedAt).slice(0, 10)}.csv`,
                 toCsv({ header: view.headers, rows: csvRows(view) }),
               ),
       }}
@@ -323,20 +320,6 @@ function StoredRun({ id }: { id: string }) {
   return <RunBody run={run} name={q.data.name} by={q.data.ownerName ?? ''} at={q.data.createdAt} />;
 }
 
-function MemoryRunView({ id }: { id: string }) {
-  useMemoryRuns();
-  const m = memoryRun(id);
-  if (!m) return <div className="rep-empty">Saved report not found.</div>;
-  return (
-    <RunBody
-      run={{ kind: 'preview', doc: m.doc }}
-      name={m.name}
-      by={m.ownerName}
-      at={m.createdAt}
-    />
-  );
-}
-
 /** Saved Reports tab: the run list, and one run opened as generated (`/saved-reports/:id`). */
 export function SavedReportsEntry() {
   const { pathname } = useLocation();
@@ -348,8 +331,6 @@ export function SavedReportsEntry() {
           <h1 className="sr-only">Saved Reports</h1>
           <List />
         </>
-      ) : id.startsWith('preview-') ? (
-        <MemoryRunView id={id} />
       ) : (
         <StoredRun id={id} />
       )}

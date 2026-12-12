@@ -6,6 +6,7 @@ import {
   DashboardDocSchema,
   EnergyUsageReportDocSchema,
   REPORT_SCHEMA_VERSION,
+  ServerReportDocSchema,
   TREND_SCHEMA_VERSION,
   TrendDocSchema,
   RenameLibraryItemRequestSchema,
@@ -197,7 +198,10 @@ const err = (status: number, error: string, message: string, details?: unknown) 
 /** Mirrors apps/api/src/library/doc-validators.ts: one schema and stored version per kind. */
 const DOC_VALIDATORS: Record<LibraryKind, { version: number; schema: z.ZodType }> = {
   dashboard: { version: DASHBOARD_SCHEMA_VERSION, schema: DashboardDocSchema },
-  report: { version: REPORT_SCHEMA_VERSION, schema: EnergyUsageReportDocSchema },
+  report: {
+    version: REPORT_SCHEMA_VERSION,
+    schema: EnergyUsageReportDocSchema.or(ServerReportDocSchema),
+  },
   trend: { version: TREND_SCHEMA_VERSION, schema: TrendDocSchema },
   alarm_view: { version: ALARM_VIEW_SCHEMA_VERSION, schema: AlarmViewDocSchema },
 };
