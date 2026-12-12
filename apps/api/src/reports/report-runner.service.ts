@@ -327,11 +327,7 @@ export class ReportRunner {
         ? (raw || REPORT_GENERIC_FAILURE_TEXT).slice(0, MAX_ERROR_CHARS)
         : REPORT_GENERIC_FAILURE_TEXT;
     if (!(e instanceof ReportError)) this.log.error(`report run ${job.id} failed: ${raw}`);
-    try {
-      await this.deps.runs.markFailed(job.id, error, new Date(this.now()));
-    } catch (err) {
-      this.log.error(`could not mark report run ${job.id} failed: ${(err as Error).message}`);
-    }
+    // Audit first: a client that sees the run as failed must also find its failed audit row.
     try {
       await this.deps.audit.recordRunFailed({
         runId: job.id,
@@ -342,6 +338,11 @@ export class ReportRunner {
       });
     } catch (err) {
       this.log.warn(`report run ${job.id}: audit write failed: ${(err as Error).message}`);
+    }
+    try {
+      await this.deps.runs.markFailed(job.id, error, new Date(this.now()));
+    } catch (err) {
+      this.log.error(`could not mark report run ${job.id} failed: ${(err as Error).message}`);
     }
   }
 }
