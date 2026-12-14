@@ -1,5 +1,10 @@
 import { AppDbService } from './app-db.service';
-import { KpiRepository, type KpiDenominatorRecord, type KpiRemoval } from './kpi.repositories';
+import {
+  KpiGrainConflict,
+  KpiRepository,
+  type KpiDenominatorRecord,
+  type KpiRemoval,
+} from './kpi.repositories';
 
 interface KpiRow {
   site_id: string;
@@ -52,6 +57,16 @@ export class PgKpiRepository extends KpiRepository {
         );
       }
       for (const u of upserts) {
+        const other = await tx.query<{
+          name: string;
+          period_grain: KpiDenominatorRecord['periodGrain'];
+        }>(
+          `SELECT name, period_grain FROM kpi_denominator
+            WHERE site_id = $1 AND id = $2 AND period_start <> $3 AND period_grain <> $4 LIMIT 1`,
+          [u.siteId, u.id, u.periodStart, u.periodGrain],
+        );
+        if (other[0])
+          throw new KpiGrainConflict(u.id, other[0].name, other[0].period_grain, u.periodGrain);
         await tx.execute(
           `INSERT INTO kpi_denominator
              (site_id, id, period_start, name, unit, period_grain, value, entered_by, entered_at)

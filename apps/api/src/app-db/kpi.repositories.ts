@@ -22,9 +22,24 @@ export interface KpiRemoval {
   periodStart: Date;
 }
 
+/**
+ * A KPI id has one period type. Thrown by `apply` (inside its transaction) when an upsert has another grain than the
+ * rows already stored for the id; the whole save is rolled back.
+ */
+export class KpiGrainConflict extends Error {
+  constructor(
+    readonly id: string,
+    readonly name: string,
+    readonly storedGrain: KpiPeriodGrain,
+    readonly wantedGrain: KpiPeriodGrain,
+  ) {
+    super(`${name} is entered per ${storedGrain}; it cannot also have a ${wantedGrain} entry.`);
+  }
+}
+
 export abstract class KpiRepository {
   /** A site's denominators with `from <= period_start < to` (either bound optional), ordered by id then period. */
   abstract list(siteId: string, from?: Date, to?: Date): Promise<KpiDenominatorRecord[]>;
-  /** Removes, then upserts by (siteId, id, periodStart), in one transaction. */
+  /** Removes, then upserts by (siteId, id, periodStart), in one transaction. Throws `KpiGrainConflict` (nothing stored) when an id would get two period types. */
   abstract apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void>;
 }

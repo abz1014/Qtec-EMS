@@ -8,7 +8,7 @@ import {
   type KpiPeriodGrain,
 } from '@qtech-ems/contracts';
 import type { KpiDenominatorRecord } from '../app-db/kpi.repositories';
-import { KpiRepository } from '../app-db/kpi.repositories';
+import { KpiGrainConflict, KpiRepository } from '../app-db/kpi.repositories';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { parseIsoInstant } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -118,7 +118,12 @@ export class KpiService {
     const before = new Map(
       (await this.repo.list(site)).map((r) => [keyOf(r.id, r.periodStart), r]),
     );
-    await this.repo.apply([...upserts.values()], [...removes.values()]);
+    try {
+      await this.repo.apply([...upserts.values()], [...removes.values()]);
+    } catch (e) {
+      if (e instanceof KpiGrainConflict) throw new BadRequestException(e.message);
+      throw e;
+    }
 
     // a removal of an entry that does not exist changes nothing
     const effectiveRemoves = [...removes.entries()].filter(([k]) => before.has(k));

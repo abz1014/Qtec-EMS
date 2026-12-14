@@ -1,6 +1,11 @@
 import sql from 'mssql';
 import { MssqlAppDb, nv, type TypedParam } from './mssql-app-db';
-import { KpiRepository, type KpiDenominatorRecord, type KpiRemoval } from './kpi.repositories';
+import {
+  KpiGrainConflict,
+  KpiRepository,
+  type KpiDenominatorRecord,
+  type KpiRemoval,
+} from './kpi.repositories';
 
 interface KpiRow {
   site_id: string;
@@ -56,6 +61,16 @@ export class MssqlKpiRepository extends KpiRepository {
         );
       }
       for (const u of upserts) {
+        const other = await tx.query<{
+          name: string;
+          period_grain: KpiDenominatorRecord['periodGrain'];
+        }>(
+          `SELECT TOP 1 name, period_grain FROM app.kpi_denominator WITH (UPDLOCK, HOLDLOCK)
+            WHERE site_id = @p1 AND id = @p2 AND period_start <> @p3 AND period_grain <> @p4`,
+          [u.siteId, u.id, u.periodStart, u.periodGrain],
+        );
+        if (other[0])
+          throw new KpiGrainConflict(u.id, other[0].name, other[0].period_grain, u.periodGrain);
         await tx.execute(
           `UPDATE app.kpi_denominator WITH (UPDLOCK, SERIALIZABLE)
               SET name = @p4, unit = @p5, period_grain = @p6, value = @p7, entered_by = @p8, entered_at = @p9

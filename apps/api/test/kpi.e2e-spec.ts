@@ -178,6 +178,25 @@ describe('KPI inputs API on PostgreSQL (B5.7a)', () => {
     expect(typeof rows[0].enteredAt).toBe('string');
   });
 
+  it('one period type per id: a year entry for a monthly id is 400 with a plain message, nothing stored', async () => {
+    await put('u-engineer', { entries: [entry()] });
+    const r = await put('u-engineer', {
+      entries: [entry({ periodGrain: 'year', periodStart: '2026-01-01T00:00:00+05:00' })],
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toBe(
+      'Production is entered per month; it cannot also have a year entry.',
+    );
+    expect((await list()).body.entries).toHaveLength(1);
+    expect(await audits()).toHaveLength(1);
+    // removing the monthly entry in the same save frees the id for another type
+    const ok = await put('u-engineer', {
+      remove: [{ id: 'production', periodStart: NOV }],
+      entries: [entry({ periodGrain: 'year', periodStart: '2026-01-01T00:00:00+05:00' })],
+    });
+    expect(ok.status).toBe(200);
+  });
+
   it('GET honours from and to on the period start', async () => {
     await put('u-engineer', { entries: [entry(), entry({ periodStart: DEC })] });
     const q = (s: string) => call('u-viewer', 'GET', `/kpi-denominators?${s}`);
@@ -283,6 +302,13 @@ describe.each(reportsEngines)('KPI inputs service: $name', ({ setup }) => {
     await expect(svc.put(undefined, { entries: [entry({ id: 'prodüct' })] }, req)).rejects.toThrow(
       /id/,
     );
+    await expect(
+      svc.put(
+        undefined,
+        { entries: [entry({ periodGrain: 'year', periodStart: '2026-01-01T00:00:00+05:00' })] },
+        req,
+      ),
+    ).rejects.toThrow('Production is entered per month; it cannot also have a year entry.');
     expect(await svc.list(undefined, new Date('2026-12-01T00:00:00+05:00'))).toEqual([]);
   });
 });
