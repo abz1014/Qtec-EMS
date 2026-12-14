@@ -58,6 +58,25 @@ export function decodeCursor(c: string): { lastPickupAt: Date; lastPickupKey: st
   return { lastPickupAt: d, lastPickupKey: key, id };
 }
 
+/** Cursor of the started-order incident alarm list: tagged `s|`, so it is never taken for an alarm-list cursor and vice versa. */
+const encodeStartedCursor = (p: { startedKey: string; id: string }): string =>
+  Buffer.from(`s|${p.startedKey}|${p.id}`).toString('base64url');
+
+function decodeStartedCursor(c: string): { startedKey: string; id: string } {
+  const [tag, key, id] = Buffer.from(c, 'base64url').toString().split('|');
+  if (
+    tag !== 's' ||
+    !key ||
+    !id ||
+    !UUID.test(id) ||
+    Number.isNaN(new Date(key).getTime()) ||
+    !/^\d{4}-.*Z$/.test(key)
+  ) {
+    throw new BadRequestException('invalid cursor');
+  }
+  return { startedKey: key, id };
+}
+
 const encodeTimeCursor = (t: { time: Date; id: string }): string =>
   Buffer.from(`${t.time.toISOString()}|${t.id}`).toString('base64url');
 
@@ -257,20 +276,18 @@ export class AlarmsService {
   ): Promise<IncidentAlarmsResponse | null> {
     const inc = await this.incidents.find(incidentId);
     if (!inc) return null;
-    const after = cursor ? decodeCursor(cursor) : undefined;
+    const after = cursor ? decodeStartedCursor(cursor) : undefined;
     const page = await this.instances.list(inc.siteId, {
       view: 'all',
       shelved: 'include',
       incidentId,
       startedOrder: true,
       limit,
-      ...(after ? { after: { ...after, startedKey: after.lastPickupKey } } : {}),
+      ...(after ? { after: { lastPickupAt: new Date(after.startedKey), ...after } } : {}),
     });
     return {
       items: await this.toDtos(inc.siteId, page.items),
-      nextCursor: page.next
-        ? encodeCursor({ lastPickupKey: page.next.startedKey, id: page.next.id })
-        : null,
+      nextCursor: page.next ? encodeStartedCursor(page.next) : null,
     };
   }
 

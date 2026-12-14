@@ -68,8 +68,6 @@ export interface IncidentAlarms {
   pending: boolean;
   /** The alarm read failed. */
   failed: boolean;
-  /** The incident has more alarms than the timeline draws. */
-  truncated: boolean;
 }
 
 /**
@@ -87,6 +85,5 @@ export function useIncidentAlarms(id: string): IncidentAlarms {
     alarms: q.data?.items ?? [],
     pending: q.isPending,
     failed: q.isError,
-    truncated: q.data?.nextCursor != null,
   };
 }

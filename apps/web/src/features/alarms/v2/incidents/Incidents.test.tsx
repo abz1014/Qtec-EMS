@@ -101,7 +101,7 @@ describe('IncidentDetail alarms', () => {
       nextCursor: 'c',
     });
     const { unmount } = wrap(<IncidentDetail id="inc-1" />);
-    expect(await screen.findByText('Showing the newest 100 alarms of 150')).toBeInTheDocument();
+    expect(await screen.findByText('Showing the newest 100 alarms of 150.')).toBeInTheDocument();
     unmount();
     list.mockRejectedValue(new Error('boom'));
     wrap(<IncidentDetail id="inc-2" />);

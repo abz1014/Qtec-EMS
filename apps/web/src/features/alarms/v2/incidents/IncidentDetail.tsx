@@ -142,7 +142,7 @@ export function IncidentDetail({ id }: { id: string }) {
         <p className="alarms-count inc-note" role="status">
           {[
             al.failed && al.alarms.length > 0 ? 'The alarms could not be refreshed.' : '',
-            truncated ? `Showing the newest ${al.alarms.length} alarms of ${i.alarmCount}` : '',
+            truncated ? `Showing the newest ${al.alarms.length} alarms of ${i.alarmCount}.` : '',
           ]
             .filter(Boolean)
             .join(' ')}

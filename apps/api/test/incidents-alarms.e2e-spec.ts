@@ -52,7 +52,7 @@ const pick = (device: string, min: number): AlarmPickupInput => ({
 interface Seeded {
   instances: AlarmInstanceRepository;
   incidents: IncidentRepository;
-  /** Incident with `inIds` (newest pick-up first), another incident, and the ids that belong to neither. */
+  /** Incident with `inIds` (newest start first), another incident, and the ids that belong to neither. */
   inc: string;
   other: string;
   inIds: string[];
@@ -301,6 +301,22 @@ describe('GET /incidents/:id/alarms (postgres)', () => {
     const r = await get('u-viewer', `/incidents/${s.empty}/alarms`);
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('a cursor of the alarm list is 400 on this route, and the other way round', async () => {
+    // the alarm list's cursor: base64url of `<last pick-up as ISO>|<alarm id>`
+    const listCursor = Buffer.from(`${new Date().toISOString()}|${s.inIds[0]}`).toString(
+      'base64url',
+    );
+    const r = await get('u-viewer', `/incidents/${s.inc}/alarms?cursor=${listCursor}`);
+    expect(r.status).toBe(400);
+    expect(r.body.message).toBe('invalid cursor');
+    const mine = await get('u-viewer', `/incidents/${s.inc}/alarms?limit=1`);
+    const back = await get(
+      'u-viewer',
+      `/alarms?siteId=s1&view=all&cursor=${encodeURIComponent(mine.body.nextCursor)}`,
+    );
+    expect(back.status).toBe(400);
   });
 
   it('a repeated cursor is 400', async () => {
