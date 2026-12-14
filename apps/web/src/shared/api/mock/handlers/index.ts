@@ -17,6 +17,7 @@ import { securityHandler } from './security';
 import { settingsHandler } from './settings';
 import { costHandler } from './cost';
 import { reportsHandler } from './reports';
+import { kpiHandler } from './kpi';
 import { trendsHandler } from './trends';
 import { weatherHandler } from './weather';
 import { isFixtureMode } from '../fixtureMode';
@@ -40,6 +41,7 @@ import type { MockHandler } from './types';
  *   handlers/security.ts: B4.3b (GET/PUT /settings/security, saved in sessionStorage)
  * Stub owners, wave 5:
  *   handlers/reports.ts: B5.6a (the report engine's preview, built from the web sample bodies)
+ *   handlers/kpi.ts: B5.7a (KPI inputs, kept in localStorage)
  * In fixture mode (?fixture=mockup, mock builds only) the fixture handlers answer first, after auth.
  */
 export const mockHandlers: readonly MockHandler[] = [
@@ -64,5 +66,6 @@ export const mockHandlers: readonly MockHandler[] = [
   trendsHandler,
   costHandler,
   reportsHandler,
+  kpiHandler,
   weatherHandler,
 ];

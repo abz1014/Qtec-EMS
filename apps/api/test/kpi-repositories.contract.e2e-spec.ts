@@ -1,4 +1,4 @@
-import type { KpiDenominatorRecord } from '../src/app-db/kpi.repositories';
+import { KpiGrainConflict, type KpiDenominatorRecord } from '../src/app-db/kpi.repositories';
 import { ReportsCtx, reportsEngines } from './reports-engines';
 
 /**
@@ -65,6 +65,52 @@ describe.each(reportsEngines)('kpi repository contract: $name', ({ setup }) => {
     expect(after).toHaveLength(1);
     expect(after[0]).toMatchObject({ value: 130, name: 'Output', unit: 'kg', enteredBy: 'Bob' });
     expect(await c.count('kpi_denominator')).toBe(3);
+  });
+
+  it('one period type per id: another grain for a stored id is refused and nothing is stored', async () => {
+    const m = rec({ id: 'solo', name: 'Solo', periodGrain: 'month' });
+    await c.kpi.apply([m], []);
+    const yearRow = rec({
+      id: 'solo',
+      periodGrain: 'year',
+      periodStart: ps('2025-12-31T19:00:00.000Z'),
+    });
+    const before = await c.dump('kpi_denominator');
+    await expect(c.kpi.apply([rec({ id: 'fresh', value: 9 }), yearRow], [])).rejects.toThrow(
+      KpiGrainConflict,
+    );
+    await expect(c.kpi.apply([yearRow], [])).rejects.toThrow(
+      'Solo is entered per month; it cannot also have a year entry.',
+    );
+    expect(await c.dump('kpi_denominator')).toBe(before);
+    // two grains for a new id in one call are refused too
+    await expect(
+      c.kpi.apply(
+        [
+          rec({ id: 'mix', periodGrain: 'day' }),
+          rec({ id: 'mix', periodGrain: 'month', periodStart: ps('2026-12-31T19:00:00.000Z') }),
+        ],
+        [],
+      ),
+    ).rejects.toThrow(KpiGrainConflict);
+    // the only row of an id may change its own grain; and removing first frees the id
+    await c.kpi.apply([rec({ id: 'solo', periodGrain: 'year' })], []);
+    await c.kpi.apply(
+      [yearRow],
+      [{ siteId: 's1', id: 'solo', periodStart: ps('2026-11-30T19:00:00.000Z') }],
+    );
+    expect((await c.kpi.list('s1')).filter((r) => r.id === 'solo')).toHaveLength(1);
+  });
+
+  it('two saves at once of a new id with different period types: exactly one succeeds', async () => {
+    for (let round = 0; round < 5; round++) {
+      const id = `race${round}`;
+      const month = rec({ id, periodGrain: 'month' });
+      const year = rec({ id, periodGrain: 'year', periodStart: ps('2025-12-31T19:00:00.000Z') });
+      const r = await Promise.allSettled([c.kpi.apply([month], []), c.kpi.apply([year], [])]);
+      expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+      expect((await c.kpi.list('s1')).filter((x) => x.id === id)).toHaveLength(1);
+    }
   });
 
   it('apply is one transaction: removes and upserts together; a failed upsert rolls everything back', async () => {

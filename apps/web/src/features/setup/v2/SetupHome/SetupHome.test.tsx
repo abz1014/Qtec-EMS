@@ -31,7 +31,11 @@ describe('SetupHome', () => {
       'href',
       '/setup/security',
     );
-    expect(within(tiles).getAllByText('Preview - coming later')).toHaveLength(1);
+    expect(within(tiles).getByRole('link', { name: /KPI inputs/ })).toHaveAttribute(
+      'href',
+      '/setup/kpi-inputs',
+    );
+    expect(within(tiles).queryAllByText('Preview - coming later')).toHaveLength(0);
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add user' })).toBeInTheDocument(),
     );

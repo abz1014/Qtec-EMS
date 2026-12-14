@@ -78,6 +78,8 @@ test.describe('navigation', () => {
       // Tariff and Weather tiles are data.read: every role sees them.
       await expect(tiles.getByRole('link', { name: /Tariff/ })).toBeVisible();
       await expect(tiles.getByRole('link', { name: /Weather location/ })).toBeVisible();
+      // KPI inputs is read by every role (data.read).
+      await expect(tiles.getByRole('link', { name: /KPI inputs/ })).toBeVisible();
       const usersCard = page.getByText('Only administrators can see and manage accounts.');
       await expect(usersCard).toHaveCount(can(role, 'users.manage') ? 0 : 1);
       await expect(page.getByRole('button', { name: 'Add user' })).toHaveCount(
@@ -306,6 +308,39 @@ test.describe('setup: hierarchy, site settings, tariff, weather', () => {
           'aria-disabled',
           'true',
         );
+      }
+    });
+
+    test(`${role}: KPI inputs are read by all, edited from engineer`, async ({ page }) => {
+      await page.goto(`/setup/kpi-inputs?ui=v2&${at(role)}`);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('KPI inputs');
+      const add = page.getByRole('button', { name: 'Add entry' });
+      await expect(add).toBeVisible();
+      const line = page.getByText('Engineers and admins can change this.');
+      if (can(role, 'settings.write')) {
+        await expect(add).not.toHaveAttribute('aria-disabled', 'true');
+        await expect(line).toHaveCount(0);
+      } else {
+        await expect(add).toHaveAttribute('aria-disabled', 'true');
+        await expect(line).toBeVisible();
+      }
+      // The role's own request: the mock answers like the API (403 below engineer, 400 for a value of 0).
+      const entry = {
+        id: 'production',
+        name: 'Production',
+        unit: 'units',
+        periodGrain: 'month',
+        periodStart: '2026-11-01T00:00:00+05:00',
+        value: 1200,
+      };
+      expect((await call(page, 'GET', '/kpi-denominators')).status).toBe(200);
+      const put = await call(page, 'PUT', '/kpi-denominators', { entries: [entry] });
+      expect(put.status).toBe(can(role, 'settings.write') ? 200 : 403);
+      if (can(role, 'settings.write')) {
+        const bad = await call(page, 'PUT', '/kpi-denominators', {
+          entries: [{ ...entry, value: 0 }],
+        });
+        expect(bad.status).toBe(400);
       }
     });
 
