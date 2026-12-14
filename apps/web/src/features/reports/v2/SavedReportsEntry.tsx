@@ -11,6 +11,7 @@ import { downloadText } from './export';
 import { useHierarchy } from '@/shared/hierarchy';
 import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
+import { RecentFiles } from './RecentFiles';
 import { ReportDocument } from './ReportDocument';
 import { rangeText } from './periods';
 import { loadDocs, parseRunDoc, periodCell, type RunDoc } from './savedRuns';
@@ -317,7 +318,15 @@ function StoredRun({ id }: { id: string }) {
     );
   const run = q.data ? parseRunDoc(q.data.doc) : null;
   if (!q.data || !run) return <div className="rep-empty">Saved report not found.</div>;
-  return <RunBody run={run} name={q.data.name} by={q.data.ownerName ?? ''} at={q.data.createdAt} />;
+  return (
+    <RunBody
+      key={id}
+      run={run}
+      name={q.data.name}
+      by={q.data.ownerName ?? ''}
+      at={q.data.createdAt}
+    />
+  );
 }
 
 /** Saved Reports tab: the run list, and one run opened as generated (`/saved-reports/:id`). */
@@ -330,6 +339,7 @@ export function SavedReportsEntry() {
         <>
           <h1 className="sr-only">Saved Reports</h1>
           <List />
+          <RecentFiles />
         </>
       ) : (
         <StoredRun id={id} />

@@ -1,5 +1,12 @@
-import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
-import { ApiError, request } from '@/shared/api/client';
+import type {
+  ReportFormat,
+  ReportModel,
+  ReportParams,
+  ReportRunDto,
+  ReportTemplateInfo,
+} from '@qtech-ems/contracts';
+import { ApiError, buildUrl, notifyUnauthorized, request } from '@/shared/api/client';
+import type { ApiErrorBody } from '@/shared/api/types';
 import { RETIRED_PREFIX, UNASSIGNED_PREFIX } from '@/shared/hierarchy';
 import { toSiteIso } from '@/features/energy/model';
 import type { RunParams } from './useEnergyReport';
@@ -47,6 +54,41 @@ export const reportsApi = {
       headers: { 'Content-Type': 'application/json' },
       signal,
     }),
+  /** The templates and the formats the server can make now (the Download menu offers only these). */
+  templates: (signal?: AbortSignal) =>
+    request<ReportTemplateInfo[]>('/reports/templates', undefined, { signal }),
+  /** Queues a file (PDF, Excel or CSV) of the report; the run is polled until it is done. */
+  submit: (params: ReportParams, format: ReportFormat, signal?: AbortSignal) =>
+    request<ReportRunDto>('/reports/runs', undefined, {
+      method: 'POST',
+      body: JSON.stringify({ params, format }),
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+    }),
+  run: (id: string, signal?: AbortSignal) =>
+    request<ReportRunDto>(`/reports/runs/${encodeURIComponent(id)}`, undefined, { signal }),
+  /** The caller's own runs, newest first (an engineer or admin sees every run). */
+  runs: (limit = 50, signal?: AbortSignal) =>
+    request<ReportRunDto[]>('/reports/runs', { limit }, { signal }),
+  /** The finished file as bytes. */
+  file: async (id: string, signal?: AbortSignal): Promise<Blob> => {
+    const res = await fetch(buildUrl(`/reports/runs/${encodeURIComponent(id)}/file`), {
+      credentials: 'same-origin',
+      signal,
+    });
+    if (!res.ok) {
+      let body: ApiErrorBody | null = null;
+      try {
+        body = (await res.json()) as ApiErrorBody;
+      } catch {
+        /* non-JSON error body */
+      }
+      const err = new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+      if (res.status === 401) notifyUnauthorized(err);
+      throw err;
+    }
+    return res.blob();
+  },
 };
 
 export const REPORT_SERVICE_DOWN =

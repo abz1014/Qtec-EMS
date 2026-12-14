@@ -1,5 +1,6 @@
 import { expect, test } from './support/test';
 import { freezeMockupClock } from './support/clock';
+import { gotoWithMockFault } from './support/mockFault';
 
 /**
  * X4.2g: GAP rows of docs/redesign/retire-coverage.md that were fixed in v2.
@@ -16,7 +17,7 @@ test('G1: the device page shows the active alarm count of the meter, and nothing
   await expect(page.getByRole('tab', { name: 'Volts / Amps' })).toBeVisible();
   await expect(page.getByTestId('device-alarm-count')).toHaveCount(0);
 
-  await page.goto('/?mockFault=undervoltage:mtr-10');
+  await gotoWithMockFault(page, 'undervoltage', 'mtr-10');
   await page.goto('/diagrams/device/mtr-10');
   const pill = page.getByTestId('device-alarm-count');
   await expect(pill).toHaveText('1 active alarm', { timeout: 40_000 });

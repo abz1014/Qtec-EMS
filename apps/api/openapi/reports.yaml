@@ -4,8 +4,8 @@ paths:
     get:
       summary: The report templates and the formats the server can make now
       description: |
-        Returns `ReportTemplateInfo[]` (`@qtech-ems/contracts`): `id`, `label`, `description`, `preview` and
-        `formats`. `formats` lists only what the server can produce, so a client never offers a format it cannot
+        Returns `ReportTemplateInfo[]` (`@qtech-ems/contracts`): `id`, `label`, `description`, `preview`,
+        `retentionDays` (days a report file is kept) and `formats`. `formats` lists only what the server can produce, so a client never offers a format it cannot
         get (`["csv"]` until the PDF and XLSX renderers are wired).
       responses:
         '200': { description: 'ReportTemplateInfo[]' }

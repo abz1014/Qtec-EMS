@@ -12,25 +12,29 @@ const base = {
   now: Date.parse('2026-12-03T21:16:29+05:00'),
 };
 
-describe('Preview sample bodies', () => {
-  it('every template except Energy Usage is a Preview with a sample', () => {
-    expect(TEMPLATES.filter((t) => t.preview).map((t) => t.id)).toEqual([
-      ...REPORT_PREVIEW_TEMPLATES,
-    ]);
-    expect(TEMPLATES.find((t) => t.id === 'energy_usage')!.preview).toBe(false);
+/** The five templates that were Preview before B5.6c: the mock API still builds their bodies from sampleView. */
+const SAMPLED = [
+  'demand_mdi',
+  'power_factor',
+  'data_health',
+  'alarm_summary',
+  'co2',
+] as const satisfies readonly SampleInput['template'][];
+
+describe('Sample bodies (the mock API)', () => {
+  it('no template carries the Preview badge any more', () => {
+    expect(TEMPLATES.filter((t) => t.preview)).toEqual([]);
+    expect(REPORT_PREVIEW_TEMPLATES).toEqual([]);
   });
 
-  it.each(REPORT_PREVIEW_TEMPLATES as unknown as SampleInput['template'][])(
-    '%s is deterministic and fills its table',
-    (template) => {
-      const a = sampleView({ ...base, template });
-      const b = sampleView({ ...base, template });
-      expect(a).toEqual(b);
-      expect(a.kpis.length).toBeGreaterThanOrEqual(4);
-      expect(a.rows.length).toBeGreaterThan(0);
-      expect(a.headers.length).toBe(a.rows[0]!.length);
-    },
-  );
+  it.each(SAMPLED)('%s is deterministic and fills its table', (template) => {
+    const a = sampleView({ ...base, template });
+    const b = sampleView({ ...base, template });
+    expect(a).toEqual(b);
+    expect(a.kpis.length).toBeGreaterThanOrEqual(4);
+    expect(a.rows.length).toBeGreaterThan(0);
+    expect(a.headers.length).toBe(a.rows[0]!.length);
+  });
 
   it('never invents periods after the clock', () => {
     const v = sampleView({ ...base, template: 'co2', to: site('2026-12-31') });
