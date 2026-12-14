@@ -1,0 +1,119 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type { ReportRunDto } from '@qtech-ems/contracts';
+import { reportsApi } from './api';
+import { FORMAT_SHORT, fileErrorText, saveBlob, sizeText } from './reportFiles';
+import { REPORT_RUNS_KEY, useReportTemplates } from './useReportDownload';
+import { templateById } from './templates';
+import { dateTimeText } from './view';
+import './reports-v2.css';
+
+const STATUS_TEXT: Record<ReportRunDto['status'], string> = {
+  queued: 'Waiting',
+  running: 'Preparing',
+  done: 'Ready',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+/**
+ * Recent files: the report files the user asked for, newest first (an engineer or admin sees everyone's). It is
+ * shown only when there is at least one run, so a user who never asked for a file sees the page as before.
+ */
+export function RecentFiles() {
+  const runs = useQuery({
+    queryKey: REPORT_RUNS_KEY,
+    queryFn: ({ signal }) => reportsApi.runs(50, signal),
+    // A file that is still being made refreshes itself.
+    refetchInterval: (q) =>
+      Array.isArray(q.state.data) &&
+      q.state.data.some((r) => r.status === 'queued' || r.status === 'running')
+        ? 2000
+        : false,
+    retry: false,
+  });
+  const days = useReportTemplates().data?.[0]?.retentionDays;
+  const [message, setMessage] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const rows = Array.isArray(runs.data) ? runs.data : [];
+  if (rows.length === 0) return null;
+
+  const get = async (r: ReportRunDto) => {
+    setBusyId(r.id);
+    setMessage(null);
+    try {
+      saveBlob(r.fileName ?? `report.${r.format}`, await reportsApi.file(r.id));
+    } catch (e) {
+      setMessage(fileErrorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="rep-files" aria-labelledby="rep-files-h">
+      <h2 id="rep-files-h">Recent files</h2>
+      <div className="rep-tblwrap" tabIndex={0} role="group" aria-label="Recent files, scrollable">
+        <table className="rep-tbl rep-list" aria-label="Recent files">
+          <thead>
+            <tr>
+              {[
+                'Name',
+                'Format',
+                'Status',
+                'Requested by',
+                'Requested at (PKT)',
+                'Size',
+                'Download',
+              ].map((h) => (
+                <th key={h} scope="col">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <b>{r.fileName ?? templateById(r.template)?.title ?? r.template}</b>
+                </td>
+                <td>{FORMAT_SHORT[r.format]}</td>
+                <td>
+                  {STATUS_TEXT[r.status]}
+                  {r.status === 'failed' && r.error ? (
+                    <span className="rep-bad">: {r.error}</span>
+                  ) : null}
+                </td>
+                <td>{r.requestedByName ?? '—'}</td>
+                <td>{dateTimeText(Date.parse(r.requestedAt))}</td>
+                <td>{r.status === 'done' ? sizeText(r.fileSize) : '—'}</td>
+                <td>
+                  {r.status === 'done' ? (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={busyId === r.id}
+                      aria-label={`Download ${r.fileName ?? 'file'}`}
+                      onClick={() => void get(r)}
+                    >
+                      Download
+                    </button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {message && (
+        <div className="rep-error" role="alert">
+          {message}
+        </div>
+      )}
+      {days !== undefined && <p className="rep-hint">Files are kept for {days} days.</p>}
+    </section>
+  );
+}

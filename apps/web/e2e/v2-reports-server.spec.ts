@@ -172,7 +172,7 @@ test('switching template after an Energy Usage run shows the new template parame
   await page.getByRole('button', { name: 'Generate report' }).click();
   await expect(page.getByRole('article', { name: 'Energy Usage Report' })).toBeVisible();
   await page
-    .getByRole('link', { name: /Demand \/ MDI Preview/ })
+    .getByRole('link', { name: /Demand \/ MDI/ })
     .first()
     .click();
   await expect(page.getByRole('button', { name: 'Generate report' })).toBeVisible();

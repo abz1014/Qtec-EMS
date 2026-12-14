@@ -474,3 +474,60 @@
   color: var(--muted);
   align-self: center;
 }
+
+/* B5.6b: Download menu (report toolbar) and the Recent files card (Saved Reports). Own classes only. */
+.ems-v2 .rep-dl {
+  position: relative;
+}
+.ems-v2 .rep-dlmenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 5;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh);
+  padding: 4px 0;
+}
+.ems-v2 .rep-dlmenu button {
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ems-v2 .rep-dlmenu button:hover,
+.ems-v2 .rep-dlmenu button:focus-visible {
+  background: var(--brand-bg);
+}
+.ems-v2 .rep-files {
+  max-width: 1280px;
+  margin: 8px auto;
+  background: rgb(255 255 255 / 0.92);
+  border-radius: var(--r-sm);
+  padding: 10px 14px 12px;
+}
+.ems-v2 .rep-files h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #394350;
+}
+.ems-v2 .rep-files .rep-hint {
+  margin: 6px 0 0;
+}
+.ems-v2 .rep-files .rep-bad {
+  color: var(--bad-text);
+}
+@media print {
+  .rep-dl,
+  .rep-files {
+    display: none !important;
+  }
+}

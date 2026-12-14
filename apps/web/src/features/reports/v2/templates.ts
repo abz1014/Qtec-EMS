@@ -8,7 +8,7 @@ export interface ReportTemplate {
   id: ReportTemplateId;
   slug: string;
   title: string;
-  /** Shown with the Preview badge: its body is a fixed sample until B5.4/B5.5 (DEV-012). */
+  /** Shown with the Preview badge. No template has one now (B5.6c: every template shows real data). */
   preview: boolean;
   desc: string;
 }

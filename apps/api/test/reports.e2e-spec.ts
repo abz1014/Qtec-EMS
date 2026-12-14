@@ -323,7 +323,7 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
       expect(err).toBeInstanceOf(UnprocessableEntityException);
       expect((err as Error).message).toBe('This format is not available');
     }
-    expect(svc.templates().every((t) => t.formats.join() === 'csv')).toBe(true);
+    expect(svc.templates(90).every((t) => t.formats.join() === 'csv')).toBe(true);
   });
 
   it('the restart sweep fails queued and running runs when the module starts', async () => {

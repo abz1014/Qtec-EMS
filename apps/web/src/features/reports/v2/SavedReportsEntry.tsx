@@ -11,7 +11,10 @@ import { downloadText } from './export';
 import { useHierarchy } from '@/shared/hierarchy';
 import { libraryItemKey, useLibrary, useLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
+import { DownloadMenu } from './DownloadMenu';
+import { RecentFiles } from './RecentFiles';
 import { ReportDocument } from './ReportDocument';
+import { downloadText as statusText, useReportDownload } from './useReportDownload';
 import { rangeText } from './periods';
 import { loadDocs, parseRunDoc, periodCell, type RunDoc } from './savedRuns';
 import { sampleView } from './sample';
@@ -252,6 +255,8 @@ function RunBody({
   const energy = run.kind === 'energy' ? run.doc : null;
   const server = run.kind === 'server' ? run.doc : null;
   const settingsFactor = energy ? (energy.emissionFactorKgPerKwh ?? null) : null;
+  const dl = useReportDownload(server ? server.params : null);
+  const dlText = statusText(dl.state);
   const view = useMemo(() => {
     if (energy) return energyView(energy, cost, settingsFactor);
     // A server run reopens as it was saved: the stored model, nothing recomputed.
@@ -302,6 +307,24 @@ function RunBody({
                 `${tpl.slug}-${(server?.params.from ?? legacy?.from ?? run.doc.generatedAt).slice(0, 10)}.csv`,
                 toCsv({ header: view.headers, rows: csvRows(view) }),
               ),
+        ...(server
+          ? {
+              files: {
+                status: dlText ? (
+                  <span className="rep-msg" role="status">
+                    {dlText}
+                  </span>
+                ) : null,
+                menu: (
+                  <DownloadMenu
+                    formats={dl.formats}
+                    busy={dl.busy}
+                    onPick={(f) => void dl.request(f)}
+                  />
+                ),
+              },
+            }
+          : {}),
       }}
     />
   );
@@ -330,6 +353,7 @@ export function SavedReportsEntry() {
         <>
           <h1 className="sr-only">Saved Reports</h1>
           <List />
+          <RecentFiles />
         </>
       ) : (
         <StoredRun id={id} />

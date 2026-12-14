@@ -6,7 +6,9 @@ import { parseV2Route } from '@/app/shell/librarySpec';
 import { toCsv } from '@/features/dashboards/gadgets/csv';
 import { reportCsv, reportFileName } from '@/features/reports/energy-usage/model';
 import { downloadText } from './export';
-import { REPORT_TOO_LARGE_TO_SAVE, tooLargeToSave } from './api';
+import { DownloadMenu } from './DownloadMenu';
+import { downloadText as statusText, useReportDownload } from './useReportDownload';
+import { REPORT_TOO_LARGE_TO_SAVE, reportParams, tooLargeToSave } from './api';
 import { toSiteIso } from '@/features/energy/model';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
@@ -63,6 +65,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const { can } = useAuth();
   const { siteId } = useActiveSite();
   const rep = useEnergyReport(run);
+  const dl = useReportDownload(useMemo(() => reportParams(tpl, run, siteId), [tpl, run, siteId]));
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
   const savedFor = useRef(0);
@@ -138,9 +141,23 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
           tooBig,
         ),
         onCsv: () => downloadText(reportFileName(doc), reportCsv(doc)),
+        files: fileControls(dl),
       }}
     />
   );
+}
+
+/** The Download menu and its status line (server files), shared by every template. */
+function fileControls(dl: ReturnType<typeof useReportDownload>) {
+  const text = statusText(dl.state);
+  return {
+    status: text ? (
+      <span className="rep-msg" role="status">
+        {text}
+      </span>
+    ) : null,
+    menu: <DownloadMenu formats={dl.formats} busy={dl.busy} onPick={(f) => void dl.request(f)} />,
+  };
 }
 
 /** Save button and its status line, shared by every template. */
@@ -186,6 +203,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const { can, me } = useAuth();
   const { siteId } = useActiveSite();
   const rep = useServerReport(tpl, run);
+  const dl = useReportDownload(rep.state === 'ready' ? rep.params : null);
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
   const savedFor = useRef(0);
@@ -261,6 +279,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
             `${tpl.slug}-${toSiteIso(run.from).slice(0, 10)}.csv`,
             toCsv({ header: view.headers, rows: csvRows(view) }),
           ),
+        files: fileControls(dl),
       }}
     />
   );
