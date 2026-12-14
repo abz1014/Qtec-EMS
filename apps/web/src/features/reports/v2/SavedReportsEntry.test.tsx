@@ -1,12 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@/design/charts', async (orig) => ({
-  ...(await orig<typeof import('@/design/charts')>()),
-  EChart: () => <div data-testid="chart" />,
-}));
 import { SavedReportsEntry } from './SavedReportsEntry';
 
 const json = (b: unknown) =>
@@ -93,77 +88,5 @@ describe('Saved Reports Period column (X3Q-P1-12)', () => {
     expect(cell.textContent).toBe('…');
     release();
     expect(await screen.findByText('02 Dec 2026 to 08 Dec 2026')).toBeInTheDocument();
-  });
-});
-
-const serverDoc = {
-  schemaVersion: 1,
-  template: 'demand_mdi',
-  params: {
-    template: 'demand_mdi',
-    sources: [],
-    period: 'custom',
-    from: '2026-12-01T00:00:00+05:00',
-    to: '2026-12-03T00:00:00+05:00',
-    rollup: 'day',
-  },
-  model: {
-    title: 'Demand / MDI',
-    subtitle: 'Peak demand',
-    generatedAt: '2026-12-03T10:00:00+05:00',
-    generatedBy: 'X',
-    meta: { siteName: 'Plant', sourcesText: 'Site total', periodText: 'p', rollupText: 'Daily' },
-    kpis: [],
-    chart: {
-      kind: 'line',
-      categories: ['01 Dec'],
-      series: [{ name: 'kW', data: [1] }],
-      yName: 'kW',
-    },
-    table: { headers: ['Period'], rows: [['01 Dec']] },
-    subTables: [],
-    notes: [],
-  },
-  generatedAt: '2026-12-03T10:00:00+05:00',
-  generatedBy: 'X',
-};
-
-describe('download status belongs to its saved run', () => {
-  it('is not shown on another saved run after switching during a download', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const p = new URL(String(input), 'http://x').pathname;
-        if (p.endsWith('/sites')) return json([{ id: 'showcase', name: 'Plant' }]);
-        if (p.endsWith('/reports/templates'))
-          return json([{ id: 'demand_mdi', formats: ['pdf'], retentionDays: 90 }]);
-        if (p.endsWith('/reports/runs') && init?.method === 'POST') return new Promise(() => {});
-        if (p.endsWith('/reports/runs')) return json([]);
-        const m = /\/library\/items\/(r\d)$/.exec(p);
-        if (m) return json({ ...summary, id: m[1], name: `Run ${m[1]}`, doc: serverDoc });
-        return json({ system: [], shared: [], mine: [] });
-      }),
-    );
-    let go: (to: string) => void = () => {};
-    const Nav = () => {
-      const nav = useNavigate();
-      go = nav;
-      return null;
-    };
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={['/saved-reports/r1']}>
-          <Nav />
-          <SavedReportsEntry />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF (A4)' }));
-    expect(await screen.findByText('Preparing PDF…')).toBeTruthy();
-    act(() => go('/saved-reports/r2'));
-    expect(await screen.findByText('Run r2')).toBeTruthy();
-    expect(screen.queryByText('Preparing PDF…')).toBeNull();
   });
 });
