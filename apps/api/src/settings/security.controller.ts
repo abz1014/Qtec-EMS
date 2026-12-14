@@ -18,7 +18,7 @@ export class SecurityController {
     return this.security.get();
   }
 
-  /** Any subset of the nine keys (`SecuritySettingsUpdateSchema` in the contracts); the whole save is refused when one value is out of range. */
+  /** Any subset of the ten keys (`SecuritySettingsUpdateSchema` in the contracts); the whole save is refused when one value is out of range. */
   @Put()
   @Requires('security.manage')
   async put(@Body() body: unknown, @Req() req: AuthedRequest) {

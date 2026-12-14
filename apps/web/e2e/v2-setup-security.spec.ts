@@ -59,6 +59,29 @@ test('the audit retention field carries the export warning', async ({ page }) =>
   );
 });
 
+test('report files field saves, and the audit minimum shows its bound message', async ({
+  page,
+}) => {
+  await page.goto(PATH);
+  await settle(page);
+  const report = page.getByLabel('Report files (days)');
+  await expect(report).toHaveValue('90');
+  await expect(report).toHaveAccessibleDescription(
+    /Report files older than this are deleted at 02:00\./,
+  );
+  await page.getByLabel('Keep audit log (days)').fill('10');
+  await expect(
+    page.getByText('Enter a whole number from 30 to 36,500, or leave blank'),
+  ).toBeVisible();
+  await page.getByLabel('Keep audit log (days)').fill('');
+  await report.fill('30');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Security settings saved.')).toBeVisible();
+  await page.reload();
+  await settle(page);
+  await expect(page.getByLabel('Report files (days)')).toHaveValue('30');
+});
+
 test('an engineer gets the access-denied heading and the Setup tile is hidden', async ({
   page,
 }) => {

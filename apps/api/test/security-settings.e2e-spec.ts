@@ -120,12 +120,14 @@ describe('security settings API e2e', () => {
       lockout_minutes: 15,
       alarm_retention_days: 730,
       audit_retention_days: null,
+      report_retention_days: 90,
       incident_window_s: 10,
       incident_quiet_s: 60,
     });
     expect(r.body.sessionIdleEnvMaxMinutes).toBe(120);
     expect(r.body.bounds.password_min_length).toEqual({ min: 8, max: 128, nullable: false });
-    expect(r.body.bounds.audit_retention_days).toMatchObject({ min: 1, nullable: true });
+    expect(r.body.bounds.audit_retention_days).toMatchObject({ min: 30, nullable: true });
+    expect(r.body.bounds.report_retention_days).toMatchObject({ min: 1, nullable: false });
   });
 
   it('an out-of-range value is 400 and names the bounds; nothing is stored', async () => {
@@ -143,6 +145,35 @@ describe('security settings API e2e', () => {
     expect((await admin.put({ password_history: 5, lockout_minutes: 0 })).status).toBe(400);
     expect((await admin.get()).body.values.password_history).toBe(0);
     expect(await audits()).toHaveLength(0);
+  });
+
+  it('report retention: an admin sets 30 and GET returns 30; the reports list uses it', async () => {
+    expect((await admin.put({ report_retention_days: 30 })).status).toBe(200);
+    expect((await admin.get()).body.values.report_retention_days).toBe(30);
+    const t = await call('u-admin', 'GET', '/reports/templates');
+    expect(t.status).toBe(200);
+    expect(t.body[0].retentionDays).toBe(30);
+    expect((await admin.put({ report_retention_days: 0 })).status).toBe(400);
+  });
+
+  it('audit retention below 30 is 400 with the bounds; 30 and null are accepted', async () => {
+    const r = await admin.put({ audit_retention_days: 29 });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/audit_retention_days/);
+    expect(r.body.message).toMatch(/between 30 and 36500/);
+    expect((await admin.get()).body.values.audit_retention_days).toBeNull();
+    expect((await admin.put({ audit_retention_days: 30 })).status).toBe(200);
+    expect((await admin.put({ audit_retention_days: null })).status).toBe(200);
+  });
+
+  it('a stored audit value below the minimum reads as keep-forever', async () => {
+    await app
+      .get(SystemSettingRepository)
+      .putMany([{ key: 'audit_retention_days', value: { v: 10 } }], null);
+    // the 60 s read cache holds the old value: move the clock past it
+    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+    skew = 2 * MIN;
+    expect((await admin.get()).body.values.audit_retention_days).toBeNull();
   });
 
   it('a value above the env idle limit is 400', async () => {

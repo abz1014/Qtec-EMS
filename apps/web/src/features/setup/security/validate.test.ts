@@ -29,6 +29,19 @@ describe('parseField', () => {
     expect(parseField('session_idle_minutes', '', ENV)).toEqual({ value: null });
     expect(parseField('audit_retention_days', ' ', ENV)).toEqual({ value: null });
   });
+  it('audit retention starts at 30 and report retention at 1, with the bound in the message', () => {
+    expect(parseField('audit_retention_days', '29', ENV).error).toBe(
+      'Enter a whole number from 30 to 36,500, or leave blank',
+    );
+    expect(parseField('audit_retention_days', '30', ENV)).toEqual({ value: 30 });
+    expect(parseField('report_retention_days', '0', ENV).error).toBe(
+      'Enter a whole number from 1 to 36,500',
+    );
+    expect(parseField('report_retention_days', '', ENV).error).toBe(
+      'Enter a whole number from 1 to 36,500',
+    );
+    expect(parseField('report_retention_days', '30', ENV)).toEqual({ value: 30 });
+  });
   it('caps the idle limit at the install limit', () => {
     expect(parseField('session_idle_minutes', '720', ENV)).toEqual({ value: 720 });
     expect(parseField('session_idle_minutes', '721', ENV).error).toBe(

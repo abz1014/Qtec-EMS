@@ -75,6 +75,11 @@ const GROUPS: { id: string; title: string; note?: string; fields: FieldDef[] }[]
         hint: `Blank keeps the audit log forever. ${AUDIT_EXPORT_NOTE}`,
         placeholder: () => 'Forever',
       },
+      {
+        key: 'report_retention_days',
+        unit: 'days',
+        hint: 'Report files older than this are deleted at 02:00.',
+      },
     ],
   },
   {
