@@ -88,6 +88,7 @@ export function IncidentDetail({ id }: { id: string }) {
   const rows = useMemo(() => buildRows(al.alarms, grouped), [al.alarms, grouped]);
   const flat = useMemo(() => rows.flatMap((r) => r.alarms), [rows]);
   const i = inc.data;
+  const truncated = i !== undefined && i.alarmCount > al.alarms.length && al.alarms.length > 0;
   const summary = i
     ? `${i.title}: ${meterCount(i.deviceCount)}, ${i.alarmCount} alarms, ${PRIORITY_LABEL[i.maxPriority]} priority`
     : 'Incident timeline';
@@ -137,6 +138,15 @@ export function IncidentDetail({ id }: { id: string }) {
         {relStart(i.startedAt, now)}. Duration {incidentDuration(i, now)}.
       </p>
       <div className="alarms-scroll inc-body">
+        {/* Always mounted so a screen reader hears the text when it appears; empty when there is nothing to say. */}
+        <p className="alarms-count inc-note" role="status">
+          {[
+            al.failed && al.alarms.length > 0 ? 'The alarms could not be refreshed.' : '',
+            truncated ? `Showing the newest ${al.alarms.length} alarms of ${i.alarmCount}` : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
         {al.pending && flat.length === 0 ? (
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
@@ -145,6 +155,8 @@ export function IncidentDetail({ id }: { id: string }) {
           <div className="alarms-empty" role="alert">
             Could not load the alarms of this incident.
           </div>
+        ) : flat.length === 0 ? (
+          <div className="alarms-empty">No stored alarms for this incident.</div>
         ) : (
           <>
             {option && (
@@ -169,16 +181,6 @@ export function IncidentDetail({ id }: { id: string }) {
                   }}
                 />
               </div>
-            )}
-            {al.failed && (
-              <p className="alarms-count inc-note" role="status">
-                The alarms could not be refreshed.
-              </p>
-            )}
-            {al.truncated && (
-              <p className="alarms-count inc-note">
-                Showing the first 100 alarms of {i.alarmCount}.
-              </p>
             )}
             <table className="alarms-tbl inc-tbl">
               <caption className="sr-only">

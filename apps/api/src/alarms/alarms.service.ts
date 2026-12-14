@@ -246,24 +246,31 @@ export class AlarmsService {
     };
   }
 
-  /** `GET /incidents/:id/alarms`: the alarms of one incident, newest pick-up first (the alarm list's cursor). null = unknown incident. */
+  /**
+   * `GET /incidents/:id/alarms`: the alarms of one incident, newest start first (started order, so a re-armed alarm is never
+   * skipped or repeated while paging; the cursor has the alarm list's shape). null = unknown incident.
+   */
   async incidentAlarms(
     incidentId: string,
     limit: number,
     cursor: string | undefined,
   ): Promise<IncidentAlarmsResponse | null> {
-    const inc = await this.incidents.get(incidentId);
+    const inc = await this.incidents.find(incidentId);
     if (!inc) return null;
+    const after = cursor ? decodeCursor(cursor) : undefined;
     const page = await this.instances.list(inc.siteId, {
       view: 'all',
       shelved: 'include',
       incidentId,
+      startedOrder: true,
       limit,
-      ...(cursor ? { after: decodeCursor(cursor) } : {}),
+      ...(after ? { after: { ...after, startedKey: after.lastPickupKey } } : {}),
     });
     return {
       items: await this.toDtos(inc.siteId, page.items),
-      nextCursor: page.next ? encodeCursor(page.next) : null,
+      nextCursor: page.next
+        ? encodeCursor({ lastPickupKey: page.next.startedKey, id: page.next.id })
+        : null,
     };
   }
 

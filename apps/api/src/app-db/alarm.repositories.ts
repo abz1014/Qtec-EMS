@@ -319,6 +319,8 @@ export interface AlarmListFilter {
   deviceIds?: string[];
   /** Only the alarms linked to this incident (`GET /incidents/:id/alarms`). */
   incidentId?: string;
+  /** Page in started order (`started_at DESC, id DESC`) without a started range; the keyset needs `after.startedKey`. */
+  startedOrder?: boolean;
   /** W5 history filters: stored state and acknowledged or not. */
   state?: 'active' | 'cleared';
   acknowledged?: boolean;
@@ -531,6 +533,8 @@ export abstract class IncidentRepository {
   /** Sets `ended_at` (idempotent: an already closed incident is returned unchanged). */
   abstract close(id: string, endedAt: Date): Promise<IncidentRecord | null>;
   abstract get(id: string): Promise<IncidentDetailRecord | null>;
+  /** The incident row only (no alarm ids); null when unknown. */
+  abstract find(id: string): Promise<IncidentRecord | null>;
   /** Open (not closed) incidents of a site, newest first. */
   abstract listOpen(siteId: string): Promise<IncidentRecord[]>;
   abstract list(siteId: string, filter: IncidentListFilter): Promise<IncidentPage>;
@@ -566,7 +570,7 @@ export const STARTED_TS = 'a.started_at';
 
 /** True when the filter asks for started order. */
 export const isStartedOrder = (f: AlarmListFilter): boolean =>
-  f.startedFrom !== undefined || f.startedTo !== undefined;
+  f.startedOrder === true || f.startedFrom !== undefined || f.startedTo !== undefined;
 
 /** ORDER BY of the list for a filter. */
 export const alarmOrderBy = (f: AlarmListFilter): string =>

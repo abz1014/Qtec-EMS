@@ -266,9 +266,11 @@ describe('shelve pre-check time limit (#226)', () => {
   });
 
   it('unshelve is bounded the same way', async () => {
+    const settle = jest.fn(async (_ids: string[], _ms: number) => undefined);
     const drainedWithin = jest.fn(async (_ms: number) => false);
-    const svc = mk({ settle: async () => undefined, drainedWithin });
+    const svc = mk({ settle, drainedWithin });
     await expect(svc.unshelve('a1', who)).rejects.toMatchObject({ status: 503 });
+    expect(settle.mock.calls[0]![1]).toBe(2_000);
     expect(drainedWithin.mock.calls[0]![0]).toBeLessThanOrEqual(2_000);
   });
 

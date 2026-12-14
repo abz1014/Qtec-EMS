@@ -69,6 +69,7 @@ export class IncidentsController {
     const r = new QueryReader(q);
     const limit = r.int('limit', { min: 1, max: 200, default: 50 }) ?? 50;
     const cursor = typeof q['cursor'] === 'string' ? q['cursor'] : undefined;
+    if (q['cursor'] !== undefined && cursor === undefined) r.fail('cursor must be given once');
     r.done();
     const page = await this.alarms_.incidentAlarms(idParam(id), limit, cursor);
     if (!page) throw new NotFoundException(`incident "${id}" not found`);

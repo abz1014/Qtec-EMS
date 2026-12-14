@@ -57,6 +57,10 @@ interface Seeded {
   other: string;
   inIds: string[];
   otherIds: string[];
+  /** Incident with no alarm. */
+  empty: string;
+  /** Re-arms the alarm that is last in started order (its last pick-up becomes the newest). */
+  rearmOldest: () => Promise<void>;
 }
 
 async function seed(
@@ -83,7 +87,21 @@ async function seed(
   const other = (await create('other')).id;
   for (const id of [oldest, newest, middle]) await incidents.attach(inc, id);
   await incidents.attach(other, foreign);
+  const empty = (await create('empty')).id;
+  // the newest is cleared and the middle one is shelved: both still belong to the incident and are listed
+  await instances.dropout(newest, at(2), 260);
+  await instances.shelve(middle, {
+    until: new Date(NOW + 3_600_000),
+    by: 'op',
+    note: 'n',
+    actorId: null,
+    at: at(1),
+  });
   return {
+    empty,
+    rearmOldest: async () => {
+      await instances.pickup({ ...pick('d-c', 0), at: new Date() });
+    },
     instances,
     incidents,
     inc,
@@ -163,12 +181,44 @@ describe.each(engines)('incident alarms, repository query: $name', ({ name, setu
     expect(p2.next).toBeNull();
   });
 
+  it('lists a cleared and a shelved alarm of the incident too', async () => {
+    const f = { view: 'all' as const, shelved: 'include' as const, incidentId: s.inc };
+    const all = await s.instances.list('s1', { ...f, limit: 10 });
+    expect(all.items.map((a) => a.state)).toEqual(['cleared', 'active', 'active']);
+    expect(all.items[1]!.shelvedUntil).not.toBeNull();
+  });
+
+  it('an incident with no alarm lists none', async () => {
+    const none = await s.instances.list('s1', {
+      view: 'all',
+      shelved: 'include',
+      incidentId: s.empty,
+    });
+    expect(none.items).toEqual([]);
+  });
+
   it('another incident and an unknown incident give their own alarms and none', async () => {
     const f = { view: 'all' as const, shelved: 'include' as const };
     const o = await s.instances.list('s1', { ...f, incidentId: s.other });
     expect(o.items.map((a) => a.id)).toEqual(s.otherIds);
     const none = await s.instances.list('s1', { ...f, incidentId: NO_ID });
     expect(none.items).toEqual([]);
+  });
+
+  it('started-order paging survives a re-arm between two pages (no repeat, no skip)', async () => {
+    const f = {
+      view: 'all' as const,
+      shelved: 'include' as const,
+      incidentId: s.inc,
+      startedOrder: true,
+      limit: 2,
+    };
+    const p1 = await s.instances.list('s1', f);
+    expect(p1.items.map((a) => a.id)).toEqual(s.inIds.slice(0, 2));
+    await s.rearmOldest(); // its last pick-up is now the newest; its start has not moved
+    const p2 = await s.instances.list('s1', { ...f, after: p1.next! });
+    expect(p2.items.map((a) => a.id)).toEqual(s.inIds.slice(2));
+    expect(p2.next).toBeNull();
   });
 });
 
@@ -238,6 +288,25 @@ describe('GET /incidents/:id/alarms (postgres)', () => {
     expect(r.body.items[0]).toMatchObject({ incidentId: s.inc, deviceId: 'd-a' });
   });
 
+  it('an engineer gets 200 too, with the cleared and the shelved alarm listed', async () => {
+    const r = await get('u-engineer', `/incidents/${s.inc}/alarms`);
+    expect(r.status).toBe(200);
+    expect(r.body.items.map((a: Body) => a.id)).toEqual(s.inIds);
+    expect(r.body.items.map((a: Body) => a.state)).toEqual(['cleared', 'active', 'active']);
+  });
+
+  it('an incident with no alarm is 200 with no items', async () => {
+    const r = await get('u-viewer', `/incidents/${s.empty}/alarms`);
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('a repeated cursor is 400', async () => {
+    expect((await get('u-viewer', `/incidents/${s.inc}/alarms?cursor=a&cursor=b`)).status).toBe(
+      400,
+    );
+  });
+
   it('pages with the alarm cursor; a malformed cursor or limit is 400', async () => {
     const p1 = await get('u-viewer', `/incidents/${s.inc}/alarms?limit=2`);
     expect(p1.body.items.map((a: Body) => a.id)).toEqual(s.inIds.slice(0, 2));
@@ -262,6 +331,18 @@ describe('GET /incidents/:id/alarms (postgres)', () => {
     const bad = await get('u-viewer', '/incidents/not-a-uuid/alarms');
     expect(bad.status).toBe(404);
     expect(bad.body.message).not.toContain('Cannot GET');
+  });
+
+  it('paging with limit=2 across a re-armed alarm gives no repeat and no skip', async () => {
+    const p1 = await get('u-viewer', `/incidents/${s.inc}/alarms?limit=2`);
+    expect(p1.body.items.map((a: Body) => a.id)).toEqual(s.inIds.slice(0, 2));
+    await s.rearmOldest();
+    const p2 = await get(
+      'u-viewer',
+      `/incidents/${s.inc}/alarms?limit=2&cursor=${encodeURIComponent(p1.body.nextCursor)}`,
+    );
+    expect(p2.body.items.map((a: Body) => a.id)).toEqual(s.inIds.slice(2));
+    expect(p2.body.nextCursor).toBeNull();
   });
 
   it('without a session it is 401', async () => {

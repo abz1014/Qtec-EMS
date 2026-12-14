@@ -89,23 +89,46 @@ describe('IncidentDetail alarms', () => {
     expect(detail).not.toHaveBeenCalled();
   });
 
-  it('says so when more than one page of alarms exists, and when the read fails', async () => {
+  it('says so when the incident has more alarms than are drawn, and when the read fails', async () => {
     vi.spyOn(incidentsApi, 'get').mockResolvedValue({
       ...inc(1, { alarmCount: 150 }),
       alarmIds: [],
     });
     const list = vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
-      items: [alarm({ id: 'a1', deviceId: 'd1', deviceName: 'Unit 1' })],
+      items: Array.from({ length: 100 }, (_, k) =>
+        alarm({ id: `a${k}`, deviceId: `d${k}`, deviceName: `Unit ${k}` }),
+      ),
       nextCursor: 'c',
     });
     const { unmount } = wrap(<IncidentDetail id="inc-1" />);
-    expect(await screen.findByText('Showing the first 100 alarms of 150.')).toBeInTheDocument();
+    expect(await screen.findByText('Showing the newest 100 alarms of 150')).toBeInTheDocument();
     unmount();
     list.mockRejectedValue(new Error('boom'));
     wrap(<IncidentDetail id="inc-2" />);
     expect(
       await screen.findByText('Could not load the alarms of this incident.'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps one always-mounted status region, empty when there is nothing to say', async () => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({ ...inc(1, { alarmCount: 1 }), alarmIds: [] });
+    vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: [alarm({ id: 'a1', deviceId: 'd1', deviceName: 'Unit 1' })],
+      nextCursor: null,
+    });
+    wrap(<IncidentDetail id="inc-1" />);
+    await screen.findByRole('table');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('');
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+  });
+
+  it('says there are no stored alarms when the read is empty', async () => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({ ...inc(1, { alarmCount: 0 }), alarmIds: [] });
+    vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({ items: [], nextCursor: null });
+    wrap(<IncidentDetail id="inc-1" />);
+    expect(await screen.findByText('No stored alarms for this incident.')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });
 
