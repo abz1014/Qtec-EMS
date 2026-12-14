@@ -26,11 +26,11 @@ export function DownloadMenu({
   useEffect(() => {
     if (!open) return;
     items()[0]?.focus();
-    const away = (e: MouseEvent) => {
+    const away = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
   }, [open]);
   const list = ORDER.filter((f) => formats.includes(f));
   if (list.length === 0) return null;
@@ -45,7 +45,7 @@ export function DownloadMenu({
       ref={root}
       onBlur={(e) => {
         // Focus moved to another element outside the control (Tab away). A null target is not "away": Safari and
-        // Firefox on Mac do not focus a button on click, and the outside-mousedown handler covers real clicks.
+        // Firefox on Mac do not focus a button on click, and the outside-pointerdown handler covers real clicks.
         const to = e.relatedTarget as Node | null;
         if (open && to && !root.current?.contains(to)) setOpen(false);
       }}

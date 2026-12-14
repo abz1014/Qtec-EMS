@@ -590,3 +590,15 @@
     color: var(--muted);
   }
 }
+
+/* Even rows (a Download button must not make its row taller) and the busy Download button */
+.ems-v2 .rep-files .rep-tbl td button {
+  margin: 0;
+  line-height: 1.2;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.ems-v2 .rep-dl .btn-ghost[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -82,9 +82,9 @@ export function RecentFiles() {
     <section className="rep-files" aria-labelledby="rep-files-h">
       <h2 id="rep-files-h">Recent files</h2>
       <div className="rep-tblwrap" tabIndex={0} role="group" aria-label="Recent files, scrollable">
-        <table className="rep-tbl rep-list" aria-label="Recent files">
-          <thead>
-            <tr>
+        <table className="rep-tbl rep-list" role="table" aria-label="Recent files">
+          <thead role="rowgroup">
+            <tr role="row">
               {[
                 'Name',
                 'Format',
@@ -94,29 +94,37 @@ export function RecentFiles() {
                 'Size',
                 'Download',
               ].map((h) => (
-                <th key={h} scope="col">
+                <th key={h} scope="col" role="columnheader">
                   {h}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {rows.map((r) => (
-              <tr key={r.id}>
-                <td data-label="Name">
+              <tr key={r.id} role="row">
+                <td role="cell" data-label="Name">
                   <b>{r.fileName ?? templateById(r.template)?.title ?? r.template}</b>
                 </td>
-                <td data-label="Format">{FORMAT_SHORT[r.format]}</td>
-                <td data-label="Status" className={`rep-st rep-st-${r.status}`}>
-                  {STATUS_TEXT[r.status]}
-                  {r.status === 'failed' && r.error ? (
-                    <span className="rep-bad">: {r.error}</span>
-                  ) : null}
+                <td role="cell" data-label="Format">
+                  {FORMAT_SHORT[r.format]}
                 </td>
-                <td data-label="Requested by">{r.requestedByName ?? '—'}</td>
-                <td data-label="Requested at (PKT)">{dateTimeText(Date.parse(r.requestedAt))}</td>
-                <td data-label="Size">{r.status === 'done' ? sizeText(r.fileSize) : '—'}</td>
-                <td data-label="Download">
+                <td role="cell" data-label="Status" className={`rep-st rep-st-${r.status}`}>
+                  <span>
+                    {STATUS_TEXT[r.status]}
+                    {r.status === 'failed' && r.error ? `: ${r.error}` : ''}
+                  </span>
+                </td>
+                <td role="cell" data-label="Requested by">
+                  {r.requestedByName ?? '—'}
+                </td>
+                <td role="cell" data-label="Requested at (PKT)">
+                  {dateTimeText(Date.parse(r.requestedAt))}
+                </td>
+                <td role="cell" data-label="Size">
+                  {r.status === 'done' ? sizeText(r.fileSize) : '—'}
+                </td>
+                <td role="cell" data-label="Download">
                   {r.status === 'done' ? (
                     <button
                       type="button"
