@@ -38,15 +38,17 @@ test('an out-of-range value shows the bound and disables Save', async ({ page })
   await page.goto(PATH);
   await settle(page);
   await page.getByLabel('Minimum password length').fill('4');
-  await expect(page.getByText('Must be from 8 to 128')).toBeVisible();
+  await expect(page.getByText('Enter a whole number from 8 to 128')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save settings' })).toHaveAttribute(
     'aria-disabled',
     'true',
   );
   await page.getByLabel('Minimum password length').fill('12');
-  await expect(page.getByText('Must be from 8 to 128')).toHaveCount(0);
+  await expect(page.getByText('Enter a whole number from 8 to 128')).toHaveCount(0);
   await page.getByLabel('Sign out after idle (minutes)').fill('100000');
-  await expect(page.getByText('Must be from 5 to 720, or blank')).toBeVisible();
+  await expect(
+    page.getByText("Above this system's limit of 720 minutes; lower it or leave blank"),
+  ).toBeVisible();
 });
 
 test('the audit retention field carries the export warning', async ({ page }) => {
@@ -96,7 +98,7 @@ for (const size of SIZES) {
     expect(res.violations.map((v) => v.id)).toEqual([]);
     // an invalid field (error text, aria-invalid) is clean too
     await page.getByLabel('Minimum password length').fill('3');
-    await expect(page.getByText('Must be from 8 to 128')).toBeVisible();
+    await expect(page.getByText('Enter a whole number from 8 to 128')).toBeVisible();
     const bad = await new AxeBuilder({ page }).analyze();
     expect(bad.violations.map((v) => v.id)).toEqual([]);
   });

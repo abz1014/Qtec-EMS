@@ -1,6 +1,6 @@
 import { SYSTEM_SETTING_DEFAULTS, type SecuritySettingValues } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
-import { parseField, toForm, validateSecurity } from './validate';
+import { formDiffers, labelise, parseField, toForm, validateSecurity } from './validate';
 
 const SAVED = SYSTEM_SETTING_DEFAULTS as unknown as SecuritySettingValues;
 const ENV = 720;
@@ -12,8 +12,12 @@ describe('parseField', () => {
     expect(parseField('password_history', '0', ENV)).toEqual({ value: 0 });
   });
   it('names the bound when a value is out of range', () => {
-    expect(parseField('password_min_length', '7', ENV).error).toBe('Must be from 8 to 128');
-    expect(parseField('lockout_minutes', '1441', ENV).error).toBe('Must be from 1 to 1,440');
+    expect(parseField('password_min_length', '7', ENV).error).toBe(
+      'Enter a whole number from 8 to 128',
+    );
+    expect(parseField('lockout_minutes', '1441', ENV).error).toBe(
+      'Enter a whole number from 1 to 1,440',
+    );
   });
   it('refuses text, decimals and blanks of a required field', () => {
     for (const t of ['abc', '1.5', '-3', '1e3', ''])
@@ -28,10 +32,10 @@ describe('parseField', () => {
   it('caps the idle limit at the install limit', () => {
     expect(parseField('session_idle_minutes', '720', ENV)).toEqual({ value: 720 });
     expect(parseField('session_idle_minutes', '721', ENV).error).toBe(
-      'Must be from 5 to 720, or blank',
+      "Above this system's limit of 720 minutes; lower it or leave blank",
     );
     expect(parseField('session_idle_minutes', '4', ENV).error).toBe(
-      'Must be from 5 to 720, or blank',
+      'Enter a whole number from 5 to 720, or leave blank',
     );
   });
 });
@@ -56,6 +60,19 @@ describe('validateSecurity', () => {
     const v = validateSecurity({ ...toForm(SAVED), password_min_length: '3' }, SAVED, ENV);
     expect(v.valid).toBe(false);
     expect(v.update).toEqual({});
-    expect(v.errors.password_min_length).toBe('Must be from 8 to 128');
+    expect(v.errors.password_min_length).toBe('Enter a whole number from 8 to 128');
+  });
+});
+
+describe('labelise and formDiffers', () => {
+  it('swaps raw setting names for the field labels', () => {
+    expect(labelise('lockout_threshold must be a whole number between 3 and 50')).toBe(
+      'Failed sign-ins before lockout must be a whole number between 3 and 50',
+    );
+    expect(labelise('body: unknown setting "foo"')).toBe('body: unknown setting "foo"');
+  });
+  it('compares the text with the loaded values, invalid edits included', () => {
+    expect(formDiffers(toForm(SAVED), SAVED)).toBe(false);
+    expect(formDiffers({ ...toForm(SAVED), lockout_threshold: 'x' }, SAVED)).toBe(true);
   });
 });
