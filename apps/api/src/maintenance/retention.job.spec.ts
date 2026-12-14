@@ -2,7 +2,12 @@ import { AuditRepository } from '../app-db/app.repositories';
 import { AuditService } from '../auth/audit.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import { nextRetentionRun, RetentionJob, retentionJobDisabled } from './retention.job';
-import { AuditRetentionTarget, type RetentionTarget } from './retention.targets';
+import { ReportRunRepository } from '../app-db/reports.repositories';
+import {
+  AuditRetentionTarget,
+  ReportRetentionTarget,
+  type RetentionTarget,
+} from './retention.targets';
 
 describe('nextRetentionRun (02:00 PKT = 21:00 UTC the day before)', () => {
   const next = (iso: string) => nextRetentionRun(new Date(iso)).toISOString();
@@ -166,5 +171,22 @@ describe('AuditRetentionTarget (B4.5)', () => {
       counts: { events: 5 },
     });
     expect(purge).toHaveBeenCalledWith(new Date('2025-12-09T12:00:00.000Z'), 5000);
+  });
+});
+
+describe('ReportRetentionTarget (B5.9)', () => {
+  const NOW = new Date('2026-12-09T12:00:00.000Z');
+
+  it('cuts off at report_retention_days, so setting 30 deletes files older than 30 days', async () => {
+    const purge = jest.fn(async () => 0);
+    const get = jest.fn(async () => 30);
+    const target = new ReportRetentionTarget(
+      { purge } as unknown as ReportRunRepository,
+      { get } as unknown as SystemSettingsService,
+    );
+    const out = await target.run(NOW);
+    expect(get).toHaveBeenCalledWith('report_retention_days');
+    expect(out.retentionDays).toBe(30);
+    expect(purge).toHaveBeenCalledWith(new Date('2026-11-09T12:00:00.000Z'), 50);
   });
 });

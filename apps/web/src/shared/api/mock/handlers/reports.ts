@@ -24,6 +24,7 @@ import { isFixtureMode } from '../fixtureMode';
 import { fixtureHierarchy } from '../fixtures/mockup/handlers/hierarchy';
 import { mockUser } from './auth';
 import { mockHierarchy } from './hierarchy';
+import { mockReportRetentionDays } from './security';
 import { json, type MockHandler } from './types';
 
 /**
@@ -106,7 +107,6 @@ export function mockReportModel(
  * Mock report files (B5.6b). A run is "done" on the second time its status is asked, so the status line and the poll are seen. Switch `'runfail'` makes the next runs fail; `'csvonly'` lists only CSV (as before the PDF and XLSX
  * renderers). A second user's run is seeded so a viewer's list shows only their own.
  */
-const MOCK_RETENTION_DAYS = 90;
 const OTHER_USER = 'u-someone-else';
 interface MockRun {
   dto: ReportRunDto;
@@ -151,7 +151,7 @@ const templateInfos = (): ReportTemplateInfo[] =>
       description: t.desc,
       preview: false,
       formats: switchValue() === 'csvonly' ? ['csv'] : [...REPORT_FORMATS].sort(),
-      retentionDays: MOCK_RETENTION_DAYS,
+      retentionDays: mockReportRetentionDays(),
     };
   });
 

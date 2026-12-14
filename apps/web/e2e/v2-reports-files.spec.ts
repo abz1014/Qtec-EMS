@@ -154,3 +154,20 @@ test('a reopened saved server run has no Download button; CSV and Print stay', a
   await expect(page.getByRole('button', { name: 'Print' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
 });
+
+test('the Files are kept note follows the report retention saved on the Security page (mock)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await freezeMockupClock(page);
+  await page.goto(`/setup/security?mockRole=admin&${Q}`);
+  await page.getByLabel('Keep report files (days)').fill('30');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Security settings saved.')).toBeVisible();
+  await page.goto(`/reports/demand-mdi?${Q}`);
+  await generate(page);
+  await downloadAs(page, 'CSV');
+  await page.getByRole('link', { name: 'SAVED REPORTS' }).click();
+  await expect(page.getByRole('table', { name: 'Recent files' })).toBeVisible();
+  await expect(page.getByText('Files are kept for 30 days.')).toBeVisible();
+});

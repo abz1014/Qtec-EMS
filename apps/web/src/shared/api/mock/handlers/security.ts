@@ -1,7 +1,7 @@
 import {
   SECURITY_SETTING_BOUNDS,
   SECURITY_SETTING_KEYS,
-  SYSTEM_SETTING_DEFAULTS,
+  readSystemSetting,
   SYSTEM_SETTING_SCHEMAS,
   type SecuritySettingKey,
   type SecuritySettingValues,
@@ -47,7 +47,7 @@ export function resetMockSecurity(): void {
 function dto(): SecuritySettingsDto {
   const saved = load();
   const values = Object.fromEntries(
-    SECURITY_SETTING_KEYS.map((k) => [k, k in saved ? saved[k] : SYSTEM_SETTING_DEFAULTS[k]]),
+    SECURITY_SETTING_KEYS.map((k) => [k, readSystemSetting(k, saved[k])]),
   ) as SecuritySettingValues;
   return {
     values,
@@ -88,3 +88,8 @@ export const securityHandler: MockHandler = ({ path, method, body }) => {
   store({ ...load(), ...(b as Partial<SecuritySettingValues>) });
   return json(dto());
 };
+
+/** The saved report retention (days) of the mock, for the Reports page note (B5.9). */
+export function mockReportRetentionDays(): number {
+  return readSystemSetting('report_retention_days', load().report_retention_days);
+}

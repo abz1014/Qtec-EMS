@@ -82,6 +82,7 @@ export const FIELD_LABELS: Record<SecuritySettingKey, string> = {
   lockout_minutes: 'Lockout length (minutes)',
   alarm_retention_days: 'Keep alarm history (days)',
   audit_retention_days: 'Keep audit log (days)',
+  report_retention_days: 'Keep report files (days)',
   incident_window_s: 'Grouping window (seconds)',
   incident_quiet_s: 'Quiet time to close (seconds)',
 };

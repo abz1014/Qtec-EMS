@@ -1,10 +1,11 @@
 /**
- * Security settings (rev3 G6): the admin-only `GET/PUT /settings/security` over nine of the global system
+ * Security settings (rev3 G6): the admin-only `GET/PUT /settings/security` over ten of the global system
  * settings (AD-B12). The value schemas are the ones in system-settings.ts; this file adds the DTOs and the bounds the
  * API quotes in its 400 answers and the page (B4.3b) shows next to each field.
  */
 import { z } from "zod";
 import {
+  AUDIT_RETENTION_MIN_DAYS,
   SYSTEM_SETTING_SCHEMAS,
   type SystemSettingValue,
 } from "./system-settings";
@@ -17,6 +18,7 @@ export const SECURITY_SETTING_KEYS = [
   "lockout_minutes",
   "alarm_retention_days",
   "audit_retention_days",
+  "report_retention_days",
   "incident_window_s",
   "incident_quiet_s",
 ] as const;
@@ -43,7 +45,12 @@ export const SECURITY_SETTING_BOUNDS: Record<
   lockout_threshold: { min: 3, max: 50, nullable: false },
   lockout_minutes: { min: 1, max: 1440, nullable: false },
   alarm_retention_days: { min: 1, max: 36500, nullable: false },
-  audit_retention_days: { min: 1, max: 36500, nullable: true },
+  audit_retention_days: {
+    min: AUDIT_RETENTION_MIN_DAYS,
+    max: 36500,
+    nullable: true,
+  },
+  report_retention_days: { min: 1, max: 36500, nullable: false },
   incident_window_s: { min: 1, max: 3600, nullable: false },
   incident_quiet_s: { min: 1, max: 86400, nullable: false },
 };
@@ -66,6 +73,7 @@ export const SecuritySettingsUpdateSchema = /* @__PURE__ */ z
     lockout_minutes: SYSTEM_SETTING_SCHEMAS.lockout_minutes,
     alarm_retention_days: SYSTEM_SETTING_SCHEMAS.alarm_retention_days,
     audit_retention_days: SYSTEM_SETTING_SCHEMAS.audit_retention_days,
+    report_retention_days: SYSTEM_SETTING_SCHEMAS.report_retention_days,
     incident_window_s: SYSTEM_SETTING_SCHEMAS.incident_window_s,
     incident_quiet_s: SYSTEM_SETTING_SCHEMAS.incident_quiet_s,
   })

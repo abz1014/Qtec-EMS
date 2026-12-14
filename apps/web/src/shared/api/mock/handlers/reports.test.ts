@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { REPORT_TEMPLATE_IDS, ReportModelSchema } from '@qtech-ems/contracts';
 import { reportsHandler, MOCK_REPORTS_SWITCH } from './reports';
+import { resetMockSecurity, securityHandler } from './security';
 
 const params = (template: string, extra: object = {}) => ({
   template,
@@ -48,5 +49,47 @@ describe('mock report engine (POST /reports/preview)', () => {
     expect(busy.body.message).toMatch(/already have a preview running/);
     localStorage.setItem(MOCK_REPORTS_SWITCH, 'big');
     expect((await post(params('co2')))!.status).toBe(422);
+  });
+});
+
+describe('mock GET /reports/templates retentionDays (B5.9)', () => {
+  const get = async () => {
+    const r = reportsHandler({
+      path: '/reports/templates',
+      method: 'GET',
+      body: undefined,
+      url: new URL('http://x/api/v1/reports/templates'),
+      headers: new Headers(),
+    });
+    return (await r!.json()) as { retentionDays: number }[];
+  };
+  afterEach(() => resetMockSecurity());
+
+  it('is 90 until the Security page saves another value, then follows it', async () => {
+    expect((await get()).every((t) => t.retentionDays === 90)).toBe(true);
+    securityHandler({
+      path: '/settings/security',
+      method: 'PUT',
+      body: { report_retention_days: 30 },
+      url: new URL('http://x/api/v1/settings/security'),
+      headers: new Headers(),
+    });
+    expect((await get()).every((t) => t.retentionDays === 30)).toBe(true);
+  });
+});
+
+describe('mock GET /settings/security stored values (B5.9)', () => {
+  afterEach(() => resetMockSecurity());
+
+  it('a stored audit value below the 30-day minimum reads as keep-forever (null)', async () => {
+    sessionStorage.setItem('qtech.mock.security', JSON.stringify({ audit_retention_days: 10 }));
+    const r = securityHandler({
+      path: '/settings/security',
+      method: 'GET',
+      body: undefined,
+      url: new URL('http://x/api/v1/settings/security'),
+      headers: new Headers(),
+    });
+    expect((await r!.json()).values.audit_retention_days).toBeNull();
   });
 });

@@ -21,6 +21,22 @@ describe('SecurityPage', () => {
     expect(aria(screen.getByRole('button', { name: 'Save settings' }))).toBe('true');
   });
 
+  it('shows the report files field with its hint and the audit minimum in the range', async () => {
+    wrap(backend('admin').qc, <SecurityPage />);
+    expect(await screen.findByLabelText('Keep report files (days)')).toHaveValue('90');
+    expect(
+      screen.getByText(/Report files older than this are deleted at 02:00\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^30 to 36,500 days\. Blank keeps the audit log forever/),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Keep audit log (days)'), { target: { value: '29' } });
+    expect(
+      screen.getByText('Enter a whole number from 30 to 36,500, or leave blank'),
+    ).toBeInTheDocument();
+    expect(aria(screen.getByRole('button', { name: 'Save settings' }))).toBe('true');
+  });
+
   it('saves only the changed key and reads it back', async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, <SecurityPage />);
