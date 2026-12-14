@@ -72,6 +72,9 @@ test.describe('navigation', () => {
       await expect(tiles.getByRole('link', { name: /Audit/ })).toHaveCount(
         can(role, 'audit.read') ? 1 : 0,
       );
+      await expect(tiles.getByRole('link', { name: /Security/ })).toHaveCount(
+        can(role, 'security.manage') ? 1 : 0,
+      );
       // Tariff and Weather tiles are data.read: every role sees them.
       await expect(tiles.getByRole('link', { name: /Tariff/ })).toBeVisible();
       await expect(tiles.getByRole('link', { name: /Weather location/ })).toBeVisible();
@@ -242,6 +245,16 @@ test.describe('setup: audit page (audit.read) and users (users.manage)', () => {
         await expect(page.getByText(/administrators can open this page/i)).toBeVisible();
         await expect(page.getByRole('table')).toHaveCount(0);
       }
+    });
+
+    const secure = can(role, 'security.manage');
+    test(`${role}: security page ${secure ? 'opens' : 'is closed with the reason'}`, async ({
+      page,
+    }) => {
+      await page.goto(`/setup/security?ui=v2&${at(role)}`);
+      const closed = page.getByRole('heading', { name: 'You do not have access to this page' });
+      await expect(closed).toHaveCount(secure ? 0 : 1);
+      await expect(page.getByLabel('Minimum password length')).toHaveCount(secure ? 1 : 0);
     });
 
     test(`${role}: users page ${can(role, 'users.manage') ? 'opens' : 'is closed'}`, async ({
