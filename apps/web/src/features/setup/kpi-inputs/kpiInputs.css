@@ -81,11 +81,24 @@
 
 @media (min-width: 640px) {
   .ems-v2 .kpi-nw,
+  .ems-v2 .kpi-num,
   .ems-v2 td:has(> .kpi-actions) {
     white-space: nowrap;
   }
 }
 .ems-v2 .kpi-name {
+  min-width: 140px;
   max-width: 220px;
   overflow-wrap: anywhere;
+}
+
+/* the saved line keeps its node for screen readers but takes no room while empty */
+.ems-v2 .kpi-saved:empty {
+  margin: 0;
+  height: 0;
+}
+
+/* One-line rows need about 800 px; the Tariff card's 760 px would make the table scroll sideways. */
+.ems-v2 .k2-page.kpi-page {
+  max-width: 840px;
 }

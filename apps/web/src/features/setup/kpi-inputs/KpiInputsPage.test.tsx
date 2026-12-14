@@ -156,6 +156,9 @@ describe('KpiInputsPage', () => {
     expect(within(dlg).getByTestId('kpi-replace-note')).toHaveTextContent(msg); // before saving
     fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
     expect(await within(dlg).findByRole('alert')).toHaveTextContent(msg); // the server refused
+    // the same words are not shown twice: the amber note gives way to the red alert
+    expect(within(dlg).getByTestId('kpi-replace-note')).toHaveTextContent('');
+    expect(within(dlg).getByTestId('kpi-replace-note')).not.toHaveClass('warn');
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(3);
     fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
     const rows = within(screen.getByRole('region', { name: 'KPI inputs table' })).getAllByRole(
@@ -166,7 +169,18 @@ describe('KpiInputsPage', () => {
 
   it('a save shows a short status line like the Tariff page, and Remove too', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
+    const line = screen.getByTestId('kpi-saved');
+    expect(line).toHaveAttribute('role', 'status');
+    expect(line).toBeEmptyDOMElement();
     await addProduction();
+    expect(await screen.findByText('Entry saved.')).toBeInTheDocument();
+    expect(screen.getByTestId('kpi-saved')).toBe(line); // the same node, now with text
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Production, Nov 2026' }));
+    expect(line).toBeEmptyDOMElement(); // opening Edit clears it
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    await addProduction('1300');
     expect(await screen.findByText('Entry saved.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Production, Nov 2026' }));
     fireEvent.click(

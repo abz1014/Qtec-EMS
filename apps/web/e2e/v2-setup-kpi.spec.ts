@@ -143,7 +143,7 @@ test('the table fits the 760 px card without sideways scroll, rows stay short, a
     return { over: r.scrollWidth - r.clientWidth, h: row.getBoundingClientRect().height };
   });
   expect(m.over).toBeLessThanOrEqual(0);
-  expect(m.h).toBeLessThan(70);
+  expect(m.h).toBeLessThan(48); // one line: the Value cell ("1,200 units") and the actions do not wrap
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Add entry' }).click();
   const inside = await page.evaluate(() => {

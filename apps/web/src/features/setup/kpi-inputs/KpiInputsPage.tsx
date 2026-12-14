@@ -238,10 +238,10 @@ function EntryDialog({
         </Field>
         <p
           role="status"
-          className={`kpi-note${conflict ? ' warn' : ''}`}
+          className={`kpi-note${conflict && !err ? ' warn' : ''}`}
           data-testid="kpi-replace-note"
         >
-          {conflict
+          {conflict && !err
             ? `${conflict.name} is entered per ${conflict.periodGrain}; it cannot also have a ${period.grain} entry.`
             : existing
               ? existing.periodGrain === period.grain
@@ -351,11 +351,9 @@ export function KpiInputsPage() {
             them.
           </p>
         )}
-        {saved && (
-          <p role="status" className="k2-msg ok">
-            {saved}
-          </p>
-        )}
+        <p role="status" className="k2-msg ok kpi-saved" data-testid="kpi-saved">
+          {saved ?? ''}
+        </p>
         {q.isLoading && <Skeleton height={120} />}
         {q.isError && (
           <p role="alert" className="kpi-err">
@@ -423,14 +421,20 @@ export function KpiInputsPage() {
                             <Button
                               size="sm"
                               aria-label={`Edit ${who}`}
-                              onClick={() => setModal({ kind: 'edit', entry: e })}
+                              onClick={() => {
+                                setSaved(null);
+                                setModal({ kind: 'edit', entry: e });
+                              }}
                             >
                               Edit
                             </Button>
                             <Button
                               size="sm"
                               aria-label={`Remove ${who}`}
-                              onClick={() => setModal({ kind: 'remove', entry: e })}
+                              onClick={() => {
+                                setSaved(null);
+                                setModal({ kind: 'remove', entry: e });
+                              }}
                             >
                               Remove
                             </Button>
