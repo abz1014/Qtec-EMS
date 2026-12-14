@@ -127,18 +127,67 @@ describe('KpiInputsPage', () => {
     );
   });
 
-  it('Edit locks name and unit and says how to rename', async () => {
+  it('Edit shows name, unit and period as fixed text, focuses Value and says how to rename', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     await addProduction();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Production, Nov 2026' }));
     const dlg = await screen.findByRole('dialog');
     expect(within(dlg).getByRole('heading', { name: 'Edit KPI input' })).toBeInTheDocument();
-    expect(within(dlg).getByLabelText('Name')).toHaveAttribute('readonly');
-    expect(within(dlg).getByLabelText('Unit')).toHaveAttribute('readonly');
+    expect(within(dlg).queryByLabelText('Name')).toBeNull();
+    expect(within(dlg).queryByLabelText('Unit')).toBeNull();
+    expect(within(dlg).getByText(/Name:/).textContent).toContain('Production');
+    expect(within(dlg).getByText(/Unit:/).textContent).toContain('units');
     expect(
       within(dlg).getByText(/To rename or change the unit, remove the entry and add it again\./),
     ).toBeInTheDocument();
-    expect(within(dlg).getByLabelText('Value')).not.toHaveAttribute('readonly');
+    expect(within(dlg).getByLabelText('Value')).toHaveFocus();
+  });
+
+  it('a yearly entry for a KPI that has monthly entries is warned about, refused by the server, and not stored', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <KpiInputsPage />);
+    await addProduction('1200'); // Nov 2026
+    await screen.findByRole('region', { name: 'KPI inputs table' });
+    let dlg = await fillProduction('900', { month: '10' }); // Oct 2026
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    dlg = await fillProduction('14000', { grain: 'year', year: '2026' });
+    const msg = 'Production is entered per month; it cannot also have a year entry.';
+    expect(within(dlg).getByTestId('kpi-replace-note')).toHaveTextContent(msg); // before saving
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(msg); // the server refused
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(3);
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    const rows = within(screen.getByRole('region', { name: 'KPI inputs table' })).getAllByRole(
+      'row',
+    );
+    expect(rows).toHaveLength(3); // header + Oct + Nov, no yearly row
+  });
+
+  it('a save shows a short status line like the Tariff page, and Remove too', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    await addProduction();
+    expect(await screen.findByText('Entry saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Production, Nov 2026' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }),
+    );
+    expect(await screen.findByText('Entry removed.')).toBeInTheDocument();
+  });
+
+  it('the dialog notes and errors use the page-local classes (the dialog is outside .ems-v2)', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    const dlg = await fillProduction('1200');
+    expect(within(dlg).getByTestId('kpi-replace-note')).toHaveClass('kpi-note');
+    expect(dlg.querySelector('.k2-note, .k2-msg')).toBeNull();
+  });
+
+  it('the operator tooltip and the banner say the same thing', async () => {
+    wrap(backend('operator').qc, <KpiInputsPage />);
+    const add = await screen.findByRole('button', { name: 'Add entry' });
+    const tip = document.getElementById(add.getAttribute('aria-describedby') ?? '');
+    expect(tip).toHaveTextContent('Engineers and admins can change this');
+    expect(screen.getByText('Engineers and admins can change this.')).toBeInTheDocument();
   });
 
   it('one period type per KPI: the server message shows in the dialog', async () => {

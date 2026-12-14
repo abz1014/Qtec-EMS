@@ -130,3 +130,28 @@ test('Add entry keeps its right-aligned place when it is disabled (operator)', a
   const op = await right('operator');
   expect(Math.abs(eng.gap - op.gap)).toBeLessThanOrEqual(1);
 });
+
+test('the table fits the 760 px card without sideways scroll, rows stay short, and the dialog fields stay inside at 390', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(PAGE);
+  await addProduction(page);
+  const m = await page.evaluate(() => {
+    const r = document.querySelector('.q-hscroll-body') as HTMLElement;
+    const row = document.querySelector('tbody tr') as HTMLElement;
+    return { over: r.scrollWidth - r.clientWidth, h: row.getBoundingClientRect().height };
+  });
+  expect(m.over).toBeLessThanOrEqual(0);
+  expect(m.h).toBeLessThan(70);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Add entry' }).click();
+  const inside = await page.evaluate(() => {
+    const d = document.querySelector('[role=dialog]')!.getBoundingClientRect();
+    return [...document.querySelectorAll('[role=dialog] input,[role=dialog] select')].every((e) => {
+      const b = e.getBoundingClientRect();
+      return b.left >= d.left - 0.5 && b.right <= d.right + 0.5;
+    });
+  });
+  expect(inside).toBe(true);
+});

@@ -179,7 +179,7 @@ describe('KPI inputs API on PostgreSQL (B5.7a)', () => {
   });
 
   it('one period type per id: a year entry for a monthly id is 400 with a plain message, nothing stored', async () => {
-    await put('u-engineer', { entries: [entry()] });
+    await put('u-engineer', { entries: [entry(), entry({ periodStart: DEC, value: 5 })] }); // two monthly rows
     const r = await put('u-engineer', {
       entries: [entry({ periodGrain: 'year', periodStart: '2026-01-01T00:00:00+05:00' })],
     });
@@ -187,11 +187,14 @@ describe('KPI inputs API on PostgreSQL (B5.7a)', () => {
     expect(r.body.message).toBe(
       'Production is entered per month; it cannot also have a year entry.',
     );
-    expect((await list()).body.entries).toHaveLength(1);
+    expect((await list()).body.entries).toHaveLength(2);
     expect(await audits()).toHaveLength(1);
     // removing the monthly entry in the same save frees the id for another type
     const ok = await put('u-engineer', {
-      remove: [{ id: 'production', periodStart: NOV }],
+      remove: [
+        { id: 'production', periodStart: NOV },
+        { id: 'production', periodStart: DEC },
+      ],
       entries: [entry({ periodGrain: 'year', periodStart: '2026-01-01T00:00:00+05:00' })],
     });
     expect(ok.status).toBe(200);

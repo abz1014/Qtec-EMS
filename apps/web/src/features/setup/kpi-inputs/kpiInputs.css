@@ -1,7 +1,4 @@
 /* KPI inputs page (B5.7a): the K2 card look inside the v2 setup frame. Tokens only; light theme. */
-.ems-v2 .k2-page.kpi-page {
-  max-width: 1000px;
-}
 .ems-v2 .kpi-add {
   margin-left: auto;
 }
@@ -22,7 +19,7 @@
 }
 .ems-v2 .kpi-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 6px;
 }
@@ -40,6 +37,32 @@
   flex: 1 1 120px;
   min-width: 0;
 }
+.kpi-period input,
+.kpi-period select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+/* The dialog is a portal outside .ems-v2, so it carries its own note and error styles. */
+.kpi-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.kpi-note.warn {
+  color: var(--warn-text);
+}
+/* an empty status line keeps its node (screen readers) but takes no room */
+.kpi-form > .kpi-note:empty {
+  margin-top: -12px;
+  height: 0;
+  min-height: 0;
+}
+.kpi-err {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bad-text);
+}
 .kpi-foot {
   display: flex;
   justify-content: flex-end;
@@ -54,4 +77,15 @@
   .ems-v2 .kpi-num {
     text-align: left;
   }
+}
+
+@media (min-width: 640px) {
+  .ems-v2 .kpi-nw,
+  .ems-v2 td:has(> .kpi-actions) {
+    white-space: nowrap;
+  }
+}
+.ems-v2 .kpi-name {
+  max-width: 220px;
+  overflow-wrap: anywhere;
 }

@@ -30,17 +30,20 @@ type Modal =
   | { kind: 'remove'; entry: KpiDenominator }
   | null;
 
+const EDIT_REASON = 'Engineers and admins can change this';
 const ADJ: Record<KpiPeriodGrain, string> = { day: 'daily', month: 'monthly', year: 'yearly' };
 
 function EntryDialog({
   entry,
   entries,
   onClose,
+  onSaved,
 }: {
   /** Set when editing: name, unit and value change, the period stays. */
   entry: KpiDenominator | null;
   entries: readonly KpiDenominator[];
   onClose: () => void;
+  onSaved: () => void;
 }) {
   const save = useSaveKpiInputs();
   const editing = entry !== null;
@@ -73,6 +76,17 @@ function EntryDialog({
       ? entries.find((e) => e.id === id && Date.parse(e.periodStart) === Date.parse(periodRes.iso))
       : undefined;
 
+  // the id already has entries of another period type: the server refuses the save, so say so before it
+  const conflict =
+    !editing && 'iso' in periodRes
+      ? entries.find(
+          (e) =>
+            e.id === id &&
+            e.periodGrain !== period.grain &&
+            Date.parse(e.periodStart) !== Date.parse(periodRes.iso),
+        )
+      : undefined;
+
   const onName = (v: string) => {
     setName(v);
     if (editing) return;
@@ -103,7 +117,7 @@ function EntryDialog({
           },
         ],
       },
-      { onSuccess: onClose, onError: (er) => setErr(errorText(er)) },
+      { onSuccess: onSaved, onError: (er) => setErr(errorText(er)) },
     );
   };
 
@@ -113,42 +127,48 @@ function EntryDialog({
   return (
     <Dialog open title={editing ? 'Edit KPI input' : 'Add KPI input'} onClose={onClose}>
       <form className="kpi-form" onSubmit={submit} noValidate>
-        <Field label="Name" error={submitted ? (nameErr ?? undefined) : undefined}>
-          <TextInput
-            autoComplete="off"
-            list="kpi-names"
-            maxLength={120}
-            placeholder="e.g. Production units"
-            readOnly={editing}
-            value={name}
-            onChange={(e) => onName(e.target.value)}
-          />
-        </Field>
-        <datalist id="kpi-names">
-          {names.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-        <Field label="Unit" error={submitted ? (unitErr ?? undefined) : undefined}>
-          <TextInput
-            autoComplete="off"
-            maxLength={32}
-            placeholder="e.g. units, m², tonnes"
-            readOnly={editing}
-            value={unit}
-            onChange={(e) => {
-              setUnitTouched(true);
-              setUnit(e.target.value);
-            }}
-          />
-        </Field>
+        {!editing && (
+          <>
+            <Field label="Name" error={submitted ? (nameErr ?? undefined) : undefined}>
+              <TextInput
+                autoComplete="off"
+                list="kpi-names"
+                maxLength={120}
+                placeholder="e.g. Production units"
+                value={name}
+                onChange={(e) => onName(e.target.value)}
+              />
+            </Field>
+            <datalist id="kpi-names">
+              {names.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+            <Field label="Unit" error={submitted ? (unitErr ?? undefined) : undefined}>
+              <TextInput
+                autoComplete="off"
+                maxLength={32}
+                placeholder="e.g. units, m², tonnes"
+                value={unit}
+                onChange={(e) => {
+                  setUnitTouched(true);
+                  setUnit(e.target.value);
+                }}
+              />
+            </Field>
+          </>
+        )}
         {editing ? (
           <>
             <p className="kpi-fixed">
+              Name: <b>{entry.name}</b>
+              <br />
+              Unit: <b>{entry.unit}</b>
+              <br />
               Period: <b>{periodLabel(entry.periodGrain, entry.periodStart)}</b> (
               {entry.periodGrain})
             </p>
-            <p className="k2-note">
+            <p className="kpi-note kpi-note-static">
               To rename or change the unit, remove the entry and add it again. The same goes for the
               period.
             </p>
@@ -216,15 +236,21 @@ function EntryDialog({
             onChange={(e) => setValue(e.target.value)}
           />
         </Field>
-        <p role="status" className="k2-note" data-testid="kpi-replace-note">
-          {existing
-            ? existing.periodGrain === period.grain
-              ? `This period already has ${valueLabel(existing.value)} ${existing.unit}. Saving replaces it.`
-              : `Saving replaces the ${periodLabel(existing.periodGrain, existing.periodStart)} ${ADJ[existing.periodGrain]} entry with a ${ADJ[period.grain]} one.`
-            : ''}
+        <p
+          role="status"
+          className={`kpi-note${conflict ? ' warn' : ''}`}
+          data-testid="kpi-replace-note"
+        >
+          {conflict
+            ? `${conflict.name} is entered per ${conflict.periodGrain}; it cannot also have a ${period.grain} entry.`
+            : existing
+              ? existing.periodGrain === period.grain
+                ? `This period already has ${valueLabel(existing.value)} ${existing.unit}. Saving replaces it.`
+                : `Saving replaces the ${periodLabel(existing.periodGrain, existing.periodStart)} ${ADJ[existing.periodGrain]} entry with a ${ADJ[period.grain]} one.`
+              : ''}
         </p>
         {err && (
-          <p role="alert" className="k2-msg bad">
+          <p role="alert" className="kpi-err">
             {err}
           </p>
         )}
@@ -268,7 +294,7 @@ function RemoveDialog({
           that divides by this figure shows no value for that period until you enter it again.
         </p>
         {err && (
-          <p role="alert" className="k2-msg bad">
+          <p role="alert" className="kpi-err">
             {err}
           </p>
         )}
@@ -291,6 +317,7 @@ export function KpiInputsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const rows = useMemo(() => sortEntries(q.data?.entries ?? []), [q.data]);
   const canEdit = can('settings.write');
+  const [saved, setSaved] = useState<string | null>(null);
   const close = () => setModal(null);
 
   return (
@@ -304,8 +331,11 @@ export function KpiInputsPage() {
             <Button
               size="sm"
               variant="primary"
-              disabledReason={reason ?? undefined}
-              onClick={() => setModal({ kind: 'add' })}
+              disabledReason={reason ? EDIT_REASON : undefined}
+              onClick={() => {
+                setSaved(null);
+                setModal({ kind: 'add' });
+              }}
             >
               Add entry
             </Button>
@@ -321,9 +351,14 @@ export function KpiInputsPage() {
             them.
           </p>
         )}
+        {saved && (
+          <p role="status" className="k2-msg ok">
+            {saved}
+          </p>
+        )}
         {q.isLoading && <Skeleton height={120} />}
         {q.isError && (
-          <p role="alert" className="k2-msg bad">
+          <p role="alert" className="kpi-err">
             Could not load the KPI inputs.
           </p>
         )}
@@ -363,7 +398,7 @@ export function KpiInputsPage() {
                   const who = `${e.name}, ${label}`;
                   return (
                     <tr key={`${e.id}|${e.periodStart}`}>
-                      <td className="font-semibold" data-label="Name">
+                      <td className="font-semibold kpi-name" data-label="Name">
                         {e.name}
                       </td>
                       <td data-label="Unit">{e.unit}</td>
@@ -376,8 +411,12 @@ export function KpiInputsPage() {
                       <td className="kpi-num" data-label="Value">
                         {valueLabel(e.value)} {e.unit}
                       </td>
-                      <td data-label="Entered by">{e.enteredBy ?? '—'}</td>
-                      <td data-label="Entered at (PKT)">{enteredAtLabel(e.enteredAt)}</td>
+                      <td className="kpi-nw" data-label="Entered by">
+                        {e.enteredBy ?? '—'}
+                      </td>
+                      <td className="kpi-nw" data-label="Entered at (PKT)">
+                        {enteredAtLabel(e.enteredAt)}
+                      </td>
                       {canEdit && (
                         <td>
                           <div className="kpi-actions">
@@ -406,14 +445,35 @@ export function KpiInputsPage() {
           </HScroll>
         )}
       </section>
-      {modal?.kind === 'add' && <EntryDialog entry={null} entries={rows} onClose={close} />}
-      {modal?.kind === 'edit' && <EntryDialog entry={modal.entry} entries={rows} onClose={close} />}
+      {modal?.kind === 'add' && (
+        <EntryDialog
+          entry={null}
+          entries={rows}
+          onClose={close}
+          onSaved={() => {
+            close();
+            setSaved('Entry saved.');
+          }}
+        />
+      )}
+      {modal?.kind === 'edit' && (
+        <EntryDialog
+          entry={modal.entry}
+          entries={rows}
+          onClose={close}
+          onSaved={() => {
+            close();
+            setSaved('Entry saved.');
+          }}
+        />
+      )}
       {modal?.kind === 'remove' && (
         <RemoveDialog
           entry={modal.entry}
           onClose={close}
           onDone={() => {
             close();
+            setSaved('Entry removed.');
             // the row (and its Remove button) is gone: put focus on the page heading, not on the page body
             window.setTimeout(() => heading.current?.focus(), 0);
           }}
