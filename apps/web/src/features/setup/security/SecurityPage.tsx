@@ -198,7 +198,7 @@ function SecurityForm_({ dto }: { dto: SecuritySettingsDto }) {
         {!ro && (
           <Button
             stableTree
-            disabledReason={!differs || save.isPending ? 'No changes to discard' : ''}
+            disabledReason={save.isPending ? 'Saving' : !differs ? 'No changes to discard' : ''}
             onClick={() => {
               setForm(toForm(loaded));
               setOk('');

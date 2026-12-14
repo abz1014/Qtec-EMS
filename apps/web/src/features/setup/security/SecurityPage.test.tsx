@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SECURITY_SETTING_BOUNDS, SYSTEM_SETTING_DEFAULTS } from '@qtech-ems/contracts';
 import { backend, wrap } from '../testBackend';
@@ -6,6 +6,8 @@ import { SecurityPage } from './SecurityPage';
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Lets any request the click or submit started reach the fetch stub before the test asserts. */
+const settled = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
 const aria = (el: HTMLElement) => el.getAttribute('aria-disabled');
 
 describe('SecurityPage', () => {
@@ -45,6 +47,7 @@ describe('SecurityPage', () => {
     const save = screen.getByRole('button', { name: 'Save settings' });
     expect(aria(save)).toBe('true');
     fireEvent.click(save);
+    await settled();
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
@@ -146,6 +149,7 @@ describe('SecurityPage', () => {
       target: { value: '2' },
     });
     fireEvent.submit(screen.getByLabelText('Minimum password length').closest('form')!);
+    await settled();
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
