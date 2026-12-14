@@ -77,3 +77,19 @@ describe('mock GET /reports/templates retentionDays (B5.9)', () => {
     expect((await get()).every((t) => t.retentionDays === 30)).toBe(true);
   });
 });
+
+describe('mock GET /settings/security stored values (B5.9)', () => {
+  afterEach(() => resetMockSecurity());
+
+  it('a stored audit value below the 30-day minimum reads as keep-forever (null)', async () => {
+    sessionStorage.setItem('qtech.mock.security', JSON.stringify({ audit_retention_days: 10 }));
+    const r = securityHandler({
+      path: '/settings/security',
+      method: 'GET',
+      body: undefined,
+      url: new URL('http://x/api/v1/settings/security'),
+      headers: new Headers(),
+    });
+    expect((await r!.json()).values.audit_retention_days).toBeNull();
+  });
+});
