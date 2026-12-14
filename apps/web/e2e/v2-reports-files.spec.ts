@@ -70,6 +70,12 @@ test('Recent files is axe-clean on a narrow screen', async ({ page }) => {
   await page.getByRole('link', { name: 'SAVED REPORTS' }).click();
   await expect(page.getByRole('table', { name: 'Recent files' })).toBeVisible();
   await clean(page, 'recent files 390');
+  // each file is a block: Download is in the viewport and the card does not scroll sideways
+  const dl = page.getByRole('button', { name: `Download ${FILE}.xlsx` });
+  await dl.scrollIntoViewIfNeeded();
+  await expect(dl).toBeInViewport({ ratio: 0.95 });
+  const wrap = page.getByRole('group', { name: 'Recent files, scrollable' });
+  expect(await wrap.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
 
 test('a failed file shows its error in the status line and in Recent files', async ({ page }) => {
@@ -132,4 +138,19 @@ test('no template or saved run carries the Preview badge', async ({ page }) => {
   await page.goto(`/saved-reports?${Q}`);
   await expect(page.getByRole('table', { name: 'Saved reports' })).toBeVisible();
   await expect(page.locator('.g-badge')).toHaveCount(0);
+});
+
+test('a reopened saved server run has no Download button; CSV and Print stay', async ({ page }) => {
+  await open(page, '/reports/demand-mdi');
+  await generate(page);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Saved to Saved Reports.' }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'SAVED REPORTS' }).click();
+  await page.getByRole('row', { name: /Demand \/ MDI - Last 30 Days/ }).click();
+  await expect(page.getByRole('article', { name: 'Demand / MDI Report' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Print' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
 });

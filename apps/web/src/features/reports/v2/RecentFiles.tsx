@@ -50,7 +50,10 @@ export function RecentFiles() {
     return (
       <section className="rep-files" aria-label="Recent files">
         <div className="rep-error" role="alert">
-          Recent files could not be loaded.
+          Recent files could not be loaded.{' '}
+          <button type="button" className="btn-ghost" onClick={() => void runs.refetch()}>
+            Try again
+          </button>
         </div>
       </section>
     );
@@ -100,20 +103,20 @@ export function RecentFiles() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td>
+                <td data-label="Name">
                   <b>{r.fileName ?? templateById(r.template)?.title ?? r.template}</b>
                 </td>
-                <td>{FORMAT_SHORT[r.format]}</td>
-                <td>
+                <td data-label="Format">{FORMAT_SHORT[r.format]}</td>
+                <td data-label="Status" className={`rep-st rep-st-${r.status}`}>
                   {STATUS_TEXT[r.status]}
                   {r.status === 'failed' && r.error ? (
                     <span className="rep-bad">: {r.error}</span>
                   ) : null}
                 </td>
-                <td>{r.requestedByName ?? '—'}</td>
-                <td>{dateTimeText(Date.parse(r.requestedAt))}</td>
-                <td>{r.status === 'done' ? sizeText(r.fileSize) : '—'}</td>
-                <td>
+                <td data-label="Requested by">{r.requestedByName ?? '—'}</td>
+                <td data-label="Requested at (PKT)">{dateTimeText(Date.parse(r.requestedAt))}</td>
+                <td data-label="Size">{r.status === 'done' ? sizeText(r.fileSize) : '—'}</td>
+                <td data-label="Download">
                   {r.status === 'done' ? (
                     <button
                       type="button"

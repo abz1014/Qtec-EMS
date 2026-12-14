@@ -44,8 +44,10 @@ export function DownloadMenu({
       className="rep-dl"
       ref={root}
       onBlur={(e) => {
-        // focus left the whole control (Tab away): close without stealing focus back
-        if (open && !root.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+        // Focus moved to another element outside the control (Tab away). A null target is not "away": Safari and
+        // Firefox on Mac do not focus a button on click, and the outside-mousedown handler covers real clicks.
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !root.current?.contains(to)) setOpen(false);
       }}
       onKeyDown={(e) => {
         if (!open) return;
@@ -74,8 +76,10 @@ export function DownloadMenu({
         className="btn-ghost"
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={busy}
-        onClick={() => setOpen((o) => !o)}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) setOpen((o) => !o);
+        }}
       >
         Download
       </button>

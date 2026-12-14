@@ -72,3 +72,27 @@ describe('DownloadMenu keyboard', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 });
+
+describe('DownloadMenu touch and busy', () => {
+  it('a blur with no related target (Safari tap) does not close the menu before the pick', () => {
+    const pick = vi.fn();
+    render(<DownloadMenu formats={['pdf', 'csv']} busy={false} onPick={pick} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    const item = screen.getByRole('menuitem', { name: 'PDF (A4)' });
+    fireEvent.blur(screen.getAllByRole('menuitem')[0]!, { relatedTarget: null });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.click(item);
+    expect(pick).toHaveBeenCalledWith('pdf');
+  });
+
+  it('while busy the button stays focusable (aria-disabled) and a click does nothing', () => {
+    render(<DownloadMenu formats={['pdf']} busy onPick={() => {}} />);
+    const b = screen.getByRole('button', { name: 'Download' });
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect((b as HTMLButtonElement).disabled).toBe(false);
+    b.focus();
+    fireEvent.click(b);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+});
