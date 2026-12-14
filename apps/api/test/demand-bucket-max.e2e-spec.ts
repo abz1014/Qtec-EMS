@@ -71,7 +71,10 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
       );
       const setMax = (device: string, key: string, minute: number, max: number, nGood = 6) =>
         c.query(
-          `UPDATE sample_1m s SET max = $4, avg = CASE WHEN $5::integer = 0 THEN NULL ELSE $4 END, min = $4, n_good = $5
+          `UPDATE sample_1m s SET max = CASE WHEN $5::integer = 0 THEN NULL ELSE $4::double precision END,
+                              avg = CASE WHEN $5::integer = 0 THEN NULL ELSE $4::double precision END,
+                              min = CASE WHEN $5::integer = 0 THEN NULL ELSE $4::double precision END,
+                              n_good = $5::integer
              FROM tag t WHERE s.tag_id = t.id AND t.device_id = $1 AND t.key = $2
               AND s.bucket = ${t0} + $3::integer * INTERVAL '1 minute'`,
           [device, key, minute, max, nGood],
@@ -83,13 +86,13 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
               AND s.bucket < ${t0} + $4::integer * INTERVAL '1 minute'`,
           [device, key, fromMin, toMin],
         );
-      // tie inside hour 1 of day 0: the earlier minute wins
-      await setMax('dm-a', 'p_dmd_present', 65, 999);
-      await setMax('dm-a', 'p_dmd_present', 70, 999);
+      // tie inside hour 4 of day 0: the earlier minute wins
+      await setMax('dm-a', 'p_dmd_present', 245, 999);
+      await setMax('dm-a', 'p_dmd_present', 250, 999);
       // exactly on the 02:00 boundary (minute 120) and just before it (119)
       await setMax('dm-a', 'p_dmd_present', 119, 1400);
       await setMax('dm-a', 'p_dmd_present', 120, 1500);
-      // a row with no good sample is ignored, however large
+      // a row with no good sample (null max by the table's check) is ignored
       await setMax('dm-a', 'p_dmd_present', 130, 5000, 0);
       // a gap hour (03:00 to 04:00) and a whole day (day 3) without data
       await noData('dm-a', 'p_dmd_present', 180, 240);
@@ -187,11 +190,12 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
     const hourly = windowSets['hourly, day 0']!;
     const [a] = await stats.bucketMax(['dm-a'], KEYS, hourly);
     const present = (i: number) => a![i]!.find((e) => e.key === 'p_dmd_present')!;
-    // tie: minute 65 (01:05), not 70
-    expect(present(1).max).toBe(999);
-    expect(present(1).maxAt).toBe(new Date(D0 + 65 * 60_000).toISOString());
+    // tie: minute 245 (04:05), not 250
+    expect(present(4).max).toBe(999);
+    expect(present(4).maxAt).toBe(new Date(D0 + 245 * 60_000).toISOString());
     // boundary: 02:00 belongs to the window that starts at 02:00, 01:59 to the one before
-    expect(present(1).max).toBe(999);
+    expect(present(1).max).toBe(1400);
+    expect(present(1).maxAt).toBe(new Date(D0 + 119 * 60_000).toISOString());
     expect(present(2).max).toBe(1500);
     expect(present(2).maxAt).toBe(new Date(D0 + 120 * 60_000).toISOString());
     // the n_good = 0 row (5000) is ignored
