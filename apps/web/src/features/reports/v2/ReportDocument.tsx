@@ -113,7 +113,13 @@ export function ReportDocument({
   meta: ReportMeta;
   view: ReportView;
   /** Buttons left to right: `back` first, then Save (optional), Export CSV and Print. */
-  toolbar: { back?: { label: string; onClick: () => void }; save?: ReactNode; onCsv: () => void };
+  toolbar: {
+    back?: { label: string; onClick: () => void };
+    save?: ReactNode;
+    onCsv: () => void;
+    /** Server files (B5.6b): the status line comes before Export CSV, the Download menu after it. */
+    files?: { status: ReactNode; menu: ReactNode };
+  };
   above?: ReactNode;
 }) {
   const title = `${meta.title} Report`;
@@ -128,9 +134,11 @@ export function ReportDocument({
         )}
         <span className="rep-spacer" />
         {toolbar.save}
+        {toolbar.files?.status}
         <button type="button" className="btn-ghost" onClick={toolbar.onCsv}>
           Export CSV
         </button>
+        {toolbar.files?.menu}
         <button type="button" className="rep-primary" onClick={() => window.print()}>
           Print
         </button>

@@ -221,7 +221,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------------------------------------ templates
 
-  templates(): ReportTemplateInfo[] {
+  templates(retentionDays: number): ReportTemplateInfo[] {
     const formats = (Object.keys(RENDERERS) as ReportFormat[]).sort();
     return REPORT_TEMPLATE_IDS.map((id) => ({
       id,
@@ -229,6 +229,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       description: this.registry[id].description,
       preview: REPORT_PREVIEW_TEMPLATES.includes(id),
       formats,
+      retentionDays,
     }));
   }
 

@@ -323,7 +323,7 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
       expect(err).toBeInstanceOf(UnprocessableEntityException);
       expect((err as Error).message).toBe('This format is not available');
     }
-    expect(svc.templates().every((t) => t.formats.join() === 'csv')).toBe(true);
+    expect(svc.templates(90).every((t) => t.formats.join() === 'csv')).toBe(true);
   });
 
   it('the restart sweep fails queued and running runs when the module starts', async () => {
@@ -620,7 +620,10 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     const r = await call('viewerA', 'GET', '/reports/templates');
     expect(r.status).toBe(200);
     expect(r.body.map((t: { id: string }) => t.id)).toEqual([...REPORT_TEMPLATE_IDS]);
-    for (const t of r.body) expect(t.formats).toEqual(['csv']);
+    for (const t of r.body) {
+      expect(t.formats).toEqual(['csv']);
+      expect(t.retentionDays).toBe(90);
+    }
   });
 
   it('a viewer runs and downloads their own run; the file headers carry the server-made name', async () => {
