@@ -993,8 +993,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** True when the queue drained within `ms` (0 = only if it is already empty). */
   async drainedWithin(ms: number): Promise<boolean> {
+    if (ms <= 0) return this.queue.length === 0 && !this.draining;
+    const started = Date.now();
     await this.flush(ms);
-    return this.queue.length === 0 && !this.draining;
+    return Date.now() - started < ms;
   }
 
   /** Clears the shelf of a live alarm for an operator. False when it was not shelved (nothing changes). */

@@ -254,8 +254,14 @@ describe('GET /incidents/:id/alarms (postgres)', () => {
   });
 
   it('an unknown or malformed incident id is 404', async () => {
-    expect((await get('u-viewer', `/incidents/${randomUUID()}/alarms`)).status).toBe(404);
-    expect((await get('u-viewer', '/incidents/not-a-uuid/alarms')).status).toBe(404);
+    // the message tells the route's own 404 from the router's "Cannot GET" (so the test fails on main)
+    const unknown = randomUUID();
+    const r = await get('u-viewer', `/incidents/${unknown}/alarms`);
+    expect(r.status).toBe(404);
+    expect(r.body.message).toBe(`incident "${unknown}" not found`);
+    const bad = await get('u-viewer', '/incidents/not-a-uuid/alarms');
+    expect(bad.status).toBe(404);
+    expect(bad.body.message).not.toContain('Cannot GET');
   });
 
   it('without a session it is 401', async () => {
