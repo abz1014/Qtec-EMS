@@ -1,12 +1,45 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import type { AlarmRuleDoc } from '@qtech-ems/contracts';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import {
+  RULE_PREVIEW_DAYS,
+  type AlarmRuleDoc,
+  type AlarmRulePreviewDto,
+} from '@qtech-ems/contracts';
 import { Button } from '@/design';
+import { errorText } from '@/features/account/errors';
+import { api } from '@/shared/api/client';
 import { ANY_TAG, useScopedTags, type HierarchyIndex } from '@/shared/hierarchy';
 import { RuleFields } from './RuleFields';
 import { formToDoc, type FormErrors, type RuleForm as RuleFormState } from './ruleDocForm';
 import { scopeDeviceIds } from './ruleScope';
 
 export type RuleNote = { ok: boolean; text: string; conflict?: boolean } | null;
+
+/** "N alarms would have been raised in the last 7 days" (the preview headline). */
+export const previewHeadline = (count: number) =>
+  `${count} ${count === 1 ? 'alarm' : 'alarms'} would have been raised in the last ${RULE_PREVIEW_DAYS} days`;
+
+/** Result of "Preview (last 7 days)": the headline, the meters with pick-ups, and what the estimate leaves out. */
+function PreviewResult({ p }: { p: AlarmRulePreviewDto }) {
+  return (
+    <div data-preview className="grid gap-1 text-sm">
+      <p className="m-0 font-medium text-ink">{previewHeadline(p.count)}.</p>
+      {p.perDevice.length > 0 && (
+        <ul className="m-0 grid min-w-0 gap-0.5 pl-5 text-muted">
+          {p.perDevice.map((d) => (
+            <li key={d.deviceId} className="min-w-0 break-words [overflow-wrap:anywhere]">
+              {d.deviceName ?? d.deviceId}: {d.count}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="m-0 break-words text-xs text-muted">
+        {p.devicesEvaluated} {p.devicesEvaluated === 1 ? 'meter' : 'meters'} checked.{' '}
+        {p.approximations}
+      </p>
+    </div>
+  );
+}
 
 /**
  * The form of one rule document, for creating and for editing. It holds the typed text, shows the field problems
@@ -64,8 +97,26 @@ export function RuleForm({
   const dirty = mode === 'create' || JSON.stringify(form) !== JSON.stringify(initial);
   const firstError = Object.values(errors)[0] ?? null;
   const reason = readOnly ?? firstError ?? (dirty ? null : 'No changes to save');
+  // Preview is a dry run of the rule as typed: any edit makes the last answer stale. Hidden when the user cannot write rules.
+  // The request in flight is cancelled when the form changes, a new preview starts or the form goes away, so the
+  // API (one preview at a time) never answers 429 to a request this form has already thrown away.
+  const abortPreview = useRef<AbortController | null>(null);
+  const cancelPreview = () => {
+    abortPreview.current?.abort();
+    abortPreview.current = null;
+  };
+  useEffect(() => cancelPreview, []);
+  const preview = useMutation({
+    mutationFn: (doc: AlarmRuleDoc) => {
+      const ac = new AbortController();
+      abortPreview.current = ac;
+      return api.previewAlarmRule(doc, ac.signal);
+    },
+  });
   const change = (next: RuleFormState) => {
     onTouch();
+    cancelPreview();
+    preview.reset();
     setForm(next);
   };
   const submit = (e: FormEvent) => {
@@ -95,6 +146,17 @@ export function RuleForm({
           {errors['form']}
         </p>
       )}
+      {preview.isError && (
+        <p role="alert" className="m-0 text-sm text-bad-text">
+          {errorText(preview.error)}
+        </p>
+      )}
+      {/* Always in the page, so a screen reader announces the result when it is put in. */}
+      {!readOnly && (
+        <div role="status" data-preview-live>
+          {preview.data && <PreviewResult p={preview.data} />}
+        </div>
+      )}
       {note && (
         <p
           role={note.ok ? 'status' : 'alert'}
@@ -115,6 +177,24 @@ export function RuleForm({
         >
           {pending ? 'Saving...' : mode === 'create' ? 'Add rule' : 'Save rule'}
         </Button>
+        {!readOnly && (
+          <Button
+            type="button"
+            size="sm"
+            aria-label={`${preview.isPending ? 'Previewing...' : `Preview (last ${RULE_PREVIEW_DAYS} days)`}: ${label}`}
+            aria-disabled={preview.isPending || undefined}
+            disabledReason={firstError ?? undefined}
+            onClick={() => {
+              if (preview.isPending) return;
+              setShow(true);
+              if (!built.ok || unknownTag) return;
+              cancelPreview();
+              preview.mutate(built.doc);
+            }}
+          >
+            {preview.isPending ? 'Previewing...' : `Preview (last ${RULE_PREVIEW_DAYS} days)`}
+          </Button>
+        )}
         {actions}
       </div>
     </form>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import './tariff/setupCard.css';
 
 /**
@@ -10,23 +10,34 @@ export function PageHead({
   title,
   extra,
   legacyRow,
+  headingRef,
 }: {
   v2?: boolean;
   title: string;
   extra?: ReactNode;
   /** Class of the legacy row wrapper (v1 only). */
   legacyRow?: string;
+  /** Makes the h1 focusable by the page (focus lands on it after a delete). */
+  headingRef?: Ref<HTMLHeadingElement>;
 }) {
   if (v2)
     return (
       <div className="k2-head su-head">
-        <h1 className="k2-title">{title}</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="k2-title">
+          {title}
+        </h1>
         {extra}
       </div>
     );
   return (
     <div className={legacyRow}>
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1
+        ref={headingRef}
+        tabIndex={headingRef ? -1 : undefined}
+        className="text-2xl font-semibold tracking-tight"
+      >
+        {title}
+      </h1>
       {extra}
     </div>
   );

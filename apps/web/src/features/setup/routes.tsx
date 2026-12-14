@@ -16,8 +16,7 @@ const SetupLayout = lazyPage(() => import('./SetupLayout'), 'SetupLayout', ['/se
 
 /**
  * Setup activity. In v1 every sub-page shares `SetupLayout` (sub-navigation). In the redesign each page is a
- * v2 entry in `V2Entry.tsx` and brings its own frame (X4.5a); `/setup/alarms` is a stub that still renders
- * `SetupLayout` until X4.5b. The v1 screens stay as the `v1` side of each switch until the v1 retirement.
+ * v2 entry in `V2Entry.tsx` and brings its own frame (X4.5a, X4.5b). The v1 screens stay as the `v1` side of each switch until the v1 retirement.
  */
 export const setupRoutes: RouteObject[] = [
   {

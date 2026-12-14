@@ -2,6 +2,9 @@ import {
   ALARM_KIND_INFO,
   AlarmRuleDocSchema,
   AlarmRulePatchSchema,
+  RULE_PREVIEW_DAYS,
+  RULE_PREVIEW_TYPES,
+  type AlarmRulePreviewDto,
   incomerDeviceIds,
   type AlarmRuleV2Dto,
   type HierarchyResponse,
@@ -182,6 +185,58 @@ function allRules(): AlarmRuleV2Dto[] {
   return [...mockRuleDocs(), ...w5, ...builtIn].map(present);
 }
 
+/** The API's 422 text for a rule type that cannot be previewed (`alarm-rules.preview.ts`). */
+export const PREVIEW_UNSUPPORTED = 'Preview is not available for this rule type';
+const DAY_MS = 86_400_000;
+
+/** Live meters a previewed rule covers: its chosen meters, the meters below its node, or every live meter. */
+function previewDevices(doc: {
+  scope: { kind: string; id?: string; ids?: string[] };
+}): { id: string; name: string }[] {
+  const h = currentHierarchy();
+  const idx = indexHierarchy(h);
+  const names = new Map(
+    h.nodes.flatMap((n) => (n.deviceId ? [[n.deviceId, n.name] as const] : [])),
+  );
+  const live = (id: string) => names.has(id) && !idx.retiredDeviceIds.has(id);
+  const ids =
+    doc.scope.kind === 'devices'
+      ? (doc.scope.ids ?? [])
+      : [...meterIdsUnder(h, doc.scope.kind === 'node' ? (doc.scope.id ?? null) : null)];
+  return ids.filter(live).map((id) => ({ id, name: names.get(id)! }));
+}
+
+/**
+ * POST /alarms/rules/preview. The mock cannot read history, so the counts are fixed samples (4, 2, 1 pick-ups on
+ * the first three meters in scope); the status codes and texts are the API's: 400 for a bad document, 422 for a
+ * type that cannot be previewed.
+ */
+function previewRule(body: unknown) {
+  const parsed = AlarmRuleDocSchema.safeParse(body);
+  if (!parsed.success) return bad(formatIssues(parsed.error));
+  const d = parsed.data;
+  if (!(RULE_PREVIEW_TYPES as readonly string[]).includes(d.type))
+    return bad(PREVIEW_UNSUPPORTED, 422);
+  const devs = previewDevices(d as never).slice(0, 3);
+  const perDevice = devs.map((v, i) => ({
+    deviceId: v.id,
+    deviceName: v.name,
+    count: [4, 2, 1][i]!,
+  }));
+  const to = new Date();
+  const out: AlarmRulePreviewDto = {
+    count: perDevice.reduce((n, p) => n + p.count, 0),
+    perDevice,
+    from: new Date(to.getTime() - RULE_PREVIEW_DAYS * DAY_MS).toISOString(),
+    to: to.toISOString(),
+    devicesEvaluated: previewDevices(d as never).length,
+    estimate: true,
+    approximations:
+      'Estimate from 1-minute min/max history, not the live engine: a minute stands for its readings, the deadband and delays are applied to whole minutes, and a minute without a good reading ends an alarm.',
+  };
+  return json(out);
+}
+
 const nodeOfScope = (doc: { scope: { kind: string; id?: string } }): string | null =>
   doc.scope.kind === 'node' ? (doc.scope.id ?? null) : null;
 
@@ -223,6 +278,7 @@ export const alarmRuleDocsHandler: MockHandler = ({ path, method, url, body, hea
     setMockRuleDocs([...mockRuleDocs(), rule]);
     return json(present(rule), 201);
   }
+  if (path === '/alarms/rules/preview' && method === 'POST') return previewRule(body);
   const one = /^\/alarms\/rules\/([^/]+)$/.exec(path);
   if (!one) return undefined;
   const id = decodeURIComponent(one[1]!);

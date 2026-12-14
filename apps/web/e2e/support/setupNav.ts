@@ -12,11 +12,6 @@ const HOME_CONTROL = {
  * Setup home, then the home control opens the page. (The mock API lives in the page, so no reload.)
  */
 export async function goSetupPage(page: Page, to: keyof typeof HOME_CONTROL) {
-  const legacy = page.getByRole('navigation', { name: 'Setup', exact: true });
-  // The alarm-rules stub still has the legacy sub-navigation; every other page has the v2 breadcrumb.
-  if (await legacy.count()) {
-    await legacy.getByRole('link', { name: 'Hierarchy' }).click();
-  }
   await page
     .getByRole('navigation', { name: 'Breadcrumb' })
     .getByRole('link', { name: 'Setup' })
