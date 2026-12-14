@@ -4,7 +4,7 @@ import { settle, watchPage } from './support/watch';
 import { freezeMockupClock } from './support/clock';
 import { goSetupPage } from './support/setupNav';
 
-// No v2 page for alarm rules yet (R13): it renders inside the v2 shell.
+// The alarm rules page renders in the v2 setup frame (X4.5b).
 test.use({ ui: 'v2' });
 
 /**

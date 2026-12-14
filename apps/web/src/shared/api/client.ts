@@ -5,6 +5,7 @@ import type {
   AlarmRuleCreate,
   AlarmRulePatch,
   AlarmRuleV2Dto,
+  AlarmRulePreviewDto,
   AlarmRulesV2Response,
   AlarmRuleUpdate,
   AlarmRulesResponse,
@@ -298,6 +299,12 @@ export const api = {
   /** A rule document (`type: 'demand_mdi'` and `source` for a demand rule). 400 names a bad pinned meter. */
   createAlarmRuleDoc: (doc: unknown) =>
     request<AlarmRuleV2Dto>('/alarms/rules', undefined, send('POST', doc)),
+  /** Dry run of a rule document over the last 7 days (engineer). 422 for a rule type that cannot be previewed. */
+  previewAlarmRule: (doc: unknown, signal?: AbortSignal) =>
+    request<AlarmRulePreviewDto>('/alarms/rules/preview', undefined, {
+      ...send('POST', doc),
+      signal,
+    }),
   /** Replaces the document of a document rule; `revision` goes in If-Match. */
   replaceAlarmRuleDoc: (id: string, doc: unknown, revision: number) =>
     request<AlarmRuleV2Dto>(`/alarms/rules/${enc(id)}`, undefined, {

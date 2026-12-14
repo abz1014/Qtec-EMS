@@ -25,6 +25,7 @@ import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DemandRulesSection, UnresolvedLine, withoutNote } from './DemandRules';
 import { DeleteRuleButton } from './DeleteRuleButton';
 import { RuleDocsSection } from './RuleDocs';
+import { PageHead } from '../v2/PageHead';
 import '../setup.css';
 
 /** Plain-language label, unit and hint of every rule parameter. */
@@ -424,7 +425,7 @@ function AddRule({
   );
 }
 
-export function AlarmRulesPage() {
+export function AlarmRulesPage({ v2 = false }: { v2?: boolean } = {}) {
   const { site, siteId, isLoading } = useActiveSite();
   const q = useAlarmRules(siteId);
   const all = useAlarmRulesAll(siteId);
@@ -460,13 +461,20 @@ export function AlarmRulesPage() {
   );
   const mdi = settings.data?.contractMdiKw;
   return (
-    <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 ref={top} tabIndex={-1} className="text-2xl font-semibold tracking-tight">
-          Alarm rules
-        </h1>
-        {site && <span className="text-sm text-muted">{site.name}</span>}
-      </div>
+    <div
+      className={
+        v2
+          ? 'grid grid-cols-[minmax(0,1fr)] gap-4'
+          : 'grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 pt-4'
+      }
+    >
+      <PageHead
+        v2={v2}
+        title="Alarm rules"
+        legacyRow="flex flex-wrap items-baseline gap-x-3 gap-y-1"
+        extra={site && <span className="text-sm text-muted">{site.name}</span>}
+        headingRef={top}
+      />
       <p className="m-0 text-sm text-muted">
         These limits are checked on every meter's live readings. Leave a value empty to use the
         meter's template (or a standard default). Contract maximum demand is{' '}

@@ -4,12 +4,10 @@ import { freezeMockupClock } from './support/clock';
 import { settle } from './support/watch';
 
 /**
- * Group (b) setup pages in the v2 setup frame (X4.5a): Hierarchy, Site settings, Users and My account. Each has
+ * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Site settings, Alarm rules, Users and My account. Each has
  * no legacy sub-navigation, shows the v2 setup breadcrumb, keeps its h1, passes axe at the two reference sizes
- * and never scrolls the page sideways. Hierarchy, Site settings and My account also run as an engineer and a
- * viewer, so the read-only states are axe-checked; Users and Security need an administrator. Alarm rules is
- * still the legacy-frame stub until X4.5b, so it keeps the old checks (inside the v2 shell, h1, axe, no
- * sideways scroll). Security here only checks the role gate; B4.3b fills the page.
+ * and never scrolls the page sideways. Hierarchy, Site settings, Alarm rules and My account also run as an engineer and a
+ * viewer, so the read-only states are axe-checked; Users and Security need an administrator. Security here only checks the role gate; B4.3b fills the page.
  */
 test.use({ ui: 'v2' });
 
@@ -17,6 +15,7 @@ type Role = 'admin' | 'engineer' | 'viewer';
 const PAGES: [path: string, heading: string, crumb: string, roles: Role[]][] = [
   ['/setup/hierarchy', 'Hierarchy', 'Hierarchy', ['admin', 'engineer', 'viewer']],
   ['/setup/settings', 'Site settings', 'Site settings', ['admin', 'engineer', 'viewer']],
+  ['/setup/alarms', 'Alarm rules', 'Alarm rules', ['admin', 'engineer', 'viewer']],
   ['/setup/users', 'Users', 'Users', ['admin']],
   ['/account', 'My account', 'My account', ['admin', 'engineer', 'viewer']],
 ];
@@ -88,17 +87,6 @@ for (const size of SIZES) {
       await expect(page.getByLabel(rating)).toBeVisible();
       await expectClean(page, `hierarchy ${String(name)}`);
     }
-  });
-}
-
-for (const size of SIZES) {
-  test(`/setup/alarms keeps the legacy frame inside the v2 shell at ${size.width}x${size.height}`, async ({
-    page,
-  }) => {
-    await open(page, '/setup/alarms', size);
-    await expect(page.locator('.ems-v2')).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1, name: 'Alarm rules' })).toBeVisible();
-    await expectClean(page, '/setup/alarms');
   });
 }
 

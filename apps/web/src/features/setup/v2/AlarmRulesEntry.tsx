@@ -1,14 +1,11 @@
 import { AlarmRulesPage } from '../alarms/AlarmRulesPage';
-import { SetupLayout } from '../SetupLayout';
+import { SetupFrame } from './SetupFrame';
 
-/**
- * Setup > Alarm rules. A stub until X4.5b: the existing page inside the legacy `SetupLayout` (sub-navigation),
- * so the page looks and behaves as before.
- */
+/** Setup > Alarm rules in the v2 setup frame (X4.5b). */
 export function AlarmRulesEntry() {
   return (
-    <SetupLayout>
-      <AlarmRulesPage />
-    </SetupLayout>
+    <SetupFrame page="Alarm rules" size="wide">
+      <AlarmRulesPage v2 />
+    </SetupFrame>
   );
 }

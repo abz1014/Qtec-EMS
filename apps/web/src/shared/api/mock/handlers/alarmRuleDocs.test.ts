@@ -148,3 +148,49 @@ describe('mock alarm rule documents match the API', () => {
     expect(node.body['message']).toBe(`pinned meter "${id}" is not under the rule node`);
   });
 });
+
+describe('mock rule preview matches the API texts (X4.5b)', () => {
+  const doc = (over: Record<string, unknown>) => ({
+    schemaVersion: 1,
+    siteId: 'site1',
+    name: 'R',
+    enabled: true,
+    priority: 'medium',
+    scope: { kind: 'all' },
+    ...over,
+  });
+  const threshold = doc({
+    type: 'threshold',
+    delayOnS: 0,
+    delayOffS: 0,
+    tagKey: 'v_an',
+    levels: { hi: { setpoint: 240, priority: 'medium' } },
+  });
+
+  it('a threshold rule answers 200 with a count that is the sum of the meters', async () => {
+    const r = await call('POST', '/alarms/rules/preview', threshold);
+    expect(r.status).toBe(200);
+    const per = r.body['perDevice'] as { count: number }[];
+    expect(r.body['count']).toBe(per.reduce((n, p) => n + p.count, 0));
+    expect(r.body['estimate']).toBe(true);
+  });
+
+  it('a stale rule is a 422 with the API text, a bad document a 400 in formatIssues form', async () => {
+    const stale = await call(
+      'POST',
+      '/alarms/rules/preview',
+      doc({ type: 'stale', tagKey: 'p_total', maxAgeS: 60 }),
+    );
+    expect(stale.status).toBe(422);
+    expect(stale.body['message']).toBe('Preview is not available for this rule type');
+    const badDoc = await call('POST', '/alarms/rules/preview', { type: 'threshold' });
+    expect(badDoc.status).toBe(400);
+    expect(String(badDoc.body['message'])).toMatch(/^[\w.]+: /);
+  });
+
+  it('does not store anything', async () => {
+    const before = mockRuleDocs().length;
+    await call('POST', '/alarms/rules/preview', threshold);
+    expect(mockRuleDocs()).toHaveLength(before);
+  });
+});
