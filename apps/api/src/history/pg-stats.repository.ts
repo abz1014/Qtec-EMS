@@ -35,20 +35,34 @@ export class PgStatsRepository extends StatsRepository {
     source: StatsSource,
   ): Promise<WindowMaxRecord[]> {
     if (tagIds.length === 0 || windows.length === 0) return [];
-    // The `stats` predicates and ordering, once per window (ordinality is 1-based).
+    // The `stats` predicates and ordering, once per window (ordinality is 1-based). One aggregate per window
+    // (LATERAL) and fixed outer bounds ($4, $5) so Timescale excludes chunks outside the whole grid at plan time.
     const [table, unit] = source === '1m' ? ['sample_1m', 'minute'] : ['sample_1h', 'hour'];
+    const unitMs = source === '1m' ? 60_000 : 3_600_000;
+    const lo = Math.min(...windows.map((x) => Math.floor(x.from.getTime() / unitMs) * unitMs));
+    const hi = Math.max(...windows.map((x) => x.to.getTime()));
     const rows = await this.db.query<{ w: string | number } & Omit<WindowMaxRecord, 'w'>>(
-      `SELECT w.i - 1 AS w, s.tag_id,
-              max(s.max) AS max,
-              (array_agg(s.bucket ORDER BY s.max DESC, s.bucket ASC))[1] AS max_at
+      `SELECT w.i - 1 AS w, r.tag_id, r.max, r.max_at
          FROM unnest($2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS w(f, t, i)
-         JOIN ${table} s
-           ON s.tag_id = ANY($1::integer[])
-          AND s.bucket >= time_bucket('1 ${unit}', w.f)
-          AND s.bucket < w.t
-          AND s.n_good > 0
-        GROUP BY w.i, s.tag_id`,
-      [tagIds, windows.map((x) => x.from.toISOString()), windows.map((x) => x.to.toISOString())],
+        CROSS JOIN LATERAL (
+              SELECT s.tag_id,
+                     max(s.max) AS max,
+                     (array_agg(s.bucket ORDER BY s.max DESC, s.bucket ASC))[1] AS max_at
+                FROM ${table} s
+               WHERE s.tag_id = ANY($1::integer[])
+                 AND s.bucket >= $4::timestamptz
+                 AND s.bucket < $5::timestamptz
+                 AND s.bucket >= time_bucket('1 ${unit}', w.f)
+                 AND s.bucket < w.t
+                 AND s.n_good > 0
+               GROUP BY s.tag_id) r`,
+      [
+        tagIds,
+        windows.map((x) => x.from.toISOString()),
+        windows.map((x) => x.to.toISOString()),
+        new Date(lo).toISOString(),
+        new Date(hi).toISOString(),
+      ],
     );
     return rows.map((r) => ({ ...r, w: Number(r.w) }));
   }

@@ -6,6 +6,8 @@ import { StatsRepository, StatsSource } from './stats.repository';
 export const STATS_MAX_KEYS = 20;
 /** Ranges up to this read sample_1m, longer ones sample_1h (same cut-off as ems_trend). */
 export const STATS_MINUTE_SPAN_MS = 2 * 86_400_000;
+/** Windows per `windowMax` call (one aggregate per window inside). */
+export const BUCKET_MAX_BATCH = 60;
 const STATS_MAX_SPAN_MS = 5 * 365 * 86_400_000;
 
 export interface StatsQuery {
@@ -153,11 +155,17 @@ export class StatsService {
     for (const r of ['1m', '1h'] as const) {
       const idx = byResolution[r];
       if (idx.length === 0) continue;
-      const rows = await this.repo.windowMax(
-        tagIds,
-        idx.map((i) => windows[i]!),
-        r,
-      );
+      // Sequential batches: each aggregate stays small and a cancel stops between them.
+      const rows: Awaited<ReturnType<StatsRepository['windowMax']>> = [];
+      for (let b = 0; b < idx.length; b += BUCKET_MAX_BATCH) {
+        const part = idx.slice(b, b + BUCKET_MAX_BATCH);
+        const got = await this.repo.windowMax(
+          tagIds,
+          part.map((i) => windows[i]!),
+          r,
+        );
+        for (const x of got) rows.push({ ...x, w: b + x.w });
+      }
       const refined: Array<Date | null> =
         r === '1h'
           ? await this.repo.refineMinutes(

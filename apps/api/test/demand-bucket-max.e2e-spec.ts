@@ -12,12 +12,13 @@
  *   dm-c  a counter only (no analog demand tag).
  *   dm-r  a retired (disabled) meter with data.
  */
+import { NotFoundException } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE, type ReportParams } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { COST_DEMAND_KEYS } from '../src/cost/cost.service';
-import { StatsService } from '../src/history/stats.service';
+import { STATS_MINUTE_SPAN_MS, StatsService } from '../src/history/stats.service';
 import { ReportPortsService } from '../src/reports/report-ports.service';
 import { demandMdiTemplate } from '../src/reports/templates/demand-mdi';
 import type { PortStatEntry, ReportDataPorts } from '../src/reports/templates/report-scope';
@@ -97,9 +98,12 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
       // a gap hour (03:00 to 04:00) and a whole day (day 3) without data
       await noData('dm-a', 'p_dmd_present', 180, 240);
       await noData('dm-a', 'p_dmd_present', 3 * 1440, 4 * 1440);
-      // tie across two hours of day 1 (long windows read hours, the minute is refined from sample_1m)
-      await setMax('dm-a', 'p_dmd_present', 1440 + 600, 998);
-      await setMax('dm-a', 'p_dmd_present', 1440 + 900, 998);
+      // tie across two hours of day 2 (long windows read hours, the minute is refined from sample_1m)
+      await setMax('dm-a', 'p_dmd_present', 2880 + 600, 998);
+      await setMax('dm-a', 'p_dmd_present', 2880 + 900, 998);
+      // tie inside ONE hour (day 1, 21:30 and 21:50) that is the maximum of a long window: the earlier minute wins
+      await setMax('dm-a', 'p_dmd_present', 1440 + 1290, 998.5);
+      await setMax('dm-a', 'p_dmd_present', 1440 + 1310, 998.5);
       // dm-b: the fallback key carries the data of one hour only in the daytime of day 2
       await noData('dm-b', 'p_dmd_peak', 0, 2 * 1440);
       await c.query(
@@ -134,8 +138,9 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
       return r.stats
         .filter((e) => !e.error)
         .map((e) => ({ key: e.key, unit: e.unit, max: e.max, maxAt: e.maxAt }));
-    } catch {
-      return []; // device not found
+    } catch (e) {
+      if (e instanceof NotFoundException) return []; // device not found
+      throw e;
     }
   };
 
@@ -159,6 +164,22 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
       { from: new Date(D0 + 30 * 60_000), to: new Date(D0 + 3 * DAY + 45 * 60_000) },
       { from: new Date(D0 + DAY), to: new Date(D0 + 5 * DAY) },
       { from: new Date(D0 + 3 * DAY), to: new Date(D0 + 6 * DAY + 1) },
+    ],
+    // exactly the span that still reads sample_1m (<=), and one millisecond more (sample_1h)
+    'exactly two days, and two days plus 1 ms': [
+      { from: new Date(D0 + H), to: new Date(D0 + H + STATS_MINUTE_SPAN_MS) },
+      { from: new Date(D0 + H), to: new Date(D0 + H + STATS_MINUTE_SPAN_MS + 1) },
+      { from: new Date(D0 + DAY + 30 * 60_000), to: new Date(D0 + 3 * DAY + 30 * 60_000) },
+      // starts mid-hour: sample_1m ignores the 1500 at 02:00, sample_1h would include the whole hour
+      { from: new Date(D0 + 150 * 60_000), to: new Date(D0 + 150 * 60_000 + STATS_MINUTE_SPAN_MS) },
+      {
+        from: new Date(D0 + 150 * 60_000),
+        to: new Date(D0 + 150 * 60_000 + STATS_MINUTE_SPAN_MS + 1),
+      },
+    ],
+    // hour path where the maximum is a tie inside one hour: the earliest minute of that hour
+    'long window, in-hour tie is the maximum': [
+      { from: new Date(D0 + DAY + 20 * H), to: new Date(D0 + DAY + 20 * H + 3 * DAY) },
     ],
     'mixed, a window before any data and one after': [
       { from: new Date(D0 - 10 * DAY), to: new Date(D0 - 9 * DAY) },
@@ -205,11 +226,20 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
     expect(present(3).maxAt).toBeNull();
     // tie across hours on the hour path: the earlier hour, refined to its minute
     const [b] = await stats.bucketMax(['dm-a'], KEYS, [
-      { from: new Date(D0 + DAY), to: new Date(D0 + 4 * DAY) },
+      { from: new Date(D0 + 2 * DAY), to: new Date(D0 + 5 * DAY) },
     ]);
     const day1 = b![0]!.find((e) => e.key === 'p_dmd_present')!;
     expect(day1.max).toBe(998);
-    expect(day1.maxAt).toBe(new Date(D0 + (1440 + 600) * 60_000).toISOString());
+    expect(day1.maxAt).toBe(new Date(D0 + (2880 + 600) * 60_000).toISOString());
+    // tie inside one hour that is the window maximum on the hour path: the earlier minute, not the later
+    const [t] = await stats.bucketMax(
+      ['dm-a'],
+      KEYS,
+      windowSets['long window, in-hour tie is the maximum']!,
+    );
+    const inHour = t![0]!.find((e) => e.key === 'p_dmd_present')!;
+    expect(inHour.max).toBe(998.5);
+    expect(inHour.maxAt).toBe(new Date(D0 + (1440 + 1290) * 60_000).toISOString());
     // a counter-only meter and an unknown meter have no analog entry
     const [, , c, , ghost] = await stats.bucketMax(DEVICES, KEYS, hourly);
     expect(c![0]).toEqual([]);
@@ -227,8 +257,9 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
             q.windows.map(async (w) => {
               try {
                 return (await ports.stats(d, q.keys, w.from, w.to, signal)).stats;
-              } catch {
-                return []; // device not found
+              } catch (e) {
+                if (e instanceof NotFoundException) return []; // device not found
+                throw e;
               }
             }),
           ),
