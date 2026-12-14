@@ -21,7 +21,7 @@ import {
   usersForCard,
   type TileModel,
 } from './model';
-import { useTariffDoc, useUserList, useWeatherLocation } from './useSetupHome';
+import { useKpiEntryCount, useTariffDoc, useUserList, useWeatherLocation } from './useSetupHome';
 import '../setupV2.css';
 import './setupHome.css';
 
@@ -312,6 +312,7 @@ function Tiles() {
   const h = useHierarchy(siteId, { enabled: !!siteId });
   const tariff = useTariffDoc();
   const weather = useWeatherLocation();
+  const kpi = useKpiEntryCount();
   const supplyNames = useMemo(
     () =>
       (h.data?.nodes ?? [])
@@ -324,6 +325,7 @@ function Tiles() {
     tariff: tariff.data,
     weather: weather.data?.location,
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
+    kpiEntries: kpi.data,
   }).filter((t) => !t.permission || can(t.permission));
   return (
     <section className="set-tiles" aria-label="More setup">

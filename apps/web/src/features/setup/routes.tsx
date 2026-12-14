@@ -70,6 +70,14 @@ export const setupRoutes: RouteObject[] = [
           </RequireRole>
         ),
       },
+      {
+        path: '/setup/kpi-inputs',
+        element: (
+          <RequireRole permission="data.read">
+            <V2Entry />
+          </RequireRole>
+        ),
+      },
       ...usersRoutes,
     ],
   },

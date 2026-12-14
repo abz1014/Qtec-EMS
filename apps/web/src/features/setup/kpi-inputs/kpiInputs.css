@@ -1,0 +1,61 @@
+/* KPI inputs page (B5.7a): the K2 card look inside the v2 setup frame. Tokens only; light theme. */
+.ems-v2 .kpi-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.ems-v2 .kpi-card {
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh);
+  padding: 12px 15px 15px;
+}
+.ems-v2 .kpi-lead {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ems-v2 .kpi-grain {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ems-v2 .kpi-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ems-v2 .kpi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.kpi-form {
+  display: grid;
+  gap: 12px;
+  width: min(440px, 80vw);
+}
+.kpi-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.kpi-period .q-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.kpi-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kpi-fixed {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+@media (max-width: 639px) {
+  .ems-v2 .kpi-num {
+    text-align: left;
+  }
+}
