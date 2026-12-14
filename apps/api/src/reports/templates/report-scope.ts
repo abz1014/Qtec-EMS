@@ -139,6 +139,15 @@ export type ReportDataPorts = ScopePorts & {
     to: Date,
     signal: AbortSignal,
   ): Promise<{ stats: PortStatEntry[] }>;
+  /**
+   * `stats` for many devices and windows in one call (`StatsService.bucketMax`): the maximum with its time of each
+   * demand key, per `[device][window]`, equal to what `stats(device, keys, from, to)` returns for that window. A
+   * window without data has a null maximum, a device or key that does not exist has no entry.
+   */
+  bucketPeaks(
+    q: { deviceIds: string[]; keys: string[]; windows: { from: Date; to: Date }[] },
+    signal: AbortSignal,
+  ): Promise<PortStatEntry[][][]>;
   /** `GET /cost` with grain total; empty `nodeIds` is the site total. */
   cost(q: { nodeIds: string[]; from: Date; to: Date }, signal: AbortSignal): Promise<CostResponse>;
   /** Site settings: contract MDI and emission factor (null = not set). */

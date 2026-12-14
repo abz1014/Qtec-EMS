@@ -44,6 +44,14 @@ export interface DeviceStats {
   stats: StatEntry[];
 }
 
+/** The part of `StatEntry` the demand report reads: one analog tag's maximum in a window, with its time. */
+export interface BucketMaxEntry {
+  key: string;
+  unit: string | null;
+  max: number | null;
+  maxAt: string | null;
+}
+
 @Injectable()
 export class StatsService {
   constructor(
@@ -112,5 +120,75 @@ export class StatsService {
       });
     }
     return { deviceId, from: from.toISOString(), to: to.toISOString(), resolution, stats };
+  }
+
+  /**
+   * The `max` / `maxAt` of `stats(device, keys, window.from, window.to)` for every device and window, in one
+   * tag lookup and at most two aggregate reads (windows of up to two days read sample_1m, longer ones sample_1h
+   * with the minute refined from sample_1m), instead of three or more round trips per window and device.
+   * Result `[device][window]`: an entry per analog tag of the device among `keys`, with a null maximum where the
+   * window has no data; counters and unknown tags have no entry (as `stats` reports them without a value).
+   */
+  async bucketMax(
+    deviceIds: readonly string[],
+    keys: readonly string[],
+    windows: ReadonlyArray<{ from: Date; to: Date }>,
+  ): Promise<BucketMaxEntry[][][]> {
+    const out: BucketMaxEntry[][][] = deviceIds.map(() => windows.map(() => []));
+    if (deviceIds.length === 0 || windows.length === 0 || keys.length === 0) return out;
+    const infos = (
+      await this.history.findTags(deviceIds.flatMap((d) => keys.map((k) => [d, k] as const)))
+    ).filter((t) => !t.is_counter);
+    if (infos.length === 0) return out;
+    const tagIds = infos.map((t) => t.id);
+    const rank = new Map(keys.map((k, i) => [k, i]));
+
+    const byResolution: Record<StatsSource, number[]> = { '1m': [], '1h': [] };
+    windows.forEach((w, i) => {
+      const r: StatsSource =
+        w.to.getTime() - w.from.getTime() <= STATS_MINUTE_SPAN_MS ? '1m' : '1h';
+      byResolution[r].push(i);
+    });
+    const cell = new Map<string, { max: number | null; at: Date | null }>();
+    for (const r of ['1m', '1h'] as const) {
+      const idx = byResolution[r];
+      if (idx.length === 0) continue;
+      const rows = await this.repo.windowMax(
+        tagIds,
+        idx.map((i) => windows[i]!),
+        r,
+      );
+      const refined: Array<Date | null> =
+        r === '1h'
+          ? await this.repo.refineMinutes(
+              rows
+                .filter((x) => x.max_at && x.max !== null)
+                .map((x) => ({ tagId: x.tag_id, hour: x.max_at!, value: x.max! })),
+            )
+          : [];
+      let k = 0;
+      for (const x of rows) {
+        let at = x.max_at;
+        if (r === '1h' && at && x.max !== null) at = refined[k++] ?? at;
+        cell.set(`${x.tag_id}|${idx[x.w]!}`, { max: x.max, at });
+      }
+    }
+    deviceIds.forEach((d, di) => {
+      const tags = infos
+        .filter((t) => t.device_id === d)
+        .sort((a, b) => rank.get(a.key)! - rank.get(b.key)!);
+      windows.forEach((_, wi) => {
+        out[di]![wi] = tags.map((t) => {
+          const c = cell.get(`${t.id}|${wi}`);
+          return {
+            key: t.key,
+            unit: t.unit,
+            max: c?.max ?? null,
+            maxAt: c?.at && c.max !== null ? c.at.toISOString() : null,
+          };
+        });
+      });
+    });
+    return out;
   }
 }
