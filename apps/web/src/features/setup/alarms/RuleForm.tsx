@@ -152,9 +152,11 @@ export function RuleForm({
         </p>
       )}
       {/* Always in the page, so a screen reader announces the result when it is put in. */}
-      <div role="status" data-preview-live>
-        {preview.data && <PreviewResult p={preview.data} />}
-      </div>
+      {!readOnly && (
+        <div role="status" data-preview-live>
+          {preview.data && <PreviewResult p={preview.data} />}
+        </div>
+      )}
       {note && (
         <p
           role={note.ok ? 'status' : 'alert'}
