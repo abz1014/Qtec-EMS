@@ -1,8 +1,4 @@
-import type {
-  SecuritySettingKey,
-  SecuritySettingsDto,
-  SecuritySettingsUpdate,
-} from '@qtech-ems/contracts';
+import type { SecuritySettingKey, SecuritySettingsDto } from '@qtech-ems/contracts';
 import { useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Skeleton, TextInput } from '@/design';
