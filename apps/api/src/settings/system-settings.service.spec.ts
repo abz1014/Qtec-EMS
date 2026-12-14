@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { BadRequestException } from '@nestjs/common';
 import { SYSTEM_SETTING_DEFAULTS } from '@qtech-ems/contracts';
 import type {
@@ -46,6 +47,15 @@ describe('SystemSettingsService', () => {
     rows.set('incident_window_s', { nope: 1 });
     expect(await svc.get('alarm_retention_days')).toBe(730);
     expect(await svc.get('incident_window_s')).toBe(10);
+  });
+
+  it('warns (key only) and uses the default when a stored value fails its schema', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { svc, rows } = setup();
+    rows.set('audit_retention_days', { v: 10 });
+    expect(await svc.get('audit_retention_days')).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"audit_retention_days"'));
+    warn.mockRestore();
   });
 
   it('reads a stored wrapped value', async () => {

@@ -78,7 +78,7 @@ const GROUPS: { id: string; title: string; note?: string; fields: FieldDef[] }[]
       {
         key: 'report_retention_days',
         unit: 'days',
-        hint: 'Report files older than this are deleted at 02:00.',
+        hint: 'Report files older than this are deleted at 02:00. Lowering this deletes older report files at the next 02:00 run.',
       },
     ],
   },

@@ -64,7 +64,7 @@ test('report files field saves, and the audit minimum shows its bound message', 
 }) => {
   await page.goto(PATH);
   await settle(page);
-  const report = page.getByLabel('Report files (days)');
+  const report = page.getByLabel('Keep report files (days)');
   await expect(report).toHaveValue('90');
   await expect(report).toHaveAccessibleDescription(
     /Report files older than this are deleted at 02:00\./,
@@ -79,7 +79,7 @@ test('report files field saves, and the audit minimum shows its bound message', 
   await expect(page.getByText('Security settings saved.')).toBeVisible();
   await page.reload();
   await settle(page);
-  await expect(page.getByLabel('Report files (days)')).toHaveValue('30');
+  await expect(page.getByLabel('Keep report files (days)')).toHaveValue('30');
 });
 
 test('an engineer gets the access-denied heading and the Setup tile is hidden', async ({

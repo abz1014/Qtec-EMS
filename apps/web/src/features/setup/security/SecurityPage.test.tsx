@@ -23,7 +23,7 @@ describe('SecurityPage', () => {
 
   it('shows the report files field with its hint and the audit minimum in the range', async () => {
     wrap(backend('admin').qc, <SecurityPage />);
-    expect(await screen.findByLabelText('Report files (days)')).toHaveValue('90');
+    expect(await screen.findByLabelText('Keep report files (days)')).toHaveValue('90');
     expect(
       screen.getByText(/Report files older than this are deleted at 02:00\./),
     ).toBeInTheDocument();

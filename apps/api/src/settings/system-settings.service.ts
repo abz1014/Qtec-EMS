@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import {
   readSystemSetting,
   SYSTEM_SETTING_KEYS,
@@ -27,6 +27,7 @@ const isRequest = (a: SystemSettingActor): a is AuthedRequest =>
  */
 @Injectable()
 export class SystemSettingsService {
+  private readonly log = new Logger('SystemSettings');
   private readonly cache = new Map<string, { at: number; value: unknown }>();
 
   constructor(
@@ -46,6 +47,10 @@ export class SystemSettingsService {
         ? (row.value as { v: unknown }).v
         : undefined;
     const value = readSystemSetting(key, stored);
+    if (stored !== undefined && !SYSTEM_SETTING_SCHEMAS[key].safeParse(stored).success) {
+      // key only: the stored row is kept, the default is used
+      this.log.warn(`stored value of system setting "${key}" is invalid; using the default`);
+    }
     this.cache.set(key, { at: Date.now(), value });
     return value;
   }

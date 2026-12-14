@@ -34,30 +34,18 @@ export const AUDIT_RETENTION_MIN_DAYS = 30;
 /** Value schema per key. `null` where the setting can be "unset". */
 export const SYSTEM_SETTING_SCHEMAS = {
   alarm_retention_days: /* @__PURE__ */ days(),
-  audit_retention_days: /* @__PURE__ */ days(
-    AUDIT_RETENTION_MIN_DAYS,
-  ).nullable(),
+  audit_retention_days: /* @__PURE__ */ days(AUDIT_RETENTION_MIN_DAYS).nullable(),
   report_retention_days: /* @__PURE__ */ days(),
   incident_window_s: /* @__PURE__ */ z.number().int().min(1).max(3600),
   incident_quiet_s: /* @__PURE__ */ z.number().int().min(1).max(86400),
-  session_idle_minutes: /* @__PURE__ */ z
-    .number()
-    .int()
-    .min(5)
-    .max(7 * 24 * 60)
-    .nullable(),
+  session_idle_minutes: /* @__PURE__ */ z.number().int().min(5).max(7 * 24 * 60).nullable(),
   password_min_length: /* @__PURE__ */ z.number().int().min(8).max(128),
   password_history: /* @__PURE__ */ z.number().int().min(0).max(24),
   lockout_threshold: /* @__PURE__ */ z.number().int().min(3).max(50),
   lockout_minutes: /* @__PURE__ */ z.number().int().min(1).max(1440),
   tariff_doc: /* @__PURE__ */ TariffDocSchema,
   weather_location: /* @__PURE__ */ WeatherLocationSchema.nullable(),
-  co2_target_kg_per_month: /* @__PURE__ */ z
-    .number()
-    .finite()
-    .positive()
-    .max(1e12)
-    .nullable(),
+  co2_target_kg_per_month: /* @__PURE__ */ z.number().finite().positive().max(1e12).nullable(),
 } as const satisfies Record<SystemSettingKey, z.ZodType>;
 
 export type SystemSettingValue<K extends SystemSettingKey> = z.infer<
@@ -65,9 +53,7 @@ export type SystemSettingValue<K extends SystemSettingKey> = z.infer<
 >;
 
 /** Code defaults. `session_idle_minutes: null` means "use the environment default". */
-export const SYSTEM_SETTING_DEFAULTS: {
-  [K in SystemSettingKey]: SystemSettingValue<K>;
-} = {
+export const SYSTEM_SETTING_DEFAULTS: { [K in SystemSettingKey]: SystemSettingValue<K> } = {
   alarm_retention_days: 730,
   audit_retention_days: null,
   report_retention_days: 90,
@@ -90,7 +76,5 @@ export function readSystemSetting<K extends SystemSettingKey>(
 ): SystemSettingValue<K> {
   if (stored === undefined) return SYSTEM_SETTING_DEFAULTS[key];
   const r = SYSTEM_SETTING_SCHEMAS[key].safeParse(stored);
-  return r.success
-    ? (r.data as SystemSettingValue<K>)
-    : SYSTEM_SETTING_DEFAULTS[key];
+  return r.success ? (r.data as SystemSettingValue<K>) : SYSTEM_SETTING_DEFAULTS[key];
 }
