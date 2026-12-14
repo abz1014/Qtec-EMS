@@ -1,10 +1,9 @@
 import type { KpiDenominator, KpiPeriodGrain } from '@qtech-ems/contracts';
-import { KPI_PERIOD_GRAINS } from '@qtech-ems/contracts';
+import { KPI_PERIOD_GRAINS, siteParts } from '@qtech-ems/contracts';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth, useDisabledReason } from '@/app/auth';
 import { Button, Dialog, EmptyState, Field, HScroll, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
-import { PageHead } from '../v2/PageHead';
 import '../v2/tariff/setupCard.css';
 import './kpiInputs.css';
 import {
@@ -13,6 +12,7 @@ import {
   enteredAtLabel,
   idForName,
   parseValue,
+  plainNumber,
   periodInputOf,
   periodLabel,
   periodStartOf,
@@ -23,8 +23,6 @@ import {
   type PeriodInput,
 } from './model';
 import { useKpiInputs, useSaveKpiInputs } from './useKpiInputs';
-
-const READ_ONLY_LINE = 'Engineers and admins can edit KPI inputs.';
 
 type Modal =
   | { kind: 'add' }
@@ -44,7 +42,8 @@ function EntryDialog({
 }) {
   const save = useSaveKpiInputs();
   const editing = entry !== null;
-  const now = new Date();
+  // the default period is this month in site time (PKT), not the browser's time zone
+  const now = siteParts(Date.now());
   const [name, setName] = useState(entry?.name ?? '');
   const [unit, setUnit] = useState(entry?.unit ?? '');
   const [unitTouched, setUnitTouched] = useState(false);
@@ -54,11 +53,11 @@ function EntryDialog({
       : {
           grain: 'month',
           day: '',
-          month: String(now.getMonth() + 1),
-          year: String(now.getFullYear()),
+          month: String(now.m + 1),
+          year: String(now.y),
         },
   );
-  const [value, setValue] = useState(entry ? String(entry.value) : '');
+  const [value, setValue] = useState(entry ? plainNumber(entry.value) : '');
   const [submitted, setSubmitted] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -110,7 +109,7 @@ function EntryDialog({
   const setP = (k: keyof PeriodInput, v: string) => setPeriod((p) => ({ ...p, [k]: v }));
 
   return (
-    <Dialog open title={editing ? 'Edit KPI input' : 'Add entry'} onClose={onClose}>
+    <Dialog open title={editing ? 'Edit KPI input' : 'Add KPI input'} onClose={onClose}>
       <form className="kpi-form" onSubmit={submit} noValidate>
         <Field label="Name" error={submitted ? (nameErr ?? undefined) : undefined}>
           <TextInput
@@ -118,6 +117,7 @@ function EntryDialog({
             list="kpi-names"
             maxLength={120}
             placeholder="e.g. Production units"
+            readOnly={editing}
             value={name}
             onChange={(e) => onName(e.target.value)}
           />
@@ -131,7 +131,8 @@ function EntryDialog({
           <TextInput
             autoComplete="off"
             maxLength={32}
-            placeholder="e.g. units, tonnes, m2"
+            placeholder="e.g. units, m², tonnes"
+            readOnly={editing}
             value={unit}
             onChange={(e) => {
               setUnitTouched(true);
@@ -140,10 +141,16 @@ function EntryDialog({
           />
         </Field>
         {editing ? (
-          <p className="kpi-fixed">
-            Period: <b>{periodLabel(entry.periodGrain, entry.periodStart)}</b> ({entry.periodGrain}
-            ). To change the period, remove this entry and add a new one.
-          </p>
+          <>
+            <p className="kpi-fixed">
+              Period: <b>{periodLabel(entry.periodGrain, entry.periodStart)}</b> (
+              {entry.periodGrain})
+            </p>
+            <p className="k2-note">
+              To rename or change the unit, remove the entry and add it again. The same goes for the
+              period.
+            </p>
+          </>
         ) : (
           <>
             <Field label="Period type">
@@ -207,12 +214,11 @@ function EntryDialog({
             onChange={(e) => setValue(e.target.value)}
           />
         </Field>
-        {existing && (
-          <p role="status" className="k2-note">
-            This period already has {valueLabel(existing.value)} {existing.unit}. Saving replaces
-            it.
-          </p>
-        )}
+        <p role="status" className="k2-note" data-testid="kpi-replace-note">
+          {existing
+            ? `This period already has ${valueLabel(existing.value)} ${existing.unit}. Saving replaces it.`
+            : ''}
+        </p>
         {err && (
           <p role="alert" className="k2-msg bad">
             {err}
@@ -284,30 +290,31 @@ export function KpiInputsPage() {
   const close = () => setModal(null);
 
   return (
-    <div className="kpi-page">
-      <PageHead
-        v2
-        title="KPI inputs"
-        headingRef={heading}
-        extra={
-          <Button
-            size="sm"
-            variant="primary"
-            disabledReason={reason ?? undefined}
-            onClick={() => setModal({ kind: 'add' })}
-          >
-            Add entry
-          </Button>
-        }
-      />
-      <section className="kpi-card" aria-label="KPI inputs">
-        <p className="kpi-lead">
+    <div className="k2-page kpi-page">
+      <section className="k2-card" aria-labelledby="kpi-h">
+        <div className="k2-head">
+          <h1 ref={heading} tabIndex={-1} id="kpi-h" className="k2-title">
+            KPI inputs
+          </h1>
+          <span className="kpi-add">
+            <Button
+              size="sm"
+              variant="primary"
+              disabledReason={reason ?? undefined}
+              onClick={() => setModal({ kind: 'add' })}
+            >
+              Add entry
+            </Button>
+          </span>
+        </div>
+        <p className="k2-sub kpi-lead">
           Figures that energy is divided by, such as production units or floor area, entered for
           each day, month or year. Times are site time (PKT).
         </p>
         {!canEdit && (
-          <p role="status" className="k2-readonly" style={{ marginTop: 10 }}>
-            {READ_ONLY_LINE}
+          <p role="status" className="k2-readonly">
+            <b>Engineers and admins can change this.</b> You can read these figures but not change
+            them.
           </p>
         )}
         {q.isLoading && <Skeleton height={120} />}
@@ -357,11 +364,13 @@ export function KpiInputsPage() {
                       </td>
                       <td data-label="Unit">{e.unit}</td>
                       <td data-label="Period">
-                        {label}
-                        <span className="kpi-grain">{e.periodGrain}</span>
+                        <span className="kpi-per">
+                          {label}
+                          <span className="kpi-grain">{e.periodGrain}</span>
+                        </span>
                       </td>
                       <td className="kpi-num" data-label="Value">
-                        {valueLabel(e.value)}
+                        {valueLabel(e.value)} {e.unit}
                       </td>
                       <td data-label="Entered by">{e.enteredBy ?? '—'}</td>
                       <td data-label="Entered at (PKT)">{enteredAtLabel(e.enteredAt)}</td>

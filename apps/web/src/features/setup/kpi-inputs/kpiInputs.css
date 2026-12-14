@@ -1,19 +1,15 @@
 /* KPI inputs page (B5.7a): the K2 card look inside the v2 setup frame. Tokens only; light theme. */
-.ems-v2 .kpi-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+.ems-v2 .k2-page.kpi-page {
+  max-width: 1000px;
 }
-.ems-v2 .kpi-card {
-  background: var(--surface);
-  border-radius: var(--r-sm);
-  box-shadow: var(--sh);
-  padding: 12px 15px 15px;
+.ems-v2 .kpi-add {
+  margin-left: auto;
 }
 .ems-v2 .kpi-lead {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
+  margin-bottom: 14px;
+}
+.ems-v2 .kpi-per {
+  white-space: nowrap;
 }
 .ems-v2 .kpi-grain {
   margin-left: 6px;

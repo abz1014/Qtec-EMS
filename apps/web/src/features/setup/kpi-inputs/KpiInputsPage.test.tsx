@@ -8,14 +8,28 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
-async function addProduction(value = '1200') {
-  fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+async function fillProduction(
+  value = '1200',
+  over: { grain?: string; month?: string; year?: string; open?: boolean } = {},
+) {
+  if (over.open !== false)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
   const dlg = await screen.findByRole('dialog');
   fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'Production' } });
   fireEvent.change(within(dlg).getByLabelText('Unit'), { target: { value: 'units' } });
-  fireEvent.change(within(dlg).getByLabelText('Month'), { target: { value: '11' } });
-  fireEvent.change(within(dlg).getByLabelText('Year'), { target: { value: '2026' } });
+  if (over.grain)
+    fireEvent.change(within(dlg).getByLabelText('Period type'), { target: { value: over.grain } });
+  if (over.grain !== 'year')
+    fireEvent.change(within(dlg).getByLabelText('Month'), {
+      target: { value: over.month ?? '11' },
+    });
+  fireEvent.change(within(dlg).getByLabelText('Year'), { target: { value: over.year ?? '2026' } });
   fireEvent.change(within(dlg).getByLabelText('Value'), { target: { value } });
+  return dlg;
+}
+
+async function addProduction(value = '1200') {
+  const dlg = await fillProduction(value);
   fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
 }
 
@@ -34,7 +48,7 @@ describe('KpiInputsPage', () => {
     const table = await screen.findByRole('region', { name: 'KPI inputs table' });
     const row = within(table).getByRole('row', { name: /Production/ });
     expect(within(row).getByText('Nov 2026')).toBeInTheDocument();
-    expect(within(row).getByText('1,200')).toBeInTheDocument();
+    expect(within(row).getByText('1,200 units')).toBeInTheDocument();
     expect(within(row).getByText('Mock engineer')).toBeInTheDocument();
     const put = calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/kpi-denominators');
@@ -78,19 +92,85 @@ describe('KpiInputsPage', () => {
     expect(body.entries[0]!.name).toBe('生産量');
   });
 
-  it('the same period warns that saving replaces it, and overwrites', async () => {
+  it('the same period warns, in an always-present status line, that saving replaces it, and overwrites', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <KpiInputsPage />);
     await addProduction('1200');
     await screen.findByRole('region', { name: 'KPI inputs table' });
-    await addProduction('1500');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    const dlg = await screen.findByRole('dialog');
+    const note = within(dlg).getByTestId('kpi-replace-note');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent('');
+    await fillProduction('1500', { open: false });
+    // the same node, now with text
+    expect(within(screen.getByRole('dialog')).getByTestId('kpi-replace-note')).toBe(note);
+    expect(note).toHaveTextContent('This period already has 1,200 units. Saving replaces it.');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add entry' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const rows = within(screen.getByRole('region', { name: 'KPI inputs table' })).getAllByRole(
       'row',
     );
     expect(rows).toHaveLength(2); // header + one
-    expect(screen.getByText('1,500')).toBeInTheDocument();
+    expect(screen.getByText('1,500 units')).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2);
+  });
+
+  it('Edit locks name and unit and says how to rename', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    await addProduction();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Production, Nov 2026' }));
+    const dlg = await screen.findByRole('dialog');
+    expect(within(dlg).getByRole('heading', { name: 'Edit KPI input' })).toBeInTheDocument();
+    expect(within(dlg).getByLabelText('Name')).toHaveAttribute('readonly');
+    expect(within(dlg).getByLabelText('Unit')).toHaveAttribute('readonly');
+    expect(
+      within(dlg).getByText(/To rename or change the unit, remove the entry and add it again\./),
+    ).toBeInTheDocument();
+    expect(within(dlg).getByLabelText('Value')).not.toHaveAttribute('readonly');
+  });
+
+  it('one period type per KPI: the server message shows in the dialog', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    await addProduction();
+    await screen.findByRole('region', { name: 'KPI inputs table' });
+    const dlg = await fillProduction('5', { grain: 'year', year: '2026' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+      'Production is entered per month; it cannot also have a year entry.',
+    );
+  });
+
+  it('the default period is this month in site time, not the browser clock', async () => {
+    // 2026-11-30 20:30 UTC is 2026-12-01 01:30 in PKT
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-30T20:30:00Z'));
+    try {
+      wrap(backend('engineer').qc, <KpiInputsPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+      const dlg = await screen.findByRole('dialog');
+      expect((within(dlg).getByLabelText('Month') as HTMLSelectElement).value).toBe('12');
+      expect((within(dlg).getByLabelText('Year') as HTMLInputElement).value).toBe('2026');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an unclear number is refused with a message and nothing is sent', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <KpiInputsPage />);
+    const dlg = await fillProduction('1.200');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add entry' }));
+    expect(await within(dlg).findByText(/"1\.200" is unclear/)).toBeInTheDocument();
+    fireEvent.change(within(dlg).getByLabelText('Value'), { target: { value: '1,200.5,3' } });
+    expect(within(dlg).getByText(/digits with one decimal point/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('a very small value is shown, not rounded to 0', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    await addProduction('0.0000004');
+    expect(await screen.findByText('0.0000004 units')).toBeInTheDocument();
   });
 
   it('edits the value of an entry and removes an entry', async () => {
@@ -99,10 +179,10 @@ describe('KpiInputsPage', () => {
     await addProduction();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Production, Nov 2026' }));
     const dlg = await screen.findByRole('dialog');
-    expect(within(dlg).getByText(/remove this entry and add a new one/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/remove the entry and add it again/)).toBeInTheDocument();
     fireEvent.change(within(dlg).getByLabelText('Value'), { target: { value: '1300' } });
     fireEvent.click(within(dlg).getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('1,300')).toBeInTheDocument();
+    expect(await screen.findByText('1,300 units')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Production, Nov 2026' }));
     const rm = await screen.findByRole('dialog');
     fireEvent.click(within(rm).getByRole('button', { name: 'Remove' }));
@@ -157,10 +237,8 @@ describe('KpiInputsPage', () => {
           : undefined,
       );
       wrap(qc, <KpiInputsPage />);
-      expect(
-        await screen.findByText('Engineers and admins can edit KPI inputs.'),
-      ).toBeInTheDocument();
-      expect(await screen.findByText('1,200')).toBeInTheDocument();
+      expect(await screen.findByText('Engineers and admins can change this.')).toBeInTheDocument();
+      expect(await screen.findByText('1,200 units')).toBeInTheDocument();
       expect(off(screen.getByRole('button', { name: 'Add entry' }))).toBe(true);
       expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
       expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull();
@@ -173,6 +251,6 @@ describe('KpiInputsPage', () => {
   it('an engineer does not see the read-only line', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     await screen.findByText('No KPI inputs yet');
-    expect(screen.queryByText('Engineers and admins can edit KPI inputs.')).toBeNull();
+    expect(screen.queryByText('Engineers and admins can change this.')).toBeNull();
   });
 });

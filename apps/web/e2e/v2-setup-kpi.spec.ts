@@ -80,7 +80,7 @@ test('an operator reads the page and cannot add, edit or remove', async ({ page 
   await addProduction(page);
   await page.goto(`${PAGE}&mockRole=operator`);
   await expect(page.getByRole('row', { name: /Production/ })).toContainText('1,200');
-  await expect(page.getByText('Engineers and admins can edit KPI inputs.')).toBeVisible();
+  await expect(page.getByText('Engineers and admins can change this.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add entry' })).toHaveAttribute(
     'aria-disabled',
     'true',
@@ -117,3 +117,16 @@ for (const [w, h] of SIZES) {
     expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
   });
 }
+
+test('Add entry keeps its right-aligned place when it is disabled (operator)', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const right = async (role: string) => {
+    await page.goto(`${PAGE}&mockRole=${role}`);
+    const b = await page.getByRole('button', { name: 'Add entry' }).boundingBox();
+    const c = await page.locator('.k2-card').first().boundingBox();
+    return { gap: c!.x + c!.width - (b!.x + b!.width) };
+  };
+  const eng = await right('engineer');
+  const op = await right('operator');
+  expect(Math.abs(eng.gap - op.gap)).toBeLessThanOrEqual(1);
+});

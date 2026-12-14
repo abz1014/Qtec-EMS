@@ -80,6 +80,19 @@ export const kpiHandler: MockHandler = ({ path, method, body, url }) => {
     for (const r of remove) list = list.filter((e) => !sameKey(e, r));
     const now = new Date().toISOString();
     for (const e of entries) {
+      // one period type per id (the API refuses the same way)
+      const other = list.find(
+        (x) =>
+          x.id === e.id &&
+          x.periodGrain !== e.periodGrain &&
+          instant(x.periodStart) !== instant(e.periodStart),
+      );
+      if (other)
+        return err(
+          400,
+          'Bad Request',
+          `${other.name} is entered per ${other.periodGrain}; it cannot also have a ${e.periodGrain} entry.`,
+        );
       const stored: KpiDenominator = {
         ...e,
         periodStart: toSiteIso(instant(e.periodStart)),

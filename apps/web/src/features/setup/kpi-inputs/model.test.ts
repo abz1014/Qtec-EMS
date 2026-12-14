@@ -5,6 +5,8 @@ import {
   idForName,
   isValidKpiId,
   parseValue,
+  plainNumber,
+  valueLabel,
   periodInputOf,
   periodLabel,
   periodStartOf,
@@ -78,11 +80,26 @@ describe('periods', () => {
 });
 
 describe('values and text', () => {
+  it('shows small values with enough digits and edits them as plain digits', () => {
+    expect(valueLabel(0.0000004)).toBe('0.0000004');
+    expect(valueLabel(0.125)).toBe('0.125');
+    expect(valueLabel(1234567.891)).toBe('1,234,567.891');
+    expect(plainNumber(1e-7)).toBe('0.0000001');
+    expect(plainNumber(1e12)).toBe('1000000000000');
+    expect(parseValue(plainNumber(1e-7))).toEqual({ value: 1e-7 });
+  });
   it('accepts a positive number only', () => {
     expect(parseValue('1200')).toEqual({ value: 1200 });
     expect(parseValue('1,200.5')).toEqual({ value: 1200.5 });
+    expect(parseValue('0.125')).toEqual({ value: 0.125 });
+    expect(parseValue('1,234,567')).toEqual({ value: 1234567 });
     for (const bad of ['', '0', '-1', 'abc', '1e999', '1e13', '12 units', 'NaN'])
       expect(parseValue(bad), bad).toHaveProperty('error');
+    // ambiguous or malformed grouping
+    for (const bad of ['1.200', '12.500', '1,200.5,3', '1,20', '1,2000', '12,34', '1.2.3', '1 200'])
+      expect(parseValue(bad), bad).toHaveProperty('error');
+    expect(parseValue('1.200')).toMatchObject({ error: expect.stringContaining('unclear') });
+    expect(parseValue('1000000000001')).toHaveProperty('error');
   });
   it('checks name and unit lengths', () => {
     expect(validName(' ')).not.toBeNull();

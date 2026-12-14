@@ -303,7 +303,7 @@ test.describe('setup: hierarchy, site settings, tariff, weather', () => {
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('KPI inputs');
       const add = page.getByRole('button', { name: 'Add entry' });
       await expect(add).toBeVisible();
-      const line = page.getByText('Engineers and admins can edit KPI inputs.');
+      const line = page.getByText('Engineers and admins can change this.');
       if (can(role, 'settings.write')) {
         await expect(add).not.toHaveAttribute('aria-disabled', 'true');
         await expect(line).toHaveCount(0);
