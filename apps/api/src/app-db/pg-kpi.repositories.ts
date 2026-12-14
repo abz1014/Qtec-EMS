@@ -1,5 +1,10 @@
 import { AppDbService } from './app-db.service';
-import { KpiRepository, type KpiDenominatorRecord, type KpiRemoval } from './kpi.repositories';
+import {
+  KpiGrainConflict,
+  KpiRepository,
+  type KpiDenominatorRecord,
+  type KpiRemoval,
+} from './kpi.repositories';
 
 interface KpiRow {
   site_id: string;
@@ -44,7 +49,18 @@ export class PgKpiRepository extends KpiRepository {
 
   async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
     if (upserts.length === 0 && removes.length === 0) return;
+    // stable order: every save takes its locks in the same order
+    const byKey = (a: { id: string; periodStart: Date }, b: { id: string; periodStart: Date }) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : a.periodStart.getTime() - b.periodStart.getTime();
+    removes = [...removes].sort(byKey);
+    upserts = [...upserts].sort(byKey);
     await this.db.transaction(async (tx) => {
+      // One lock per touched (site, id), held to the end of the transaction, so two saves of the same id cannot both
+      // pass the one-period-type check (READ COMMITTED would let each miss the other's insert).
+      const keys = [...new Set([...removes, ...upserts].map((r) => `${r.siteId}:${r.id}`))].sort();
+      for (const k of keys) {
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [k]);
+      }
       for (const r of removes) {
         await tx.execute(
           'DELETE FROM kpi_denominator WHERE site_id = $1 AND id = $2 AND period_start = $3',
@@ -52,6 +68,16 @@ export class PgKpiRepository extends KpiRepository {
         );
       }
       for (const u of upserts) {
+        const other = await tx.query<{
+          name: string;
+          period_grain: KpiDenominatorRecord['periodGrain'];
+        }>(
+          `SELECT name, period_grain FROM kpi_denominator
+            WHERE site_id = $1 AND id = $2 AND period_start <> $3 AND period_grain <> $4 LIMIT 1`,
+          [u.siteId, u.id, u.periodStart, u.periodGrain],
+        );
+        if (other[0])
+          throw new KpiGrainConflict(u.id, other[0].name, other[0].period_grain, u.periodGrain);
         await tx.execute(
           `INSERT INTO kpi_denominator
              (site_id, id, period_start, name, unit, period_grain, value, entered_by, entered_at)

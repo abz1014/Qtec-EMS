@@ -46,6 +46,10 @@ const SecurityEntry = lazyPage(
   () => import('@/features/setup/security/SecurityEntry'),
   'SecurityEntry',
 );
+const KpiInputsEntry = lazyPage(
+  () => import('@/features/setup/kpi-inputs/KpiInputsEntry'),
+  'KpiInputsEntry',
+);
 const AccountEntry = lazyPage(() => import('@/features/account/AccountEntry'), 'AccountEntry');
 
 type Entry = LazyExoticComponent<ComponentType>;
@@ -61,6 +65,7 @@ export function entryForPath(pathname: string): Entry | null {
   if (/^\/setup\/users\/?$/.test(pathname)) return UsersEntry;
   if (/^\/setup\/alarms\/?$/.test(pathname)) return AlarmRulesEntry;
   if (/^\/setup\/security\/?$/.test(pathname)) return SecurityEntry;
+  if (/^\/setup\/kpi-inputs\/?$/.test(pathname)) return KpiInputsEntry;
   if (/^\/account\/?$/.test(pathname)) return AccountEntry;
   if (/^\/setup\/audit\/?$/.test(pathname)) return AuditEntry;
   if (/^\/setup\/tariff\/?$/.test(pathname)) return TariffEntry;

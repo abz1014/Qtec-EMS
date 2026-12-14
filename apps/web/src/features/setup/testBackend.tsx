@@ -9,6 +9,7 @@ import { AuthProvider, ME_KEY } from '@/app/auth';
 import { resetMockAlarms } from '@/shared/api/mock/alarms';
 import { mockHandlers } from '@/shared/api/mock/handlers';
 import { initMockAuth } from '@/shared/api/mock/handlers/auth';
+import { resetMockKpi } from '@/shared/api/mock/handlers/kpi';
 import { resetMockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { resetMockSecurity } from '@/shared/api/mock/handlers/security';
 import { resetMockSettings } from '@/shared/api/mock/handlers/settings';
@@ -28,6 +29,7 @@ export function backend(role: Role, override?: Override) {
   initMockAuth();
   resetMockHierarchy();
   resetMockSettings();
+  resetMockKpi();
   resetMockSecurity();
   resetMockAlarms();
   const calls: { method: string; path: string; body: unknown; headers: Headers }[] = [];

@@ -59,6 +59,11 @@ export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
   });
 export type KpiDenominatorsPut = z.infer<typeof KpiDenominatorsPutSchema>;
 
+/** GET and PUT /kpi-denominators answer with the entries (PUT: every entry of the site after the save). */
+export interface KpiDenominatorsResponse {
+  entries: KpiDenominator[];
+}
+
 /** Energy per unit of the denominator; null when either is missing or the denominator is not positive. */
 export function normalisedKpi(
   energyKwh: number | null | undefined,

@@ -189,7 +189,7 @@ describe('tileModels', () => {
     expect(t.find((x) => x.id === 'weather')!.value).toBe('Lahore');
     expect(t.find((x) => x.id === 'supply')!.value).toBe('Utility 11 kV > Transformer 11/0.4 kV');
   });
-  it('audit and security are admin only; KPI inputs is a preview without a link', () => {
+  it('audit and security are admin only and link to their pages', () => {
     const t = tileModels(base);
     expect(t.find((x) => x.id === 'audit')!.permission).toBe('audit.read');
     expect(t.find((x) => x.id === 'security')).toMatchObject({
@@ -197,7 +197,15 @@ describe('tileModels', () => {
       to: '/setup/security',
       state: 'ready',
     });
-    expect(t.find((x) => x.id === 'kpi')).toMatchObject({ state: 'preview', to: null });
+    expect(t.every((x) => x.state !== 'preview' && x.to !== null)).toBe(true);
+  });
+  it('KPI inputs is a live link that shows the entry count', () => {
+    const kpi = (n?: number) => tileModels({ ...base, kpiEntries: n }).find((x) => x.id === 'kpi')!;
+    expect(kpi()).toMatchObject({ to: '/setup/kpi-inputs', value: '—', state: 'ready' });
+    expect(kpi(0)).toMatchObject({ value: 'Not set', state: 'not_set', to: '/setup/kpi-inputs' });
+    expect(kpi(1)).toMatchObject({ value: '1 entry', state: 'ready' });
+    expect(kpi(3).value).toBe('3 entries');
+    expect(kpi(3).badge).toBeUndefined();
   });
   it('a loading value shows a dash, not Not set', () => {
     expect(

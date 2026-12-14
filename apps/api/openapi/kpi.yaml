@@ -1,3 +1,42 @@
 # Paths of the kpi feature (merged with ../openapi.yaml by src/openapi.spec.ts).
 # Add entries here together with routes/kpi.ts in packages/contracts.
-paths: {}
+paths:
+  /kpi-denominators:
+    get:
+      summary: KPI inputs (denominators such as production units or floor area)
+      description: |
+        `{ entries: KpiDenominator[] }` ordered by id then period start. `from` and `to` (ISO 8601 with offset, both
+        optional) keep the entries with `from <= periodStart < to`. `periodStart` is site time (+05:00). `siteId` is
+        optional when the install has one site.
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string } }
+        - { name: to, in: query, required: false, schema: { type: string } }
+        - { name: siteId, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: '{ entries: KpiDenominator[] }' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Add, change or remove KPI inputs (engineer and admin; audited)
+      description: |
+        Body `{ entries?, remove? }`, at most 500 of each; at least one must be given (a remove-only request is valid).
+        Each entry is `{ id, name, unit, periodGrain (day|month|year), periodStart, value }`. `id` allows only ASCII
+        letters, digits, underscore, dot and hyphen (it is a key; a non-ASCII id is a 400). `value` must be greater
+        than 0 (400 otherwise). `periodStart` must be the first moment of the period in site time (00:00 +05:00, the
+        1st of the month, the 1st of January). Entries are upserted by (id, periodStart): the same period overwrites.
+        `remove` is a list of `{ id, periodStart }`; removing an entry that is not there changes nothing. The same
+        pair in both lists is a 400. The whole save is refused when one item is invalid. One audit entry
+        `kpi_denominator_update` holds the names and counts, and the old and new value of at most 20 entries.
+        Answers `{ entries }`: every entry of the site after the save.
+      parameters:
+        - { name: siteId, in: query, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: '{ entries: KpiDenominator[] }' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }

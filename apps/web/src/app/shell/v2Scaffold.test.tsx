@@ -78,6 +78,7 @@ describe('V2Entry table', () => {
       '/setup/audit',
       '/setup/tariff',
       '/setup/weather',
+      '/setup/kpi-inputs',
       '/setup/hierarchy',
       '/setup/settings',
       '/setup/alarms',
