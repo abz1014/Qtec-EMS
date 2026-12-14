@@ -81,6 +81,7 @@ export const V2_ROUTES: AppRoute[] = [
   { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },
   { name: 'setup-tariff', path: '/setup/tariff', heading: 'Tariff' },
   { name: 'setup-weather', path: '/setup/weather', heading: 'Weather location' },
+  { name: 'setup-security', path: '/setup/security', heading: 'Security', minRole: 'admin' },
   { name: 'setup-kpi-inputs', path: '/setup/kpi-inputs', heading: 'KPI inputs' },
   // Legacy content inside the v2 shell (no v2 page yet).
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },

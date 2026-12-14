@@ -189,10 +189,15 @@ describe('tileModels', () => {
     expect(t.find((x) => x.id === 'weather')!.value).toBe('Lahore');
     expect(t.find((x) => x.id === 'supply')!.value).toBe('Utility 11 kV > Transformer 11/0.4 kV');
   });
-  it('audit is admin only; security is a preview without a link', () => {
+  it('audit and security are admin only and link to their pages', () => {
     const t = tileModels(base);
     expect(t.find((x) => x.id === 'audit')!.permission).toBe('audit.read');
-    expect(t.find((x) => x.id === 'security')).toMatchObject({ state: 'preview', to: null });
+    expect(t.find((x) => x.id === 'security')).toMatchObject({
+      permission: 'security.manage',
+      to: '/setup/security',
+      state: 'ready',
+    });
+    expect(t.every((x) => x.state !== 'preview' && x.to !== null)).toBe(true);
   });
   it('KPI inputs is a live link that shows the entry count', () => {
     const kpi = (n?: number) => tileModels({ ...base, kpiEntries: n }).find((x) => x.id === 'kpi')!;

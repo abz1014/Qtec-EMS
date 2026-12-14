@@ -215,7 +215,7 @@ export interface TileModel {
   /** Text of the Preview pill. */
   badge?: string;
   /** Needs this permission (the tile is hidden without it). */
-  permission?: 'audit.read';
+  permission?: 'audit.read' | 'security.manage';
 }
 
 export interface TileInputs {
@@ -287,11 +287,11 @@ export function tileModels(i: TileInputs): TileModel[] {
     {
       id: 'security',
       title: 'Security',
-      to: null,
-      value: 'Not available yet',
-      description: 'Password rules and session limits.',
-      state: 'preview',
-      badge: 'Preview - coming later',
+      to: '/setup/security',
+      value: 'Passwords and sessions',
+      description: 'Password rules, lockout, session limit and data retention.',
+      state: 'ready',
+      permission: 'security.manage',
     },
     {
       id: 'kpi',
