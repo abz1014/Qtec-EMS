@@ -102,6 +102,17 @@ describe.each(reportsEngines)('kpi repository contract: $name', ({ setup }) => {
     expect((await c.kpi.list('s1')).filter((r) => r.id === 'solo')).toHaveLength(1);
   });
 
+  it('two saves at once of a new id with different period types: exactly one succeeds', async () => {
+    for (let round = 0; round < 5; round++) {
+      const id = `race${round}`;
+      const month = rec({ id, periodGrain: 'month' });
+      const year = rec({ id, periodGrain: 'year', periodStart: ps('2025-12-31T19:00:00.000Z') });
+      const r = await Promise.allSettled([c.kpi.apply([month], []), c.kpi.apply([year], [])]);
+      expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+      expect((await c.kpi.list('s1')).filter((x) => x.id === id)).toHaveLength(1);
+    }
+  });
+
   it('apply is one transaction: removes and upserts together; a failed upsert rolls everything back', async () => {
     const before = await c.dump('kpi_denominator');
     await expect(

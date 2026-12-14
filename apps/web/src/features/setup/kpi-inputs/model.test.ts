@@ -95,10 +95,22 @@ describe('values and text', () => {
     expect(parseValue('1,234,567')).toEqual({ value: 1234567 });
     for (const bad of ['', '0', '-1', 'abc', '1e999', '1e13', '12 units', 'NaN'])
       expect(parseValue(bad), bad).toHaveProperty('error');
-    // ambiguous or malformed grouping
-    for (const bad of ['1.200', '12.500', '1,200.5,3', '1,20', '1,2000', '12,34', '1.2.3', '1 200'])
+    // only a value that ends in 0 after exactly two decimals is unclear
+    for (const bad of ['1.200', '12.500', '12.340', '1.250', '123.450'])
+      expect(parseValue(bad), bad).toMatchObject({ error: expect.stringContaining('unclear') });
+    for (const ok of ['12.345', '2.345', '1.201', '0.120', '1234.500', '1.20', '1.2'])
+      expect(parseValue(ok), ok).toHaveProperty('value');
+    // the message never offers the refused text itself
+    for (const t of ['1.200', '12.340', '1.250']) {
+      const e = (parseValue(t) as { error: string }).error;
+      expect(e.replace(`"${t}"`, '')).not.toContain(t);
+    }
+    expect(parseValue('1.200')).toEqual({
+      error: '"1.200" is unclear: it could mean 1,200 or 1.2. Write 1200 or 1.2 to be clear.',
+    });
+    // malformed grouping, leading zero group, more than one point
+    for (const bad of ['0,123', '1,200.5,3', '1,20', '1,2000', '12,34', '1.2.3', '1 200'])
       expect(parseValue(bad), bad).toHaveProperty('error');
-    expect(parseValue('1.200')).toMatchObject({ error: expect.stringContaining('unclear') });
     expect(parseValue('1000000000001')).toHaveProperty('error');
   });
   it('checks name and unit lengths', () => {

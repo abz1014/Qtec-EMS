@@ -116,6 +116,17 @@ describe('KpiInputsPage', () => {
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2);
   });
 
+  it('a yearly entry over the same start as a monthly one says what it replaces', async () => {
+    wrap(backend('engineer').qc, <KpiInputsPage />);
+    await fillProduction('5', { month: '1', year: '2026' });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add entry' }));
+    await screen.findByRole('region', { name: 'KPI inputs table' });
+    await fillProduction('7', { grain: 'year', year: '2026' });
+    expect(within(screen.getByRole('dialog')).getByTestId('kpi-replace-note')).toHaveTextContent(
+      'Saving replaces the Jan 2026 monthly entry with a yearly one.',
+    );
+  });
+
   it('Edit locks name and unit and says how to rename', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     await addProduction();
@@ -143,6 +154,8 @@ describe('KpiInputsPage', () => {
 
   it('the default period is this month in site time, not the browser clock', async () => {
     // 2026-11-30 20:30 UTC is 2026-12-01 01:30 in PKT
+    // a browser in UTC would read November here; the page must still say December (PKT)
+    vi.stubEnv('TZ', 'UTC');
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-30T20:30:00Z'));
     try {
@@ -153,6 +166,7 @@ describe('KpiInputsPage', () => {
       expect((within(dlg).getByLabelText('Year') as HTMLInputElement).value).toBe('2026');
     } finally {
       vi.useRealTimers();
+      vi.unstubAllEnvs();
     }
   });
 

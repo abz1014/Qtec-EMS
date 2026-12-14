@@ -30,6 +30,8 @@ type Modal =
   | { kind: 'remove'; entry: KpiDenominator }
   | null;
 
+const ADJ: Record<KpiPeriodGrain, string> = { day: 'daily', month: 'monthly', year: 'yearly' };
+
 function EntryDialog({
   entry,
   entries,
@@ -216,7 +218,9 @@ function EntryDialog({
         </Field>
         <p role="status" className="k2-note" data-testid="kpi-replace-note">
           {existing
-            ? `This period already has ${valueLabel(existing.value)} ${existing.unit}. Saving replaces it.`
+            ? existing.periodGrain === period.grain
+              ? `This period already has ${valueLabel(existing.value)} ${existing.unit}. Saving replaces it.`
+              : `Saving replaces the ${periodLabel(existing.periodGrain, existing.periodStart)} ${ADJ[existing.periodGrain]} entry with a ${ADJ[period.grain]} one.`
             : ''}
         </p>
         {err && (

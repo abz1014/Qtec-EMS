@@ -118,20 +118,24 @@ export function periodLabel(grain: KpiPeriodGrain, periodStart: string): string 
 
 /**
  * A positive number up to 1e12 from what the user typed, or an error text. Accepted: plain digits with one decimal
- * point (1200, 1200.5, 0.25), or thousands commas in the 1,234,567 pattern. Refused as unclear: "1.200" (one
- * thousand two hundred, or 1.2?), commas in the wrong place, more than one point.
+ * point (1200, 1200.5, 0.25), or thousands commas in the 1,234,567 pattern. Refused as unclear: "1.200" and "12.340" (a thousands point, or a
+ * decimal?), commas in the wrong place, more than one point.
  */
 export function parseValue(text: string): { value: number } | { error: string } {
   const t = text.trim();
   if (t === '') return { error: 'Enter a value' };
-  const grouped = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t);
+  const grouped = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t);
   const plain = /^(\d+(\.\d+)?|\.\d+)$/.test(t);
   if (!grouped && !plain)
     return { error: 'Enter digits with one decimal point, such as 1200 or 1,200.5' };
-  if (/^[1-9]\d{0,2}\.\d{3}$/.test(t))
+  // 1.200, 12.340, 1.250: it reads as a thousands point in some countries. 12.345 cannot (no trailing zero).
+  if (/^[1-9]\d{0,2}\.\d{2}0$/.test(t)) {
+    const thousands = t.replace('.', '');
+    const decimal = t.replace(/0+$/, '');
     return {
-      error: `"${t}" is unclear. Write ${t.replace('.', '')} for ${t.replace('.', ',')}, or ${t.replace(/0+$/, '').replace(/\.$/, '')} for the decimal.`,
+      error: `"${t}" is unclear: it could mean ${Number(thousands).toLocaleString('en-US')} or ${decimal}. Write ${thousands} or ${decimal} to be clear.`,
     };
+  }
   const n = Number(t.replace(/,/g, ''));
   if (!Number.isFinite(n) || n <= 0) return { error: 'Enter a number greater than 0' };
   if (n > VALUE_MAX) return { error: 'That number is too large' };

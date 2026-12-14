@@ -53,6 +53,11 @@ export class MssqlKpiRepository extends KpiRepository {
 
   async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
     if (upserts.length === 0 && removes.length === 0) return;
+    // stable order: every save takes its locks in the same order (fewer deadlocks)
+    const byKey = (a: { id: string; periodStart: Date }, b: { id: string; periodStart: Date }) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : a.periodStart.getTime() - b.periodStart.getTime();
+    removes = [...removes].sort(byKey);
+    upserts = [...upserts].sort(byKey);
     await this.db.transaction(async (tx) => {
       for (const r of removes) {
         await tx.execute(

@@ -49,7 +49,18 @@ export class PgKpiRepository extends KpiRepository {
 
   async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
     if (upserts.length === 0 && removes.length === 0) return;
+    // stable order: every save takes its locks in the same order
+    const byKey = (a: { id: string; periodStart: Date }, b: { id: string; periodStart: Date }) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : a.periodStart.getTime() - b.periodStart.getTime();
+    removes = [...removes].sort(byKey);
+    upserts = [...upserts].sort(byKey);
     await this.db.transaction(async (tx) => {
+      // One lock per touched (site, id), held to the end of the transaction, so two saves of the same id cannot both
+      // pass the one-period-type check (READ COMMITTED would let each miss the other's insert).
+      const keys = [...new Set([...removes, ...upserts].map((r) => `${r.siteId}:${r.id}`))].sort();
+      for (const k of keys) {
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [k]);
+      }
       for (const r of removes) {
         await tx.execute(
           'DELETE FROM kpi_denominator WHERE site_id = $1 AND id = $2 AND period_start = $3',
