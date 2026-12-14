@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
   RULE_PREVIEW_DAYS,
@@ -22,18 +22,18 @@ export const previewHeadline = (count: number) =>
 /** Result of "Preview (last 7 days)": the headline, the meters with pick-ups, and what the estimate leaves out. */
 function PreviewResult({ p }: { p: AlarmRulePreviewDto }) {
   return (
-    <div role="status" data-preview className="grid gap-1 text-sm">
+    <div data-preview className="grid gap-1 text-sm">
       <p className="m-0 font-medium text-ink">{previewHeadline(p.count)}.</p>
       {p.perDevice.length > 0 && (
-        <ul className="m-0 grid gap-0.5 pl-5 text-muted">
+        <ul className="m-0 grid min-w-0 gap-0.5 pl-5 text-muted">
           {p.perDevice.map((d) => (
-            <li key={d.deviceId}>
+            <li key={d.deviceId} className="min-w-0 break-words [overflow-wrap:anywhere]">
               {d.deviceName ?? d.deviceId}: {d.count}
             </li>
           ))}
         </ul>
       )}
-      <p className="m-0 text-xs text-muted">
+      <p className="m-0 break-words text-xs text-muted">
         {p.devicesEvaluated} {p.devicesEvaluated === 1 ? 'meter' : 'meters'} checked.{' '}
         {p.approximations}
       </p>
@@ -98,11 +98,24 @@ export function RuleForm({
   const firstError = Object.values(errors)[0] ?? null;
   const reason = readOnly ?? firstError ?? (dirty ? null : 'No changes to save');
   // Preview is a dry run of the rule as typed: any edit makes the last answer stale. Hidden when the user cannot write rules.
+  // The request in flight is cancelled when the form changes, a new preview starts or the form goes away, so the
+  // API (one preview at a time) never answers 429 to a request this form has already thrown away.
+  const abortPreview = useRef<AbortController | null>(null);
+  const cancelPreview = () => {
+    abortPreview.current?.abort();
+    abortPreview.current = null;
+  };
+  useEffect(() => cancelPreview, []);
   const preview = useMutation({
-    mutationFn: () => api.previewAlarmRule(built.ok ? built.doc : {}),
+    mutationFn: (doc: AlarmRuleDoc) => {
+      const ac = new AbortController();
+      abortPreview.current = ac;
+      return api.previewAlarmRule(doc, ac.signal);
+    },
   });
   const change = (next: RuleFormState) => {
     onTouch();
+    cancelPreview();
     preview.reset();
     setForm(next);
   };
@@ -138,7 +151,10 @@ export function RuleForm({
           {errorText(preview.error)}
         </p>
       )}
-      {preview.data && <PreviewResult p={preview.data} />}
+      {/* Always in the page, so a screen reader announces the result when it is put in. */}
+      <div role="status" data-preview-live>
+        {preview.data && <PreviewResult p={preview.data} />}
+      </div>
       {note && (
         <p
           role={note.ok ? 'status' : 'alert'}
@@ -163,12 +179,15 @@ export function RuleForm({
           <Button
             type="button"
             size="sm"
-            disabled={preview.isPending}
+            aria-label={`${preview.isPending ? 'Previewing...' : `Preview (last ${RULE_PREVIEW_DAYS} days)`}: ${label}`}
+            aria-disabled={preview.isPending || undefined}
             disabledReason={firstError ?? undefined}
-            aria-label={`Preview (last ${RULE_PREVIEW_DAYS} days): ${label}`}
             onClick={() => {
+              if (preview.isPending) return;
               setShow(true);
-              if (built.ok && !unknownTag) preview.mutate();
+              if (!built.ok || unknownTag) return;
+              cancelPreview();
+              preview.mutate(built.doc);
             }}
           >
             {preview.isPending ? 'Previewing...' : `Preview (last ${RULE_PREVIEW_DAYS} days)`}

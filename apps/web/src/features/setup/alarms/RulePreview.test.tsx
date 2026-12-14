@@ -108,4 +108,80 @@ describe('Preview (last 7 days) in the rule editor (X4.5b)', () => {
     const panel = await add();
     expect(previewButton(panel)).toBeNull();
   });
+
+  it('cancels the request in flight on an edit, and the next press is not refused as "another preview is running"', async () => {
+    const { qc } = backend('engineer');
+    const inner = globalThis.fetch;
+    const signals: AbortSignal[] = [];
+    let busy = 0;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/alarms/rules/preview')) return inner(input, init);
+      // The API runs one preview at a time: a second one while the first is still open gets 429.
+      if (busy > 0)
+        return Promise.resolve(
+          json(
+            {
+              statusCode: 429,
+              error: 'Too Many Requests',
+              message: 'Another rule preview is running',
+            },
+            429,
+          ),
+        );
+      busy += 1;
+      const sig = init!.signal!;
+      signals.push(sig);
+      return new Promise<Response>((resolve, reject) => {
+        sig.addEventListener('abort', () => {
+          busy -= 1;
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+        // The first request never answers; later ones are never needed here.
+        void resolve;
+      });
+    });
+    wrap(qc, <AlarmRulesPage v2 />);
+    const panel = await add();
+    await fillLimit(panel);
+    fireEvent.click(previewButton(panel)!);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    // a click while it runs is ignored (aria-disabled), not a second request
+    const running = within(panel).getByRole('button', { name: /^Previewing\.\.\./ });
+    expect(running).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(running);
+    expect(signals).toHaveLength(1);
+    typeInto(panel, 'High (above) setpoint', '250');
+    expect(signals[0]!.aborted).toBe(true);
+    fireEvent.click(previewButton(panel)!);
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument();
+    expect(signals[1]!.aborted).toBe(false);
+  });
+
+  it('keeps the result region in the page and breaks a long id of a meter without a name', async () => {
+    const longId = 'mtr-' + 'x'.repeat(80);
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'POST' && path === '/alarms/rules/preview'
+        ? json({
+            count: 2,
+            perDevice: [{ deviceId: longId, deviceName: null, count: 2 }],
+            from: '2026-12-04T00:00:00.000Z',
+            to: '2026-12-11T00:00:00.000Z',
+            devicesEvaluated: 1,
+            estimate: true,
+            approximations: 'Estimate.',
+          })
+        : undefined,
+    );
+    wrap(qc, <AlarmRulesPage v2 />);
+    const panel = await add();
+    const live = panel.querySelector('[data-preview-live]')!;
+    expect(live).toHaveAttribute('role', 'status');
+    expect(live).toBeEmptyDOMElement();
+    await fillLimit(panel);
+    fireEvent.click(previewButton(panel)!);
+    const item = await within(panel).findByText(`${longId}: 2`);
+    expect(live).toContainElement(item);
+    expect(item.className).toMatch(/break-words/);
+  });
 });
