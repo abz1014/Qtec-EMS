@@ -4,9 +4,16 @@ import {
   hasPermission,
   resolvePeriod,
   type HierarchyResponse,
+  REPORT_FORMATS,
+  REPORT_TEMPLATE_SLUGS,
+  REPORT_TEMPLATE_IDS,
+  ReportRunRequestSchema,
+  type ReportFormat,
   type ReportModel,
   type ReportParams,
+  type ReportRunDto,
   type ReportTemplateId,
+  type ReportTemplateInfo,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { rangeText } from '@/features/reports/v2/periods';
@@ -95,7 +102,160 @@ export function mockReportModel(
   return ReportModelSchema.parse(model);
 }
 
+/**
+ * Mock report files (B5.6b). A run is "done" on the second time its status is asked, so the status line and the poll are seen. Switch `'runfail'` makes the next runs fail; `'csvonly'` lists only CSV (as before the PDF and XLSX
+ * renderers). A second user's run is seeded so a viewer's list shows only their own.
+ */
+const MOCK_RETENTION_DAYS = 90;
+const OTHER_USER = 'u-someone-else';
+interface MockRun {
+  dto: ReportRunDto;
+  fail: boolean;
+  /** How many times the status was asked while the run was not finished. */
+  asked: number;
+}
+let runSeq = 0;
+const runs: MockRun[] = [];
+
+const FILE_TYPE: Record<ReportFormat, string> = {
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
+};
+
+const settle = (r: MockRun, now: number): ReportRunDto => {
+  const d = r.dto;
+  // The clock is frozen in the fixture e2e specs, so readiness is counted in answers, not in time: the first
+  // answer says "queued", the next one says the file is done (or failed).
+  if (d.status === 'queued' || d.status === 'running') {
+    r.asked += 1;
+    if (r.asked >= 2) {
+      const at = new Date(now).toISOString();
+      r.dto = r.fail
+        ? { ...d, status: 'failed', error: 'The report file could not be made.', finishedAt: at }
+        : { ...d, status: 'done', startedAt: d.requestedAt, finishedAt: at, fileSize: 18_432 };
+    }
+  }
+  return r.dto;
+};
+
+const visible = (r: MockRun, userId: string, role: string) =>
+  r.dto.requestedBy === userId || hasPermission(role as never, 'reports.read.all');
+
+const templateInfos = (): ReportTemplateInfo[] =>
+  REPORT_TEMPLATE_IDS.map((id) => {
+    const t = templateById(id)!;
+    return {
+      id,
+      label: t.title,
+      description: t.desc,
+      preview: false,
+      formats: switchValue() === 'csvonly' ? ['csv'] : [...REPORT_FORMATS].sort(),
+      retentionDays: MOCK_RETENTION_DAYS,
+    };
+  });
+
+function runsHandler(
+  path: string,
+  method: string,
+  body: unknown,
+  user: ReturnType<typeof mockUser>,
+): Response | undefined {
+  const now = Date.now();
+  seedOtherUsersRun();
+  if (path === '/reports/templates' && method === 'GET') return json(templateInfos());
+  if (path === '/reports/runs' && method === 'POST') {
+    const parsed = ReportRunRequestSchema.safeParse(body);
+    if (!parsed.success) return err(400, 'Bad Request', parsed.error.message);
+    const { params, format } = parsed.data;
+    if (!templateInfos()[0]!.formats.includes(format))
+      return err(422, 'Unprocessable Entity', 'This format is not available');
+    const slug = REPORT_TEMPLATE_SLUGS[params.template];
+    const day = params.from ? params.from.slice(0, 10) : toSiteIso(now).slice(0, 10);
+    const dto: ReportRunDto = {
+      id: `run-${++runSeq}`,
+      siteId: params.siteId ?? 'site',
+      template: params.template,
+      params,
+      format,
+      status: 'queued',
+      error: null,
+      requestedBy: user.id,
+      requestedByName: user.displayName ?? user.username,
+      requestedAt: new Date(now).toISOString(),
+      startedAt: null,
+      finishedAt: null,
+      fileName: `${slug}-${day}.${format}`,
+      fileSize: null,
+    };
+    runs.unshift({ dto, fail: switchValue() === 'runfail', asked: 0 });
+    return json(dto, 202);
+  }
+  if (path === '/reports/runs' && method === 'GET') {
+    const mine = runs.filter((r) => visible(r, user.id, user.role));
+    return json(mine.map((r) => settle(r, now)));
+  }
+  const m = /^\/reports\/runs\/([^/]+)(\/file)?$/.exec(path);
+  if (m && method === 'GET') {
+    const r = runs.find((x) => x.dto.id === m[1]);
+    if (!r || !visible(r, user.id, user.role)) return err(404, 'Not Found', 'Report run not found');
+    const d = settle(r, now);
+    if (!m[2]) return json(d);
+    if (d.status === 'queued' || d.status === 'running')
+      return err(409, 'Conflict', 'The report file is not ready yet');
+    if (d.status !== 'done') return err(404, 'Not Found', 'Report run not found');
+    return new Response(`mock ${d.format} file`, {
+      status: 200,
+      headers: { 'Content-Type': FILE_TYPE[d.format] },
+    });
+  }
+  return undefined;
+}
+
+/** Test switch `localStorage['qtech.mock.reports.other'] = '1'`: another user's finished file, seen only by an engineer or admin. */
+export const MOCK_OTHER_RUN_SWITCH = 'qtech.mock.reports.other';
+let seeded = false;
+function seedOtherUsersRun(): void {
+  if (seeded) return;
+  try {
+    if (localStorage.getItem(MOCK_OTHER_RUN_SWITCH) !== '1') return;
+  } catch {
+    return;
+  }
+  seeded = true;
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  runs.push({
+    fail: false,
+    asked: 0,
+    dto: {
+      id: `run-${++runSeq}`,
+      siteId: 'site',
+      template: 'energy_usage',
+      params: ReportPreviewRequestSchema.parse({
+        template: 'energy_usage',
+        period: 'last_7d',
+      }),
+      format: 'pdf',
+      status: 'done',
+      error: null,
+      requestedBy: OTHER_USER,
+      requestedByName: 'Someone Else',
+      requestedAt: at,
+      startedAt: at,
+      finishedAt: at,
+      fileName: 'energy-usage-2026-11-01.pdf',
+      fileSize: 20_000,
+    },
+  });
+}
+
 export const reportsHandler: MockHandler = ({ path, method, body }) => {
+  if (path.startsWith('/reports/') && path !== '/reports/preview') {
+    const u = mockUser();
+    if (path !== '/reports/templates' && !hasPermission(u.role, 'reports.run'))
+      return err(403, 'Forbidden', 'Your role cannot run reports');
+    return runsHandler(path, method, body, u);
+  }
   if (path !== '/reports/preview' || method !== 'POST') return undefined;
   const user = mockUser();
   if (!hasPermission(user.role, 'reports.run'))

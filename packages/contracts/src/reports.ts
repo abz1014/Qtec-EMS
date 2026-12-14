@@ -29,14 +29,8 @@ export const REPORT_TEMPLATE_SLUGS: Record<ReportTemplateId, string> = {
   co2: "co2",
 };
 
-/** Templates still shown with the Preview badge until their backend (B5.4/B5.5) lands. */
-export const REPORT_PREVIEW_TEMPLATES: readonly ReportTemplateId[] = [
-  "demand_mdi",
-  "power_factor",
-  "data_health",
-  "alarm_summary",
-  "co2",
-];
+/** Templates still shown with the Preview badge. None now: every template shows real data (B5.6c, DEV-012 changed). */
+export const REPORT_PREVIEW_TEMPLATES: readonly ReportTemplateId[] = [];
 
 export const REPORT_FORMATS = ["pdf", "xlsx", "csv"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
@@ -158,6 +152,8 @@ export interface ReportTemplateInfo {
   preview: boolean;
   /** Formats the server can make now, so the web never offers one it cannot get. */
   formats: ReportFormat[];
+  /** Days a report file is kept (`report_retention_days`), for the "Files are kept for N days" note. */
+  retentionDays: number;
 }
 
 export interface ReportRunDto {

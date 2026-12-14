@@ -17,6 +17,7 @@ import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { DEV_USER } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
+import { SystemSettingsService } from '../settings/system-settings.service';
 import { ReportRateLimitError } from './report.model';
 import { REPORT_LIST_DEFAULT, REPORT_LIST_MAX, ReportsService } from './reports.service';
 
@@ -40,7 +41,10 @@ export function attachment(name: string): string {
  */
 @Controller('reports')
 export class ReportsController {
-  constructor(private readonly reports: ReportsService) {}
+  constructor(
+    private readonly reports: ReportsService,
+    private readonly settings: SystemSettingsService,
+  ) {}
 
   private user(req: AuthedRequest) {
     return req.user ?? DEV_USER;
@@ -48,8 +52,8 @@ export class ReportsController {
 
   @Get('templates')
   @Requires('data.read')
-  templates(): ReportTemplateInfo[] {
-    return this.reports.templates();
+  async templates(): Promise<ReportTemplateInfo[]> {
+    return this.reports.templates(await this.settings.get('report_retention_days'));
   }
 
   /** Read-only (allowlisted in audit-allowlist.ts): builds the model and returns it, stores nothing. */
