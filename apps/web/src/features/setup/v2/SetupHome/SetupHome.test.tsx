@@ -27,7 +27,11 @@ describe('SetupHome', () => {
       'href',
       '/setup/audit',
     );
-    expect(within(tiles).getAllByText('Preview - coming later')).toHaveLength(2);
+    expect(within(tiles).getByRole('link', { name: /Security/ })).toHaveAttribute(
+      'href',
+      '/setup/security',
+    );
+    expect(within(tiles).getAllByText('Preview - coming later')).toHaveLength(1);
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add user' })).toBeInTheDocument(),
     );
@@ -37,6 +41,7 @@ describe('SetupHome', () => {
     wrap(backend('engineer').qc, <SetupHome />);
     const tiles = await screen.findByRole('region', { name: 'More setup' });
     expect(within(tiles).queryByRole('link', { name: /Audit/ })).toBeNull();
+    expect(within(tiles).queryByRole('link', { name: /Security/ })).toBeNull();
     expect(screen.getByText(/Only administrators can see and manage accounts/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add user' })).toBeNull();
   });

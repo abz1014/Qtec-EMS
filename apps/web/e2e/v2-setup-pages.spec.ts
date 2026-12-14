@@ -7,7 +7,7 @@ import { settle } from './support/watch';
  * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Site settings, Alarm rules, Users and My account. Each has
  * no legacy sub-navigation, shows the v2 setup breadcrumb, keeps its h1, passes axe at the two reference sizes
  * and never scrolls the page sideways. Hierarchy, Site settings, Alarm rules and My account also run as an engineer and a
- * viewer, so the read-only states are axe-checked; Users and Security need an administrator. Security here only checks the role gate; B4.3b fills the page.
+ * viewer, so the read-only states are axe-checked; Users and Security need an administrator (the Security page is covered in depth by v2-setup-security.spec.ts).
  */
 test.use({ ui: 'v2' });
 
@@ -17,6 +17,7 @@ const PAGES: [path: string, heading: string, crumb: string, roles: Role[]][] = [
   ['/setup/settings', 'Site settings', 'Site settings', ['admin', 'engineer', 'viewer']],
   ['/setup/alarms', 'Alarm rules', 'Alarm rules', ['admin', 'engineer', 'viewer']],
   ['/setup/users', 'Users', 'Users', ['admin']],
+  ['/setup/security', 'Security', 'Security', ['admin']],
   ['/account', 'My account', 'My account', ['admin', 'engineer', 'viewer']],
 ];
 const SIZES = [

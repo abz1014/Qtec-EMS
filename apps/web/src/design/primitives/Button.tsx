@@ -6,10 +6,23 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'md' | 'sm';
   /** Disables the button and explains why on hover/focus. */
   disabledReason?: string;
+  /**
+   * Always render the wrapper that explains a disabled state, even with no reason, so the button is not remounted
+   * (and keeps focus) when a reason appears or goes. Use it on a button that is focused while it becomes busy.
+   */
+  stableTree?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'default', size = 'md', disabledReason, className = '', type = 'button', ...rest },
+  {
+    variant = 'default',
+    size = 'md',
+    disabledReason,
+    stableTree = false,
+    className = '',
+    type = 'button',
+    ...rest
+  },
   ref,
 ) {
   const cls =
@@ -17,5 +30,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       .replace(/\s+/g, ' ')
       .trim();
   const btn = <button ref={ref} type={type} className={cls} {...rest} />;
-  return disabledReason ? <DisabledReason reason={disabledReason}>{btn}</DisabledReason> : btn;
+  return disabledReason || stableTree ? (
+    <DisabledReason reason={disabledReason} keepWrapper={stableTree}>
+      {btn}
+    </DisabledReason>
+  ) : (
+    btn
+  );
 });
