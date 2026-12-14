@@ -6,8 +6,18 @@ import { StatsRepository, StatsSource } from './stats.repository';
 export const STATS_MAX_KEYS = 20;
 /** Ranges up to this read sample_1m, longer ones sample_1h (same cut-off as ems_trend). */
 export const STATS_MINUTE_SPAN_MS = 2 * 86_400_000;
-/** Windows per `windowMax` call (one aggregate per window inside). */
+/** At most this many windows per `windowMax` call (one aggregate per window inside) ... */
 export const BUCKET_MAX_BATCH = 60;
+/** ... and at most this many window x tag cells, so a site with many meters stays far inside the statement timeout. */
+export const BUCKET_MAX_CELLS = 2000;
+
+/** Windows per `windowMax` call for a read of `tagCount` tags: 60 at most, and about 2000 window x tag cells. */
+export function bucketMaxBatchSize(tagCount: number): number {
+  return Math.max(
+    1,
+    Math.min(BUCKET_MAX_BATCH, Math.floor(BUCKET_MAX_CELLS / Math.max(1, tagCount))),
+  );
+}
 const STATS_MAX_SPAN_MS = 5 * 365 * 86_400_000;
 
 export interface StatsQuery {
@@ -157,8 +167,9 @@ export class StatsService {
       if (idx.length === 0) continue;
       // Sequential batches: each aggregate stays small and a cancel stops between them.
       const rows: Awaited<ReturnType<StatsRepository['windowMax']>> = [];
-      for (let b = 0; b < idx.length; b += BUCKET_MAX_BATCH) {
-        const part = idx.slice(b, b + BUCKET_MAX_BATCH);
+      const size = bucketMaxBatchSize(tagIds.length);
+      for (let b = 0; b < idx.length; b += size) {
+        const part = idx.slice(b, b + size);
         const got = await this.repo.windowMax(
           tagIds,
           part.map((i) => windows[i]!),

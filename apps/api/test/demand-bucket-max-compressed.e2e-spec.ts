@@ -1,15 +1,17 @@
 /**
- * Performance guard for the Demand / MDI per-bucket peak read (`StatsService.bucketMax`) on COMPRESSED chunks.
- * The read must only touch the chunks its windows fall in: 24 hourly windows of one day, and one window per day of
- * the last weeks, on several weeks of compressed 1-minute data must stay far inside the 10 s statement timeout. A
- * join that takes its time bounds from the window list (no plan-time chunk exclusion) scans every chunk and fails
- * this budget. Also checks the values against `StatsService.stats` on a sample of windows. Set DEMAND_PERF_DAYS
- * (default 42) to measure a longer history, e.g. 365; timings are printed.
+ * Guard for the Demand / MDI per-bucket peak read (`StatsService.bucketMax`) on COMPRESSED chunks.
  *
- * Test-only setup: compression is enabled on the scratch database's own copy of sample_1m (no migration).
+ * Structural check: the SQL and parameters `windowMax` really sends are captured, `EXPLAIN (FORMAT JSON)` is run on
+ * them, and the plan of 24 hourly windows of one day on several weeks of compressed 1-minute data may touch only the
+ * one or two chunks of that day. A query that takes its time bounds only from the window list (no plan-time chunk
+ * exclusion) plans every chunk and fails. A loose time budget is a secondary check, and the values are compared with
+ * `StatsService.stats` on a sample of windows. Set DEMAND_PERF_DAYS (default 42) for a longer history, e.g. 365;
+ * timings are printed. The scratch database gets its columnstore settings from the migrations; the test only
+ * compresses its chunks.
  */
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
+import { DbService } from '../src/db/db.service';
 import { createApp } from '../src/app.factory';
 import { COST_DEMAND_KEYS } from '../src/cost/cost.service';
 import { StatsService } from '../src/history/stats.service';
@@ -60,9 +62,6 @@ describe('Demand / MDI per-bucket peaks on compressed chunks', () => {
            FROM generate_series(0, ${DAYS * 1440 - 1}) i, tag t WHERE t.device_id LIKE 'pf-%'`,
       );
       await c.query(
-        `ALTER TABLE sample_1m SET (timescaledb.compress, timescaledb.compress_segmentby = 'tag_id', timescaledb.compress_orderby = 'bucket')`,
-      );
-      await c.query(
         `SELECT compress_chunk(ch, if_not_compressed => true) FROM show_chunks('sample_1m') ch`,
       );
       await c.query(
@@ -86,6 +85,39 @@ describe('Demand / MDI per-bucket peaks on compressed chunks', () => {
     await fixture?.drop();
   });
 
+  /** Runs `fn` while recording the `windowMax` statements (text and parameters) that reach the database. */
+  const captureWindowMax = async (fn: () => Promise<unknown>) => {
+    const db = app.get(DbService);
+    const orig = db.query.bind(db);
+    const seen: { text: string; params: unknown[] }[] = [];
+    const spy = jest.spyOn(db, 'query').mockImplementation(((
+      text: string,
+      params: unknown[] = [],
+    ) => {
+      if (text.includes('WITH ORDINALITY') && text.includes('sample_1m'))
+        seen.push({ text, params });
+      return orig(text, params);
+    }) as typeof db.query);
+    try {
+      await fn();
+    } finally {
+      spy.mockRestore();
+    }
+    return seen;
+  };
+
+  /** Distinct chunk relations (not the compressed storage) named anywhere in an EXPLAIN (FORMAT JSON) plan. */
+  const chunksInPlan = (node: unknown, out = new Set<string>()): Set<string> => {
+    if (Array.isArray(node)) node.forEach((n) => chunksInPlan(n, out));
+    else if (node && typeof node === 'object') {
+      const o = node as Record<string, unknown>;
+      const rel = o['Relation Name'];
+      if (typeof rel === 'string' && /^_hyper_\d+_\d+_chunk$/.test(rel)) out.add(rel);
+      for (const v of Object.values(o)) chunksInPlan(v, out);
+    }
+    return out;
+  };
+
   const same = async (windows: { from: Date; to: Date }[], every: number) => {
     const got = await stats.bucketMax(DEVICES, KEYS, windows);
     for (let wi = 0; wi < windows.length; wi += every) {
@@ -100,16 +132,39 @@ describe('Demand / MDI per-bucket peaks on compressed chunks', () => {
     }
   };
 
-  it('24 hourly windows of one day stay inside the budget (chunks excluded)', async () => {
+  it('24 hourly windows of one day: the plan touches only the chunks of that day, and it is fast', async () => {
     const day0 = END - 10 * DAY;
     const windows = Array.from({ length: 24 }, (_, i) => ({
       from: new Date(day0 + i * H),
       to: new Date(day0 + (i + 1) * H),
     }));
     const t = Date.now();
-    await stats.bucketMax(DEVICES, KEYS, windows);
+    const seen = await captureWindowMax(() => stats.bucketMax(DEVICES, KEYS, windows));
     const ms = Date.now() - t;
     console.log(`PERF ${DAYS} days compressed, 24 hourly windows: ${ms} ms`);
+    expect(seen).toHaveLength(1);
+
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const total = Number(
+        (await c.query<{ n: string }>(`SELECT count(*) AS n FROM show_chunks('sample_1m')`))
+          .rows[0]!.n,
+      );
+      const plan = (
+        await c.query<{ 'QUERY PLAN': unknown }>(
+          `EXPLAIN (FORMAT JSON) ${seen[0]!.text}`,
+          seen[0]!.params,
+        )
+      ).rows[0]!['QUERY PLAN'];
+      const touched = chunksInPlan(plan).size;
+      console.log(`PLAN touches ${touched} of ${total} chunks`);
+      expect(total).toBeGreaterThanOrEqual(6); // the test is only meaningful with several chunks
+      expect(touched).toBeGreaterThan(0);
+      expect(touched).toBeLessThanOrEqual(2);
+    } finally {
+      await c.end();
+    }
     expect(ms).toBeLessThan(BUDGET_MS);
     await same(windows, 5);
   });

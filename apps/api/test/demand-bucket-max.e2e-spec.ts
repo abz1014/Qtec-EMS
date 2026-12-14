@@ -177,6 +177,14 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
         to: new Date(D0 + 150 * 60_000 + STATS_MINUTE_SPAN_MS + 1),
       },
     ],
+    // ONE window on the hour path that starts mid-hour with the maximum in the partial first hour (02:00, before
+    // the start): the read must begin at the hour that contains `from`, not at `from`
+    'single window, mid-hour start, maximum in the partial first hour': [
+      {
+        from: new Date(D0 + 150 * 60_000),
+        to: new Date(D0 + 150 * 60_000 + STATS_MINUTE_SPAN_MS + 1),
+      },
+    ],
     // hour path where the maximum is a tie inside one hour: the earliest minute of that hour
     'long window, in-hour tie is the maximum': [
       { from: new Date(D0 + DAY + 20 * H), to: new Date(D0 + DAY + 20 * H + 3 * DAY) },
@@ -231,6 +239,14 @@ describe('Demand / MDI per-bucket peaks e2e', () => {
     const day1 = b![0]!.find((e) => e.key === 'p_dmd_present')!;
     expect(day1.max).toBe(998);
     expect(day1.maxAt).toBe(new Date(D0 + (2880 + 600) * 60_000).toISOString());
+    const [m] = await stats.bucketMax(
+      ['dm-a'],
+      KEYS,
+      windowSets['single window, mid-hour start, maximum in the partial first hour']!,
+    );
+    const mid = m![0]!.find((e) => e.key === 'p_dmd_present')!;
+    expect(mid.max).toBe(1500);
+    expect(mid.maxAt).toBe(new Date(D0 + 120 * 60_000).toISOString());
     // tie inside one hour that is the window maximum on the hour path: the earlier minute, not the later
     const [t] = await stats.bucketMax(
       ['dm-a'],
