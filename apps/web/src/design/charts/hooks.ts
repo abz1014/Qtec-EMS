@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { prefersReducedMotion } from './motion';
-import { buildPalette, observeTheme, type ChartPalette } from './theme';
+import { buildPalette, type ChartPalette } from './theme';
 
-/** Palette that refreshes when <html data-theme> changes, so option builders get current colours. */
+/** Chart palette read from the CSS variables (light only). */
 export function useChartPalette(): ChartPalette {
-  const [palette, setPalette] = useState(() => buildPalette());
-  useEffect(() => observeTheme(() => setPalette(buildPalette())), []);
+  const [palette] = useState(() => buildPalette());
   return palette;
 }
 

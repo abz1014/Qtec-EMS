@@ -215,7 +215,7 @@ export interface TileModel {
   /** Text of the Preview pill. */
   badge?: string;
   /** Needs this permission (the tile is hidden without it). */
-  permission?: 'audit.read';
+  permission?: 'audit.read' | 'security.manage';
 }
 
 export interface TileInputs {
@@ -224,6 +224,8 @@ export interface TileInputs {
   weather: WeatherLocation | null | undefined;
   /** False while a value is still loading: the tile shows an em dash rather than "Not set". */
   loaded: { supply: boolean; tariff: boolean; weather: boolean };
+  /** How many KPI input entries are stored; undefined while loading (B5.7a). */
+  kpiEntries?: number;
 }
 
 /** The six tiles after the mockup's four cards (DEV-013). */
@@ -241,6 +243,12 @@ export function tileModels(i: TileInputs): TileModel[] {
       ? i.supplyNames.join(' > ')
       : 'Not set';
   const weatherValue = !i.loaded.weather ? dash : i.weather ? i.weather.name : 'Not set';
+  const kpiValue =
+    i.kpiEntries === undefined
+      ? dash
+      : i.kpiEntries > 0
+        ? `${i.kpiEntries} ${i.kpiEntries === 1 ? 'entry' : 'entries'}`
+        : 'Not set';
   const st = (set: boolean, loaded: boolean): TileState => (!loaded || set ? 'ready' : 'not_set');
   return [
     {
@@ -279,20 +287,19 @@ export function tileModels(i: TileInputs): TileModel[] {
     {
       id: 'security',
       title: 'Security',
-      to: null,
-      value: 'Not available yet',
-      description: 'Password rules and session limits.',
-      state: 'preview',
-      badge: 'Preview - coming later',
+      to: '/setup/security',
+      value: 'Passwords and sessions',
+      description: 'Password rules, lockout, session limit and data retention.',
+      state: 'ready',
+      permission: 'security.manage',
     },
     {
       id: 'kpi',
       title: 'KPI inputs',
-      to: null,
-      value: 'Not available yet',
+      to: '/setup/kpi-inputs',
+      value: kpiValue,
       description: 'Production and area figures for energy intensity KPIs.',
-      state: 'preview',
-      badge: 'Preview - coming later',
+      state: st((i.kpiEntries ?? 0) > 0, i.kpiEntries !== undefined),
     },
   ];
 }

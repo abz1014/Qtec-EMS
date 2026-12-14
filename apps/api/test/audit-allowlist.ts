@@ -14,6 +14,10 @@ export const AUDIT_ALLOWLIST: Record<string, string> = {
   'PUT /library/items/:id': 'Audited in LibraryService.update (library_update).',
   'PATCH /library/items/:id': 'Audited in LibraryService.rename (library_rename).',
   'DELETE /library/items/:id': 'Audited in LibraryService.remove (library_delete).',
+  'POST /reports/preview':
+    'Read-only: builds a report model for the screen and stores nothing, so there is nothing to audit.',
+  'POST /reports/runs':
+    'Audited in ReportsService.submit (report_run, outcome queued) in the same admission as the run row; a failed run is audited by the runner (outcome failed).',
   'POST /alarms/rules/preview':
     'Read-only dry run of a rule document over history: it writes nothing, so there is nothing to audit.',
 };

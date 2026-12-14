@@ -86,11 +86,3 @@ export function buildEChartsTheme(p: ChartPalette) {
     },
   };
 }
-
-/** Subscribe to data-theme changes on <html>; returns an unsubscribe function. */
-export function observeTheme(onChange: () => void): () => void {
-  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return () => {};
-  const mo = new MutationObserver(onChange);
-  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  return () => mo.disconnect();
-}

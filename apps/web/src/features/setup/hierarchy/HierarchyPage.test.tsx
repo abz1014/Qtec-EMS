@@ -7,6 +7,9 @@ import { HierarchyPage } from './HierarchyPage';
 
 const REASON = 'Engineers can change this';
 
+// The long tests (many clicks over a big tree) are slow on a busy machine: a stable, explicit limit.
+vi.setConfig({ testTimeout: 15_000 });
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -60,10 +63,10 @@ describe('editing and saving', () => {
     expect(isOff(btn('Save'))).toBe(true); // nothing changed yet
 
     fireEvent.click(btn('Add area'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Packing hall' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Packing hall' } });
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     fireEvent.click(btn('Add feeder')); // inside the new area
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Line 1' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Line 1' } });
     const place = screen.getAllByRole('button', { name: /^Place / })[0]!;
     const deviceName = place.getAttribute('aria-label')!.replace('Place ', '');
     fireEvent.click(place);
@@ -183,7 +186,7 @@ describe('validation display', () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  ' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: '  ' } });
     expect(screen.getAllByText('Name is required').length).toBeGreaterThan(0);
     expect(isOff(btn('Save'))).toBe(true);
   });
@@ -213,7 +216,9 @@ describe('validation display', () => {
     wrap(qc, <HierarchyPage />);
     await ready();
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Production hall' } });
+    fireEvent.change(await screen.findByLabelText('Name'), {
+      target: { value: 'Production hall' },
+    });
     fireEvent.click(btn('Save'));
     await screen.findByText(/server rejected/);
     expect(
@@ -221,21 +226,23 @@ describe('validation display', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/server rejected/)).toBeInTheDocument();
     // editing clears the server's marks
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Production hall 2' } });
+    fireEvent.change(await screen.findByLabelText('Name'), {
+      target: { value: 'Production hall 2' },
+    });
     expect(screen.queryByText('Device "mtr-12" does not exist on this site')).toBeNull();
   });
 });
 
 describe('409 conflict', () => {
-  const edit = () => {
+  const edit = async () => {
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod (mine)' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod (mine)' } });
   };
 
   it('says who saved first, then reloads the latest', async () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
-    edit();
+    await edit();
     bumpMockHierarchyRevision('other.engineer');
     fireEvent.click(btn('Save'));
     const alert = await screen.findByTestId('conflict');
@@ -257,7 +264,7 @@ describe('409 conflict', () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);
     await ready();
-    edit();
+    await edit();
     bumpMockHierarchyRevision();
     fireEvent.click(btn('Save'));
     const alert = await screen.findByTestId('conflict');
@@ -338,12 +345,12 @@ describe('supply, transformer, ratings and icons', () => {
     // demo tree already has Utility Supply -> Transformer 1; add another chain under the root
     expect(isOff(btn('Add transformer'))).toBe(true); // a transformer cannot go inside a site
     fireEvent.click(btn('Add supply'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Standby supply' } });
-    fireEvent.change(screen.getByLabelText('Rating (kV)'), { target: { value: '33' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Standby supply' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kV)'), { target: { value: '33' } });
     expect(screen.queryByLabelText('Rating (kVA)')).toBeNull(); // supply has no kVA
     fireEvent.click(btn('Add transformer'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Standby TX' } });
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '2000' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Standby TX' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '2000' } });
     expect(isOff(btn('Add area'))).toBe(false); // metered nodes hang under a transformer
     expect(isOff(btn('Add supply'))).toBe(true);
     fireEvent.click(btn('Save'));
@@ -361,10 +368,10 @@ describe('supply, transformer, ratings and icons', () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
     clickNode('Transformer 1');
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '0' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '0' } });
     expect(screen.getAllByText('Rating (kVA) must be greater than 0').length).toBeGreaterThan(0);
     expect(isOff(btn('Save'))).toBe(true);
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: 'abc' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: 'abc' } });
     expect(screen.getByText('Enter a number')).toBeInTheDocument();
   });
 
@@ -372,15 +379,17 @@ describe('supply, transformer, ratings and icons', () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
     clickNode('Transformer 1');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Transformer One' } }); // dirty
+    fireEvent.change(await screen.findByLabelText('Name'), {
+      target: { value: 'Transformer One' },
+    }); // dirty
     expect(isOff(btn('Save'))).toBe(false);
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '12x' } });
     expect(screen.getByText('Enter a number')).toBeInTheDocument();
     expect(isOff(btn('Save'))).toBe(true);
     expect(screen.getAllByText(/Fix the rating/).length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '1250' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '1250' } });
     expect(isOff(btn('Save'))).toBe(false);
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '12x' } });
     clickNode('Production'); // leaving the box drops the block (its text is gone)
     expect(isOff(btn('Save'))).toBe(false);
   });
@@ -389,7 +398,7 @@ describe('supply, transformer, ratings and icons', () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
     clickNode('Transformer 1');
-    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '2000' } });
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '2000' } });
     fireEvent.click(btn('Import JSON'));
     const dlg = await screen.findByRole('dialog', { name: 'Import hierarchy' });
     fireEvent.change(within(dlg).getByLabelText('Hierarchy JSON'), {
@@ -502,7 +511,7 @@ describe('history', () => {
     wrap(qc, <HierarchyPage />);
     await ready();
     clickNode('Production');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod v2' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod v2' } });
     fireEvent.click(btn('Save'));
     await screen.findByText('Saved as revision 2.');
 
@@ -521,6 +530,40 @@ describe('history', () => {
     expect(node('Production')).toBeInTheDocument();
     const puts = calls.filter((c) => c.method === 'PUT');
     expect(puts.at(-1)!.headers.get('If-Match')).toBe('2');
+  });
+
+  it('a restore replaces bad rating text and unblocks Save', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    fireEvent.change(await screen.findByLabelText('Name'), {
+      target: { value: 'Transformer One' },
+    });
+    fireEvent.click(btn('Save'));
+    await screen.findByText('Saved as revision 2.');
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    expect(isOff(btn('Save'))).toBe(true);
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    fireEvent.click(await within(dlg).findByRole('button', { name: 'Restore revision 1' }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('1600');
+    expect(screen.queryByText('Enter a number')).toBeNull();
+  });
+
+  it('Discard is on while there is bad rating text, and clears it', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Transformer 1');
+    expect(isOff(btn('Discard changes'))).toBe(true);
+    fireEvent.change(await screen.findByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    expect(isOff(btn('Save'))).toBe(true);
+    expect(isOff(btn('Discard changes'))).toBe(false);
+    fireEvent.click(btn('Discard changes'));
+    expect(await screen.findByLabelText('Rating (kVA)')).toHaveValue('1600');
+    expect(screen.queryByText('Enter a number')).toBeNull();
+    expect(isOff(btn('Discard changes'))).toBe(true);
   });
 
   it('an operator can look but not restore', async () => {

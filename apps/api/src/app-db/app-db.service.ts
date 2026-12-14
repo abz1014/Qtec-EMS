@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { AppConfig } from '../config';
+import { poolQuery } from '../db/query-cancel';
 import { APP_CONFIG } from '../db/db.service';
 
 /** Statement executor bound to one transaction. */
@@ -18,8 +19,10 @@ export interface AppTx {
 export class AppDbService implements OnModuleDestroy {
   private readonly logger = new Logger(AppDbService.name);
   private readonly pool: Pool;
+  private readonly dsn: string;
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
+    this.dsn = config.databaseUrl;
     this.pool = new Pool({
       connectionString: config.databaseUrl,
       max: 3,
@@ -34,7 +37,7 @@ export class AppDbService implements OnModuleDestroy {
 
   /** Run a statement; returns the rows (empty for DML without RETURNING). */
   async query<T extends QueryResultRow>(text: string, params: unknown[] = []): Promise<T[]> {
-    const res = await this.pool.query<T>(text, params);
+    const res = await poolQuery<T>(this.pool, this.dsn, text, params);
     return res.rows;
   }
 

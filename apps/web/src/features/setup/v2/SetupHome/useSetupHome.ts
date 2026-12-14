@@ -21,6 +21,17 @@ export function useWeatherLocation() {
   });
 }
 
+/** GET /kpi-denominators, for the KPI inputs tile (the count of entries). */
+export function useKpiEntryCount() {
+  return useQuery({
+    queryKey: ['kpi', 'denominators'] as const,
+    queryFn: ({ signal }) =>
+      request<{ entries: unknown[] }>('/kpi-denominators', undefined, { signal }),
+    staleTime: 60_000,
+    select: (r) => r.entries.length,
+  });
+}
+
 /** GET /users for the Users card; only enabled for administrators. */
 export function useUserList(enabled: boolean) {
   return useQuery({

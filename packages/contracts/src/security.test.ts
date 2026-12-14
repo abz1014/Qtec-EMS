@@ -5,6 +5,7 @@ import {
   SecuritySettingsUpdateSchema,
 } from "./security";
 import {
+  readSystemSetting,
   SYSTEM_SETTING_DEFAULTS,
   SYSTEM_SETTING_SCHEMAS,
 } from "./system-settings";
@@ -28,7 +29,20 @@ describe("security settings contract", () => {
     }
   });
 
-  it("the update body takes any subset of the nine keys and nothing else", () => {
+  it("audit retention needs at least 30 days; a stored value below that reads as keep-forever", () => {
+    expect(SECURITY_SETTING_BOUNDS.audit_retention_days.min).toBe(30);
+    expect(
+      SYSTEM_SETTING_SCHEMAS.audit_retention_days.safeParse(29).success,
+    ).toBe(false);
+    expect(
+      SYSTEM_SETTING_SCHEMAS.audit_retention_days.safeParse(30).success,
+    ).toBe(true);
+    expect(readSystemSetting("audit_retention_days", 29)).toBeNull();
+    expect(readSystemSetting("audit_retention_days", 30)).toBe(30);
+    expect(readSystemSetting("report_retention_days", undefined)).toBe(90);
+  });
+
+  it("the update body takes any subset of the ten keys and nothing else", () => {
     expect(
       SecuritySettingsUpdateSchema.safeParse({ password_history: 3 }).success,
     ).toBe(true);

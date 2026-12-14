@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LibraryItemSummary } from '@qtech-ems/contracts';
-import { addMemoryRun, parseRunDoc, resetMemoryRuns } from '@/features/reports/v2/savedRuns';
+import { LIBRARY_SPECS } from '../../librarySpec';
 import { buildSavedReportsSource } from './saved-reports';
 import { buildWhatsNewSource } from './whats-new';
 
@@ -19,9 +19,15 @@ const stored = (id: string, name: string, folder: string, at: string): LibraryIt
   updatedAt: at,
 });
 
-afterEach(resetMemoryRuns);
-
 describe('R1a library sources', () => {
+  it('no Report Library or Saved Reports row carries a Preview badge (B5.6c)', () => {
+    for (const tab of ['reports', 'saved-reports'] as const) {
+      const items = LIBRARY_SPECS[tab]!.folders.flatMap((f) => f.items);
+      expect(items.length).toBeGreaterThan(0);
+      expect(items.filter((i) => i.badge)).toEqual([]);
+    }
+  });
+
   it("What's New lists the build-time release notes, latest first, read only", () => {
     const rows = buildWhatsNewSource()!.folders()[0]!.items;
     expect(rows.map((r) => r.id)).toEqual(['r-0-3', 'r-0-2', 'r-0-1']);
@@ -29,7 +35,7 @@ describe('R1a library sources', () => {
     expect(rows.every((r) => r.system)).toBe(true);
   });
 
-  it('Saved Reports lists stored runs newest first with the Preview badge, never the sample rows', () => {
+  it('Saved Reports lists stored runs newest first with no Preview badge, never the sample rows', () => {
     const src = buildSavedReportsSource({
       mine: [
         stored('a', 'Energy Usage - Last 30 Days', 'Energy Usage', '2026-12-01T10:00:00+05:00'),
@@ -40,38 +46,10 @@ describe('R1a library sources', () => {
     })!;
     const rows = src.folders()[0]!.items;
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
-    expect(rows[0]).toMatchObject({ badge: 'Preview', apiId: 'b', revision: 2 });
-    expect(rows[1]!.badge).toBeUndefined();
+    expect(rows[0]).toMatchObject({ apiId: 'b', revision: 2 });
+    expect(rows.map((r) => r.badge)).toEqual([undefined, undefined]);
     // not loaded against a real API: nothing (the mockup sample runs exist only in the mock build)
     expect(buildSavedReportsSource(null)!.folders()[0]!.items).toEqual([]);
-  });
-
-  it('a Preview run saved in this session heads the list and cannot be renamed or deleted (no stored id)', () => {
-    const doc = parseRunDoc({
-      schemaVersion: 1,
-      template: 'co2',
-      preview: true,
-      preset: 'today',
-      from: '2026-12-03T00:00:00+05:00',
-      to: '2026-12-04T00:00:00+05:00',
-      rollup: 'hour',
-      sourcesText: 'Site total',
-      generatedAt: '2026-12-03T10:00:00+05:00',
-      generatedBy: 'Tester',
-    })!;
-    if (doc.kind !== 'preview') throw new Error('not a preview run');
-    addMemoryRun({
-      name: 'CO2 Emissions - Today',
-      ownerName: 'Tester',
-      createdAt: doc.doc.generatedAt,
-      doc: doc.doc,
-    });
-    const rows = buildSavedReportsSource({
-      mine: [stored('a', 'A', 'Energy Usage', '2026-12-01T10:00:00+05:00')],
-      shared: [],
-    })!.folders()[0]!.items;
-    expect(rows.map((r) => r.id)).toEqual(['preview-1', 'a']);
-    expect(rows[0]!.apiId).toBeUndefined();
   });
 
   it('in the mock build the four sample runs are listed until the stored runs arrive', () => {

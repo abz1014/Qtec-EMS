@@ -48,7 +48,7 @@ describe('uiFlags', () => {
 
 describe('tab memory', () => {
   it('keeps the setup audit, tariff and weather pages (they render in v1 too)', () => {
-    for (const p of ['/setup/audit', '/setup/tariff', '/setup/weather']) {
+    for (const p of ['/setup/audit', '/setup/tariff', '/setup/weather', '/setup/kpi-inputs']) {
       rememberTabPath('setup', p);
       expect(rememberedTabPath('setup', '')).toBe(p);
     }

@@ -115,7 +115,9 @@ test('landing lists templates; Generate explains why it is off until a source is
   await expect(btn).toBeEnabled();
 });
 
-test('prints on A4 without clipping, in light colours even from dark mode', async ({ browser }) => {
+test('prints on A4 without clipping, in light colours and ignores an old stored theme key', async ({
+  browser,
+}) => {
   const ctx = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     locale: 'en-GB',

@@ -1,0 +1,46 @@
+# Database down
+
+## Symptom
+
+The web pages show errors or no data. The API `/api/v1/health` says `"status":"degraded"` with `"db":"down"` (HTTP 503). The collector `healthz` shows `"db": false`.
+
+## Checks
+
+1. Is the PostgreSQL service running? The name used on the dev/validation PC is `postgresql-x64-17` (PostgreSQL 17, port 5432). A site may use another name, so check with `Get-Service *postgres*`.
+
+   ```powershell
+   Get-Service postgresql-x64-17
+   ```
+
+2. Does it answer? (set the password first with `$env:PGPASSWORD = Read-Host 'DB password'`, and run `Remove-Item Env:PGPASSWORD` afterwards; never type it on the command line)
+
+   ```powershell
+   & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -p 5432 -U ems -d <database-name> -c 'select now()'
+   ```
+
+3. Is the disk full? That stops PostgreSQL. See [disk-full.md](disk-full.md).
+4. Read the PostgreSQL log for the reason:
+
+   ```powershell
+   Get-ChildItem 'C:\Program Files\PostgreSQL\17\data\log' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 50
+   ```
+
+5. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
+
+## Fix
+
+- Service stopped: `Start-Service postgresql-x64-17` (admin PowerShell), then check the API again:
+
+  ```powershell
+  curl.exe -s http://127.0.0.1:<api-port>/api/v1/health
+  ```
+
+- Do not restart or delete anything in the collector. It reconnects and sends the buffered rows by itself (retry every 10 s by default).
+- If PostgreSQL will not start because of a settings change (for example `postgresql.conf`), `docs/admin-steps-2a.md` ("Undo") describes putting back the saved `postgresql.conf.bak-<timestamp>`.
+- If data is damaged or lost, go to [restoring-from-backup.md](restoring-from-backup.md). Do not do that on your own without the developer.
+
+## When to escalate
+
+- PostgreSQL will not start, or starts and stops again.
+- The log mentions corruption, `could not access file "timescaledb"`, or a disk error.
+- The database was down for many hours (the buffer may have dropped old rows).

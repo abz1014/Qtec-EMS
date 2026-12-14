@@ -5,7 +5,7 @@ import { RatingField } from './HierarchyPage';
 const setup = (value: number | undefined) => {
   const onChange = vi.fn();
   const onValidity = vi.fn();
-  const ui = (v: number | undefined) => (
+  const ui = (v: number | undefined, syncKey = 0) => (
     <RatingField
       id="tx-kva"
       label="Rating (kVA)"
@@ -13,10 +13,16 @@ const setup = (value: number | undefined) => {
       readOnly={false}
       onChange={onChange}
       onValidity={onValidity}
+      syncKey={syncKey}
     />
   );
   const r = render(ui(value));
-  return { ...r, onChange, onValidity, rerenderWith: (v: number | undefined) => r.rerender(ui(v)) };
+  return {
+    ...r,
+    onChange,
+    onValidity,
+    rerenderWith: (v: number | undefined, syncKey = 0) => r.rerender(ui(v, syncKey)),
+  };
 };
 
 describe('RatingField', () => {
@@ -45,6 +51,15 @@ describe('RatingField', () => {
     expect(onValidity).toHaveBeenLastCalledWith('tx-kva', false);
     rerenderWith(undefined);
     expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('');
+  });
+
+  it('shows the restored number when a restore brings back the same value (bad text is dropped)', () => {
+    const { rerenderWith, onValidity } = setup(1600);
+    fireEvent.change(screen.getByLabelText('Rating (kVA)'), { target: { value: '12x' } });
+    expect(onValidity).toHaveBeenLastCalledWith('tx-kva', true);
+    rerenderWith(1600, 1); // the page replaced the tree with the stored one (same number)
+    expect(screen.getByLabelText('Rating (kVA)')).toHaveValue('1600');
+    expect(onValidity).toHaveBeenLastCalledWith('tx-kva', false);
   });
 
   it('drops its invalid mark when it goes away', () => {

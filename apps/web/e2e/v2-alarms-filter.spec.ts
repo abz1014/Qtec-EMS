@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { freezeMockupClock } from './support/clock';
+import { gotoWithMockFault } from './support/mockFault';
 import { expect, test, type Page } from './support/test';
 
 /**
@@ -73,11 +74,12 @@ test.describe('frozen clock', () => {
 });
 
 // The mock engine raises an alarm only after its delay has passed on the page clock: this test keeps the real clock.
+// gotoWithMockFault waits until the fault is stored: the mock installs after `load`, so a bare goto could be aborted first.
 test('a source keeps the alarms of that meter only, and a retired meter among several is not counted', async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto('/?mockFault=undervoltage:mtr-10');
+  await gotoWithMockFault(page, 'undervoltage', 'mtr-10');
   await page.goto('/alarms/active?source=mtr-9,mtr-10');
   await expect(rows(page).first()).toBeVisible({ timeout: 45_000 });
   await expect(rows(page).first()).toContainText('mtr-10');

@@ -56,7 +56,7 @@ test('a viewer sees no Audit tile and cannot open the audit page', async ({ page
   const tiles = page.getByRole('region', { name: 'More setup' });
   await expect(tiles).toBeVisible();
   await expect(tiles.getByRole('link', { name: /Audit/ })).toHaveCount(0);
-  await expect(tiles.getByText('Preview - coming later')).toHaveCount(2);
+  await expect(tiles.getByText('Preview - coming later')).toHaveCount(0);
   await page.goto('/setup/audit?ui=v2&mockRole=viewer');
   await expect(page.getByRole('table')).toHaveCount(0);
   await expect(page.getByText(/administrators can open this page/i)).toBeVisible();

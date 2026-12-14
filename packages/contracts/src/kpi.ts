@@ -7,8 +7,19 @@ import { z } from "zod";
 export const KPI_PERIOD_GRAINS = ["day", "month", "year"] as const;
 export type KpiPeriodGrain = (typeof KPI_PERIOD_GRAINS)[number];
 
+/**
+ * KPI ids are stored in varchar columns on SQL Server, where a non-ASCII character becomes '?' and different ids would
+ * collide. So only ASCII letters, digits, underscore, dot and hyphen are accepted. (siteId is set by the server, never
+ * typed by the user, so it is not restricted here.)
+ */
+export const KpiIdSchema = /* @__PURE__ */ z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_.-]+$/, "id may only contain letters A-Z, digits, underscore, dot and hyphen (no accents or other scripts)");
+
 export const KpiDenominatorSchema = /* @__PURE__ */ z.object({
-  id: /* @__PURE__ */ z.string().min(1).max(64),
+  id: KpiIdSchema,
   siteId: /* @__PURE__ */ z.string().min(1).max(64),
   name: /* @__PURE__ */ z.string().trim().min(1).max(120),
   /** e.g. "tonnes", "m2". */
@@ -35,7 +46,7 @@ export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
     remove: /* @__PURE__ */ z
       .array(
         /* @__PURE__ */ z.object({
-          id: /* @__PURE__ */ z.string().min(1).max(64),
+          id: KpiIdSchema,
           periodStart: /* @__PURE__ */ z.string().min(10).max(40),
         }),
       )
@@ -47,6 +58,11 @@ export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
     message: "entries or remove must not be empty",
   });
 export type KpiDenominatorsPut = z.infer<typeof KpiDenominatorsPutSchema>;
+
+/** GET and PUT /kpi-denominators answer with the entries (PUT: every entry of the site after the save). */
+export interface KpiDenominatorsResponse {
+  entries: KpiDenominator[];
+}
 
 /** Energy per unit of the denominator; null when either is missing or the denominator is not positive. */
 export function normalisedKpi(

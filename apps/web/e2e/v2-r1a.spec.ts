@@ -142,21 +142,21 @@ test('a group and its meter are never counted twice: the meter shows "via parent
   expect(Math.abs(total - node)).toBeLessThan(1);
 });
 
-test('Preview templates carry the badge, generate a sample report and save it to Saved Reports', async ({
+test('Former Preview templates carry no badge, generate a report from the server and save it to Saved Reports', async ({
   page,
 }) => {
   await open(page, '/reports/demand-mdi');
   await expect(page.getByRole('heading', { name: 'Demand / MDI Report' })).toBeVisible();
-  await expect(page.locator('.gadget .g-badge')).toHaveText('Preview');
+  await expect(page.locator('.gadget .g-badge')).toHaveCount(0);
   await page.getByRole('button', { name: 'Generate report' }).click();
   const doc = page.getByRole('article', { name: 'Demand / MDI Report' });
-  await expect(doc.locator('.g-badge')).toHaveText('Preview');
+  await expect(doc.locator('.g-badge')).toHaveCount(0);
   await expect(doc.locator('.rep-chart canvas')).toBeVisible();
   await clean(page, 'preview report');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('link', { name: 'SAVED REPORTS' }).click();
   const row = page.getByRole('row', { name: /Demand \/ MDI - Last 30 Days/ });
-  await expect(row.locator('.g-badge')).toHaveText('Preview');
+  await expect(row.locator('.g-badge')).toHaveCount(0);
   await row.click();
   await expect(page.getByRole('article', { name: 'Demand / MDI Report' })).toBeVisible();
 });
@@ -168,7 +168,7 @@ test('Saved Reports lists the four runs of the mockup; Preview runs reopen', asy
   await expect(rows.nth(0)).toContainText('Energy Usage - 01 Dec 2026');
   await expect(rows.nth(0)).toContainText('01 Dec 2026');
   await expect(rows.nth(2)).toContainText('Demand / MDI');
-  await expect(rows.nth(2).locator('.g-badge')).toHaveText('Preview');
+  await expect(rows.nth(2).locator('.g-badge')).toHaveCount(0);
   await expect(rows.nth(3)).toContainText('23 Nov 2026 to 29 Nov 2026');
   await rows.nth(0).click();
   const doc = page.getByRole('article', { name: 'Energy Usage Report' });

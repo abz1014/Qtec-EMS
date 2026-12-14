@@ -1,4 +1,4 @@
-/* Setup screens. Tokens only, so light and dark both work. */
+/* Setup screens. Tokens only, light only. */
 .q-setup-nav {
   display: flex;
   flex-wrap: wrap;

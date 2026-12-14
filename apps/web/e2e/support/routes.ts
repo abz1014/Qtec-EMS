@@ -47,8 +47,8 @@ export const ROUTES: AppRoute[] = [
 
 /**
  * Redesign (v2) routes, the default mode since the cutover (specs still pin it with `test.use({ ui: 'v2' })`). Headings are the page `<h1>`, read from the
- * rendered pages (several are `sr-only`). Pages with no v2 version (hierarchy, settings, alarm rules, users,
- * account) render their legacy content inside the v2 shell until Wave 4.
+ * rendered pages (several are `sr-only`). Hierarchy, settings, users and account render in the v2 setup frame
+ * (X4.5a); alarm rules keeps the legacy `SetupLayout` frame inside the v2 shell until X4.5b.
  */
 /**
  * The two stored library items the QA routes open. Ids are fixed uuids (the API only stores uuid ids, so a readable
@@ -81,6 +81,8 @@ export const V2_ROUTES: AppRoute[] = [
   { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },
   { name: 'setup-tariff', path: '/setup/tariff', heading: 'Tariff' },
   { name: 'setup-weather', path: '/setup/weather', heading: 'Weather location' },
+  { name: 'setup-security', path: '/setup/security', heading: 'Security', minRole: 'admin' },
+  { name: 'setup-kpi-inputs', path: '/setup/kpi-inputs', heading: 'KPI inputs' },
   // Legacy content inside the v2 shell (no v2 page yet).
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
   { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },

@@ -5,6 +5,7 @@ import type {
   AlarmRuleCreate,
   AlarmRulePatch,
   AlarmRuleV2Dto,
+  AlarmRulePreviewDto,
   AlarmRulesV2Response,
   AlarmRuleUpdate,
   AlarmRulesResponse,
@@ -47,6 +48,7 @@ import type {
   Trend,
   ApiErrorBody,
 } from './types';
+import { BACKGROUND_HEADER, isBackgroundRequest } from './background';
 
 /** '' in production (API serves the web app on the same origin); Vite proxies /api in development. */
 export const API_BASE = '';
@@ -67,6 +69,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly body: ApiErrorBody | null,
     message: string,
+    /** Seconds from a `Retry-After` header, when the server sent one. */
+    readonly retryAfterS?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -102,12 +106,14 @@ export function notifyUnauthorized(err: ApiError): void {
 
 export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
+  const background = method === 'GET' && isBackgroundRequest();
   const res = await fetch(buildUrl(path, query), {
     ...init,
     credentials: 'same-origin',
     headers: {
       Accept: 'application/json',
       ...(method === 'GET' ? {} : { 'X-EMS-CSRF': '1' }),
+      ...(background ? { [BACKGROUND_HEADER]: '1' } : {}),
       ...init?.headers,
     },
   });
@@ -118,7 +124,13 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
     } catch {
       /* non-JSON error body */
     }
-    const err = new ApiError(res.status, body, body?.message ?? `HTTP ${res.status}`);
+    const ra = Number(res.headers.get('Retry-After'));
+    const err = new ApiError(
+      res.status,
+      body,
+      body?.message ?? `HTTP ${res.status}`,
+      Number.isFinite(ra) && ra > 0 ? ra : undefined,
+    );
     if (res.status === 401) unauthorizedHandler(err);
     throw err;
   }
@@ -287,6 +299,12 @@ export const api = {
   /** A rule document (`type: 'demand_mdi'` and `source` for a demand rule). 400 names a bad pinned meter. */
   createAlarmRuleDoc: (doc: unknown) =>
     request<AlarmRuleV2Dto>('/alarms/rules', undefined, send('POST', doc)),
+  /** Dry run of a rule document over the last 7 days (engineer). 422 for a rule type that cannot be previewed. */
+  previewAlarmRule: (doc: unknown, signal?: AbortSignal) =>
+    request<AlarmRulePreviewDto>('/alarms/rules/preview', undefined, {
+      ...send('POST', doc),
+      signal,
+    }),
   /** Replaces the document of a document rule; `revision` goes in If-Match. */
   replaceAlarmRuleDoc: (id: string, doc: unknown, revision: number) =>
     request<AlarmRuleV2Dto>(`/alarms/rules/${enc(id)}`, undefined, {

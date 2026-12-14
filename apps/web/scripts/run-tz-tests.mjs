@@ -9,6 +9,7 @@ const FILES = [
   'src/features/events',
   'src/features/dashboards/gadgets',
   'src/shared/api/mock',
+  'src/features/reports',
 ];
 let failed = false;
 for (const tz of ['UTC', 'America/New_York', 'Pacific/Auckland']) {

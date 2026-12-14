@@ -74,6 +74,31 @@ describe('Button and DisabledReason', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('Needs Engineer role');
     expect(b.getAttribute('aria-describedby')).toBe(screen.getByRole('tooltip').id);
   });
+  it('stableTree keeps the focused button (same element) when it goes from enabled to aria-disabled', () => {
+    const { rerender } = render(
+      <Button stableTree disabledReason="">
+        Save
+      </Button>,
+    );
+    const b = screen.getByRole('button', { name: 'Save' });
+    b.focus();
+    expect(document.activeElement).toBe(b);
+    rerender(
+      <Button stableTree disabledReason="Saving">
+        Save
+      </Button>,
+    );
+    expect(screen.getByRole('button', { name: 'Save' })).toBe(b);
+    expect(b).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(b);
+    rerender(
+      <Button stableTree disabledReason="">
+        Save
+      </Button>,
+    );
+    expect(document.activeElement).toBe(b);
+    expect(b).not.toHaveAttribute('aria-disabled');
+  });
   it('shows reason on hover', () => {
     render(
       <DisabledReason reason="Read-only">

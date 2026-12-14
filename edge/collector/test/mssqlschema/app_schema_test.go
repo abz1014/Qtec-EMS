@@ -207,6 +207,30 @@ var appColumns = []appColumn{
 	{"login_attempt", "id", "bigint", 0, false, false},
 	{"login_attempt", "key", "varchar", 64, true, false},
 	{"login_attempt", "attempted_at", "datetime2", 0, false, false},
+	// 0015_app_reports (task B5.2)
+	{"report_run", "id", "char", 36, true, false},
+	{"report_run", "site_id", "varchar", 64, true, false},
+	{"report_run", "template", "varchar", 32, true, false},
+	{"report_run", "format", "varchar", 8, true, false},
+	{"report_run", "status", "varchar", 16, true, false},
+	{"report_run", "params", "nvarchar", -1, false, false},
+	{"report_run", "error", "nvarchar", 500, false, true},
+	{"report_run", "requested_by", "char", 36, true, false},
+	{"report_run", "requested_at", "datetime2", 0, false, false},
+	{"report_run", "started_at", "datetime2", 0, false, true},
+	{"report_run", "finished_at", "datetime2", 0, false, true},
+	{"report_run", "file_name", "nvarchar", 200, false, true},
+	{"report_run", "file_size", "int", 0, false, true},
+	{"report_run", "file_bytes", "varbinary", -1, false, true},
+	{"kpi_denominator", "site_id", "varchar", 64, true, false},
+	{"kpi_denominator", "id", "varchar", 64, true, false},
+	{"kpi_denominator", "period_start", "datetime2", 0, false, false},
+	{"kpi_denominator", "name", "nvarchar", 120, false, false},
+	{"kpi_denominator", "unit", "nvarchar", 32, false, false},
+	{"kpi_denominator", "period_grain", "varchar", 8, true, false},
+	{"kpi_denominator", "value", "float", 0, false, false},
+	{"kpi_denominator", "entered_by", "nvarchar", 200, false, true},
+	{"kpi_denominator", "entered_at", "datetime2", 0, false, true},
 }
 
 // TestAppSchemaColumnTypes asserts the type mapping of db-contract 3.5 for app.*.
@@ -445,8 +469,8 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 16 || len(msCols) != 16 {
-		t.Errorf("app tables: pg %d, mssql %d, want 16 each", len(pgCols), len(msCols))
+	if len(pgCols) != 18 || len(msCols) != 18 {
+		t.Errorf("app tables: pg %d, mssql %d, want 18 each", len(pgCols), len(msCols))
 	}
 	for tn, p := range pgCols {
 		m := msCols[tn]

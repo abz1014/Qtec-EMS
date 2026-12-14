@@ -13,20 +13,14 @@ function block(selector: string): Set<string> {
 }
 
 const light = block(':root');
-const dark = new Set([...light, ...block(":root[data-theme='dark']")]);
 
 describe('chart colour tokens', () => {
   it('reads a non-empty set of variables', () => {
     expect(PALETTE_VARS.length).toBeGreaterThan(10);
   });
-  for (const [name, defined] of [
-    ['light', light],
-    ['dark', dark],
-  ] as const) {
-    it(`every palette variable is defined in tokens.css (${name})`, () => {
-      expect(PALETTE_VARS.filter((v) => !defined.has(v))).toEqual([]);
-    });
-  }
+  it('every palette variable is defined in tokens.css', () => {
+    expect(PALETTE_VARS.filter((v) => !light.has(v))).toEqual([]);
+  });
   it('buildPalette reads only listed variables', () => {
     const seen = new Set<string>();
     buildPalette((n) => (seen.add(n), '#123456'));

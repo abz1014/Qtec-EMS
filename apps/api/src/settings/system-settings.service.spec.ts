@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { SYSTEM_SETTING_DEFAULTS } from '@qtech-ems/contracts';
 import type {
   SystemSettingRecord,
@@ -29,8 +29,15 @@ function setup() {
 }
 
 describe('SystemSettingsService', () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    jest.useRealTimers();
+  });
 
   it('returns the default when nothing is stored', async () => {
     const { svc } = setup();
@@ -46,6 +53,13 @@ describe('SystemSettingsService', () => {
     rows.set('incident_window_s', { nope: 1 });
     expect(await svc.get('alarm_retention_days')).toBe(730);
     expect(await svc.get('incident_window_s')).toBe(10);
+  });
+
+  it('warns (key only) and uses the default when a stored value fails its schema', async () => {
+    const { svc, rows } = setup();
+    rows.set('audit_retention_days', { v: 10 });
+    expect(await svc.get('audit_retention_days')).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"audit_retention_days"'));
   });
 
   it('reads a stored wrapped value', async () => {

@@ -1,5 +1,6 @@
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import sql from 'mssql';
+import { QueryCancelled, currentQuerySignal } from '../db/query-cancel';
 
 /** A typed positional parameter. Untyped strings are varchar (BIN2 columns), Dates datetime2(6). */
 export interface TypedParam {
@@ -100,7 +101,17 @@ export class MssqlAppDb implements OnModuleDestroy {
     await this.connected();
     const req = this.pool.request();
     bind(req, params);
-    return (await req.query(text)).recordset as unknown as T[];
+    const signal = currentQuerySignal();
+    if (!signal) return (await req.query(text)).recordset as unknown as T[];
+    // A job that was aborted (B5.4e preview/run timeout) cancels the running request at the server.
+    if (signal.aborted) throw new QueryCancelled();
+    const onAbort = (): void => req.cancel();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return (await req.query(text)).recordset as unknown as T[];
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
   }
 
   async execute(text: string, params: MssqlParam[] = []): Promise<number> {

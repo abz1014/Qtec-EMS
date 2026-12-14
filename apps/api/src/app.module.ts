@@ -17,6 +17,7 @@ import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { OverviewModule } from './overview/overview.module';
+import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
 import { TopologyModule } from './topology/topology.module';
 import { WeatherModule } from './weather/weather.module';
@@ -43,6 +44,7 @@ export class AppModule {
         WeatherModule,
         TopologyModule,
         MaintenanceModule,
+        ReportsModule,
       ],
       controllers: [HealthController],
       providers: [

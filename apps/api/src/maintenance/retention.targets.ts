@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuditAction } from '@qtech-ems/contracts';
 import { AlarmPurgeRepository, PURGE_BATCH_SIZE } from '../app-db/alarm-purge.repositories';
 import { AuditRepository } from '../app-db/app.repositories';
+import { REPORT_PURGE_BATCH_SIZE, ReportRunRepository } from '../app-db/reports.repositories';
 import { SystemSettingsService } from '../settings/system-settings.service';
 
 /** What one target did in one run; goes into the audit row. */
@@ -67,5 +68,34 @@ export class AuditRetentionTarget implements RetentionTarget {
     const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
     const events = await this.repo.purge(cutoff, PURGE_BATCH_SIZE);
     return { cutoff, retentionDays, counts: { events } };
+  }
+}
+
+/**
+ * Report files: `report_retention_days` (default 90, B5.9 puts it on the Security page). Runs requested before the
+ * cut-off are deleted in batches of `REPORT_PURGE_BATCH_SIZE` (50: a row holds up to 20 MiB, so one big delete
+ * would blow up the transaction log; never the 5000 of the alarm purge). A queued or running run is never
+ * deleted. The job then writes one `report_purge` row (the cut-off and the count), also when nothing went.
+ */
+@Injectable()
+export class ReportRetentionTarget implements RetentionTarget {
+  readonly name = 'reports';
+  readonly auditAction = 'report_purge' as const;
+
+  constructor(
+    private readonly repo: ReportRunRepository,
+    private readonly settings: SystemSettingsService,
+  ) {}
+
+  async run(now: Date): Promise<RetentionOutcome> {
+    const retentionDays = await this.settings.get('report_retention_days');
+    const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
+    let runs = 0;
+    for (;;) {
+      const n = await this.repo.purge(cutoff, REPORT_PURGE_BATCH_SIZE);
+      runs += n;
+      if (n < REPORT_PURGE_BATCH_SIZE) break;
+    }
+    return { cutoff, retentionDays, counts: { runs } };
   }
 }

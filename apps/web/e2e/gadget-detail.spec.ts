@@ -29,7 +29,7 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844 },
 ] as const;
 
-async function openDashboard(page: Page, theme: 'light' | 'dark') {
+async function openDashboard(page: Page, theme: 'light') {
   const seen = watchPage(page);
   await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
   await page.goto('/dashboards');

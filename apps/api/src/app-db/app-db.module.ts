@@ -34,6 +34,12 @@ import { PgAlarmPurgeRepository } from './pg-alarm-purge.repositories';
 import { MssqlSecurityRepository } from './mssql-security.repositories';
 import { PgSecurityRepository } from './pg-security.repositories';
 import { SecurityRepository } from './security.repositories';
+import { KpiRepository } from './kpi.repositories';
+import { MssqlKpiRepository } from './mssql-kpi.repositories';
+import { MssqlReportRunRepository } from './mssql-reports.repositories';
+import { PgKpiRepository } from './pg-kpi.repositories';
+import { PgReportRunRepository } from './pg-reports.repositories';
+import { ReportRunRepository } from './reports.repositories';
 
 /** The repository set of the configured engine (config.dbEngine, default postgres). */
 export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
@@ -143,6 +149,20 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
           : new PgAlarmPurgeRepository(pg),
     },
     {
+      provide: ReportRunRepository,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
+        c.dbEngine === 'mssql' && ms
+          ? new MssqlReportRunRepository(ms)
+          : new PgReportRunRepository(pg),
+    },
+    {
+      provide: KpiRepository,
+      inject: [APP_CONFIG, AppDbService, MssqlAppDb],
+      useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
+        c.dbEngine === 'mssql' && ms ? new MssqlKpiRepository(ms) : new PgKpiRepository(pg),
+    },
+    {
       provide: SecurityRepository,
       inject: [APP_CONFIG, AppDbService, MssqlAppDb],
       useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
@@ -167,6 +187,8 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
     DeviceSettingRepository,
     AlarmPurgeRepository,
     SecurityRepository,
+    ReportRunRepository,
+    KpiRepository,
   ],
 })
 export class AppDbModule {}

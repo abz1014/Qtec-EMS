@@ -1,3 +1,4 @@
+import { PageHead } from '@/features/setup/v2/PageHead';
 import {
   PASSWORD_MIN_LENGTH_FLOOR,
   ROLES,
@@ -236,7 +237,7 @@ function PasswordDialog({ user, onClose }: { user: UserDto; onClose: () => void 
 
 type Modal = { kind: 'create' } | { kind: 'edit' | 'password'; user: UserDto } | null;
 
-export function UsersPage() {
+export function UsersPage({ v2 = false }: { v2?: boolean } = {}) {
   const { me } = useAuth();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: KEY, queryFn: () => api.users() });
@@ -253,13 +254,21 @@ export function UsersPage() {
   const close = () => setModal(null);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
-        <Button size="sm" variant="primary" onClick={() => setModal({ kind: 'create' })}>
-          Add user
-        </Button>
-      </div>
+    <div
+      className={
+        v2 ? 'grid grid-cols-[minmax(0,1fr)] gap-4' : 'grid grid-cols-[minmax(0,1fr)] gap-4 pt-4'
+      }
+    >
+      <PageHead
+        v2={v2}
+        title="Users"
+        legacyRow="flex items-center justify-between gap-3"
+        extra={
+          <Button size="sm" variant="primary" onClick={() => setModal({ kind: 'create' })}>
+            Add user
+          </Button>
+        }
+      />
       {note && (
         <p role="status" className="text-sm text-muted">
           {note}

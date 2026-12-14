@@ -1,5 +1,5 @@
-import type { EnergyUsageReportDoc } from '@qtech-ems/contracts';
-import { siteDate } from '@/design/gadget';
+import type { EnergyUsageReportDoc, ReportModel } from '@qtech-ems/contracts';
+import { siteDate } from '@/design/gadget/periodText';
 import { sitePartsOf } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
 
@@ -34,6 +34,8 @@ export interface ReportView {
   /** Index of a percentage column: the cells stay numbers (CSV) and show through shareText on screen. */
   shareCol?: number;
   sub?: { title: string; headers: string[]; rows: Cell[][] };
+  /** Further sub-tables of a server model, shown after `sub`. */
+  moreSubs?: { title: string; headers: string[]; rows: Cell[][] }[];
   /** Plain-language data-quality notes (retired meters, gaps); empty when everything is complete. */
   notes: string[];
 }
@@ -41,6 +43,8 @@ export interface ReportView {
 export interface ReportMeta {
   title: string;
   preview: boolean;
+  /** The body is a fixed sample (a run saved before the server engine), not real data. */
+  sample?: boolean;
   siteName: string;
   /** "Generated 03 Dec 2026 21:16 (Pakistan Time)" */
   generatedText: string;
@@ -88,9 +92,11 @@ export function sharePct(part: number | null, total: number | null): number | nu
   return (100 * part) / total;
 }
 
-/** On-screen share text: 1 decimal; "<0.1" for a tiny positive share (a negative share prints its signed value); ">99.9" for a part that is not the whole; dash for none. */
+/** On-screen share text: 1 decimal; "<0.1" for a tiny positive share (a negative share prints its signed value; one that rounds to zero prints "0.0"); ">99.9" for a part that is not the whole; dash for none. */
 export function shareText(pct: number | null): string {
   if (pct === null) return '-';
+  // A negative share that rounds to zero prints "0.0", never "-0.0".
+  if (pct <= 0 && pct > -0.05) return '0.0';
   if (pct > 0 && pct < 0.05) return '<0.1';
   if (pct < 100 && pct >= 99.95) return '>99.9';
   return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -107,7 +113,9 @@ export type CostTile =
   | { state: 'unset' }
   /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
-  | { state: 'loading' };
+  | { state: 'loading' }
+  /** The cost service did not answer: unknown, never "no tariff". */
+  | { state: 'error' };
 
 const sumOrNull = (xs: (number | null)[]): number | null => {
   const some = xs.filter((x): x is number => x !== null);
@@ -163,7 +171,9 @@ export function energyView(
               ? 'Set tariff in Setup'
               : cost.state === 'na'
                 ? 'Not available for unassigned meters'
-                : '',
+                : cost.state === 'error'
+                  ? 'Cost could not be loaded'
+                  : '',
         },
     {
       l: 'Carbon',
@@ -213,3 +223,40 @@ export const csvRows = (v: ReportView): Cell[][] => [
   ...v.rows,
   ...(v.totalRow ? [v.totalRow] : []),
 ];
+
+/**
+ * Display model of a server report (`POST /reports/preview`, templates 2 to 6): the server's `ReportModel`
+ * as it is, so a saved run reopens exactly as it was generated. A missing value stays null (a dash).
+ */
+export function modelView(m: ReportModel): ReportView {
+  const [first, ...rest] = m.subTables;
+  return {
+    kpis: m.kpis.map((k) => ({
+      l: k.label,
+      v: k.value,
+      u: k.unit,
+      ...(k.note ? { n: k.note } : {}),
+    })),
+    chart: m.chart,
+    headers: m.table.headers,
+    rows: m.table.rows,
+    ...(m.table.totalRow ? { totalRow: m.table.totalRow } : {}),
+    ...(m.table.shareCol !== undefined ? { shareCol: m.table.shareCol } : {}),
+    ...(first ? { sub: first } : {}),
+    ...(rest.length ? { moreSubs: rest } : {}),
+    notes: m.notes,
+  };
+}
+
+/** Document header of a server model (its meta text already says "(Pakistan Time)"). */
+export function modelMeta(m: ReportModel, title: string, preview: boolean): ReportMeta {
+  return {
+    title,
+    preview,
+    siteName: m.meta.siteName,
+    generatedText: `Generated ${dateTimeText(Date.parse(m.generatedAt))} (Pakistan Time)`,
+    sourcesText: m.meta.sourcesText,
+    periodText: m.meta.periodText,
+    rollupText: m.meta.rollupText,
+  };
+}
