@@ -64,3 +64,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-10 | PDF reports show Urdu text later, when a client needs it | needs a new font and library | owner |
 | 2026-12-10 | A missing reading is an empty cell in Excel exports, a dash in PDF and on screen | Excel SUM and AVERAGE stay correct | owner |
 | 2026-12-14 | X4.5b keeps SetupLayout.tsx and setup.css; they are deleted with X4.1 | still used by the v1 routes and other pages; X4.1 waits for the hardware test (owner 2026-12-10) | orchestrator, following owner's X4.1 hold |
+| 2026-12-14 | KPI inputs page: the id is made from the name (a name with no A-Z or digit gets a hash id), editing changes name, unit and value only, a different period is remove plus add | the API id must be ASCII (SQL Server varchar), names stay free text; one period per row keeps overwrite simple | worker, on the owner-approved card B5.7a (owner to confirm at merge) |
