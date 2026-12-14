@@ -76,3 +76,25 @@ describe('Recent files', () => {
     expect(await screen.findByText('Files are kept for 30 days.')).toBeTruthy();
   });
 });
+
+describe('Recent files (more)', () => {
+  it('shows the request time in Pakistan Time: 13:48 UTC is 18:48', async () => {
+    show([{ ...base, id: 'a', status: 'done', fileName: 'x.pdf', fileSize: 1 }]);
+    const table = await screen.findByRole('table', { name: 'Recent files' });
+    expect(table.textContent).toContain('18:48');
+  });
+
+  it('says so when the list cannot be loaded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 500 })),
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RecentFiles />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Recent files could not be loaded.')).toBeTruthy();
+  });
+});

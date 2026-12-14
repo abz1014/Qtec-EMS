@@ -531,3 +531,7 @@
     display: none !important;
   }
 }
+/* The status line is always in the page (so the first message is announced) but takes no room while empty. */
+.ems-v2 .rep-toolbar .rep-msg:empty {
+  position: absolute;
+}

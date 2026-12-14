@@ -151,11 +151,11 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
 function fileControls(dl: ReturnType<typeof useReportDownload>) {
   const text = statusText(dl.state);
   return {
-    status: text ? (
+    status: (
       <span className="rep-msg" role="status">
         {text}
       </span>
-    ) : null,
+    ),
     menu: <DownloadMenu formats={dl.formats} busy={dl.busy} onPick={(f) => void dl.request(f)} />,
   };
 }

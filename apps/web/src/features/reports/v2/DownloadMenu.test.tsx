@@ -28,3 +28,47 @@ describe('DownloadMenu', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
   });
 });
+
+describe('DownloadMenu keyboard', () => {
+  const open = () => {
+    render(
+      <>
+        <DownloadMenu formats={['pdf', 'xlsx', 'csv']} busy={false} onPick={() => {}} />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
+    const b = screen.getByRole('button', { name: 'Download' });
+    fireEvent.click(b);
+    return b;
+  };
+
+  it('moves focus to the first item and walks with the arrows, Home and End', () => {
+    open();
+    const items = screen.getAllByRole('menuitem');
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'End' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'Home' });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it('Escape closes the menu and returns focus to the Download button', () => {
+    const b = open();
+    fireEvent.keyDown(screen.getAllByRole('menuitem')[1]!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it('Tab away closes the menu', () => {
+    open();
+    const other = screen.getByRole('button', { name: 'Elsewhere' });
+    fireEvent.blur(screen.getAllByRole('menuitem')[0]!, { relatedTarget: other });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});

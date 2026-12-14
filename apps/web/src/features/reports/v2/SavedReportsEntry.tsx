@@ -310,11 +310,11 @@ function RunBody({
         ...(server
           ? {
               files: {
-                status: dlText ? (
+                status: (
                   <span className="rep-msg" role="status">
                     {dlText}
                   </span>
-                ) : null,
+                ),
                 menu: (
                   <DownloadMenu
                     formats={dl.formats}
@@ -340,7 +340,15 @@ function StoredRun({ id }: { id: string }) {
     );
   const run = q.data ? parseRunDoc(q.data.doc) : null;
   if (!q.data || !run) return <div className="rep-empty">Saved report not found.</div>;
-  return <RunBody run={run} name={q.data.name} by={q.data.ownerName ?? ''} at={q.data.createdAt} />;
+  return (
+    <RunBody
+      key={id}
+      run={run}
+      name={q.data.name}
+      by={q.data.ownerName ?? ''}
+      at={q.data.createdAt}
+    />
+  );
 }
 
 /** Saved Reports tab: the run list, and one run opened as generated (`/saved-reports/:id`). */

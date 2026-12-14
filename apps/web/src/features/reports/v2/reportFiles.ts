@@ -42,6 +42,7 @@ export async function pollRun(
     opts.sleep ??
     ((ms: number) =>
       new Promise<void>((resolve, reject) => {
+        if (opts.signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
         const t = setTimeout(resolve, ms);
         opts.signal?.addEventListener(
           'abort',

@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ReportRunDto } from '@qtech-ems/contracts';
 import { reportsApi } from './api';
-import { FORMAT_SHORT, fileErrorText, saveBlob, sizeText } from './reportFiles';
+import {
+  FORMAT_SHORT,
+  POLL_EVERY_MS,
+  POLL_MAX_MS,
+  fileErrorText,
+  saveBlob,
+  sizeText,
+} from './reportFiles';
 import { REPORT_RUNS_KEY, useReportTemplates } from './useReportDownload';
 import { templateById } from './templates';
 import { dateTimeText } from './view';
@@ -21,32 +28,50 @@ const STATUS_TEXT: Record<ReportRunDto['status'], string> = {
  * shown only when there is at least one run, so a user who never asked for a file sees the page as before.
  */
 export function RecentFiles() {
+  // Polling for unfinished files stops 90 s after the card was shown, like the poll of one download.
+  const [mountedAt] = useState(() => Date.now());
   const runs = useQuery({
     queryKey: REPORT_RUNS_KEY,
     queryFn: ({ signal }) => reportsApi.runs(50, signal),
     // A file that is still being made refreshes itself.
     refetchInterval: (q) =>
       Array.isArray(q.state.data) &&
-      q.state.data.some((r) => r.status === 'queued' || r.status === 'running')
-        ? 2000
+      q.state.data.some((r) => r.status === 'queued' || r.status === 'running') &&
+      Date.now() - mountedAt < POLL_MAX_MS
+        ? POLL_EVERY_MS
         : false,
     retry: false,
   });
   const days = useReportTemplates().data?.[0]?.retentionDays;
   const [message, setMessage] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const rows = Array.isArray(runs.data) ? runs.data : [];
+  if (runs.isError && rows.length === 0)
+    return (
+      <section className="rep-files" aria-label="Recent files">
+        <div className="rep-error" role="alert">
+          Recent files could not be loaded.
+        </div>
+      </section>
+    );
   if (rows.length === 0) return null;
+  const mark = (id: string, on: boolean) =>
+    setBusy((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   const get = async (r: ReportRunDto) => {
-    setBusyId(r.id);
+    mark(r.id, true);
     setMessage(null);
     try {
       saveBlob(r.fileName ?? `report.${r.format}`, await reportsApi.file(r.id));
     } catch (e) {
       setMessage(fileErrorText(e));
     } finally {
-      setBusyId(null);
+      mark(r.id, false);
     }
   };
 
@@ -93,7 +118,7 @@ export function RecentFiles() {
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled={busyId === r.id}
+                      disabled={busy.has(r.id)}
                       aria-label={`Download ${r.fileName ?? 'file'}`}
                       onClick={() => void get(r)}
                     >
