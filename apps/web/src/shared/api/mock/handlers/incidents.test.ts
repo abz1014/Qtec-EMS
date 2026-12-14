@@ -121,8 +121,32 @@ describe('GET /incidents (mock)', () => {
     const d = (await call(h, `/incidents/${id}`)!.json()) as IncidentDetailDto;
     expect(d.alarmIds).toEqual([list[0]!.id]);
     expect(call(h, '/incidents/nope')!.status).toBe(404);
+    expect(call(h, '/incidents/nope/alarms')!.status).toBe(404);
     expect(call(h, '/alarms/active')).toBeUndefined();
     expect(call(h, '/incidents', 'POST')).toBeUndefined();
+  });
+});
+
+describe('mock GET /incidents/:id/alarms', () => {
+  const many = ['u1', 'u2', 'u3'].map((d, k) => alarm({ deviceId: d, at: T0 + k * 1_000 }));
+  const h = createIncidentsHandler(() => source(many));
+  it('returns the alarms of the incident newest first and pages', async () => {
+    const id = groupIncidents(many)[0]!.id;
+    const p1 = (await call(h, `/incidents/${id}/alarms?limit=2`)!.json()) as {
+      items: AlarmV2Dto[];
+      nextCursor: string | null;
+    };
+    expect(p1.items.map((a) => a.deviceId)).toEqual(['u3', 'u2']);
+    const p2 = (await call(
+      h,
+      `/incidents/${id}/alarms?limit=2&cursor=${p1.nextCursor}`,
+    )!.json()) as {
+      items: AlarmV2Dto[];
+      nextCursor: string | null;
+    };
+    expect(p2.items.map((a) => a.deviceId)).toEqual(['u1']);
+    expect(p2.nextCursor).toBeNull();
+    expect(call(h, `/incidents/${id}/alarms?limit=0`)!.status).toBe(400);
   });
 });
 

@@ -988,14 +988,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** How long a shelve waits for the queue to store it; test hook. */
   storeWaitMs = 15_000;
-  /** How long a shelve waits for the queue before it compares revisions; test hook. */
-  precheckWaitMs = 3_000;
+  /** How long a shelve or unshelve waits (pending create, then queue) before it compares revisions; test hook. */
+  precheckWaitMs = 2_000;
 
-  /** True when the queue drained within `ms`. */
+  /** True when the queue drained within `ms` (0 = only if it is already empty). */
   async drainedWithin(ms: number): Promise<boolean> {
-    const started = Date.now();
     await this.flush(ms);
-    return Date.now() - started < ms;
+    return this.queue.length === 0 && !this.draining;
   }
 
   /** Clears the shelf of a live alarm for an operator. False when it was not shelved (nothing changes). */

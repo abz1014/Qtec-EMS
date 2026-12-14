@@ -317,6 +317,8 @@ export interface AlarmListFilter {
   kind?: AlarmDbKind[];
   /** Already merged: explicit device ids plus the devices of a node filter (resolved by the service). */
   deviceIds?: string[];
+  /** Only the alarms linked to this incident (`GET /incidents/:id/alarms`). */
+  incidentId?: string;
   /** W5 history filters: stored state and acknowledged or not. */
   state?: 'active' | 'cleared';
   acknowledged?: boolean;
@@ -627,6 +629,7 @@ export function buildAlarmWhere(
     // An empty list (a node filter that resolved to no meters) matches nothing.
     where.push(f.deviceIds.length ? d.inList('a.device_id', f.deviceIds, add) : '1 = 0');
   }
+  if (f.incidentId) where.push(`a.incident_id = ${add(d.text(f.incidentId))}`);
   const from =
     f.from ?? (f.view === 'recent' ? new Date(now.getTime() - RECENT_WINDOW_MS) : undefined);
   if (from) where.push(`${PICKUP_TS} >= ${add(from)}`);

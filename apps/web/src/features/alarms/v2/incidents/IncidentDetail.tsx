@@ -35,7 +35,7 @@ import {
 export function IncidentDetail({ id }: { id: string }) {
   const now = useNow(30_000);
   const inc = useIncident(id);
-  const al = useIncidentAlarms(inc.data?.alarmIds);
+  const al = useIncidentAlarms(id);
   const [grouped, setGrouped] = useState(false);
   const [open, setOpen] = useState<AlarmV2Dto | null>(null);
   const { can } = useAuth();
@@ -57,8 +57,8 @@ export function IncidentDetail({ id }: { id: string }) {
       revision: ackTarget.revision,
       ...(note ? { note } : {}),
     });
-    // The incident's own alarm reads are not under ['alarms']: refresh them so the drawer shows the new state.
-    void qc.invalidateQueries({ queryKey: ['incidents', 'alarm'] });
+    // The incident's alarm read is not under ['alarms']: refresh them so the drawer shows the new state.
+    void qc.invalidateQueries({ queryKey: ['incidents', 'alarms'] });
     if (r.kind === 'ok') {
       setOpen(null);
       closeAck();
@@ -141,7 +141,7 @@ export function IncidentDetail({ id }: { id: string }) {
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
           </div>
-        ) : al.failedCount > 0 && al.alarms.length === 0 ? (
+        ) : al.failed && al.alarms.length === 0 ? (
           <div className="alarms-empty" role="alert">
             Could not load the alarms of this incident.
           </div>
@@ -170,9 +170,9 @@ export function IncidentDetail({ id }: { id: string }) {
                 />
               </div>
             )}
-            {al.failedCount > 0 && (
+            {al.failed && (
               <p className="alarms-count inc-note" role="status">
-                {al.failedCount} of {al.total} alarms could not be loaded.
+                The alarms could not be refreshed.
               </p>
             )}
             {al.truncated && (

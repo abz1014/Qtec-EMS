@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { IncidentDetailDto, IncidentDto } from '@qtech-ems/contracts';
+import type { IncidentDto } from '@qtech-ems/contracts';
 import { AuthProvider } from '@/app/auth';
 import { backend } from '@/features/setup/testBackend';
 import { alarmsV2Api } from '../api';
@@ -71,25 +71,41 @@ describe('IncidentList paging', () => {
   });
 });
 
-describe('IncidentDetail partial failure', () => {
-  it('says how many alarms could not be loaded and still lists the rest', async () => {
-    const detail: IncidentDetailDto = {
-      ...inc(1, { alarmCount: 3, deviceCount: 3 }),
-      alarmIds: ['a1', 'a2', 'a3'],
-    };
-    vi.spyOn(incidentsApi, 'get').mockResolvedValue(detail);
-    vi.spyOn(alarmsV2Api, 'detail').mockImplementation(async (id) => {
-      if (id === 'a2') throw new Error('boom');
-      return {
-        alarm: alarm({ id, deviceId: `d-${id}`, deviceName: `Unit ${id}` }),
-        transitions: [],
-        rule: null,
-        incident: null,
-      };
+describe('IncidentDetail alarms', () => {
+  it('reads the incident alarms with one request and lists them', async () => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({
+      ...inc(1, { alarmCount: 2, deviceCount: 2 }),
+      alarmIds: ['a1', 'a2'],
     });
+    const list = vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: ['a1', 'a2'].map((id) => alarm({ id, deviceId: `d-${id}`, deviceName: `Unit ${id}` })),
+      nextCursor: null,
+    });
+    const detail = vi.spyOn(alarmsV2Api, 'detail');
     wrap(<IncidentDetail id="inc-1" />);
-    expect(await screen.findByText('1 of 3 alarms could not be loaded.')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3)); // header + 2
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list.mock.calls[0]![0]).toBe('inc-1');
+    expect(detail).not.toHaveBeenCalled();
+  });
+
+  it('says so when more than one page of alarms exists, and when the read fails', async () => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({
+      ...inc(1, { alarmCount: 150 }),
+      alarmIds: [],
+    });
+    const list = vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: [alarm({ id: 'a1', deviceId: 'd1', deviceName: 'Unit 1' })],
+      nextCursor: 'c',
+    });
+    const { unmount } = wrap(<IncidentDetail id="inc-1" />);
+    expect(await screen.findByText('Showing the first 100 alarms of 150.')).toBeInTheDocument();
+    unmount();
+    list.mockRejectedValue(new Error('boom'));
+    wrap(<IncidentDetail id="inc-2" />);
+    expect(
+      await screen.findByText('Could not load the alarms of this incident.'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -99,12 +115,10 @@ describe('IncidentDetail acknowledge', () => {
       ...inc(1),
       alarmIds: ['a1'],
     });
-    vi.spyOn(alarmsV2Api, 'detail').mockImplementation(async (id) => ({
-      alarm: alarm({ id, deviceId: 'd1', deviceName: 'Unit 1', revision: 3 }),
-      transitions: [],
-      rule: null,
-      incident: null,
-    }));
+    vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: [alarm({ id: 'a1', deviceId: 'd1', deviceName: 'Unit 1', revision: 3 })],
+      nextCursor: null,
+    });
     wrap(<IncidentDetail id="inc-1" />, role);
     await screen.findByRole('table');
     fireEvent.click(document.querySelector('.alarms-msgbtn')!);

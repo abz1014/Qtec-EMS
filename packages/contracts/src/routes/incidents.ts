@@ -4,4 +4,5 @@ import type { RouteAccess } from "../permissions";
 export const incidentsRoutes: Record<string, RouteAccess> = {
   "GET /incidents": "data.read",
   "GET /incidents/:id": "data.read",
+  "GET /incidents/:id/alarms": "data.read",
 };

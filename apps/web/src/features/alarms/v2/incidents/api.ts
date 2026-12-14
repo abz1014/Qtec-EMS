@@ -1,11 +1,14 @@
-import { useInfiniteQuery, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { IncidentDetailDto, IncidentListResponse } from '@qtech-ems/contracts';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import type {
+  IncidentAlarmsResponse,
+  IncidentDetailDto,
+  IncidentListResponse,
+} from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
 import { useAlarmListPoll } from '@/shared/api/queries';
-import { alarmsV2Api } from '../api';
-import type { AlarmDetailDto, AlarmV2Dto } from '../contract';
+import type { AlarmV2Dto } from '../contract';
 
-/** `GET /incidents` and `GET /incidents/:id` (the API's incidents controller). */
+/** `GET /incidents`, `GET /incidents/:id` and `GET /incidents/:id/alarms` (the API's incidents controller). */
 export const incidentsApi = {
   list: (q: { limit?: number; cursor?: string; open?: boolean }, signal?: AbortSignal) =>
     request<IncidentListResponse>(
@@ -19,11 +22,20 @@ export const incidentsApi = {
     ),
   get: (id: string, signal?: AbortSignal) =>
     request<IncidentDetailDto>(`/incidents/${encodeURIComponent(id)}`, undefined, { signal }),
+  alarms: (id: string, q: { limit?: number; cursor?: string }, signal?: AbortSignal) =>
+    request<IncidentAlarmsResponse>(
+      `/incidents/${encodeURIComponent(id)}/alarms`,
+      {
+        ...(q.limit !== undefined ? { limit: q.limit } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      },
+      { signal },
+    ),
 };
 
 /** Cards per page. */
 export const INCIDENT_PAGE_SIZE = 10;
-/** The timeline draws at most this many alarms of one incident (each is one request). */
+/** The timeline draws at most this many alarms of one incident (one page). */
 export const MAX_TIMELINE_ALARMS = 100;
 
 /** Newest-first incidents, keyset-paged. `incident` frames invalidate the `['incidents']` prefix. */
@@ -51,53 +63,30 @@ export function useIncident(id: string) {
   });
 }
 
-/** At most this many alarm reads of one incident run at once (the rest wait, other queries are not blocked). */
-const MAX_CONCURRENT = 6;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function limited<T>(fn: () => Promise<T>): Promise<T> {
-  if (running >= MAX_CONCURRENT) await new Promise<void>((r) => waiting.push(r));
-  running += 1;
-  try {
-    return await fn();
-  } finally {
-    running -= 1;
-    waiting.shift()?.();
-  }
-}
-
 export interface IncidentAlarms {
   alarms: AlarmV2Dto[];
   pending: boolean;
-  /** Reads that failed, and reads attempted. */
-  failedCount: number;
-  total: number;
+  /** The alarm read failed. */
+  failed: boolean;
+  /** The incident has more alarms than the timeline draws. */
+  truncated: boolean;
 }
 
-// A stable function: `useQueries` then returns the same object while no result changed.
-const combine = (results: UseQueryResult<AlarmDetailDto>[]): IncidentAlarms => ({
-  alarms: results.flatMap((r) => (r.data ? [r.data.alarm] : [])),
-  pending: results.some((r) => r.isPending),
-  failedCount: results.filter((r) => r.isError).length,
-  total: results.length,
-});
-
 /**
- * The alarms of an incident (the API has no list-by-incident, so each id is read with `GET /alarms/:id`).
- * Keyed outside the `['alarms']` prefix so the many alarm frames do not refetch them; only an incident frame
- * (prefix `['incidents']`) does. Reads run six at a time.
+ * The alarms of an incident: one `GET /incidents/:id/alarms` (newest first, the first {@link MAX_TIMELINE_ALARMS}).
+ * Keyed under the `['incidents']` prefix, so an incident frame refetches it; the many alarm frames do not.
  */
-export function useIncidentAlarms(ids: readonly string[] | undefined) {
-  const shown = (ids ?? []).slice(0, MAX_TIMELINE_ALARMS);
-  const r = useQueries({
-    queries: shown.map((id) => ({
-      queryKey: ['incidents', 'alarm', id] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        limited(() => alarmsV2Api.detail(id, signal)),
-      staleTime: 5 * 60_000,
-      refetchOnWindowFocus: false,
-    })),
-    combine,
+export function useIncidentAlarms(id: string): IncidentAlarms {
+  const q = useQuery({
+    queryKey: ['incidents', 'alarms', id] as const,
+    queryFn: ({ signal }) => incidentsApi.alarms(id, { limit: MAX_TIMELINE_ALARMS }, signal),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
-  return { ...r, truncated: (ids?.length ?? 0) > MAX_TIMELINE_ALARMS };
+  return {
+    alarms: q.data?.items ?? [],
+    pending: q.isPending,
+    failed: q.isError,
+    truncated: q.data?.nextCursor != null,
+  };
 }
