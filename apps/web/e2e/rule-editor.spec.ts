@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from './support/test';
 import { settle, watchPage } from './support/watch';
 import { freezeMockupClock } from './support/clock';
 
-// /setup/alarms keeps the legacy setup frame until Wave 4 (R13); it renders inside the v2 shell.
+// /setup/alarms renders in the v2 setup frame (X4.5b).
 test.use({ ui: 'v2' });
 
 /**
@@ -212,6 +212,50 @@ test('a delete on a stale revision shows a conflict and deletes nothing', async 
   await expect(note).toContainText('now revision 2');
   await expect(card(page, 'Reset watch')).toBeVisible();
   expect(await stored(page, 'Reset watch')).toMatchObject({ revision: 2 });
+});
+
+test('Preview on a threshold rule says how many alarms it would have raised in the last 7 days', async ({
+  page,
+}) => {
+  const seen = watchPage(page);
+  await page.goto('/setup/alarms');
+  await settle(page);
+  const panel = addPanel(page);
+  await panel.getByRole('combobox', { name: 'Rule type' }).selectOption('threshold');
+  await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('Preview me');
+  await panel.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('v_an');
+  await panel.getByRole('textbox', { name: 'High (above) setpoint', exact: true }).fill('245');
+  await panel.getByRole('button', { name: /^Preview \(last 7 days\)/ }).click();
+  await expect(
+    panel.getByText(/^\d+ alarms? would have been raised in the last 7 days\./),
+  ).toBeVisible();
+  // Preview is read-only: nothing was added.
+  await expect(card(page, 'Preview me')).toHaveCount(0);
+  // An edit makes the answer stale: it goes away.
+  await panel.getByRole('textbox', { name: 'High (above) setpoint', exact: true }).fill('250');
+  await expect(panel.getByText(/would have been raised/)).toHaveCount(0);
+  expect(seen.consoleEntries).toEqual([]);
+});
+
+test('Preview on a stale-value rule shows the 422 text of the API', async ({ page }) => {
+  await page.goto('/setup/alarms');
+  await settle(page);
+  const panel = addPanel(page);
+  await panel.getByRole('combobox', { name: 'Rule type' }).selectOption('stale');
+  await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('Stale preview');
+  await panel.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('p_total');
+  await panel.getByRole('textbox', { name: 'Not updated for (s)' }).fill('90');
+  await panel.getByRole('button', { name: /^Preview \(last 7 days\)/ }).click();
+  await expect(
+    panel.getByRole('alert').filter({ hasText: 'Preview is not available for this rule type' }),
+  ).toBeVisible();
+});
+
+test('a viewer sees no Preview button', async ({ page }) => {
+  await page.goto('/setup/alarms?mockRole=viewer');
+  await settle(page);
+  await expect(addPanel(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Preview/ })).toHaveCount(0);
 });
 
 for (const role of ['operator', 'viewer'] as const) {
