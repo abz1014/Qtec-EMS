@@ -16,7 +16,10 @@ export const KpiIdSchema = /* @__PURE__ */ z
   .string()
   .min(1)
   .max(64)
-  .regex(/^[A-Za-z0-9_.-]+$/, "id may only contain letters A-Z, digits, underscore, dot and hyphen (no accents or other scripts)");
+  .regex(
+    /^[A-Za-z0-9_.-]+$/,
+    "id may only contain letters A-Z, digits, underscore, dot and hyphen (no accents or other scripts)",
+  );
 
 export const KpiDenominatorSchema = /* @__PURE__ */ z.object({
   id: KpiIdSchema,
@@ -40,7 +43,13 @@ export type KpiDenominator = z.infer<typeof KpiDenominatorSchema>;
 export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
   .object({
     entries: /* @__PURE__ */ z
-      .array(KpiDenominatorSchema.omit({ siteId: true, enteredBy: true, enteredAt: true }))
+      .array(
+        KpiDenominatorSchema.omit({
+          siteId: true,
+          enteredBy: true,
+          enteredAt: true,
+        }),
+      )
       .max(500)
       .default([]),
     remove: /* @__PURE__ */ z
@@ -59,13 +68,23 @@ export const KpiDenominatorsPutSchema = /* @__PURE__ */ z
   });
 export type KpiDenominatorsPut = z.infer<typeof KpiDenominatorsPutSchema>;
 
+/** GET and PUT /kpi-denominators answer with the entries (PUT: every entry of the site after the save). */
+export interface KpiDenominatorsResponse {
+  entries: KpiDenominator[];
+}
+
 /** Energy per unit of the denominator; null when either is missing or the denominator is not positive. */
 export function normalisedKpi(
   energyKwh: number | null | undefined,
   denominator: number | null | undefined,
 ): number | null {
-  if (typeof energyKwh !== "number" || typeof denominator !== "number") return null;
-  if (!Number.isFinite(energyKwh) || !Number.isFinite(denominator) || denominator <= 0)
+  if (typeof energyKwh !== "number" || typeof denominator !== "number")
+    return null;
+  if (
+    !Number.isFinite(energyKwh) ||
+    !Number.isFinite(denominator) ||
+    denominator <= 0
+  )
     return null;
   return energyKwh / denominator;
 }
