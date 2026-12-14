@@ -32,5 +32,4 @@ export const SETUP_NAV: { to: string; label: string; permission: Permission }[] 
   { to: '/setup/audit', label: 'Audit', permission: 'audit.read' },
   { to: '/setup/tariff', label: 'Tariff', permission: 'data.read' },
   { to: '/setup/weather', label: 'Weather', permission: 'data.read' },
-  { to: '/setup/kpi-inputs', label: 'KPI inputs', permission: 'data.read' },
 ];
