@@ -13,6 +13,21 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /incidents/{id}/alarms:
+    get:
+      summary: The alarms of one incident, newest pick-up first
+      description: |
+        Query: `cursor`, `limit` (1 to 200, default 50). Same keyset cursor as `GET /alarms`. Type `IncidentAlarmsResponse`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: IncidentAlarmsResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /incidents/{id}:
     get:
       summary: One incident with the ids of its alarms

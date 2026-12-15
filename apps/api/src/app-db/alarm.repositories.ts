@@ -317,6 +317,10 @@ export interface AlarmListFilter {
   kind?: AlarmDbKind[];
   /** Already merged: explicit device ids plus the devices of a node filter (resolved by the service). */
   deviceIds?: string[];
+  /** Only the alarms linked to this incident (`GET /incidents/:id/alarms`). */
+  incidentId?: string;
+  /** Page in started order (`started_at DESC, id DESC`) without a started range; the keyset needs `after.startedKey`. */
+  startedOrder?: boolean;
   /** W5 history filters: stored state and acknowledged or not. */
   state?: 'active' | 'cleared';
   acknowledged?: boolean;
@@ -529,6 +533,8 @@ export abstract class IncidentRepository {
   /** Sets `ended_at` (idempotent: an already closed incident is returned unchanged). */
   abstract close(id: string, endedAt: Date): Promise<IncidentRecord | null>;
   abstract get(id: string): Promise<IncidentDetailRecord | null>;
+  /** The incident row only (no alarm ids); null when unknown. */
+  abstract find(id: string): Promise<IncidentRecord | null>;
   /** Open (not closed) incidents of a site, newest first. */
   abstract listOpen(siteId: string): Promise<IncidentRecord[]>;
   abstract list(siteId: string, filter: IncidentListFilter): Promise<IncidentPage>;
@@ -564,7 +570,7 @@ export const STARTED_TS = 'a.started_at';
 
 /** True when the filter asks for started order. */
 export const isStartedOrder = (f: AlarmListFilter): boolean =>
-  f.startedFrom !== undefined || f.startedTo !== undefined;
+  f.startedOrder === true || f.startedFrom !== undefined || f.startedTo !== undefined;
 
 /** ORDER BY of the list for a filter. */
 export const alarmOrderBy = (f: AlarmListFilter): string =>
@@ -627,6 +633,7 @@ export function buildAlarmWhere(
     // An empty list (a node filter that resolved to no meters) matches nothing.
     where.push(f.deviceIds.length ? d.inList('a.device_id', f.deviceIds, add) : '1 = 0');
   }
+  if (f.incidentId) where.push(`a.incident_id = ${add(d.text(f.incidentId))}`);
   const from =
     f.from ?? (f.view === 'recent' ? new Date(now.getTime() - RECENT_WINDOW_MS) : undefined);
   if (from) where.push(`${PICKUP_TS} >= ${add(from)}`);

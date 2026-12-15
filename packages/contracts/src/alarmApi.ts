@@ -314,6 +314,12 @@ export interface IncidentListResponse {
   nextCursor: string | null;
 }
 
+/** GET /incidents/:id/alarms (keyset: pass `nextCursor` back as `cursor`; the alarm list's cursor). */
+export interface IncidentAlarmsResponse {
+  items: AlarmV2Dto[];
+  nextCursor: string | null;
+}
+
 /** A rule in the v2 rules API (`GET /alarms/rules?include=all`, `GET /alarms/rules/:id`). */
 export interface AlarmRuleV2Dto {
   /** Uuid; system rules use their built-in key (for example `sys.comm_lost`). */
