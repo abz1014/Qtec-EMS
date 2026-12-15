@@ -156,22 +156,33 @@ func migrate(ctx context.Context, dsn string, pause bool) error {
 // >= 1000) and waits until no background worker other than the scheduler is
 // still running, so a job that had already started cannot race with the test.
 func pauseJobs(ctx context.Context, conn *pgx.Conn) error {
+	var have bool
+	if err := conn.QueryRow(ctx, `SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL`).Scan(&have); err != nil {
+		return fmt.Errorf("pause jobs: %w", err)
+	}
+	if !have {
+		return nil
+	}
 	if _, err := conn.Exec(ctx, `SELECT alter_job(job_id, scheduled => false)
 		FROM timescaledb_information.jobs WHERE job_id >= 1000`); err != nil {
 		return fmt.Errorf("pause jobs: %w", err)
 	}
 	deadline := time.Now().Add(30 * time.Second)
+	idle := 0
 	for {
 		var n int
-		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			AND backend_type LIKE '%Background Worker%'
-			AND application_name NOT LIKE '%Scheduler%'`).Scan(&n)
+		err := conn.QueryRow(ctx, jobWorkersSQL).Scan(&n)
 		if err != nil {
 			return fmt.Errorf("wait for jobs: %w", err)
 		}
 		if n == 0 {
-			return nil
+			// Three idle checks in a row: the scheduler may still be launching
+			// a job it read just before the pause committed.
+			if idle++; idle >= 3 {
+				return nil
+			}
+		} else {
+			idle = 0
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timescaledb background workers still active after 30s (%d)", n)
@@ -179,6 +190,14 @@ func pauseJobs(ctx context.Context, conn *pgx.Conn) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 }
+
+// jobWorkersSQL counts TimescaleDB job workers running in the current
+// database. A job worker is named after its job with the id in brackets, e.g.
+// "Refresh Continuous Aggregate Policy [1000]"; the scheduler is not counted.
+const jobWorkersSQL = `SELECT count(*) FROM pg_stat_activity
+	WHERE datname = current_database() AND pid <> pg_backend_pid()
+	AND (application_name ~ '\[[0-9]+\]$' OR backend_type ~ '\[[0-9]+\]$'
+	  OR (backend_type ILIKE '%background worker%' AND application_name NOT ILIKE '%scheduler%'))`
 
 // recordVersion writes golang-migrate's schema_migrations state (single row)
 // at the version of last, so test databases look like migrated ones.

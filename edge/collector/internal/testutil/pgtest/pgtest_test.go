@@ -144,4 +144,7 @@ func TestDownUpWithRefreshJobs(t *testing.T) {
 			t.Fatalf("round %d: %d background jobs still scheduled after UpFrom", i, scheduled)
 		}
 	}
+	// Rolling back to version 1 must also work (no jobs view may be left).
+	pgtest.DownFrom(ctx, t, conn, 1)
+	pgtest.UpFrom(ctx, t, conn, 1)
 }
