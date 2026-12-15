@@ -13,6 +13,15 @@ export interface StatsRecord {
   max_at: Date | null;
 }
 
+/** One (window, tag) maximum of `windowMax`; `w` is the index into the windows passed in. */
+export interface WindowMaxRecord {
+  w: number;
+  tag_id: number;
+  max: number | null;
+  /** Bucket start of the highest value (minute when source is 1m, else the hour). */
+  max_at: Date | null;
+}
+
 /**
  * Min / max (with time) / average per analog tag over [from, to). Separate from HistoryRepository so
  * B1.6 and B3.1 do not touch the same file. PostgreSQL implementation: pg-stats.repository.ts.
@@ -34,6 +43,20 @@ export abstract class StatsRepository {
     to: Date,
     source: StatsSource,
   ): Promise<StatsRecord[]>;
+  /**
+   * `stats(...)` maximum and its time for many windows in one round trip: for every window `[from, to)` and every
+   * tag that has data, the same `max` / `max_at` that `stats(tagIds, from, to, source)` returns for that window.
+   * Windows without data for a tag produce no row.
+   */
+  abstract windowMax(
+    tagIds: number[],
+    windows: ReadonlyArray<{ from: Date; to: Date }>,
+    source: StatsSource,
+  ): Promise<WindowMaxRecord[]>;
+  /** `refineMinute` for many (tag, hour, value) triples in one round trip; same order, null where it finds none. */
+  abstract refineMinutes(
+    items: ReadonlyArray<{ tagId: number; hour: Date; value: number }>,
+  ): Promise<Array<Date | null>>;
   /**
    * Narrows an hour bucket to the minute holding the extreme value (`which`), reading sample_1m.
    * Returns null when no 1-minute row matches (retention expired).
@@ -63,6 +86,14 @@ export class UnsupportedStatsRepository extends StatsRepository {
   }
 
   refineMinute(): Promise<Date | null> {
+    return this.fail();
+  }
+
+  windowMax(): Promise<WindowMaxRecord[]> {
+    return this.fail();
+  }
+
+  refineMinutes(): Promise<Array<Date | null>> {
     return this.fail();
   }
 }

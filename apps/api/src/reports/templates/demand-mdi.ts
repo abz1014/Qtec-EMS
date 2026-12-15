@@ -1,20 +1,18 @@
 /**
  * Report template 2, Demand / MDI (B5.4t). Peak demand per period with the time it happened, against the contract
  * MDI. The peak and its time come from `StatsService` (sample_1m up to two days, sample_1h beyond, the minute
- * refined from sample_1m), through the injected stats port. With several meters the peak is the sum of the meter
+ * refined from sample_1m), read for every meter and period in one call of the injected `bucketPeaks` port. With several meters the peak is the sum of the meter
  * peaks (an upper bound of the coincident peak), the same as the cost service and the demand gadget, and the
  * header says so. The contract percentage appears only for the site total.
  */
-import { NotFoundException } from '@nestjs/common';
 import { siteParts, toSiteIso, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
 import { COST_DEMAND_KEYS, toKw } from '../../cost/cost.service';
-import { throwIfAborted, type ReportRequester, type ReportTemplate } from '../report.model';
+import { type ReportRequester, type ReportTemplate } from '../report.model';
 import {
   abortable,
   bucketLabel,
   clip,
   dateTimeLabel,
-  mapLimit,
   numText,
   rangeText,
   reportWindow,
@@ -30,8 +28,6 @@ import {
 
 /** Share of the contract MDI above which a period counts in "Periods above 90 %". */
 export const DEMAND_WARN_PCT = 90;
-/** Report path only (trends and dashboards keep their own): a preview or run must not starve the history pool. */
-const STATS_CONCURRENCY = 2;
 
 /** The first demand key with a maximum and a supported unit, with the time of that maximum. */
 export function pickPeak(
@@ -77,29 +73,32 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       const multi = devices.length > 1;
 
       const starts = win.buckets.filter((t) => t <= now);
-      const tasks = starts.flatMap((ts, bi) =>
-        devices.map((d) => ({ ts, d, end: win.buckets[bi + 1] ?? win.to })),
-      );
+      const windows = starts.map((ts, bi) => ({
+        from: new Date(Math.max(ts, win.from)),
+        to: new Date(Math.min(win.buckets[bi + 1] ?? win.to, win.to)),
+      }));
       const badUnits = new Set<string>();
-      const peaks = await mapLimit(tasks, STATS_CONCURRENCY, signal, async (t) => {
-        const from = new Date(Math.max(t.ts, win.from));
-        const to = new Date(Math.min(t.end, win.to));
-        try {
-          const st = await abortable(signal, () =>
-            ports.stats(t.d, [...COST_DEMAND_KEYS], from, to, signal),
-          );
-          const p = pickPeak(st.stats);
+      // One port call for every meter and period (the per-period `stats` calls took 3+ round trips each).
+      const grid =
+        devices.length === 0 || windows.length === 0
+          ? []
+          : await abortable(signal, () =>
+              ports.bucketPeaks(
+                { deviceIds: devices, keys: [...COST_DEMAND_KEYS], windows },
+                signal,
+              ),
+            );
+      const peaks: PeakCell[] = [];
+      for (let bi = 0; bi < starts.length; bi++) {
+        for (let di = 0; di < devices.length; di++) {
+          const p = pickPeak(grid[di]?.[bi] ?? []);
           for (const u of p.badUnits)
             badUnits.add(
-              `Meter "${scope.deviceNames.get(t.d) ?? t.d}": demand ${u} is not W, kW or MW`,
+              `Meter "${scope.deviceNames.get(devices[di]!) ?? devices[di]}": demand ${u} is not W, kW or MW`,
             );
-          return { kw: p.kw, at: p.at } satisfies PeakCell;
-        } catch (e) {
-          throwIfAborted(signal);
-          if (e instanceof NotFoundException) return { kw: null, at: null } satisfies PeakCell;
-          throw e;
+          peaks.push({ kw: p.kw, at: p.at });
         }
-      });
+      }
 
       // One value per period: the meter's own peak, or the sum of the meter peaks that have data.
       const grain = win.grain;

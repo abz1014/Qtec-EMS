@@ -113,6 +113,7 @@ export function unusedPorts(): ReportDataPorts {
     nodeEnergy: unexpected('nodeEnergy'),
     deviceEnergy: unexpected('deviceEnergy'),
     stats: unexpected('stats'),
+    bucketPeaks: unexpected('bucketPeaks'),
     cost: unexpected('cost'),
     siteSettings: unexpected('siteSettings'),
     availability: unexpected('availability'),

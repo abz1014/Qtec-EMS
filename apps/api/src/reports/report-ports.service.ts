@@ -142,6 +142,15 @@ export class ReportPortsService implements ReportDataPorts {
     });
   }
 
+  bucketPeaks(
+    q: Parameters<ReportDataPorts['bucketPeaks']>[0],
+    signal: AbortSignal,
+  ): Promise<PortStatEntry[][][]> {
+    return withQuerySignal(signal, () =>
+      this.statsService.bucketMax(q.deviceIds, q.keys, q.windows),
+    );
+  }
+
   cost(q: Parameters<ReportDataPorts['cost']>[0], signal: AbortSignal): Promise<CostResponse> {
     return withQuerySignal(signal, () =>
       this.costService.cost({ nodeIds: q.nodeIds, from: q.from, to: q.to, grain: 'total' }),

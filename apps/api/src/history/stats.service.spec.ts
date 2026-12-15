@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException, NotImplementedException } from '@nestjs/common';
 import { HistoryRepository } from './history.repository';
 import { StatsRecord, StatsRepository, UnsupportedStatsRepository } from './stats.repository';
-import { StatsService, parseStatsQuery } from './stats.service';
+import { StatsService, bucketMaxBatchSize, parseStatsQuery } from './stats.service';
 
 const at = (s: string) => new Date(s);
 
@@ -121,5 +121,73 @@ describe('UnsupportedStatsRepository', () => {
   it('answers 501 with a clear message', () => {
     expect(() => new UnsupportedStatsRepository('mssql').stats()).toThrow(NotImplementedException);
     expect(() => new UnsupportedStatsRepository('mssql').stats()).toThrow(/PostgreSQL only/);
+  });
+});
+
+describe('StatsService.bucketMax batching', () => {
+  const H = 3_600_000;
+  const T0 = Date.parse('2025-03-10T00:00:00Z');
+
+  function setup(devices: string[]) {
+    const tags = devices.flatMap((d, i) =>
+      ['p_dmd_present', 'p_dmd_peak', 'p_total'].map((key, k) => ({
+        id: i * 3 + k + 1,
+        device_id: d,
+        key,
+        unit: 'kW',
+        is_counter: false,
+      })),
+    );
+    const history = { findTags: jest.fn(async () => tags) } as unknown as HistoryRepository;
+    const sizes: number[] = [];
+    const repo = {
+      // one row per window and tag; the value encodes the window start so a wrong offset shows
+      windowMax: jest.fn(async (ids: number[], ws: { from: Date; to: Date }[]) => {
+        sizes.push(ws.length);
+        return ws.flatMap((w, i) =>
+          ids.map((id) => ({ w: i, tag_id: id, max: w.from.getTime() / H + id, max_at: w.from })),
+        );
+      }),
+      refineMinutes: jest.fn(),
+    } as unknown as StatsRepository;
+    return { svc: new StatsService(history, repo), sizes, tags };
+  }
+  const windows = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      from: new Date(T0 + i * H),
+      to: new Date(T0 + (i + 1) * H),
+    }));
+
+  it('sizes a batch by windows and by window x tag cells', () => {
+    expect(bucketMaxBatchSize(3)).toBe(60);
+    expect(bucketMaxBatchSize(12)).toBe(60);
+    expect(bucketMaxBatchSize(150)).toBe(13);
+    expect(bucketMaxBatchSize(5000)).toBe(1);
+  });
+
+  it('splits 130 windows of one meter into 60, 60 and 10 and keeps every value on its window', async () => {
+    const { svc, sizes } = setup(['d1']);
+    const ws = windows(130);
+    const out = await svc.bucketMax(['d1'], ['p_dmd_present', 'p_dmd_peak', 'p_total'], ws);
+    expect(sizes).toEqual([60, 60, 10]);
+    ws.forEach((w, i) => {
+      expect(out[0]![i]!.map((e) => e.max)).toEqual(
+        [1, 2, 3].map((id) => w.from.getTime() / H + id),
+      );
+      expect(out[0]![i]![0]!.maxAt).toBe(w.from.toISOString());
+    });
+  });
+
+  it('shrinks the batch for a site with many meters (50 meters x 3 tags: 13 windows per call)', async () => {
+    const devices = Array.from({ length: 50 }, (_, i) => `d${i}`);
+    const { svc, sizes, tags } = setup(devices);
+    const ws = windows(30);
+    const out = await svc.bucketMax(devices, ['p_dmd_present', 'p_dmd_peak', 'p_total'], ws);
+    expect(sizes).toEqual([13, 13, 4]);
+    for (const [di] of devices.entries())
+      ws.forEach((w, wi) => {
+        const t = tags[di * 3]!;
+        expect(out[di]![wi]![0]!.max).toBe(w.from.getTime() / H + t.id);
+      });
   });
 });
