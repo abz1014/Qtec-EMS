@@ -190,6 +190,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
         <GadgetEditForm
           ui="v2"
           cols={draft?.layout?.cols ?? 3}
+          siblings={draft?.gadgets ?? []}
           open
           gadget={form.gadget}
           title={form.isNew ? 'Add gadget' : 'Edit gadget'}

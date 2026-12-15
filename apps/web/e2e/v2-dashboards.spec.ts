@@ -92,6 +92,20 @@ test.describe('dashboards v2', () => {
         .boundingBox())!.width;
     const [kpi, weather] = [await width('KPI tile'), await width('Weather')];
     expect(kpi).toBeGreaterThan(weather * 2);
+
+    // the copied Plant Summary fills its declared rows; a card added past them keeps the 250 px minimum
+    await list.selectOption('ranking_by_day');
+    await page.getByRole('button', { name: 'Add gadget' }).click();
+    await page
+      .getByRole('dialog', { name: 'Add gadget' })
+      .getByRole('button', { name: 'Apply' })
+      .click();
+    const added = page
+      .locator('.ems-cell')
+      .filter({ has: page.locator('.g-title', { hasText: 'Meter energy ranking by day' }) })
+      .first();
+    await expect(added).toBeVisible();
+    expect((await added.boundingBox())!.height).toBeGreaterThanOrEqual(250);
   });
 
   test('Maximize opens a dialog that traps focus and closes on Escape', async ({ page }) => {

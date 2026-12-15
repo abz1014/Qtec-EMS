@@ -19,6 +19,9 @@ import {
   gadgetTypeChoices,
   gadgetTypeLabel,
   v2DefaultCellW,
+  cellsOverlap,
+  maxCellW,
+  withCellW,
   v2PeriodsFor,
   type GadgetUi,
 } from './gadgetTypes';
@@ -39,6 +42,8 @@ export interface GadgetEditFormProps {
   ui?: GadgetUi;
   /** v2 grid columns of the dashboard (Width is the card's cell width, 1 to this). Default 3. */
   cols?: number;
+  /** v2: the other gadgets of the dashboard, to stop a wider card from covering one placed in the same row. */
+  siblings?: readonly GadgetDoc[];
 }
 
 const COMPARE_LABELS: Record<CompareMode, string> = {
@@ -59,6 +64,7 @@ function Form({
   onSave,
   ui = 'v1',
   cols = 3,
+  siblings = [],
 }: GadgetEditFormProps) {
   const { data: hierarchy } = useHierarchy();
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
@@ -108,7 +114,7 @@ function Form({
       void _old;
       return {
         ...rest,
-        cell: { w: v2DefaultCellW(type, cols), h: d.cell?.h ?? 1 },
+        cell: withCellW(d.cell, v2DefaultCellW(type, cols), cols),
         // the current period stays when the new type offers it, else the type's default
         period: periods.length === 0 || periods.includes(d.period) ? d.period : periods[0]!,
         ...(periods.length > 0 ? { periods: [...periods] } : {}),
@@ -116,7 +122,17 @@ function Form({
     });
   };
 
+  // v2: a wider card must not cover a card placed in the same row. The simple rule: Apply stays off with the reason.
+  const covers =
+    ui === 'v2'
+      ? siblings.find((o) => o.id !== draft.id && cellsOverlap(draft.cell, o.cell))
+      : undefined;
+  const overlapReason = covers
+    ? `This width covers "${covers.title}". Choose a narrower width.`
+    : undefined;
+
   const submit = () => {
+    if (overlapReason) return;
     const candidate = {
       ...draft,
       sources: selection ? selectionToSources(selection) : draft.sources,
@@ -165,19 +181,12 @@ function Form({
             {ui === 'v2' ? (
               <Field label="Width">
                 <Select
-                  value={Math.min(draft.cell?.w ?? 1, cols)}
+                  value={Math.min(draft.cell?.w ?? 1, maxCellW(draft.cell, cols))}
                   onChange={(e) =>
-                    patch({
-                      cell: {
-                        w: Number(e.target.value),
-                        h: draft.cell?.h ?? 1,
-                        ...(draft.cell?.c ? { c: draft.cell.c } : {}),
-                        ...(draft.cell?.r ? { r: draft.cell.r } : {}),
-                      },
-                    })
+                    patch({ cell: withCellW(draft.cell, Number(e.target.value), cols) })
                   }
                 >
-                  {Array.from({ length: cols }, (_, i) => i + 1).map((n) => (
+                  {Array.from({ length: maxCellW(draft.cell, cols) }, (_, i) => i + 1).map((n) => (
                     <option key={n} value={n}>
                       {n} of {cols} columns
                     </option>
@@ -301,6 +310,11 @@ function Form({
             )}
           </fieldset>
         </div>
+        {overlapReason && (
+          <p role="alert" className="q-err">
+            {overlapReason}
+          </p>
+        )}
         {error && (
           <p role="alert" className="q-err">
             {error}
@@ -308,7 +322,11 @@ function Form({
         )}
         <div className="ed-actions">
           <Button onClick={onCancel}>Cancel</Button>
-          <Button type="submit" variant="primary">
+          <Button
+            type="submit"
+            variant="primary"
+            {...(overlapReason ? { disabledReason: overlapReason } : {})}
+          >
             Apply
           </Button>
         </div>

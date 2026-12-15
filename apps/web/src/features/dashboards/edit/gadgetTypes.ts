@@ -81,3 +81,35 @@ export function v2DefaultCellW(type: string, cols: number): number {
   const [n, d] = V2_DEFAULT_SHARE[type as GadgetType] ?? [1, 3];
   return Math.max(1, Math.min(cols, Math.round((cols * n) / d)));
 }
+
+type Cell = {
+  w?: number | undefined;
+  h?: number | undefined;
+  c?: number | undefined;
+  r?: number | undefined;
+};
+
+/** Widest cell that fits the grid from the cell's explicit start column (any width when it has none). */
+export const maxCellW = (cell: Cell | undefined, cols: number): number =>
+  cell?.c ? Math.max(1, cols - cell.c + 1) : cols;
+
+/** A cell with the same position and height and a new width, clamped to the grid. */
+export function withCellW(cell: Cell | undefined, w: number, cols: number) {
+  return {
+    w: Math.max(1, Math.min(w, maxCellW(cell, cols))),
+    h: cell?.h ?? 1,
+    ...(cell?.c ? { c: cell.c } : {}),
+    ...(cell?.r ? { r: cell.r } : {}),
+  };
+}
+
+/**
+ * True when two cells that both have an explicit column and row cover a common grid square. Cells placed by
+ * the grid itself (no c or r) never overlap, because the grid moves them.
+ */
+export function cellsOverlap(a: Cell | undefined, b: Cell | undefined): boolean {
+  if (!a?.c || !a.r || !b?.c || !b.r) return false;
+  const colsOverlap = a.c < b.c + (b.w ?? 1) && b.c < a.c + (a.w ?? 1);
+  const rowsOverlap = a.r < b.r + (b.h ?? 1) && b.r < a.r + (a.h ?? 1);
+  return colsOverlap && rowsOverlap;
+}
