@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import {
   COMPARE_MODES,
   GADGET_SPANS,
-  GADGET_TYPES,
   GadgetDocSchema,
   PERIOD_LABELS,
   PERIOD_PRESETS,
@@ -14,7 +13,8 @@ import {
 } from '@qtech-ems/contracts';
 import { Button, Dialog, Field, Select, TextInput } from '@/design';
 import { SourcesPicker, SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
-import { getGadgetDefinition, listGadgetDefinitions } from '../gadgets/registry';
+import { getGadgetDefinition } from '../gadgets/registry';
+import { gadgetTypeChoices, gadgetTypeLabel } from './gadgetTypes';
 import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
@@ -47,11 +47,8 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
   const [selection, setSelection] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const types = useMemo(() => {
-    const registered = listGadgetDefinitions().map((d) => d.type);
-    // Keep an unregistered current type selectable so editing it does not silently change it.
-    return GADGET_TYPES.filter((t) => registered.includes(t) || t === gadget.type);
-  }, [gadget.type]);
+  // Keep an unregistered current type selectable so editing it does not silently change it.
+  const types = useMemo(() => gadgetTypeChoices(gadget.type), [gadget.type]);
   const def = getGadgetDefinition(draft.type);
   const value = selection ?? sourcesToSelection(draft.sources, hierarchy);
   const pc = normalizePeriodCompare(draft.period, draft.compare);
@@ -63,13 +60,13 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
   const changeType = (type: GadgetType) => {
     const next = getGadgetDefinition(type);
     // A different type has different options and defaults; a custom title is kept.
-    const wasDefaultTitle = draft.title === (def?.label ?? draft.type);
+    const wasDefaultTitle = draft.title === gadgetTypeLabel(draft.type);
     setDraft((d) => ({
       ...d,
       type,
       options: {},
       measurement: undefined,
-      title: wasDefaultTitle ? (next?.label ?? type) : d.title,
+      title: wasDefaultTitle ? gadgetTypeLabel(type) : d.title,
       span: next?.defaultSpan ?? d.span,
     }));
   };
@@ -113,8 +110,8 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
             <Field label="Gadget type">
               <Select value={draft.type} onChange={(e) => changeType(e.target.value as GadgetType)}>
                 {types.map((t) => (
-                  <option key={t} value={t}>
-                    {getGadgetDefinition(t)?.label ?? t}
+                  <option key={t.type} value={t.type}>
+                    {t.label}
                   </option>
                 ))}
               </Select>

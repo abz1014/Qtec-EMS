@@ -1,12 +1,14 @@
-import type {
-  DashboardDoc,
-  GadgetDoc,
-  GadgetSource,
-  GadgetType,
-  HierarchyResponse,
+import {
+  defaultPeriodFor,
+  type DashboardDoc,
+  type GadgetDoc,
+  type GadgetSource,
+  type GadgetType,
+  type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { RETIRED_PREFIX, UNASSIGNED_PREFIX, unassignedKey } from '@/shared/hierarchy';
 import { getGadgetDefinition } from '../gadgets/registry';
+import { gadgetTypeLabel } from './gadgetTypes';
 
 /** A new empty dashboard (name is replaced by Save as). */
 export function blankDashboard(name = 'New dashboard'): DashboardDoc {
@@ -25,10 +27,10 @@ export function newGadget(doc: DashboardDoc, type: GadgetType): GadgetDoc {
   return {
     id: nextGadgetId(doc),
     type,
-    title: def?.label ?? type,
+    title: gadgetTypeLabel(type),
     span: def?.defaultSpan ?? 6,
     sources: [],
-    period: def?.defaultPeriod ?? 'today_over_yesterday',
+    period: def?.defaultPeriod ?? defaultPeriodFor(type) ?? 'today_over_yesterday',
     compare: 'none',
     options: {},
   };

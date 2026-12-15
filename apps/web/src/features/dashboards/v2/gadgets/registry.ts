@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
-import type { GadgetDoc, GadgetType, PeriodPreset } from '@qtech-ems/contracts';
+import { GADGET_TYPES, type GadgetDoc, type GadgetType, type PeriodPreset } from '@qtech-ems/contracts';
 import type { GadgetCsv } from '@/design/gadget';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { register as registerCost } from './cost';
@@ -71,4 +71,10 @@ function ensureRegistered(): void {
 export function getV2Gadget(type: string): V2GadgetDefinition | undefined {
   ensureRegistered();
   return defs.get(type as GadgetType);
+}
+
+/** Every type that has a v2 body, in the contract's order. The "Add gadget" list is built from this. */
+export function listV2GadgetTypes(): GadgetType[] {
+  ensureRegistered();
+  return GADGET_TYPES.filter((t) => defs.has(t));
 }
