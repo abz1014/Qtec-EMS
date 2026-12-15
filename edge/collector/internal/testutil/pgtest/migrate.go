@@ -41,11 +41,6 @@ func migrationFiles(t testing.TB, suffix string, from int) []string {
 
 func runFiles(ctx context.Context, t testing.TB, conn *pgx.Conn, files []string) {
 	t.Helper()
-	release, err := lockMigrations(ctx)
-	if err != nil {
-		t.Fatalf("pgtest: %v", err)
-	}
-	defer release()
 	for _, f := range files {
 		sql, err := os.ReadFile(f)
 		if err != nil {
@@ -54,6 +49,14 @@ func runFiles(ctx context.Context, t testing.TB, conn *pgx.Conn, files []string)
 		// Simple protocol (no arguments): multi-statement file, one implicit transaction.
 		if _, err := conn.Exec(ctx, string(sql)); err != nil {
 			t.Fatalf("pgtest: apply %s: %v", filepath.Base(f), err)
+		}
+		// Re-creating a continuous-aggregate or retention policy schedules a
+		// background job that starts at once. Left running, a refresh would
+		// race with the GRANTs in later migration files ("tuple concurrently
+		// updated"). Pause every job before the next file is applied, as
+		// migrate does for a fresh database.
+		if err := pauseJobs(ctx, conn); err != nil {
+			t.Fatalf("pgtest: after %s: %v", filepath.Base(f), err)
 		}
 	}
 }
