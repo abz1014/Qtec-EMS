@@ -41,6 +41,11 @@ func migrationFiles(t testing.TB, suffix string, from int) []string {
 
 func runFiles(ctx context.Context, t testing.TB, conn *pgx.Conn, files []string) {
 	t.Helper()
+	release, err := lockMigrations(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: %v", err)
+	}
+	defer release()
 	for _, f := range files {
 		sql, err := os.ReadFile(f)
 		if err != nil {

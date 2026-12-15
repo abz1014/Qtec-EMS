@@ -77,6 +77,11 @@ func create(t testing.TB, pause bool) (dsn string) {
 	if err != nil {
 		t.Fatalf("pgtest: build dsn: %v", err)
 	}
+	release, err := lockMigrations(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: %v", err)
+	}
+	defer release()
 	if err := migrate(ctx, dsn, pause); err != nil {
 		t.Fatalf("pgtest: migrate: %v", err)
 	}

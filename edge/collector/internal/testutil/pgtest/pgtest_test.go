@@ -103,3 +103,26 @@ func TestSchema(t *testing.T) {
 		}
 	}
 }
+
+// TestConcurrentMigrate applies migrations to several fresh databases at once,
+// and rolls back and re-applies 0007 (cluster-wide role ems_app_rw) in each.
+// Without the cluster-wide advisory lock this fails at random with
+// "tuple concurrently updated".
+func TestConcurrentMigrate(t *testing.T) {
+	const n = 6
+	for i := 0; i < n; i++ {
+		t.Run("db", func(t *testing.T) {
+			t.Parallel()
+			dsn := pgtest.New(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			conn, err := pgx.Connect(ctx, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close(context.Background()) }()
+			pgtest.DownFrom(ctx, t, conn, 7)
+			pgtest.UpFrom(ctx, t, conn, 7)
+		})
+	}
+}
