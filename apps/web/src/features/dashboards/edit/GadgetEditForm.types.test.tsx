@@ -25,12 +25,17 @@ function open(type: GadgetDoc['type']) {
     </QueryClientProvider>,
   );
   const select = screen.getByLabelText('Gadget type');
-  return within(select).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+  return within(select)
+    .getAllByRole('option')
+    .map((o) => (o as HTMLOptionElement).value);
 }
 
 describe('GadgetEditForm type list', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 404 })),
+    );
   });
   afterEach(() => {
     cleanup();

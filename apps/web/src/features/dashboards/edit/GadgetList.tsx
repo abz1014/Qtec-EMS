@@ -29,7 +29,7 @@ export function GadgetList({ doc, onChange, onEdit, onAdd }: GadgetListProps) {
               <div className="ed-item-main">
                 <div className="ed-item-title">{g.title}</div>
                 <div className="ed-item-meta">
-                  {getGadgetDefinition(g.type)?.label ?? g.type} · {g.span} of 12 columns
+                  {gadgetTypeLabel(g.type)} · {g.span} of 12 columns
                 </div>
               </div>
               <div className="ed-item-actions">
@@ -72,11 +72,7 @@ export function GadgetList({ doc, onChange, onEdit, onAdd }: GadgetListProps) {
           ))}
         </ol>
       )}
-      <AddGadget
-        types={gadgetTypeChoices()}
-        disabled={doc.gadgets.length >= 48}
-        onAdd={onAdd}
-      />
+      <AddGadget types={gadgetTypeChoices()} disabled={doc.gadgets.length >= 48} onAdd={onAdd} />
     </div>
   );
 }

@@ -1,5 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
-import { GADGET_TYPES, type GadgetDoc, type GadgetType, type PeriodPreset } from '@qtech-ems/contracts';
+import {
+  GADGET_TYPES,
+  type GadgetDoc,
+  type GadgetType,
+  type PeriodPreset,
+} from '@qtech-ems/contracts';
 import type { GadgetCsv } from '@/design/gadget';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { register as registerCost } from './cost';
