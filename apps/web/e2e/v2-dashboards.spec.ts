@@ -65,6 +65,7 @@ test.describe('dashboards v2', () => {
     for (const [type, title, hasPeriod] of [
       ['weather', 'Weather', false],
       ['cost_total', 'Total energy cost', true],
+      ['kpi', 'KPI tile', true],
     ] as const) {
       await list.selectOption(type);
       await page.getByRole('button', { name: 'Add gadget' }).click();
@@ -81,6 +82,16 @@ test.describe('dashboards v2', () => {
         hasPeriod ? 1 : 0,
       );
     }
+
+    // the v2 grid sizes cards by cell: a new KPI tile takes the full row, Weather one column
+    const width = async (title: string) =>
+      (await page
+        .locator('.ems-cell')
+        .filter({ has: page.locator('.g-title', { hasText: title }) })
+        .first()
+        .boundingBox())!.width;
+    const [kpi, weather] = [await width('KPI tile'), await width('Weather')];
+    expect(kpi).toBeGreaterThan(weather * 2);
   });
 
   test('Maximize opens a dialog that traps focus and closes on Escape', async ({ page }) => {

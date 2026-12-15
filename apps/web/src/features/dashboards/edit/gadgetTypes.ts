@@ -1,7 +1,6 @@
 import {
   GADGET_META,
   GADGET_TYPES,
-  type GadgetSpan,
   type GadgetType,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
@@ -47,29 +46,38 @@ export const v2PeriodsFor = (type: string): readonly PeriodPreset[] =>
   GADGET_META[type as GadgetType]?.periods ?? [];
 
 /**
- * Default width of a new v2 gadget: the width the seeded dashboards give that type, so values are not cut.
- * A type not listed uses 6.
+ * Default width of a new v2 gadget as a share of the grid's columns, taken from the seeded dashboards (a full
+ * row, 1/3, 2/5 ...). A type not listed gets a third. The v2 grid lays cards out by `cell`, not `span`.
  */
-const V2_DEFAULT_SPAN: Partial<Record<GadgetType, GadgetSpan>> = {
-  kpi: 12,
-  line_profile: 12,
-  period_compare: 12,
-  ranking: 12,
-  ranking_by_day: 12,
-  sankey: 12,
-  device_status: 12,
-  demand_mdi: 12,
-  energy_pf_combo: 12,
-  energy_balance: 12,
-  balance_by_area: 12,
-  fleet_health: 5,
-  alarm_summary: 6,
-  quantity_trend: 4,
-  heatmap: 6,
-  cost_total: 6,
-  cost_breakdown: 4,
-  carbon: 4,
-  weather: 4,
-  itic_scatter: 6,
+const V2_DEFAULT_SHARE: Partial<Record<GadgetType, readonly [number, number]>> = {
+  kpi: [1, 1],
+  line_profile: [1, 1],
+  period_compare: [1, 1],
+  ranking: [1, 1],
+  ranking_by_day: [1, 1],
+  sankey: [1, 1],
+  device_status: [1, 1],
+  demand_mdi: [1, 1],
+  energy_pf_combo: [1, 1],
+  energy_balance: [1, 1],
+  balance_by_area: [1, 1],
+  fleet_health: [2, 5],
+  alarm_summary: [3, 5],
+  quantity_trend: [1, 3],
+  heatmap: [1, 2],
+  cost_total: [1, 2],
+  cost_breakdown: [1, 3],
+  carbon: [1, 3],
+  weather: [1, 3],
+  itic_scatter: [2, 3],
 };
-export const v2DefaultSpan = (type: string): GadgetSpan => V2_DEFAULT_SPAN[type as GadgetType] ?? 6;
+
+/** Grid columns of a dashboard in v2 (a document without a layout has three). */
+export const v2Cols = (doc: { layout?: { cols: number } | undefined }): number =>
+  doc.layout?.cols ?? 3;
+
+/** Default width in grid cells of a new v2 gadget, clamped to 1..cols. */
+export function v2DefaultCellW(type: string, cols: number): number {
+  const [n, d] = V2_DEFAULT_SHARE[type as GadgetType] ?? [1, 3];
+  return Math.max(1, Math.min(cols, Math.round((cols * n) / d)));
+}

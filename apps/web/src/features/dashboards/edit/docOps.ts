@@ -10,7 +10,8 @@ import { RETIRED_PREFIX, UNASSIGNED_PREFIX, unassignedKey } from '@/shared/hiera
 import { getGadgetDefinition } from '../gadgets/registry';
 import {
   gadgetTypeLabel,
-  v2DefaultSpan,
+  v2Cols,
+  v2DefaultCellW,
   v2PeriodsFor,
   v2TypeLabel,
   type GadgetUi,
@@ -38,7 +39,9 @@ export function newGadget(doc: DashboardDoc, type: GadgetType, ui: GadgetUi = 'v
       id: nextGadgetId(doc),
       type,
       title: v2TypeLabel(type),
-      span: v2DefaultSpan(type),
+      // `span` is not used by the v2 grid; the width is the cell
+      span: 6,
+      cell: { w: v2DefaultCellW(type, v2Cols(doc)), h: 1 },
       sources: [],
       // a type with no period control (weather) stores the schema default, as the seeded dashboards do
       period: periods[0] ?? 'today_over_yesterday',

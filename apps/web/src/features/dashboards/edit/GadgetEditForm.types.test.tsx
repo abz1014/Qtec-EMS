@@ -18,11 +18,18 @@ const gadget = (type: GadgetDoc['type']): GadgetDoc => ({
   options: {},
 });
 
-function open(g: GadgetDoc, ui: 'v1' | 'v2' = 'v2', onSave = vi.fn()) {
+function open(g: GadgetDoc, ui: 'v1' | 'v2' = 'v2', onSave = vi.fn(), cols?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <GadgetEditForm open gadget={g} ui={ui} onCancel={() => {}} onSave={onSave} />
+      <GadgetEditForm
+        open
+        gadget={g}
+        ui={ui}
+        {...(cols ? { cols } : {})}
+        onCancel={() => {}}
+        onSave={onSave}
+      />
     </QueryClientProvider>,
   );
   return onSave;
@@ -80,8 +87,25 @@ describe('GadgetEditForm in v2', () => {
     const saved = onSave.mock.calls[0]![0] as GadgetDoc;
     expect(saved.type).toBe('kpi');
     expect(saved.period).toBe('today');
-    expect(saved.span).toBe(12);
+    expect(saved.cell?.w).toBe(3);
     expect(saved.title).toBe('KPI tile');
+  });
+
+  it('Apply on Weather saves the comparison it had, not one forced by the period rule', () => {
+    const w = newGadget({ id: 'd', name: 'D', schemaVersion: 1, gadgets: [] }, 'weather', 'v2');
+    const onSave = open({ ...w, period: 'today_over_yesterday', compare: 'none' });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const saved = onSave.mock.calls[0]![0] as GadgetDoc;
+    expect(saved.compare).toBe('none');
+    expect(saved.periods).toBeUndefined();
+  });
+
+  it('the v2 Width edits the cell, up to the dashboard columns', () => {
+    const onSave = open(gadget('kpi'), 'v2', undefined, 5);
+    expect(values('Width')).toEqual(['1', '2', '3', '4', '5']);
+    fireEvent.change(screen.getByLabelText('Width'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).cell?.w).toBe(4);
   });
 
   it('changing the type keeps a period the new type also offers', () => {

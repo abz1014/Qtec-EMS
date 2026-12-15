@@ -18,7 +18,7 @@ import { getGadgetDefinition } from '../gadgets/registry';
 import {
   gadgetTypeChoices,
   gadgetTypeLabel,
-  v2DefaultSpan,
+  v2DefaultCellW,
   v2PeriodsFor,
   type GadgetUi,
 } from './gadgetTypes';
@@ -37,6 +37,8 @@ export interface GadgetEditFormProps {
   onSave: (gadget: GadgetDoc) => void;
   /** Which interface's gadget types and periods to offer. Default v1. */
   ui?: GadgetUi;
+  /** v2 grid columns of the dashboard (Width is the card's cell width, 1 to this). Default 3. */
+  cols?: number;
 }
 
 const COMPARE_LABELS: Record<CompareMode, string> = {
@@ -50,7 +52,14 @@ export function GadgetEditForm(props: GadgetEditFormProps) {
   return props.open ? <Form key={props.gadget.id} {...props} /> : null;
 }
 
-function Form({ gadget, title = 'Edit gadget', onCancel, onSave, ui = 'v1' }: GadgetEditFormProps) {
+function Form({
+  gadget,
+  title = 'Edit gadget',
+  onCancel,
+  onSave,
+  ui = 'v1',
+  cols = 3,
+}: GadgetEditFormProps) {
   const { data: hierarchy } = useHierarchy();
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
   const [selection, setSelection] = useState<string[] | null>(null);
@@ -99,7 +108,7 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave, ui = 'v1' }: Ga
       void _old;
       return {
         ...rest,
-        span: v2DefaultSpan(type),
+        cell: { w: v2DefaultCellW(type, cols), h: d.cell?.h ?? 1 },
         // the current period stays when the new type offers it, else the type's default
         period: periods.length === 0 || periods.includes(d.period) ? d.period : periods[0]!,
         ...(periods.length > 0 ? { periods: [...periods] } : {}),
@@ -111,7 +120,8 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave, ui = 'v1' }: Ga
     const candidate = {
       ...draft,
       sources: selection ? selectionToSources(selection) : draft.sources,
-      compare: pc.compare,
+      // a type with no period control keeps its stored comparison (the period rule must not change it)
+      compare: showPeriod ? pc.compare : draft.compare,
       // The default is stored as "unset" so the gadget keeps following its type's default.
       measurement: choices && measurement !== defaultMeasurement ? measurement : undefined,
     };
@@ -152,18 +162,42 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave, ui = 'v1' }: Ga
                 ))}
               </Select>
             </Field>
-            <Field label="Width">
-              <Select
-                value={draft.span}
-                onChange={(e) => patch({ span: Number(e.target.value) as GadgetSpan })}
-              >
-                {GADGET_SPANS.map((s) => (
-                  <option key={s} value={s}>
-                    {s} of 12 columns
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {ui === 'v2' ? (
+              <Field label="Width">
+                <Select
+                  value={Math.min(draft.cell?.w ?? 1, cols)}
+                  onChange={(e) =>
+                    patch({
+                      cell: {
+                        w: Number(e.target.value),
+                        h: draft.cell?.h ?? 1,
+                        ...(draft.cell?.c ? { c: draft.cell.c } : {}),
+                        ...(draft.cell?.r ? { r: draft.cell.r } : {}),
+                      },
+                    })
+                  }
+                >
+                  {Array.from({ length: cols }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n} of {cols} columns
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : (
+              <Field label="Width">
+                <Select
+                  value={draft.span}
+                  onChange={(e) => patch({ span: Number(e.target.value) as GadgetSpan })}
+                >
+                  {GADGET_SPANS.map((s) => (
+                    <option key={s} value={s}>
+                      {s} of 12 columns
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </div>
           {def && <p className="q-hint">{def.description}</p>}
           {showPeriod && (

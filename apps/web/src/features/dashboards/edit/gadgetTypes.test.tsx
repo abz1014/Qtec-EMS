@@ -4,7 +4,7 @@ import { GADGET_META, type DashboardDoc } from '@qtech-ems/contracts';
 import { getGadgetDefinition } from '../gadgets/registry';
 import { listV2GadgetTypes } from '../v2/gadgets/registry';
 import { GadgetList } from './GadgetList';
-import { gadgetTypeChoices, v2DefaultSpan } from './gadgetTypes';
+import { gadgetTypeChoices, v2DefaultCellW } from './gadgetTypes';
 import { newGadget } from './docOps';
 
 // This file never imports gadgets/builtin: the v1 registry is empty here.
@@ -49,9 +49,15 @@ describe('v2 Add gadget list comes from the v2 registry', () => {
     expect(g.title).toBe('Total energy cost');
     expect(g.period).toBe(GADGET_META.cost_total.periods[0]);
     expect(g.periods).toEqual([...GADGET_META.cost_total.periods]);
-    expect(g.span).toBe(6);
-    expect(newGadget(doc, 'kpi', 'v2').span).toBe(12);
-    expect(v2DefaultSpan('weather')).toBe(4);
+    // doc has no layout: 3 columns. cost_total is half a row (seeded: 1 of 2), KPI a full row
+    expect(g.cell).toEqual({ w: 2, h: 1 });
+    expect(newGadget(doc, 'kpi', 'v2').cell).toEqual({ w: 3, h: 1 });
+    expect(newGadget(doc, 'weather', 'v2').cell).toEqual({ w: 1, h: 1 });
+    expect(v2DefaultCellW('kpi', 6)).toBe(6);
+    expect(v2DefaultCellW('fleet_health', 5)).toBe(2);
+    expect(v2DefaultCellW('itic_scatter', 1)).toBe(1);
+    const wide = { ...doc, layout: { cols: 4, rows: 1 } };
+    expect(newGadget(wide, 'heatmap', 'v2').cell).toEqual({ w: 2, h: 1 });
   });
 
   it('a new weather gadget stores no period list and no comparison', () => {
