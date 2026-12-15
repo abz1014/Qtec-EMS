@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   COMPARE_MODES,
   GADGET_SPANS,
+  GADGET_TYPES,
   GadgetDocSchema,
   PERIOD_LABELS,
   PERIOD_PRESETS,
@@ -14,7 +15,13 @@ import {
 import { Button, Dialog, Field, Select, TextInput } from '@/design';
 import { SourcesPicker, SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
 import { getGadgetDefinition } from '../gadgets/registry';
-import { gadgetTypeChoices, gadgetTypeLabel } from './gadgetTypes';
+import {
+  gadgetTypeChoices,
+  gadgetTypeLabel,
+  v2DefaultSpan,
+  v2PeriodsFor,
+  type GadgetUi,
+} from './gadgetTypes';
 import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
@@ -28,6 +35,8 @@ export interface GadgetEditFormProps {
   title?: string;
   onCancel: () => void;
   onSave: (gadget: GadgetDoc) => void;
+  /** Which interface's gadget types and periods to offer. Default v1. */
+  ui?: GadgetUi;
 }
 
 const COMPARE_LABELS: Record<CompareMode, string> = {
@@ -41,17 +50,32 @@ export function GadgetEditForm(props: GadgetEditFormProps) {
   return props.open ? <Form key={props.gadget.id} {...props} /> : null;
 }
 
-function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFormProps) {
+function Form({ gadget, title = 'Edit gadget', onCancel, onSave, ui = 'v1' }: GadgetEditFormProps) {
   const { data: hierarchy } = useHierarchy();
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Keep an unregistered current type selectable so editing it does not silently change it.
-  const types = useMemo(() => gadgetTypeChoices(gadget.type), [gadget.type]);
+  const types = useMemo(() => {
+    const list = gadgetTypeChoices(ui, gadget.type);
+    // v1 keeps the contract's order, as before
+    return ui === 'v1'
+      ? [...list].sort((a, b) => GADGET_TYPES.indexOf(a.type) - GADGET_TYPES.indexOf(b.type))
+      : list;
+  }, [gadget.type, ui]);
   const def = getGadgetDefinition(draft.type);
   const value = selection ?? sourcesToSelection(draft.sources, hierarchy);
   const pc = normalizePeriodCompare(draft.period, draft.compare);
+  // v2: the period list is the type's own (the doc's `periods` when set); none = no period control (weather)
+  const v2Periods =
+    ui === 'v2' ? (draft.periods?.length ? draft.periods : v2PeriodsFor(draft.type)) : null;
+  const periodList: readonly PeriodPreset[] = v2Periods ?? PERIOD_PRESETS;
+  const showPeriod = periodList.length > 0;
+  // a stored period outside the list stays shown, so opening the form does not change it
+  const periodOptions = periodList.includes(draft.period)
+    ? periodList
+    : [draft.period, ...periodList];
   const choices = measurementChoices(draft.type);
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
@@ -60,15 +84,27 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
   const changeType = (type: GadgetType) => {
     const next = getGadgetDefinition(type);
     // A different type has different options and defaults; a custom title is kept.
-    const wasDefaultTitle = draft.title === gadgetTypeLabel(draft.type);
-    setDraft((d) => ({
-      ...d,
-      type,
-      options: {},
-      measurement: undefined,
-      title: wasDefaultTitle ? gadgetTypeLabel(type) : d.title,
-      span: next?.defaultSpan ?? d.span,
-    }));
+    const wasDefaultTitle = draft.title === gadgetTypeLabel(draft.type, ui);
+    setDraft((d) => {
+      const base = {
+        ...d,
+        type,
+        options: {},
+        measurement: undefined,
+        title: wasDefaultTitle ? gadgetTypeLabel(type, ui) : d.title,
+      };
+      if (ui === 'v1') return { ...base, span: next?.defaultSpan ?? d.span };
+      const periods = v2PeriodsFor(type);
+      const { periods: _old, ...rest } = base;
+      void _old;
+      return {
+        ...rest,
+        span: v2DefaultSpan(type),
+        // the current period stays when the new type offers it, else the type's default
+        period: periods.length === 0 || periods.includes(d.period) ? d.period : periods[0]!,
+        ...(periods.length > 0 ? { periods: [...periods] } : {}),
+      };
+    });
   };
 
   const submit = () => {
@@ -130,33 +166,35 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
             </Field>
           </div>
           {def && <p className="q-hint">{def.description}</p>}
-          <div className="ed-row">
-            <Field label="Period">
-              <Select
-                value={draft.period}
-                onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
-              >
-                {PERIOD_PRESETS.map((p) => (
-                  <option key={p} value={p}>
-                    {PERIOD_LABELS[p]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Compare" hint={pc.compareLockedReason}>
-              <Select
-                value={pc.compare}
-                disabled={Boolean(pc.compareLockedReason)}
-                onChange={(e) => patch({ compare: e.target.value as CompareMode })}
-              >
-                {COMPARE_MODES.map((c) => (
-                  <option key={c} value={c}>
-                    {COMPARE_LABELS[c]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
+          {showPeriod && (
+            <div className="ed-row">
+              <Field label="Period">
+                <Select
+                  value={draft.period}
+                  onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
+                >
+                  {periodOptions.map((p) => (
+                    <option key={p} value={p}>
+                      {PERIOD_LABELS[p]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Compare" hint={pc.compareLockedReason}>
+                <Select
+                  value={pc.compare}
+                  disabled={Boolean(pc.compareLockedReason)}
+                  onChange={(e) => patch({ compare: e.target.value as CompareMode })}
+                >
+                  {COMPARE_MODES.map((c) => (
+                    <option key={c} value={c}>
+                      {COMPARE_LABELS[c]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          )}
           {choices && (
             <Field label="Measurement">
               <Select value={measurement} onChange={(e) => patch({ measurement: e.target.value })}>

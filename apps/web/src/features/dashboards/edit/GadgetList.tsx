@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { DashboardDoc, GadgetDoc, GadgetType } from '@qtech-ems/contracts';
 import { Button, EmptyState, Select } from '@/design';
-import { gadgetTypeChoices, gadgetTypeLabel } from './gadgetTypes';
+import { gadgetTypeChoices, gadgetTypeLabel, type GadgetUi } from './gadgetTypes';
 import { moveGadget, removeGadget } from './docOps';
 import './edit.css';
 
@@ -10,10 +10,12 @@ export interface GadgetListProps {
   onChange: (doc: DashboardDoc) => void;
   onEdit: (gadget: GadgetDoc) => void;
   onAdd: (type: GadgetType) => void;
+  /** Which interface's gadget types to offer. Default v1. */
+  ui?: GadgetUi;
 }
 
 /** The gadgets of a dashboard in list order, with move up/down, edit and remove. */
-export function GadgetList({ doc, onChange, onEdit, onAdd }: GadgetListProps) {
+export function GadgetList({ doc, onChange, onEdit, onAdd, ui = 'v1' }: GadgetListProps) {
   const last = doc.gadgets.length - 1;
   return (
     <div className="ed-list-wrap">
@@ -29,7 +31,7 @@ export function GadgetList({ doc, onChange, onEdit, onAdd }: GadgetListProps) {
               <div className="ed-item-main">
                 <div className="ed-item-title">{g.title}</div>
                 <div className="ed-item-meta">
-                  {gadgetTypeLabel(g.type)} · {g.span} of 12 columns
+                  {gadgetTypeLabel(g.type, ui)} · {g.span} of 12 columns
                 </div>
               </div>
               <div className="ed-item-actions">
@@ -72,7 +74,7 @@ export function GadgetList({ doc, onChange, onEdit, onAdd }: GadgetListProps) {
           ))}
         </ol>
       )}
-      <AddGadget types={gadgetTypeChoices()} disabled={doc.gadgets.length >= 48} onAdd={onAdd} />
+      <AddGadget types={gadgetTypeChoices(ui)} disabled={doc.gadgets.length >= 48} onAdd={onAdd} />
     </div>
   );
 }
