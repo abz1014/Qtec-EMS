@@ -17,6 +17,7 @@ import {
   type AlarmTransitionPage,
   type AlarmsActiveResponse,
   type BulkAckResponse,
+  type IncidentAlarmsResponse,
   type AlarmV2Dto,
   ALARM_KINDS,
   countAlarms,
@@ -55,6 +56,25 @@ export function decodeCursor(c: string): { lastPickupAt: Date; lastPickupKey: st
     throw new BadRequestException('invalid cursor');
   }
   return { lastPickupAt: d, lastPickupKey: key, id };
+}
+
+/** Cursor of the started-order incident alarm list: tagged `s|`, so it is never taken for an alarm-list cursor and vice versa. */
+const encodeStartedCursor = (p: { startedKey: string; id: string }): string =>
+  Buffer.from(`s|${p.startedKey}|${p.id}`).toString('base64url');
+
+function decodeStartedCursor(c: string): { startedKey: string; id: string } {
+  const [tag, key, id] = Buffer.from(c, 'base64url').toString().split('|');
+  if (
+    tag !== 's' ||
+    !key ||
+    !id ||
+    !UUID.test(id) ||
+    Number.isNaN(new Date(key).getTime()) ||
+    !/^\d{4}-.*Z$/.test(key)
+  ) {
+    throw new BadRequestException('invalid cursor');
+  }
+  return { startedKey: key, id };
 }
 
 const encodeTimeCursor = (t: { time: Date; id: string }): string =>
@@ -245,6 +265,32 @@ export class AlarmsService {
     };
   }
 
+  /**
+   * `GET /incidents/:id/alarms`: the alarms of one incident, newest start first (started order, so a re-armed alarm is never
+   * skipped or repeated while paging; the cursor has the alarm list's shape). null = unknown incident.
+   */
+  async incidentAlarms(
+    incidentId: string,
+    limit: number,
+    cursor: string | undefined,
+  ): Promise<IncidentAlarmsResponse | null> {
+    const inc = await this.incidents.find(incidentId);
+    if (!inc) return null;
+    const after = cursor ? decodeStartedCursor(cursor) : undefined;
+    const page = await this.instances.list(inc.siteId, {
+      view: 'all',
+      shelved: 'include',
+      incidentId,
+      startedOrder: true,
+      limit,
+      ...(after ? { after: { lastPickupAt: new Date(after.startedKey), ...after } } : {}),
+    });
+    return {
+      items: await this.toDtos(inc.siteId, page.items),
+      nextCursor: page.next ? encodeStartedCursor(page.next) : null,
+    };
+  }
+
   async counts(siteId?: string): Promise<AlarmCountsDto> {
     const site = await this.hierarchy.resolveSite(siteId);
     return this.instances.counts(site);
@@ -386,6 +432,19 @@ export class AlarmsService {
   }
 
   /**
+   * Waits for the alarm's pending create and the write queue, together at most `precheckWaitMs` (2 s), so a degraded
+   * queue never holds a shelve call for long: 503 when it is not stored in time.
+   */
+  private async precheck(id: string): Promise<void> {
+    const budget = this.host.precheckWaitMs;
+    const started = Date.now();
+    await this.host.settle([id], budget);
+    if (!(await this.host.drainedWithin(Math.max(0, budget - (Date.now() - started))))) {
+      throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
+    }
+  }
+
+  /**
    * Shelve one live alarm for `minutes` (AD-B3: it leaves the counts and every view but `all`). The engine owns the
    * change and its write goes through the engine queue. `expected` = If-Match revision (null = no check).
    */
@@ -397,11 +456,8 @@ export class AlarmsService {
     expected: number | null,
   ): Promise<ShelveOutcome> {
     return this.serial(id, async () => {
-      await this.host.settle([id]);
       // the stored revision must include every queued write before it is compared
-      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
-        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
-      }
+      await this.precheck(id);
       const before = await this.get(id);
       if (expected !== null && before.revision !== expected) {
         return { kind: 'conflict', currentRevision: before.revision } as const;
@@ -415,10 +471,7 @@ export class AlarmsService {
   /** Clears the shelf. `already` (nothing to do, nothing audited) when the alarm is not shelved. */
   async unshelve(id: string, who: AckWho): Promise<ShelveOutcome> {
     return this.serial(id, async () => {
-      await this.host.settle([id]);
-      if (!(await this.host.drainedWithin(this.host.precheckWaitMs))) {
-        throw new ServiceUnavailableException('the alarm queue is busy; try again shortly');
-      }
+      await this.precheck(id);
       await this.get(id);
       const done = await this.host.applyUnshelve(id, who);
       const view = await this.shelvedView(id);

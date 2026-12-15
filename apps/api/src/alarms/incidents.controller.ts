@@ -6,11 +6,16 @@ import {
   Param,
   Query,
 } from '@nestjs/common';
-import type { IncidentDetailDto, IncidentListResponse } from '@qtech-ems/contracts';
+import type {
+  IncidentAlarmsResponse,
+  IncidentDetailDto,
+  IncidentListResponse,
+} from '@qtech-ems/contracts';
 import { IncidentRepository } from '../app-db/alarm.repositories';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { incidentToDto } from './alarm-mapper';
+import { AlarmsService } from './alarms.service';
 import { idParam } from './alarm-http';
 
 const encode = (i: { startedAt: Date; id: string }): string =>
@@ -29,6 +34,7 @@ export class IncidentsController {
   constructor(
     private readonly incidents: IncidentRepository,
     private readonly hierarchy: HierarchyService,
+    private readonly alarms_: AlarmsService,
   ) {}
 
   @Get()
@@ -53,6 +59,21 @@ export class IncidentsController {
       items: page.items.map(incidentToDto),
       nextCursor: page.next ? encode(page.next) : null,
     };
+  }
+
+  @Get(':id/alarms')
+  async alarms(
+    @Param('id') id: string,
+    @Query() q: Record<string, unknown>,
+  ): Promise<IncidentAlarmsResponse> {
+    const r = new QueryReader(q);
+    const limit = r.int('limit', { min: 1, max: 200, default: 50 }) ?? 50;
+    const cursor = typeof q['cursor'] === 'string' ? q['cursor'] : undefined;
+    if (q['cursor'] !== undefined && cursor === undefined) r.fail('cursor must be given once');
+    r.done();
+    const page = await this.alarms_.incidentAlarms(idParam(id), limit, cursor);
+    if (!page) throw new NotFoundException(`incident "${id}" not found`);
+    return page;
   }
 
   @Get(':id')

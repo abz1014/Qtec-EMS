@@ -787,6 +787,10 @@ export class MssqlIncidentRepository implements IncidentRepository {
     return this.getRecord(id);
   }
 
+  async find(id: string): Promise<IncidentRecord | null> {
+    return this.getRecord(id);
+  }
+
   async get(id: string): Promise<IncidentDetailRecord | null> {
     const rec = await this.getRecord(id);
     if (!rec) return null;

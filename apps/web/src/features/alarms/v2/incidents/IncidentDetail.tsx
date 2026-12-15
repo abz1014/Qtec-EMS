@@ -35,7 +35,7 @@ import {
 export function IncidentDetail({ id }: { id: string }) {
   const now = useNow(30_000);
   const inc = useIncident(id);
-  const al = useIncidentAlarms(inc.data?.alarmIds);
+  const al = useIncidentAlarms(id);
   const [grouped, setGrouped] = useState(false);
   const [open, setOpen] = useState<AlarmV2Dto | null>(null);
   const { can } = useAuth();
@@ -57,8 +57,8 @@ export function IncidentDetail({ id }: { id: string }) {
       revision: ackTarget.revision,
       ...(note ? { note } : {}),
     });
-    // The incident's own alarm reads are not under ['alarms']: refresh them so the drawer shows the new state.
-    void qc.invalidateQueries({ queryKey: ['incidents', 'alarm'] });
+    // The incident's alarm read is not under ['alarms']: refresh them so the drawer shows the new state.
+    void qc.invalidateQueries({ queryKey: ['incidents', 'alarms'] });
     if (r.kind === 'ok') {
       setOpen(null);
       closeAck();
@@ -88,6 +88,7 @@ export function IncidentDetail({ id }: { id: string }) {
   const rows = useMemo(() => buildRows(al.alarms, grouped), [al.alarms, grouped]);
   const flat = useMemo(() => rows.flatMap((r) => r.alarms), [rows]);
   const i = inc.data;
+  const truncated = i !== undefined && i.alarmCount > al.alarms.length && al.alarms.length > 0;
   const summary = i
     ? `${i.title}: ${meterCount(i.deviceCount)}, ${i.alarmCount} alarms, ${PRIORITY_LABEL[i.maxPriority]} priority`
     : 'Incident timeline';
@@ -137,14 +138,25 @@ export function IncidentDetail({ id }: { id: string }) {
         {relStart(i.startedAt, now)}. Duration {incidentDuration(i, now)}.
       </p>
       <div className="alarms-scroll inc-body">
+        {/* Always mounted so a screen reader hears the text when it appears; empty when there is nothing to say. */}
+        <p className="alarms-count inc-note" role="status">
+          {[
+            al.failed && al.alarms.length > 0 ? 'The alarms could not be refreshed.' : '',
+            truncated ? `Showing the newest ${al.alarms.length} alarms of ${i.alarmCount}.` : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
         {al.pending && flat.length === 0 ? (
           <div className="alarms-empty" aria-busy="true">
             Loading alarms...
           </div>
-        ) : al.failedCount > 0 && al.alarms.length === 0 ? (
+        ) : al.failed && al.alarms.length === 0 ? (
           <div className="alarms-empty" role="alert">
             Could not load the alarms of this incident.
           </div>
+        ) : flat.length === 0 ? (
+          <div className="alarms-empty">No stored alarms for this incident.</div>
         ) : (
           <>
             {option && (
@@ -169,16 +181,6 @@ export function IncidentDetail({ id }: { id: string }) {
                   }}
                 />
               </div>
-            )}
-            {al.failedCount > 0 && (
-              <p className="alarms-count inc-note" role="status">
-                {al.failedCount} of {al.total} alarms could not be loaded.
-              </p>
-            )}
-            {al.truncated && (
-              <p className="alarms-count inc-note">
-                Showing the first 100 alarms of {i.alarmCount}.
-              </p>
             )}
             <table className="alarms-tbl inc-tbl">
               <caption className="sr-only">

@@ -237,3 +237,58 @@ describe('stored occurrence counts', () => {
     expect(dto.occurrences).toBe(4);
   });
 });
+
+describe('shelve pre-check time limit (#226)', () => {
+  const mk = (host: Record<string, unknown>) =>
+    new AlarmsService(
+      { get: async () => rec('threshold') } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { precheckWaitMs: 2_000, ...host } as never,
+    );
+  const who = { by: 'op', actorId: null } as never;
+
+  it('shares one 2 s budget between the pending create and the queue, then answers 503', async () => {
+    const settle = jest.fn(async (_ids: string[], _ms: number) => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const drainedWithin = jest.fn(async (_ms: number) => false);
+    const applyShelve = jest.fn();
+    const svc = mk({ settle, drainedWithin, applyShelve });
+    await expect(svc.shelve('a1', who, 30, 'n', null)).rejects.toMatchObject({ status: 503 });
+    expect(settle.mock.calls[0]![1]).toBe(2_000);
+    const left = drainedWithin.mock.calls[0]![0];
+    expect(left).toBeLessThan(2_000);
+    expect(left).toBeGreaterThan(1_500);
+    expect(applyShelve).not.toHaveBeenCalled();
+  });
+
+  it('unshelve is bounded the same way', async () => {
+    const settle = jest.fn(async (_ids: string[], _ms: number) => undefined);
+    const drainedWithin = jest.fn(async (_ms: number) => false);
+    const svc = mk({ settle, drainedWithin });
+    await expect(svc.unshelve('a1', who)).rejects.toMatchObject({ status: 503 });
+    expect(settle.mock.calls[0]![1]).toBe(2_000);
+    expect(drainedWithin.mock.calls[0]![0]).toBeLessThanOrEqual(2_000);
+  });
+
+  it('a call with a pending create that never settles in time gets no extra queue wait', async () => {
+    jest.useFakeTimers();
+    try {
+      const drainedWithin = jest.fn(async (_ms: number) => false);
+      const svc = mk({
+        settle: () => new Promise<void>((r) => setTimeout(r, 2_000)),
+        drainedWithin,
+      });
+      const p = svc.shelve('a1', who, 30, 'n', null);
+      const assertion = expect(p).rejects.toMatchObject({ status: 503 });
+      await jest.advanceTimersByTimeAsync(2_100);
+      await assertion;
+      expect(drainedWithin.mock.calls[0]![0]).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

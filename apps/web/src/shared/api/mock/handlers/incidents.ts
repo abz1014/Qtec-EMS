@@ -16,7 +16,7 @@ const currentSource = (): AlarmsV2Source =>
 
 /**
  * `GET /incidents` (keyset on newest first; `open`, `from`, `to`, `limit` 1..200, `cursor`) and
- * `GET /incidents/:id` (with `alarmIds`) over the same correlator mock the alarm detail uses.
+ * `GET /incidents/:id` (with `alarmIds`) and `GET /incidents/:id/alarms` over the same correlator mock the alarm detail uses.
  */
 export function createIncidentsHandler(source: () => AlarmsV2Source): MockHandler {
   return ({ path, method, url }) => {
@@ -46,6 +46,26 @@ export function createIncidentsHandler(source: () => AlarmsV2Source): MockHandle
       return json({
         items,
         nextCursor: start + limit < list.length ? String(start + limit) : null,
+      });
+    }
+    const many = /^\/incidents\/([^/]+)\/alarms$/.exec(path);
+    if (many) {
+      const id = decodeURIComponent(many[1]!);
+      const all = source().alarms();
+      const inc = groupIncidents(all).find((i) => i.id === id);
+      if (!inc) return notFound(`incident "${id}" not found`);
+      const q = url.searchParams;
+      const limit = q.get('limit') === null ? 50 : Number(q.get('limit'));
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+        return bad('limit must be between 1 and 200');
+      const start = Number(q.get('cursor') ?? 0);
+      if (!Number.isInteger(start) || start < 0) return bad('invalid cursor');
+      const members = all
+        .filter((a) => inc.alarmIds.includes(a.id))
+        .sort((x, y) => y.startedAt.localeCompare(x.startedAt) || y.id.localeCompare(x.id));
+      return json({
+        items: members.slice(start, start + limit),
+        nextCursor: start + limit < members.length ? String(start + limit) : null,
       });
     }
     const one = /^\/incidents\/([^/]+)$/.exec(path);

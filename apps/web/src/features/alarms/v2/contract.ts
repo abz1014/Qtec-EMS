@@ -17,6 +17,7 @@ export type {
   AlarmTransitionDto,
   AlarmV2Dto,
   AlarmV2Fields,
+  IncidentAlarmsResponse,
   BulkAckResponse,
   IncidentDto,
 } from '@qtech-ems/contracts';
