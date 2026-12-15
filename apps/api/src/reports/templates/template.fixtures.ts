@@ -330,6 +330,30 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
       };
       return Promise.resolve({ stats: [e] });
     },
+    bucketPeaks: (q, signal) => {
+      rec('bucketPeaks', signal);
+      return Promise.resolve(
+        q.deviceIds.map((d) =>
+          q.windows.map((w) => {
+            const s = (o.samples?.[d] ?? []).filter(
+              (x) => x.t >= w.from.getTime() && x.t < w.to.getTime(),
+            );
+            const best = s.reduce<DemandSample | null>(
+              (m, x) => (m === null || x.kw > m.kw ? x : m),
+              null,
+            );
+            return [
+              {
+                key: q.keys[0]!,
+                unit: 'kW',
+                max: best ? best.kw : null,
+                maxAt: best ? new Date(best.t).toISOString() : null,
+              },
+            ];
+          }),
+        ),
+      );
+    },
     cost: (_q, signal) => {
       rec('cost', signal);
       const c = o.cost ?? { configured: false, total: null };
@@ -365,6 +389,7 @@ export function hangingPorts(): FakePorts {
     hierarchy: (_i, s) => never('hierarchy', s),
     nodeEnergy: (_q, s) => never('nodeEnergy', s),
     stats: (_d, _k, _f, _t, s) => never('stats', s),
+    bucketPeaks: (_q, s) => never('bucketPeaks', s),
     cost: (_q, s) => never('cost', s),
     siteSettings: (_i, s) => never('siteSettings', s),
   };

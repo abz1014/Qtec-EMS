@@ -120,6 +120,68 @@ describe('Demand / MDI template', () => {
     expect(sole.notes.some((n) => n.includes('showing its own history'))).toBe(true);
   });
 
+  it('bucketPeaks gives the same report as one stats call per period and meter (gaps, ties, retired, nested)', async () => {
+    // D1: a gap (day 1 has no rows) and a tie on the day peak (the earlier minute must win); D3 only has day 2.
+    const tie = demandSamples([
+      { dayIndex: 0, minute: 400, kw: 777 },
+      { dayIndex: 0, minute: 900, kw: 777 },
+    ]);
+    const gapped = {
+      ...samples,
+      D1: tie.filter((x) => x.t < DAY1 + DAY || x.t >= DAY1 + 2 * DAY),
+    };
+    const ports = fakePorts({
+      samples: gapped,
+      settings: { contractMdiKw: 1000, emissionFactorKgPerKwh: null },
+    });
+    // The old read: `stats` once per period and meter; a missing meter has no entries.
+    const legacy = fakePorts({
+      samples: gapped,
+      settings: { contractMdiKw: 1000, emissionFactorKgPerKwh: null },
+    });
+    legacy.bucketPeaks = (q, signal) =>
+      Promise.all(
+        q.deviceIds.map((d) =>
+          Promise.all(
+            q.windows.map(async (w) => (await legacy.stats(d, q.keys, w.from, w.to, signal)).stats),
+          ),
+        ),
+      );
+    const sets: ReportParams['sources'][] = [
+      [],
+      [{ kind: 'node', id: 'prod' }],
+      [
+        { kind: 'node', id: 'prod' },
+        { kind: 'node', id: 'm1' },
+      ],
+      [
+        { kind: 'node', id: 'm3' },
+        { kind: 'node', id: 'm4' },
+      ],
+      [{ kind: 'node', id: 'm4' }],
+      [{ kind: 'node', id: 'm1' }],
+    ];
+    const tpl = demandMdiTemplate();
+    const signal = new AbortController().signal;
+    for (const rollup of ['hour', 'day'] as const) {
+      for (const sources of sets) {
+        const p = params({ template: 'demand_mdi', sources, rollup });
+        const a = await tpl.build(ports, p, signal);
+        const b = await tpl.build(legacy, p, signal);
+        expect({ ...a, generatedAt: '' }).toEqual({ ...b, generatedAt: '' });
+      }
+    }
+    // the fixture does exercise the cases: the tie reports the earlier minute, the gap day is a dash
+    const m1 = await tpl.build(
+      ports,
+      params({ template: 'demand_mdi', sources: [{ kind: 'node', id: 'm1' }], rollup: 'day' }),
+      signal,
+    );
+    expect(m1.table.rows[0]![1]).toBe(777);
+    expect(m1.table.rows[0]![2]).toBe(dateTimeLabel(at(0, 0, 400)));
+    expect(m1.table.rows[1]![1]).toBeNull();
+  });
+
   it('a meter with no demand data is a dash, not 0', async () => {
     const m = await demandMdiTemplate().build(
       fakePorts({ samples: {} }),
@@ -140,12 +202,12 @@ describe('Demand / MDI template', () => {
     ).toEqual({ kw: 5, at: 't', badUnits: ['p_dmd_present in "kVA"'] });
   });
 
-  it('passes the signal to every stats call and rejects promptly on abort', async () => {
+  it('reads every meter and period in one bucketPeaks call, passes it the signal and rejects promptly on abort', async () => {
     const ports = fakePorts({ samples });
     const ac = new AbortController();
     await demandMdiTemplate().build(ports, params({ template: 'demand_mdi' }), ac.signal);
-    const stats = ports.calls.filter((c) => c.name === 'stats');
-    expect(stats.length).toBe(3);
+    expect(ports.calls.filter((c) => c.name === 'stats').length).toBe(0);
+    expect(ports.calls.filter((c) => c.name === 'bucketPeaks').length).toBe(1);
     for (const c of ports.calls) expect(c.signal).toBe(ac.signal);
 
     const hang = hangingPorts();
@@ -198,10 +260,10 @@ describe('Demand / MDI template', () => {
 
   it('names the meter, not its id, in the bad-unit note', async () => {
     const ports = fakePorts({ samples });
-    const orig = ports.stats;
-    ports.stats = async (...a) => {
+    const orig = ports.bucketPeaks;
+    ports.bucketPeaks = async (...a) => {
       const r = await orig(...a);
-      return { stats: r.stats.map((e) => ({ ...e, unit: 'kVA' })) };
+      return r.map((d) => d.map((w) => w.map((e) => ({ ...e, unit: 'kVA' }))));
     };
     const m = await demandMdiTemplate().build(
       ports,
