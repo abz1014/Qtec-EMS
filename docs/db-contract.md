@@ -179,7 +179,7 @@ Signatures (return columns, in order; same names and meaning in both engines):
 |---|---|
 | `ems_trend` | `ts` (datetime2(6)), `avg` float(53), `min` float(53), `max` float(53), `n_good` bigint, `resolution` text (`'1m'`, `'1h'` or `'1d'`) |
 | `ems_energy` | `tag_id` int, `ts`, `energy` decimal, `n_ok` bigint, `n_gap` bigint, `n_reset` bigint, `minutes` bigint, `expected_minutes` bigint, `complete` bit/boolean |
-| `energy_daily_v` | `tag_id`, `tag_key`, `unit`, `device_id`, `device_name`, `day`, `energy`, `energy_kwh` (unit `Wh`: energy/1000), `energy_kvarh` (unit `VARh`: energy/1000), `n_ok`, `n_gap`, `n_reset`, `minutes` |
+| `energy_daily_v` | `tag_id`, `tag_key`, `unit`, `device_id`, `device_name`, `day`, `energy`, `energy_kwh` (PostgreSQL: `ems_counter_to_kwh(unit, energy)`, so unit `Wh`: energy/1000, `kWh`: energy, `MWh`: energy x 1000, any other unit NULL; the frozen SQL Server view stays Wh-only, so kWh and MWh meters give NULL there), `energy_kvarh` (unit `VARh`: energy/1000), `n_ok`, `n_gap`, `n_reset`, `minutes` |
 
 Semantics (tests: `TestTrendResolution`, `TestEnergyDailyMatchesFixture`, `TestUnknownGrainErrors`):
 - `ems_trend`: span <= 2 d -> `1m`; <= 60 d -> `1h`; else `1d`. Steps up to the next coarser resolution while
