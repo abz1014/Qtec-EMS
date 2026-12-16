@@ -39,7 +39,12 @@ export function SankeyBody(props: V2GadgetProps) {
       else color.set(n.name, mixHex(color.get(n.from ?? '') ?? C.brand, 0.3));
     }
     return {
-      nodes: flow.nodes.map((n) => ({ name: n.name, itemStyle: { color: color.get(n.name) } })),
+      nodes: flow.nodes.map((n) => ({
+        name: n.name,
+        itemStyle: { color: color.get(n.name) },
+        // a meter without data takes the loss leg away: the incomer still shows its own metered value (no loss drawn)
+        ...(n.depth === 0 && flow.coverage && flow.inc !== null ? { value: flow.inc } : {}),
+      })),
       links: flow.links.map((l) =>
         l.target === flow.nodes.find((n) => n.loss)?.name
           ? { ...l, lineStyle: { color: C.hi, opacity: 0.45 } }
@@ -98,7 +103,12 @@ export function SankeyBody(props: V2GadgetProps) {
           </div>
         </div>
       )}
-      <div className="pl-note">
+      <div
+        className="pl-note"
+        {...(flow.coverage
+          ? { tabIndex: 0, role: 'region', 'aria-label': 'Energy flow notes' }
+          : {})}
+      >
         {flow.devices.length > 0 && (
           <div>Meters: {flow.devices.map((d) => `${d.label} ${num(d.kwh)} kWh`).join('; ')}.</div>
         )}

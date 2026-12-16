@@ -349,6 +349,9 @@ describe('Plant Energy Flow', () => {
     const c = await chart('sankey');
     const links = c['links'] as unknown as Array<{ target: string }>;
     expect(links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
+    // the incomer keeps its own value (1000), not just the 300 of the feeders that have data
+    const nodes = c['nodes'] as unknown as Array<{ name: string; value?: number }>;
+    expect(nodes.find((n) => n.name === 'Main Incomer')?.value).toBe(1000);
     const note = await screen.findByTestId('coverage-note');
     expect(note.textContent).toContain('B one');
     expect(document.body.textContent).toMatch(

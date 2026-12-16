@@ -102,6 +102,43 @@ describe('cost model', () => {
     ).toEqual([{ name: 'A', value: 1000 }]);
   });
 
+  it('B-2: a selected feeder whose only meter is retired has no live meter, so it is not a missing one', () => {
+    const h = testHierarchy();
+    h.nodes.push({
+      id: 'fo',
+      parentId: 'a',
+      kind: 'feeder',
+      name: 'Old feeder 5',
+      deviceId: null,
+      isTotal: false,
+      sortOrder: 90,
+      path: '/fo/',
+      depth: 2,
+    } as (typeof h.nodes)[number]);
+    h.nodes.push({
+      id: 'fo-m',
+      parentId: 'fo',
+      kind: 'meter',
+      name: 'Old meter',
+      deviceId: 'd3',
+      isTotal: false,
+      sortOrder: 91,
+      path: '/fo/fo-m/',
+      depth: 3,
+    } as (typeof h.nodes)[number]);
+    const areas = areaNodes(h, ['b', 'fo']);
+    expect(areas.map((a) => [a.id, a.metered])).toEqual([
+      ['b', true],
+      ['fo', false],
+    ]);
+    const r = areaRows(
+      areas.map((a) => ({ name: a.name, energy: a.id === 'b' ? 100 : null, metered: a.metered })),
+      { offpeak: 300, peak: 0, mdi: null, fixed: null },
+    );
+    expect(r.coverage).toBeNull();
+    expect(r.rows.map((x) => x.name)).toEqual(['Beta', 'Unmetered / losses']);
+  });
+
   it('areas are the children of the node, without the total meter and retired meters', () => {
     const h = testHierarchy();
     expect(areaNodes(h, []).map((a) => a.name)).toEqual(['Alpha', 'Beta']);
