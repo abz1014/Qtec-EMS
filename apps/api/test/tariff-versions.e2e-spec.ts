@@ -4,6 +4,7 @@ import { CSRF_HEADER, CSRF_VALUE, ROLES, Role, SESSION_COOKIE } from '@qtech-ems
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { SystemSettingsService } from '../src/settings/system-settings.service';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -196,6 +197,8 @@ describe('tariff versions e2e (PostgreSQL)', () => {
   it('an engineer can still use the old single save while there is one version; it is audited with old and new rates', async () => {
     const changed = { ...A, peakRatePerKwh: 21 };
     expect((await call('engineer', 'PUT', '/cost/tariff', changed)).status).toBe(200);
+    // the old save stores tariff_doc itself and must not leave the cached old value behind
+    expect((await app.get(SystemSettingsService).get('tariff_doc')).peakRatePerKwh).toBe(21);
     const v = (await call('viewer', 'GET', '/cost/tariff/versions')).body.versions;
     expect(v).toHaveLength(1);
     expect(v[0].tariff.peakRatePerKwh).toBe(21);

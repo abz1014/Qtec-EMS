@@ -132,6 +132,8 @@ export class TariffVersionsService {
       by?.id ?? null,
       randomUUID(),
     );
+    // the repository stored `tariff_doc` itself: never serve the cached old value
+    this.settings.invalidate('tariff_doc');
     if (r.conflict) {
       throw new ConflictException(
         'The tariff has more than one set of rates, so only an administrator can change it, by adding new rates from a date.',
