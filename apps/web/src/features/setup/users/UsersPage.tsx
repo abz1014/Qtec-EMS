@@ -100,7 +100,10 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
         <Field label="Role">
           <RoleSelect value={role} onChange={setRole} />
         </Field>
-        <Field label="Initial password" hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters`}>
+        <Field
+          label="Initial password"
+          hint={`At least the length your administrator set (never under ${PASSWORD_MIN_LENGTH_FLOOR} characters)`}
+        >
           <TextInput
             type="password"
             autoComplete="new-password"
@@ -214,7 +217,7 @@ function PasswordDialog({ user, onClose }: { user: UserDto; onClose: () => void 
       >
         <Field
           label="New password"
-          hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters. All of the user's sessions are signed out.`}
+          hint={`At least the length your administrator set (never under ${PASSWORD_MIN_LENGTH_FLOOR} characters). All of the user's sessions are signed out.`}
         >
           <TextInput
             type="password"
