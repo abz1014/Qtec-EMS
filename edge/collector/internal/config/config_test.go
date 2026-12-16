@@ -103,6 +103,7 @@ func TestSiteValidation(t *testing.T) {
 		{"negative retries", "port: 502}", "port: 502, retries: -1}", "retries"},
 		{"timeout negative", "port: 502}", "port: 502, timeout: -1s}", "timeout"},
 		{"bad sslmode", "database: {", "database: {sslmode: maybe, ", "database.sslmode"},
+		{"sslrootcert without verify mode", "database: {", "database: {sslmode: require, sslrootcert: /x/ca.pem, ", "database.sslrootcert"},
 		{"bad batch size", "database: {", "database: {batch_size: 0, ", "database.batch_size"},
 		{"bad flush interval", "database: {", "database: {flush_interval: 0s, ", "database.flush_interval"},
 		{"bad db port", "database: {", "database: {port: 0, ", "database.port"},
@@ -471,11 +472,13 @@ func TestDuplicateSerialPortRefused(t *testing.T) {
 		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: com3" + rest},
 		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: '\\\\.\\COM3'" + rest},
 		{"type: modbus_rtu, serial_port: /dev/ttyUSB0" + rest, "type: modbus_rtu, serial_port: /dev//ttyUSB0" + rest},
+		{"type: modbus_rtu, serial_port: CNCA0" + rest, "type: modbus_rtu, serial_port: '\\\\.\\CNCA0'" + rest},
 	} {
 		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
 		require.Error(t, err, c.b)
 		assert.Contains(t, err.Error(), "already opens")
 		assert.Contains(t, err.Error(), "ONE connection")
+		assert.NotContains(t, err.Error(), `\\`, "port printed without Go escaping")
 	}
 	// Different ports, and the same TCP host:port, stay accepted.
 	for _, c := range []struct{ a, b string }{
@@ -498,4 +501,18 @@ func TestOfflineProbeInterval(t *testing.T) {
 	_, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: -1s")), "s.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "offline_probe_interval")
+}
+
+func TestSSLRootCertResolvedAgainstConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	y := strings.Replace(baseSite, "database: {", "database: {sslmode: verify-full, sslrootcert: certs/ca.pem, ", 1)
+	cfg, err := Parse([]byte(y), filepath.Join(dir, "s.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "certs", "ca.pem"), cfg.Database.SSLRootCert)
+
+	abs := filepath.Join(dir, "abs-ca.pem")
+	y = strings.Replace(baseSite, "database: {", "database: {sslmode: verify-ca, sslrootcert: '"+strings.ReplaceAll(abs, `\`, `/`)+"', ", 1)
+	cfg, err = Parse([]byte(y), filepath.Join(t.TempDir(), "s.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.FromSlash(strings.ReplaceAll(abs, `\`, `/`)), filepath.FromSlash(cfg.Database.SSLRootCert))
 }

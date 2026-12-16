@@ -90,6 +90,9 @@ func (c *Config) validate() error {
 	default:
 		ve.add("database.sslmode", "invalid value %q", db.SSLMode)
 	}
+	if db.SSLRootCert != "" && db.SSLMode != "verify-ca" && db.SSLMode != "verify-full" {
+		ve.add("database.sslrootcert", "only used with sslmode verify-ca or verify-full (sslmode is %q)", db.SSLMode)
+	}
 	if db.BatchSize < 1 {
 		ve.add("database.batch_size", "must be >= 1 (got %d)", db.BatchSize)
 	}
@@ -216,7 +219,7 @@ func (c *Config) validate() error {
 		if cn.Type == TypeModbusRTU && cn.SerialPort != "" {
 			k := serialPortKey(cn.SerialPort)
 			if other, dup := portSeen[k]; dup {
-				ve.add(f("serial_port"), "connection %q opens serial port %q, which connection %q already opens; "+
+				ve.add(f("serial_port"), "connection %q opens serial port \"%s\", which connection %q already opens; "+
 					"one serial line must be ONE connection (list all its meters as devices of that connection, each with its own unit_id)",
 					cn.ID, cn.SerialPort, other)
 			} else {
@@ -437,5 +440,5 @@ func serialPortKey(p string) string {
 	if u := strings.ToUpper(q); strings.HasPrefix(u, "COM") {
 		return u
 	}
-	return path.Clean(p)
+	return path.Clean(q)
 }

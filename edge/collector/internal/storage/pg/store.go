@@ -7,7 +7,9 @@ package pg
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,11 @@ type Store struct {
 // pool dials lazily, so the collector can start (and buffer) while the
 // database is down. Use Ping to check reachability.
 func New(ctx context.Context, db config.Database, password string) (*Store, error) {
+	if db.SSLRootCert != "" {
+		if err := checkCAFile(db.SSLRootCert); err != nil {
+			return nil, err
+		}
+	}
 	pc, err := pgxpool.ParseConfig(keywordDSN(db))
 	if err != nil {
 		return nil, scrub(fmt.Errorf("store: invalid database settings: %w", err), password)
@@ -54,6 +61,19 @@ func New(ctx context.Context, db config.Database, password string) (*Store, erro
 	}, nil
 }
 
+// checkCAFile gives a plain error when the configured CA file is missing,
+// unreadable, or holds no PEM certificate (pgx alone reports this tersely).
+func checkCAFile(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("store: database.sslrootcert %q cannot be read: %w", path, err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(b) {
+		return fmt.Errorf("store: database.sslrootcert %q holds no PEM certificate", path)
+	}
+	return nil
+}
+
 // keywordDSN builds a libpq keyword/value string WITHOUT the password.
 func keywordDSN(db config.Database) string {
 	parts := []string{}
@@ -69,6 +89,7 @@ func keywordDSN(db config.Database) string {
 	add("dbname", db.Name)
 	add("user", db.User)
 	add("sslmode", db.SSLMode)
+	add("sslrootcert", db.SSLRootCert)
 	return strings.Join(parts, " ")
 }
 
