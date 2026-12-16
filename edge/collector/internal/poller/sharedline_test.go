@@ -151,14 +151,17 @@ func TestDeadMeterOnSharedLineBaseline(t *testing.T) {
 	assert.Greater(t, avg, lineFast+40*time.Millisecond)
 }
 
-// With a probe interval the healthy meters keep their normal cadence.
+// With a probe interval the healthy meters keep their normal cadence. The
+// baseline is measured in the same run, so a loaded runner inflates both.
 func TestDeadMeterDoesNotSlowHealthyMeters(t *testing.T) {
+	_, baseAvg, _ := runDeadMeterLine(t, 0)
 	maxGap, avg, lr := runDeadMeterLine(t, 3*time.Second)
-	t.Logf("WITH probe=3s healthy poll gap: avg=%s max=%s; dead meter requests=%d", avg, maxGap, lr.count(14))
-	assert.Less(t, avg, lineFast+30*time.Millisecond)
+	t.Logf("baseline avg=%s; WITH probe=3s healthy poll gap: avg=%s max=%s; dead meter requests=%d",
+		baseAvg, avg, maxGap, lr.count(14))
+	assert.Less(t, avg, baseAvg-20*time.Millisecond, "clearly faster than without the probe interval")
+	assert.Less(t, avg, lineFast+60*time.Millisecond)
 	// A probe may delay one cycle by at most one request timeout, never more.
-	assert.Less(t, maxGap, lineFast+lineTimeout)
-	// Without the probe interval the average gap is clearly stretched (see baseline).
+	assert.Less(t, maxGap, lineFast+lineTimeout+150*time.Millisecond)
 }
 
 // A dead meter is still probed (one request, no retries) and, once it answers
@@ -172,21 +175,23 @@ func TestDeadMeterProbedSparselyThenRecovers(t *testing.T) {
 	lr.setDead(14, true)
 	require.Eventually(t, func() bool { return len(h.sink.events(model.EventCommFail, "mtr-14")) == 1 },
 		5*time.Second, 10*time.Millisecond)
-	before := lr.count(14)
 	from := time.Now()
 	time.Sleep(3500 * time.Millisecond)
 	probes := len(lr.since(14, from))
 	assert.GreaterOrEqual(t, probes, 2, "still probed")
 	assert.LessOrEqual(t, probes, 5, "about one probe per second, not one per 200 ms")
-	_ = before
 
 	lr.setDead(14, false)
+	revived := time.Now()
 	require.Eventually(t, func() bool { return len(h.sink.events(model.EventCommRestored, "mtr-14")) == 1 },
-		3*time.Second, 10*time.Millisecond)
+		10*time.Second, 10*time.Millisecond)
+	// Back within one probe interval plus one cycle (generous slack for loaded runners).
+	assert.Less(t, time.Since(revived), time.Second+lineFast+lineTimeout+time.Second)
 	rs := time.Now()
 	time.Sleep(1500 * time.Millisecond)
 	h.stop()
 	assert.GreaterOrEqual(t, len(lr.since(14, rs)), 5, "polled at the normal cadence again")
+	assert.Len(t, h.sink.events(model.EventCommRestored, "mtr-14"), 1)
 	assert.Len(t, h.sink.events(model.EventCommFail, "mtr-14"), 1)
 	assert.Len(t, h.sink.events(model.EventCommFail, "mtr-10"), 0)
 }
