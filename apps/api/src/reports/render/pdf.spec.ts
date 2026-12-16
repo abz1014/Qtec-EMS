@@ -135,6 +135,20 @@ describe('pdf renderer', () => {
     expect(t.pages).toHaveLength(1);
   });
 
+  it('keeps the Notes heading and its line on the page with the table (4 days, Total, 1 note)', async () => {
+    const m = mockupModel({
+      table: {
+        headers: ['Period', 'Source', 'Energy (kWh)', 'Cost (PKR)', 'Note'],
+        rows: [1, 2, 3, 4].map((d) => [`2026-12-0${d}`, 'Main incomer', 100 * d, 1000 * d, null]),
+        totalRow: ['Total', '', 1000, 10000, null],
+      },
+      notes: ['Meter B had a gap on 2 Dec.'],
+    });
+    const t = pdfText(await plain(m));
+    expect(t.pages).toHaveLength(1);
+    expect(t.pages[0]).toContain('Notes');
+  });
+
   it('writes sub-tables with their title, and lays out empty data without failing', async () => {
     const m = mockupModel({
       kpis: [],
@@ -188,7 +202,8 @@ describe('pdf renderer', () => {
         yields++;
       },
     });
-    expect(yields).toBe(1 + Math.floor(1200 / 40)); // after the chart, then every 40 rows
+    // before the chart, after it, once per table column (widths), then every 10 rows
+    expect(yields).toBe(2 + 2 + Math.floor(1200 / 10));
     const ac = new AbortController();
     const stop = new Error('stopped');
     await expect(
