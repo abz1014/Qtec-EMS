@@ -43,6 +43,71 @@ test.describe('dashboards v2', () => {
     await expect(page.locator('.gadget .g-title').first()).toHaveText('Renamed gadget');
   });
 
+  test('Add gadget offers the v2 types: Weather has no period picker, Total energy cost has one', async ({
+    page,
+  }) => {
+    await page.goto(SUMMARY);
+    await page.getByRole('button', { name: 'More actions for Plant Summary' }).click();
+    await page.getByRole('menuitem', { name: 'Copy to My Dashboards' }).click();
+    await expect(page).toHaveURL(/\/dashboards\/my\/[^/?]+/);
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await expect(page).toHaveURL(/edit=1/);
+
+    const list = page.getByLabel('New gadget');
+    const values = await list
+      .locator('option')
+      .evaluateAll((os) => os.map((o) => o.getAttribute('value')));
+    expect(values).toHaveLength(20);
+    for (const held of ['pf_gauge', 'co2_trend', 'normalised_kpi'])
+      expect(values).not.toContain(held);
+
+    for (const [type, title, hasPeriod] of [
+      ['weather', 'Weather', false],
+      ['cost_total', 'Total energy cost', true],
+      ['kpi', 'KPI tile', true],
+    ] as const) {
+      await list.selectOption(type);
+      await page.getByRole('button', { name: 'Add gadget' }).click();
+      const dlg = page.getByRole('dialog', { name: 'Add gadget' });
+      await expect(dlg.getByLabel('Title')).toHaveValue(title);
+      await expect(dlg.getByLabel('Period')).toHaveCount(hasPeriod ? 1 : 0);
+      await dlg.getByRole('button', { name: 'Apply' }).click();
+      await expect(dlg).toBeHidden();
+      const card = page
+        .locator('.gadget')
+        .filter({ has: page.locator('.g-title', { hasText: title }) });
+      await expect(card.first()).toBeVisible();
+      await expect(card.first().getByRole('combobox', { name: 'Period' })).toHaveCount(
+        hasPeriod ? 1 : 0,
+      );
+    }
+
+    // the v2 grid sizes cards by cell: a new KPI tile takes the full row, Weather one column
+    const width = async (title: string) =>
+      (await page
+        .locator('.ems-cell')
+        .filter({ has: page.locator('.g-title', { hasText: title }) })
+        .first()
+        .boundingBox())!.width;
+    const [kpi, weather] = [await width('KPI tile'), await width('Weather')];
+    expect(kpi).toBeGreaterThan(weather * 2);
+
+    // the copied Plant Summary fills its declared rows; a card added past them keeps the 250 px minimum
+    await list.selectOption('ranking_by_day');
+    await page.getByRole('button', { name: 'Add gadget' }).click();
+    await page
+      .getByRole('dialog', { name: 'Add gadget' })
+      .getByRole('button', { name: 'Apply' })
+      .click();
+    const added = page
+      .locator('.ems-cell')
+      .filter({ has: page.locator('.g-title', { hasText: 'Meter energy ranking by day' }) })
+      .first();
+    await expect(added).toBeVisible();
+    expect((await added.boundingBox())!.height).toBeGreaterThanOrEqual(250);
+  });
+
   test('Maximize opens a dialog that traps focus and closes on Escape', async ({ page }) => {
     await page.goto(SUMMARY);
     const opener = page.getByRole('button', { name: 'Maximize' }).first();

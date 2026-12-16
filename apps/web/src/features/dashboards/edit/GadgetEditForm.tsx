@@ -14,7 +14,17 @@ import {
 } from '@qtech-ems/contracts';
 import { Button, Dialog, Field, Select, TextInput } from '@/design';
 import { SourcesPicker, SourcesPickerView, useHierarchy } from '@/shared/hierarchy';
-import { getGadgetDefinition, listGadgetDefinitions } from '../gadgets/registry';
+import { getGadgetDefinition } from '../gadgets/registry';
+import {
+  gadgetTypeChoices,
+  gadgetTypeLabel,
+  v2DefaultCellW,
+  cellsOverlap,
+  maxCellW,
+  withCellW,
+  v2PeriodsFor,
+  type GadgetUi,
+} from './gadgetTypes';
 import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
@@ -28,6 +38,12 @@ export interface GadgetEditFormProps {
   title?: string;
   onCancel: () => void;
   onSave: (gadget: GadgetDoc) => void;
+  /** Which interface's gadget types and periods to offer. Default v1. */
+  ui?: GadgetUi;
+  /** v2 grid columns of the dashboard (Width is the card's cell width, 1 to this). Default 3. */
+  cols?: number;
+  /** v2: the other gadgets of the dashboard, to stop a wider card from covering one placed in the same row. */
+  siblings?: readonly GadgetDoc[];
 }
 
 const COMPARE_LABELS: Record<CompareMode, string> = {
@@ -41,20 +57,40 @@ export function GadgetEditForm(props: GadgetEditFormProps) {
   return props.open ? <Form key={props.gadget.id} {...props} /> : null;
 }
 
-function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFormProps) {
+function Form({
+  gadget,
+  title = 'Edit gadget',
+  onCancel,
+  onSave,
+  ui = 'v1',
+  cols = 3,
+  siblings = [],
+}: GadgetEditFormProps) {
   const { data: hierarchy } = useHierarchy();
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Keep an unregistered current type selectable so editing it does not silently change it.
   const types = useMemo(() => {
-    const registered = listGadgetDefinitions().map((d) => d.type);
-    // Keep an unregistered current type selectable so editing it does not silently change it.
-    return GADGET_TYPES.filter((t) => registered.includes(t) || t === gadget.type);
-  }, [gadget.type]);
+    const list = gadgetTypeChoices(ui, gadget.type);
+    // v1 keeps the contract's order, as before
+    return ui === 'v1'
+      ? [...list].sort((a, b) => GADGET_TYPES.indexOf(a.type) - GADGET_TYPES.indexOf(b.type))
+      : list;
+  }, [gadget.type, ui]);
   const def = getGadgetDefinition(draft.type);
   const value = selection ?? sourcesToSelection(draft.sources, hierarchy);
   const pc = normalizePeriodCompare(draft.period, draft.compare);
+  // v2: the period list is the type's own (the doc's `periods` when set); none = no period control (weather)
+  const v2Periods =
+    ui === 'v2' ? (draft.periods?.length ? draft.periods : v2PeriodsFor(draft.type)) : null;
+  const periodList: readonly PeriodPreset[] = v2Periods ?? PERIOD_PRESETS;
+  const showPeriod = periodList.length > 0;
+  // a stored period outside the list stays shown, so opening the form does not change it
+  const periodOptions = periodList.includes(draft.period)
+    ? periodList
+    : [draft.period, ...periodList];
   const choices = measurementChoices(draft.type);
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
@@ -63,22 +99,45 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
   const changeType = (type: GadgetType) => {
     const next = getGadgetDefinition(type);
     // A different type has different options and defaults; a custom title is kept.
-    const wasDefaultTitle = draft.title === (def?.label ?? draft.type);
-    setDraft((d) => ({
-      ...d,
-      type,
-      options: {},
-      measurement: undefined,
-      title: wasDefaultTitle ? (next?.label ?? type) : d.title,
-      span: next?.defaultSpan ?? d.span,
-    }));
+    const wasDefaultTitle = draft.title === gadgetTypeLabel(draft.type, ui);
+    setDraft((d) => {
+      const base = {
+        ...d,
+        type,
+        options: {},
+        measurement: undefined,
+        title: wasDefaultTitle ? gadgetTypeLabel(type, ui) : d.title,
+      };
+      if (ui === 'v1') return { ...base, span: next?.defaultSpan ?? d.span };
+      const periods = v2PeriodsFor(type);
+      const { periods: _old, ...rest } = base;
+      void _old;
+      return {
+        ...rest,
+        cell: withCellW(d.cell, v2DefaultCellW(type, cols), cols),
+        // the current period stays when the new type offers it, else the type's default
+        period: periods.length === 0 || periods.includes(d.period) ? d.period : periods[0]!,
+        ...(periods.length > 0 ? { periods: [...periods] } : {}),
+      };
+    });
   };
 
+  // v2: a wider card must not cover a card placed in the same row. The simple rule: Apply stays off with the reason.
+  const covers =
+    ui === 'v2'
+      ? siblings.find((o) => o.id !== draft.id && cellsOverlap(draft.cell, o.cell))
+      : undefined;
+  const overlapReason = covers
+    ? `This width covers "${covers.title}". Choose a narrower width.`
+    : undefined;
+
   const submit = () => {
+    if (overlapReason) return;
     const candidate = {
       ...draft,
       sources: selection ? selectionToSources(selection) : draft.sources,
-      compare: pc.compare,
+      // a type with no period control keeps its stored comparison (the period rule must not change it)
+      compare: showPeriod ? pc.compare : draft.compare,
       // The default is stored as "unset" so the gadget keeps following its type's default.
       measurement: choices && measurement !== defaultMeasurement ? measurement : undefined,
     };
@@ -113,53 +172,72 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
             <Field label="Gadget type">
               <Select value={draft.type} onChange={(e) => changeType(e.target.value as GadgetType)}>
                 {types.map((t) => (
-                  <option key={t} value={t}>
-                    {getGadgetDefinition(t)?.label ?? t}
+                  <option key={t.type} value={t.type}>
+                    {t.label}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Width">
-              <Select
-                value={draft.span}
-                onChange={(e) => patch({ span: Number(e.target.value) as GadgetSpan })}
-              >
-                {GADGET_SPANS.map((s) => (
-                  <option key={s} value={s}>
-                    {s} of 12 columns
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {ui === 'v2' ? (
+              <Field label="Width">
+                <Select
+                  value={Math.min(draft.cell?.w ?? 1, maxCellW(draft.cell, cols))}
+                  onChange={(e) =>
+                    patch({ cell: withCellW(draft.cell, Number(e.target.value), cols) })
+                  }
+                >
+                  {Array.from({ length: maxCellW(draft.cell, cols) }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n} of {cols} columns
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : (
+              <Field label="Width">
+                <Select
+                  value={draft.span}
+                  onChange={(e) => patch({ span: Number(e.target.value) as GadgetSpan })}
+                >
+                  {GADGET_SPANS.map((s) => (
+                    <option key={s} value={s}>
+                      {s} of 12 columns
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </div>
           {def && <p className="q-hint">{def.description}</p>}
-          <div className="ed-row">
-            <Field label="Period">
-              <Select
-                value={draft.period}
-                onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
-              >
-                {PERIOD_PRESETS.map((p) => (
-                  <option key={p} value={p}>
-                    {PERIOD_LABELS[p]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Compare" hint={pc.compareLockedReason}>
-              <Select
-                value={pc.compare}
-                disabled={Boolean(pc.compareLockedReason)}
-                onChange={(e) => patch({ compare: e.target.value as CompareMode })}
-              >
-                {COMPARE_MODES.map((c) => (
-                  <option key={c} value={c}>
-                    {COMPARE_LABELS[c]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
+          {showPeriod && (
+            <div className="ed-row">
+              <Field label="Period">
+                <Select
+                  value={draft.period}
+                  onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
+                >
+                  {periodOptions.map((p) => (
+                    <option key={p} value={p}>
+                      {PERIOD_LABELS[p]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Compare" hint={pc.compareLockedReason}>
+                <Select
+                  value={pc.compare}
+                  disabled={Boolean(pc.compareLockedReason)}
+                  onChange={(e) => patch({ compare: e.target.value as CompareMode })}
+                >
+                  {COMPARE_MODES.map((c) => (
+                    <option key={c} value={c}>
+                      {COMPARE_LABELS[c]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          )}
           {choices && (
             <Field label="Measurement">
               <Select value={measurement} onChange={(e) => patch({ measurement: e.target.value })}>
@@ -232,6 +310,11 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
             )}
           </fieldset>
         </div>
+        {overlapReason && (
+          <p role="alert" className="q-err">
+            {overlapReason}
+          </p>
+        )}
         {error && (
           <p role="alert" className="q-err">
             {error}
@@ -239,7 +322,11 @@ function Form({ gadget, title = 'Edit gadget', onCancel, onSave }: GadgetEditFor
         )}
         <div className="ed-actions">
           <Button onClick={onCancel}>Cancel</Button>
-          <Button type="submit" variant="primary">
+          <Button
+            type="submit"
+            variant="primary"
+            {...(overlapReason ? { disabledReason: overlapReason } : {})}
+          >
             Apply
           </Button>
         </div>

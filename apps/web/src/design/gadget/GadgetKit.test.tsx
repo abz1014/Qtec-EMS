@@ -431,9 +431,12 @@ describe('GadgetGrid', () => {
     expect(gridStyle({ cols: 3, rows: 2 })).toEqual({
       gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
       gridTemplateRows: 'repeat(2, minmax(250px, 1fr))',
+      // rows past the declared ones get the same minimum
+      gridAutoRows: 'minmax(250px, 1fr)',
     });
     expect(gridStyle({ cols: 1, rows: 5, minRow: 120, gap: 8 })).toMatchObject({
       gridTemplateRows: 'repeat(5, minmax(120px, 1fr))',
+      gridAutoRows: 'minmax(120px, 1fr)',
       gap: '8px',
     });
     expect(cellStyle({})).toEqual({ gridColumnEnd: 'span 1', gridRowEnd: 'span 1' });
