@@ -152,6 +152,7 @@ func (c *Config) resolvePaths() {
 	c.TemplatesDir = c.resolve(c.TemplatesDir)
 	c.Logging.File = c.resolve(c.Logging.File)
 	c.Database.PasswordFile = c.resolve(c.Database.PasswordFile)
+	c.Database.SSLRootCert = c.resolve(c.Database.SSLRootCert)
 }
 
 func (c *Config) resolve(p string) string {
