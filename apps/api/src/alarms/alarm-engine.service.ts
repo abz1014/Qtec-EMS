@@ -114,7 +114,7 @@ interface PendingWindow {
 }
 /** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
 interface StoredRows {
-  starts: Map<string, { at: number; id: string; linked: boolean }[]>;
+  starts: Map<string, { at: number; id: string; linked: boolean; open: boolean }[]>;
   spans: Map<string, { from: number; to: number }[]>;
 }
 export const ACTIVITY_MARGIN_MS = 5000;
@@ -1269,7 +1269,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
             out.starts.set(k, [
               ...(out.starts.get(k) ?? []),
-              { at: from, id: r.id, linked: r.incidentId !== null },
+              { at: from, id: r.id, linked: r.incidentId !== null, open: r.clearedAt === null },
             ]);
         }
         after = page.next ?? undefined;
@@ -1411,15 +1411,15 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const isStored = (
         s: InstanceSnapshot,
         at: number,
-      ): { id: string | null; link: boolean } | null => {
+      ): { id: string | null; link: boolean; open: boolean } | null => {
         const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
         const k = `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
         const near = stored.starts.get(k)?.find((r) => Math.abs(r.at - at) <= REPLAY_TICK_MS);
-        if (near) return { id: near.id, link: !near.linked };
+        if (near) return { id: near.id, link: !near.linked, open: near.open };
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
         // from rows an interrupted run had already cleared
         if (stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to))
-          return { id: null, link: false };
+          return { id: null, link: false, open: false };
         return null;
       };
       // Incident ids of a replay are derived from what the incident is, so a repeat run meets the incident an
@@ -1438,6 +1438,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       };
       /** Stored rows of deduped pick-ups, by engine key: still to be linked to their incident. */
       const dupRow = new Map<string, string>();
+      /** Keys of open stored rows that already have their incident: no incident command is applied for them. */
+      const incidentSkip = new Set<string>();
       // never more waiting commands than a quarter of the queue ceiling
       const batch = Math.max(1, Math.min(CATCHUP_APPLY_BATCH, Math.floor(this.limits.hardCap / 4)));
       let sinceDrain = 0;
@@ -1463,6 +1465,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               else dupIncidents.add(c.incident.id);
               continue;
             }
+            if (c.alarmKey && incidentSkip.has(c.alarmKey)) {
+              dupIncidents.add(c.incident.id);
+              continue;
+            }
             if (dupIncidents.has(c.incident.id)) continue;
             commands.push({
               ...c,
@@ -1474,6 +1480,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const key = c.instance.key;
           if (c.transition?.kind === 'pickup') {
             const hit = isStored(c.instance, c.transition.at);
+            if (hit?.open && hit.id) {
+              // the stored row is still open: only this pick-up is skipped; the rest of the episode (its clear, a
+              // later extreme) goes on that row, which the key's meta now points at
+              const k = applied(key);
+              let m = this.meta.get(k);
+              if (m && m.id === hit.id) m.episode = c.instance.episode;
+              else {
+                m = this.newMeta(newest ? c.instance : { ...c.instance, key: k });
+                this.remapId(k, m.id, hit.id);
+                m.supersedes = undefined;
+              }
+              dup.delete(key);
+              dupRow.delete(key);
+              if (!hit.link) incidentSkip.add(key);
+              else incidentSkip.delete(key);
+              lastNow.push([key, c.instance]);
+              continue;
+            }
             if (hit) {
               dup.add(key);
               if (hit.link && hit.id) dupRow.set(key, hit.id);

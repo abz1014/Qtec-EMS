@@ -2814,6 +2814,48 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(f.host.engine.snapshot(KEY)?.startedAt).toBe(T0 - 4 * M);
   });
 
+  describe('a repeat run over a catch-up row the interrupted run left open (review round 10)', () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const run = async (hist: Record<number, number>) => {
+      const row = () =>
+        openRow({
+          id: C,
+          startedAt: new Date(T0 - 4 * M),
+          lastPickupAt: new Date(T0 - 4 * M),
+          detail: { foundOnCatchUp: true },
+        });
+      const f = await make({
+        heartbeat: T0 - 10 * M,
+        pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+        activeRows: [row()],
+        listRows: (filter) => (filter.startedFrom ? [row()] : []),
+        history: history(hist),
+      });
+      await f.host.flush();
+      return f;
+    };
+    const base = { 10: 90, 9: 90, 8: 90, 7: 90, 6: 90, 5: 90, 4: 150, 3: 150 };
+    const drops = (f: Fixture) =>
+      f.instances['dropout']!.mock.calls.map((c) => [c[0] as string, (c[1] as Date).getTime()]);
+
+    it('it clears later in the window: the clear is written on that row at its time, nothing stays open', async () => {
+      const f = await run({ ...base, 2: 90, 1: 90 });
+      expect(drops(f)).toEqual([[C, T0 - 2 * M]]);
+      expect(userPickups(f)).toHaveLength(0);
+      expect(f.host.engine.snapshot(KEY)?.state ?? 'normal').not.toMatch(/^active/);
+    });
+
+    it('it clears and comes back: that row is cleared, a new row starts at the return, the engine is on the new row', async () => {
+      const f = await run({ ...base, 2: 90, 1: 150 });
+      expect(drops(f)).toEqual([[C, T0 - 2 * M]]);
+      const picks = userPickups(f);
+      expect(picks.map((p) => p.at)).toEqual([new Date(T0 - 1 * M)]);
+      expect(picks[0]!.id).not.toBe(C);
+      expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+      expect((f.host as any).meta.get(KEY).id).toBe(picks[0]!.id);
+    });
+  });
+
   it('a restart in the same minute as a recorded window end, or a clock gone back, still treats it as old (review round 8, 1)', async () => {
     const liveRow = () =>
       openRow({ startedAt: new Date(T0 - 20_000), lastPickupAt: new Date(T0 - 20_000) });

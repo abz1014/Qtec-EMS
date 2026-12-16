@@ -442,6 +442,58 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(new Date(rows[0].started_at).getTime()).toBe(B - 4 * M);
   });
 
+  it('a repeat run over a row the interrupted run left open: it clears at its time; a return starts a new row (review round 10)', async () => {
+    const T = (m: number) => B - m * M;
+    const reopen = (startedMin: number) =>
+      pg.query(
+        `UPDATE app.alarm SET state = 'active', cleared_at = NULL, acknowledged_at = NULL
+          WHERE rule_id = $1 AND started_at = to_timestamp($2 / 1000.0)`,
+        [ruleId, T(startedMin)],
+      );
+    // clears at -2 min
+    await store([...span(60, 5, 200), ...span(4, 3, 270), ...span(2, 1, 200)]);
+    await setAlive(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    const first = await alarms();
+    expect(first).toHaveLength(1);
+    await reopen(4);
+    await setAliveRaw(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    let rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: first[0].id, state: 'cleared' });
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(T(2));
+    // clears at -2 min and comes back at -1 min
+    await reset();
+    await store([...span(60, 5, 200), ...span(4, 3, 270), ...span(2, 2, 200), ...span(1, 1, 270)]);
+    await setAlive(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    const both = await alarms();
+    expect(both).toHaveLength(2);
+    await pg.query(
+      `DELETE FROM app.alarm WHERE rule_id = $1 AND started_at = to_timestamp($2 / 1000.0)`,
+      [ruleId, T(1)],
+    );
+    await reopen(4);
+    await setAliveRaw(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    rows = await alarms();
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => [new Date(r.started_at).getTime(), r.state])).toEqual([
+      [T(4), 'cleared'],
+      [T(1), 'active'],
+    ]);
+    expect(rows[0].id).toBe(both[0].id);
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(T(2));
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),
