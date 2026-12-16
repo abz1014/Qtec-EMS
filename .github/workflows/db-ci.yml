@@ -203,7 +203,7 @@ jobs:
           if (Get-ChildItem $cp -Filter *.part) { throw 'a .part file was left behind' }
           # a second location that is a share root (New-Item fails on those under Windows PowerShell 5.1)
           $shareDir = Join-Path $env:RUNNER_TEMP 'shareroot'; New-Item -ItemType Directory -Force $shareDir | Out-Null
-          New-SmbShare -Name d2share -Path $shareDir | Out-Null
+          New-SmbShare -Name d2share -Path $shareDir -FullAccess Everyone | Out-Null
           try {
             .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -Keep 5 -CopyTo '\\localhost\d2share'
             if ($LASTEXITCODE -ne 0) { throw "backup to a share root failed ($LASTEXITCODE)" }
