@@ -356,12 +356,16 @@ export function energyModelOf(
   const cost = i.cost;
   const kpis: ReportModel['kpis'] = [
     { label: 'Total energy', value: numText(total), unit: 'kWh' },
-    {
-      label: avg.label,
-      value: numText(avg.value, avg.per === 'hour' ? 1 : 0),
-      unit: 'kWh',
-      note: avg.text,
-    },
+    grain === 'day'
+      ? { label: 'Average per day', value: numText(avg.value), unit: 'kWh', note: avg.text }
+      : {
+          // Hour and month reports keep their former average until the owner decides (B-1 pending question).
+          label: `Average per ${grain}`,
+          value: numText(
+            total !== null && bins.length ? total / bins.length : total === null ? null : 0,
+          ),
+          unit: 'kWh',
+        },
     {
       label: `Highest ${grain}`,
       value: peak ? numText(peak.v) : '\u2014',
@@ -548,7 +552,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       ]);
       throwIfAborted(signal);
       const hourly =
-        win.grain === 'hour'
+        win.grain !== 'day'
           ? undefined
           : await hourlyEnergy(
               ports,

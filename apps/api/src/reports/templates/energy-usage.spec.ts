@@ -16,6 +16,7 @@ import {
   hangingPorts,
   params,
   siteIso,
+  hourlyOf,
   snapshotOf,
 } from './template.fixtures';
 
@@ -113,7 +114,7 @@ describe('Energy Usage template: parity with the page (golden)', () => {
         site: golden.site,
         scope,
         data: c.energy ?? golden.energy,
-        hourly: (c.hourly ?? c.energy ?? golden.energy).devices,
+        hourly: (c.hourly ?? hourlyOf(c.energy ?? golden.energy)).devices,
         from: Date.parse((c.period ?? golden.period).from),
         to: Date.parse((c.period ?? golden.period).to),
         rollup: (c.period ?? golden.period).rollup,
@@ -352,39 +353,6 @@ describe('Energy Usage template: average per day (B-1)', () => {
     const m = await run(c);
     // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647 (the old figure was 4,941 / 20 = 247)
     expect(avg(m)).toMatchObject({ value: '1,647', note: 'data for 3 of 30 days' });
-  });
-
-  it('a two-day gap counts as data like its energy: 345.6 kWh over 4 days = 86.4, not over 2', async () => {
-    // day 5 holds 1,440 own + 2 x 1,440 gap minutes (3 days), day 8 holds 1,440: 4 days with data
-    const m = await run(named('average per day: two-day gap (gap time counts as data)'));
-    expect(avg(m)).toMatchObject({
-      label: 'Average per day',
-      value: '86',
-      note: 'data for 4 of 30 days',
-    });
-  });
-
-  it('an hour report is per hour: 140 kWh over 14 of 24 hours = 10.0', async () => {
-    const m = await run(named('average per hour: 14 of 24 hours'));
-    expect(avg(m)).toMatchObject({
-      label: 'Average per hour',
-      value: '10.0',
-      note: 'data for 14 of 24 hours',
-    });
-  });
-
-  it('a two-day gap at hour grain: 1 + 24 carried + 1 = 26 hours, 1,560 / 26 = 60.0', async () => {
-    const m = await run(named('average per hour: two-day gap at hour grain'));
-    expect(avg(m)).toMatchObject({ value: '60.0', note: 'data for 26 of 48 hours' });
-  });
-
-  it('a month report is per day: 4,100 / (31 + 10 days) = 100', async () => {
-    const m = await run(named('average per day: month grain (31 + 10 days of 61)'));
-    expect(avg(m)).toMatchObject({
-      label: 'Average per day',
-      value: '100',
-      note: 'data for 41 of 61 days',
-    });
   });
 
   it('shows a dash and the reason when there is no data', async () => {

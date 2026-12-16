@@ -337,20 +337,14 @@ describe('Energy Usage average per day (B-1)', () => {
     expect(k.n).toBe('no data in this period');
   });
 
-  it('an hourly report is per hour: 24 kWh over 24 data hours = 1.0 per hour, "data for 24 of 24 hours"', () => {
-    const d = doc([[1, 24, 1440]], 24, {
-      rollup: 'hour',
-      period: {
-        preset: 'custom',
-        label: 'Custom',
-        from: '2026-11-01T00:00:00+05:00',
-        to: '2026-11-02T00:00:00+05:00',
-      },
+  it('hour and month reports keep their former average (total / number of buckets) until the owner decides', () => {
+    // 24 kWh in one bucket: 24 / 1 bucket, with the grain's own label and no data-days note
+    const h = avg(doc([[1, 24, 1440]], 24, { rollup: 'hour' }));
+    expect(h).toEqual({ l: 'Average per hour', v: '24', u: 'kWh' });
+    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'month' }))).toEqual({
+      l: 'Average per month',
+      v: '24',
+      u: 'kWh',
     });
-    expect(avg(d)).toMatchObject({ l: 'Average per hour', v: '1.0', n: 'data for 24 of 24 hours' });
-  });
-
-  it('a monthly report stays per day', () => {
-    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'month' })).l).toBe('Average per day');
   });
 });

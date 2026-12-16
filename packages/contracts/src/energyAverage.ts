@@ -5,20 +5,26 @@
  * The old figure divided by the number of buckets from the period start to the last bucket with data, so empty
  * leading and middle days were counted (4,941 kWh with data on 3 of 30 days showed 247 instead of 1,647).
  *
- * Rule: average per day = total / (hours with data / 24); an hour-grain report shows average per hour =
- * total / hours with data. An hour has data when at least one of the selected meters has energy for it.
- * The energy service reports per bucket and meter the minutes covered (`minutes`). A communication gap puts its
- * whole energy, and all its minutes, on the bucket where the gap starts (the total keeps that energy), so the
- * minutes above a bucket's length are carried forward into the following buckets of that meter (each up to its own
- * length). Gap time therefore counts as data, consistent with the total (OD-03). Across the selected meters a
- * bucket takes the largest of their minutes (at least one meter has data); this is exact when the meters' data
- * overlaps and can be lower than the union when two meters cover different parts of one bucket.
+ * Rule (day grain): average per day = total / (hours with data / 24). An hour has data when at least one of the
+ * selected meters has energy for it. The energy service reports per bucket and meter the minutes covered
+ * (`minutes`); a bucket takes at most its own length. Hour-grain energy of the selected meters is read so that the
+ * hours are counted per hour and combined across meters as a union: an hour counts once when any meter covers it
+ * (the largest covered minutes among the meters for that one hour), so day, week and month reports of one period
+ * agree. Hour and month reports keep their former average (total / number of buckets) until the owner decides.
  *
- * TODO(C-2, OD-03): gap energy marked "estimated" is shown as estimated once it is built; the minutes already count.
+ * TODO(C-2, OD-03): gap energy marked "estimated" is shown as estimated once it is built (see countsGapMinutes).
  */
 
 const MINUTE = 60_000;
 const DAY_MINUTES = 1440;
+
+/**
+ * OWNER DECISION PENDING: does time a meter was cut off, but whose counter shows the energy, count as time with data?
+ * A communication gap puts its whole energy, and all its minutes, on the bucket where the gap starts. While this
+ * answers false the minutes of a bucket are capped at its own length and nothing is carried into the next buckets;
+ * true carries the extra minutes forward over the following buckets (each up to its own length).
+ */
+export const countsGapMinutes = (): boolean => false;
 
 /** What one meter has in one bucket (the part of an energy bucket the rule needs). */
 export interface MeterBucketData {
@@ -58,7 +64,7 @@ export function dataMinutesPerBucket(
       const own = c && c.value !== null ? Math.max(0, c.minutes) : 0;
       const inside = Math.min(own, cap);
       const take = Math.min(cap - inside, carry);
-      carry = carry - take + (own - inside);
+      carry = countsGapMinutes() ? carry - take + (own - inside) : 0;
       out[k] = Math.max(out[k]!, inside + take);
     });
   }
@@ -99,14 +105,14 @@ export function coveredMinutesByBucket(
   let k = 0;
   hours.forEach((h, i) => {
     while (k + 1 < bucketStarts.length && bucketStarts[k + 1]! <= h) k++;
-    if (bucketStarts.length > 0 && h >= bucketStarts[0]!) out[k] = out[k]! + perHour[i]!;
+    if (bucketStarts.length > 0 && h >= bucketStarts[0]!)
+      out[k] = out[k]! + perHour[i]!;
   });
   return out;
 }
 
 /** The part of an Energy Usage document the average needs. */
 export interface AverageDoc {
-  rollup: "hour" | "day" | "month";
   period: { from: string; to: string };
   generatedAt: string;
   buckets: readonly {
@@ -117,18 +123,14 @@ export interface AverageDoc {
   }[];
 }
 
-export interface AveragePerUnit {
-  /** The unit the average is per: an hour-grain report shows it per hour, every other grain per day. */
-  per: "day" | "hour";
-  /** "Average per day" / "Average per hour". */
-  label: string;
-  /** kWh per day (or per hour); null when there is no data (shown as a dash, never 0). */
+export interface AveragePerDay {
+  /** kWh per day; null when there is no data (shown as a dash, never 0). */
   value: number | null;
-  /** Days (or hours) with data, 0 when none. */
-  dataUnits: number;
-  /** Days (or hours) of the period that have started (the period end is cut at the time the report was made). */
-  periodUnits: number;
-  /** "data for 20.5 of 30 days", "data for 14 of 24 hours", or "no data in this period". */
+  /** Days with data (hours with data / 24), 0 when none. */
+  dataDays: number;
+  /** Days of the period that have started (the period end is cut at the time the report was made). */
+  periodDays: number;
+  /** "data for 20.5 of 30 days", or "no data in this period". */
   text: string;
 }
 
@@ -143,42 +145,35 @@ export function averageFromMinutes(
   total: number | null,
   dataMinutes: number,
   periodMinutes: number,
-  per: "day" | "hour",
-): AveragePerUnit {
-  const size = per === "day" ? DAY_MINUTES : 60;
-  const word = per === "day" ? "day" : "hour";
-  const label = `Average per ${word}`;
+): AveragePerDay {
   const data = Math.min(dataMinutes, periodMinutes);
-  const periodUnits = periodMinutes / size;
+  const periodDays = periodMinutes / DAY_MINUTES;
   if (total === null || data <= 0)
     return {
-      per,
-      label,
       value: null,
-      dataUnits: 0,
-      periodUnits,
+      dataDays: 0,
+      periodDays,
       text: "no data in this period",
     };
-  const dataUnits = data / size;
-  const m = daysText(periodUnits);
+  const dataDays = data / DAY_MINUTES;
+  const m = daysText(periodDays);
   return {
-    per,
-    label,
-    value: total / dataUnits,
-    dataUnits,
-    periodUnits,
-    text: `data for ${daysText(dataUnits)} of ${m} ${word}${m === "1" ? "" : "s"}`,
+    value: total / dataDays,
+    dataDays,
+    periodDays,
+    text: `data for ${daysText(dataDays)} of ${m} ${m === "1" ? "day" : "days"}`,
   };
 }
 
 /**
  * @param total the report's total energy (sum of the sources' totals), null when none has data
- * Buckets without `dataMinutes` (older saved documents) count their whole length when they have a value.
+ * Buckets without `dataMinutes` (older saved documents) count their whole length when they have a value; the last
+ * bucket ends at the earliest of the next bucket, the period end and the time the report was made.
  */
 export function averagePerDay(
   doc: AverageDoc,
   total: number | null,
-): AveragePerUnit {
+): AveragePerDay {
   const from = Date.parse(doc.period.from);
   const end = Math.min(Date.parse(doc.period.to), Date.parse(doc.generatedAt));
   const periodMinutes = Number.isFinite(end - from)
@@ -198,10 +193,5 @@ export function averagePerDay(
     const span = (next - Date.parse(b.ts)) / MINUTE;
     if (Number.isFinite(span)) dataMinutes += Math.max(0, span);
   });
-  return averageFromMinutes(
-    total,
-    dataMinutes,
-    periodMinutes,
-    doc.rollup === "hour" ? "hour" : "day",
-  );
+  return averageFromMinutes(total, dataMinutes, periodMinutes);
 }

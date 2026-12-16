@@ -55,6 +55,33 @@ const GOLDEN_PATH = resolve(
 );
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
 
+/** An hour-grain answer made from a day-grain one: each day's covered minutes become whole hours from its start. */
+function hourlyOf(e: NodeEnergy): NodeEnergy {
+  return {
+    ...e,
+    grain: 'hour',
+    devices: e.devices.map((d) => ({
+      ...d,
+      series: d.series.flatMap((b) => {
+        if (b.energy === null || b.minutes <= 0) return [];
+        return Array.from({ length: Math.ceil(b.minutes / 60) }, (_v, h) => {
+          const minutes = Math.min(60, b.minutes - 60 * h);
+          return {
+            ts: new Date(Date.parse(b.ts) + h * 3_600_000).toISOString(),
+            energy: String((Number(b.energy) * minutes) / b.minutes),
+            nOk: minutes,
+            nGap: 0,
+            nReset: 0,
+            minutes,
+            expectedMinutes: 60,
+            complete: true,
+          };
+        });
+      }),
+    })),
+  };
+}
+
 /** The page's own pipeline (`useEnergyReport`) for the golden's inputs. */
 function webResult(g: Golden, c: GoldenCase) {
   const period = c.period ?? g.period;
@@ -73,7 +100,7 @@ function webResult(g: Golden, c: GoldenCase) {
   const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
   const doc = buildEnergyUsageReport({
     data: c.energy ?? g.energy,
-    hourly: (c.hourly ?? c.energy ?? g.energy).devices,
+    hourly: (c.hourly ?? hourlyOf(c.energy ?? g.energy)).devices,
     sources,
     siteId: g.site.id,
     siteName: g.site.name,
@@ -139,14 +166,10 @@ describe('Energy Usage parity with the server template (golden)', () => {
       'unplaced device',
       'average per day: data on 3 of 30 days',
       'average per day: empty first week',
-      'average per day: empty middle day (the gap before it covers it)',
+      'average per day: empty middle day',
       'average per day: part day of 12 hours',
       'average per day: no data',
       'average per day: two meters, an hour counts when one has data',
-      'average per day: two-day gap (gap time counts as data)',
-      'average per hour: 14 of 24 hours',
-      'average per hour: two-day gap at hour grain',
-      'average per day: month grain (31 + 10 days of 61)',
       'average per day: two meters cover different halves of one day (union of hours)',
     ]);
   });

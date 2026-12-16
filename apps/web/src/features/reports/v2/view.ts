@@ -155,7 +155,16 @@ export function energyView(
   const factor = factorKgPerKwh ?? doc.emissionFactorKgPerKwh ?? null;
   const kpis: ReportKpi[] = [
     { l: 'Total energy', v: kwhText(total), u: 'kWh' },
-    { l: avg.label, v: kwhText(avg.value, avg.per === 'hour' ? 1 : 0), u: 'kWh', n: avg.text },
+    grain === 'day'
+      ? { l: 'Average per day', v: kwhText(avg.value), u: 'kWh', n: avg.text }
+      : {
+          // Hour and month reports keep their former average until the owner decides (B-1 pending question).
+          l: `Average per ${unitWord}`,
+          v: kwhText(
+            total !== null && bins.length ? total / bins.length : total === null ? null : 0,
+          ),
+          u: 'kWh',
+        },
     {
       l: `Highest ${unitWord}`,
       v: peak ? kwhText(peak.v) : '\u2014',

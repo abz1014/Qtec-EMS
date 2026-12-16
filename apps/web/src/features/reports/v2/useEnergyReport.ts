@@ -100,7 +100,7 @@ export function costQuery(
 
 /** The hour-grain windows (at most 60 days each) of a run for the given meters; none for an hour report. */
 function hourlyWindows(run: RunParams | null, ids: string[]) {
-  if (!run || run.rollup === 'hour' || ids.length === 0) return [];
+  if (!run || run.rollup !== 'day' || ids.length === 0) return [];
   const out: { ids: string[]; from: string; to: string }[] = [];
   for (let a = run.from; a < run.to; a += 60 * 86_400_000)
     out.push({ ids, from: toSiteIso(a), to: toSiteIso(Math.min(run.to, a + 60 * 86_400_000)) });
@@ -145,10 +145,10 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     return hier.index.root ? [hier.index.root.id] : [];
   }, [run, hier.index]);
 
-  // Day and month reports read the selected meters' hour-grain energy too, in windows the service allows (60 days),
-  // because the data hours are counted per hour (energyAverage.ts). An hour report already has them.
+  // Day reports read the selected meters' hour-grain energy too, in windows the service allows (60 days),
+  // because the data hours are counted per hour (energyAverage.ts). An hour report already has them; hour and month reports keep their former average.
   const hourlyIds = useMemo(() => {
-    if (!run || run.rollup === 'hour' || !hier.index || !selection || !q.data) return [];
+    if (!run || run.rollup !== 'day' || !hier.index || !selection || !q.data) return [];
     const have = new Set(
       q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
     );

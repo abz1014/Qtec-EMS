@@ -413,7 +413,7 @@ export function buildEnergyModel(
       peak = { ts: r.ts, value: r.total, label: r.longLabel };
   }
 
-  const avg = averageFromMinutes(grand, dataMinutes, periodMinutes, 'day');
+  const avg = averageFromMinutes(grand, dataMinutes, periodMinutes);
   const days = new Set(rows.filter((r) => r.total !== null).map((r) => startOfSiteDay(r.ts)));
   return {
     grain,

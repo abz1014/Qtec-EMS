@@ -286,6 +286,37 @@ export function snapshotOf(h: HierarchyResponse): HierarchySnapshot {
   return hierarchySnapshot(h, 'Demo site', [...devices.values()]);
 }
 
+/**
+ * An hour-grain answer made from a day-grain one: each day's covered minutes become consecutive whole hours from its
+ * start (the energy spread evenly). A day without energy gives no hours. Test helper for `deviceEnergy`.
+ */
+export function hourlyOf(e: NodeEnergy): NodeEnergy {
+  return {
+    ...e,
+    grain: 'hour',
+    devices: e.devices.map((d) => ({
+      ...d,
+      series: d.series.flatMap((b) => {
+        if (b.energy === null || b.minutes <= 0) return [];
+        const hours = Math.ceil(b.minutes / 60);
+        return Array.from({ length: hours }, (_v, h) => {
+          const minutes = Math.min(60, b.minutes - 60 * h);
+          return {
+            ts: new Date(Date.parse(b.ts) + h * 3_600_000).toISOString(),
+            energy: String((Number(b.energy) * minutes) / b.minutes),
+            nOk: minutes,
+            nGap: 0,
+            nReset: 0,
+            minutes,
+            expectedMinutes: 60,
+            complete: true,
+          };
+        });
+      }),
+    })),
+  };
+}
+
 const unexpected = (name: string) => (): Promise<never> =>
   Promise.reject(new Error(`unexpected port call: ${name}`));
 
@@ -303,7 +334,8 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
     },
     deviceEnergy: (q, signal) => {
       rec('deviceEnergy', signal);
-      const all = o.hourlyAnswer ?? o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH);
+      const all =
+        o.hourlyAnswer ?? hourlyOf(o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH));
       return Promise.resolve({
         device: all.devices.find((d) => d.deviceId === q.deviceId) ?? null,
         warnings: [],

@@ -1090,9 +1090,8 @@
       },
       {
         "label": "Average per hour",
-        "value": "125.0",
-        "unit": "kWh",
-        "note": "data for 24 of 24 hours"
+        "value": "3,000",
+        "unit": "kWh"
       },
       {
         "label": "Highest hour",

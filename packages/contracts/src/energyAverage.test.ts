@@ -19,7 +19,6 @@ const doc = (
   days: [day: number, kwh: number | null, minutes?: number][],
   over: Partial<AverageDoc> = {},
 ): AverageDoc => ({
-  rollup: "day",
   period: { from: FROM, to: TO },
   generatedAt: MADE,
   buckets: days.map(([d, kwh, minutes]) => ({
@@ -42,9 +41,8 @@ describe("averagePerDay", () => {
       4941,
     );
     expect(r.value).toBe(1647);
-    expect(r.dataUnits).toBe(3);
-    expect(r.periodUnits).toBe(30);
-    expect(r.label).toBe("Average per day");
+    expect(r.dataDays).toBe(3);
+    expect(r.periodDays).toBe(30);
     expect(r.text).toBe("data for 3 of 30 days");
   });
 
@@ -73,7 +71,7 @@ describe("averagePerDay", () => {
       360,
     );
     expect(r.value).toBe(240);
-    expect(r.dataUnits).toBe(1.5);
+    expect(r.dataDays).toBe(1.5);
     expect(r.text).toBe("data for 1.5 of 30 days");
   });
 
@@ -89,14 +87,11 @@ describe("averagePerDay", () => {
 
   it("no data at all: no value (a dash, never 0) and the plain reason", () => {
     expect(averagePerDay(doc([]), null)).toEqual({
-      per: "day",
-      label: "Average per day",
       value: null,
-      dataUnits: 0,
-      periodUnits: 30,
+      dataDays: 0,
+      periodDays: 30,
       text: "no data in this period",
     });
-    // buckets without a value count for nothing even when a total is passed
     expect(averagePerDay(doc([[3, null, 0]]), null).value).toBeNull();
     expect(averagePerDay(doc([[3, null, 0]]), 10).text).toBe(
       "no data in this period",
@@ -162,7 +157,6 @@ describe("bucketCapMinutes", () => {
     const D = 86_400_000;
     const t0 = Date.parse(FROM);
     // days 1, 2, 3 of a period that ends at the start of day 4; now is noon on day 3
-    // day 1 and 2: 1,440 each; day 3: 12 h = 720
     expect(
       bucketCapMinutes([t0, t0 + D, t0 + 2 * D], t0, t0 + 3 * D, t0 + 2.5 * D),
     ).toEqual([1440, 1440, 720]);
@@ -180,10 +174,18 @@ describe("bucketCapMinutes", () => {
 
 describe("dataMinutesPerBucket", () => {
   const c = (value: number | null, minutes: number) => ({ value, minutes });
-  const caps = [1440, 1440, 1440, 1440];
 
-  it("at least one meter has data: the largest minutes among the meters", () => {
-    // bucket 1: meter A 720, meter B 1,440 -> 1,440; bucket 2: A 720, B none -> 720
+  it("a bucket takes at most its own length", () => {
+    expect(
+      dataMinutesPerBucket([[c(5, 4320), c(null, 0)]], [1440, 1440]),
+    ).toEqual([1440, 0]);
+  });
+
+  it("a meter with no value in a bucket gives it nothing, whatever its minutes say", () => {
+    expect(dataMinutesPerBucket([[c(null, 600)], []], [1440])).toEqual([0]);
+  });
+
+  it("two meters on one bucket: the largest minutes (the hour-level union is coveredMinutesByBucket)", () => {
     expect(
       dataMinutesPerBucket(
         [
@@ -194,99 +196,71 @@ describe("dataMinutesPerBucket", () => {
       ),
     ).toEqual([1440, 720]);
   });
-
-  it("two meters covering different parts of one bucket count the longer one, not the union (documented limit)", () => {
-    // A has the morning (720), B the afternoon (720): 720, although the union is 1,440
-    expect(dataMinutesPerBucket([[c(10, 720)], [c(10, 720)]], [1440])).toEqual([
-      720,
-    ]);
-  });
-
-  it("a meter with no value in a bucket gives it nothing, whatever its minutes say", () => {
-    expect(dataMinutesPerBucket([[c(null, 600)], []], [1440])).toEqual([0]);
-  });
-
-  it("a gap's minutes sit on the bucket where it starts and are carried into the buckets after it", () => {
-    // 1 Wh/min meter silent for 2 days: day 1 holds 1,440 own + 2 x 1,440 gap minutes = 4,320, days 2 and 3 have
-    // no row (null). 4,320 minutes = 3 days: day 1 1,440 + carried 1,440 + 1,440; day 4 gets nothing.
-    expect(
-      dataMinutesPerBucket(
-        [[c(4320, 4320), c(null, 0), c(null, 0), c(null, 0)]],
-        caps,
-      ),
-    ).toEqual([1440, 1440, 1440, 0]);
-  });
-
-  it("the carry stops at the bucket's own data and at the period end", () => {
-    // 2,000 minutes on day 1: 560 left over go to day 2 (room 1,440): 1,440 and 560
-    expect(
-      dataMinutesPerBucket([[c(5, 2000), c(null, 0)]], [1440, 1440]),
-    ).toEqual([1440, 560]);
-    // day 2 has its own 1,000 minutes: only 440 of room is left, the rest of the overflow is dropped
-    expect(
-      dataMinutesPerBucket([[c(5, 2000), c(5, 1000)]], [1440, 1440]),
-    ).toEqual([1440, 1440]);
-    // the last bucket is the end: nothing is carried past it
-    expect(dataMinutesPerBucket([[c(5, 3000)]], [1440])).toEqual([1440]);
-  });
-
-  it("the carry is per meter: meter B's data is not filled by meter A's gap beyond its own max", () => {
-    // A: 2,880 on day 1 (carry 1,440 to day 2); B: 1,440 on day 2 only -> day 1: 1,440, day 2: max(1,440, 1,440)
-    expect(
-      dataMinutesPerBucket(
-        [
-          [c(1, 2880), c(null, 0)],
-          [c(null, 0), c(1, 1440)],
-        ],
-        [1440, 1440],
-      ),
-    ).toEqual([1440, 1440]);
-  });
 });
 
-describe("averagePerDay at hour grain", () => {
-  const hourDoc = (minutes: number[]): AverageDoc => ({
-    rollup: "hour",
-    period: {
-      from: "2026-11-10T00:00:00+05:00",
-      to: "2026-11-11T00:00:00+05:00",
-    },
-    generatedAt: "2026-11-12T00:00:00+05:00",
-    buckets: minutes.map((m, k) => ({
-      ts: new Date(
-        Date.parse("2026-11-10T00:00:00+05:00") + k * 3_600_000,
-      ).toISOString(),
-      values: [m > 0 ? 10 : null],
-      dataMinutes: m,
-    })),
-  });
-  it("is the total over the hours with data: 140 kWh over 14 of 24 hours = 10 per hour", () => {
-    const m = [...Array(24)].map((_, k) => (k >= 8 && k < 22 ? 60 : 0));
-    const r = averagePerDay(hourDoc(m), 140);
-    expect(r).toMatchObject({
-      per: "hour",
-      label: "Average per hour",
-      value: 10,
-      text: "data for 14 of 24 hours",
-    });
-  });
-  it("a month grain report is still per day", () => {
+describe("coveredMinutesByBucket (the union of hours across meters)", () => {
+  const H = 3_600_000;
+  const t0 = Date.parse(FROM);
+  const D = 24 * H;
+  const hours = (list: [hour: number, minutes: number][]) =>
+    new Map(
+      list.map(([h, minutes]) => [t0 + h * H, { value: 1, minutes }] as const),
+    );
+  const days = [t0, t0 + D];
+
+  it("A has the morning, B the afternoon = the whole day (the largest-meter rule gave half)", () => {
+    const a = hours([...Array(12).keys()].map((h) => [h, 60]));
+    const b = hours([...Array(12).keys()].map((h) => [h + 12, 60]));
+    // 12 h + 12 h = 24 h = 1,440 minutes in day 1, none in day 2
     expect(
-      averagePerDay({ ...doc([[1, 5, 1440]]), rollup: "month" }, 5).label,
-    ).toBe("Average per day");
+      coveredMinutesByBucket([a, b], days, t0, t0 + 2 * D, t0 + 3 * D),
+    ).toEqual([1440, 0]);
   });
-  it("no data in an hour report is a dash", () => {
-    expect(averagePerDay(hourDoc(Array(24).fill(0)), null)).toMatchObject({
-      value: null,
-      text: "no data in this period",
-    });
+
+  it("two meters that both cover an hour count it once", () => {
+    expect(
+      coveredMinutesByBucket(
+        [hours([[0, 60]]), hours([[0, 60]])],
+        days,
+        t0,
+        t0 + 2 * D,
+        t0 + 3 * D,
+      ),
+    ).toEqual([60, 0]);
+  });
+
+  it("for one hour the larger covered minutes of the meters count", () => {
+    expect(
+      coveredMinutesByBucket(
+        [hours([[0, 30]]), hours([[0, 45]])],
+        days,
+        t0,
+        t0 + 2 * D,
+        t0 + 3 * D,
+      ),
+    ).toEqual([45, 0]);
+  });
+
+  it("the same period at hour, day and month buckets gives the same total", () => {
+    const a = hours([...Array(30).keys()].map((h) => [h, 60]));
+    const sum = (x: number[]) => x.reduce((p, q) => p + q, 0);
+    const hourStarts = [...Array(48).keys()].map((h) => t0 + h * H);
+    const hr = coveredMinutesByBucket(
+      [a],
+      hourStarts,
+      t0,
+      t0 + 2 * D,
+      t0 + 3 * D,
+    );
+    const dy = coveredMinutesByBucket([a], days, t0, t0 + 2 * D, t0 + 3 * D);
+    const mo = coveredMinutesByBucket([a], [t0], t0, t0 + 2 * D, t0 + 3 * D);
+    expect([sum(hr), sum(dy), sum(mo)]).toEqual([1800, 1800, 1800]);
   });
 });
 
 describe("averageFromMinutes", () => {
-  it("is total / (minutes / 1440) per day and total / (minutes / 60) per hour", () => {
-    expect(averageFromMinutes(300, 7200, 43200, "day").value).toBe(60); // 5 days
-    expect(averageFromMinutes(300, 600, 1440, "hour").value).toBe(30); // 10 hours
+  it("is total / (minutes / 1440)", () => {
+    expect(averageFromMinutes(300, 7200, 43200).value).toBe(60); // 5 days of data
   });
 });
 
@@ -296,45 +270,5 @@ describe("daysText", () => {
     expect(daysText(20.5)).toBe("20.5");
     expect(daysText(20.04)).toBe("20");
     expect(daysText(1 / 3)).toBe("0.3");
-  });
-});
-
-describe("coveredMinutesByBucket", () => {
-  const H = 3_600_000;
-  const t0 = Date.parse("2026-11-01T00:00:00+05:00");
-  const D = 24 * H;
-  const hours = (list: [hour: number, minutes: number][]) =>
-    new Map(list.map(([h, minutes]) => [t0 + h * H, { value: 1, minutes }] as const));
-  const days = [t0, t0 + D];
-
-  it("the union of two meters: A has the morning, B the afternoon = the whole day (the largest-meter rule gave half)", () => {
-    const a = hours([...Array(12).keys()].map((h) => [h, 60]));
-    const b = hours([...Array(12).keys()].map((h) => [h + 12, 60]));
-    // 12 h + 12 h = 24 h = 1,440 minutes in day 1, none in day 2
-    expect(coveredMinutesByBucket([a, b], days, t0, t0 + 2 * D, t0 + 3 * D)).toEqual([1440, 0]);
-  });
-
-  it("two meters that both cover an hour count it once", () => {
-    const a = hours([[0, 60]]);
-    const b = hours([[0, 60]]);
-    expect(coveredMinutesByBucket([a, b], days, t0, t0 + 2 * D, t0 + 3 * D)).toEqual([60, 0]);
-  });
-
-  it("a gap carries across the hours (and into the next day) until the next reading", () => {
-    // hour 22 of day 1 holds 60 own + 1,500 gap minutes: hours 22 and 23 of day 1 (120) and all 24 hours of day 2
-    // (1,440) are covered; 60 + 1,500 = 1,560 = 120 + 1,440
-    const a = hours([[22, 1560]]);
-    expect(coveredMinutesByBucket([a], days, t0, t0 + 2 * D, t0 + 3 * D)).toEqual([120, 1440]);
-  });
-
-  it("the same period at hour, day and month buckets gives the same total", () => {
-    const a = hours([...Array(30).keys()].map((h) => [h, 60]));
-    const sum = (x: number[]) => x.reduce((p, q) => p + q, 0);
-    const hourStarts = [...Array(48).keys()].map((h) => t0 + h * H);
-    const e = (x: number[]) => sum(x);
-    const hr = coveredMinutesByBucket([a], hourStarts, t0, t0 + 2 * D, t0 + 3 * D);
-    const dy = coveredMinutesByBucket([a], days, t0, t0 + 2 * D, t0 + 3 * D);
-    const mo = coveredMinutesByBucket([a], [t0], t0, t0 + 2 * D, t0 + 3 * D);
-    expect([e(hr), e(dy), e(mo)]).toEqual([1800, 1800, 1800]);
   });
 });
