@@ -117,8 +117,21 @@ describe('B-4: CSV, PDF and XLSX from one model, for every template', () => {
         .flat()
         .find((v): v is number => typeof v === 'number' && Number.isFinite(v));
       if (other !== undefined) expect(text).toContain(cellText(other));
-      // the blanked cell is a dash on the page: the row holds a standalone "-"
-      expect(text.split('\n').some((l) => l.trim() === '-')).toBe(true);
+      // the blanked cell is a dash inside its own data row (not a notes bullet): the row's cells come out as
+      // consecutive lines, the first and last other cells match, and the hole holds a lone "-"
+      const lines = text.split('\n').map((l) => l.trim());
+      const row = model.table.rows[hole[0]]!;
+      const want = row.map((v) => cellText(v));
+      const others = row.map((_, c) => c).filter((c) => c !== hole[1]);
+      const lo = others[0]!;
+      const hi = others[others.length - 1]!;
+      const found = lines.some(
+        (_, i) =>
+          lines[i + hole[1] - lo] === '-' &&
+          lines[i] === want[lo] &&
+          lines[i + hi - lo] === want[hi],
+      );
+      expect(found).toBe(true);
     });
 
     it('stays under the report file size limit in every format', async () => {

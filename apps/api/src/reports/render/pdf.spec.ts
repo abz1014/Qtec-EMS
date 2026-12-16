@@ -188,7 +188,8 @@ describe('pdf renderer', () => {
         yields++;
       },
     });
-    expect(yields).toBe(1 + Math.floor(1200 / 40)); // after the chart, then every 40 rows
+    // before the chart, after it, once per table column (widths), then every 10 rows
+    expect(yields).toBe(2 + 2 + Math.floor(1200 / 10));
     const ac = new AbortController();
     const stop = new Error('stopped');
     await expect(

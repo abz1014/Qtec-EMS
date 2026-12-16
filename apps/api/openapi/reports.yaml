@@ -6,7 +6,7 @@ paths:
       description: |
         Returns `ReportTemplateInfo[]` (`@qtech-ems/contracts`): `id`, `label`, `description`, `preview`,
         `retentionDays` (days a report file is kept) and `formats`. `formats` lists only what the server can produce, so a client never offers a format it cannot
-        get (`["csv"]` until the PDF and XLSX renderers are wired).
+        get (`["csv","pdf","xlsx"]`: every template makes all three).
       responses:
         '200': { description: 'ReportTemplateInfo[]' }
         '401': { $ref: '#/components/responses/Error' }
@@ -37,9 +37,8 @@ paths:
         Body is `{ params: ReportParams, format }`. Answers 202 with the stored `ReportRunDto` (queued, or already running or done) and writes the
         audit row `report_run` (`outcome: "queued"`); a run that later fails writes a second row with
         `outcome: "failed"`. 429 with `Retry-After` when the caps are hit (3 queued or running per user, 20 in
-        all, 20 runs per user per Pakistan day). 422 when the format is not available (only `csv` until the PDF
-        and XLSX renderers are wired) or when the request would build more than 10 000 rows; no run is created
-        then.
+        all, 20 runs per user per Pakistan day). `format` is `csv`, `pdf` or `xlsx` (any other value is a 400). 422 when the request would build more
+        than 10 000 rows; no run is created then. A file over 20 MB fails the run with the size text.
       requestBody:
         required: true
         content:
