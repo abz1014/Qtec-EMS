@@ -140,3 +140,76 @@ describe('Incomer vs Sum of Children with an incomer but no live children', () =
     expect(await screen.findByText(/no live child nodes to balance/)).toBeInTheDocument();
   });
 });
+
+describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => {
+  it('names the missing meter next to the total and shows the loss as a dash', async () => {
+    calls = stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'lab-total', name: 'Lab total', kind: 'meter', deviceIds: ['m1'] },
+        children: [
+          { nodeId: 'a', name: 'Feeder A', kind: 'meter', deviceIds: ['m2'] },
+          { nodeId: 'c', name: 'Feeder C', kind: 'meter', deviceIds: ['m3'] },
+        ],
+        series: [
+          {
+            ts: new Date(NOW - 86_400_000).toISOString(),
+            incomerKwh: 100,
+            childrenKwh: 60,
+            residualKwh: null,
+            residualPct: null,
+            byChild: [60, null],
+            quality: 'missing',
+          },
+        ],
+        summary: {
+          incomerKwh: null,
+          childrenKwh: null,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 0,
+          totalBuckets: 1,
+          quality: 'missing',
+        },
+        coverage: {
+          expected: 3,
+          withData: 2,
+          missing: [{ name: 'Feeder C', reason: 'communication_lost' }],
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'Balance',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <EnergyBalanceBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
+    ).toBeVisible();
+    expect(document.body.textContent).toMatch(/loss\s*—not available: a meter is missing/);
+    expect(screen.queryByText(/kWh loss/)).toBeNull();
+  });
+});

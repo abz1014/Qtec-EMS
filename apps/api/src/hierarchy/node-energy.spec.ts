@@ -113,7 +113,7 @@ describe('NodeEnergyService', () => {
     complete: true,
     ...extra,
   });
-  const make = (rows: EnergyRecord[], disabled: string[] = []) => {
+  const make = (rows: EnergyRecord[], disabled: string[] = [], latestRows: unknown[] = []) => {
     const hist = {
       listDevices: async () =>
         Object.keys(ids).map((id) => ({
@@ -127,6 +127,7 @@ describe('NodeEnergyService', () => {
           .filter(([d]) => ids[d] !== undefined)
           .map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
       energy: async () => rows,
+      latest: async () => latestRows,
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,
@@ -175,6 +176,39 @@ describe('NodeEnergyService', () => {
     const plant = r.nodes.find((x) => x.nodeId === 'plant')!;
     expect(plant).toMatchObject({ total: 100, unmeteredTotal: 15, unmeteredPct: 15 });
     expect(r.unassigned).toEqual(['d-u']);
+  });
+
+  it('B-2: a meter without data is named next to the total, and the remainder is a dash, not inflated', async () => {
+    // d-y has no data: area-2 would be 20 (not 45), so plant children 60 and a remainder of 40 would be wrong
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000)];
+    const online = [{ device_id: 'd-x', key: 'e_act_del', quality: 0, time: new Date() }];
+    const r = await make(rows, [], online).nodeEnergy(q);
+    const node = (id: string) => r.nodes.find((x) => x.nodeId === id)!;
+    expect(node('area-2')).toMatchObject({ total: 20 });
+    expect(node('area-2').coverage).toEqual({
+      expected: 2,
+      withData: 1,
+      missing: [{ id: 'y', name: 'Y', reason: 'communication_lost' }],
+    });
+    expect(node('plant')).toMatchObject({ total: 100, unmeteredTotal: null, unmeteredPct: null });
+    expect(node('plant').coverage).toEqual({ expected: 1, withData: 1, missing: [] });
+    expect(node('plant').unmeteredCoverage).toMatchObject({ expected: 4, withData: 3 });
+    expect(node('plant').unmeteredCoverage?.missing.map((m) => m.name)).toEqual(['Y']);
+    // a meter that is online but recorded nothing in the period
+    const online2 = [{ device_id: 'd-y', key: 'e_act_del', quality: 0, time: new Date() }];
+    const r2 = await make(rows, [], online2).nodeEnergy(q);
+    expect(r2.nodes.find((x) => x.nodeId === 'area-2')!.coverage!.missing).toEqual([
+      { id: 'y', name: 'Y', reason: 'no_data' },
+    ]);
+  });
+
+  it('B-2: a retired meter is neither counted nor listed as missing; full data has no missing list', async () => {
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000)];
+    const r = await make(rows, ['d-y']).nodeEnergy(q);
+    const node = (id: string) => r.nodes.find((x) => x.nodeId === id)!;
+    expect(node('area-2').coverage).toEqual({ expected: 1, withData: 1, missing: [] });
+    expect(node('plant')).toMatchObject({ unmeteredTotal: 40 });
+    expect(node('empty').coverage).toBeNull();
   });
 
   it('C-8: a Wh, a kWh and a MWh meter with the same energy give the same kWh in buckets and totals', async () => {
