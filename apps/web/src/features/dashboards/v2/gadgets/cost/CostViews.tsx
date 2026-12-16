@@ -61,6 +61,21 @@ function CostNotes({ cost, extra }: { cost: CostResponse; extra?: string }) {
   );
 }
 
+/** Height of the note strip over the plot (one 11.5 px line plus a gap): the axes start below it (B-5, G24). */
+export const NOTE_CLEARANCE = 34;
+
+/**
+ * Chart option that moves the plot below the note, so the tariff link never covers the top axis label. The note is
+ * an overlay (the chart keeps the mockup's box); only the plot's own top margin grows, and only while a note shows.
+ */
+export function noteClearance(
+  cost: CostResponse,
+  extra?: string,
+): Record<string, unknown> | undefined {
+  const shown = !cost.configured || cost.warnings.length > 0 || Boolean(extra);
+  return shown ? { grid: { top: NOTE_CLEARANCE } } : undefined;
+}
+
 type Q = { isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
 function costState(queries: Q[]) {
   const failed = queries.find((q) => q.isError);
@@ -178,6 +193,7 @@ export function DayCostView({
   if (!cost || !buckets || buckets.length === 0 || buckets.every((b) => b.total === null))
     return <EnState kind="empty" message={NO_AMOUNT} />;
   const C = readPresetColors();
+  const clearance = noteClearance(cost);
   const data = {
     categories: buckets.map((b) => axisLabel(Date.parse(b.ts), grain, span)),
     series: COMPONENTS.map(([k, name], i) => ({
@@ -196,7 +212,7 @@ export function DayCostView({
           height="100%"
           ariaLabel={`${doc.title}: cost per ${grain} by component, PKR`}
           data={data}
-          {...(tooltipOption ? { option: tooltipOption } : {})}
+          {...(tooltipOption || clearance ? { option: { ...tooltipOption, ...clearance } } : {})}
         />
       </div>
     </Wrapped>
@@ -338,6 +354,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   ]
     .filter(Boolean)
     .join(' ');
+  const clearance = noteClearance(total.data, over);
   return (
     <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
       <div className="chart" data-fidelity="chart">
@@ -345,6 +362,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
           preset="hbar"
           height="100%"
           ariaLabel={`${doc.title}: cost by area, PKR`}
+          {...(clearance ? { option: clearance } : {})}
           data={{
             categories: model.rows.map((r) => r.name),
             values: model.rows.map((r) => Math.round(r.value)),

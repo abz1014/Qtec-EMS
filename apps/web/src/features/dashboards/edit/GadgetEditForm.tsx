@@ -74,6 +74,8 @@ function Form({
   // v2 option fields the user changed (only those are checked) and the problems found
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Period or Compare was changed in this form; until then Apply keeps the stored comparison (B-5, G24)
+  const [periodTouched, setPeriodTouched] = useState(false);
 
   // Keep an unregistered current type selectable so editing it does not silently change it.
   const types = useMemo(() => {
@@ -104,6 +106,7 @@ function Form({
 
   const changeType = (type: GadgetType) => {
     const next = getGadgetDefinition(type);
+    setPeriodTouched(true);
     // A different type has different options and defaults; a custom title is kept.
     const wasDefaultTitle = draft.title === gadgetTypeLabel(draft.type, ui);
     setDraft((d) => {
@@ -142,8 +145,9 @@ function Form({
     const candidate = {
       ...draft,
       sources: selection ? selectionToSources(selection) : draft.sources,
-      // a type with no period control keeps its stored comparison (the period rule must not change it)
-      compare: showPeriod ? pc.compare : draft.compare,
+      // a type with no period control keeps its stored comparison (the period rule must not change it); so does
+      // a form where Period and Compare were left alone: opening and applying never rewrites the stored value
+      compare: showPeriod && periodTouched ? pc.compare : draft.compare,
       // The default is stored as "unset" so the gadget keeps following its type's default. In v2 the field is
       // hidden, so whatever is stored stays.
       measurement:
@@ -243,7 +247,10 @@ function Form({
               <Field label="Period">
                 <Select
                   value={draft.period}
-                  onChange={(e) => patch({ period: e.target.value as PeriodPreset })}
+                  onChange={(e) => {
+                    setPeriodTouched(true);
+                    patch({ period: e.target.value as PeriodPreset });
+                  }}
                 >
                   {periodOptions.map((p) => (
                     <option key={p} value={p}>
@@ -256,7 +263,10 @@ function Form({
                 <Select
                   value={pc.compare}
                   disabled={Boolean(pc.compareLockedReason)}
-                  onChange={(e) => patch({ compare: e.target.value as CompareMode })}
+                  onChange={(e) => {
+                    setPeriodTouched(true);
+                    patch({ compare: e.target.value as CompareMode });
+                  }}
                 >
                   {COMPARE_MODES.map((c) => (
                     <option key={c} value={c}>
