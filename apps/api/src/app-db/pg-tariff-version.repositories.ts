@@ -113,7 +113,7 @@ export class PgTariffVersionRepository extends TariffVersionRepository {
         'SELECT id, rates FROM tariff_version ORDER BY effective_from ASC NULLS FIRST',
       );
       if (rows.length > 1) return { conflict: true, before: rows[0]!.rates };
-      let before: unknown = null;
+      let before: unknown;
       if (rows[0]) {
         before = rows[0].rates;
         await tx.execute(
