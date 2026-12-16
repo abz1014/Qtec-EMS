@@ -2437,12 +2437,41 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     const f = await make({
       heartbeat: T0 - 10 * M,
       history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
-      listRows: (filter) => (filter.startedFrom ? [storedRow()] : []),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [storedRow({ incidentId: '0f0f0f0f-0000-4000-8000-000000000001' })]
+          : [],
     });
     await f.host.flush();
     expect(userPickups(f)).toHaveLength(0);
     expect(f.host.lastCatchUp).toMatchObject({ raised: 0 });
     expect(f.incidents['create']).not.toHaveBeenCalled();
+    expect(f.incidents['attach']).not.toHaveBeenCalled();
+  });
+
+  it('a stored row whose link to its incident was lost in a kill is linked on the repeat run, without a second row (H1)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      // the killed run stored the row (found on catch-up) and the incident opened, but the link never ran
+      listRows: (filter) => (filter.startedFrom ? [storedRow({ id: OPEN_ID })] : []),
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.incidents['attach']).toHaveBeenCalledWith(
+      expect.any(String),
+      OPEN_ID,
+      expect.anything(),
+    );
+    // the incident is opened by a call that is a no-op when it exists; its id is the same on every run
+    const incId = f.incidents['attach']!.mock.calls[0][0];
+    const g = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      listRows: (filter) => (filter.startedFrom ? [storedRow({ id: OPEN_ID })] : []),
+    });
+    await g.host.flush();
+    expect(g.incidents['attach']!.mock.calls[0][0]).toBe(incId);
   });
 
   it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {
@@ -2645,10 +2674,8 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     });
     f.host.catchUpRetryMs = 0;
     await f.host.ready;
-    expect(windowsOf(f)).toEqual([
-      [T0 - 30 * M, T0 - 20 * M],
-      [T0 - 10 * M, T0],
-    ]);
+    // the later gap was replayed; only the failing window stays on record
+    expect(windowsOf(f)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
     expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
   });
 
@@ -2670,6 +2697,56 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     });
     expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
     expect(b.host.lastCatchUp).toBeUndefined();
+  });
+
+  it('a stuck window does not hold the later gap; it stays on record over two starts (review round 6, 1)', async () => {
+    const bad = (from: number, to: number) => {
+      if (from < T0 - 15 * M) throw new Error('history down');
+      return history({ 3: 150, 2: 150 })(from, to);
+    };
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 30 * M, to: T0 - 20 * M }] },
+      noWait: true,
+      history: bad,
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(windowsOf(f)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
+    // a second start: the same window is still there, a new gap is replayed again
+    const g = await make({
+      heartbeat: T0 - 5 * M,
+      pending: f.pendingValue(),
+      noWait: true,
+      history: bad,
+    });
+    g.host.catchUpRetryMs = 0;
+    await g.host.ready;
+    await g.host.flush();
+    expect(userPickups(g)).toHaveLength(1);
+    expect(windowsOf(g)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
+  });
+
+  it('rows closed by the restore of a first start attempt never count as spans on the retry (review round 6, 3)', async () => {
+    const opts = {
+      heartbeat: T0 - 10 * M,
+      failSettingsGet: true,
+      history: history({ 10: 150, 9: 150, 8: 150, 7: 90 }),
+      listRows: (filter: { startedFrom?: Date }) =>
+        filter.startedFrom
+          ? [storedRow({ startedAt: new Date(T0 - 30 * M), clearedAt: new Date(T0), detail: {} })]
+          : [],
+    };
+    const f = await make(opts);
+    // the first attempt failed (settings unreadable); the retry comes later, with the clock moved on
+    opts.failSettingsGet = false;
+    f.now.t = T0 + 31_000;
+    f.host.ready = (f.host as any).start();
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 10 * M)]);
   });
 
   it('an alarm open at the stop that clears in the gap and breaches again is raised again (G3)', async () => {

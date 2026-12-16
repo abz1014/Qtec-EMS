@@ -373,6 +373,32 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(rows.map((r) => new Date(r.started_at).getTime())).toEqual([B - 40 * M, B - 19 * M]);
   });
 
+  it('rows whose link to their incident was lost in a kill are linked on the repeat run, once (H1)', async () => {
+    await store([...span(60, 41, 200), ...span(40, 30, 270), ...span(29, 1, 200)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    const count = async () =>
+      (
+        await pg.query(
+          `SELECT (SELECT count(*) FROM app.alarm WHERE rule_id = $1)::int AS a,
+                  (SELECT count(*) FROM app.alarm WHERE rule_id = $1 AND incident_id IS NOT NULL)::int AS linked,
+                  (SELECT count(*) FROM app.incident)::int AS inc`,
+          [ruleId],
+        )
+      ).rows[0];
+    const before = await count();
+    expect(before.linked).toBe(1);
+    // the killed run had written the row and the incident but not the link
+    await pg.query(`UPDATE app.alarm SET incident_id = NULL WHERE rule_id = $1`, [ruleId]);
+    await pg.query(`UPDATE app.incident SET alarm_count = 0, device_count = 0`);
+    await setAliveRaw(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    expect(await count()).toEqual(before);
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),
