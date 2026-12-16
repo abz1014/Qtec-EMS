@@ -1,5 +1,7 @@
 import {
+  coverageFromIds,
   planNodeEnergy,
+  type MissingReason,
   type Energy,
   type EnergyBucket,
   type NodeEnergy,
@@ -109,6 +111,10 @@ function nodeEnergy(q: URLSearchParams): Response {
   );
   const nodes = filter.length ? [] : fxNodes();
   const plan = planNodeEnergy(nodes, (dev) => amounts.get(dev), { retired: retiredIds });
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const nameOf = (id: string) => byId.get(id)?.name ?? id;
+  // the fixture has no live link state: a meter without data in the period is reported as such
+  const reasonOf = (): MissingReason => 'no_data';
   const unit: NodeEnergyUnit = isReactive(tagKey) ? 'kvarh' : 'kWh';
   const out: NodeEnergy = {
     siteId: filter.length ? null : FX_SITE_ID,
@@ -135,6 +141,8 @@ function nodeEnergy(q: URLSearchParams): Response {
           a.unmeteredTotal !== null && a.total !== null && a.total > 0
             ? Math.round((a.unmeteredTotal / a.total) * 10000) / 100
             : null,
+        coverage: coverageFromIds(a.coverage, nameOf, reasonOf),
+        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf, reasonOf),
       };
     }),
     devices,

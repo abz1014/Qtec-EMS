@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import {
+  hasMissing,
   isNonMeteredKind,
   toSiteIso,
   type BalanceQuality,
   type EnergyBalance,
+  type MeterCoverage,
 } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import { lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -29,6 +32,8 @@ export interface BalanceData {
   /** Each child's energy over the intervals the balance covers (so the bars add up to childrenKwh). */
   children: Array<{ name: string; kwh: number }>;
   warnings: string[];
+  /** Meters behind the figures and which have no data (B-2). */
+  coverage: MeterCoverage | null;
 }
 
 /** Pure: the headline numbers of an energy-balance response. */
@@ -50,6 +55,7 @@ export function toBalanceData(b: EnergyBalance): BalanceData {
     nodeName: b.incomer?.name ?? null,
     childCount: b.children.length,
     warnings: b.warnings,
+    coverage: b.coverage ?? null,
   };
 }
 
@@ -141,7 +147,8 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
         />
       </div>
       <p className="gx-note">Unmetered consumption or loss</p>
-      {data.residualPct !== null && (
+      <CoverageNote coverage={data.coverage} className="gx-note" />
+      {(data.residualPct !== null || hasMissing(data.coverage)) && data.incomerKwh !== null && (
         <dl className="gx-sum">
           <div>
             <dt>Incomer</dt>
@@ -153,7 +160,13 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
           </div>
           <div>
             <dt>Difference</dt>
-            <dd>{fmtNumber(data.residualKwh, 0)} kWh</dd>
+            <dd>
+              {data.residualKwh === null ? (
+                <MissingDash />
+              ) : (
+                `${fmtNumber(data.residualKwh, 0)} kWh`
+              )}
+            </dd>
           </div>
         </dl>
       )}
