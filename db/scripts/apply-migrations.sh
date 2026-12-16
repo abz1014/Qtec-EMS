@@ -20,7 +20,7 @@ case "$steps" in ''|*[!0-9]*) echo "steps must be a non-negative integer" >&2; e
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mig="$here/../migrations"
-masked="$(printf '%s' "$dsn" | sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#')"
+masked="$(printf '%s' "$dsn" | sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1****#I')"
 
 psqlq() { psql -X -q -At -v ON_ERROR_STOP=1 -d "$dsn" "$@"; }
 setver() { # version dirty -> SQL replacing the single state row
