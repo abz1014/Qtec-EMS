@@ -92,6 +92,33 @@ test('a failed file shows its error in the status line and in Recent files', asy
   await expect(page.getByRole('button', { name: /^Download demand-mdi/ })).toHaveCount(0);
 });
 
+// B-4: the server now makes PDF and XLSX for every template, so each template's Download menu works in all three.
+for (const slug of [
+  'energy-usage',
+  'demand-mdi',
+  'power-factor',
+  'data-health',
+  'alarm-summary',
+  'co2',
+]) {
+  test(`${slug}: the Download menu offers PDF, Excel and CSV and each one saves a file`, async ({
+    page,
+  }) => {
+    await open(page, `/reports/${slug}`);
+    await page.getByRole('button', { name: 'Generate report' }).click();
+    await expect(page.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+    for (const [item, ext] of [
+      ['PDF (A4)', 'pdf'],
+      ['Excel (.xlsx)', 'xlsx'],
+      ['CSV', 'csv'],
+    ] as const) {
+      const saved = page.waitForEvent('download');
+      await downloadAs(page, item);
+      expect((await saved).suggestedFilename()).toMatch(new RegExp(`^${slug}-.*\\.${ext}$`));
+    }
+  });
+}
+
 test('with only CSV on the server the menu shows only CSV', async ({ page }) => {
   await page.addInitScript(([k]) => localStorage.setItem(k!, 'csvonly'), [SWITCH]);
   await open(page, '/reports/demand-mdi');

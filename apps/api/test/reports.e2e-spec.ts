@@ -1,9 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   CSRF_HEADER,
   CSRF_VALUE,
+  REPORT_MAX_FILE_BYTES,
   REPORT_TEMPLATE_IDS,
   SESSION_COOKIE,
   type ReportRunDto,
@@ -315,15 +321,33 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
     expect(await c.count('report_run')).toBe(before);
   });
 
-  it('pdf and xlsx are a 422 until the renderers are wired', async () => {
-    for (const format of ['pdf', 'xlsx']) {
-      const err = await svc
-        .submit(users.alice, { ...body(), format }, null)
-        .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(UnprocessableEntityException);
-      expect((err as Error).message).toBe('This format is not available');
+  it('pdf and xlsx runs are stored, audited and served like csv (B-4)', async () => {
+    const types = {
+      pdf: ['application/pdf', '%PDF-'],
+      xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'PK'],
+    } as const;
+    for (const format of ['pdf', 'xlsx'] as const) {
+      const run = await svc.submit(users.alice, { ...body(), format }, null);
+      expect(run.format).toBe(format);
+      await svc.idle();
+      const done = await svc.get(users.alice, run.id);
+      expect(done.status).toBe('done');
+      expect(done.fileName).toMatch(new RegExp(`^[a-z0-9.-]+\\.${format}$`));
+      expect(done.fileSize).toBeGreaterThan(0);
+      const f = await svc.file(users.alice, run.id);
+      expect(f.contentType).toBe(types[format][0]);
+      expect(f.bytes.subarray(0, types[format][1].length).toString('latin1')).toBe(
+        types[format][1],
+      );
+      const rows = (await audits()).filter((a) => a.targetId === run.id);
+      expect(rows.map((r) => r.detail.outcome)).toEqual(['queued']);
+      expect(rows[0]!.detail).toMatchObject({ format });
     }
-    expect(svc.templates(90).every((t) => t.formats.join() === 'csv')).toBe(true);
+    expect(svc.templates(90).every((t) => t.formats.join() === 'csv,pdf,xlsx')).toBe(true);
+    const err = await svc
+      .submit(users.alice, { ...body(), format: 'docx' }, null)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
   });
 
   it('the restart sweep fails queued and running runs when the module starts', async () => {
@@ -616,12 +640,12 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     await fixture?.drop();
   });
 
-  it('GET /reports/templates lists the six templates with csv as the only format', async () => {
+  it('GET /reports/templates lists the six templates with csv, pdf and xlsx', async () => {
     const r = await call('viewerA', 'GET', '/reports/templates');
     expect(r.status).toBe(200);
     expect(r.body.map((t: { id: string }) => t.id)).toEqual([...REPORT_TEMPLATE_IDS]);
     for (const t of r.body) {
-      expect(t.formats).toEqual(['csv']);
+      expect(t.formats).toEqual(['csv', 'pdf', 'xlsx']);
       expect(t.retentionDays).toBe(90);
     }
   });
@@ -647,6 +671,38 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     // the node is named `../x "y"`: none of it reaches the file name
     expect(name).not.toMatch(/["/ ]/);
   });
+
+  it('every template downloads as pdf and xlsx over HTTP (csv: the 24-run test below), with the right type, name and size (B-4)', async () => {
+    const kinds = {
+      pdf: [/^application\/pdf$/, (b: Buffer) => b.subarray(0, 5).toString('latin1') === '%PDF-'],
+      xlsx: [
+        /^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet$/,
+        (b: Buffer) => b.subarray(0, 2).toString('latin1') === 'PK',
+      ],
+    } as const;
+    for (const template of REPORT_TEMPLATE_IDS) {
+      for (const format of ['pdf', 'xlsx'] as const) {
+        const posted = await run('viewerB', { template }, format);
+        expect(posted.status).toBe(202);
+        const done = await waitDone('viewerB', posted.body.id);
+        expect({ template, format, status: done.status, error: done.error }).toEqual({
+          template,
+          format,
+          status: 'done',
+          error: null,
+        });
+        expect(done.fileName).toMatch(new RegExp(`^[a-z0-9.-]+\\.${format}$`));
+        const f = await call('viewerB', 'GET', `/reports/runs/${done.id}/file`);
+        expect(f.status).toBe(200);
+        expect(String(f.headers['content-type'])).toMatch(kinds[format][0]);
+        expect(f.headers['content-disposition']).toContain(`filename="${done.fileName}"`);
+        expect(f.headers['cache-control']).toBe('no-store');
+        expect(kinds[format][1](f.raw)).toBe(true);
+        expect(f.raw.length).toBe(done.fileSize);
+        expect(f.raw.length).toBeLessThanOrEqual(REPORT_MAX_FILE_BYTES);
+      }
+    }
+  }, 120_000);
 
   it('lists: a viewer sees own runs only, an engineer sees all', async () => {
     const b = await run('viewerB');
@@ -751,7 +807,7 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     expect(Number((await pg.query('SELECT count(*) AS n FROM app.report_run')).rows[0].n)).toBe(
       before,
     );
-    expect((await run('viewerA', {}, 'pdf')).status).toBe(422);
+    expect((await run('viewerA', {}, 'docx')).status).toBe(400);
     expect((await call('viewerA', 'POST', '/reports/runs', { params: {} })).status).toBe(400);
   });
 
