@@ -150,7 +150,11 @@ function setup(
     ports: { now: () => Date.now() },
     ...extra,
   });
-  const submit = (user = 'u1', format: 'csv' | 'pdf' = 'csv', p: ReportParams = params()) =>
+  const submit = (
+    user = 'u1',
+    format: 'csv' | 'pdf' | 'xlsx' = 'csv',
+    p: ReportParams = params(),
+  ) =>
     runner.submit({ requester: { id: user, name: user }, params: p, format }, () =>
       runs.create(user),
     );
@@ -355,6 +359,22 @@ describe('ReportRunner', () => {
     expect(runs.rows.get(b)!.status).toBe('done');
   });
 
+  it.each(['pdf', 'xlsx'] as const)(
+    'fails a %s file over 20 MiB with the size text too',
+    async (format) => {
+      const big: ReportRenderer = {
+        format,
+        contentType: 'application/octet-stream',
+        extension: format,
+        render: () => Promise.resolve(Buffer.alloc(REPORT_MAX_FILE_BYTES + 1)),
+      };
+      const { runs, runner, submit } = setup(undefined, { renderers: { [format]: big } });
+      const id = await submit('u1', format as 'pdf');
+      await runner.idle();
+      expect(runs.rows.get(id)).toMatchObject({ status: 'failed', error: SIZE_CAP_TEXT });
+    },
+  );
+
   it('fails a file over 20 MiB with the size text', async () => {
     const big: ReportRenderer = {
       format: 'csv',
@@ -384,7 +404,7 @@ describe('ReportRunner', () => {
     expect(runs.rows.get(id)!.status).toBe('done');
   });
 
-  it('fails a format with no renderer (pdf until B5.1b) before building anything', async () => {
+  it('fails a format with no renderer (the runner default is csv only) before building anything', async () => {
     const build = jest.fn(() => Promise.resolve(mockupModel()));
     const { runs, audit, runner, submit } = setup(build);
     const id = await submit('u1', 'pdf');
