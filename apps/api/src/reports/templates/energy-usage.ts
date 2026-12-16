@@ -41,6 +41,7 @@ import {
   rangeText,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   rollupLabel,
   round,
   scopeSourcesText,
@@ -77,6 +78,8 @@ export const ENERGY_TAG = 'e_act_del';
 export type CostTile =
   | { state: 'value'; total: number; note: string }
   | { state: 'unset' }
+  /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
+  | { state: 'notCounted' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
   /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
@@ -108,19 +111,34 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const sources = scope.sources;
   const deviceIds = [...new Set(sources.flatMap((s) => s.deviceIds))];
 
-  type Cell = { value: number | null; partial: boolean; gap: boolean; reset: boolean };
+  type Cell = {
+    value: number | null;
+    partial: boolean;
+    gap: boolean;
+    reset: boolean;
+    /** After the meter's retirement date: not part of this meter's scope, so never "no data". */
+    out: boolean;
+  };
   const series = new Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>();
+  const cutAt = new Map<string, number>();
   for (const d of data.devices) {
     if (d.tagKey !== ENERGY_TAG) continue;
     const m = series.get(d.deviceId) ?? new Map();
     for (const b of d.series) m.set(Date.parse(b.ts), { b, unit: d.unit });
     series.set(d.deviceId, m);
+    if (d.countedUntil) cutAt.set(d.deviceId, Date.parse(d.countedUntil));
   }
   const rows = i.buckets
     .map((ts) => {
       const cells = new Map<string, Cell>();
       for (const id of deviceIds) {
         const hit = series.get(id)?.get(ts);
+        const until = cutAt.get(id);
+        if (!hit && until !== undefined && ts >= until) {
+          // after the retirement date: out of this meter's scope (not "no data")
+          cells.set(id, { value: null, partial: false, gap: false, reset: false, out: true });
+          continue;
+        }
         cells.set(
           id,
           hit
@@ -129,8 +147,9 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
                 partial: !hit.b.complete,
                 gap: hit.b.nGap > 0,
                 reset: hit.b.nReset > 0,
+                out: false,
               }
-            : { value: null, partial: false, gap: false, reset: false },
+            : { value: null, partial: false, gap: false, reset: false, out: false },
         );
       }
       return { ts, cells };
@@ -184,7 +203,8 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       if (cells.some((c) => c!.partial)) partial++;
       if (cells.some((c) => c!.gap)) gap++;
       if (cells.some((c) => c!.reset)) reset++;
-      if (r.ts <= i.now && cells.length > 0 && cells.every((c) => c!.value === null)) missing++;
+      const inScope = cells.filter((c) => !c!.out);
+      if (r.ts <= i.now && inScope.length > 0 && inScope.every((c) => c!.value === null)) missing++;
     }
     return {
       id: s.selectionId,
@@ -242,7 +262,8 @@ function qualityNotes(
           ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
           : `${s.label}: no meters below it, so it has no data.`,
       );
-    else if (s.total === null) out.push(`${s.label}: no readings in this period.`);
+    else if (s.total === null && !sources[k]?.retiredBeforeWindow)
+      out.push(`${s.label}: no readings in this period.`);
     const bits: string[] = [];
     if (s.resetBuckets > 0)
       bits.push(
@@ -257,7 +278,11 @@ function qualityNotes(
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
     if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
-      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
+      out.push(
+        sources[k]!.retiredBeforeWindow
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: retired meter, showing its own history (not counted in any total).`,
+      );
   });
   const seen = new Set<string>();
   let shared = false;
@@ -321,11 +346,13 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'unset'
-              ? 'Set tariff in Setup'
-              : cost.state === 'error'
-                ? 'Cost not available right now'
-                : 'Not available for unassigned meters',
+            cost.state === 'notCounted'
+              ? RETIRED_NOT_COUNTED
+              : cost.state === 'unset'
+                ? 'Set tariff in Setup'
+                : cost.state === 'error'
+                  ? 'Cost not available right now'
+                  : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -335,8 +362,14 @@ export function energyModelOf(
     },
   ];
 
+  // "Retired meter: not counted" is shown whether or not the quality notes are on (as in Demand and Data Health)
+  const retiredNotes = i.scope.sources
+    .filter((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    .map((s) => `${s.label}: ${RETIRED_NOT_COUNTED}.`)
+    .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
   ];
@@ -411,6 +444,13 @@ async function costTile(
     );
     if (c.configured && c.totals.total !== null)
       return { state: 'value', total: c.totals.total, note: '' };
+    // a tariff is set but the only meters were retired before the period: not "Set tariff"
+    if (
+      c.configured &&
+      scope.sources.length > 0 &&
+      scope.sources.every((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    )
+      return { state: 'notCounted' };
     return { state: 'unset' };
   } catch (e) {
     // A run that was stopped stays stopped; a cost that cannot be read says so.
@@ -433,7 +473,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const site = snapshotForWindow(
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+        win.from,
+        win.to,
+      );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const [data, cost] = await Promise.all([

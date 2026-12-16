@@ -32,6 +32,16 @@ export const DEVICE_SETTING_MAX = {
 const positive = (max: number) =>
   /* @__PURE__ */ z.number().finite().positive().max(max);
 
+/**
+ * Body of PUT /devices/:id/retirement (C-4, OD-05): the instant a RETIRED meter was retired (ISO with offset, the
+ * meter counts in totals only before it), or null to clear it (the meter is then "retired with no known date" and
+ * never counted). 409 when the meter is not retired.
+ */
+export const DeviceRetirementUpdateSchema = /* @__PURE__ */ z.object({
+  retiredAt: /* @__PURE__ */ z.string().datetime({ offset: true }).nullable(),
+});
+export type DeviceRetirementUpdate = z.infer<typeof DeviceRetirementUpdateSchema>;
+
 /** Response of GET and PUT /devices/:id/settings. */
 export const DeviceSettingsSchema = /* @__PURE__ */ z.object({
   deviceId: /* @__PURE__ */ z.string(),
