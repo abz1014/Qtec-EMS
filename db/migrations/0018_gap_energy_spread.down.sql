@@ -2,18 +2,30 @@
 -- body (one row per gap) and drops the setting. Spread rows are status 1 with span_minutes = 1 (an ordinary gap row
 -- always has span_minutes >= 2). Rows of one gap share (tag_id, prev_time, cur_time); the first one gets the sum and the
 -- span, the others are deleted, so the gap total is unchanged. Rollups follow from the changed energy_1m rows.
-WITH g AS (
-  SELECT tag_id, prev_time, cur_time, min(bucket) AS first_bucket, sum(delta) AS total
-    FROM energy_1m
-   WHERE status = 1 AND span_minutes = 1
-   GROUP BY tag_id, prev_time, cur_time
-)
-UPDATE energy_1m e
-   SET delta = g.total,
-       span_minutes = (extract(epoch FROM (time_bucket('1 minute', g.cur_time) - time_bucket('1 minute', g.prev_time))) / 60)::integer
-  FROM g
- WHERE e.tag_id = g.tag_id AND e.bucket = g.first_bucket AND e.status = 1 AND e.span_minutes = 1;
-DELETE FROM energy_1m WHERE status = 1 AND span_minutes = 1;
+-- One gap at a time, with the tag and the time range as parameters, so TimescaleDB only decompresses the batches of
+-- that gap. Even so, collapsing a very large amount of compressed history in one transaction can reach
+-- timescaledb.max_tuples_decompressed_per_dml_transaction (default 100000 tuples); that limit is an owner setting and
+-- is not changed here. If the down file stops with "tuple decompression limit exceeded", raise it for the session.
+DO $$
+DECLARE
+  v_g record;
+BEGIN
+  FOR v_g IN
+    SELECT tag_id, prev_time, cur_time, min(bucket) AS first_bucket, sum(delta) AS total,
+           (extract(epoch FROM (time_bucket('1 minute', cur_time) - time_bucket('1 minute', prev_time))) / 60)::integer AS span
+      FROM energy_1m
+     WHERE status = 1 AND span_minutes = 1
+     GROUP BY tag_id, prev_time, cur_time
+  LOOP
+    UPDATE energy_1m
+       SET delta = v_g.total, span_minutes = v_g.span
+     WHERE tag_id = v_g.tag_id AND bucket = v_g.first_bucket AND status = 1 AND span_minutes = 1;
+    DELETE FROM energy_1m
+     WHERE tag_id = v_g.tag_id AND bucket > v_g.first_bucket
+       AND bucket < v_g.first_bucket + v_g.span * INTERVAL '1 minute'
+       AND status = 1 AND span_minutes = 1;
+  END LOOP;
+END $$;
 
 DROP TABLE ems_gap_spread_setting;
 

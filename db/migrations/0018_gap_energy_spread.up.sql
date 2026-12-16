@@ -40,6 +40,7 @@ DECLARE
   v_n    integer;
   v_on   boolean;
   v_eff  timestamptz;
+  v_r    record;
 BEGIN
   IF p_to <= v_from THEN
     RETURN 0;
@@ -136,10 +137,16 @@ BEGIN
   -- effective_from moved forward, or a rollover gap) must not leave rows from an earlier spread inside its span, or the
   -- gap would be counted twice. A run whose window starts inside the gap would otherwise keep them (they lie before
   -- v_from and are not owned by the delete above).
-  DELETE FROM energy_1m e
-   USING _ems_calc c
-   WHERE c.span_minutes > 1 AND e.tag_id = c.tag_id
-     AND e.bucket > c.bucket AND e.bucket < c.bucket + c.span_minutes * INTERVAL '1 minute';
+  -- One delete per such row, with the tag and the time range as parameters: TimescaleDB then excludes chunks and
+  -- compressed batches of other tags and times, so only the few batches of that gap are decompressed. A single
+  -- DELETE ... USING _ems_calc has no constant bounds, would decompress every compressed energy_1m row, and would hit
+  -- timescaledb.max_tuples_decompressed_per_dml_transaction in every run. No row is multi-minute in a normal run, so
+  -- nothing is deleted then.
+  FOR v_r IN SELECT c.tag_id AS tag_id, c.bucket AS b0, c.bucket + c.span_minutes * INTERVAL '1 minute' AS b1
+               FROM _ems_calc c WHERE c.span_minutes > 1 LOOP
+    DELETE FROM energy_1m e
+     WHERE e.tag_id = v_r.tag_id AND e.bucket > v_r.b0 AND e.bucket < v_r.b1;
+  END LOOP;
 
   INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status,
                          prev_value, cur_value, prev_time, cur_time)
