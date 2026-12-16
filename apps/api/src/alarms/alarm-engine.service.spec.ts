@@ -74,6 +74,7 @@ interface Fixture {
   hierarchyRepo: { getCurrent: jest.Mock; listSiteDevices: jest.Mock };
   saved: () => void;
   feed: (device: string, tag: string, v: number) => void;
+  device: (id: string, online: boolean) => void;
   provider: () => any;
   setRules: (r: unknown[]) => void;
   now: { t: number };
@@ -110,6 +111,8 @@ async function make(
     listRows?: (filter: { startedFrom?: Date }) => unknown[];
     /** Calls of the notifier hook: [priority, alarm id]. */
     notified?: [string, string][];
+    /** Every `settings.put` call: [key, value]. */
+    puts?: [string, unknown][];
     /** Every alarm the notifier hook received. */
     notifiedDto?: AlarmV2Dto[];
   } = {},
@@ -212,7 +215,9 @@ async function make(
               : { value: { v: opts.heartbeat } }
             : { v: 1 },
       ),
-      put: jest.fn(),
+      put: jest.fn(async (_site: string, key: string, value: unknown) => {
+        opts.puts?.push([key, value]);
+      }),
     } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
@@ -228,6 +233,7 @@ async function make(
     live as never,
     {
       onPickup: (a: AlarmV2Dto) => {
+        log.push('notify');
         opts.notified?.push([a.priority, a.id]);
         opts.notifiedDto?.push(a);
       },
@@ -255,6 +261,7 @@ async function make(
     incidents,
     hierarchyRepo,
     saved: () => savedListeners.forEach((l) => l()),
+    device: (id: string, online: boolean) => relayListener.onDevice(id, online),
     feed: (device, tag, v) =>
       relayListener.onValue(device, tag, { v, q: 0, t: new Date(now.t).toISOString() }),
     provider: () => provider(),
@@ -2121,12 +2128,12 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
   const OPEN_ID = '22222222-2222-4222-8222-222222222222';
   /** One minute of `v_an` on `m1` per entry of `byMinute` (key = minutes before the start, 10 = oldest). */
   const history =
-    (byMinute: Record<number, number | null>) =>
+    (byMinute: Record<number, number | null>, deviceId = 'm1') =>
     (from: number, to: number): BucketRow[] =>
       Object.entries(byMinute)
         .map(([ago, avg]) => ({
           bucketMs: T0 - Number(ago) * M,
-          deviceId: 'm1',
+          deviceId,
           tagKey: 'v_an',
           avg,
           quality: 0,
@@ -2389,38 +2396,217 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(userPickups(f)[0]!.at).toEqual(new Date(T0 - 170 * M));
   });
 
-  it('a pick-up whose row an earlier run already stored is not stored again (review A, items 2 and 3)', async () => {
+  const storedRow = (over: Record<string, unknown> = {}) =>
+    openRow({
+      state: 'cleared',
+      ackState: 'normal',
+      startedAt: new Date(T0 - 4 * M),
+      detail: { foundOnCatchUp: true },
+      ...over,
+    });
+
+  it('a pick-up an earlier catch-up already stored (same start) is not stored again, nor its incident', async () => {
     const f = await make({
       heartbeat: T0 - 10 * M,
       history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
-      // the earlier run stored it (cleared and acknowledged: nothing to restore it from), 30 s off the minute stamp
-      listRows: (filter) =>
-        filter.startedFrom
-          ? [
-              openRow({
-                state: 'cleared',
-                ackState: 'normal',
-                startedAt: new Date(T0 - 4 * M + 30_000),
-              }),
-            ]
-          : [],
+      listRows: (filter) => (filter.startedFrom ? [storedRow()] : []),
     });
     await f.host.flush();
     expect(userPickups(f)).toHaveLength(0);
     expect(f.host.lastCatchUp).toMatchObject({ raised: 0 });
+    expect(f.incidents['create']).not.toHaveBeenCalled();
   });
 
-  it('starts after the newest alarm row when that is later than the stored sign of life (review A, item 3)', async () => {
+  it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {
     const f = await make({
-      heartbeat: T0 - 10 * M,
-      history: history({ 9: 150, 8: 90 }),
+      heartbeat: T0 - 12 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      // live row from 11 minutes ago, cleared before the stop; no catch-up mark
       listRows: (filter) =>
         filter.startedFrom
-          ? []
-          : [openRow({ state: 'cleared', ackState: 'normal', clearedAt: new Date(T0 - 5 * M) })],
+          ? [storedRow({ startedAt: new Date(T0 - 11 * M), detail: {} }), storedRow({ detail: {} })]
+          : [],
     });
-    expect(f.host.lastCatchUp!.window.fromMs).toBe(T0 - 5 * M);
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+  });
+
+  it('after a kill in the middle of the apply, every occurrence is present exactly once (review round 3, item 5)', async () => {
+    const part = (device: string, byMinute: Record<number, number | null>) =>
+      history(byMinute, device);
+    const all = (from: number, to: number): BucketRow[] =>
+      ['m1', 'm2', 'm3'].flatMap((d, i) =>
+        part(d, { [20 - i]: 90, [10 - i]: 150, [5 - i]: 90 })(from, to),
+      );
+    const f = await make({
+      heartbeat: T0 - 25 * M,
+      devices: ['m1', 'm2', 'm3'],
+      history: all,
+      // m1 and m2 were stored by the killed run; m3's row never was
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [
+              storedRow({ deviceId: 'm1', startedAt: new Date(T0 - 10 * M) }),
+              storedRow({ deviceId: 'm2', startedAt: new Date(T0 - 9 * M) }),
+            ]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => [p.deviceId, p.at])).toEqual([['m3', new Date(T0 - 8 * M)]]);
+  });
+
+  it('a stop during phase 1 ends the start without hand-off or stop time; the next start replays the gap (review round 3, item 1)', async () => {
+    const puts: [string, unknown][] = [];
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      puts,
+      history: (from, to) => {
+        void fx?.host.onModuleDestroy();
+        return history({ 4: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await f.host.flush();
     expect(userPickups(f)).toHaveLength(0);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(f.host.engine.snapshot(KEY)).toBeUndefined();
+    // restart on the same data: the gap is replayed
+    const g = await make({ heartbeat: T0 - 10 * M, history: history({ 4: 150 }) });
+    await g.host.flush();
+    expect(userPickups(g)).toHaveLength(1);
+  });
+
+  it('a stop during phase 2 keeps the stop time; the restart replays only what was not stored (review round 3, item 1)', async () => {
+    const puts: [string, unknown][] = [];
+    const two = history({ 11: 90, 9: 150, 8: 150, 6: 90, 5: 90, 4: 150, 3: 150, 2: 90 });
+    const f = await make({
+      heartbeat: T0 - 12 * M,
+      noWait: true,
+      puts,
+      history: two,
+    });
+    f.instances['pickup']!.mockImplementationOnce(async (i: { id: string }) => {
+      void f.host.onModuleDestroy();
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    const g = await make({
+      heartbeat: T0 - 12 * M,
+      history: two,
+      listRows: (filter) =>
+        filter.startedFrom ? [storedRow({ startedAt: new Date(T0 - 9 * M) })] : [],
+    });
+    await g.host.flush();
+    expect(userPickups(g).map((p) => p.at)).toEqual([new Date(T0 - 4 * M)]);
+  });
+
+  it('rows that cannot be stored keep the stop time where it was (review round 3, item 3)', async () => {
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      puts,
+      history: history({ 4: 150, 3: 150 }),
+    });
+    f.instances['pickup']!.mockImplementation(async () => {
+      throw new Error('disk full');
+    });
+    await f.host.ready;
+    expect(f.host.deadLettered()).toBeGreaterThan(0);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+  });
+
+  it('the found alarm is announced after its rows are stored (review round 3, item 9)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 4: 150, 3: 150 }),
+      notified: [],
+      noWait: true,
+    });
+    f.instances['pickup']!.mockImplementationOnce(async (i: { id: string }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      f.log.push('stored');
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    expect(f.log.indexOf('stored')).toBeGreaterThan(-1);
+    expect(f.log.indexOf('stored')).toBeLessThan(f.log.indexOf('notify'));
+  });
+
+  it('an operator action during the replay is not marked as found on catch-up, and a found row keeps the mark in later frames (review round 3, items 4, 6)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        if (fx) fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, 'seen', T0);
+        return history({ 9: 150, 8: 90, 7: 90, 4: 150, 3: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    const frames = f.published.filter((p) => p.event === 'alarm').map((p) => p.data);
+    const ack = frames.find((x: any) => x.transition === 'ack' && x.alarm.id === OPEN_ID);
+    expect(ack).toBeDefined();
+    expect(ack.alarm.detail).not.toHaveProperty('foundOnCatchUp');
+    const found = frames.find((x: any) => x.transition === 'pickup' && x.alarm.ruleId === RULE_ID);
+    expect(found.alarm.detail).toMatchObject({ foundOnCatchUp: true });
+    // a later live frame of the found row (an acknowledge) still says so
+    fx.host.applyAck(found.alarm.id, { by: 'Operator', actorId: null }, null, T0);
+    const later = f.published
+      .filter((p) => p.event === 'alarm')
+      .map((p) => p.data)
+      .filter((x: any) => x.alarm.id === found.alarm.id && x.transition === 'ack');
+    expect(later[0].alarm.detail).toMatchObject({ foundOnCatchUp: true });
+  });
+
+  it('an acknowledge of the old row does not touch a newer occurrence the replay found (review round 3, item 6)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    let n = 0;
+    const f = await make({
+      heartbeat: T0 - 3 * 60 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        n += 1;
+        // the third read: the replay has long left the old occurrence and raised a new one
+        if (fx && n === 3) fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, null, T0);
+        return history({ 179: 150, 175: 90, 170: 90, 160: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked', episode: 2 });
+  });
+
+  it('readings arriving during the replay are kept as the latest per tag only (review round 3, smaller)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    let size = -1;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (fx && size < 0) {
+          for (let i = 0; i < 50; i++) fx.feed('m1', 'v_an', 100 + i);
+          size = (fx.host as any).pendingLatest.size;
+        }
+        return history({})(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    expect(size).toBe(1);
   });
 
   it('a chattering rule over hours cannot overflow the write queue and lose rows (review A, item 4)', async () => {

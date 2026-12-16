@@ -298,6 +298,37 @@ describe('alarm catch-up after a stop (e2e)', () => {
       expect(await transitions(r.id)).toEqual(expect.arrayContaining(['pickup', 'dropout']));
   });
 
+  it('after a kill in the middle of the apply, a restart stores what is missing and nothing twice (round 3, item 5)', async () => {
+    await store([
+      ...span(60, 41, 200),
+      ...span(40, 38, 270),
+      ...span(37, 33, 200),
+      ...span(32, 30, 270),
+      ...span(29, 1, 200),
+    ]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    expect(await alarms()).toHaveLength(2);
+    await stop();
+    // the killed run had stored the first occurrence only (its stop time never moved)
+    await pg.query(
+      `DELETE FROM app.alarm WHERE id = (SELECT id FROM app.alarm WHERE rule_id = $1 ORDER BY started_at DESC LIMIT 1)`,
+      [ruleId],
+    );
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows.map((r) => new Date(r.started_at).getTime())).toEqual([B - 40 * M, B - 32 * M]);
+    await stop();
+    // and a third start with the same stop time adds nothing
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    expect(await alarms()).toHaveLength(2);
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),
@@ -309,11 +340,12 @@ describe('alarm catch-up after a stop (e2e)', () => {
     await store(rows);
     await setAlive(B - 3 * 24 * 60 * M);
     await start();
-    expect(host.lastCatchUp?.window).toMatchObject({
-      fromMs: B - 24 * 60 * M,
-      toMs: B,
-      truncated: true,
-    });
+    // the real clock may have passed a minute since B was taken: the window is exactly 24 h, to a minute mark
+    const w = host.lastCatchUp?.window;
+    expect(w).toMatchObject({ truncated: true });
+    expect(w!.toMs - w!.fromMs).toBe(24 * 60 * M);
+    expect(w!.toMs % M).toBe(0);
+    expect(w!.toMs - B).toBeLessThanOrEqual(5 * M);
     await host.flush();
     const found = await alarms();
     expect(found).toHaveLength(1);
