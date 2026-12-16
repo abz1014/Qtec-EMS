@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { retirementCutAt } from '@qtech-ems/contracts';
 import { QueryReader } from '../common/query-reader';
 import { HistoryRepository } from './history.repository';
 import { StatsRepository, StatsSource } from './stats.repository';
@@ -64,6 +65,20 @@ export interface BucketMaxEntry {
   maxAt: string | null;
 }
 
+/**
+ * The end of `[from, to)` for a device: a retired device whose retirement date falls strictly inside the window is
+ * cut at the date (OD-05, C-4); anything else keeps `to`. A window that ends up empty reads nothing.
+ */
+function cutAtRetirement(
+  d: { enabled: boolean; retired_at?: Date | null },
+  from: Date,
+  to: Date,
+): Date {
+  const cut = retirementCutAt({ enabled: d.enabled, retiredAt: d.retired_at }, to);
+  // a date at or before the window start leaves an empty window (nothing is read)
+  return cut === null ? to : cut.getTime() > from.getTime() ? cut : from;
+}
+
 @Injectable()
 export class StatsService {
   constructor(
@@ -76,9 +91,13 @@ export class StatsService {
    * `StatsService.stats(deviceId, keys, from, to)` is the entry point other services (cost, demand) call.
    */
   async stats(deviceId: string, keys: string[], from: Date, to: Date): Promise<DeviceStats> {
-    if (!(await this.history.getDevice(deviceId))) {
+    const device = await this.history.getDevice(deviceId);
+    if (!device) {
       throw new NotFoundException(`device "${deviceId}" not found`);
     }
+    // OD-05 (C-4): a retired meter is read only up to its retirement date when that falls inside the window.
+    const reported = to;
+    to = cutAtRetirement(device, from, to);
     const resolution: StatsSource =
       to.getTime() - from.getTime() <= STATS_MINUTE_SPAN_MS ? '1m' : '1h';
     const infos = await this.history.findTags(keys.map((k) => [deviceId, k] as const));
@@ -131,7 +150,7 @@ export class StatsService {
         resolution,
       });
     }
-    return { deviceId, from: from.toISOString(), to: to.toISOString(), resolution, stats };
+    return { deviceId, from: from.toISOString(), to: reported.toISOString(), resolution, stats };
   }
 
   /**
@@ -142,6 +161,30 @@ export class StatsService {
    * window has no data; counters and unknown tags have no entry (as `stats` reports them without a value).
    */
   async bucketMax(
+    deviceIds: readonly string[],
+    keys: readonly string[],
+    windows: ReadonlyArray<{ from: Date; to: Date }>,
+  ): Promise<BucketMaxEntry[][][]> {
+    if (deviceIds.length === 0 || windows.length === 0 || keys.length === 0) {
+      return deviceIds.map(() => windows.map(() => []));
+    }
+    // OD-05 (C-4): a retired meter is read only up to its retirement date, so it gets its own, shortened windows.
+    const devices = new Map((await this.history.listDevices()).map((d) => [d.id, d] as const));
+    const cuts = deviceIds.map((d) => {
+      const dev = devices.get(d);
+      if (!dev) return null;
+      const ws = windows.map((w) => ({ from: w.from, to: cutAtRetirement(dev, w.from, w.to) }));
+      return ws.some((w, i) => w.to !== windows[i]!.to) ? ws : null;
+    });
+    if (cuts.every((c) => c === null)) return this.bucketMaxPlain(deviceIds, keys, windows);
+    const out: BucketMaxEntry[][][] = [];
+    for (let i = 0; i < deviceIds.length; i++) {
+      out.push((await this.bucketMaxPlain([deviceIds[i]!], keys, cuts[i] ?? windows))[0]!);
+    }
+    return out;
+  }
+
+  private async bucketMaxPlain(
     deviceIds: readonly string[],
     keys: readonly string[],
     windows: ReadonlyArray<{ from: Date; to: Date }>,

@@ -15,6 +15,7 @@ import {
   reportWindow,
   round,
   sumScope,
+  snapshotForWindow,
   type ReportDataPorts,
 } from './report-scope';
 
@@ -36,7 +37,11 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = reportWindow(params, now);
-  const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  const snap = snapshotForWindow(
+    await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+    w.from,
+    w.to,
+  );
   const scope = sumScope(snap, params.sources);
   const notes = [...w.notes, ...scope.notes];
 
@@ -64,11 +69,14 @@ async function build(
       ),
     );
     // B-2: a meter with no energy at all in the period is named next to the total (the report has no live link state)
+    // a meter retired before the period (a dated retirement) is out of scope, never listed as missing (OD-11)
     const coverage = buildCoverage(
-      ids.map((id, k) => ({
-        name: snap.devices.find((d) => d.id === id)?.name ?? id,
-        hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
-      })),
+      ids
+        .filter((id) => !snap.retiredBefore?.includes(id))
+        .map((id, k) => ({
+          name: snap.devices.find((d) => d.id === id)?.name ?? id,
+          hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
+        })),
     );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);

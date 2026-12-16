@@ -7,6 +7,8 @@ export interface DeviceRecord {
   unit_id: number;
   connection: string;
   enabled: boolean;
+  /** Retirement date of a retired (disabled) device; null/absent = none known (C-4, OD-05). */
+  retired_at?: Date | null;
 }
 
 export interface TagRecord {

@@ -20,7 +20,9 @@ describe('DevicesService', () => {
     query.mockResolvedValue(rows);
     await expect(service.list()).resolves.toEqual(rows);
     expect(query).toHaveBeenCalledTimes(1);
-    expect(query.mock.calls[0][0]).toMatch(/FROM device ORDER BY id/);
+    expect(query.mock.calls[0][0]).toMatch(
+      /FROM device LEFT JOIN app\.device_retirement r .* ORDER BY device\.id/,
+    );
   });
 
   it('get passes the id as a bind parameter, never in the SQL text', async () => {
