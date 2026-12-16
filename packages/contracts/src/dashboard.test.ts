@@ -38,6 +38,7 @@ describe("gadget types", () => {
       expect(safeParseDashboardDoc({ ...doc, gadgets: [{ ...gadget, type }] }).success, type).toBe(true);
       expect(GADGET_META[type], type).toBeDefined();
       expect(GADGET_META[type].source.length, type).toBeGreaterThan(0);
+      expect(GADGET_META[type].description.trim().length, type).toBeGreaterThan(0);
     }
   });
   it("every period list holds only known presets and no duplicates", () => {

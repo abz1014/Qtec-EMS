@@ -52,16 +52,23 @@ resume_jobs() {
   paused=""
 }
 trap resume_jobs EXIT
+# A job worker of ours is named after its job with the id in brackets (TimescaleDB 2.32: "Refresh
+# Continuous Aggregate Policy [1000]", "Columnstore Policy [1002]"), in application_name or backend_type.
+# Only ids >= 1000 count (the jobs this applier pauses); TimescaleDB's own jobs ("Telemetry Reporter [1]")
+# are not paused and must not hold the wait, and neither must a client session whose name ends in [n].
+job_workers_sql='SELECT count(*) FROM pg_stat_activity
+  WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type <> '"'"'client backend'"'"'
+  AND (application_name ~ '"'"'\[[1-9][0-9]{3,}\]$'"'"' OR backend_type ~ '"'"'\[[1-9][0-9]{3,}\]$'"'"')'
 pause_jobs() {
   [ "$(psqlq -c "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL")" = t ] || return 0
   local ids
   ids="$(psqlq -c "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x")"
   [ -z "$ids" ] || paused="${paused:+$paused,}$ids"
   local i n quiet=0
-  # Two idle checks in a row, a second apart: the scheduler may still be launching a job it
+  # Three idle checks in a row, half a second apart: the scheduler may still be launching a job it
   # read before the pause committed.
   for i in $(seq 1 240); do
-    n="$(psqlq -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type LIKE '%ackground%orker%' AND application_name NOT LIKE '%cheduler%'")"
+    n="$(psqlq -c "$job_workers_sql")"
     if [ "$n" = 0 ]; then quiet=$((quiet + 1)); [ "$quiet" -ge 3 ] && return 0; else quiet=0; fi
     sleep 0.5
   done
@@ -72,6 +79,8 @@ pause_jobs() {
 # apply <file> <version-after>: runs file + state update.
 apply() {
   local f="$1" after="$2" first
+  # Same test as apply-migrations.ps1: the marker anywhere at the start of a line.
+  if grep -q '^-- ems:pause-jobs' "$f"; then pause_jobs || exit 1; fi
   first="$(head -n 1 "$f" | tr -d '\r')"
   if [ "$first" = "-- ems:no-transaction" ]; then
     psqlq -c "$(setver "$3" true)" >/dev/null

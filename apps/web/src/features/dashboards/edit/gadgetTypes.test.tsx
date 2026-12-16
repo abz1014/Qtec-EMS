@@ -65,4 +65,20 @@ describe('v2 Add gadget list comes from the v2 registry', () => {
     expect(g.periods).toBeUndefined();
     expect(g.compare).toBe('none');
   });
+
+  it('the v2 edit list shows the cell width of the layout columns, v1 the 12-column span', () => {
+    const d: DashboardDoc = {
+      ...doc,
+      layout: { cols: 3, rows: 2 },
+      gadgets: [{ ...newGadget(doc, 'kpi', 'v2'), cell: { w: 1, h: 1 } }],
+    };
+    const { unmount } = render(
+      <GadgetList ui="v2" doc={d} onChange={() => {}} onEdit={() => {}} onAdd={() => {}} />,
+    );
+    expect(screen.getByText(/1 of 3 columns/)).toBeTruthy();
+    expect(screen.queryByText(/of 12 columns/)).toBeNull();
+    unmount();
+    render(<GadgetList ui="v1" doc={d} onChange={() => {}} onEdit={() => {}} onAdd={() => {}} />);
+    expect(screen.getByText(/6 of 12 columns/)).toBeTruthy();
+  });
 });
