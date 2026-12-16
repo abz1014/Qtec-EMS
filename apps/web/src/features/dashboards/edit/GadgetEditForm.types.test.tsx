@@ -237,27 +237,71 @@ describe('GadgetEditForm in v2', () => {
     }
   });
 
-  it('a type-specific option is saved, and the other keys stay', () => {
-    const onSave = open({ ...gadget('quantity_trend'), options: { quantity: 'pf', limit: 0.9 } });
+  it('a type-specific option is saved', () => {
+    const onSave = open({ ...gadget('quantity_trend'), options: { quantity: 'pf', limit: 0.8 } });
     expect((screen.getByLabelText('Quantity') as HTMLSelectElement).value).toBe('pf');
-    expect((screen.getByLabelText('Limit line') as HTMLInputElement).value).toBe('0.9');
-    fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: 'freq' } });
+    expect((screen.getByLabelText('Limit line') as HTMLInputElement).value).toBe('0.8');
+    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '0.85' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({
-      quantity: 'freq',
-      limit: 0.9,
+      quantity: 'pf',
+      limit: 0.85,
     });
   });
 
-  it('an empty limit removes the key; a negative limit is refused with a message', () => {
+  it('changing Quantity clears the limit, which belongs to the old quantity', () => {
+    const onSave = open({ ...gadget('quantity_trend'), options: { quantity: 'pf', limit: 0.8 } });
+    fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: 'freq' } });
+    expect((screen.getByLabelText('Limit line') as HTMLInputElement).value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({ quantity: 'freq' });
+  });
+
+  it.each([
+    ['v_unbalance', /Voltage unbalance limit, in % \(default 2\)/, '2'],
+    ['i_unbalance', /Current unbalance limit, in % \(default 10\)/, '10'],
+    ['pf', /Lowest allowed power factor, 0 to 1 \(default 0.9\)/, '0.9'],
+    ['freq', /Allowed change from nominal, in Hz \(default 0.5\)/, '0.5'],
+    ['thd', /THD limit, in % \(default 8\)/, '8'],
+  ])('Limit line hint and placeholder for %s', (quantity, hint, placeholder) => {
+    open({ ...gadget('quantity_trend'), options: { quantity } });
+    const input = screen.getByLabelText('Limit line') as HTMLInputElement;
+    expect(input.placeholder).toBe(placeholder);
+    expect(screen.getByText(hint).id).toBe(input.getAttribute('aria-describedby'));
+  });
+
+  it('a bad limit is explained on its field, in plain words, and clears when edited', () => {
     const onSave = open({ ...gadget('quantity_trend'), options: { limit: 5 } });
-    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '-1' } });
+    const input = screen.getByLabelText('Limit line');
+    fireEvent.change(input, { target: { value: '-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/limit/);
-    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '' } });
+    expect(screen.getByRole('alert').textContent).toBe('Limit line must be more than 0');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toContain(screen.getByRole('alert').id);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({});
+  });
+
+  it('the power factor limit cannot be above 1', () => {
+    const onSave = open({ ...gadget('quantity_trend'), options: { quantity: 'pf' } });
+    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Limit line must be 1 or less');
+  });
+
+  it('Group by is disabled with the reason while Show is communication events only', () => {
+    open({ ...gadget('alarm_summary'), options: { groupBy: 'kind', scope: 'comm' } });
+    const g = screen.getByLabelText('Group by') as HTMLSelectElement;
+    expect(g.disabled).toBe(true);
+    expect(screen.getByText('Not used when only communication events are shown.').id).toBe(
+      g.getAttribute('aria-describedby'),
+    );
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'all' } });
+    expect((screen.getByLabelText('Group by') as HTMLSelectElement).disabled).toBe(false);
   });
 
   it('a saved value of a hidden field is kept when the doc is applied unchanged', () => {
@@ -272,9 +316,24 @@ describe('GadgetEditForm in v2', () => {
     expect(saved.sources).toEqual(stored.sources);
   });
 
-  it('an unknown stored option value stays selectable instead of being replaced', () => {
-    open({ ...gadget('heatmap'), options: { view: 'legacy' } });
-    expect((screen.getByLabelText('View') as HTMLSelectElement).value).toBe('legacy');
+  it('an unknown stored option value is shown as no longer offered and never blocks Apply', () => {
+    const onSave = open({ ...gadget('heatmap'), title: 'Old', options: { view: 'legacy' } });
+    const view = screen.getByLabelText('View') as HTMLSelectElement;
+    expect(view.value).toBe('legacy');
+    expect(view.selectedOptions[0]!.textContent).toBe('legacy (no longer offered)');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const saved = onSave.mock.calls[0]![0] as GadgetDoc;
+    expect(saved.title).toBe('Renamed');
+    expect(saved.options).toEqual({ view: 'legacy' });
+  });
+
+  it('an extra stored option key never blocks Apply and is kept', () => {
+    const onSave = open({ ...gadget('alarm_summary'), options: { old: 1, groupBy: 'kind' } });
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({ old: 1, groupBy: 'kind' });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('changing the type swaps the option fields', () => {

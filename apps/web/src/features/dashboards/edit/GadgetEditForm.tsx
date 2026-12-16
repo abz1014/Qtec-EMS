@@ -29,7 +29,7 @@ import { measurementChoices, measurementLabel, measurementOptionText } from './m
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
 import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
-import { v2OptionsSchema, v2SettingsFor, type V2Field } from './v2Settings';
+import { v2FieldError, v2SettingsFor, type V2Field } from './v2Settings';
 import './edit.css';
 
 export interface GadgetEditFormProps {
@@ -71,6 +71,9 @@ function Form({
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // v2 option fields the user changed (only those are checked) and the problems found
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // Keep an unregistered current type selectable so editing it does not silently change it.
   const types = useMemo(() => {
@@ -150,27 +153,35 @@ function Form({
             ? measurement
             : undefined,
     };
+    if (v2) {
+      // only the fields the user changed are checked: a stored value that is no longer offered never blocks Apply
+      const found: Record<string, string> = {};
+      for (const f of v2.fields) {
+        const msg = touched.has(f.key) ? v2FieldError(f, draft.options) : undefined;
+        if (msg) found[f.key] = msg;
+      }
+      setFieldErrors(found);
+      if (Object.keys(found).length > 0) return;
+    }
     const r = GadgetDocSchema.safeParse(candidate);
     if (!r.success) {
       setError(
-        r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
+        ui === 'v2'
+          ? 'Check the gadget settings: the title must be 1 to 120 characters.'
+          : r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
       );
       return;
-    }
-    if (ui === 'v2') {
-      const o = v2OptionsSchema(r.data.type)?.safeParse(r.data.options);
-      if (o && !o.success) {
-        setError(
-          o.error.issues.map((i) => `${i.path.join('.') || 'options'}: ${i.message}`).join('; '),
-        );
-        return;
-      }
     }
     onSave(r.data);
   };
 
   return (
-    <Dialog open title={title} onClose={onCancel}>
+    <Dialog
+      open
+      title={title}
+      onClose={onCancel}
+      {...(ui === 'v2' ? { className: 'ed-form-dialog' } : {})}
+    >
       <form
         className="ed-form"
         onSubmit={(e) => {
@@ -275,7 +286,15 @@ function Form({
               key={`${draft.type}.${f.key}`}
               field={f}
               options={draft.options}
-              onChange={(options) => patch({ options })}
+              error={fieldErrors[f.key]}
+              onChange={(options, changed) => {
+                patch({ options });
+                const gone = new Set([f.key, ...changed]);
+                setTouched((t) => new Set([...t, ...gone]));
+                setFieldErrors((e) =>
+                  Object.fromEntries(Object.entries(e).filter(([k]) => !gone.has(k))),
+                );
+              }}
             />
           ))}
           {ui === 'v1' &&
@@ -368,20 +387,26 @@ function Form({
 function V2OptionField({
   field,
   options,
+  error,
   onChange,
 }: {
   field: V2Field;
   options: GadgetDoc['options'];
-  onChange: (options: GadgetDoc['options']) => void;
+  error: string | undefined;
+  /** The new options, and the keys that were cleared with the change. */
+  onChange: (options: GadgetDoc['options'], cleared: readonly string[]) => void;
 }) {
   const raw = getPath(options, field.key);
+  const errProp = error ? { error } : {};
   if (field.kind === 'number') {
+    const h = field.hints[String(options[field.by] ?? field.byFallback)];
     return (
-      <Field label={field.label} hint={field.hint}>
+      <Field label={field.label} {...(h ? { hint: h.hint } : {})} {...errProp}>
         <TextInput
           type="number"
           step="any"
           value={typeof raw === 'number' ? raw : ''}
+          {...(h ? { placeholder: h.placeholder } : {})}
           onChange={(e) =>
             onChange(
               setPath(
@@ -389,6 +414,7 @@ function V2OptionField({
                 field.key,
                 e.target.value === '' ? undefined : Number(e.target.value),
               ),
+              [],
             )
           }
         />
@@ -396,15 +422,27 @@ function V2OptionField({
     );
   }
   const shown = typeof raw === 'string' ? raw : field.fallback;
+  const dw = field.disabledWhen;
+  const locked = dw ? options[dw.key] === dw.equals : false;
   return (
-    <Field label={field.label}>
-      <Select value={shown} onChange={(e) => onChange(setPath(options, field.key, e.target.value))}>
+    <Field label={field.label} {...(locked && dw ? { hint: dw.reason } : {})} {...errProp}>
+      <Select
+        value={shown}
+        disabled={locked}
+        onChange={(e) => {
+          let next = setPath(options, field.key, e.target.value);
+          for (const k of field.clears ?? []) next = setPath(next, k, undefined);
+          onChange(next, field.clears ?? []);
+        }}
+      >
         {field.choices.map((c) => (
           <option key={c.value} value={c.value}>
             {c.label}
           </option>
         ))}
-        {!field.choices.some((c) => c.value === shown) && <option value={shown}>{shown}</option>}
+        {!field.choices.some((c) => c.value === shown) && (
+          <option value={shown}>{shown} (no longer offered)</option>
+        )}
       </Select>
     </Field>
   );

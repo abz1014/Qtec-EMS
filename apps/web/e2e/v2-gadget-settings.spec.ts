@@ -58,3 +58,28 @@ test('two gadget types show different settings, and a type option changes the ca
   await page.getByRole('button', { name: 'Edit Alarm summary' }).last().click();
   await expect(page.getByRole('dialog').getByLabel('Show')).toHaveValue('comm');
 });
+
+test('switching type does not move the Gadget type select, and Apply stays visible on a phone', async ({
+  page,
+}) => {
+  await page.goto(SUMMARY);
+  await page.getByRole('button', { name: 'More actions for Plant Summary' }).click();
+  await page.getByRole('menuitem', { name: 'Copy to My Dashboards' }).click();
+  await expect(page).toHaveURL(/\/dashboards\/my\/[^/?]+/);
+  await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('New gadget').selectOption('kpi');
+  await page.getByRole('button', { name: 'Add gadget' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Add gadget' });
+  const select = dlg.getByLabel('Gadget type');
+  // the dialog opens on the desktop size, then the window is made phone sized
+  for (const size of [null, { width: 390, height: 844 }]) {
+    if (size) await page.setViewportSize(size);
+    const top = (await select.boundingBox())!.y;
+    for (const type of ['weather', 'quantity_trend', 'alarm_summary', 'kpi']) {
+      await select.selectOption(type);
+      expect(Math.abs((await select.boundingBox())!.y - top)).toBeLessThan(1);
+      await expect(dlg.getByRole('button', { name: 'Apply' })).toBeInViewport();
+    }
+  }
+});
