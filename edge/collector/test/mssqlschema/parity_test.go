@@ -30,7 +30,7 @@ func TestFrozenParityDiff(t *testing.T) {
 
 // Needs no database: the SQL Server migration folder must not grow past the frozen version (OD-09).
 func TestMSSQLMigrationsFrozen(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "db", "mssql", "migrations")
+	dir := filepath.Join("..", "..", "..", "..", "db", "mssql", "migrations")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
