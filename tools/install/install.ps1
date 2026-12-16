@@ -32,6 +32,11 @@
   "collector.exe validate". Without it the collector files are installed but the collector service is not.
 .PARAMETER ApiSettings
   Extra API settings as a hashtable, written to config\api.env, for example @{ API_PORT = '3001' }.
+.PARAMETER BackupDir
+  Folder for the database dump taken before anything changes, when the database already holds data (a repair or a
+  different release over an existing install). Required in that case, unless -NoBackup.
+.PARAMETER NoBackup
+  You have your own, checked backup: do not take one. (A different release is better installed with upgrade.ps1.)
 .PARAMETER SkipDatabase
   Do not touch the database (files and services only).
 .PARAMETER SkipServices
@@ -50,17 +55,20 @@
 param(
     [string]$ReleaseDir,
     [string]$InstallRoot = (Join-Path $env:ProgramData 'QtecEMS'),
-    [string]$PgHost = '127.0.0.1',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,252}$')][string]$PgHost = '127.0.0.1',
     [ValidateRange(1, 65535)][int]$PgPort = 5432,
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z_][A-Za-z0-9_]{0,62}$')][string]$DbName,
     [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]{0,62}$')][string]$DbUser = 'ems',
-    [string]$AdminUser = 'postgres',
+    [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]{0,62}$')][string]$AdminUser = 'postgres',
     [string]$AdminPasswordFile,
     [string]$DbPasswordFile,
     [string]$NodePath,
     [ValidateRange(1, 65535)][int]$ApiPort = 3000,
     [hashtable]$ApiSettings = @{},
     [string]$CollectorConfig,
+    [string]$BackupDir,
+    [ValidateRange(1, 100000)][int]$KeepBackups = 14,
+    [switch]$NoBackup,
     [switch]$SkipDatabase,
     [switch]$SkipServices,
     [switch]$NoStart,
@@ -86,13 +94,17 @@ try {
     $ReleaseDir = (Resolve-Path -LiteralPath $ReleaseDir).Path
     $Root = [IO.Path]::GetFullPath($InstallRoot)
     $LogDir = Join-Path $Root 'logs'
+    Write-Host "Q-Tech EMS installer  (WhatIf=$WhatIfPreference)"
+    Write-Host "Release: $ReleaseDir   Install root: $Root"
+    # The root is under ProgramData, where users can create folders: every folder is created locked, an existing one
+    # is checked (owner, entries) before anything is put in it. This must come before the first file is written.
+    Write-Head 'Folders'
+    Initialize-InstallLayout $Root -Force:$RepairAcl
+    Set-Result 'Folders' 'ok (created locked or checked)'
     if (-not $WhatIfPreference) {
-        $null = New-Item -ItemType Directory -Force -Path $LogDir
         $logFile = Join-Path $LogDir ("install-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $null = Start-Transcript -Path $logFile -Force; $transcriptOn = $true
     }
-    Write-Host "Q-Tech EMS installer  (WhatIf=$WhatIfPreference)"
-    Write-Host "Release: $ReleaseDir   Install root: $Root"
 
     # ------------------------------------------------------------ Prerequisites
     Write-Head 'Prerequisites'
@@ -128,19 +140,6 @@ try {
     if ($CollectorConfig -and -not (Test-Path -LiteralPath $CollectorConfig)) { throw "collector config not found: $CollectorConfig" }
     Set-Result 'Prerequisites' 'ok'
 
-    # ------------------------------------------------------------------ Folders
-    Write-Head 'Folders'
-    foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous') {
-        $p = Join-Path $Root $d
-        if (-not (Test-Path $p)) {
-            Invoke-Act "create folder $p" { $null = New-Item -ItemType Directory -Force -Path $p }
-            # lock a new folder at once, before anything is put in it
-            if (-not $WhatIfPreference) { Set-InstallRootAcls $Root }
-        }
-    }
-    if ($RepairAcl) { Set-InstallRootAcls $Root -Force }
-    Set-Result 'Folders' 'ok'
-
     # ----------------------------------------------------------------- Database
     $secretFile = Join-Path $Root 'secrets\db-password.txt'
     if ($SkipDatabase) {
@@ -158,6 +157,24 @@ try {
         if ($spl -notmatch 'timescaledb') { throw "timescaledb is not in shared_preload_libraries (now: '$spl'). Add it to postgresql.conf and restart PostgreSQL." }
         Write-Info "TimescaleDB $ts available and preloaded"
 
+        # An existing database with data: stop the services and take the D-2 backup BEFORE anything changes.
+        $dbExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_database WHERE datname=$(ConvertTo-SqlLiteral $DbName);") -eq '1'
+        $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
+        if ($hasData) {
+            Write-Info "database $DbName already holds data"
+            if (-not $BackupDir -and -not $NoBackup) { throw "database $DbName already holds data: pass -BackupDir <folder> for the backup taken first (or -NoBackup if you have your own checked backup). For a new release use upgrade.ps1." }
+            Stop-EmsServices
+            if ($BackupDir) {
+                Invoke-Act "back up $DbName into $BackupDir before changing anything (db\scripts\backup.ps1)" {
+                    $env:PGPASSWORD = $adminPw
+                    try {
+                        & (Join-Path $ReleaseDir 'db\scripts\backup.ps1') -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Dir $BackupDir -Keep $KeepBackups
+                        if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "backup.ps1 failed (exit $LASTEXITCODE)" }
+                    } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+                }
+            }
+        }
+
         # application password: given now, or already stored from an earlier run
         $haveStored = Test-Path -LiteralPath $secretFile
         if ($WhatIfPreference -and -not $DbPasswordFile -and -not $haveStored) {
@@ -174,12 +191,12 @@ try {
         if (-not $roleExists) {
             Invoke-Act "create login role $DbUser" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
-                    -Sql "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);"
+                    -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
             }
         } elseif ($DbPasswordFile -or -not $haveStored) {
             Invoke-Act "set the password of login role $DbUser" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
-                    -Sql "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);"
+                    -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
             }
         } else { Write-Info "login role $DbUser exists" }
 
@@ -193,7 +210,6 @@ GRANT ems_app_rw TO $uq;
 "@
         }
 
-        $dbExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_database WHERE datname=$(ConvertTo-SqlLiteral $DbName);") -eq '1'
         if (-not $dbExists) {
             Invoke-Act "create database $DbName owned by $DbUser" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "CREATE DATABASE $(ConvertTo-SqlIdent $DbName) OWNER $uq;"
@@ -224,6 +240,7 @@ GRANT ems_app_rw TO $uq;
         if ($WhatIfPreference) {
             Write-Host "  [WHATIF] would: apply pending migrations from $ReleaseDir\db\migrations to $DbName (as $DbUser)" -ForegroundColor Yellow
         } else {
+            Stop-EmsServices   # never migrate under running services
             Write-Info 'applying pending migrations (up)'
             $env:PGPASSWORD = $dbPw
             try { & $mig -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
@@ -233,13 +250,8 @@ GRANT ems_app_rw TO $uq;
 
     # -------------------------------------------------------------------- Files
     Write-Head 'Files'
-    $svcNames = @($script:CollectorService, $script:ApiService)
-    $running = @($svcNames | Where-Object { $s = Get-Service -Name $_ -ErrorAction SilentlyContinue; $s -and $s.Status -ne 'Stopped' })
-    foreach ($n in $running) {
-        Invoke-Act "stop service $n (the API needs up to about 35 s to finish)" { Stop-ServiceWait $n 90 }
-    }
+    Stop-EmsServices
     Install-ReleaseFiles $ReleaseDir $Root
-    Set-InstallRootAcls $Root
     Set-Result 'Files' "release $($info.version)"
 
     # ------------------------------------------------------------------- Config
@@ -264,7 +276,7 @@ GRANT ems_app_rw TO $uq;
     $siteYaml = Join-Path $Root 'config\site.yaml'
     if ($CollectorConfig) {
         $src = (Resolve-Path -LiteralPath $CollectorConfig).Path
-        if (-not (Test-Path $siteYaml) -or ((Get-FileHash $src).Hash -ne (Get-FileHash $siteYaml).Hash)) {
+        if (-not (Test-Path $siteYaml) -or (-not (Test-SameFile $src $siteYaml))) {
             Invoke-Act "copy the collector config to $siteYaml" { Copy-Item -LiteralPath $src -Destination $siteYaml -Force; Set-InstallAcl $siteYaml 'Private' }
         }
     }
@@ -289,7 +301,9 @@ GRANT ems_app_rw TO $uq;
                     $s = Get-Service -Name $n -ErrorAction SilentlyContinue
                     if ($s -and $s.Status -ne 'Running') { Invoke-Act "start service $n" { Start-Service -Name $n } }
                 }
-                $okApi = Wait-HttpOk "http://127.0.0.1:$ApiPort/api/v1/health" 90
+                $live = if (Test-Path $envFile) { Read-EnvFile $envFile } else { $settings }
+                $healthUrl = Get-ApiHealthUrl $live "$ApiPort"
+                $okApi = Wait-HttpOk $healthUrl 90
                 Write-Info "API health: $(if ($okApi) { 'ok' } else { 'NOT OK (see logs\api.log)' })"
                 if (-not $okApi) { throw "the API did not become healthy; see $Root\logs\api.log" }
                 if (Get-Service -Name $script:CollectorService -ErrorAction SilentlyContinue) {
@@ -311,7 +325,7 @@ GRANT ems_app_rw TO $uq;
     elseif ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
     else {
         Write-Host "  Install root : $Root"
-        Write-Host "  Web + API    : http://127.0.0.1:$ApiPort/   (health: /api/v1/health)"
+        Write-Host "  Web + API    : $((Get-ApiHealthUrl $(if (Test-Path $envFile) { Read-EnvFile $envFile } else { $settings }) "$ApiPort") -replace '/api/v1/health$', '/')   (health: /api/v1/health)"
         Write-Host ('  Next         : create the first administrator:  & "{0}" users add <name> --role admin' -f (Join-Path $Root 'bin\ems-cli.ps1'))
         Write-Host '                 then follow docs\ops\install.md (backup task, meters, remote access).'
     }

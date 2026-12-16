@@ -104,3 +104,110 @@ Describe 'scripts refuse unsafe use' {
         $out | Should Match 'ConfirmRemoveData'
     }
 }
+
+Describe 'trusted folder check (review: privilege escalation through the install root)' {
+    $adm = New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)
+    $sys = New-Object Security.Principal.SecurityIdentifier($script:SidSystem)
+    $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
+    $every = New-Object Security.Principal.SecurityIdentifier('S-1-1-0')
+    $someone = New-Object Security.Principal.SecurityIdentifier('S-1-5-21-1-2-3-1001')
+    $creator = New-Object Security.Principal.SecurityIdentifier($script:SidCreatorOwner)
+    function New-Sec($owner, $rules) {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner($owner)
+        $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        foreach ($r in $rules) {
+            $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($r[0], [Security.AccessControl.FileSystemRights]$r[1], $inh, 'None', 'Allow')))
+        }
+        return $s
+    }
+    It 'accepts what the installer creates (Administrators own it, Users only read)' {
+        $s = New-Sec $adm @(@($sys, 'FullControl'), @($adm, 'FullControl'), @($usr, 'ReadAndExecute, Synchronize'))
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    It 'refuses a folder owned by an ordinary account (it could hold planted files)' {
+        $s = New-Sec $someone @(@($sys, 'FullControl'), @($adm, 'FullControl'))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is S-1-5-21'
+    }
+    It 'flags write rights for Users, Everyone or any other account, even when Administrators own it' {
+        foreach ($who in $usr, $every, $someone) {
+            foreach ($right in 'FullControl', 'Modify', 'Write', 'WriteData', 'AppendData', 'Delete', 'ChangePermissions', 'TakeOwnership') {
+                $s = New-Sec $adm @(@($sys, 'FullControl'), @($who, $right))
+                (@(Get-AclTrustProblems $s) -join ';') | Should Match 'write rights'
+            }
+        }
+    }
+    It 'allows CREATOR OWNER entries and read-only entries for others' {
+        $s = New-Sec $sys @(@($sys, 'FullControl'), @($creator, 'FullControl'), @($every, 'ReadAndExecute, Synchronize'))
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    It 'reports owner and entries together' {
+        $s = New-Sec $someone @(, @($every, 'FullControl'))
+        @(Get-AclTrustProblems $s).Count | Should Be 2
+    }
+}
+
+Describe 'folders are created locked' {
+    $base = Join-Path $env:TEMP ("d1-lock-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    It 'a Private folder has a protected ACL without Users or Everyone' {
+        $p = Join-Path $base 'priv'
+        New-LockedFolder -Path $p -Mode Private -SkipOwner
+        Test-AclPrivate $p | Should Be $true
+        @(Get-FolderTrustProblems $p | Where-Object { $_ -notlike 'owner*' }).Count | Should Be 0
+    }
+    It 'a Program folder lets Users read but not write' {
+        $p = Join-Path $base 'prog'
+        New-LockedFolder -Path $p -Mode Program -SkipOwner
+        Test-AclPrivate $p | Should Be $false
+        @(Get-FolderTrustProblems $p | Where-Object { $_ -notlike 'owner*' }).Count | Should Be 0
+    }
+    It 'Initialize-InstallLayout under -WhatIf creates nothing' {
+        $root = Join-Path $base 'root'
+        $WhatIfPreference = $true
+        try { Initialize-InstallLayout $root -SkipOwner } finally { $WhatIfPreference = $false }
+        Test-Path $root | Should Be $false
+    }
+    It 'Initialize-InstallLayout refuses an existing folder that someone else owns' {
+        $root = Join-Path $base 'taken'
+        $null = New-Item -ItemType Directory -Path $root
+        Mock Get-FolderTrustProblems { @('owner is S-1-5-21-1-2-3-1001, not SYSTEM or Administrators') }
+        { Initialize-InstallLayout $root -SkipOwner } | Should Throw 'refusing to use'
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'hashing, health address and SQL safety' {
+    It 'Get-Sha256Hex matches Get-FileHash' {
+        $f = Join-Path $env:TEMP ("d1-h-{0}.bin" -f [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllBytes($f, [byte[]](1..200))
+            Get-Sha256Hex $f | Should Be (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+        } finally { Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+    It 'Get-Sha256Hex still works under -WhatIf' {
+        $f = Join-Path $env:TEMP ("d1-h-{0}.bin" -f [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllBytes($f, [byte[]](1..10))
+            $WhatIfPreference = $true
+            (Get-Sha256Hex $f).Length | Should Be 64
+        } finally { $WhatIfPreference = $false; Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+    It 'builds the health address from the API settings' {
+        Get-ApiHealthUrl @{} '3000' | Should Be 'http://127.0.0.1:3000/api/v1/health'
+        Get-ApiHealthUrl @{ API_PORT = '3399'; API_HOST = '0.0.0.0' } '3000' | Should Be 'http://127.0.0.1:3399/api/v1/health'
+        Get-ApiHealthUrl @{ API_HOST = '10.1.2.3'; TLS_CERT_FILE = 'C:\c.pem' } '3000' | Should Be 'https://10.1.2.3:3000/api/v1/health'
+        Get-ApiHealthUrl @{ API_HOST = '::1' } '3000' | Should Be 'http://[::1]:3000/api/v1/health'
+        Get-ApiHealthUrl @{ TLS_OFFLOAD = '1' } '3000' | Should Be 'http://127.0.0.1:3000/api/v1/health'
+    }
+    It 'refuses a host or user name with a space, quote or leading dash' {
+        foreach ($h in 'a b', '-x', 'h"x', 'h;calc') {
+            { Invoke-PsqlSql -Psql 'x' -HostName $h -Port 1 -User 'u' -Db 'd' -Sql 'SELECT 1' } | Should Throw 'invalid database host'
+        }
+        { Invoke-PsqlSql -Psql 'x' -HostName 'h' -Port 1 -User 'u" -c' -Db 'd' -Sql 'SELECT 1' } | Should Throw 'invalid database name'
+    }
+    It 'keeps password SQL out of the server log' {
+        $script:QuietSql | Should Match "log_statement = 'none'"
+        $script:QuietSql | Should Match "log_min_error_statement = 'panic'"
+    }
+}

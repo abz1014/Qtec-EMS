@@ -70,12 +70,28 @@ function Hide-Secret([string]$Text, [string[]]$Secrets) {
     return $Text
 }
 
+# ------------------------------------------------------------------ hashing
+# SHA-256 computed directly (Get-FileHash returns nothing under -WhatIf in Windows PowerShell 5.1). Upper-case hex.
+function Get-Sha256Hex([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $fs = [IO.File]::OpenRead($Path)
+        try { $bytes = $sha.ComputeHash($fs) } finally { $fs.Dispose() }
+    } finally { $sha.Dispose() }
+    return ([BitConverter]::ToString($bytes) -replace '-', '')
+}
+
+function Test-SameFile([string]$A, [string]$B) {
+    if (-not ((Test-Path -LiteralPath $A) -and (Test-Path -LiteralPath $B))) { return $false }
+    return (Get-Sha256Hex $A) -eq (Get-Sha256Hex $B)
+}
+
 # ---------------------------------------------------------------- ACL helpers
 # Folders and files are locked with icacls and well-known SIDs (works on any Windows language).
 #   Private  : SYSTEM read, Administrators full, nobody else  (config, secrets, logs, buffer)
 #   Program  : SYSTEM full, Administrators full, Users read+execute (program files)
 function Set-InstallAcl {
-    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode, [switch]$Recurse)
     $isDir = Test-Path -LiteralPath $Path -PathType Container
     $inh = if ($isDir) { '(OI)(CI)' } else { '' }
     if ($Mode -eq 'Private') {
@@ -83,7 +99,9 @@ function Set-InstallAcl {
     } else {
         $grants = @("*$($script:SidSystem):${inh}F", "*$($script:SidAdmins):${inh}F", "*$($script:SidUsers):${inh}RX")
     }
-    $null = Invoke-Native 'icacls.exe' (@($Path, '/inheritance:r', '/grant:r') + $grants) -Fail
+    $a = @($Path, '/inheritance:r', '/grant:r') + $grants
+    if ($Recurse -and $isDir) { $a += @('/T', '/C', '/Q') }
+    $null = Invoke-Native 'icacls.exe' $a -Fail
 }
 
 # True when the folder/file has inheritance removed and no broad group (Users, Everyone, Authenticated Users)
@@ -155,6 +173,9 @@ function Invoke-PsqlSql {
         [string]$Psql, [string]$HostName, [int]$Port, [string]$User, [string]$Db,
         [string]$Password, [string]$Sql, [string[]]$Hide = @()
     )
+    # these values go into a command line: allow only plain names and addresses (no spaces, quotes, leading dash)
+    if ($HostName -notmatch '^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,252}$') { throw "invalid database host name: $HostName" }
+    foreach ($n in $User, $Db) { if ($n -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,62}$') { throw "invalid database name or user: $n" } }
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $Psql
     $psi.Arguments = "-h $HostName -p $Port -U $User -d $Db -X -A -t -w -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f -"
@@ -178,6 +199,9 @@ function Invoke-PsqlSql {
     }
     return $out
 }
+
+# First lines of any SQL that carries a password: keep it out of the server log (needs a superuser session).
+$script:QuietSql = "SET log_statement = 'none'; SET log_min_error_statement = 'panic'; SET log_min_duration_statement = -1;`n"
 
 # SQL string literal ('' doubled). standard_conforming_strings is on by default, so nothing else needs escaping.
 function ConvertTo-SqlLiteral([string]$Value) { return "'" + $Value.Replace("'", "''") + "'" }
@@ -207,7 +231,7 @@ function Test-ReleaseFolder([string]$Dir) {
         if ($line -notmatch '^([0-9a-fA-F]{64})  (.+)$') { continue }
         $f = Join-Path $Dir $Matches[2]
         if (-not (Test-Path -LiteralPath $f)) { $problems += "listed but missing: $($Matches[2])"; continue }
-        if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $Matches[1].ToUpper()) { $problems += "changed: $($Matches[2])" }
+        if ((Get-Sha256Hex $f) -ne $Matches[1].ToUpper()) { $problems += "changed: $($Matches[2])" }
     }
     return $problems
 }
@@ -229,6 +253,16 @@ function Get-ServiceImagePath([string]$Name) {
     return "$((Get-ItemProperty $k).ImagePath)" -replace '"', ''
 }
 
+# Stops the EMS services that are running (collector first, then the API). Safe to call again.
+function Stop-EmsServices {
+    foreach ($n in @($script:CollectorService, $script:ApiService)) {
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if ($s -and $s.Status -ne 'Stopped') {
+            Invoke-Act "stop service $n (the API needs up to about 40 s to finish)" { Stop-ServiceWait $n 90 }
+        }
+    }
+}
+
 function Stop-ServiceWait([string]$Name, [int]$Seconds) {
     $s = Get-Service -Name $Name -ErrorAction SilentlyContinue
     if (-not $s -or $s.Status -eq 'Stopped') { return }
@@ -236,7 +270,29 @@ function Stop-ServiceWait([string]$Name, [int]$Seconds) {
     $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($Seconds))
 }
 
+# Where the API answers on this PC, from its settings: https when it serves TLS itself (TLS_CERT_FILE), the
+# host from API_HOST (a wildcard address means "this PC": 127.0.0.1), the port from API_PORT.
+function Get-ApiHealthUrl([System.Collections.IDictionary]$Settings, [string]$DefaultPort = '3000') {
+    $scheme = if ($Settings['TLS_CERT_FILE']) { 'https' } else { 'http' }
+    $h = "$($Settings['API_HOST'])".Trim().Trim('[', ']')
+    if (-not $h -or $h -in @('0.0.0.0', '::', 'localhost')) { $h = '127.0.0.1' }
+    if ($h.Contains(':')) { $h = "[$h]" }
+    $port = if ($Settings['API_PORT']) { $Settings['API_PORT'] } else { $DefaultPort }
+    return "${scheme}://${h}:${port}/api/v1/health"
+}
+
 function Wait-HttpOk {
+    param([string]$Url, [int]$Seconds)
+    # a local check of our own service: its certificate is for the site name, not for this address
+    $oldCb = [Net.ServicePointManager]::ServerCertificateValidationCallback
+    if ($Url.StartsWith('https')) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+    }
+    try { return (Wait-HttpOkInner $Url $Seconds) } finally { [Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCb }
+}
+
+function Wait-HttpOkInner {
     param([string]$Url, [int]$Seconds)
     $end = (Get-Date).AddSeconds($Seconds)
     $last = ''
@@ -303,7 +359,7 @@ function Install-ReleaseFiles {
     param([string]$Release, [string]$Root)
     foreach ($e in 'collector.exe', 'apihost.exe') {
         $src = Join-Path $Release "bin\$e"; $dst = Join-Path $Root "bin\$e"
-        if (-not ((Test-Path $dst) -and ((Get-FileHash $src).Hash -eq (Get-FileHash $dst).Hash))) {
+        if (-not (Test-SameFile $src $dst)) {
             Invoke-Act "copy bin\$e" { Copy-Item -LiteralPath $src -Destination $dst -Force }
         }
     }
@@ -316,21 +372,97 @@ function Install-ReleaseFiles {
     if (Test-Path $cli) { Invoke-Act 'copy bin\ems-cli.ps1' { Copy-Item -LiteralPath $cli -Destination (Join-Path $Root 'bin\ems-cli.ps1') -Force } }
 }
 
-# Sets the ACL of every part of an install root. A folder that is already protected (inheritance removed) is
-# left alone: files copied into it inherit its ACL, and re-applying it to a big node_modules tree is slow.
-# -Force applies it again everywhere (repair).
-function Set-InstallRootAcls {
-    param([string]$Root, [switch]$Force)
+# ------------------------------------------------- trusted folders (D-1 review)
+# The install root sits under ProgramData, where ordinary users may create folders. A folder that someone else
+# created or can write to must never be trusted: the services run as LocalSystem and start programs from it.
+# Rules: the OWNER is SYSTEM or Administrators (or TrustedInstaller), and no Allow entry gives a write-type right
+# to anyone else (CREATOR OWNER entries only apply to children and are allowed).
+$script:SidCreatorOwner = 'S-1-3-0'
+$script:SidTrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$script:WriteRights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+
+function ConvertTo-SidString($Identity) {
+    try { return $Identity.Translate([Security.Principal.SecurityIdentifier]).Value } catch { return "$Identity" }
+}
+
+# $Acl is a FileSystemSecurity (Get-Acl result or an in-memory DirectorySecurity, so the logic is testable).
+# Returns an array of problems; empty = trusted.
+function Get-AclTrustProblems($Acl) {
+    $problems = @()
+    $owner = ConvertTo-SidString $Acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if ($owner -notin @($script:SidSystem, $script:SidAdmins, $script:SidTrustedInstaller)) { $problems += "owner is $owner, not SYSTEM or Administrators" }
+    foreach ($r in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        $sid = $r.IdentityReference.Value
+        if ($sid -in @($script:SidSystem, $script:SidAdmins, $script:SidTrustedInstaller, $script:SidCreatorOwner)) { continue }
+        if (($r.FileSystemRights -band $script:WriteRights) -ne 0) { $problems += "$sid has write rights ($($r.FileSystemRights))" }
+    }
+    return $problems
+}
+
+function Get-FolderTrustProblems([string]$Path) { return @(Get-AclTrustProblems (Get-Acl -LiteralPath $Path)) }
+
+# Builds the protected ACL of a new install folder. Private: SYSTEM and Administrators full. Program: plus Users read+execute.
+function New-InstallSecurity {
+    param([ValidateSet('Private', 'Program')][string]$Mode, [switch]$SkipOwner)
+    $fs = [Security.AccessControl.FileSystemRights]
+    $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    $allow = [Security.AccessControl.AccessControlType]::Allow
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    $sys = New-Object Security.Principal.SecurityIdentifier($script:SidSystem)
+    $adm = New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)
+    $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sys, $fs::FullControl, $inh, $none, $allow)))
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($adm, $fs::FullControl, $inh, $none, $allow)))
+    if ($Mode -eq 'Program') { $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, [Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize', $inh, $none, $allow))) }
+    if (-not $SkipOwner) { $sec.SetOwner($adm) }
+    return $sec
+}
+
+# Creates a folder that is locked from its first moment (the protected ACL is part of the create call, so there
+# is no time in which it inherits the open ProgramData ACL). The parent folder must exist.
+function New-LockedFolder {
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode, [switch]$SkipOwner)
+    $parent = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Force -Path $parent }
+    $sec = New-InstallSecurity -Mode $Mode -SkipOwner:$SkipOwner
+    $di = New-Object IO.DirectoryInfo($Path)
+    $di.Create($sec)
+}
+
+# Makes sure every folder of the install root exists and can be trusted.
+#  - missing: created locked (root: Program mode, so users can read the program files)
+#  - existing, owner not SYSTEM/Administrators: REFUSED (someone else created it; its content cannot be trusted)
+#  - existing, owner fine but entries too open: locked again, recursively
+#  - -Force: lock again everywhere
+function Initialize-InstallLayout {
+    param([string]$Root, [switch]$Force, [switch]$SkipOwner)
     $plan = @(
+        @{ D = ''; M = 'Program' },
         @{ D = 'bin'; M = 'Program' }, @{ D = 'api'; M = 'Program' }, @{ D = 'web'; M = 'Program' }, @{ D = 'db'; M = 'Program' },
         @{ D = 'templates'; M = 'Program' }, @{ D = 'previous'; M = 'Program' },
         @{ D = 'config'; M = 'Private' }, @{ D = 'secrets'; M = 'Private' }, @{ D = 'data'; M = 'Private' }, @{ D = 'logs'; M = 'Private' }
     )
     foreach ($x in $plan) {
-        $p = Join-Path $Root $x.D
-        if (-not (Test-Path $p)) { continue }
-        if (-not $Force -and (Get-Acl -LiteralPath $p).AreAccessRulesProtected) { continue }
+        $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
         $m = $x.M
-        Invoke-Act "ACL $($x.D) ($m)" { Set-InstallAcl $p $m }
+        if (-not (Test-Path -LiteralPath $p)) {
+            Invoke-Act "create locked folder $p ($m)" { New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner }
+            continue
+        }
+        $probs = @(Get-FolderTrustProblems $p)
+        $ownerBad = @($probs | Where-Object { $_ -like 'owner is*' }).Count -gt 0
+        if ($ownerBad) {
+            throw "refusing to use $p : $($probs -join '; '). Another account created this folder, so its content cannot be trusted. Inspect it, and as Administrator remove it or take ownership, then run again."
+        }
+        $needs = ($probs.Count -gt 0) -or $Force -or ($m -eq 'Private' -and -not (Test-AclPrivate $p))
+        if ($needs) {
+            Invoke-Act "lock $p ($m)$(if ($probs.Count) { ': ' + ($probs -join '; ') })" {
+                Set-InstallAcl $p $m -Recurse
+                if (-not $SkipOwner) { $null = Invoke-Native 'icacls.exe' @($p, '/setowner', "*$($script:SidAdmins)", '/T', '/C', '/Q') -Fail }
+            }
+        }
     }
 }

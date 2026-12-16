@@ -30,6 +30,10 @@ Windows services (both start at boot, restart 10 seconds after a failure, run as
 | `QtechEmsApi` ("Q-Tech EMS API") | `bin\apihost.exe` starts `node api\dist\main.js` | `http://127.0.0.1:3000/api/v1/health` (port = `-ApiPort`) |
 | `QtechEmsCollector` | `bin\collector.exe` | `http://127.0.0.1:9108/healthz` |
 
+### Who may touch the install folder
+
+The install root is under `ProgramData`, where ordinary users can create folders. The services run as LocalSystem and start programs from it, so the installer never trusts a folder it did not make: a missing folder is created already locked (owner Administrators; SYSTEM and Administrators full; Users read-only on program folders, no access on `config`, `secrets`, `data`, `logs`); an existing folder is **refused** if its owner is not SYSTEM or Administrators (someone else may have put files in it); if only the permissions are too open it is locked again. The upgrade locks the new empty folders before it copies anything in. If the installer refuses a folder, inspect it, then as Administrator remove it or take ownership of it, and run again.
+
 ### How the API service works
 
 Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program in this repo, `edge/collector/cmd/apihost`, built with libraries the collector already uses) is the service. It starts `node main.js` with the settings of `config\api.env`, adds the database password from `secrets\db-password.txt` in memory only, and writes everything the API prints to `logs\api.log` (rotates at 50 MB, keeps 5 files, like the collector log). To stop, it closes the standard input of the API; the API sees that and shuts down by itself (alarm engine finishes, database connections close). It waits up to 40 seconds (never less than 35) and only then ends the process. If the API process ends by itself, the service fails and Windows restarts it after 10 seconds.
@@ -57,7 +61,7 @@ On the site PC:
 
 Open PowerShell **as Administrator** in the release folder.
 
-1. Preview. Nothing is changed (`-WhatIf` still reads the PC and the database server, and asks for the PostgreSQL administrator password):
+1. Preview. Nothing is changed (`-WhatIf` still reads the PC and the database server, and asks for the PostgreSQL administrator password; it also checks the install folders, which is why a folder created by another account makes even the preview stop):
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
@@ -71,7 +75,7 @@ Open PowerShell **as Administrator** in the release folder.
        -AdminPasswordFile C:\secure\pgadmin.txt -DbPasswordFile C:\secure\emsapp.txt
    ```
 
-   Leave out the two `-...PasswordFile` options to be asked. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
+   Leave out the two `-...PasswordFile` options to be asked. If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
 
    What it does, in order: checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
 
@@ -113,14 +117,14 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
 ## Upgrade
 
 1. Copy the new release folder to the PC. Do not unpack it over the install folder.
-2. Preview, then run, as Administrator (needs a folder for the pre-upgrade backup):
+2. Preview, then run, as Administrator (needs a folder for the pre-upgrade backup; the preview reads `config\api.env`, which only Administrators can read, so run it elevated for a full preview):
 
    ```powershell
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems -WhatIf
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems
    ```
 
-   Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
+   Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
 3. If a check fails, the script puts the old program files back and starts them. **The database is not rolled back**: a migration that already ran stays. If a release with migrations must be reversed, restore the backup taken in step 2 of the upgrade as in [../runbooks/restoring-from-backup.md](../runbooks/restoring-from-backup.md), with the developer's agreement. Read [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md) before a release that has migrations (the owner approves those first).
 
 ## Uninstall
@@ -148,4 +152,4 @@ The database and the nightly backup task are never removed by the script. To rem
 
 ## What this first part does not do
 
-See the pull request for the list of what waits for the owner and what is left for the next part. In short: no IIS, no TLS certificate or remote access set-up, no custom service account, no installing of PostgreSQL, TimescaleDB or Node.js, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service.
+See the pull request for the list of what waits for the owner and what is left for the next part. In short: no IIS, no TLS certificate or remote access set-up, no custom service account, no installing of PostgreSQL, TimescaleDB or Node.js, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service. Open questions for the owner (one login or separate logins for migrations, API and collector; default retention numbers; install refusing a different release) are listed in the pull request.
