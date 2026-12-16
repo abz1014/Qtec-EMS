@@ -80,6 +80,7 @@ describe('BalanceService numbers', () => {
     rows: EnergyRecord[],
     unitOf: (d: string) => string = () => 'Wh',
     disabled: string[] = [],
+    latestRows: unknown[] = [],
   ) => {
     const hist = {
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
@@ -93,6 +94,7 @@ describe('BalanceService numbers', () => {
             is_counter: true,
           })),
       energy: async () => rows,
+      latest: async () => latestRows,
       listDevices: async () => disabled.map((id) => ({ id, name: id, enabled: false })),
     } as unknown as HistoryRepository;
     const repo = {
@@ -175,11 +177,44 @@ describe('BalanceService numbers', () => {
     expect(noInc.summary).toMatchObject({ quality: 'missing', coveredBuckets: 0, totalBuckets: 1 });
   });
 
+  it('B-2: a child without data gives a dash remainder and a coverage note, never an inflated number', async () => {
+    // d-m has no data; the incomer is 100 and the other children 90, so the old remainder would have been 10
+    const now = Date.now();
+    const good = (device_id: string) => ({
+      device_id,
+      key: 'e_act_del',
+      quality: 0,
+      time: new Date(now),
+    });
+    const rows = [rec(1, T0, 100_000), rec(2, T0, 40_000), rec(3, T0, 25_000), rec(4, T0, 25_000)];
+    const r = await make(rows, () => 'Wh', [], [good('d-inc'), good('d-m')]).balance('plant', q);
+    expect(r.series[0]).toMatchObject({ childrenKwh: 90, residualKwh: null, residualPct: null });
+    expect(r.summary).toMatchObject({ residualKwh: null, residualPct: null });
+    expect(r.coverage).toMatchObject({ expected: 5, withData: 4 });
+    // d-m reports good readings now, so it is online: it has no data in the period
+    expect(r.coverage?.missing).toEqual([{ name: 'M', reason: 'no_data' }]);
+    const lost = await make(rows, () => 'Wh', [], []).balance('plant', q);
+    expect(lost.coverage?.missing).toEqual([{ name: 'M', reason: 'communication_lost' }]);
+  });
+
+  it('B-2: no note and a real remainder when every meter has data', async () => {
+    const r = await make([
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ]).balance('plant', q);
+    expect(r.coverage).toEqual({ expected: 5, withData: 5, missing: [] });
+    expect(r.summary.residualKwh).toBe(5);
+  });
+
   it('warns about unsupported units; accepts kWh counters', async () => {
     const r = await make([rec(1, T0, 10), rec(2, T0, 4)], (d) =>
       d === 'd-inc' || d === 'd-a1' ? 'kWh' : 'MWh',
     ).balance('plant', q);
-    expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: 60 });
+    // area-2 (MWh) is left out: a measured child without data means no remainder, not an inflated 60 % (B-2)
+    expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: null });
     expect(r.warnings.join('|')).toContain('unsupported unit "MWh"');
     expect(r.warnings.join('|')).toContain('of device "d-y" has unsupported unit');
   });

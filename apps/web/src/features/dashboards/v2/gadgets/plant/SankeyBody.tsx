@@ -5,6 +5,7 @@ import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
 import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { CoverageNote } from '@/shared/ui';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -102,6 +103,12 @@ export function SankeyBody(props: V2GadgetProps) {
           <div>Meters: {flow.devices.map((d) => `${d.label} ${num(d.kwh)} kWh`).join('; ')}.</div>
         )}
         {flow.skipped.length > 0 && <div>No readings: {flow.skipped.join(', ')}.</div>}
+        <CoverageNote coverage={flow.coverage} className="pl-cov" />
+        {flow.coverage && flow.inc !== null && (
+          <div>
+            {flow.rootName} {num(flow.inc)} kWh; unmetered / losses —.
+          </div>
+        )}
         {flow.inc !== null && flow.loss !== null ? (
           <>
             <b>

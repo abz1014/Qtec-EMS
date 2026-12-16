@@ -276,6 +276,15 @@ describe('toBalanceData', () => {
     },
     warnings: ['one interval incomplete'],
   };
+  it('B-2: carries the coverage so the tile can name the missing meter', () => {
+    const coverage = {
+      expected: 2,
+      withData: 1,
+      missing: [{ name: 'C', reason: 'no_data' as const }],
+    };
+    expect(toBalanceData({ ...bal, coverage }).coverage).toEqual(coverage);
+    expect(toBalanceData(bal).coverage).toBeNull();
+  });
   it('carries the summary, the quality and the warnings', () => {
     expect(toBalanceData(bal)).toMatchObject({
       residualPct: 10,

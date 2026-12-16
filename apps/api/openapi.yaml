@@ -864,8 +864,12 @@ paths:
         buckets, counter-reset and gap handling as /energy) and its `total` in kWh (`unit`).
         `nodes` is hierarchy-aware: a meter flagged Total under a node is that node's amount (a
         reference, never added to its siblings); `unmeteredTotal` is that Total minus the sum of the
-        other children (the Energy balance residual). A node without a Total meter is the sum of its
-        measured children. With `deviceId` the call is device-only and `nodes` is empty. Type:
+        other children (the Energy balance residual); it is null when the Total or any child has no
+        data, never an inflated number. `coverage` / `unmeteredCoverage` say how many of the meters behind
+        the total or the remainder have data and name the missing ones with the reason
+        (`communication_lost`, `no_data`); retired meters are never counted or listed. A node without a
+        Total meter is the sum of its measured children. With `deviceId` the call is device-only and
+        `nodes` is empty. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -894,7 +898,9 @@ paths:
         meter itself; a child without a total meter counts as the sum of what is metered below it).
         Computed from the counter tag `tagKey` (default `e_act_del`, Wh or kWh) with the same buckets
         as /energy. `residualPct` is (incomer - children) / incomer * 100. `quality` is `good`,
-        `partial` (a contributor missing or incomplete) or `missing` (no residual). Retired
+        `partial` (a contributor missing or incomplete) or `missing` (no residual). A bucket with a
+        measured child that has no data has no residual (never an inflated one), and `coverage` names
+        the meters without data; the summary residual is then null. Retired
         (disabled) devices are never counted, past periods included (owner decision 2026-12-04). Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id

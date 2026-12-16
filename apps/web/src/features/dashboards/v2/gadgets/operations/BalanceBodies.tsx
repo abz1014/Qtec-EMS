@@ -6,6 +6,7 @@ import { api } from '@/shared/api/client';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
+import { CoverageNote } from '@/shared/ui';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
 import { areaRow, buildBalance, type AreaRow } from './model';
@@ -99,8 +100,11 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
         {model.incomerName} {kwhCell(model.incomerKwh)} kWh − areas {kwhCell(model.childrenKwh)} kWh
         ={' '}
         <b>
-          {kwhCell(loss)} kWh loss ({fmtNumber(model.lossPctTotal, 1)} %)
+          {loss === null
+            ? 'loss —'
+            : `${kwhCell(loss)} kWh loss (${fmtNumber(model.lossPctTotal, 1)} %)`}
         </b>
+        <CoverageNote coverage={model.coverage} className="op-cov" />
       </div>
       <div className="op-bal-chart">
         <Fill
@@ -162,6 +166,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       children: top.data.summary.childrenKwh,
       loss: top.data.summary.residualKwh,
       name: top.data.incomer?.name ?? 'Incomer',
+      coverage: top.data.coverage ?? null,
     };
   }, [top.data, kids, subs]);
   useBodyCsv(
@@ -246,6 +251,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <tr key={r.id}>
               <td>
                 <b>{r.name}</b>
+                <CoverageNote coverage={r.coverage} className="op-cov" />
               </td>
               <td className="op-n">{r.meters}</td>
               <td className="op-n">{kwhCell(r.sumKwh)}</td>
@@ -263,7 +269,10 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td className="op-n">{fmtNumber(pct(table.children), 1)}</td>
           </tr>
           <tr className="op-loss">
-            <td>Unmetered / losses</td>
+            <td>
+              Unmetered / losses
+              <CoverageNote coverage={table.coverage} className="op-cov" />
+            </td>
             <td />
             <td />
             <td className="op-n">{kwhCell(table.loss)}</td>

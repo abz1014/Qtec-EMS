@@ -1,4 +1,9 @@
-import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import {
+  buildCoverage,
+  coverageNote,
+  type ReportModel,
+  type ReportParams,
+} from '@qtech-ems/contracts';
 import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
   abortable,
@@ -58,6 +63,15 @@ async function build(
         ),
       ),
     );
+    // B-2: a meter with no energy at all in the period is named next to the total (the report has no live link state)
+    const coverage = buildCoverage(
+      ids.map((id, k) => ({
+        name: snap.devices.find((d) => d.id === id)?.name ?? id,
+        hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
+      })),
+    );
+    const covNote = coverageNote(coverage);
+    if (covNote) notes.push(`The total is partial: ${covNote}.`);
     for (const r of results) {
       for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
       const d = r.device;

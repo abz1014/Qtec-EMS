@@ -231,6 +231,16 @@ describe('Area Energy Ranking', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
+  it('B-2: a meter without data is named next to the total and the loss is a dash, not inflated', async () => {
+    const h = serve({ totals: { inc: 1000, a1: 300, a2: 200 } });
+    renderBody(RankingBody, { type: 'ranking', title: 'R', period: 'last_7d' }, h);
+    expect(await screen.findByText(/Total: 500 kWh/)).toBeInTheDocument();
+    const note = await screen.findByTestId('coverage-note');
+    expect(note.textContent).toMatch(/^data from \d+ of \d+ meters? \(.+\)$/);
+    expect(note.textContent).toContain('B one');
+    expect(screen.getByText(/unmetered \/ losses —/)).toBeInTheDocument();
+    expect(screen.queryByText(/unmetered \/ losses 500/)).toBeNull();
+  });
   it('states no unmetered energy when the areas exceed the incomer', async () => {
     const h = serve({ totals: { ...TOTALS, inc: 800 } });
     renderBody(RankingBody, { type: 'ranking', title: 'R', period: 'last_7d' }, h);
@@ -331,6 +341,16 @@ describe('heat maps', () => {
 });
 
 describe('Plant Energy Flow', () => {
+  it('B-2: a meter without data gives a note and no unmetered leg', async () => {
+    const h = serve({ totals: { inc: 1000, a1: 300, a2: 200 } });
+    renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);
+    const c = await chart('sankey');
+    const links = c['links'] as unknown as Array<{ target: string }>;
+    expect(links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
+    const note = await screen.findByTestId('coverage-note');
+    expect(note.textContent).toContain('B one');
+    expect(screen.getByText(/unmetered \/ losses —/)).toBeInTheDocument();
+  });
   it('draws incomer to areas to meters with the unmetered leg and the balance sentence', async () => {
     const h = serve();
     renderBody(SankeyBody, { type: 'sankey', title: 'Plant Energy Flow', period: 'last_30d' }, h);

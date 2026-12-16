@@ -21,6 +21,13 @@
   color: var(--muted-2);
   margin-left: 8px;
 }
+.pl-cov {
+  flex: none;
+  margin: 0;
+  padding: 0 8px 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
 .pl-note {
   flex: none;
   font-size: 12px;

@@ -5,6 +5,7 @@ import type { V2GadgetProps } from '../registry';
 import { rankAreas } from './model';
 import { PlantState, csvNum, num, palette, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { CoverageNote } from '@/shared/ui';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -84,14 +85,17 @@ export function RankingBody(props: V2GadgetProps) {
         {inc && (
           <small>
             of {inc.name} {num(inc.kwh)} kWh
-            {inc.lossKwh !== null && (
+            {inc.lossKwh !== null ? (
               <>
                 ; unmetered / losses {num(inc.lossKwh)} kWh ({num(inc.lossPct, 1)} %)
               </>
+            ) : (
+              model.coverage && <>; unmetered / losses —</>
             )}
           </small>
         )}
       </div>
+      <CoverageNote coverage={model.coverage} className="pl-cov" />
       <div className="pl-rank-row">
         <div className="pl-cell">
           <div className="pl-fill" data-fidelity="chart">

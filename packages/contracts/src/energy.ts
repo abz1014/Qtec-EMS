@@ -1,4 +1,5 @@
 import type { HierarchyKind } from "./hierarchy";
+import type { MeterCoverage } from "./coverage";
 export type EnergyGrain = "hour" | "day" | "month";
 
 export interface EnergyBucket {
@@ -81,9 +82,17 @@ export interface NodeEnergyNode {
   complete: boolean;
   /** Sum of the node's children without its Total meter; null when there are no children with data. */
   childrenTotal: number | null;
-  /** total - childrenTotal when the node has a Total meter (unmetered consumption or loss); else null. */
+  /**
+   * total - childrenTotal when the node has a Total meter (unmetered consumption or loss); else null.
+   * Also null when the Total meter or any child meter has no data: a missing child counts as nothing, so the
+   * remainder would be inflated (B-2). `unmeteredCoverage` then says what is missing.
+   */
   unmeteredTotal: number | null;
   unmeteredPct: number | null;
+  /** Which meters `total` adds up and which have no data; null when no meter is behind the node (B-2). */
+  coverage?: MeterCoverage | null;
+  /** The meters behind `unmeteredTotal` (the Total meter and every child); null without a Total meter. */
+  unmeteredCoverage?: MeterCoverage | null;
 }
 
 /**

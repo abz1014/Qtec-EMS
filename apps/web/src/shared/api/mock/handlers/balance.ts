@@ -1,4 +1,5 @@
 import {
+  buildCoverage,
   DEFAULT_BALANCE_TAG,
   planBalance,
   type BalanceBucket,
@@ -70,7 +71,9 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     });
     const present = byChild.filter((v): v is number => v !== null);
     const kids = present.length ? present.reduce((a, b) => a + b, 0) : null;
-    const residual = inc !== null && kids !== null ? inc - kids : null;
+    // like the API: a measured child without data would count as 0, so there is no remainder then
+    const childMissing = children.some((c, i) => c.kind !== 'unmeasured' && byChild[i] === null);
+    const residual = inc !== null && kids !== null && !childMissing ? inc - kids : null;
     return {
       ts,
       incomerKwh: inc,
@@ -88,6 +91,25 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const incSum = sum((b) => b.incomerKwh);
   const kidSum = sum((b) => b.childrenKwh);
   const resSum = sum((b) => b.residualKwh);
+  const names = new Map(engine.listDevices().map((d) => [d.id, d.name]));
+  const meters = new Map<string, string>();
+  for (const s of [
+    ...(incomer ? [incomer] : []),
+    ...children.filter((c) => c.kind !== 'unmeasured'),
+  ])
+    for (const d of s.deviceIds)
+      if (!meters.has(d)) meters.set(d, s.deviceIds.length === 1 ? s.name : (names.get(d) ?? d));
+  const hasData = (d: string) => (perDevice.get(d)?.size ?? 0) > 0;
+  const coverage =
+    meters.size === 0
+      ? null
+      : buildCoverage(
+          [...meters].map(([d, name]) => ({
+            name,
+            hasData: hasData(d),
+            reason: engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data',
+          })),
+        );
   const balance: EnergyBalance = {
     siteId: h.siteId,
     nodeId,
@@ -101,14 +123,20 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     summary: {
       incomerKwh: incSum,
       childrenKwh: kidSum,
-      residualKwh: resSum,
+      residualKwh: coverage && coverage.missing.length > 0 ? null : resSum,
       residualPct:
-        resSum !== null && incSum !== null && incSum > 0 ? (resSum / incSum) * 100 : null,
+        resSum !== null &&
+        incSum !== null &&
+        incSum > 0 &&
+        !(coverage && coverage.missing.length > 0)
+          ? (resSum / incSum) * 100
+          : null,
       coveredBuckets: covered.length,
       totalBuckets: series.length,
       quality:
         covered.length === 0 ? 'missing' : covered.length < series.length ? 'partial' : 'good',
     },
+    coverage,
     warnings: incomer ? [] : [`node "${nodeId}" has no total meter; no residual can be computed`],
   };
   return json(balance);
