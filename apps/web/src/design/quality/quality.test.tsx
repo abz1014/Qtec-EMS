@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   DataHealthPill,
+  dataHealthText,
   NoDataHatch,
   QualityPill,
   QualityValue,
@@ -84,6 +85,23 @@ describe('DataHealthPill / NoDataHatch', () => {
     const { container } = render(<DataHealthPill ratio={null} />);
     expect(screen.getByText('unknown')).toBeInTheDocument();
     expect(container.querySelector('svg[data-shape="nd"]')).not.toBeNull();
+  });
+  it('collecting shows "Collecting data", never 0% or a percentage', () => {
+    const { container } = render(<DataHealthPill ratio={null} collecting />);
+    expect(screen.getByText('Collecting data')).toBeInTheDocument();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(container.querySelector('svg[data-shape="nd"]')).not.toBeNull();
+  });
+  it('a real percentage wins over a stale collecting flag', () => {
+    render(<DataHealthPill ratio={0.5} collecting />);
+    expect(screen.getByText('50%')).toBeInTheDocument();
+  });
+  it('dataHealthText covers collecting, percentage and unknown', () => {
+    expect(dataHealthText(null, true)).toBe('Collecting data');
+    expect(dataHealthText(0.924)).toBe('92%');
+    expect(dataHealthText(0)).toBe('0%');
+    expect(dataHealthText(null)).toBe('unknown');
+    expect(dataHealthText(undefined, false)).toBe('unknown');
   });
   it('hatch has an accessible label', () => {
     render(<NoDataHatch />);

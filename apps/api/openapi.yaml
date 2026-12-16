@@ -1091,7 +1091,17 @@ components:
       type: object
       required: [pct, goodSlots, expectedSlots, devices]
       properties:
-        pct: { type: number, nullable: true, description: 'null when there are no expected slots' }
+        pct:
+          {
+            type: number,
+            nullable: true,
+            description: 'null when there are no expected slots, or while the system has under 10 minutes of history to judge (see collecting)',
+          }
+        collecting:
+          {
+            type: boolean,
+            description: 'present (true) when pct is null only because too little history exists (new install); show "Collecting data"',
+          }
         goodSlots: { type: integer }
         expectedSlots: { type: integer }
         devices:
@@ -1103,6 +1113,11 @@ components:
               id: { type: string }
               pct: { type: number }
               lastGood: { type: string, format: date-time, nullable: true }
+              collecting:
+                {
+                  type: boolean,
+                  description: 'true when this meter has under 10 minutes of history; it is left out of the totals',
+                }
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

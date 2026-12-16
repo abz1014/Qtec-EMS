@@ -88,7 +88,8 @@ function UserButton() {
 export function ShellV2() {
   const { pathname, search } = useLocation();
   const { sites, site, setSiteId } = useActiveSite();
-  const pct = useDataHealth().data?.pct;
+  const health = useDataHealth().data;
+  const pct = health?.pct;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const route = parseV2Route(pathname);
   const showLib = route !== null && LIBRARY_SPECS[route.tab] !== undefined;
@@ -116,7 +117,12 @@ export function ShellV2() {
     setCollapsed(c);
     writeCollapsed(c);
   };
-  const healthText = pct === null || pct === undefined ? '—' : `${Math.round(pct)}%`;
+  const healthText =
+    pct === null || pct === undefined
+      ? health?.collecting
+        ? 'Collecting data'
+        : '—'
+      : `${Math.round(pct)}%`;
 
   return (
     <div
@@ -197,6 +203,9 @@ export function ShellV2() {
               <Ico name="heart" size={16} />
               <span>{healthText}</span>
             </Link>
+            <span role="status" className="sr-only">
+              Data collection status: {healthText}
+            </span>
             <Clock />
             <Link
               to="/setup"

@@ -77,6 +77,11 @@ export interface LatestRecord {
 }
 
 /** Per-device data-health aggregate over `sample_1m` for a time range. */
+export interface FirstSampleRecord {
+  device_id: string;
+  first_bucket: Date;
+}
+
 export interface DataHealthRecord {
   device_id: string;
   /** Count of (analog tag, minute) slots with n_good > 0. Minutes without a row are not counted. */
@@ -159,4 +164,16 @@ export abstract class HistoryRepository {
    *    GROUP BY t.device_id;
    */
   abstract dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]>;
+  /**
+   * Each device's first analog minute row strictly before `before` (any quality, so a meter that reports only bad
+   * readings still counts as collecting). Devices with no such row are absent. Data health clips its window to this.
+   *
+   * T-SQL equivalent:
+   *   SELECT t.device_id, MIN(s.bucket) AS first_bucket
+   *     FROM sample_1m AS s JOIN tag AS t ON t.id = s.tag_id
+   *    WHERE t.is_counter = 0 AND s.bucket < @before
+   *      AND t.device_id IN (SELECT value FROM STRING_SPLIT(@device_ids, ','))
+   *    GROUP BY t.device_id;
+   */
+  abstract firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]>;
 }

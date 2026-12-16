@@ -1,6 +1,7 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { SystemHealthChecks } from '../src/alarms/system-health.checks';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -107,9 +108,10 @@ describe('data health e2e', () => {
       expectedSlots: 0,
       devices: [],
     });
+    // a window that ends before any data was collected is "collecting", not 0 %
     const r = await get('/data-health?siteId=s2&from=2024-01-01T00:00:00Z&to=2024-01-01T01:00:00Z');
-    expect(r.body).toMatchObject({ pct: 0, goodSlots: 0, expectedSlots: 60 });
-    expect(r.body.devices[0].lastGood).toBeNull();
+    expect(r.body).toMatchObject({ pct: null, collecting: true, goodSlots: 0, expectedSlots: 0 });
+    expect(r.body.devices[0]).toMatchObject({ lastGood: null, collecting: true });
   });
 
   it('nodeId: health over the node subtree, 404 unknown, null with reason when empty', async () => {
@@ -172,5 +174,99 @@ describe('data health e2e', () => {
       (await get('/data-health?from=2025-03-10T01:00:00Z&to=2025-03-10T00:00:00Z')).status,
     ).toBe(400);
     expect((await get(`/data-health?siteId=a%20b&${Q}`)).status).toBe(400);
+  });
+});
+
+describe('data health: window starts at the first reading (e2e)', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      for (const id of ['f1', 'f2', 'f3', 'f4']) {
+        await c.query(`INSERT INTO site (id, name) VALUES ($1, $1)`, [id]);
+        await c.query(
+          `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+           VALUES ($1, $2, $1, 'generic', 40, 'tcp1', true)`,
+          [`dev-${id}`, id],
+        );
+        await c.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'p', 'W', false)`,
+          [`dev-${id}`],
+        );
+      }
+      // minutes [fromMin, toMin] after 2025-03-10T00:00Z; goodFrom..goodTo are good, others comm-fail rows.
+      const rows = (id: string, fromMin: number, toMin: number, goodTo = toMin) =>
+        c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT TIMESTAMPTZ '2025-03-10T00:00:00Z' + i * INTERVAL '1 minute', t.id,
+                  CASE WHEN i <= $4 THEN 1 END, CASE WHEN i <= $4 THEN 1 END, CASE WHEN i <= $4 THEN 1 END,
+                  CASE WHEN i <= $4 THEN 6 ELSE 0 END, 6, CASE WHEN i <= $4 THEN 0 ELSE 2 END
+             FROM generate_series($2::int, $3::int) AS i
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1) t`,
+          [`dev-${id}`, fromMin, toMin, goodTo],
+        );
+      // f1 fresh install: 5 minutes of data, all in the last 5 minutes of the hour.
+      await rows('f1', 55, 59);
+      // f2 partial first hour: collecting for 30 minutes, all good.
+      await rows('f2', 30, 59);
+      // f3 real outage: collected for two days (and 20 min of the hour), then every reading failed.
+      await rows('f3', -2880, 59, 19);
+      // f4 collected for exactly 20 minutes, then stopped reporting good data (bad rows): an outage after start.
+      await rows('f4', 20, 59, 24);
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const get = async (url: string): Promise<any> =>
+    (await app.inject({ method: 'GET', url: `/api/v1${url}` })).json();
+
+  it('fresh install (5 min of data): collecting, no percentage', async () => {
+    const b = await get(`/data-health?siteId=f1&${Q}`);
+    expect(b).toMatchObject({ pct: null, collecting: true, goodSlots: 0, expectedSlots: 0 });
+    expect(b.devices).toEqual([expect.objectContaining({ id: 'dev-f1', collecting: true })]);
+  });
+
+  it('partial first hour: measured over the 30 minutes collected (100 %, not 50 %)', async () => {
+    const b = await get(`/data-health?siteId=f2&${Q}`);
+    expect(b).toMatchObject({ pct: 100, goodSlots: 30, expectedSlots: 30 });
+    expect(b.collecting).toBeUndefined();
+  });
+
+  it('real outage after two days of collecting: low health, not collecting', async () => {
+    const b = await get(`/data-health?siteId=f3&${Q}`);
+    expect(b).toMatchObject({ pct: 33.33, goodSlots: 20, expectedSlots: 60 });
+    expect(b.collecting).toBeUndefined();
+  });
+
+  it('outage after a short start (collected 40 min, 5 good): still low health', async () => {
+    const b = await get(`/data-health?siteId=f4&${Q}`);
+    expect(b).toMatchObject({ pct: 12.5, goodSlots: 5, expectedSlots: 40 });
+  });
+
+  it('the 5 minute alarm check follows the same rule', async () => {
+    const checks = app.get(SystemHealthChecks, { strict: false });
+    const now = Date.parse('2025-03-10T01:00:00Z');
+    const run = (site: string) => checks.dataHealth(site, [`dev-${site}`], now);
+    expect(await run('f1')).toEqual([{ deviceId: 'dev-f1', pct: null }]);
+    expect(await run('f2')).toEqual([{ deviceId: 'dev-f2', pct: 100 }]);
+    expect(await run('f3')).toEqual([{ deviceId: 'dev-f3', pct: 33.33 }]);
+    expect(await run('f4')).toEqual([{ deviceId: 'dev-f4', pct: 12.5 }]);
   });
 });

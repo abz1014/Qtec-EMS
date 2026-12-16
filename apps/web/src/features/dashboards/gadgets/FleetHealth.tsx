@@ -30,7 +30,9 @@ export interface FleetHealthData {
 export function buildFleetHealth(
   devices: Parameters<typeof buildDeviceStatus>[0],
   overview: Parameters<typeof buildDeviceStatus>[1],
-  health: { pct: number | null; devices: Array<{ id: string; pct: number }> } | undefined,
+  health:
+    | { pct: number | null; devices: Array<{ id: string; pct: number; collecting?: boolean }> }
+    | undefined,
   deviceIds: string[] | null,
   maxOffline: number,
   now: Date,
@@ -38,7 +40,9 @@ export function buildFleetHealth(
   const s = buildDeviceStatus(devices, overview, health?.devices ?? [], deviceIds, 10_000, now);
   const down = s.rows.filter((r) => r.tone !== 'ok');
   const scoped =
-    deviceIds === null ? [] : (health?.devices ?? []).filter((d) => deviceIds.includes(d.id));
+    deviceIds === null
+      ? []
+      : (health?.devices ?? []).filter((d) => deviceIds.includes(d.id) && !d.collecting);
   const healthPct =
     deviceIds === null
       ? (health?.pct ?? null)

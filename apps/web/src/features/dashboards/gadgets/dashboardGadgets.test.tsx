@@ -242,6 +242,16 @@ describe('buildFleetHealth', () => {
     expect(buildFleetHealth(devs, ov, health, ['zzz'], 3, now).healthPct).toBeNull();
     expect(buildFleetHealth(devs, ov, undefined, null, 3, now).healthPct).toBeNull();
   });
+  it('meters still collecting are left out of the scoped mean (not counted as 0 %)', () => {
+    const health = {
+      pct: 90,
+      devices: [
+        { id: 'a', pct: 90 },
+        { id: 'b', pct: 0, collecting: true },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+  });
   it('limits the offline list and says how many are hidden', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
       id: `x${i}`,

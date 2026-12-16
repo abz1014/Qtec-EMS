@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
+import { deviceWindow, earliest, minutesInRange } from './data-health-window';
+
+export { minutesInRange };
 
 export interface DeviceHealthDto {
   id: string;
@@ -9,6 +12,8 @@ export interface DeviceHealthDto {
   pct: number;
   /** Newest good minute in range (ISO UTC), or null. */
   lastGood: string | null;
+  /** True when this meter has too little history to judge; it is left out of the totals. */
+  collecting?: true;
 }
 
 export interface DataHealthDto {
@@ -17,20 +22,14 @@ export interface DataHealthDto {
   goodSlots: number;
   expectedSlots: number;
   devices: DeviceHealthDto[];
+  /** True when pct is null only because the system has not been collecting long enough to judge (new install). */
+  collecting?: true;
   /** Why pct is null, when it is. */
   reason?: string;
 }
 
 export const DATA_HEALTH_TTL_MS = 60_000;
-const MINUTE_MS = 60_000;
 const MAX_CACHE_ENTRIES = 256;
-
-/** Whole minute boundaries m*60000 with from <= m < to. */
-export function minutesInRange(from: Date, to: Date): number {
-  const first = Math.ceil(from.getTime() / MINUTE_MS);
-  const last = Math.ceil(to.getTime() / MINUTE_MS) - 1;
-  return Math.max(0, last - first + 1);
-}
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -68,7 +67,6 @@ export class DataHealthService {
   }
 
   private async compute(q: DataHealthQuery): Promise<DataHealthDto> {
-    const minutes = minutesInRange(q.from, q.to);
     let siteId = q.siteId ?? null;
     let subtree: Set<string> | null = null;
     if (q.nodeId !== undefined) {
@@ -94,19 +92,34 @@ export class DataHealthService {
       q.to,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
+    const firsts = new Map(
+      (
+        await this.repo.firstAnalogSamples(
+          counts.map((c) => c.device_id),
+          q.to,
+        )
+      ).map((f) => [f.device_id, f.first_bucket]),
+    );
+    const siteFirst = earliest(firsts.values());
 
     let good = 0;
     let expected = 0;
+    let anyMeasured = false;
     const devices: DeviceHealthDto[] = counts.map((c) => {
       const row = byDevice.get(c.device_id);
       const g = row?.good_slots ?? 0;
-      const e = c.tags * minutes;
-      good += g;
-      expected += e;
+      const w = deviceWindow(q.from, q.to, firsts.get(c.device_id), siteFirst);
+      const e = c.tags * w.minutes;
+      if (!w.collecting) {
+        good += g;
+        expected += e;
+        anyMeasured = true;
+      }
       return {
         id: c.device_id,
         pct: e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
+        ...(w.collecting ? { collecting: true as const } : {}),
       };
     });
     const out: DataHealthDto = {
@@ -115,6 +128,7 @@ export class DataHealthService {
       expectedSlots: expected,
       devices,
     };
+    if (out.pct === null && counts.length > 0 && !anyMeasured) out.collecting = true;
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
     }

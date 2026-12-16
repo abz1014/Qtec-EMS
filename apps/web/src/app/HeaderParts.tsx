@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useMeterRows } from '@/shared/live/useMeterState';
 import { useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { DataHealthPill, Pill, dataHealthTone } from '@/design';
+import { DataHealthPill, Pill, dataHealthText, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -87,7 +87,8 @@ export function MobileStatusChip({
   controls: string;
 }) {
   const count = useOfflineCount();
-  const pct = useDataHealth().data?.pct;
+  const health = useDataHealth().data;
+  const pct = health?.pct;
   const healthTone = dataHealthTone(pct === null || pct === undefined ? null : pct / 100);
   const offlineTone = count === null ? 'nd' : count > 0 ? 'bad' : 'ok';
   const alarms = useAlarmCounts();
@@ -104,7 +105,12 @@ export function MobileStatusChip({
         .join(' ')
     : '';
   const offlineText = count === null ? '— offline' : count > 0 ? `${count} offline` : 'All online';
-  const pctText = pct === null || pct === undefined ? '—' : `${Math.round(pct)} %`;
+  const pctText =
+    pct === null || pct === undefined
+      ? health?.collecting
+        ? 'Collecting data'
+        : '—'
+      : `${Math.round(pct)} %`;
   const spoken = `${alarmText ? `${alarmText} · ` : ''}${offlineText} · ${pctText}, show status details`;
   return (
     <button
@@ -127,7 +133,16 @@ export function MobileStatusChip({
 export function DataHealthLive() {
   const q = useDataHealth();
   const pct = q.data?.pct;
-  return <DataHealthPill ratio={pct === null || pct === undefined ? null : pct / 100} />;
+  const ratio = pct === null || pct === undefined ? null : pct / 100;
+  const collecting = q.data?.collecting === true;
+  return (
+    <>
+      <DataHealthPill ratio={ratio} collecting={collecting} />
+      <span role="status" className="sr-only">
+        Data collection status: {dataHealthText(ratio, collecting)}
+      </span>
+    </>
+  );
 }
 
 function useAlarmCounts() {

@@ -1,4 +1,5 @@
 import { DataHealthService, minutesInRange } from './data-health.service';
+import { deviceWindow } from './data-health-window';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
 
@@ -25,12 +26,27 @@ describe('DataHealthService', () => {
       .mockResolvedValue([
         { device_id: 'a', good_slots: 90, last_good: new Date('2025-03-10T00:59:00Z') },
       ]);
-    const repo = { analogTagCounts, dataHealth } as unknown as HistoryRepository;
+    const firstAnalogSamples = jest.fn().mockResolvedValue([
+      { device_id: 'a', first_bucket: new Date('2025-03-01T00:00:00Z') },
+      { device_id: 'b', first_bucket: new Date('2025-03-01T00:00:00Z') },
+    ]);
+    const repo = {
+      analogTagCounts,
+      dataHealth,
+      firstAnalogSamples,
+    } as unknown as HistoryRepository;
     const subtreeDevices = jest.fn().mockResolvedValue({ siteId: 's1', deviceIds: ['a'] });
     const svc = new DataHealthService(repo, { subtreeDevices } as unknown as HierarchyService);
     let now = 1_000;
     svc.now = () => now;
-    return { svc, subtreeDevices, analogTagCounts, dataHealth, tick: (ms: number) => (now += ms) };
+    return {
+      svc,
+      subtreeDevices,
+      analogTagCounts,
+      dataHealth,
+      firstAnalogSamples,
+      tick: (ms: number) => (now += ms),
+    };
   };
 
   it('computes expected slots and percentages; absent devices are 0%', async () => {
@@ -88,5 +104,68 @@ describe('DataHealthService', () => {
     expect(r.pct).toBeNull();
     expect(r.reason).toMatch(/no devices/);
     expect(dataHealth).not.toHaveBeenCalled();
+  });
+});
+
+describe('data health starts at the first reading', () => {
+  const from = new Date('2025-03-10T00:00:00Z');
+  const to = new Date('2025-03-10T01:00:00Z');
+  const at = (m: number) => new Date(from.getTime() + m * 60_000);
+
+  it('fresh start: nobody has reported -> collecting for everyone', () => {
+    expect(deviceWindow(from, to, null, null)).toEqual({ minutes: 0, collecting: true });
+  });
+  it('under 10 minutes of history -> collecting; 10 or more -> measured over that time only', () => {
+    expect(deviceWindow(from, to, at(55), at(55))).toEqual({ minutes: 0, collecting: true });
+    expect(deviceWindow(from, to, at(50), at(50))).toEqual({ minutes: 10, collecting: false });
+    expect(deviceWindow(from, to, at(30), at(30))).toEqual({ minutes: 30, collecting: false });
+  });
+  it('first reading before the window leaves the full window', () => {
+    expect(deviceWindow(from, to, at(-500), at(-500))).toEqual({ minutes: 60, collecting: false });
+  });
+  it('a meter that never reported while others have is measured over the full window (0 %)', () => {
+    expect(deviceWindow(from, to, undefined, at(-500))).toEqual({ minutes: 60, collecting: false });
+  });
+  it('a newly added meter is collecting on its own even when the site is old', () => {
+    expect(deviceWindow(from, to, at(58), at(-500))).toEqual({ minutes: 2, collecting: true });
+  });
+  it('a window shorter than 10 minutes needs only its own length', () => {
+    const short = new Date(from.getTime() + 5 * 60_000);
+    expect(deviceWindow(from, short, at(-5), at(-5))).toEqual({ minutes: 5, collecting: false });
+  });
+
+  const make = (firsts: Record<string, Date>, good: Record<string, number>) => {
+    const repo = {
+      analogTagCounts: jest.fn().mockResolvedValue([{ device_id: 'a', tags: 1 }]),
+      dataHealth: jest.fn().mockResolvedValue(
+        Object.entries(good).map(([device_id, g]) => ({
+          device_id,
+          good_slots: g,
+          last_good: null,
+        })),
+      ),
+      firstAnalogSamples: jest
+        .fn()
+        .mockResolvedValue(
+          Object.entries(firsts).map(([device_id, first_bucket]) => ({ device_id, first_bucket })),
+        ),
+    } as unknown as HistoryRepository;
+    return new DataHealthService(repo, {} as unknown as HierarchyService);
+  };
+
+  it('fresh start: pct null and collecting, no scary 0 %', async () => {
+    const r = await make({}, {}).summary({ from, to });
+    expect(r).toMatchObject({ pct: null, collecting: true, expectedSlots: 0 });
+    expect(r.devices[0]).toMatchObject({ id: 'a', collecting: true });
+  });
+  it('partial first hour: 30 good of 30 collected minutes is 100 %, not 50 %', async () => {
+    const r = await make({ a: at(30) }, { a: 30 }).summary({ from, to });
+    expect(r).toMatchObject({ pct: 100, goodSlots: 30, expectedSlots: 30 });
+    expect(r.collecting).toBeUndefined();
+  });
+  it('real outage after collecting for days: health falls and it is not "collecting"', async () => {
+    const r = await make({ a: at(-4000) }, { a: 20 }).summary({ from, to });
+    expect(r).toMatchObject({ pct: 33.33, goodSlots: 20, expectedSlots: 60 });
+    expect(r.collecting).toBeUndefined();
   });
 });

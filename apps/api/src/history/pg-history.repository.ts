@@ -4,6 +4,7 @@ import { EventsQuery, Grain } from './dto';
 import {
   AnalogTagCount,
   DataHealthRecord,
+  FirstSampleRecord,
   DeviceRecord,
   EnergyRecord,
   EventRecord,
@@ -179,5 +180,21 @@ export class PgHistoryRepository extends HistoryRepository {
       good_slots: Number(r.good_slots),
       last_good: r.last_good,
     }));
+  }
+
+  async firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]> {
+    if (deviceIds.length === 0) return [];
+    // Per tag the first row is an index probe on (tag_id, bucket); only then is it reduced per device.
+    const rows = await this.db.query<{ device_id: string; first_bucket: Date }>(
+      `SELECT t.device_id, MIN(f.first_bucket) AS first_bucket
+         FROM tag t
+        CROSS JOIN LATERAL (SELECT MIN(s.bucket) AS first_bucket
+                              FROM sample_1m s
+                             WHERE s.tag_id = t.id AND s.bucket < $2::timestamptz) f
+        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[]) AND f.first_bucket IS NOT NULL
+        GROUP BY t.device_id`,
+      [deviceIds, before.toISOString()],
+    );
+    return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
   }
 }

@@ -487,11 +487,11 @@ export interface HealthRow {
 
 /** Meters sorted worst first; retired or unknown meters (no name) are never listed. */
 export function healthRows(
-  devices: readonly { id: string; pct: number }[],
+  devices: readonly { id: string; pct: number; collecting?: boolean }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
   return devices
-    .filter((d) => names.has(d.id) && Number.isFinite(d.pct))
+    .filter((d) => names.has(d.id) && Number.isFinite(d.pct) && !d.collecting)
     .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }))
     .sort((a, b) => a.pct - b.pct);
 }
