@@ -1,6 +1,6 @@
--- 0020_gap_energy_spread.up.sql : gap energy is spread evenly over the gap minutes (plan item C-2, gap DB-H1, OD-03).
+-- 0018_gap_energy_spread.up.sql : gap energy is spread evenly over the gap minutes (plan item C-2, gap DB-H1, OD-03).
 -- PostgreSQL only; SQL Server stays frozen at version 15 and keeps today's single-row gap. This number may be
--- renumbered when the PR merges (0017, 0018 and 0019 are taken by open PRs).
+-- renumbered again at merge if another migration lands first (migrations only move forward, so they land in number order).
 --
 -- Owner decision OD-03 (2026-12-14): gap energy is the counter after minus the counter before, spread evenly over
 -- the gap minutes, each minute going to its own tariff period, and labelled estimated.
@@ -20,7 +20,9 @@
 --   * history is not rewritten: only intervals whose end reading is at or after ems_gap_spread_setting.effective_from
 --     (set to the time of this migration) are spread. The daily 8-day job therefore leaves older gaps as they are.
 --     Moving effective_from back and re-running ems_compute_energy over a range recomputes that range.
---   * enabled = false gives exactly today's single-row behaviour.
+--   * enabled = false gives exactly today's single-row behaviour from the next run. Rows that were already spread are
+--     collapsed back into the single row whenever a run covers the gap, including a run whose window starts inside the
+--     gap: every run deletes the rows that lie strictly inside the span of a row it writes (see "stale spread rows").
 CREATE TABLE ems_gap_spread_setting (
   singleton      boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   enabled        boolean NOT NULL DEFAULT true,
@@ -28,7 +30,7 @@ CREATE TABLE ems_gap_spread_setting (
 );
 INSERT INTO ems_gap_spread_setting DEFAULT VALUES;
 COMMENT ON TABLE ems_gap_spread_setting IS
-'One row. enabled = false: gaps stay one row in the slot of the last good reading (the behaviour before 0020). effective_from: only gaps whose end reading is at or after it are spread; older history is left as it is until the owner decides to recompute it (C-2, OD-03).';
+'One row. enabled = false: gaps stay one row in the slot of the last good reading (the behaviour before 0018). effective_from: only gaps whose end reading is at or after it are spread; older history is left as it is until the owner decides to recompute it (C-2, OD-03).';
 
 CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)
 RETURNS integer
@@ -129,6 +131,15 @@ BEGIN
   -- drop every interval owned by this run (see header), for all tags
   DELETE FROM energy_1m e
    WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+
+  -- stale spread rows: a row written here that covers several minutes (a gap kept as one row because spreading is off,
+  -- effective_from moved forward, or a rollover gap) must not leave rows from an earlier spread inside its span, or the
+  -- gap would be counted twice. A run whose window starts inside the gap would otherwise keep them (they lie before
+  -- v_from and are not owned by the delete above).
+  DELETE FROM energy_1m e
+   USING _ems_calc c
+   WHERE c.span_minutes > 1 AND e.tag_id = c.tag_id
+     AND e.bucket > c.bucket AND e.bucket < c.bucket + c.span_minutes * INTERVAL '1 minute';
 
   INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status,
                          prev_value, cur_value, prev_time, cur_time)

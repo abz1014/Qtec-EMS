@@ -1,6 +1,20 @@
--- 0020_gap_energy_spread.down.sql : restores the 0006 ems_compute_energy body (one row per gap) and drops the setting.
--- Rows already spread stay in energy_1m (each is a valid status 1 row, span_minutes = 1); they are regenerated in the
--- old single-row shape only when ems_compute_energy runs over their range again.
+-- 0018_gap_energy_spread.down.sql : collapses spread gaps back into one row per gap, restores the 0006 ems_compute_energy
+-- body (one row per gap) and drops the setting. Spread rows are status 1 with span_minutes = 1 (an ordinary gap row
+-- always has span_minutes >= 2). Rows of one gap share (tag_id, prev_time, cur_time); the first one gets the sum and the
+-- span, the others are deleted, so the gap total is unchanged. Rollups follow from the changed energy_1m rows.
+WITH g AS (
+  SELECT tag_id, prev_time, cur_time, min(bucket) AS first_bucket, sum(delta) AS total
+    FROM energy_1m
+   WHERE status = 1 AND span_minutes = 1
+   GROUP BY tag_id, prev_time, cur_time
+)
+UPDATE energy_1m e
+   SET delta = g.total,
+       span_minutes = (extract(epoch FROM (time_bucket('1 minute', g.cur_time) - time_bucket('1 minute', g.prev_time))) / 60)::integer
+  FROM g
+ WHERE e.tag_id = g.tag_id AND e.bucket = g.first_bucket AND e.status = 1 AND e.span_minutes = 1;
+DELETE FROM energy_1m WHERE status = 1 AND span_minutes = 1;
+
 DROP TABLE ems_gap_spread_setting;
 
 CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)

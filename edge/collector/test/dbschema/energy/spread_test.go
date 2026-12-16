@@ -2,13 +2,16 @@ package energy_test
 
 import (
 	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
-// Gap energy spread evenly per minute (plan item C-2, OD-03, migration 0020). Every example is small enough to
+// Gap energy spread evenly per minute (plan item C-2, OD-03, the gap-spread migration). Every example is small enough to
 // check by hand. Existing tests in this package use 2025 data, which lies before the migration time, so they keep
 // proving the single-row behaviour; these tests move effective_from far back first (spreadOn).
 
@@ -232,7 +235,7 @@ func mustInt(t *testing.T, s string) int64 {
 	return v
 }
 
-// 0020 on a database at 0016, down and up again; spread rows survive the down, and the old behaviour returns.
+// The migration on a database at 0016, down and up again; spread rows survive the down, and the old behaviour returns.
 func TestSpreadMigrationDownUp(t *testing.T) {
 	e := newEnv(t)
 	e.spreadOn()
@@ -243,7 +246,7 @@ func TestSpreadMigrationDownUp(t *testing.T) {
 	if rs := e.rows(tag); len(rs) != 9 {
 		t.Fatalf("spread rows %+v", rs)
 	}
-	pgtest.DownFrom(e.ctx, t, e.conn, 20)
+	pgtest.DownFrom(e.ctx, t, e.conn, spreadMigration(t))
 	var n int
 	e.one(&n, `SELECT (to_regclass('ems_gap_spread_setting') IS NOT NULL)::int`)
 	if n != 0 {
@@ -254,9 +257,118 @@ func TestSpreadMigrationDownUp(t *testing.T) {
 	if rs := e.rows(tag); len(rs) != 6 || rs[3].Span != 4 {
 		t.Fatalf("old behaviour after down: %+v", rs)
 	}
-	pgtest.UpFrom(e.ctx, t, e.conn, 20)
+	pgtest.UpFrom(e.ctx, t, e.conn, spreadMigration(t))
 	e.one(&n, `SELECT count(*)::int FROM ems_gap_spread_setting WHERE enabled`)
 	if n != 1 {
 		t.Fatal("up did not create the setting row")
+	}
+}
+
+// spreadMigration is the version number of the gap-spread migration, read from its file name so a renumbering at merge
+// needs no change here.
+func spreadMigration(t *testing.T) int {
+	t.Helper()
+	dir, err := pgtest.FindMigrationsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*_gap_energy_spread.up.sql"))
+	if len(files) != 1 {
+		t.Fatalf("migration files %v", files)
+	}
+	v, err := strconv.Atoi(strings.SplitN(filepath.Base(files[0]), "_", 2)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// gapTotal returns the number of rows and the sum of delta of every row of the tag, and fails when a row is a leftover.
+func (e *env) gapTotal(tag int) (rows int, sum int64) {
+	e.t.Helper()
+	for _, r := range e.rows(tag) {
+		rows++
+		sum += mustInt(e.t, *r.Delta)
+	}
+	return rows, sum
+}
+
+func (e *env) spreadGap() (tag int, b time.Time) {
+	tag = e.tag("energy_wh", `{}`)
+	b = time.Date(2025, 3, 10, 17, 0, 0, 0, karachi)
+	e.reading(tag, b, 55*time.Minute+10*time.Second, 1_000_000)
+	e.reading(tag, b, 65*time.Minute+10*time.Second, 1_100_000)
+	e.compute(b, b.Add(2*time.Hour))
+	if n, sum := e.gapTotal(tag); n != 10 || sum != 100_000 {
+		e.t.Fatalf("spread: %d rows, sum %d", n, sum)
+	}
+	return tag, b
+}
+
+// Switch off, or effective_from moved forward, after the gap was spread: a run whose window starts inside the gap
+// (the 5-minute and daily jobs do this) must not leave the old spread rows next to the new single row.
+func TestSpreadSwitchedOffLaterRunInsideGapCountsOnce(t *testing.T) {
+	for name, off := range map[string]string{
+		"switch off":          `UPDATE ems_gap_spread_setting SET enabled = false`,
+		"effective_from late": `UPDATE ems_gap_spread_setting SET effective_from = '2030-01-01+00'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.spreadOn()
+			tag, b := e.spreadGap()
+			e.exec(off)
+			e.compute(b.Add(60*time.Minute), b.Add(2*time.Hour)) // window starts at 18:00, inside the gap
+			n, sum := e.gapTotal(tag)
+			rs := e.rows(tag)
+			if n != 1 || sum != 100_000 || rs[0].Span != 10 || rs[0].Status != 1 {
+				t.Fatalf("%d rows, sum %d: %s", n, sum, show(rs))
+			}
+			e.compute(b, b.Add(2*time.Hour)) // a full run changes nothing
+			if n2, sum2 := e.gapTotal(tag); n2 != 1 || sum2 != 100_000 {
+				t.Fatalf("after full run: %d rows, sum %d", n2, sum2)
+			}
+		})
+	}
+}
+
+// Spreading switched on after the single row was written: the row is replaced by the minute rows, total unchanged.
+func TestSpreadSwitchedOnLaterReplacesSingleRow(t *testing.T) {
+	e := newEnv(t)
+	tag := e.tag("energy_wh", `{}`)
+	b := time.Date(2025, 3, 10, 17, 0, 0, 0, karachi)
+	e.reading(tag, b, 55*time.Minute+10*time.Second, 1_000_000)
+	e.reading(tag, b, 65*time.Minute+10*time.Second, 1_100_000)
+	e.compute(b, b.Add(2*time.Hour))
+	if n, _ := e.gapTotal(tag); n != 1 {
+		t.Fatalf("single row expected, %d", n)
+	}
+	e.spreadOn()
+	e.compute(b.Add(60*time.Minute), b.Add(2*time.Hour))
+	if n, sum := e.gapTotal(tag); n != 10 || sum != 100_000 {
+		t.Fatalf("%d rows, sum %d", n, sum)
+	}
+}
+
+// Down after spreading collapses each gap to one row with the same total; a later run changes nothing.
+func TestSpreadDownCollapsesToOneRowPerGap(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	tag, b := e.spreadGap()
+	tag2 := e.tag("energy_wh2", `{}`)
+	e.reading(tag2, b, 10*time.Second, 500)
+	e.reading(tag2, b, 3*time.Minute+10*time.Second, 600) // second gap, 100 units over 3 minutes, odd split
+	e.compute(b, b.Add(2*time.Hour))
+	pgtest.DownFrom(e.ctx, t, e.conn, spreadMigration(t))
+	rs := e.rows(tag)
+	if len(rs) != 1 || rs[0].Status != 1 || rs[0].Span != 10 || !deltaIs(rs[0], "100000") || !rs[0].Bucket.Equal(b.Add(55*time.Minute)) {
+		t.Fatalf("gap 1 after down: %s", show(rs))
+	}
+	rs = e.rows(tag2)
+	if len(rs) != 1 || rs[0].Span != 3 || !deltaIs(rs[0], "100") {
+		t.Fatalf("gap 2 after down: %s", show(rs))
+	}
+	e.compute(b.Add(60*time.Minute), b.Add(2*time.Hour)) // old function, window inside the gap: still counted once
+	if n, sum := e.gapTotal(tag); n != 1 || sum != 100_000 {
+		t.Fatalf("after later run: %d rows, sum %d", n, sum)
 	}
 }
