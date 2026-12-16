@@ -203,7 +203,7 @@ function Test-ReleaseFolder([string]$Dir) {
     }
     $sums = Join-Path $Dir 'SHA256SUMS'
     if (-not (Test-Path -LiteralPath $sums)) { return @($problems + 'missing: SHA256SUMS') }
-    foreach ($line in (Get-Content -LiteralPath $sums)) {
+    foreach ($line in (Get-Content -LiteralPath $sums -Encoding UTF8)) {
         if ($line -notmatch '^([0-9a-fA-F]{64})  (.+)$') { continue }
         $f = Join-Path $Dir $Matches[2]
         if (-not (Test-Path -LiteralPath $f)) { $problems += "listed but missing: $($Matches[2])"; continue }

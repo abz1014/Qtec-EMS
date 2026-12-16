@@ -60,13 +60,17 @@ try {
         Pop-Location
     } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue }
 
-    # API with production dependencies only (pnpm deploy), reduced to what runs
-    $tmp = Join-Path $out '_api'
-    Invoke-Checked 'pnpm deploy (api, production dependencies)' { pnpm --filter '@qtech-ems/api' deploy --prod --legacy $tmp }
+    # API with production dependencies only (pnpm deploy). "hoisted" gives a plain node_modules folder with real
+    # files: pnpm's default layout uses junctions with absolute targets, which break when the folder is copied.
     $api = Join-Path $out 'api'
-    $null = New-Item -ItemType Directory -Force -Path $api
-    foreach ($x in 'dist', 'node_modules', 'package.json') { Move-Item -LiteralPath (Join-Path $tmp $x) -Destination (Join-Path $api $x) }
-    Remove-Item -LiteralPath $tmp -Recurse -Force
+    $env:npm_config_node_linker = 'hoisted'
+    try { Invoke-Checked 'pnpm deploy (api, production dependencies)' { pnpm --filter '@qtech-ems/api' deploy --prod --legacy $api } }
+    finally { Remove-Item Env:npm_config_node_linker -ErrorAction SilentlyContinue }
+    # keep only what runs
+    foreach ($x in Get-ChildItem -LiteralPath $api -Force) {
+        if ($x.Name -notin 'dist', 'node_modules', 'package.json', 'openapi.yaml') { Remove-Item -LiteralPath $x.FullName -Recurse -Force }
+    }
+    if (@(Get-ChildItem -LiteralPath $api -Recurse -Force | Where-Object { $_.LinkType -in 'Junction', 'SymbolicLink' }).Count -gt 0) { throw 'the API folder contains junctions or symbolic links; it would not survive a copy' }
 
     Copy-Item -LiteralPath (Join-Path $repo 'apps\web\dist') -Destination (Join-Path $out 'web') -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'edge\collector\templates') -Destination (Join-Path $out 'templates') -Recurse
