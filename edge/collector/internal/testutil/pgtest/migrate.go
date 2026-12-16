@@ -46,16 +46,35 @@ func runFiles(ctx context.Context, t testing.TB, conn *pgx.Conn, files []string)
 		if err != nil {
 			t.Fatalf("pgtest: %v", err)
 		}
-		// Simple protocol (no arguments): multi-statement file, one implicit transaction.
-		if _, err := conn.Exec(ctx, string(sql)); err != nil {
+		// Simple protocol (no arguments): multi-statement file, one implicit
+		// transaction. The pause is appended to the same Exec so jobs that the
+		// file schedules are unscheduled in the same transaction, before they
+		// become visible to the scheduler.
+		if _, err := conn.Exec(ctx, string(sql)+"\n;\n"+pauseSQL); err != nil {
 			t.Fatalf("pgtest: apply %s: %v", filepath.Base(f), err)
+		}
+	}
+	// Backstop: wait until no job worker is still running in this database.
+	if len(files) > 0 {
+		if err := pauseJobs(ctx, conn); err != nil {
+			t.Fatalf("pgtest: pause jobs: %v", err)
 		}
 	}
 }
 
+// pauseSQL unschedules every user job and policy (ids >= 1000). It is a no-op
+// when TimescaleDB (or its jobs view) is not installed, as at version 1 or
+// after a down file that drops the extension.
+const pauseSQL = `DO $$ BEGIN
+  IF to_regclass('timescaledb_information.jobs') IS NOT NULL THEN
+    PERFORM alter_job(job_id, scheduled => false)
+      FROM timescaledb_information.jobs WHERE job_id >= 1000;
+  END IF;
+END $$;`
+
 // DownFrom rolls back every migration with version >= version, highest first,
 // so later migrations that depend on earlier objects never block the rollback.
-// It does not touch schema_migrations.
+// It does not touch schema_migrations. Every TimescaleDB job is left paused.
 func DownFrom(ctx context.Context, t testing.TB, conn *pgx.Conn, version int) {
 	t.Helper()
 	files := migrationFiles(t, ".down.sql", version)
@@ -66,6 +85,8 @@ func DownFrom(ctx context.Context, t testing.TB, conn *pgx.Conn, version int) {
 }
 
 // UpFrom re-applies every migration with version >= version in ascending order.
+// Policies the migrations re-create are unscheduled again after each file, so
+// every TimescaleDB job is left paused.
 func UpFrom(ctx context.Context, t testing.TB, conn *pgx.Conn, version int) {
 	t.Helper()
 	runFiles(ctx, t, conn, migrationFiles(t, ".up.sql", version))
