@@ -91,7 +91,7 @@ Do these on the real meter, with a steady load, comparing the EMS value with the
 1. **Word order and data type.** Stop the collector so two masters never share the bus. With a generic Modbus tool read one float32 and one counter in hex and check they decode to the display value with the template's word order. A swapped order gives absurd values. Wrong order is a template fix, not a guess in the field.
 2. **Addressing off by one.** Check the wire address is the vendor number minus 1 for `one_based` (or equal for `zero_based`). Vendors and tools differ; read a known value at the expected address and one register either side. Only the right address gives a clean value. Do not add "4x" or "40001" style prefixes.
 3. **Scale and units.** Compare W against kW and Wh against kWh on the display against the EMS. A factor of 1000 or 10 off means the template scale is wrong.
-4. **Demand.** Find which quantity, method (sliding, fixed, rolling, thermal) and interval the meter's demand registers use. Set 15 minutes if the owner agrees. The EMS "Peak demand today" tile is calculated from the kW trend, not read from the meter demand register.
+4. **Demand.** Find which quantity, method (sliding, fixed, rolling, thermal) and interval the meter's demand registers use. Set the meter's demand interval and method (block or rolling) to match the utility bill, read off the utility meter or the bill; do not assume 15 or 30 minutes. The EMS "Peak demand today" tile is calculated from the kW trend, not read from the meter demand register.
 5. **CT ratio, PT ratio, wiring mode.** The EMS has no CT, PT or wiring settings; it shows what the meter reports. Check the meter's setup is right against an independent clamp meter. Fix a wrong ratio on the meter, not in the EMS.
 6. **THD on 3-wire.** On a 3-wire meter the neutral and line-to-neutral values may be "not available". They must show a dash, never 0.
 7. **Inverted CT.** Reversed CTs make power negative and push energy into "received". The EMS counts only `e_act_del`, so it silently under-counts kWh. Check `e_act_del` grows and `e_act_rec` stays flat under a normal load.
@@ -326,7 +326,7 @@ What the repo says and does not say:
 
 Steps:
 
-1. Note the meter's demand method and interval. Set the interval to 15 minutes if the owner agrees.
+1. Note the meter's demand method and interval. Set the meter's demand interval and method (block or rolling) to match the utility bill, read off the utility meter or the bill; do not assume 15 or 30 minutes.
 2. Hold a steady load for at least two intervals if you can.
 3. Compare the meter's present demand with `p_dmd_present` (ALL), and the meter's peak demand with `p_dmd_peak` (ALL).
 4. On ED, note "Peak demand today" and "15-minute demand profile today". Write down how it differs.
