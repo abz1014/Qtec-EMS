@@ -1,0 +1,241 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/rtubridge"
+	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
+)
+
+// bench is an emssim-style simulator (unit 10, PM5500 values) reachable over
+// Modbus TCP and, through the RTU bridge, over RTU framing on TCP.
+type bench struct {
+	sim    *simserver.Server
+	bridge *rtubridge.Bridge
+	cfg    string
+	dir    string
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	sim, err := simserver.Start("127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(sim.Stop)
+	simserver.LoadPM5500Defaults(sim, 10)
+	br, err := rtubridge.Start("127.0.0.1:0", sim.Addr())
+	require.NoError(t, err)
+	t.Cleanup(br.Close)
+
+	tplDir, err := filepath.Abs(filepath.Join("..", "..", "templates"))
+	require.NoError(t, err)
+	host := func(a string) (string, string) {
+		h, p, _ := strings.Cut(a, ":")
+		return h, p
+	}
+	th, tp := host(sim.Addr())
+	rh, rp := host(br.Addr())
+	dir := t.TempDir()
+	cfg := fmt.Sprintf(`site: {id: bench, name: Bench, timezone: UTC}
+database: {host: localhost, port: 5432, name: x, user: ems, password_env: EMS_DB_PASSWORD, sslmode: disable}
+templates_dir: %q
+buffer: {path: ./data/buffer.db}
+connections:
+  - {id: sim-tcp, type: modbus_tcp, host: %s, port: %s, timeout: 300ms, retries: 1, inter_request_delay: 1ms}
+  - {id: sim-rtu, type: modbus_rtu_over_tcp, host: %s, port: %s, timeout: 300ms, retries: 1, inter_request_delay: 1ms}
+devices:
+  - {id: mtr-tcp, name: Meter TCP, connection: sim-tcp, unit_id: 10, template: schneider_pm5500}
+  - {id: mtr-rtu, name: Meter RTU, connection: sim-rtu, unit_id: 10, template: schneider_pm5500}
+`, filepath.ToSlash(tplDir), th, tp, rh, rp)
+	path := filepath.Join(dir, "site.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+	return &bench{sim: sim, bridge: br, cfg: path, dir: dir}
+}
+
+func (b *bench) run(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+var devices = []string{"mtr-tcp", "mtr-rtu"}
+
+func TestCommissionEndToEnd(t *testing.T) {
+	b := newBench(t)
+	for _, dev := range devices {
+		t.Run(dev, func(t *testing.T) {
+			csvPath := filepath.Join(b.dir, dev+".csv")
+			mdPath := filepath.Join(b.dir, dev+".md")
+			code, out, errs := b.run("commission", "-config", b.cfg, "-device", dev, "-out", mdPath, "-csv", csvPath)
+			require.Equal(t, 0, code, errs+out)
+			assert.Contains(t, out, "Commissioning report written to")
+			md, err := os.ReadFile(mdPath)
+			require.NoError(t, err)
+			s := string(md)
+			assert.Contains(t, s, "Read OK in every sample: 43")
+			assert.Contains(t, s, "| i_a | 3000 | 4120 ")
+			assert.Contains(t, s, "| p_total |")
+			assert.Contains(t, s, "Retries used | 0")
+			assert.Contains(t, s, "Unit id | 10")
+			c, err := os.ReadFile(csvPath)
+			require.NoError(t, err)
+			assert.Equal(t, 44, strings.Count(string(c), "\n"))
+		})
+	}
+	assert.Zero(t, b.sim.WriteAttempts())
+	assert.Zero(t, b.bridge.WriteAttempts())
+}
+
+func TestCommissionSamples(t *testing.T) {
+	b := newBench(t)
+	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-samples", "2", "-interval", "10ms")
+	require.Equal(t, 0, code, errs)
+	assert.Contains(t, out, "Samples per point | 2 (interval 10ms)")
+	assert.Contains(t, out, "| ok | good | 2/2 |")
+}
+
+func TestCommissionExceptionResponse(t *testing.T) {
+	b := newBench(t)
+	b.sim.RejectRange(10, 3060, 3061) // p_total
+	for _, dev := range devices {
+		code, out, _ := b.run("commission", "-config", b.cfg, "-device", dev)
+		assert.Equal(t, 1, code, dev)
+		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW | 1 | exception 0x02 (illegal data address) | - | 0/1 |")
+		assert.Contains(t, out, "Read failed (any sample): 1")
+		assert.Contains(t, out, "| basic | 3 | 3000 | 112 | exception 0x02 (illegal data address) |")
+		assert.Contains(t, out, "exception 2,", "exceptions are counted")
+	}
+}
+
+func TestCommissionTimeout(t *testing.T) {
+	b := newBench(t)
+	b.sim.SetUnitMode(10, simserver.Silent)
+	b.sim.SetSilentDuration(600 * time.Millisecond)
+	code, out, _ := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-timeout", "100ms", "-retries", "1", "-max-comm-failures", "2")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "| timeout |")
+	assert.Contains(t, out, "Stopped early after 2 communication failures")
+	assert.Contains(t, out, "| skipped |")
+	assert.Contains(t, out, "Retries used | 2")
+	assert.Contains(t, out, "no answer received")
+
+	// rtu-over-tcp: a gateway that swallows requests.
+	b.sim.SetUnitMode(10, simserver.Normal)
+	b.bridge.SetSilent(true)
+	code, out, _ = b.run("commission", "-config", b.cfg, "-device", "mtr-rtu", "-timeout", "100ms", "-retries", "0", "-max-comm-failures", "1")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "timeout 1,")
+	assert.Contains(t, out, "Stopped early after 1 communication failures")
+}
+
+func TestCommissionBadValuesAreReportedNotJudged(t *testing.T) {
+	b := newBench(t)
+	b.sim.SetRaw(10, 3028, 0xFFC0, 0x0000) // v_an: NaN sentinel
+	b.sim.SetFloat32(10, 3110, 120)        // freq: outside the template's own range
+	code, out, _ := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp")
+	assert.Equal(t, 0, code, "all reads worked")
+	assert.Contains(t, out, "| v_an | 3028 | FFC0 0000 |")
+	assert.Contains(t, out, "bad_value")
+	assert.Contains(t, out, "outside the template's own range [42 .. 70]")
+	assert.Contains(t, out, "decoder says not good (sentinel, NaN, or outside the template's own range): 2")
+}
+
+func TestDumpEndToEnd(t *testing.T) {
+	b := newBench(t)
+	for _, dev := range devices {
+		t.Run(dev, func(t *testing.T) {
+			csvPath := filepath.Join(b.dir, dev+"-dump.csv")
+			jsonPath := filepath.Join(b.dir, dev+"-dump.json")
+			code, out, errs := b.run("dump", "-config", b.cfg, "-device", dev, "-start", "3000", "-count", "6", "-csv", csvPath, "-json", jsonPath)
+			require.Equal(t, 0, code, errs+out)
+			assert.Contains(t, out, "3000  2999  0x4120  16672  i_a (word 1/2)")
+			assert.NotContains(t, out, "\n3006 ", "a register outside the range must not appear")
+			c, _ := os.ReadFile(csvPath)
+			assert.Equal(t, 7, strings.Count(string(c), "\n"))
+			j, _ := os.ReadFile(jsonPath)
+			assert.Contains(t, string(j), `"point": "i_a (word 1/2)"`)
+		})
+	}
+}
+
+func TestDumpExceptionAndTimeout(t *testing.T) {
+	b := newBench(t)
+	b.sim.RejectRange(10, 3004, 3005)
+	for _, dev := range devices {
+		code, out, _ := b.run("dump", "-config", b.cfg, "-device", dev, "-start", "3002", "-count", "6")
+		assert.Equal(t, 1, code, dev)
+		assert.Contains(t, out, "3004  3003  ----    -")
+		assert.Contains(t, out, "exception 0x02 (illegal data address)")
+		assert.Contains(t, out, "3006  3005  0x3F00", "readable registers around the gap are still read")
+	}
+	b.sim.ClearRejects(10)
+
+	b.sim.SetUnitMode(10, simserver.Silent)
+	b.sim.SetSilentDuration(500 * time.Millisecond)
+	code, out, _ := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "4", "-timeout", "100ms", "-retries", "1")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "timeout")
+	assert.Contains(t, out, "retries used 1")
+	b.sim.SetUnitMode(10, simserver.Normal)
+
+	b.bridge.SetSilent(true)
+	code, out, _ = b.run("dump", "-config", b.cfg, "-device", "mtr-rtu", "-start", "3000", "-count", "4", "-timeout", "100ms", "-retries", "0")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "timeout")
+}
+
+func TestDumpBlockAndDirectFlags(t *testing.T) {
+	b := newBench(t)
+	code, out, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-block", "demand")
+	require.Equal(t, 0, code, errs)
+	assert.Contains(t, out, "p_dmd_present (word 1/2)")
+
+	// Direct mode, no config; input registers need no template when -addressing is given.
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	code, out, errs = b.run("dump", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10",
+		"-fc", "4", "-start", "0", "-count", "2", "-addressing", "zero_based")
+	require.Equal(t, 0, code, errs)
+	assert.Contains(t, out, "function 4")
+	assert.Contains(t, out, "0    0     0x0000")
+
+	tpl := filepath.Join("..", "..", "templates", "schneider_pm5500.yaml")
+	code, out, errs = b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl)
+	require.Equal(t, 0, code, errs)
+	assert.Contains(t, out, "direct-unit-10")
+	assert.Zero(t, b.sim.WriteAttempts())
+}
+
+func TestProbeUsageErrors(t *testing.T) {
+	b := newBench(t)
+	for name, args := range map[string][]string{
+		"no meter":               {"dump", "-start", "1", "-count", "1"},
+		"write function code":    {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-fc", "6", "-start", "1", "-count", "1"},
+		"write function code 16": {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-fc", "16", "-start", "1", "-count", "1"},
+		"no count":               {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "1"},
+		"unknown device":         {"commission", "-config", b.cfg, "-device", "nope"},
+		"device plus host":       {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-host", "127.0.0.1", "-start", "1", "-count", "1"},
+		"no addressing":          {"dump", "-type", "modbus_tcp", "-host", "127.0.0.1", "-port", "502", "-unit", "1", "-start", "1", "-count", "1"},
+		"block and count":        {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-block", "basic", "-count", "3"},
+		"missing config":         {"commission", "-config", filepath.Join(b.dir, "none.yaml"), "-device", "mtr-tcp"},
+		"commission no template": {"commission", "-type", "modbus_tcp", "-host", "127.0.0.1", "-port", "502", "-unit", "1"},
+	} {
+		code, _, errs := b.run(args...)
+		assert.Equal(t, 1, code, name)
+		assert.NotEmpty(t, errs, name)
+	}
+	code, _, errs := b.run("dump", "-nope")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errs, "Usage:")
+	code, out, _ := b.run("commission", "-h")
+	assert.Equal(t, 0, code)
+	assert.Contains(t, out, "never write to a meter")
+	assert.Zero(t, b.sim.WriteAttempts())
+}
