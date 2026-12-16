@@ -145,7 +145,10 @@ export class OverviewService {
     for (const r of rows) {
       const dev = deviceOf.get(r.tag_id);
       if (dev === undefined || r.energy === null) continue;
-      out.set(dev, { kwh: counterToKwh(unitOf.get(r.tag_id), Number(r.energy)) ?? 0, complete: r.complete });
+      out.set(dev, {
+        kwh: counterToKwh(unitOf.get(r.tag_id), Number(r.energy)) ?? 0,
+        complete: r.complete,
+      });
     }
     return out;
   }

@@ -110,7 +110,7 @@ export interface NodeEnergy {
  * Factor that turns a counter's native unit into kWh (Wh 1/1000, kWh 1, MWh 1000). null for any other unit,
  * including the reactive and apparent ones: those are not kWh and are never guessed. This and
  * NODE_ENERGY_COUNTER_UNITS are the only place the API and the web app read a counter's unit; the SQL twin is
- * ems_counter_kwh_factor() (migration 0017).
+ * ems_counter_to_kwh() (migration 0016).
  */
 export function counterKwhFactor(unit: string | null | undefined): number | null {
   const u = unit ? NODE_ENERGY_COUNTER_UNITS[unit] : undefined;

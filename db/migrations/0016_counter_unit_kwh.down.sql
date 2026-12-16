@@ -1,4 +1,4 @@
--- 0017_counter_unit_kwh.down.sql : reverse of 0017_counter_unit_kwh.up.sql (view back to the 0004 definition). No data is touched.
+-- 0016_counter_unit_kwh.down.sql : reverse of 0016_counter_unit_kwh.up.sql (view back to the 0004 definition). No data is touched.
 CREATE OR REPLACE VIEW energy_daily_v AS
 SELECT e.tag_id,
        t.key         AS tag_key,

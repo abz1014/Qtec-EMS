@@ -1,4 +1,4 @@
--- 0017_counter_unit_kwh.up.sql : one SQL place that turns a counter's native unit into kWh (plan item C-8, gap DB-M6).
+-- 0016_counter_unit_kwh.up.sql : one SQL place that turns a counter's native unit into kWh (plan item C-8, gap DB-M6).
 -- PostgreSQL only; SQL Server stays frozen at version 15. Nothing is recomputed or rewritten: the stored counter
 -- values and the energy_1m/1h/1d tables keep the tag's own unit. Only the daily view changes how it reads energy_kwh.
 -- The TypeScript twin is counterToKwh() in packages/contracts/src/energy.ts; both give Wh / 1000, kWh x 1, MWh x 1000.

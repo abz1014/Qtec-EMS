@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 // TestCounterUnitsGiveSameKwh is plan item C-8 (gap DB-M6): three meters that count the same physical energy in Wh,
@@ -94,4 +96,21 @@ func numText(s string) string {
 		return s
 	}
 	return trimZeros(s)
+}
+
+// TestCounterUnitsMigrationUpDownUp: 0016 down restores the Wh-only view and drops the function; up brings both back.
+func TestCounterUnitsMigrationUpDownUp(t *testing.T) {
+	ctx, conn := setup(t, 2*time.Minute)
+	fn := func() (n int) {
+		require.NoError(t, conn.QueryRow(ctx, `SELECT (to_regproc('ems_counter_to_kwh') IS NOT NULL)::int`).Scan(&n))
+		return n
+	}
+	require.Equal(t, 1, fn())
+	pgtest.DownFrom(ctx, t, conn, 16)
+	require.Equal(t, 0, fn())
+	var n int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM energy_daily_v`).Scan(&n)) // the 0004 view is back
+	pgtest.UpFrom(ctx, t, conn, 16)
+	require.Equal(t, 1, fn())
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM energy_daily_v`).Scan(&n))
 }

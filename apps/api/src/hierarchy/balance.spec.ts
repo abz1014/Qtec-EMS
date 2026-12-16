@@ -188,7 +188,10 @@ describe('BalanceService numbers', () => {
     // 100 kWh incomer, 40 kWh area-1: the stored number is in each tag's own unit
     const run = async (unit: string, scale: number) =>
       (
-        await make([rec(1, T0, 100 * scale), rec(2, T0, 40 * scale)], () => unit).balance('plant', q)
+        await make([rec(1, T0, 100 * scale), rec(2, T0, 40 * scale)], () => unit).balance(
+          'plant',
+          q,
+        )
       ).series[0];
     const wh = await run('Wh', 1000);
     expect(wh).toMatchObject({ incomerKwh: 100, childrenKwh: 40 });

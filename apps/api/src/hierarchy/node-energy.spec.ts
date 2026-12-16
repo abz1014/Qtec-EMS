@@ -185,7 +185,9 @@ describe('NodeEnergyService', () => {
     ] as const) {
       const hist = {
         listDevices: async () => [{ id: 'd-inc', name: 'd-inc', enabled: true, unit_id: 1 }],
-        findTags: async () => [{ id: 1, device_id: 'd-inc', key: 'e_act_del', unit, is_counter: true }],
+        findTags: async () => [
+          { id: 1, device_id: 'd-inc', key: 'e_act_del', unit, is_counter: true },
+        ],
         energy: async () => [rec(1, 0, { energy: stored })],
       } as unknown as HistoryRepository;
       const repo = {

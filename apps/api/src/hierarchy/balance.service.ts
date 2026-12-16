@@ -6,7 +6,12 @@ import type {
   BalanceSummary,
   EnergyBalance,
 } from '@qtech-ems/contracts';
-import { counterKwhFactor, DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE, isNonMeteredKind } from '@qtech-ems/contracts';
+import {
+  counterKwhFactor,
+  DEFAULT_BALANCE_TAG,
+  HIERARCHY_NODE_ID_RE,
+  isNonMeteredKind,
+} from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';

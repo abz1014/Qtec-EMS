@@ -98,7 +98,9 @@ describe('OverviewService', () => {
     ['MWh', '0.012345'],
   ])('C-8: today_kwh is the same for a %s counter (%s stored)', async (unit, stored) => {
     const { svc, repo } = make();
-    repo.findTags.mockResolvedValue([{ id: 1, device_id: 'mtr-10', key: 'e_act_del', unit, is_counter: true }]);
+    repo.findTags.mockResolvedValue([
+      { id: 1, device_id: 'mtr-10', key: 'e_act_del', unit, is_counter: true },
+    ]);
     repo.energy.mockResolvedValue([{ tag_id: 1, energy: stored, complete: true }]);
     const o = await svc.overview(new Date('2026-12-02T10:00:10Z'));
     expect(o.devices[0]!.today_kwh).toBeCloseTo(12.345, 9);
