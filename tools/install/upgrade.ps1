@@ -1,0 +1,185 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Upgrades an installed Q-Tech EMS to a new release folder: stop, back up, replace, migrate, start, check, and
+  put the old program files back if the check fails. Plan item D-1, gap G4.
+.DESCRIPTION
+  Order (the collector keeps its readings in its local buffer while stopped, so nothing is lost):
+    1. checks   elevated, release complete (SHA256SUMS), install present
+    2. stop     collector, then API (the API needs up to about 35 s to finish a catch-up)
+    3. backup   db\scripts\backup.ps1 (D-2) into -BackupDir; the upgrade stops if it fails
+    4. replace  the old bin\ api\ web\ db\ folders are MOVED to previous\<time>\ and the new ones are copied in
+    5. migrate  apply pending database migrations (the new release's db\migrations)
+    6. start    API, then collector
+    7. check    API /api/v1/health and collector /healthz must answer 200
+  If a check fails the old program files are put back and started again (rollback of PROGRAM FILES only).
+  A database migration that already ran is NOT undone: database changes are not rolled back by this script. If
+  a release with migrations must be reversed, restore the backup taken in step 3 (docs\runbooks\restoring-from-backup.md).
+  The config, secrets, data and logs are never touched. Older folders in previous\ beyond -KeepPrevious are deleted.
+  -WhatIf shows every step and changes nothing.
+.PARAMETER ReleaseDir
+  The unpacked NEW release folder. Default: the folder above this script.
+.PARAMETER BackupDir
+  Folder for the pre-upgrade database dump (required; nothing is decided for you).
+.EXAMPLE
+  .\upgrade.ps1 -BackupDir D:\Backups\ems -WhatIf
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [string]$ReleaseDir,
+    [string]$InstallRoot = (Join-Path $env:ProgramData 'QtecEMS'),
+    [Parameter(Mandatory = $true)][string]$BackupDir,
+    [string]$CopyTo,
+    [ValidateRange(1, 100000)][int]$KeepBackups = 14,
+    [ValidateRange(0, 100)][int]$KeepPrevious = 2
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib.ps1')
+
+$results = [ordered]@{}
+$failed = $false
+$transcriptOn = $false
+$moved = @()          # folders moved to previous\<stamp>
+$prevDir = $null
+$oldExes = @()
+$haveCollector = $false
+$apiPort = '3000'
+
+function Restore-PreviousFiles {
+    param([string]$Root)
+    Write-Warn 'putting the previous program files back'
+    foreach ($n in @($script:CollectorService, $script:ApiService)) { try { Stop-ServiceWait $n 90 } catch { Write-Warn "could not stop ${n}: $($_.Exception.Message)" } }
+    foreach ($d in $moved) {
+        $cur = Join-Path $Root $d; $old = Join-Path $prevDir $d
+        if (Test-Path $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
+        if (Test-Path $old) { Move-Item -LiteralPath $old -Destination $cur }
+    }
+}
+
+try {
+    if (-not $WhatIfPreference -and -not (Test-Elevated)) {
+        Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview.' -ForegroundColor Red
+        exit 1
+    }
+    if (-not $ReleaseDir) { $ReleaseDir = Split-Path -Parent $PSScriptRoot }
+    $ReleaseDir = (Resolve-Path -LiteralPath $ReleaseDir).Path
+    $Root = [IO.Path]::GetFullPath($InstallRoot)
+    if (-not $WhatIfPreference) {
+        $log = Join-Path $Root ("logs\upgrade-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $null = Start-Transcript -Path $log -Force; $transcriptOn = $true
+    }
+    Write-Host "Q-Tech EMS upgrade  (WhatIf=$WhatIfPreference)   Release: $ReleaseDir   Install root: $Root"
+
+    Write-Head 'Checks'
+    $new = Get-ReleaseInfo $ReleaseDir
+    $bad = @(Test-ReleaseFolder $ReleaseDir)
+    if ($bad.Count -gt 0) { throw ("release folder is incomplete or changed:`n    " + ($bad -join "`n    ")) }
+    $envFile = Join-Path $Root 'config\api.env'
+    $pwFile = Join-Path $Root 'secrets\db-password.txt'
+    foreach ($f in $envFile, $pwFile, (Join-Path $Root 'VERSION.json')) { if (-not (Test-Path $f)) { throw "not an installed EMS (missing $f): run install.ps1 first" } }
+    $old = Get-ReleaseInfo $Root
+    Write-Info "installed: $($old.version)   new: $($new.version)"
+    $settings = Read-EnvFile $envFile
+    $dsn = $settings['DATABASE_URL']
+    if (-not $dsn) { throw "DATABASE_URL missing in $envFile" }
+    $apiPort = if ($settings['API_PORT']) { $settings['API_PORT'] } else { '3000' }
+    $siteYaml = Join-Path $Root 'config\site.yaml'
+    $haveCollector = [bool](Get-Service -Name $script:CollectorService -ErrorAction SilentlyContinue)
+    $dbPw = (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim()
+    Set-Result 'Checks' 'ok'
+
+    # -------------------------------------------------------------------- stop
+    Write-Head 'Stop'
+    if ($haveCollector) { Invoke-Act "stop $($script:CollectorService)" { Stop-ServiceWait $script:CollectorService 60 } }
+    Invoke-Act "stop $($script:ApiService) (waits up to 90 s)" { Stop-ServiceWait $script:ApiService 90 }
+    Set-Result 'Stop' 'ok'
+
+    # ------------------------------------------------------------------ backup
+    Write-Head 'Backup'
+    $backup = Join-Path $Root 'db\scripts\backup.ps1'
+    Invoke-Act "back up the database into $BackupDir (db\scripts\backup.ps1)" {
+        $a = @{ Dsn = $dsn; Dir = $BackupDir; Keep = $KeepBackups; PasswordFile = $pwFile }
+        if ($CopyTo) { $a.CopyTo = $CopyTo }
+        & $backup @a
+        if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "backup.ps1 failed (exit $LASTEXITCODE)" }
+    }
+    Set-Result 'Backup' 'ok'
+
+    # ----------------------------------------------------------------- replace
+    Write-Head 'Replace'
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $prevDir = Join-Path $Root "previous\$stamp"
+    Invoke-Act "move the old bin, api, web and db folders to $prevDir" {
+        $null = New-Item -ItemType Directory -Force -Path $prevDir
+        foreach ($d in 'bin', 'api', 'web', 'db') {
+            Move-Item -LiteralPath (Join-Path $Root $d) -Destination (Join-Path $prevDir $d)
+            $script:moved += $d
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path $Root $d)
+        }
+    }
+    Invoke-Act 'install the new program files' {
+        Set-InstallRootAcls $Root
+        Install-ReleaseFiles $ReleaseDir $Root
+    }
+    Set-Result 'Replace' "$($old.version) -> $($new.version)"
+
+    # ----------------------------------------------------------------- migrate
+    Write-Head 'Migrate'
+    if ($WhatIfPreference) {
+        Write-Host '  [WHATIF] would: apply pending migrations (db\migrations of the new release)' -ForegroundColor Yellow
+    } else {
+        $env:PGPASSWORD = $dbPw
+        try { & (Join-Path $Root 'db\scripts\apply-migrations.ps1') -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+    }
+    $dbPw = $null
+    Set-Result 'Migrate' 'ok'
+
+    # ------------------------------------------------------------------- start
+    Write-Head 'Start and check'
+    if (-not $WhatIfPreference) {
+        # The service registrations point at the same paths, so the services find the new files.
+        Start-Service -Name $script:ApiService
+        $okApi = Wait-HttpOk "http://127.0.0.1:$apiPort/api/v1/health" 90
+        $okCol = $true
+        if ($haveCollector) {
+            Start-Service -Name $script:CollectorService
+            $okCol = Wait-HttpOk 'http://127.0.0.1:9108/healthz' 60
+        }
+        if (-not ($okApi -and $okCol)) { throw "health check failed (API ok: $okApi, collector ok: $okCol)" }
+        Write-Info 'API and collector answer 200'
+    } else {
+        Write-Host '  [WHATIF] would: start the API, then the collector, and check /api/v1/health and /healthz' -ForegroundColor Yellow
+    }
+    Set-Result 'Start and check' 'ok'
+
+    # ------------------------------------------------------------------- prune
+    if (-not $WhatIfPreference) {
+        $dirs = @(Get-ChildItem -LiteralPath (Join-Path $Root 'previous') -Directory | Sort-Object Name -Descending)
+        for ($i = $KeepPrevious; $i -lt $dirs.Count; $i++) {
+            Write-Info "delete old previous\$($dirs[$i].Name)"
+            Remove-Item -LiteralPath $dirs[$i].FullName -Recurse -Force
+        }
+    }
+} catch {
+    Write-Host "  ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    $failed = $true
+    if ($moved.Count -gt 0 -and -not $WhatIfPreference) {
+        try {
+            Restore-PreviousFiles $Root
+            Start-Service -Name $script:ApiService
+            if ($haveCollector) { Start-Service -Name $script:CollectorService }
+            $ok = Wait-HttpOk "http://127.0.0.1:$apiPort/api/v1/health" 90
+            Set-Result 'Rollback' "old program files restored and started (API healthy: $ok). DATABASE migrations that ran are NOT undone: restore the backup in $BackupDir if needed."
+        } catch {
+            Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Old files are in $prevDir"
+        }
+    }
+} finally {
+    $dbPw = $null
+    Write-Head 'Summary'
+    foreach ($k in $results.Keys) { Write-Host ('  {0,-16} {1}' -f $k, $results[$k]) }
+    if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
+    if ($transcriptOn) { $null = Stop-Transcript }
+}
+if ($failed) { exit 1 }
+exit 0
