@@ -457,3 +457,45 @@ func TestDatabaseEngineValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateSerialPortRefused(t *testing.T) {
+	mk := func(a, b string) string {
+		s := withConn(a)
+		i := strings.Index(s, "connections:")
+		j := strings.Index(s[i:], "\n")
+		return s[:i+j] + "\n  - {id: bus2, " + b + ", timeout: 1s}" + s[i+j:]
+	}
+	const rest = ", baud: 9600, data_bits: 8, parity: none, stop_bits: 1"
+	for _, c := range []struct{ a, b string }{
+		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: COM3" + rest},
+		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: com3" + rest},
+		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: '\\\\.\\COM3'" + rest},
+		{"type: modbus_rtu, serial_port: /dev/ttyUSB0" + rest, "type: modbus_rtu, serial_port: /dev//ttyUSB0" + rest},
+	} {
+		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
+		require.Error(t, err, c.b)
+		assert.Contains(t, err.Error(), "already opens")
+		assert.Contains(t, err.Error(), "ONE connection")
+	}
+	// Different ports, and the same TCP host:port, stay accepted.
+	for _, c := range []struct{ a, b string }{
+		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: COM4" + rest},
+		{"type: modbus_rtu, serial_port: /dev/ttyUSB0" + rest, "type: modbus_rtu, serial_port: /dev/ttyusb0" + rest},
+		{"type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_tcp, host: 10.0.0.1, port: 502"},
+	} {
+		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
+		require.NoError(t, err, c.b)
+	}
+}
+
+func TestOfflineProbeInterval(t *testing.T) {
+	cfg, err := Parse([]byte(withConn(rtuConn)), "s.yaml")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.Connections[0].OfflineProbeInterval, "default keeps today's behaviour")
+	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 30s")), "s.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.Connections[0].OfflineProbeInterval)
+	_, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: -1s")), "s.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "offline_probe_interval")
+}
