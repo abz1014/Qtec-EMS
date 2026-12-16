@@ -143,7 +143,9 @@ describe('buildEnergyModel', () => {
           deviceId: 'a',
           tagKey: 'e_act_del',
           unit: 'Wh',
-          series: [bucket(day, '40000', { minutes: 960, expectedMinutes: 1440, complete: false, nGap: 1 })],
+          series: [
+            bucket(day, '40000', { minutes: 960, expectedMinutes: 1440, complete: false, nGap: 1 }),
+          ],
         },
         {
           deviceId: 'b',
