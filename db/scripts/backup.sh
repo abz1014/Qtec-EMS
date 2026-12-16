@@ -27,6 +27,7 @@ if [ -n "$pwfile" ]; then
   [ -r "$pwfile" ] || { echo "password file not readable: $pwfile" >&2; exit 1; }
   PGPASSWORD="$(head -n 1 "$pwfile" | tr -d '\r\n')"; export PGPASSWORD
 fi
+case "$dsn" in postgres://*|postgresql://*) ;; *) echo "dsn must be a postgres:// URI" >&2; exit 2;; esac
 masked="$(printf '%s' "$dsn" | sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1****#I')"
 
 mkdir -p "$dir"
@@ -53,7 +54,8 @@ done
 
 if [ -n "$copyto" ]; then
   name="$(basename "$out")"
-  copy_fail() { rm -f "$copyto/$name.part" "$copyto/$name.sha256.part"; echo "[backup] ERROR: copy to '$copyto' failed: $1. The local backup $out is fine; fix the second location and run again." >&2; exit 3; }
+  copy_fail() { rm -f "$copyto/$name.part" "$copyto/$name.sha256.part"; case "$1" in *[.?!]) why="$1";; *) why="$1.";; esac
+  echo "[backup] ERROR: copy to '$copyto' failed: $why The local backup $out is fine; fix the second location and run again." >&2; exit 3; }
   # the second location must already exist (never create it: an unmounted NAS would silently fill the local disk)
   [ -d "$copyto" ] || copy_fail "second location not found - is the NAS mounted?"
   if [ "$(stat -c %d "$dir" 2>/dev/null)" = "$(stat -c %d "$copyto" 2>/dev/null)" ]; then

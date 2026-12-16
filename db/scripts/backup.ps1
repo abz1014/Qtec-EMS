@@ -30,6 +30,7 @@ function Find-PgTool([string]$name) {
 }
 $psql = Find-PgTool 'psql'
 $pgdump = Find-PgTool 'pg_dump'
+if ($Dsn -notmatch '^postgres(ql)?://') { throw 'Dsn must be a postgres:// URI' }
 $masked = $Dsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]password=)[^&]*', '$1****'
 
 # New-Item fails on a share root such as \\nas\share on Windows PowerShell 5.1 ("path is not of a legal form")
@@ -120,7 +121,8 @@ if ($CopyTo) {
         Remove-OldDumps $CopyTo
     } catch {
         foreach ($p in @($partDump, $partSum)) { if ($p) { Remove-Item -Force -ErrorAction SilentlyContinue $p } }
-        [Console]::Error.WriteLine("[backup] ERROR: copy to '$CopyTo' failed: $($_.Exception.Message.TrimEnd('.')). The local backup $out is fine; fix the second location and run again.")
+        $why = $_.Exception.Message.Trim(); if ($why -notmatch '[.?!]$') { $why += '.' }
+        [Console]::Error.WriteLine("[backup] ERROR: copy to '$CopyTo' failed: $why The local backup $out is fine; fix the second location and run again.")
         exit 3
     }
 }
