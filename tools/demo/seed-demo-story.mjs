@@ -5,10 +5,10 @@
  * docs/demo/click-path.md); the EMS itself is meter-agnostic and the load names here are examples only.
  *
  * Usage (never put a DSN or a password on the command line):
- *   node tools/demo/seed-demo-story.mjs --env-file <file> --confirm-db <database name> [--site demo-plant]
+ *   node tools/demo/seed-demo-story.mjs --dsn-file <file> --confirm-db <database name> [--site demo-plant]
  *                                       [--days 35] [--end <ISO time>] [--follow]
  *
- *   --env-file    a file with a line  DATABASE_URL=postgres://user:password@host:port/dbname?sslmode=disable
+ *   --dsn-file    (not --env-file: Node itself reads that flag) a file with a line  DATABASE_URL=postgres://user:password@host:port/dbname?sslmode=disable
  *                 (or set DATABASE_URL in the environment instead). The file is read, never printed.
  *   --confirm-db  must equal the database name inside the DSN. Nothing is written otherwise.
  *   --site        site id to create or refresh (default demo-plant). A site that holds meters this script did not
@@ -117,13 +117,13 @@ function parseArgs(argv) {
   const out = { site: 'demo-plant', days: 35, follow: false, livePort: 9108, overwriteTariff: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (/^postgres(ql)?:\/\//i.test(a)) fail('a DSN must not be given on the command line; use --env-file');
+    if (/^postgres(ql)?:\/\//i.test(a)) fail('a DSN must not be given on the command line; use --dsn-file');
     const next = () => {
       const v = argv[++i];
       if (v === undefined) fail(`${a} needs a value`);
       return v;
     };
-    if (a === '--env-file') out.envFile = next();
+    if (a === '--dsn-file') out.dsnFile = next();
     else if (a === '--confirm-db') out.confirmDb = next();
     else if (a === '--site') out.site = next();
     else if (a === '--days') out.days = Number(next());
@@ -131,7 +131,7 @@ function parseArgs(argv) {
     else if (a === '--follow') out.follow = true;
     else if (a === '--overwrite-tariff') out.overwriteTariff = true;
     else if (a === '--live-port') out.livePort = Number(next());
-    else if (a === '--dsn' || a === '--password') fail(`${a} is not accepted; use --env-file`);
+    else if (a === '--dsn' || a === '--password') fail(`${a} is not accepted; use --dsn-file`);
     else fail(`unknown argument ${a}`);
   }
   return out;
@@ -463,16 +463,16 @@ async function main() {
     fail('--live-port must be a whole number from 1 to 65535');
   }
   let dsn = process.env.DATABASE_URL;
-  if (args.envFile) {
+  if (args.dsnFile) {
     // A file that was named must carry the DSN: never fall back to whatever DATABASE_URL the shell happens to hold.
     try {
-      dsn = readEnvFile(args.envFile).DATABASE_URL;
+      dsn = readEnvFile(args.dsnFile).DATABASE_URL;
     } catch (e) {
-      fail(`cannot read the env file: ${e.code ?? 'error'}`);
+      fail(`cannot read the DSN file: ${e.code ?? 'error'}`);
     }
-    if (!dsn) fail('the env file has no DATABASE_URL= line');
+    if (!dsn) fail('the DSN file has no DATABASE_URL= line');
   }
-  if (!dsn) fail('no DATABASE_URL: give --env-file <file> (a line DATABASE_URL=postgres://...) or set it in the environment');
+  if (!dsn) fail('no DATABASE_URL: give --dsn-file <file> (a line DATABASE_URL=postgres://...) or set it in the environment');
   let dbName;
   try {
     dbName = decodeURIComponent(new URL(dsn).pathname.replace(/^\//, ''));
@@ -518,8 +518,27 @@ async function main() {
     const clash = await db.query(`SELECT id FROM device WHERE id LIKE 'dm-%' AND site_id <> $1`, [args.site]);
     if (clash.rowCount > 0) fail('meter ids dm-NN already belong to another site; pick another --site or database');
 
-    // Bind the live-feed port BEFORE any data is rewritten: if it is taken (a real collector, a second copy) we stop here.
+    // The live-feed port is checked BEFORE any data is rewritten: if it is taken (a real collector, a second copy) we stop here.
+    // The feed is then served right away with the story model's values for this moment (hold-over, refreshed every 5 s) while the
+    // data is rewritten, so an API that is connected sees all 8 meters online and never an empty feed. An empty or missing feed
+    // makes the API raise a comm-loss alarm per meter and a data-health alarm, and a feed that goes away and comes back makes it
+    // raise a short comm-loss alarm per meter when it returns. Follow mode replaces the hold-over values with real readings.
     const live = args.follow ? await startLive(args.livePort) : null;
+    let holdOver = null;
+    if (live) {
+      await live.open();
+      const hold = () => {
+        const t = Date.now();
+        const mod = modelAt(Math.floor(t / MIN) * MIN, ev);
+        for (const m of METERS) {
+          const pNow = m.incomer ? mod.incomer.p : mod.feeders[m.id].p;
+          const { v } = tagValues(m, mod, pNow);
+          for (const [key] of m.incomer ? INCOMER_TAGS : FEEDER_TAGS) live.setLive(m.id, key, v[key], t);
+        }
+      };
+      hold();
+      holdOver = setInterval(hold, 5000);
+    }
 
     log(`Database "${dbName}", site "${args.site}": ${args.days} days, ${fmt(start)} to ${fmt(end)} (${total} minutes)`);
 
@@ -792,7 +811,10 @@ async function main() {
          VALUES ('tariff_update', 'seed-demo-story', 'system_setting', 'tariff_doc', '{}'::jsonb)`,
       );
     } else {
-      log('A tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
+      const cur = await db.query("SELECT value FROM app.system_setting WHERE key = 'tariff_doc'");
+      const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+      const same = canon(cur.rows[0].value?.v) === canon(tariff);
+      log(same ? 'The tariff in this database is already the story tariff.' : 'A different tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
     }
     await db.query('COMMIT');
 
@@ -824,6 +846,7 @@ async function main() {
     log(`  communication gap (Compressors): ${fmt(ev.gap.from)} to ${fmt(ev.gap.to)}`);
     log(`  voltage dip (incomer): ${fmt(ev.sag.from)}; alarms written: ${alarms.length} (${alarms.filter((a) => !a.clearedAt).length} active)`);
 
+    if (holdOver) clearInterval(holdOver);
     if (live) await follow(db, tagId, gen, start, ev, live);
   } catch (e) {
     try {
@@ -873,9 +896,17 @@ async function applyHierarchyAndSettings(db, dsn, site) {
 /** Keeps writing readings every 5 seconds (raw sample, counter, and each finished minute) until Ctrl+C. */
 /**
  * A tiny stand-in for the collector's /live/stream (same SSE shape), so the API's live tiles and alarm engine see the
- * demo meters as online. Binds the port first; rejects if it is taken. The API must read it: LIVE_URL=http://127.0.0.1:<port>/live/stream.
+ * demo meters as online. The port is PROBED here (rejects if it is taken, before any data is written); main() then calls open()
+ * and serves hold-over values while the data is rewritten, so an API that is connected never reads an empty feed.
+ * The API must read it: LIVE_URL=http://127.0.0.1:<port>/live/stream.
  */
 async function startLive(port) {
+  const portError = (e) => new Error(`live port ${port} is not available (${e.code}); a real collector or another copy may be using it. Use --live-port. Nothing was written.`);
+  await new Promise((resolve, reject) => {
+    const probe = http.createServer();
+    probe.once('error', (e) => reject(portError(e)));
+    probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+  });
   const state = {}; // device -> tag -> { value | int_str, quality, time }
   const clients = new Set();
   const body = () => JSON.stringify({ devices: Object.fromEntries(Object.entries(state).map(([id, tags]) => [id, { online: true, tags }])) });
@@ -889,15 +920,18 @@ async function startLive(port) {
     clients.add(res);
     req.on('close', () => clients.delete(res));
   });
-  await new Promise((resolve, reject) => {
-    server.once('error', (e) => reject(new Error(`live port ${port} is not available (${e.code}); a real collector or another copy may be using it. Use --live-port. Nothing was written.`)));
-    server.listen(port, '127.0.0.1', resolve);
-  });
-  const timer = setInterval(() => {
-    for (const c of clients) c.write(`event: delta\ndata: ${body()}\n\n`);
-  }, 1000);
+  let timer;
   return {
     port,
+    async open() {
+      await new Promise((resolve, reject) => {
+        server.once('error', (e) => reject(portError(e)));
+        server.listen(port, '127.0.0.1', resolve);
+      });
+      timer = setInterval(() => {
+        for (const c of clients) c.write(`event: delta\ndata: ${body()}\n\n`);
+      }, 1000);
+    },
     setLive(dev, key, value, t) {
       const d = (state[dev] ??= {});
       const time = new Date(t).toISOString();
@@ -905,6 +939,7 @@ async function startLive(port) {
     },
     close() {
       clearInterval(timer);
+      if (!server.listening) return;
       for (const c of clients) c.end();
       server.close();
     },
