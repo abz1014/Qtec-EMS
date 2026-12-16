@@ -193,6 +193,7 @@ describe('CostService: B-2 partial total', () => {
       energy as never,
       {} as never,
       versions,
+      {} as never,
     );
   };
   const q = {

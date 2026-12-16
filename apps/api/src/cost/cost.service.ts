@@ -8,7 +8,8 @@ import {
   type CostResponse,
   type TariffDoc,
 } from '@qtech-ems/contracts';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -137,6 +138,7 @@ export class CostService {
     private readonly energy: NodeEnergyService,
     private readonly stats: StatsService,
     private readonly versions: TariffVersionsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** The tariff in force now (the newest version that has started). */
@@ -145,24 +147,26 @@ export class CostService {
   }
 
   /**
-   * Legacy single-tariff save, as before: validate, store as `tariff_doc` and audit `tariff_update`. On PostgreSQL the
-   * rates also go to version 1 (created when there is none). With two or more versions a save would be ambiguous and
-   * could reprice old months, so it is refused (409): an admin adds or edits a version instead (C-3, OD-06).
+   * Legacy single-tariff save: validate (400 with the zod path), then store and audit `tariff_update` with the old and
+   * new rates. On PostgreSQL the rates also go to version 1, all in one transaction (see TariffVersionsService); with
+   * two or more versions it is refused (409): an admin adds or edits a version instead (C-3, OD-06).
    */
   async setTariff(body: unknown, req: AuthedRequest): Promise<TariffDoc> {
-    if (this.versions.supported && (await this.versions.count()) > 1) {
-      throw new ConflictException(
-        'There is more than one tariff version: an admin adds or edits a version with a start date instead',
-      );
-    }
     const parsed = TariffDocSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
       );
     }
-    const stored = await this.settings.set('tariff_doc', parsed.data, req, 'tariff_update');
-    if (this.versions.supported) await this.versions.saveFirst(stored, req);
+    if (this.versions.supported) return this.versions.legacySave(parsed.data, req);
+    const before = await this.settings.get('tariff_doc');
+    const stored = await this.settings.set('tariff_doc', parsed.data, req, null);
+    await this.audit.record(req, {
+      action: 'tariff_update',
+      targetType: 'system_setting',
+      targetId: 'tariff_doc',
+      detail: { before, after: stored },
+    });
     return stored;
   }
 

@@ -9,7 +9,7 @@ export const AUDIT_ALLOWLIST: Record<string, string> = {
   'PUT /weather/location':
     'Audited in SystemSettingsService.set (weather_location_update), the controller only delegates.',
   'PUT /cost/tariff':
-    'Audited in SystemSettingsService.set (tariff_update), the controller only delegates.',
+    'Audited in CostService.setTariff / TariffVersionsService.legacySave (tariff_update, old and new rates), the controller only delegates.',
   'POST /cost/tariff/versions':
     'Audited in TariffVersionsService.create (tariff_version_create), the controller only delegates.',
   'PUT /cost/tariff/versions/:id':

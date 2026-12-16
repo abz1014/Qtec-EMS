@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import {
   EMPTY_TARIFF,
-  siteMidnight,
   tariffAt,
   TariffDocSchema,
   TariffVersionInputSchema,
@@ -19,6 +18,7 @@ import {
   type TariffVersionList,
 } from '@qtech-ems/contracts';
 import {
+  TariffVersionNoFirst,
   TariffVersionRepository,
   TariffVersionStartTaken,
   type TariffVersionRecord,
@@ -28,26 +28,46 @@ import type { AuthedRequest } from '../auth/auth.guard';
 import { SystemSettingsService } from '../settings/system-settings.service';
 
 const HOUR_MS = 3_600_000;
-const SITE_OFFSET = '+05:00';
+
+const START_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+/** A start before this year or after the next is a typing mistake, not a tariff. */
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2100;
 
 /**
- * Parse a version start: `YYYY-MM-DD` is site midnight; a date-time without an offset is site time. It must fall on a
- * whole site hour (the cost is computed per hour). Throws 400.
+ * Parse a version start: `YYYY-MM-DD` is site midnight; a date-time without an offset is site time. The date and the
+ * time must be real (no 30 February, no 25:00), seconds must be zero, the year 2000 to 2100, and the instant must fall
+ * on a whole site hour (the cost is computed per hour). Throws 400.
  */
 export function parseVersionStart(raw: string): Date {
-  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  let ms: number;
-  if (date) {
-    ms = siteMidnight(Number(date[1]), Number(date[2]) - 1, Number(date[3]));
-    const back = new Date(ms + 5 * HOUR_MS);
-    if (back.getUTCMonth() !== Number(date[2]) - 1 || back.getUTCDate() !== Number(date[3])) {
-      throw new BadRequestException('effectiveFrom is not a real date');
-    }
-  } else {
-    const hasZone = /(Z|[+-]\d{2}:\d{2})$/.test(raw);
-    ms = Date.parse(hasZone ? raw : `${raw}${SITE_OFFSET}`);
+  const m = START_RE.exec(raw);
+  if (!m) throw new BadRequestException('effectiveFrom must be a date (YYYY-MM-DD) or a date-time');
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const [h, mi] = [Number(m[4] ?? 0), Number(m[5] ?? 0)];
+  const real = new Date(Date.UTC(y, mo - 1, d, h, mi));
+  if (
+    y < MIN_YEAR ||
+    y > MAX_YEAR ||
+    real.getUTCFullYear() !== y ||
+    real.getUTCMonth() !== mo - 1 ||
+    real.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59
+  ) {
+    throw new BadRequestException('effectiveFrom is not a real date and time');
   }
-  if (!Number.isFinite(ms)) throw new BadRequestException('effectiveFrom is not a valid date');
+  if (Number(m[6] ?? 0) !== 0 || Number(m[7] ?? 0) !== 0) {
+    throw new BadRequestException('effectiveFrom must be on a whole hour (site time)');
+  }
+  let offsetMin = 5 * 60; // no zone given: site time
+  const zone = m[8];
+  if (zone === 'Z') offsetMin = 0;
+  else if (zone) {
+    offsetMin =
+      (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6)));
+  }
+  const ms = real.getTime() - offsetMin * 60_000;
   if (ms % HOUR_MS !== 0) {
     throw new BadRequestException('effectiveFrom must be on a whole hour (site time)');
   }
@@ -98,28 +118,32 @@ export class TariffVersionsService {
     return tariffAt(await this.slices(), at).tariff;
   }
 
-  async count(): Promise<number> {
-    return (await this.repo.list()).length;
-  }
-
-  /** Legacy save (no audit here, the caller audits `tariff_update`): the rates of version 1, created when none exists. */
-  async saveFirst(tariff: TariffDoc, req: AuthedRequest): Promise<void> {
-    const rows = await this.repo.list();
-    const now = new Date();
-    const by = req.user?.username ?? null;
-    if (rows.length === 0) {
-      await this.insertOrConflict({
-        id: randomUUID(),
-        effectiveFrom: null,
-        rates: tariff,
-        createdAt: now,
-        createdBy: by,
-        updatedAt: now,
-        updatedBy: by,
-      });
-    } else {
-      await this.repo.update(rows[0]!.id, null, tariff, now, by);
+  /**
+   * The old single-tariff save (the caller validated the document): rates of version 1 and the `tariff_doc` setting in
+   * one transaction under the version lock, refused (409) once there is more than one version. Audited as
+   * `tariff_update` with the old and the new rates.
+   */
+  async legacySave(tariff: TariffDoc, req: AuthedRequest): Promise<TariffDoc> {
+    const by = req.user ?? null;
+    const r = await this.repo.legacySave(
+      tariff,
+      new Date(),
+      by?.username ?? null,
+      by?.id ?? null,
+      randomUUID(),
+    );
+    if (r.conflict) {
+      throw new ConflictException(
+        'The tariff has more than one set of rates, so only an administrator can change it, by adding new rates from a date.',
+      );
     }
+    await this.audit.record(req, {
+      action: 'tariff_update',
+      targetType: 'system_setting',
+      targetId: 'tariff_doc',
+      detail: { before: r.before, after: tariff },
+    });
+    return tariff;
   }
 
   private toDto(r: TariffVersionRecord, inForce: boolean): TariffVersion {
@@ -207,7 +231,7 @@ export class TariffVersionsService {
       effectiveFrom: from ? toSiteIso(from.getTime()) : null,
       after: input.tariff,
     });
-    return this.toDto(rec, false);
+    return this.fresh(rec.id);
   }
 
   private async insertOrConflict(rec: TariffVersionRecord) {
@@ -215,8 +239,14 @@ export class TariffVersionsService {
       await this.repo.insert(rec);
     } catch (e) {
       if (e instanceof TariffVersionStartTaken) throw new ConflictException(e.message);
+      if (e instanceof TariffVersionNoFirst) throw new ConflictException(e.message);
       throw e;
     }
+  }
+
+  /** The version as listed now (with the right `inForce`). */
+  private async fresh(id: string): Promise<TariffVersion> {
+    return (await this.list()).versions.find((v) => v.id === id)!;
   }
 
   /** Change the rates and/or the start of a version. The first version keeps "from the beginning". Audited with old and new values. */
@@ -226,7 +256,13 @@ export class TariffVersionsService {
     const before = (await this.repo.list()).find((r) => r.id === id);
     if (!before) throw new NotFoundException(`tariff version "${id}" not found`);
     let from: Date | null = null;
-    if (before.effectiveFrom !== null) {
+    if (before.effectiveFrom === null) {
+      if (input.effectiveFrom) {
+        throw new BadRequestException(
+          'effectiveFrom: the first version always applies from the beginning; its start cannot be changed',
+        );
+      }
+    } else {
       if (!input.effectiveFrom) {
         throw new BadRequestException('effectiveFrom: a start date is required');
       }
@@ -252,8 +288,7 @@ export class TariffVersionsService {
         tariff: input.tariff,
       },
     });
-    const fresh = (await this.repo.list()).find((r) => r.id === id)!;
-    return this.toDto(fresh, false);
+    return this.fresh(id);
   }
 
   /** Delete a version. The first version (and so the only one) cannot be deleted. */

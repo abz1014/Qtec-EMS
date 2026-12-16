@@ -63,7 +63,20 @@ function startIso(raw: string): string | null {
   return Number.isFinite(t) && t % HOUR === 0 ? toSiteIso(t) : null;
 }
 
-function versionsHandler(path: string, method: string, body: unknown): Response | undefined {
+function versionsHandler(
+  path: string,
+  method: string,
+  body: unknown,
+  headers: Headers,
+): Response | undefined {
+  // as the real server (Fastify): a JSON content type with no body is a 400
+  if (
+    path.startsWith('/cost/tariff/versions') &&
+    body === undefined &&
+    headers.get('content-type')?.includes('application/json')
+  ) {
+    return bad("Body cannot be empty when content-type is set to 'application/json'");
+  }
   if (path === '/cost/tariff/versions' && method === 'GET') return json({ versions });
   if (path === '/cost/tariff/versions' && method === 'POST') {
     const p = TariffVersionInputSchema.safeParse(body);
@@ -209,8 +222,8 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
 }
 
 /** Real-mode mock handler for /cost (owner: K1). `configured: false` until a tariff is stored in the session. */
-export const costHandler: MockHandler = ({ path, method, body, url }) => {
-  const vr = versionsHandler(path, method, body);
+export const costHandler: MockHandler = ({ path, method, body, url, headers }) => {
+  const vr = versionsHandler(path, method, body, headers);
   if (vr) return vr;
   if (path === '/cost/tariff' && method === 'GET') return json(tariff);
   if (path === '/cost/tariff' && method === 'PUT') {

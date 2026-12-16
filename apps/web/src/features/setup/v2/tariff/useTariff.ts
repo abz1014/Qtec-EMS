@@ -55,11 +55,11 @@ export function useLastMonthCost(enabled: boolean) {
 
 export const tariffVersionsKey = ['cost', 'tariff', 'versions'] as const;
 
-const jsonInit = (method: string, body?: unknown): RequestInit => ({
-  method,
-  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  headers: { 'Content-Type': 'application/json' },
-});
+/** The JSON header only goes with a body: the server answers 400 to a Content-Type with no body (a DELETE). */
+const jsonInit = (method: string, body?: unknown): RequestInit =>
+  body === undefined
+    ? { method }
+    : { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
 
 /** Tariff versions (C-3). An error (SQL Server answers 501) leaves `data` undefined: the page then shows no history. */
 export function useTariffVersions() {

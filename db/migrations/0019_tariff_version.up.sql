@@ -6,8 +6,9 @@
 -- per hour). The single stored tariff (system_setting key tariff_doc) becomes version 1, so existing numbers stay the
 -- same. The system_setting row is left in place and is no longer read on PostgreSQL once this table has a row.
 -- No Timescale objects, so no `-- ems:pause-jobs` marker.
--- Down: drops the table (documented loss: every version after the first; the tariff_doc setting still holds the
--- tariff as it was at migration time, so down returns to the tariff of that moment).
+-- Down: drops the table (documented loss: every version after the first). The tariff_doc setting is kept up to date by
+-- the old single save while there is one version, so a rollback returns the tariff of the last old-style save (or of
+-- migration time when there was none); rates added only through versions are lost.
 
 CREATE TABLE app.tariff_version (
   id             uuid        PRIMARY KEY,

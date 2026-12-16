@@ -1,5 +1,5 @@
 import { isTariffConfigured, type TariffDoc, type TariffVersion } from '@qtech-ems/contracts';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { permissionReason, useAuth, useDisabledReason } from '@/app/auth';
 import { Button, Field, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
@@ -144,6 +144,7 @@ function TariffForm_({
   withDate,
   startValue,
   startLocked,
+  startTime,
   readOnlyReason,
   submitLabel,
   onSave,
@@ -155,6 +156,8 @@ function TariffForm_({
   startValue?: string;
   /** The first version always starts from the beginning. */
   startLocked?: boolean;
+  /** The time of day (site time, HH:mm) of the version's start when it is not midnight: kept as it is. */
+  startTime?: string;
   /** Set when the user may not save (replaces the settings.write check). */
   readOnlyReason?: string | null;
   submitLabel?: string;
@@ -169,6 +172,11 @@ function TariffForm_({
   const [start, setStart] = useState(startValue ?? '');
   const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const top = useRef<HTMLDivElement>(null);
+  // a version form opens with the focus on its first field (the button that opened it is gone)
+  useEffect(() => {
+    if (withDate) top.current?.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
+  }, [withDate]);
   const v = validateTariff(form);
   const ro = !!reason;
   const needsDate = !!withDate && !startLocked;
@@ -217,21 +225,25 @@ function TariffForm_({
       )}
 
       {withDate && (
-        <Field
-          label="Rates apply from (site date)"
-          hint={
-            startLocked
-              ? 'The first version applies from the beginning.'
-              : 'From midnight of this date. Earlier hours keep the rates they had.'
-          }
-        >
-          <TextInput
-            type="date"
-            value={startLocked ? '' : start}
-            disabled={ro || startLocked}
-            onChange={(e) => setStart(e.target.value)}
-          />
-        </Field>
+        <div ref={top}>
+          <Field
+            label="Rates apply from (site date)"
+            hint={
+              startLocked
+                ? 'The first version applies from the beginning.'
+                : startTime
+                  ? `From ${startTime} (site time) on this date. Earlier hours keep the rates they had.`
+                  : 'From midnight of this date. Earlier hours keep the rates they had.'
+            }
+          >
+            <TextInput
+              type="date"
+              value={startLocked ? '' : start}
+              disabled={ro || startLocked}
+              onChange={(e) => setStart(e.target.value)}
+            />
+          </Field>
+        </div>
       )}
 
       <h2 className="k2-h">Peak windows (site time, PKT)</h2>
@@ -360,9 +372,18 @@ const dateLabel = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
   timeZone: 'Asia/Karachi',
 });
+/** `HH:mm` of the start when it is not midnight (site time), else ''. */
+const startTimeOf = (v: TariffVersion) => {
+  const t = v.effectiveFrom ? v.effectiveFrom.slice(11, 16) : '';
+  return t === '00:00' ? '' : t;
+};
+/** "from the beginning" / "from 1 Jan 2026" (add 12:00 when it does not start at midnight). */
 const startLabel = (v: TariffVersion) =>
-  v.effectiveFrom === null ? 'The beginning' : dateLabel.format(new Date(v.effectiveFrom));
+  v.effectiveFrom === null
+    ? 'from the beginning'
+    : `from ${dateLabel.format(new Date(v.effectiveFrom))}${startTimeOf(v) ? `, ${startTimeOf(v)}` : ''}`;
 const startInput = (v: TariffVersion) => (v.effectiveFrom ? v.effectiveFrom.slice(0, 10) : '');
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** Rate history (C-3): which rates applied from when, add a version from a date, change or delete one (admin). */
 function RateHistory({ versions }: { versions: TariffVersion[] }) {
@@ -375,95 +396,112 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
   const [msg, setMsg] = useState<string | null>(null);
   const inForce = versions.find((v) => v.inForce) ?? versions[0]!;
   const editing = typeof mode === 'object' && mode ? versions.find((v) => v.id === mode.id) : null;
-  const dayIso = (d: string) => d;
+  const section = useRef<HTMLElement>(null);
+  /** The button to give the focus back to when a form closes (its label). */
+  const back = useRef<string | null>(null);
+  useEffect(() => {
+    if (mode === null && back.current) {
+      section.current?.querySelector<HTMLElement>(`button[aria-label="${back.current}"]`)?.focus();
+      back.current = null;
+    }
+  }, [mode]);
+  const close = () => setMode(null);
 
   return (
-    <section className="k2-card" aria-labelledby="k2-history-h">
+    <section className="k2-card" aria-labelledby="k2-history-h" ref={section}>
       <h2 id="k2-history-h" className="k2-h" style={{ marginTop: 0 }}>
         Rate history
       </h2>
       <p className="k2-note">
         Each hour is priced with the rates that applied at that time, so adding new rates from a
         date never changes the months before it. Now in force: version{' '}
-        {versions.indexOf(inForce) + 1}, from {startLabel(inForce)}.
+        {versions.indexOf(inForce) + 1}, {startLabel(inForce)}.
       </p>
-      <table className="k2-tbl" aria-label="Tariff versions">
-        <thead>
-          <tr>
-            <th scope="col">Version</th>
-            <th scope="col">Applies from</th>
-            <th scope="col">Off-peak (PKR/kWh)</th>
-            <th scope="col">Peak (PKR/kWh)</th>
-            <th scope="col">Status</th>
-            <th scope="col">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {versions.map((v, i) => (
-            <tr key={v.id}>
-              <td>{i + 1}</td>
-              <td>{startLabel(v)}</td>
-              <td>{v.tariff.offPeakRatePerKwh ?? 'Not set'}</td>
-              <td>{v.tariff.peakRatePerKwh ?? 'Not set'}</td>
-              <td>
-                {v.inForce
-                  ? 'In force now'
-                  : v.effectiveFrom && Date.parse(v.effectiveFrom) > Date.now()
-                    ? 'Starts later'
-                    : 'Earlier'}
-              </td>
-              <td>
-                <Button
-                  size="sm"
-                  aria-label={`Edit version ${i + 1}`}
-                  disabledReason={reason ?? undefined}
-                  onClick={() => {
-                    setMode({ id: v.id });
-                    setMsg(null);
-                  }}
-                >
-                  Edit
-                </Button>{' '}
-                {i > 0 &&
-                  (confirm === v.id ? (
-                    <>
+      <div
+        className="k2-scroll"
+        tabIndex={0}
+        role="region"
+        aria-label="Tariff versions, scrolls sideways"
+      >
+        <table className="k2-tbl" aria-label="Tariff versions">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">Applies from</th>
+              <th scope="col">Off-peak (PKR/kWh)</th>
+              <th scope="col">Peak (PKR/kWh)</th>
+              <th scope="col">Status</th>
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {versions.map((v, i) => (
+              <tr key={v.id}>
+                <td>{i + 1}</td>
+                <td>{cap(startLabel(v).replace(/^from /, i === 0 ? 'From ' : ''))}</td>
+                <td>{v.tariff.offPeakRatePerKwh ?? 'Not set'}</td>
+                <td>{v.tariff.peakRatePerKwh ?? 'Not set'}</td>
+                <td>
+                  {v.inForce
+                    ? 'In force now'
+                    : v.effectiveFrom && Date.parse(v.effectiveFrom) > Date.now()
+                      ? 'Starts later'
+                      : 'Earlier'}
+                </td>
+                <td>
+                  <Button
+                    size="sm"
+                    aria-label={`Edit version ${i + 1}`}
+                    disabledReason={reason ?? undefined}
+                    onClick={() => {
+                      back.current = `Edit version ${i + 1}`;
+                      setMode({ id: v.id });
+                      setMsg(null);
+                    }}
+                  >
+                    Edit
+                  </Button>{' '}
+                  {i > 0 &&
+                    (confirm === v.id ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          aria-label={`Confirm delete version ${i + 1}`}
+                          onClick={() =>
+                            remove.mutate(v.id, {
+                              onSuccess: () => {
+                                setConfirm(null);
+                                setMsg('Version deleted.');
+                              },
+                              onError: (err) => setMsg(errorText(err)),
+                            })
+                          }
+                        >
+                          Yes, delete
+                        </Button>{' '}
+                        <Button size="sm" onClick={() => setConfirm(null)}>
+                          Keep
+                        </Button>
+                      </>
+                    ) : (
                       <Button
                         size="sm"
-                        variant="primary"
-                        aria-label={`Confirm delete version ${i + 1}`}
-                        onClick={() =>
-                          remove.mutate(v.id, {
-                            onSuccess: () => {
-                              setConfirm(null);
-                              setMsg('Version deleted.');
-                            },
-                            onError: (err) => setMsg(errorText(err)),
-                          })
-                        }
+                        aria-label={`Delete version ${i + 1}`}
+                        disabledReason={reason ?? undefined}
+                        onClick={() => setConfirm(v.id)}
                       >
-                        Yes, delete
-                      </Button>{' '}
-                      <Button size="sm" onClick={() => setConfirm(null)}>
-                        Keep
+                        Delete
                       </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      aria-label={`Delete version ${i + 1}`}
-                      disabledReason={reason ?? undefined}
-                      onClick={() => setConfirm(v.id)}
-                    >
-                      Delete
-                    </Button>
-                  ))}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                    ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {msg && (
         <p role="status" className="k2-msg ok">
           {msg}
@@ -473,8 +511,10 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
         <div className="k2-actions">
           <Button
             variant="primary"
+            aria-label="Add new rates from a date"
             disabledReason={reason ?? undefined}
             onClick={() => {
+              back.current = 'Add new rates from a date';
               setMode('add');
               setMsg(null);
             }}
@@ -491,9 +531,13 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
           readOnlyReason={reason}
           submitLabel="Add rates"
           onSave={(doc, start) =>
-            add.mutateAsync({ effectiveFrom: dayIso(start), tariff: doc }).then(() => setMode(null))
+            add.mutateAsync({ effectiveFrom: start, tariff: doc }).then(() => {
+              back.current = 'Add new rates from a date';
+              setMsg('Rates added.');
+              close();
+            })
           }
-          onCancel={() => setMode(null)}
+          onCancel={close}
         />
       )}
       {editing && (
@@ -503,18 +547,26 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
           withDate
           startValue={startInput(editing)}
           startLocked={editing.effectiveFrom === null}
+          startTime={startTimeOf(editing)}
           readOnlyReason={reason}
           submitLabel="Save version"
           onSave={(doc, start) =>
             edit
               .mutateAsync({
                 id: editing.id,
-                effectiveFrom: editing.effectiveFrom === null ? null : dayIso(start),
+                // the date may change; the time of day of the start stays as it was (site time, +05:00)
+                effectiveFrom:
+                  editing.effectiveFrom === null
+                    ? null
+                    : `${start}T${startTimeOf(editing) || '00:00'}:00+05:00`,
                 tariff: doc,
               })
-              .then(() => setMode(null))
+              .then(() => {
+                setMsg('Version saved.');
+                close();
+              })
           }
-          onCancel={() => setMode(null)}
+          onCancel={close}
         />
       )}
     </section>

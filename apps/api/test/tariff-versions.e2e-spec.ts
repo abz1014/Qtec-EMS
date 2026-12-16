@@ -193,6 +193,80 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     });
   });
 
+  it('an engineer can still use the old single save while there is one version; it is audited with old and new rates', async () => {
+    const changed = { ...A, peakRatePerKwh: 21 };
+    expect((await call('engineer', 'PUT', '/cost/tariff', changed)).status).toBe(200);
+    const v = (await call('viewer', 'GET', '/cost/tariff/versions')).body.versions;
+    expect(v).toHaveLength(1);
+    expect(v[0].tariff.peakRatePerKwh).toBe(21);
+    expect((await call('engineer', 'PUT', '/cost/tariff', A)).status).toBe(200);
+    expect((await call('viewer', 'GET', '/cost/tariff')).body).toEqual(A);
+    const audit = await app.get(AuditRepository).list({ limit: 100 });
+    const last = audit.find((a) => a.action === 'tariff_update');
+    expect(last?.actorName).toBe('u-engineer');
+    expect(last?.detail).toMatchObject({
+      before: { peakRatePerKwh: 21 },
+      after: { peakRatePerKwh: 20 },
+    });
+    expect(await total()).toBe(16800);
+  });
+
+  it('the start of a version must be a real date and time; the first version keeps its start', async () => {
+    for (const bad of ['2026-02-30T00:00', '0001-01-01', '2026-11-12T25:00']) {
+      expect(
+        (await call('admin', 'POST', '/cost/tariff/versions', { effectiveFrom: bad, tariff: B }))
+          .status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await call('admin', 'PUT', `/cost/tariff/versions/${firstId}`, {
+          effectiveFrom: '2026-01-01',
+          tariff: A,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await call('admin', 'PUT', `/cost/tariff/versions/${firstId}`, { tariff: A })).status,
+    ).toBe(200);
+  });
+
+  it('two adds with the same start: one wins, the other is 409', async () => {
+    const body = { effectiveFrom: '2026-12-01', tariff: B };
+    const r = await Promise.all([
+      call('admin', 'POST', '/cost/tariff/versions', body),
+      call('admin', 'POST', '/cost/tariff/versions', body),
+    ]);
+    expect(r.map((x) => x.status).sort()).toEqual([201, 409]);
+    const win = r.find((x) => x.status === 201)!;
+    await call('admin', 'DELETE', `/cost/tariff/versions/${win.body.id}`);
+  });
+
+  it('the old save racing with an add never leaves the setting and version 1 apart', async () => {
+    const other = { ...A, offPeakRatePerKwh: 11 };
+    const [save, add] = await Promise.all([
+      call('engineer', 'PUT', '/cost/tariff', other),
+      call('admin', 'POST', '/cost/tariff/versions', { effectiveFrom: '2026-12-02', tariff: B }),
+    ]);
+    expect(add.status).toBe(201);
+    expect([200, 409]).toContain(save.status);
+    const v1 = (await call('viewer', 'GET', '/cost/tariff/versions')).body.versions[0];
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const row = await c.query(
+        `SELECT value->'v' AS v FROM app.system_setting WHERE key = 'tariff_doc'`,
+      );
+      // 200: both hold the new rates; 409: neither was changed
+      expect(row.rows[0].v).toEqual(v1.tariff);
+      expect(v1.tariff.offPeakRatePerKwh).toBe(save.status === 200 ? 11 : 10);
+    } finally {
+      await c.end();
+    }
+    await call('admin', 'DELETE', `/cost/tariff/versions/${add.body.id}`);
+    await call('engineer', 'PUT', '/cost/tariff', A);
+  });
+
   it('a new version needs a start; a start must be on a whole hour; the same start twice is 409', async () => {
     expect((await call('admin', 'POST', '/cost/tariff/versions', { tariff: B })).status).toBe(400);
     expect(
@@ -214,6 +288,17 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     expect(ok.status).toBe(201);
     expect(ok.body.effectiveFrom).toBe('2026-11-11T00:00:00+05:00');
     bId = ok.body.id;
+    // inForce is right in the answer: it follows the clock, not the order of adding
+    expect(ok.body.inForce).toBe(Date.now() >= Date.parse('2026-11-11T00:00:00+05:00'));
+    const future = await call('admin', 'POST', '/cost/tariff/versions', {
+      effectiveFrom: '2099-01-01',
+      tariff: B,
+    });
+    expect(future.status).toBe(201);
+    expect(future.body.inForce).toBe(false);
+    expect((await call('admin', 'DELETE', `/cost/tariff/versions/${future.body.id}`)).status).toBe(
+      204,
+    );
     expect(
       (
         await call('admin', 'POST', '/cost/tariff/versions', {
@@ -271,7 +356,9 @@ describe('tariff versions e2e (PostgreSQL)', () => {
 
   it('every change is audited with who, old and new values', async () => {
     const audit = await app.get(AuditRepository).list({ limit: 100 });
-    const create = audit.filter((a) => a.action === 'tariff_version_create');
+    const create = audit.filter(
+      (a) => a.action === 'tariff_version_create' && [firstId, bId].includes(a.targetId ?? ''),
+    );
     expect(create).toHaveLength(2);
     expect(create.every((a) => a.actorName === 'u-admin')).toBe(true);
     const upd = audit.find((a) => a.action === 'tariff_version_update');
@@ -288,6 +375,8 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     expect((await call('admin', 'DELETE', `/cost/tariff/versions/${bId}`)).status).toBe(204);
     expect(await total()).toBe(16800);
     const audit = await app.get(AuditRepository).list({ limit: 100 });
-    expect(audit.filter((a) => a.action === 'tariff_version_delete')).toHaveLength(1);
+    expect(
+      audit.filter((a) => a.action === 'tariff_version_delete' && a.targetId === bId),
+    ).toHaveLength(1);
   });
 });
