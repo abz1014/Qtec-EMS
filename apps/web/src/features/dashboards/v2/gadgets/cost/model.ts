@@ -76,7 +76,7 @@ export const energyCost = (c: Pick<CostComponents, 'offpeak' | 'peak'>): number 
  * negative and `overBy` says by how much (no row is drawn for it).
  */
 export function areaRows(
-  areas: ReadonlyArray<{ name: string; energy: number | null }>,
+  areas: ReadonlyArray<{ name: string; energy: number | null; metered?: boolean }>,
   site: Pick<CostComponents, 'offpeak' | 'peak' | 'mdi' | 'fixed'>,
 ): { rows: AreaRow[]; overBy: number | null; coverage: MeterCoverage | null } {
   const rows = areas.flatMap((a) => (a.energy === null ? [] : [{ name: a.name, value: a.energy }]));
@@ -86,7 +86,11 @@ export function areaRows(
   if (charges !== null && charges > 0) rows.push({ name: 'Site charges', value: charges });
   let overBy: number | null = null;
   // an area without a cost counts as 0 and would inflate the remainder: no remainder then, a note names it (OD-11)
-  const cov = buildCoverage(areas.map((a) => ({ name: a.name, hasData: a.energy !== null })));
+  const cov = buildCoverage(
+    areas
+      .filter((a) => a.metered !== false) // an area with no live meter below it is not a missing meter
+      .map((a) => ({ name: a.name, hasData: a.energy !== null })),
+  );
   const coverage = hasMissing(cov) ? cov : null;
   if (siteEnergy !== null && coverage === null) {
     const rest = siteEnergy - areas.reduce((s, a) => s + (a.energy ?? 0), 0);
@@ -104,22 +108,31 @@ export function areaRows(
 export function areaNodes(
   hierarchy: HierarchyResponse,
   nodeIds: readonly string[],
-): Array<{ id: string; name: string }> {
+): Array<{ id: string; name: string; metered: boolean }> {
   const idx: HierarchyIndex = indexHierarchy(hierarchy);
   const usable = (n: HierarchyResponse['nodes'][number]) =>
     !(n.kind === 'meter' && (!n.deviceId || idx.retiredDeviceIds.has(n.deviceId)));
+  // true when the node is a live meter or has one below it (retired meters and the Total meter do not count)
+  const metered = (id: string, depth = 0): boolean => {
+    const n = idx.byId.get(id);
+    if (!n) return false;
+    if (n.kind === 'meter') return !n.isTotal && usable(n);
+    if (depth >= 8) return false;
+    return (idx.children.get(id) ?? []).some((k) => metered(k.id, depth + 1));
+  };
   if (nodeIds.length > 1)
     return nodeIds.flatMap((id) => {
       const n = idx.byId.get(id);
-      return n ? [{ id, name: n.name }] : [];
+      return n ? [{ id, name: n.name, metered: metered(id) }] : [];
     });
   const start = nodeIds[0] ?? idx.root?.id;
   if (!start) return [];
-  const out: Array<{ id: string; name: string }> = [];
+  const out: Array<{ id: string; name: string; metered: boolean }> = [];
   const walk = (id: string, depth: number) => {
     for (const k of idx.children.get(id) ?? []) {
       if (isNonMeteredKind(k.kind) && depth < 8) walk(k.id, depth + 1);
-      else if (!k.isTotal && usable(k)) out.push({ id: k.id, name: k.name });
+      else if (!k.isTotal && usable(k))
+        out.push({ id: k.id, name: k.name, metered: metered(k.id) });
     }
   };
   walk(start, 0);

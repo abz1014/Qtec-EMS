@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  hasMissing,
   isNonMeteredKind,
   toSiteIso,
   type BalanceQuality,
@@ -147,7 +148,7 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
       </div>
       <p className="gx-note">Unmetered consumption or loss</p>
       <CoverageNote coverage={data.coverage} className="gx-note" />
-      {data.incomerKwh !== null && (
+      {(data.residualPct !== null || hasMissing(data.coverage)) && data.incomerKwh !== null && (
         <dl className="gx-sum">
           <div>
             <dt>Incomer</dt>

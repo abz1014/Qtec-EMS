@@ -296,7 +296,11 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
       );
     }
     return areaRows(
-      areas.map((a, i) => ({ name: a.name, energy: energies[i] ?? null })),
+      areas.map((a, i) => ({
+        name: a.name,
+        energy: energies[i] ?? null,
+        metered: a.metered,
+      })),
       t.totals,
     );
   }, [total.data, areas, energies, period]);

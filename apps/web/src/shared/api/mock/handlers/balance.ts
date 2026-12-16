@@ -71,9 +71,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     });
     const present = byChild.filter((v): v is number => v !== null);
     const kids = present.length ? present.reduce((a, b) => a + b, 0) : null;
-    // like the API: a measured child without data would count as 0, so there is no remainder then
-    const childMissing = children.some((c, i) => c.kind !== 'unmeasured' && byChild[i] === null);
-    const residual = inc !== null && kids !== null && !childMissing ? inc - kids : null;
+    const residual = inc !== null && kids !== null ? inc - kids : null;
     return {
       ts,
       incomerKwh: inc,
@@ -88,9 +86,10 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const covered = series.filter((b) => b.residualKwh !== null);
   const sum = (f: (b: BalanceBucket) => number | null) =>
     covered.length ? covered.reduce((a, b) => a + (f(b) ?? 0), 0) : null;
-  const incSum = sum((b) => b.incomerKwh);
-  const kidSum = sum((b) => b.childrenKwh);
-  const resSum = sum((b) => b.residualKwh);
+  const all = (f: (b: BalanceBucket) => number | null) => {
+    const v = series.map(f).filter((x): x is number => x !== null);
+    return v.length ? v.reduce((a, b) => a + b, 0) : null;
+  };
   const names = new Map(engine.listDevices().map((d) => [d.id, d.name]));
   const meters = new Map<string, string>();
   for (const s of [
@@ -110,6 +109,12 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
             reason: engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data',
           })),
         );
+  const partial = !!coverage && coverage.missing.length > 0;
+  // like the API: when any meter has no data in the period, the sums are those of the meters with data over the
+  // whole period and the remainder is a dash; the buckets keep their own residual
+  const incSum = partial ? all((b) => b.incomerKwh) : sum((b) => b.incomerKwh);
+  const kidSum = partial ? all((b) => b.childrenKwh) : sum((b) => b.childrenKwh);
+  const resSum = partial ? null : sum((b) => b.residualKwh);
   const balance: EnergyBalance = {
     siteId: h.siteId,
     nodeId,
@@ -123,14 +128,9 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     summary: {
       incomerKwh: incSum,
       childrenKwh: kidSum,
-      residualKwh: coverage && coverage.missing.length > 0 ? null : resSum,
+      residualKwh: resSum,
       residualPct:
-        resSum !== null &&
-        incSum !== null &&
-        incSum > 0 &&
-        !(coverage && coverage.missing.length > 0)
-          ? (resSum / incSum) * 100
-          : null,
+        resSum !== null && incSum !== null && incSum > 0 ? (resSum / incSum) * 100 : null,
       coveredBuckets: covered.length,
       totalBuckets: series.length,
       quality:

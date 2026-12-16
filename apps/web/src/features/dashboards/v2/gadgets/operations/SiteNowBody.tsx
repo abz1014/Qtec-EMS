@@ -64,16 +64,22 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         ids.map((id) => alignEnergy(e, id, dayHours(start))),
         24,
       );
-    // OD-11: the meters with data are added up, the ones without are named in a note (never a dash for all)
-    const perMeter = ids.map((id) => alignEnergy(today.data, id, hours));
-    const mine = ids.filter((_, i) => perMeter[i]!.measured);
-    const totals = mine.map((id) => {
+    // OD-11: only the meters that have energy today are added up (the same method as yesterday and kvarh);
+    // the ones without are named in a note
+    const mine = ids.filter((id) => alignEnergy(today.data, id, hours).measured);
+    const has = (id: string) => {
       const m = alignEnergy(today.data, id, hours);
-      return m.measured ? totalOf(m.values) : null;
-    });
-    const kwh = totalOf(totals);
+      return m.measured && m.values.some((v) => v !== null);
+    };
+    const withEnergy = mine.filter(has);
+    const kwh = totalOf(
+      sumBuckets(
+        withEnergy.map((id) => alignEnergy(today.data, id, hours)),
+        24,
+      ),
+    );
     const cov = buildCoverage(
-      mine.map((id, i) => ({ id, name: names.get(id) ?? id, hasData: totals[i] !== null })),
+      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id) })),
     );
     const coverage: MeterCoverage | null = hasMissing(cov) ? cov : null;
     const kvarh = totalOf(sumOf(react.data, day));
@@ -95,7 +101,10 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         id,
         name: names.get(id) ?? id,
         hasData: reading(id, 'p_total') !== null,
-        reason: 'communication_lost' as const,
+        // as the KPI tile: an online meter without a power reading is "no data", an offline one "communication lost"
+        reason: live.data?.devices.find((x) => x.id === id)?.online
+          ? ('no_data' as const)
+          : ('communication_lost' as const),
       })),
     );
     const liveCoverage: MeterCoverage | null = hasMissing(liveCov) ? liveCov : null;

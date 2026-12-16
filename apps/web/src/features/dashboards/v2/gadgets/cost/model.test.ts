@@ -72,6 +72,22 @@ describe('cost model', () => {
     });
   });
 
+  it('B-2: an area with no live meter below it is not a missing meter and keeps the remainder', () => {
+    const site = { offpeak: 600, peak: 400, mdi: null, fixed: null };
+    const r = areaRows(
+      [
+        { name: 'A', energy: 500 },
+        { name: 'Empty', energy: null, metered: false },
+      ],
+      site,
+    );
+    expect(r.coverage).toBeNull();
+    expect(r.rows).toEqual([
+      { name: 'A', value: 500 },
+      { name: 'Unmetered / losses', value: 500 },
+    ]);
+  });
+
   it('cost by area: areas above the site energy give a note value instead of a dropped row', () => {
     const r = areaRows([{ name: 'A', energy: 1200 }], {
       offpeak: 600,

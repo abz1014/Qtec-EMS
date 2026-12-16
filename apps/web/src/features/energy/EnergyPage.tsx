@@ -1,5 +1,6 @@
 import {
   buildCoverage,
+  hasMissing,
   makeNodeLayout,
   type HierarchyKind,
   type MeterCoverage,
@@ -251,7 +252,7 @@ export function EnergyPage() {
   const meteredCoverage = selectionCoverage;
   // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
   const showUnmetered =
-    unmetered !== null || (allSelected && !!rootNode && rootNode.unmeteredCoverage != null);
+    unmetered !== null || (allSelected && !!rootNode && hasMissing(rootNode.unmeteredCoverage));
   const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
   const total = fmtEnergy(grandTotal, info.unit);
   const metered = fmtEnergy(model?.total ?? null, info.unit);
