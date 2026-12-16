@@ -29,6 +29,7 @@ import { measurementChoices, measurementLabel, measurementOptionText } from './m
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
 import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
+import { v2OptionsSchema, v2SettingsFor, type V2Field } from './v2Settings';
 import './edit.css';
 
 export interface GadgetEditFormProps {
@@ -91,7 +92,9 @@ function Form({
   const periodOptions = periodList.includes(draft.period)
     ? periodList
     : [draft.period, ...periodList];
-  const choices = measurementChoices(draft.type);
+  const v2 = ui === 'v2' ? v2SettingsFor(draft.type) : null;
+  // v2 renderers fix their own measurement, so only the v1 form offers it
+  const choices = ui === 'v1' ? measurementChoices(draft.type) : null;
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
   const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
@@ -138,8 +141,14 @@ function Form({
       sources: selection ? selectionToSources(selection) : draft.sources,
       // a type with no period control keeps its stored comparison (the period rule must not change it)
       compare: showPeriod ? pc.compare : draft.compare,
-      // The default is stored as "unset" so the gadget keeps following its type's default.
-      measurement: choices && measurement !== defaultMeasurement ? measurement : undefined,
+      // The default is stored as "unset" so the gadget keeps following its type's default. In v2 the field is
+      // hidden, so whatever is stored stays.
+      measurement:
+        ui === 'v2'
+          ? draft.measurement
+          : choices && measurement !== defaultMeasurement
+            ? measurement
+            : undefined,
     };
     const r = GadgetDocSchema.safeParse(candidate);
     if (!r.success) {
@@ -147,6 +156,15 @@ function Form({
         r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
       );
       return;
+    }
+    if (ui === 'v2') {
+      const o = v2OptionsSchema(r.data.type)?.safeParse(r.data.options);
+      if (o && !o.success) {
+        setError(
+          o.error.issues.map((i) => `${i.path.join('.') || 'options'}: ${i.message}`).join('; '),
+        );
+        return;
+      }
     }
     onSave(r.data);
   };
@@ -169,7 +187,7 @@ function Form({
             />
           </Field>
           <div className="ed-row">
-            <Field label="Gadget type">
+            <Field label="Gadget type" {...(v2?.description ? { hint: v2.description } : {})}>
               <Select value={draft.type} onChange={(e) => changeType(e.target.value as GadgetType)}>
                 {types.map((t) => (
                   <option key={t.type} value={t.type}>
@@ -208,7 +226,7 @@ function Form({
               </Field>
             )}
           </div>
-          {def && <p className="q-hint">{def.description}</p>}
+          {!v2 && def && <p className="q-hint">{def.description}</p>}
           {showPeriod && (
             <div className="ed-row">
               <Field label="Period">
@@ -252,63 +270,74 @@ function Form({
               </Select>
             </Field>
           )}
-          {def?.editFields.map((f) => {
-            const raw = getPath(draft.options, f.key);
-            const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
-            const shown = raw ?? getPath(def.defaultOptions as Record<string, unknown>, f.key);
-            return (
-              <Field key={f.key} label={f.label}>
-                {f.kind === 'select' ? (
-                  <Select value={String(shown ?? '')} onChange={(e) => set(e.target.value)}>
-                    {f.choices?.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </Select>
-                ) : f.kind === 'boolean' ? (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(shown)}
-                    onChange={(e) => set(e.target.checked)}
-                  />
-                ) : f.kind === 'number' ? (
-                  <TextInput
-                    type="number"
-                    value={typeof raw === 'number' ? raw : ''}
-                    placeholder={shown === undefined ? undefined : String(shown)}
-                    onChange={(e) =>
-                      set(e.target.value === '' ? undefined : Number(e.target.value))
-                    }
-                  />
-                ) : (
-                  <TextInput
-                    value={typeof raw === 'string' ? raw : ''}
-                    placeholder={shown === undefined ? undefined : String(shown)}
-                    onChange={(e) => set(e.target.value === '' ? undefined : e.target.value)}
-                  />
-                )}
-              </Field>
-            );
-          })}
-          <fieldset className="ed-sources">
-            <legend>Sources</legend>
-            <p className="q-hint">
-              Leave empty to use the site total (lists of meters, such as meters online and events,
-              cover every enabled meter).
-            </p>
-            {isBalanceType(draft.type) && hierarchy ? (
-              // A balance needs a metered total: supply and transformer nodes are not offered.
-              <SourcesPickerView
-                hierarchy={balanceablePickerTree(hierarchy)}
-                value={value}
-                onChange={setSelection}
-                label="Gadget sources"
-              />
-            ) : (
-              <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
-            )}
-          </fieldset>
+          {v2?.fields.map((f) => (
+            <V2OptionField
+              key={`${draft.type}.${f.key}`}
+              field={f}
+              options={draft.options}
+              onChange={(options) => patch({ options })}
+            />
+          ))}
+          {ui === 'v1' &&
+            def?.editFields.map((f) => {
+              const raw = getPath(draft.options, f.key);
+              const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
+              const shown = raw ?? getPath(def.defaultOptions as Record<string, unknown>, f.key);
+              return (
+                <Field key={f.key} label={f.label}>
+                  {f.kind === 'select' ? (
+                    <Select value={String(shown ?? '')} onChange={(e) => set(e.target.value)}>
+                      {f.choices?.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : f.kind === 'boolean' ? (
+                    <input
+                      type="checkbox"
+                      checked={Boolean(shown)}
+                      onChange={(e) => set(e.target.checked)}
+                    />
+                  ) : f.kind === 'number' ? (
+                    <TextInput
+                      type="number"
+                      value={typeof raw === 'number' ? raw : ''}
+                      placeholder={shown === undefined ? undefined : String(shown)}
+                      onChange={(e) =>
+                        set(e.target.value === '' ? undefined : Number(e.target.value))
+                      }
+                    />
+                  ) : (
+                    <TextInput
+                      value={typeof raw === 'string' ? raw : ''}
+                      placeholder={shown === undefined ? undefined : String(shown)}
+                      onChange={(e) => set(e.target.value === '' ? undefined : e.target.value)}
+                    />
+                  )}
+                </Field>
+              );
+            })}
+          {(!v2 || v2.showSources) && (
+            <fieldset className="ed-sources">
+              <legend>Sources</legend>
+              <p className="q-hint">
+                Leave empty to use the site total (lists of meters, such as meters online and
+                events, cover every enabled meter).
+              </p>
+              {isBalanceType(draft.type) && hierarchy ? (
+                // A balance needs a metered total: supply and transformer nodes are not offered.
+                <SourcesPickerView
+                  hierarchy={balanceablePickerTree(hierarchy)}
+                  value={value}
+                  onChange={setSelection}
+                  label="Gadget sources"
+                />
+              ) : (
+                <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
+              )}
+            </fieldset>
+          )}
         </div>
         {overlapReason && (
           <p role="alert" className="q-err">
@@ -332,5 +361,51 @@ function Form({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** One type-specific v2 setting. A stored value the list does not offer stays selectable, so opening the form never changes it. */
+function V2OptionField({
+  field,
+  options,
+  onChange,
+}: {
+  field: V2Field;
+  options: GadgetDoc['options'];
+  onChange: (options: GadgetDoc['options']) => void;
+}) {
+  const raw = getPath(options, field.key);
+  if (field.kind === 'number') {
+    return (
+      <Field label={field.label} hint={field.hint}>
+        <TextInput
+          type="number"
+          step="any"
+          value={typeof raw === 'number' ? raw : ''}
+          onChange={(e) =>
+            onChange(
+              setPath(
+                options,
+                field.key,
+                e.target.value === '' ? undefined : Number(e.target.value),
+              ),
+            )
+          }
+        />
+      </Field>
+    );
+  }
+  const shown = typeof raw === 'string' ? raw : field.fallback;
+  return (
+    <Field label={field.label}>
+      <Select value={shown} onChange={(e) => onChange(setPath(options, field.key, e.target.value))}>
+        {field.choices.map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+        {!field.choices.some((c) => c.value === shown) && <option value={shown}>{shown}</option>}
+      </Select>
+    </Field>
   );
 }

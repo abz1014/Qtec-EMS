@@ -5,6 +5,7 @@ import { GADGET_META, PERIOD_PRESETS, type GadgetDoc } from '@qtech-ems/contract
 import { listV2GadgetTypes } from '../v2/gadgets/registry';
 import { GadgetEditForm } from './GadgetEditForm';
 import { newGadget } from './docOps';
+import { v2OptionsSchema, v2SettingsFor } from './v2Settings';
 
 // This file never imports gadgets/builtin: the v1 registry is empty here.
 const gadget = (type: GadgetDoc['type']): GadgetDoc => ({
@@ -169,5 +170,118 @@ describe('GadgetEditForm in v2', () => {
     open(gadget('kpi'), 'v1');
     expect(values('Period')).toEqual([...PERIOD_PRESETS]);
     expect(values('Gadget type')).toEqual(['kpi']); // empty v1 registry here: only the current type
+  });
+
+  it('shows the type description under the type select, from the contract', () => {
+    open(gadget('heatmap'));
+    expect(screen.getByLabelText('Gadget type').getAttribute('aria-describedby')).toBe(
+      screen.getByText(GADGET_META.heatmap.description).id,
+    );
+    fireEvent.change(screen.getByLabelText('Gadget type'), { target: { value: 'weather' } });
+    expect(screen.getByText(GADGET_META.weather.description)).toBeTruthy();
+  });
+
+  it('v2 never shows Measurement, and keeps a stored one', () => {
+    const onSave = open({ ...gadget('kpi'), measurement: 'p_total' });
+    expect(screen.queryByLabelText('Measurement')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).measurement).toBe('p_total');
+  });
+
+  it('v1 keeps its Measurement field', () => {
+    open(gadget('line_profile'), 'v1');
+    // the v1 registry is empty in this file, so only check the form still builds it from the contract table
+    expect(screen.queryByLabelText('Measurement')).not.toBeNull();
+  });
+
+  it.each([
+    ['weather', false],
+    ['alarm_summary', false],
+    ['fleet_health', false],
+    ['kpi', true],
+    ['cost_total', true],
+    ['heatmap', true],
+  ] as const)('%s: Sources picker shown = %s', (type, shown) => {
+    open(gadget(type));
+    expect(screen.queryByText('Sources') !== null).toBe(shown);
+  });
+
+  it.each([
+    ['period_compare', ['Energy']],
+    ['heatmap', ['View']],
+    ['cost_total', ['View']],
+    ['alarm_summary', ['Group by', 'Show']],
+    ['quantity_trend', ['Quantity', 'Limit line']],
+    ['kpi', []],
+    ['weather', []],
+    ['sankey', []],
+  ] as const)('%s shows its own options: %j', (type, labels) => {
+    open(gadget(type));
+    const all = ['Energy', 'View', 'Group by', 'Show', 'Quantity', 'Limit line'];
+    for (const l of all)
+      expect(screen.queryByLabelText(l) !== null, `${type} ${l}`).toBe(
+        (labels as readonly string[]).includes(l),
+      );
+  });
+
+  it('every listed option key is in that type options schema, and every choice parses', () => {
+    for (const t of listV2GadgetTypes()) {
+      const { fields } = v2SettingsFor(t);
+      const schema = v2OptionsSchema(t);
+      for (const f of fields) {
+        expect(schema, t).toBeDefined();
+        const values = f.kind === 'select' ? f.choices.map((c) => c.value) : [12.5];
+        for (const v of values)
+          expect(schema!.safeParse({ [f.key]: v }).success, `${t}.${f.key}=${v}`).toBe(true);
+      }
+    }
+  });
+
+  it('a type-specific option is saved, and the other keys stay', () => {
+    const onSave = open({ ...gadget('quantity_trend'), options: { quantity: 'pf', limit: 0.9 } });
+    expect((screen.getByLabelText('Quantity') as HTMLSelectElement).value).toBe('pf');
+    expect((screen.getByLabelText('Limit line') as HTMLInputElement).value).toBe('0.9');
+    fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: 'freq' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({
+      quantity: 'freq',
+      limit: 0.9,
+    });
+  });
+
+  it('an empty limit removes the key; a negative limit is refused with a message', () => {
+    const onSave = open({ ...gadget('quantity_trend'), options: { limit: 5 } });
+    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/limit/);
+    fireEvent.change(screen.getByLabelText('Limit line'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).options).toEqual({});
+  });
+
+  it('a saved value of a hidden field is kept when the doc is applied unchanged', () => {
+    // weather has no Sources picker: the sources it had are saved as they were
+    const stored = {
+      ...gadget('weather'),
+      sources: [{ kind: 'device' as const, id: 'd1' }],
+    };
+    const onSave = open(stored);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const saved = onSave.mock.calls[0]![0] as GadgetDoc;
+    expect(saved.sources).toEqual(stored.sources);
+  });
+
+  it('an unknown stored option value stays selectable instead of being replaced', () => {
+    open({ ...gadget('heatmap'), options: { view: 'legacy' } });
+    expect((screen.getByLabelText('View') as HTMLSelectElement).value).toBe('legacy');
+  });
+
+  it('changing the type swaps the option fields', () => {
+    open(gadget('heatmap'));
+    expect(screen.queryByLabelText('View')).not.toBeNull();
+    fireEvent.change(screen.getByLabelText('Gadget type'), { target: { value: 'alarm_summary' } });
+    expect(screen.queryByLabelText('View')).toBeNull();
+    expect(screen.queryByLabelText('Group by')).not.toBeNull();
   });
 });
