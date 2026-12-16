@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { SecurityRepository } from '../app-db/security.repositories';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import { PasswordService } from './password.service';
@@ -32,6 +37,16 @@ export class PasswordPolicyError extends BadRequestException {
   }
 }
 
+/** The 503 when the password history cannot be read: the change is refused (fail closed), nothing is saved. */
+export const HISTORY_UNAVAILABLE_MESSAGE =
+  'Could not check your password history. Try again in a minute; if it keeps happening, contact your administrator.';
+
+export class PasswordHistoryUnavailableError extends ServiceUnavailableException {
+  constructor() {
+    super(HISTORY_UNAVAILABLE_MESSAGE);
+  }
+}
+
 export interface PolicySubject {
   id: string;
   /** The current argon2id hash, which counts as the newest history entry. */
@@ -40,9 +55,9 @@ export interface PolicySubject {
 
 /**
  * Password policy (rev3 G7): minimum length (`password_min_length`), the deny list and the reuse of the last N
- * passwords (`password_history`, 0 = off). Settings come through the 60 s cache of SystemSettingsService. A storage
- * fault in the history table is logged (one error per minute) and the history rule is skipped; it never blocks a
- * password change.
+ * passwords (`password_history`, 0 = off). Settings come through the 60 s cache of SystemSettingsService. The history
+ * rule fails closed (D-4): when the history cannot be read the change is refused with a 503 and logged (one error per
+ * minute, message only, never a password or hash). A failed history write after a change is only logged.
  */
 @Injectable()
 export class PasswordPolicyService {
@@ -59,9 +74,7 @@ export class PasswordPolicyService {
     const now = Date.now();
     if (now - this.lastError >= ERROR_EVERY_MS) {
       this.lastError = now;
-      this.log.error(
-        `password history ${what} failed, the history rule is skipped: ${(err as Error).message}`,
-      );
+      this.log.error(`password history ${what} failed: ${(err as Error).message}`);
     }
   }
 
@@ -87,7 +100,7 @@ export class PasswordPolicyService {
       hashes = await this.repo.recentPasswordHashes(subject.id, keep);
     } catch (err) {
       this.fault('read', err);
-      hashes = [];
+      throw new PasswordHistoryUnavailableError();
     }
     // the current hash is the newest entry even when it predates the history table
     for (const h of new Set([subject.passwordHash, ...hashes])) {

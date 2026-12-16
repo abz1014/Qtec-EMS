@@ -396,10 +396,14 @@ describe('password policy and persistent login throttle e2e', () => {
     expect((await call('GET', '/health')).status).toBe(200);
   });
 
-  it('with password_history dropped, a password change still works (the history rule is skipped)', async () => {
+  it('with password_history dropped, a password change is refused (fail closed) and the old password still works', async () => {
     await pg.query('DROP TABLE app.password_history');
     await makeUser('pp-nohist', 'viewer', PW_USER);
     const token = cookieOf((await login('pp-nohist', PW_USER, nextIp())).res);
-    expect((await changePassword(token, PW_USER, 'No-History-Table-Pass-1')).status).toBe(204);
+    const r = await changePassword(token, PW_USER, 'No-History-Table-Pass-1');
+    expect(r.status).toBe(503);
+    expect(r.body.message).toMatch(/Could not check your password history/);
+    expect((await login('pp-nohist', PW_USER, nextIp())).status).toBe(200);
+    expect((await login('pp-nohist', 'No-History-Table-Pass-1', nextIp())).status).toBe(401);
   });
 });

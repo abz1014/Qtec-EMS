@@ -1,5 +1,10 @@
-import { BadRequestException } from '@nestjs/common';
-import { commonPasswords, PasswordPolicyService } from './password-policy.service';
+import { BadRequestException, Logger } from '@nestjs/common';
+import {
+  commonPasswords,
+  HISTORY_UNAVAILABLE_MESSAGE,
+  PasswordHistoryUnavailableError,
+  PasswordPolicyService,
+} from './password-policy.service';
 import { PasswordService } from './password.service';
 
 const passwords = new PasswordService();
@@ -85,17 +90,40 @@ describe('PasswordPolicyService', () => {
     await expect(on.svc.assertAllowed('Brand-New-Pass-1')).resolves.toBeUndefined();
   });
 
-  it('a failing history table skips the history rule and never blocks the change', async () => {
+  it('fails closed: an unreadable history refuses the change with the plain message and logs no secrets', async () => {
     const { svc, repo } = make({ history: 3 });
-    repo.recentPasswordHashes.mockRejectedValue(new Error('no such table'));
-    repo.addPasswordHash.mockRejectedValue(new Error('no such table'));
+    repo.recentPasswordHashes.mockRejectedValue(new Error('connection lost'));
+    const logged: string[] = [];
+    jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation((m: unknown) => void logged.push(String(m)));
+    const current = await passwords.hash('Old-Password-666');
+    const err = await svc
+      .assertAllowed('New-Password-777', { id: 'u', passwordHash: current })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PasswordHistoryUnavailableError);
+    expect((err as PasswordHistoryUnavailableError).getStatus()).toBe(503);
+    expect((err as Error).message).toBe(HISTORY_UNAVAILABLE_MESSAGE);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain('connection lost');
+    expect(logged[0]).not.toContain('New-Password-777');
+    expect(logged[0]).not.toContain(current);
+    expect(repo.addPasswordHash).not.toHaveBeenCalled();
+    jest.restoreAllMocks();
+  });
+
+  it('with the history rule off an unreadable history is never read, so nothing is refused', async () => {
+    const { svc, repo } = make({ history: 0 });
+    repo.recentPasswordHashes.mockRejectedValue(new Error('down'));
     const current = await passwords.hash('Old-Password-666');
     await expect(
       svc.assertAllowed('New-Password-777', { id: 'u', passwordHash: current }),
     ).resolves.toBeUndefined();
+  });
+
+  it('a failing history write after a change is logged and does not throw', async () => {
+    const { svc, repo } = make({ history: 3 });
+    repo.addPasswordHash.mockRejectedValue(new Error('no such table'));
     await expect(svc.remember('u', 'hash')).resolves.toBeUndefined();
-    expect(
-      await message(svc.assertAllowed('Old-Password-666', { id: 'u', passwordHash: current })),
-    ).toMatch(/last 3 passwords/); // the current hash is still compared
   });
 });
