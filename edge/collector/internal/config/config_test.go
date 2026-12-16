@@ -472,11 +472,13 @@ func TestDuplicateSerialPortRefused(t *testing.T) {
 		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: com3" + rest},
 		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: '\\\\.\\COM3'" + rest},
 		{"type: modbus_rtu, serial_port: /dev/ttyUSB0" + rest, "type: modbus_rtu, serial_port: /dev//ttyUSB0" + rest},
+		{"type: modbus_rtu, serial_port: CNCA0" + rest, "type: modbus_rtu, serial_port: '\\\\.\\CNCA0'" + rest},
 	} {
 		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
 		require.Error(t, err, c.b)
 		assert.Contains(t, err.Error(), "already opens")
 		assert.Contains(t, err.Error(), "ONE connection")
+		assert.NotContains(t, err.Error(), `\\`, "port printed without Go escaping")
 	}
 	// Different ports, and the same TCP host:port, stay accepted.
 	for _, c := range []struct{ a, b string }{
