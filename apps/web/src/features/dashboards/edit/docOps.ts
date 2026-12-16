@@ -1,12 +1,21 @@
-import type {
-  DashboardDoc,
-  GadgetDoc,
-  GadgetSource,
-  GadgetType,
-  HierarchyResponse,
+import {
+  defaultPeriodFor,
+  type DashboardDoc,
+  type GadgetDoc,
+  type GadgetSource,
+  type GadgetType,
+  type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { RETIRED_PREFIX, UNASSIGNED_PREFIX, unassignedKey } from '@/shared/hierarchy';
 import { getGadgetDefinition } from '../gadgets/registry';
+import {
+  gadgetTypeLabel,
+  v2Cols,
+  v2DefaultCellW,
+  v2PeriodsFor,
+  v2TypeLabel,
+  type GadgetUi,
+} from './gadgetTypes';
 
 /** A new empty dashboard (name is replaced by Save as). */
 export function blankDashboard(name = 'New dashboard'): DashboardDoc {
@@ -19,16 +28,36 @@ export function nextGadgetId(doc: DashboardDoc): string {
   for (let n = doc.gadgets.length + 1; ; n++) if (!used.has(`g${n}`)) return `g${n}`;
 }
 
-/** A gadget of the given registered type with that type's defaults. */
-export function newGadget(doc: DashboardDoc, type: GadgetType): GadgetDoc {
+/**
+ * A gadget of the given type with that type's defaults. v1 reads the v1 definition. v2 reads the contract
+ * (`GADGET_META`) and the seeded dashboards' widths, so load order never changes a name or a period.
+ */
+export function newGadget(doc: DashboardDoc, type: GadgetType, ui: GadgetUi = 'v1'): GadgetDoc {
+  if (ui === 'v2') {
+    const periods = v2PeriodsFor(type);
+    return {
+      id: nextGadgetId(doc),
+      type,
+      title: v2TypeLabel(type),
+      // `span` is not used by the v2 grid; the width is the cell
+      span: 6,
+      cell: { w: v2DefaultCellW(type, v2Cols(doc)), h: 1 },
+      sources: [],
+      // a type with no period control (weather) stores the schema default, as the seeded dashboards do
+      period: periods[0] ?? 'today_over_yesterday',
+      compare: 'none',
+      ...(periods.length > 0 ? { periods: [...periods] } : {}),
+      options: {},
+    };
+  }
   const def = getGadgetDefinition(type);
   return {
     id: nextGadgetId(doc),
     type,
-    title: def?.label ?? type,
+    title: gadgetTypeLabel(type),
     span: def?.defaultSpan ?? 6,
     sources: [],
-    period: def?.defaultPeriod ?? 'today_over_yesterday',
+    period: def?.defaultPeriod ?? defaultPeriodFor(type) ?? 'today_over_yesterday',
     compare: 'none',
     options: {},
   };

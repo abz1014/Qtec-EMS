@@ -36,8 +36,8 @@ func setup(t *testing.T, timeout time.Duration) (context.Context, *pgx.Conn) {
 		var n int
 		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			AND backend_type LIKE '%Background Worker%'
-			AND application_name NOT LIKE '%Scheduler%'`).Scan(&n)
+			AND (application_name ~ '\[[0-9]+\]$' OR backend_type ~ '\[[0-9]+\]$'
+			  OR (backend_type ILIKE '%background worker%' AND application_name NOT ILIKE '%scheduler%'))`).Scan(&n)
 		return err == nil && n == 0
 	}, 60*time.Second, 200*time.Millisecond)
 

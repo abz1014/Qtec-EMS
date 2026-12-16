@@ -169,11 +169,12 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
           )}
           <Panel title="Gadgets">
             <GadgetList
+              ui="v2"
               doc={draft!}
               onChange={setDraft}
               onEdit={(g) => setForm({ gadget: g, isNew: false })}
               onAdd={(type: GadgetType) =>
-                setForm({ gadget: newGadget(draft!, type), isNew: true })
+                setForm({ gadget: newGadget(draft!, type, 'v2'), isNew: true })
               }
             />
           </Panel>
@@ -187,6 +188,9 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
       />
       {form && (
         <GadgetEditForm
+          ui="v2"
+          cols={draft?.layout?.cols ?? 3}
+          siblings={draft?.gadgets ?? []}
           open
           gadget={form.gadget}
           title={form.isNew ? 'Add gadget' : 'Edit gadget'}
