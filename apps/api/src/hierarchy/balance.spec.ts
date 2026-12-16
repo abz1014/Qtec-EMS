@@ -215,13 +215,28 @@ describe('BalanceService numbers', () => {
 
   it('warns about unsupported units; accepts kWh counters', async () => {
     const r = await make([rec(1, T0, 10), rec(2, T0, 4)], (d) =>
-      d === 'd-inc' || d === 'd-a1' ? 'kWh' : 'MWh',
+      d === 'd-inc' || d === 'd-a1' ? 'kWh' : 'GWh',
     ).balance('plant', q);
-    // area-2 (MWh) is left out; the bucket is unchanged, the summary remainder is a dash (OD-11)
+    // area-2 (GWh) is left out; the bucket is unchanged, the summary remainder is a dash (OD-11)
     expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: 60 });
     expect(r.summary.residualPct).toBeNull();
-    expect(r.warnings.join('|')).toContain('unsupported unit "MWh"');
+    expect(r.warnings.join('|')).toContain('unsupported unit "GWh"');
     expect(r.warnings.join('|')).toContain('of device "d-y" has unsupported unit');
+  });
+
+  it('C-8: the same energy in Wh, kWh and MWh balances to the same kWh', async () => {
+    // 100 kWh incomer, 40 kWh area-1: the stored number is in each tag's own unit
+    const run = async (unit: string, scale: number) =>
+      (
+        await make([rec(1, T0, 100 * scale), rec(2, T0, 40 * scale)], () => unit).balance(
+          'plant',
+          q,
+        )
+      ).series[0];
+    const wh = await run('Wh', 1000);
+    expect(wh).toMatchObject({ incomerKwh: 100, childrenKwh: 40 });
+    expect(await run('kWh', 1)).toMatchObject({ incomerKwh: 100, childrenKwh: 40 });
+    expect(await run('MWh', 0.001)).toMatchObject({ incomerKwh: 100, childrenKwh: 40 });
   });
 
   it('answers a childless node with an empty balance and a warning (X3Q-P1-14)', async () => {

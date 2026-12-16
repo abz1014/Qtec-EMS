@@ -1,5 +1,6 @@
 import {
   buildCoverage,
+  counterToKwh,
   coverageNote,
   type ReportModel,
   type ReportParams,
@@ -26,7 +27,6 @@ export const toTonnes = (kwh: number, factorKgPerKwh: number): number =>
 
 /** Meters read at once. */
 const ENERGY_CONCURRENCY = 4;
-const UNIT_TO_KWH: Record<string, number> = { kWh: 1, Wh: 1 / 1000 };
 
 async function build(
   ports: ReportDataPorts,
@@ -76,14 +76,14 @@ async function build(
       for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
       const d = r.device;
       if (!d) continue;
-      const unit = UNIT_TO_KWH[d.unit ?? 'kWh'];
+      const unit = d.unit ?? 'kWh';
       for (const b of d.series) {
         const i = bucketIndex(w.buckets, Date.parse(b.ts));
         // The bucket that contains now is still filling; its gap is not a data problem.
         const bucketEnd = i >= 0 ? (w.buckets[i + 1] ?? w.to) : 0;
         if (!b.complete && bucketEnd <= now) incomplete = true;
         if (i < 0 || b.energy === null) continue;
-        const v = b.energyKwh ?? (unit === undefined ? null : Number(b.energy) * unit);
+        const v = b.energyKwh ?? counterToKwh(unit, Number(b.energy));
         if (v === null || !Number.isFinite(v)) continue;
         kwh[i] = (kwh[i] ?? 0) + v;
       }

@@ -9,6 +9,7 @@ import {
   coverageFromIds,
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
+  counterToKwh,
   planNodeEnergy,
   type EnergyBucket,
   type MeterCoverage,
@@ -156,7 +157,8 @@ export class NodeEnergyService {
         expectedMinutes: Number(r.expected_minutes),
         complete: r.complete,
       };
-      if (tag.unit === 'Wh' && r.energy !== null) b.energyKwh = Number(r.energy) / 1000;
+      const k = r.energy === null ? null : counterToKwh(tag.unit, Number(r.energy));
+      if (k !== null) b.energyKwh = k;
       const list = series.get(u.deviceId) ?? [];
       list.push(b);
       series.set(u.deviceId, list);

@@ -164,3 +164,9 @@ describe('time helpers', () => {
     expect(w.to).toBe(new Date(now).toISOString());
   });
 });
+
+describe('C-8 counter units on the device page', () => {
+  it('a MWh counter is shown in kWh', () => {
+    expect(counterToK({ value: 1.5, quality: 0, time: null, unit: 'MWh' })).toBe(1500);
+  });
+});
