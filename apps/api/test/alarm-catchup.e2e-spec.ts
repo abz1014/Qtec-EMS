@@ -329,6 +329,22 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(await alarms()).toHaveLength(2);
   });
 
+  it('a repeat run over an alarm that began before its window does not add an overlapping row (G2)', async () => {
+    await store([...span(60, 41, 200), ...span(40, 6, 270), ...span(5, 1, 200)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    expect(await alarms()).toHaveLength(1);
+    await stop();
+    // the interrupted run had stored the whole alarm (with its clear); a later start's window begins inside it
+    await setAliveRaw(B - 20 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 40 * M);
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),

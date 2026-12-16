@@ -99,6 +99,15 @@ export const HEARTBEAT_MS = 15_000;
 export const CATCHUP_APPLY_BATCH = 500;
 /** Site setting that holds the last sign of life (`{ v: epoch ms }`). */
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
+/** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
+export const PENDING_KEY = 'alarm_catchup_pending';
+/** Alarm rows newer than the sign of life count as a later stop time only this close to it (a beat + margin). */
+/** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
+interface StoredRows {
+  starts: Map<string, number[]>;
+  spans: Map<string, { from: number; to: number }[]>;
+}
+export const ACTIVITY_MARGIN_MS = 5000;
 /** The "evaluation paused" notice stays up this long after a start. */
 export const STARTUP_GRACE_MS = 5000;
 /** Rule types whose alarms have levels (the engine keys them lo/hi/...), unlike `on` rules. */
@@ -286,7 +295,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** True only while the output of the replay itself is being applied (marks and held notifications are for it alone). */
   private replaying = false;
   /** Set when rows of a catch-up could not be written: the stop time stays where it was, the next start retries. */
-  private heartbeatHold = false;
+  /** Alarm ids a finished-but-unannounced catch-up still has to notify (from the pending window). */
+  private pendingNotify: string[] = [];
+  /** Newest alarm transition just after the last sign of life, read before the restore (see `readPriorActivity`). */
+  private priorActivity: number | null = null;
+  /** True once the apply phase of the current window began (a retry after that would apply twice). */
+  private applyStarted = false;
+  /** Longest wait for the write queue to empty during a catch-up, before the start hands over. */
+  catchUpDrainMs = 30_000;
   /** Readings that arrived during a catch-up, latest per (device, tag). */
   private pendingLatest = new Map<string, ValueDelta>();
   /** A catch-up was applied in this run: a restarted `start()` must not apply another. */
@@ -390,6 +406,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const now = this.now();
       this.startedAt = now;
       this.eventCursor = { time: new Date(now).toISOString(), id: NIL_UUID };
+      // before the restore: it stamps `now` on the rows it closes
+      this.priorActivity = await this.readPriorActivity();
       await this.rebuild(true);
       await this.runCatchUp(now);
       // stopped during the catch-up: no hand-off, no stop time, no timers; the next start replays the rest
@@ -963,7 +981,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** Stores the sign of life the next start catches up from. Never throws (a missed beat only widens the next window). */
   async writeHeartbeat(at = this.now()): Promise<void> {
-    if (this.heartbeatHold) return;
     for (const siteId of this.dirs.keys()) {
       try {
         await this.settings.put(siteId, HEARTBEAT_KEY, { v: at });
@@ -984,21 +1001,127 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return last;
   }
 
-  /** `catchUp` with a few attempts; a failure is logged and never stops the start. */
-  private async runCatchUp(now: number): Promise<void> {
-    if (!this.catchUpHistory || this.catchUpDone) return;
-    for (let attempt = 1; attempt <= 3 && !this.stopped; attempt++) {
+  /** Writes one site setting to every site (a failure is logged; the caller decides whether it matters). */
+  private async putAll(key: string, value: unknown): Promise<boolean> {
+    let ok = true;
+    for (const siteId of this.dirs.keys()) {
       try {
-        await this.catchUp(now);
-        return;
+        await this.settings.put(siteId, key, value);
       } catch (e) {
-        if (this.stopped) return;
-        this.log.error(`alarm catch-up attempt ${attempt} failed: ${(e as Error).message}`);
-        if (attempt < 3) await sleep(this.catchUpRetryMs);
+        ok = false;
+        this.log.warn(`alarm engine setting ${key} not stored: ${(e as Error).message}`);
       }
     }
-    if (this.stopped) return;
-    this.log.error('alarm catch-up gave up: conditions during the stop were not evaluated');
+    return ok;
+  }
+
+  /**
+   * The newest alarm transition (acknowledge, clear, pick-up) in the short time after the last sign of life: the
+   * engine wrote it before it died, so the stop was at least that late. Read before the restore touches rows.
+   */
+  private async readPriorActivity(): Promise<number | null> {
+    try {
+      const siteIds = await this.resolver.siteIds();
+      const hb = await this.readHeartbeat(siteIds);
+      if (hb === null) return null;
+      let newest: number | null = null;
+      for (const siteId of siteIds) {
+        const page = await this.instances.history({
+          siteId,
+          from: new Date(hb + 1),
+          to: new Date(hb + HEARTBEAT_MS + ACTIVITY_MARGIN_MS),
+          limit: 1,
+        });
+        const t = page.items[0]?.time.getTime();
+        if (t !== undefined && (newest === null || t > newest)) newest = t;
+      }
+      return newest;
+    } catch (e) {
+      this.log.warn(`alarm catch-up: newest alarm time not read: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  private async readPending(
+    siteIds: Iterable<string>,
+  ): Promise<{ from: number; to: number; truncated: boolean; notify: string[] } | null> {
+    let best: { from: number; to: number; truncated: boolean; notify: string[] } | null = null;
+    for (const siteId of siteIds) {
+      const v = (await this.settings.get(siteId, PENDING_KEY))?.value as
+        { from?: unknown; to?: unknown; truncated?: unknown; notify?: unknown } | undefined;
+      if (typeof v?.from !== 'number' || typeof v.to !== 'number') continue;
+      if (best && best.from <= v.from) continue;
+      best = {
+        from: v.from,
+        to: v.to,
+        truncated: v.truncated === true,
+        notify: Array.isArray(v.notify)
+          ? v.notify.filter((x): x is string => typeof x === 'string')
+          : [],
+      };
+    }
+    return best;
+  }
+
+  /**
+   * The windows to replay: a window an earlier run did not finish (kept in `PENDING_KEY`, with its original start so
+   * the cap does not move), then the time since the last sign of life. When they touch, one window.
+   */
+  private async planWindows(now: number): Promise<CatchUpWindow[]> {
+    const sites = [...this.dirs.keys()];
+    const hb = await this.readHeartbeat(sites);
+    const a = this.priorActivity;
+    const stop =
+      hb !== null && a !== null && a > hb && a <= hb + HEARTBEAT_MS + ACTIVITY_MARGIN_MS ? a : hb;
+    const fresh = planWindow(stop, now, this.catchUpCapMs);
+    const pending = await this.readPending(sites);
+    this.pendingNotify = pending?.notify ?? [];
+    if (!pending) return fresh ? [fresh] : [];
+    const p: CatchUpWindow = {
+      fromMs: pending.from,
+      toMs: pending.to,
+      gapMs: now - pending.from,
+      truncated: pending.truncated,
+    };
+    if (!fresh) return [p];
+    if (fresh.fromMs <= p.toMs)
+      return [{ ...p, toMs: Math.max(p.toMs, fresh.toMs), gapMs: now - p.fromMs }];
+    return [p, fresh];
+  }
+
+  /** `catchUp` for each window, a few attempts each; a failure is logged and never stops the start. */
+  private async runCatchUp(now: number): Promise<void> {
+    if (!this.catchUpHistory || this.catchUpDone) return;
+    let wins: CatchUpWindow[];
+    try {
+      wins = await this.planWindows(now);
+    } catch (e) {
+      this.log.error(`alarm catch-up: windows not planned: ${(e as Error).message}`);
+      return;
+    }
+    for (const win of wins) {
+      let done = false;
+      this.applyStarted = false;
+      for (let attempt = 1; attempt <= 3 && !this.stopped && !done; attempt++) {
+        try {
+          await this.catchUp(now, win);
+          done = true;
+        } catch (e) {
+          if (this.stopped) return;
+          this.log.error(`alarm catch-up attempt ${attempt} failed: ${(e as Error).message}`);
+          // after the apply began a second run would apply twice: the window stays pending for the next start
+          if (this.applyStarted) break;
+          if (attempt < 3) await sleep(this.catchUpRetryMs);
+        }
+      }
+      if (!done) {
+        if (this.stopped) return;
+        // the window stays pending; a later window is not run, it would overwrite the pending one
+        this.log.error('alarm catch-up gave up: conditions during the stop were not evaluated');
+        break;
+      }
+    }
+    this.catchUpDone = true;
   }
 
   /**
@@ -1006,23 +1129,27 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * `foundOnCatchUp` count: a replay is deterministic, so an interrupted run's rows are met again at the same time,
    * while a row the live engine raised is another occurrence (it may even have cleared a minute before a new breach).
    */
-  private async storedStarts(win: CatchUpWindow): Promise<Map<string, number[]>> {
-    const out = new Map<string, number[]>();
+  private async storedStarts(win: CatchUpWindow): Promise<StoredRows> {
+    const out: StoredRows = { starts: new Map(), spans: new Map() };
     for (const siteId of this.dirs.keys()) {
       let after: AlarmListFilter['after'];
       do {
         const page = await this.instances.list(siteId, {
           view: 'all',
           shelved: 'include',
-          startedFrom: new Date(win.fromMs),
+          // rows from before the window count too: one that was open at its start (or cleared inside it) is a span
+          startedFrom: new Date(win.fromMs - 2 * this.catchUpCapMs),
           startedTo: new Date(win.toMs),
           limit: 1000,
           ...(after ? { after } : {}),
         });
         for (const r of page.items) {
-          if (r.detail?.['foundOnCatchUp'] !== true) continue;
           const k = `${r.ruleId ?? ''}|${r.deviceId}|${r.level}`;
-          out.set(k, [...(out.get(k) ?? []), r.startedAt.getTime()]);
+          const from = r.startedAt.getTime();
+          const to = r.clearedAt ? r.clearedAt.getTime() : Infinity;
+          if (to >= win.fromMs) out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
+          if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
+            out.starts.set(k, [...(out.starts.get(k) ?? []), from]);
         }
         after = page.next ?? undefined;
       } while (after);
@@ -1030,11 +1157,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
-  /** Waits until the write queue is empty. Throws when the service is stopping (what is left is flushed at stop). */
+  /**
+   * Waits until the write queue is empty, at most `catchUpDrainMs` (a database that is down must not hold the
+   * start). Throws when the service is stopping (what is left is flushed at stop) or when the wait ran out.
+   */
   private async drainAll(): Promise<void> {
+    const until = Date.now() + this.catchUpDrainMs;
     while (this.queue.length > 0 || this.draining) {
       if (this.stopped) throw new Error('the service is stopping');
-      await this.flush(5000);
+      const left = until - Date.now();
+      if (left <= 0)
+        throw new Error('the alarm writes did not finish in time (database slow or down)');
+      await this.flush(Math.min(5000, left));
     }
     if (this.stopped) throw new Error('the service is stopping');
   }
@@ -1052,11 +1186,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * time, so the next start replays the window again. It skips a pick-up that an earlier catch-up already stored
    * (same rule, device, level, same start) with everything that belongs to its episode.
    */
-  async catchUp(now = this.now()): Promise<CatchUpReport | null> {
+  async catchUp(now = this.now(), given?: CatchUpWindow): Promise<CatchUpReport | null> {
     const history = this.catchUpHistory;
-    if (!history || this.catchUpDone) return null;
+    if (!history || (this.catchUpDone && !given)) return null;
     if (this.rebuildP) await this.rebuildP;
-    const win = planWindow(await this.readHeartbeat(this.dirs.keys()), now, this.catchUpCapMs);
+    const win = given ?? (await this.planWindows(now))[0];
     if (!win) return null;
     const { replayable, skipped } = partitionRules(this.engineRules.values());
     const skippedOut: Record<string, number> = {};
@@ -1067,6 +1201,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       .join('; ');
     const span = `${new Date(win.fromMs).toISOString()} .. ${new Date(win.toMs).toISOString()}`;
     if (replayable.length === 0) {
+      await this.putAll(PENDING_KEY, {});
       this.lastCatchUp = { ...base, rows: 0, raised: 0, cleared: 0 };
       this.log.log(`alarm catch-up ${span}: no rule can be replayed from history`);
       return this.lastCatchUp;
@@ -1095,7 +1230,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const deadBefore = this.deadLetters;
     this.catchingUp = true;
     this.replayCore = core;
+    this.applyStarted = false;
     try {
+      // The window stays on record until its rows are stored and announced: whatever stops this run (a stop, a
+      // database outage) leaves it for the next start, which replays it and skips what is already stored.
+      if (!(await this.putAll(PENDING_KEY, this.pendingValue(win, this.pendingNotify))))
+        throw new Error('the pending window could not be stored');
       // phase 1: read and replay everything; apply nothing
       const stored = await this.storedStarts(win);
       const pairs = readPairs(replayable);
@@ -1113,7 +1253,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       ).rows;
 
       // phase 2: apply
-      this.catchUpDone = true;
+      this.applyStarted = true;
       this.catchUpMark = {
         foundOnCatchUp: true,
         catchUpWindow: {
@@ -1127,7 +1267,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const dupIncidents = new Set<string>();
       const isStored = (s: InstanceSnapshot, at: number): boolean => {
         const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
-        const near = stored.get(
+        const k = `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
+        // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
+        // from rows an interrupted run had already cleared
+        if (stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to)) return true;
+        const near = stored.starts.get(
           `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`,
         );
         return near?.some((t) => Math.abs(t - at) <= REPLAY_TICK_MS) ?? false;
@@ -1214,24 +1358,35 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         void this.requestRebuild();
       }
     }
-    // rows first: the stop time moves on only when the queue is empty (a stop before that replays the window again)
+    // rows first; the window is cleared only when the queue is empty, nothing was lost and the news went out
     await this.drainAll();
-    if (this.deadLetters > deadBefore) {
-      this.heartbeatHold = true;
-      this.log.error(
-        'alarm catch-up: some rows could not be stored; the stop time is kept so the next start tries again',
-      );
-    }
-    // one notification per occurrence: an alarm found on catch-up that is still active now is announced once, here;
-    // the live engine continues the same episode and never picks it up again
+    const notifyIds = new Set(this.pendingNotify);
     for (const key of raisedKeys) {
-      const s = this.engine.snapshot(key);
       const m = this.meta.get(key);
-      if (!s || !m || !isActiveState(s.state)) continue;
-      if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
-      const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
-      const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
-      this.notify(() => this.notifier?.onPickup(dto));
+      if (m) notifyIds.add(m.id);
+    }
+    if (this.deadLetters > deadBefore) {
+      await this.putAll(PENDING_KEY, this.pendingValue(win, [...notifyIds]));
+      this.log.error(
+        'alarm catch-up: some rows could not be stored; the window is kept so the next start tries again',
+      );
+    } else {
+      // kept with the ids until announced: a stop before the announcement still sends it at the next start
+      await this.putAll(PENDING_KEY, this.pendingValue(win, [...notifyIds]));
+      // one notification per occurrence: an alarm found on catch-up that is still active now is announced once, here;
+      // the live engine continues the same episode and never picks it up again
+      for (const id of notifyIds) {
+        const key = this.idToKey.get(id);
+        const s = key ? this.engine.snapshot(key) : undefined;
+        const m = key ? this.meta.get(key) : undefined;
+        if (!s || !m || !isActiveState(s.state)) continue;
+        if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
+        const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
+        const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
+        this.notify(() => this.notifier?.onPickup(dto));
+      }
+      this.pendingNotify = [];
+      await this.putAll(PENDING_KEY, {});
     }
     this.lastCatchUp = { ...base, rows, raised, cleared };
     this.log.log(
@@ -1240,6 +1395,15 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         (skipNote ? `; not replayed: ${skipNote}` : ''),
     );
     return this.lastCatchUp;
+  }
+
+  private pendingValue(win: CatchUpWindow, notify: readonly string[]): Record<string, unknown> {
+    return {
+      from: win.fromMs,
+      to: win.toMs,
+      ...(win.truncated ? { truncated: true } : {}),
+      ...(notify.length > 0 ? { notify } : {}),
+    };
   }
 
   // ------------------------------------------------------------------------------------------ meta
