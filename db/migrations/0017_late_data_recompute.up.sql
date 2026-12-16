@@ -1,4 +1,4 @@
--- 0016_late_data_recompute.up.sql : readings that arrive more than a few days late are turned into
+-- 0017_late_data_recompute.up.sql : readings that arrive more than a few days late are turned into
 -- energy (plan item C-9, gap DB-H6).
 --
 -- Before: ems_energy_recent_job (every 5 min) recomputes the last 2 hours and ems_energy_backfill_job
@@ -33,7 +33,7 @@ COMMENT ON TABLE ems_late_range IS
 CREATE FUNCTION ems_note_late_counter() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-  INSERT INTO ems_late_range (kind, tag_id, t_from, t_to)
+  INSERT INTO public.ems_late_range (kind, tag_id, t_from, t_to)
   SELECT 'counter', n.tag_id, min(n.time), max(n.time)
     FROM new_rows n
    WHERE n.time < now() - INTERVAL '6 days'
@@ -44,7 +44,7 @@ END $$;
 CREATE FUNCTION ems_note_late_sample() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-  INSERT INTO ems_late_range (kind, tag_id, t_from, t_to)
+  INSERT INTO public.ems_late_range (kind, tag_id, t_from, t_to)
   SELECT 'sample', n.tag_id, min(n.bucket), max(n.bucket)
     FROM new_rows n
    WHERE n.bucket < now() - INTERVAL '30 days'
@@ -96,6 +96,10 @@ DECLARE
   d timestamptz := time_bucket('1 minute', p_from);
 BEGIN
   WHILE d < p_to LOOP
+    -- A day of many meters in compressed chunks touches more rows than the default per-transaction
+    -- limit (100000) allows. The limit is lifted for this piece only (is_local: it resets at the
+    -- COMMIT below); it only decides whether the statement may run, never what it computes.
+    PERFORM set_config('timescaledb.max_tuples_decompressed_per_dml_transaction', '0', true);
     PERFORM ems_compute_energy(d, least(d + INTERVAL '1 day', p_to));
     COMMIT;
     d := d + INTERVAL '1 day';
@@ -107,8 +111,9 @@ END $$;
 -- The job. Takes the noted ranges that exist now (by id, so notes that commit later wait for the
 -- next run), merges overlapping ones into windows, and deletes the notes only after the recompute
 -- and the refresh finished; a failure leaves them for the next run.
---   counter window: from the last good reading before the oldest late row of a tag (that interval
---     changes too) to one minute after the first good reading after the newest late row (the
+--   counter window: from the last good reading before the MINUTE SLOT of the oldest late row of a
+--     tag (a late row in the same slot as a stored one replaces that slot's value, so the interval
+--     that starts in the previous slot changes too) to one minute after the first good reading after the newest late row (the
 --     interval that ends there changes too), or now() when there is none.
 --   sample window: the noted minutes; only the rollups are refreshed (sample_1m is written by the
 --     collector as it is, nothing is recomputed).
@@ -119,6 +124,7 @@ DECLARE
   v_a     timestamptz[];
   v_b     timestamptz[];
   i       integer;
+  v_keep  timestamptz;
 BEGIN
   v_ids := ARRAY(SELECT id FROM ems_late_range ORDER BY id);
   IF coalesce(cardinality(v_ids), 0) = 0 THEN
@@ -136,7 +142,8 @@ BEGIN
             FROM (
               SELECT coalesce((SELECT max(c.time) FROM counter_reading c
                                 WHERE c.tag_id = l.tag_id AND c.quality = 0 AND c.value IS NOT NULL
-                                  AND c.time < l.t_from), l.t_from) AS t_start,
+                                  AND c.time < time_bucket('1 minute', l.t_from)),
+                                  time_bucket('1 minute', l.t_from)) AS t_start,
                      greatest(coalesce((SELECT min(c.time) FROM counter_reading c
                                          WHERE c.tag_id = l.tag_id AND c.quality = 0 AND c.value IS NOT NULL
                                            AND c.time > l.t_to) + INTERVAL '1 minute', now()),
@@ -169,9 +176,16 @@ BEGIN
     ) y GROUP BY grp
   ) w;
 
+  -- Never refresh a rollup range that sample_1m retention (730 days) may already have cut: the
+  -- refresh would rebuild the buckets from the few rows left and shrink the stored rollup. The
+  -- limit is the first whole local day inside retention; older late rows are left alone.
+  v_keep := time_bucket('1 day', now() - INTERVAL '730 days', 'Asia/Karachi') + INTERVAL '24 hours';
   FOR i IN 1 .. coalesce(cardinality(v_a), 0) LOOP
-    CALL ems_refresh_late_cagg('sample_1h', v_a[i], v_b[i]);
-    CALL ems_refresh_late_cagg('sample_1d', v_a[i], v_b[i]);
+    v_a[i] := greatest(v_a[i], v_keep);
+    IF v_b[i] > v_a[i] THEN
+      CALL ems_refresh_late_cagg('sample_1h', v_a[i], v_b[i]);
+      CALL ems_refresh_late_cagg('sample_1d', v_a[i], v_b[i]);
+    END IF;
   END LOOP;
 
   DELETE FROM ems_late_range WHERE id = ANY (v_ids);

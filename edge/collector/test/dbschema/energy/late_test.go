@@ -10,7 +10,7 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
-// Tests for db/migrations/0016 (plan item C-9, gap DB-H6): readings that arrive later than the
+// Tests for db/migrations/0017 (plan item C-9, gap DB-H6): readings that arrive later than the
 // 8-day job window are turned into energy and the rollups are refreshed.
 
 // lateWindow is 3 days that start 20 days ago at local midnight. Minute m (0 .. 4320) has the value
@@ -222,12 +222,106 @@ func TestLateMigrationDownUp(t *testing.T) {
 	if n := count(); n != objects {
 		t.Fatalf("after up: %d objects, want %d", n, objects)
 	}
-	pgtest.DownFrom(ctx, t, conn, 16)
+	pgtest.DownFrom(ctx, t, conn, 17)
 	if n := count(); n != 0 {
 		t.Fatalf("after down: %d objects left", n)
 	}
-	pgtest.UpFrom(ctx, t, conn, 16)
+	pgtest.UpFrom(ctx, t, conn, 17)
 	if n := count(); n != objects {
 		t.Fatalf("after up again: %d objects, want %d", n, objects)
+	}
+}
+
+// A compressed day with many meters touches more rows than the default per-transaction
+// decompression limit (100000). The job must still finish and give the reference result.
+func TestLateJobManyMetersCompressed(t *testing.T) {
+	e := newEnv(t)
+	d0 := lateStart()
+	const meters = 200
+	a := e.tag("m0", `{}`)
+	ref := e.tag("ref", `{}`)
+	e.exec(lateInsert, d0, ref, 0, 1500)
+	e.exec(lateInsert, d0, a, 0, 599)
+	e.exec(lateInsert, d0, a, 840, 1500)
+	e.exec(`INSERT INTO tag(device_id,key,is_counter) SELECT 'd1', 'x' || g, true FROM generate_series(1, $1) g`, meters-1)
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
+	        SELECT $1::timestamptz + m * interval '1 minute', t.id, 1000 + 5*m, 0
+	          FROM tag t, generate_series(0, 1500) m WHERE t.key LIKE 'x%'`, d0)
+	e.job()
+	e.compressAll()
+	e.exec(lateInsert, d0, a, 600, 839)
+	e.job()
+	for name, q := range map[string]string{"energy_1m": q1m, "energy_1h": q1h, "energy_1d": q1d} {
+		if got, want := e.md5Rows(q, a), e.md5Rows(q, ref); got != want || got == "" {
+			t.Fatalf("%s: late tag %s != reference %s", name, got, want)
+		}
+	}
+	var left int
+	e.one(&left, `SELECT count(*) FROM ems_late_range`)
+	if left != 0 {
+		t.Fatalf("%d notes left", left)
+	}
+}
+
+// A late reading in the same minute slot as a stored one replaces that slot's value, so the
+// interval that starts in the previous slot changes; the rollup refresh must start there.
+func TestLateReadingSameSlotRollupStart(t *testing.T) {
+	e := newEnv(t)
+	a := e.tag("a", `{}`)
+	b := e.tag("b", `{}`)
+	n := time.Now().UTC().AddDate(0, 0, -50)
+	base := time.Date(n.Year(), n.Month(), n.Day(), 9, 0, 0, 0, time.UTC)
+	ins := func(tag int, off time.Duration, v int64) {
+		e.exec(`INSERT INTO counter_reading(time,tag_id,value,quality) VALUES ($1,$2,$3,0)`, base.Add(off), tag, v)
+	}
+	for _, r := range []struct {
+		off time.Duration
+		v   int64
+	}{{59 * time.Minute, 100}, {60*time.Minute + 10*time.Second, 110}, {61 * time.Minute, 120}, {60*time.Minute + 50*time.Second, 112}} {
+		ins(b, r.off, r.v)
+	}
+	ins(a, 59*time.Minute, 100)
+	ins(a, 60*time.Minute+10*time.Second, 110)
+	ins(a, 61*time.Minute, 120)
+	e.job()
+	ins(a, 60*time.Minute+50*time.Second, 112)
+	e.job()
+	if got, want := e.md5Rows(q1h, a), e.md5Rows(q1h, b); got != want || got == "" {
+		t.Fatalf("energy_1h: late tag %s != reference %s", got, want)
+	}
+	if got, want := e.md5Rows(q1m, a), e.md5Rows(q1m, b); got != want {
+		t.Fatalf("energy_1m: late tag %s != reference %s", got, want)
+	}
+}
+
+// Late analog rows older than sample_1m retention must not make the job rebuild a rollup from the
+// few rows that are left.
+func TestLateAnalogBeyondRetentionLeavesRollup(t *testing.T) {
+	e := newEnv(t)
+	var tag int
+	e.one(&tag, `INSERT INTO tag(device_id,key,is_counter) VALUES ('d1','p',false) RETURNING id`)
+	day := lateStart().AddDate(0, 0, 20-800) // about 800 days ago
+	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality)
+	        SELECT $1::timestamptz + m * interval '1 minute', $2, 10, 10, 10, 1, 1, 0 FROM generate_series(0, 59) m`, day, tag)
+	e.job()
+	e.exec(`CALL refresh_continuous_aggregate('sample_1d', $1::timestamptz, $2::timestamptz)`, day.AddDate(0, 0, -1), day.AddDate(0, 0, 2))
+	q := `SELECT coalesce(sum(n_minutes),0) FROM sample_1d WHERE tag_id = $1 AND bucket >= $2 AND bucket < $3`
+	var minutes int
+	e.one(&minutes, q, tag, day.AddDate(0, 0, -1), day.AddDate(0, 0, 2))
+	if minutes != 60 {
+		t.Fatalf("setup: %d minutes", minutes)
+	}
+	// retention drops most of the day, then a late row arrives
+	e.exec(`DELETE FROM sample_1m WHERE tag_id = $1 AND bucket >= $2::timestamptz + interval '1 minute'`, tag, day)
+	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality) VALUES ($1, $2, 10, 10, 10, 1, 1, 0)`, day.Add(100*time.Minute), tag)
+	e.job()
+	e.one(&minutes, q, tag, day.AddDate(0, 0, -1), day.AddDate(0, 0, 2))
+	if minutes != 60 {
+		t.Fatalf("rollup shrank to %d minutes", minutes)
+	}
+	var left int
+	e.one(&left, `SELECT count(*) FROM ems_late_range`)
+	if left != 0 {
+		t.Fatalf("%d notes left", left)
 	}
 }
