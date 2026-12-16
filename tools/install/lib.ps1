@@ -307,7 +307,7 @@ function Test-CollectorConfig {
         [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
         $v = Invoke-Native $exe @('validate', '-config', $tmp)
         if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $($v.Out)" }
-    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-Item -LiteralPath $tmp -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue }   # also in a -WhatIf preview: the copy holds addresses and the DB user
 }
 
 function Stop-ServiceWait([string]$Name, [int]$Seconds) {
@@ -641,6 +641,17 @@ function Initialize-InstallLayout {
         )
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $tamper = { param($what) throw "$what. During an upgrade nothing is moved or repaired: run install.ps1 (it moves suspicious items to quarantine and locks the folders again), then upgrade." }
+        # quarantine\ itself, checked first so that a planted link is named for what it is (its content is suspicious by design and is not scanned; nobody but SYSTEM and
+        # Administrators may reach it)
+        $qr = Join-Path $Root 'quarantine'
+        if (Test-Path -LiteralPath $qr) {
+            $qp = @(Get-FolderTrustProblems $qr -Private)
+            if (Test-FatalProblem $qp) { throw "refusing to use $qr : $($qp -join '; '). Inspect it, and as Administrator remove it or take ownership, then run again." }
+            if ($qp.Count -gt 0) {
+                if ($RefuseTamper) { & $tamper "$qr is too open ($($qp -join '; '))" }
+                Invoke-Act "lock $qr (Private): $($qp -join '; ')" { (New-Object IO.DirectoryInfo($qr)).SetAccessControl((New-InstallSecurity -Mode Private)) }
+            }
+        }
         foreach ($x in $plan) {
             $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
             $m = $x.M; $priv = ($m -eq 'Private'); $name = if ($x.D) { $x.D } else { 'root' }
@@ -687,17 +698,6 @@ function Initialize-InstallLayout {
             }
         }
 
-        # quarantine\ itself (its content is suspicious by design and is not scanned; nobody but SYSTEM and
-        # Administrators may reach it)
-        $qr = Join-Path $Root 'quarantine'
-        if (Test-Path -LiteralPath $qr) {
-            $qp = @(Get-FolderTrustProblems $qr -Private)
-            if (Test-FatalProblem $qp) { throw "refusing to use $qr : $($qp -join '; '). Inspect it, and as Administrator remove it or take ownership, then run again." }
-            if ($qp.Count -gt 0) {
-                if ($RefuseTamper) { & $tamper "$qr is too open ($($qp -join '; '))" }
-                Invoke-Act "lock $qr (Private): $($qp -join '; ')" { (New-Object IO.DirectoryInfo($qr)).SetAccessControl((New-InstallSecurity -Mode Private)) }
-            }
-        }
 
         # Anything else in the root (for example a stray node_modules next to api\, which Node would pick up) that
         # someone else owns, that is a link, or that others can write to is moved aside. Harmless extras are left alone.

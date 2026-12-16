@@ -321,6 +321,21 @@ Describe 'real folders with files inside (scratch only; the test account adds it
         Set-AdminOwnerTree (Join-Path $r 'api')
         @($script:seen).Count | Should Be 4        # api, api\x, api\x\a.js, api\b.js
     }
+    It 'follow-up: a planted quarantine junction is named as such, even when a program folder also has a problem' {
+        $r = New-TestRoot 'q'
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        $target = Join-Path $base 'q-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'quarantine'), $target) -Fail
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'quarantine'
+        $msg | Should Match 'junction'
+        Test-Path -LiteralPath (Join-Path $r 'bin\apihost.exe') | Should Be $true     # nothing was moved
+        @(Get-ChildItem -LiteralPath $target -Force).Count | Should Be 0              # nothing was moved into the link target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'quarantine'))
+    }
     It 'refuses a data folder that holds an item owned by someone else' {
         $r = New-TestRoot 'f'
         Set-Content -LiteralPath (Join-Path $r 'secrets\evil.txt') -Value 'x'
@@ -463,6 +478,27 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         $o | Should Match 'not an installed EMS'
         $o | Should Not Match 'Checks\s+ok'
         @(Get-ChildItem -LiteralPath $r -Force).Count | Should Be 0
+    }
+    It 'follow-up: ems-cli.ps1 run with powershell.exe -File finds its install folder (no -InstallRoot)' {
+        $r = Join-Path $base 'clifile'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $o = & powershell.exe -NoProfile -File (Join-Path $r 'bin\ems-cli.ps1') users add alice --role admin 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+    }
+    It 'follow-up: Test-CollectorConfig leaves no temporary copy behind, also in a -WhatIf preview and when validation fails' {
+        $rel = Join-Path $base 'rel3'; New-FakeRelease $rel     # collector.exe here is not a real program: validation fails
+        $cfg = Join-Path $base 'site.yaml'
+        Set-Content -LiteralPath $cfg -Value "templates_dir: ../templates`nsite: {id: x}"
+        $tmpDir = [IO.Path]::GetTempPath()
+        $before = @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count
+        $WhatIfPreference = $true
+        try { try { Test-CollectorConfig $rel $cfg } catch { } } finally { $WhatIfPreference = $false }
+        try { Test-CollectorConfig $rel $cfg } catch { }
+        @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count | Should Be $before
     }
     Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
