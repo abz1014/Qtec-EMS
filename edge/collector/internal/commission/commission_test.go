@@ -3,11 +3,14 @@ package commission
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -191,7 +194,7 @@ func TestDumpDecodesTemplatePointsAndBisectsExceptions(t *testing.T) {
 	}
 
 	var tab bytes.Buffer
-	res.WriteTable(&tab)
+	require.NoError(t, res.WriteTable(&tab))
 	assert.Contains(t, tab.String(), "REG")
 	assert.Contains(t, tab.String(), "i_a (word 1/2)")
 	var csvb, jsb bytes.Buffer
@@ -247,7 +250,7 @@ func TestCommissionReport(t *testing.T) {
 	}
 
 	var md bytes.Buffer
-	rep.WriteMarkdown(&md)
+	require.NoError(t, rep.WriteMarkdown(&md))
 	s := md.String()
 	assert.Contains(t, s, "# Commissioning report: mtr-1")
 	assert.Contains(t, s, "Nothing was written to the meter")
@@ -279,7 +282,7 @@ func TestCommissionStopsEarlyOnSilentMeter(t *testing.T) {
 	assert.True(t, rep.StoppedEarly)
 	assert.Len(t, f.calls, 4)
 	var md bytes.Buffer
-	rep.WriteMarkdown(&md)
+	require.NoError(t, rep.WriteMarkdown(&md))
 	assert.Contains(t, md.String(), "Stopped early after 2 communication failures")
 	assert.Contains(t, md.String(), "| skipped |")
 }
@@ -309,4 +312,93 @@ func TestPackageIsReadOnly(t *testing.T) {
 			assert.NotContains(t, src, w, f)
 		}
 	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestOutputErrorsAreReturned(t *testing.T) {
+	tpl := loadTemplate(t)
+	rep, err := Commission(context.Background(), &Requester{Reader: &fake{}}, tpl, Facts{DeviceID: "d"})
+	require.NoError(t, err)
+	assert.Error(t, rep.WriteMarkdown(failWriter{}))
+	assert.Error(t, rep.WriteCSV(failWriter{}))
+	res, err := Dump(context.Background(), &Requester{Reader: &fake{}}, nil, DumpRequest{FC: 3, Start: 0, Count: 2, Addressing: config.ZeroBased})
+	require.NoError(t, err)
+	assert.Error(t, res.WriteTable(failWriter{}))
+	assert.Error(t, res.WriteCSV(failWriter{}))
+	assert.Error(t, res.WriteJSON(failWriter{}))
+}
+
+func TestGatewayExceptionsCountAsCommFailures(t *testing.T) {
+	script := make([]error, 500)
+	for i := range script {
+		script[i] = &driver.ExceptionError{Code: 0x0B}
+	}
+	f := &fake{script: script}
+	q := &Requester{Reader: f, Retries: 2, MaxCommFailures: 3}
+	rep, err := Commission(context.Background(), q, loadTemplate(t), Facts{DeviceID: "d", MaxCommFailures: 3})
+	require.NoError(t, err)
+	assert.True(t, rep.StoppedEarly)
+	assert.Len(t, f.calls, 3, "an exception is not retried; the run stops after 3 in a row")
+	assert.Contains(t, rep.StopReason, "exception 0x0B")
+
+	// Other exceptions (illegal address) do not count.
+	f = &fake{script: []error{&driver.ExceptionError{Code: 2}, &driver.ExceptionError{Code: 2}, &driver.ExceptionError{Code: 2}, &driver.ExceptionError{Code: 2}}}
+	q = &Requester{Reader: f, MaxCommFailures: 2}
+	for i := 0; i < 4; i++ {
+		q.Read(context.Background(), driver.FCReadHoldingRegisters, 0, 1)
+	}
+	assert.False(t, q.Tripped())
+}
+
+func TestStopRuleEndsSampleLoop(t *testing.T) {
+	script := make([]error, 100)
+	for i := range script {
+		script[i] = driver.ErrTimeout
+	}
+	q := &Requester{Reader: &fake{script: script}, MaxCommFailures: 2}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	began := time.Now()
+	rep, err := Commission(ctx, q, loadTemplate(t), Facts{DeviceID: "d", Samples: 5, Interval: time.Hour, MaxCommFailures: 2})
+	require.NoError(t, err)
+	assert.Less(t, time.Since(began), 2*time.Second, "must not wait the interval after the stop rule tripped")
+	assert.True(t, rep.StoppedEarly)
+	assert.Len(t, rep.Points[0].Samples, 1)
+}
+
+func TestSummaryListsFailedBlocks(t *testing.T) {
+	tpl := loadTemplate(t)
+	f := &fake{reject: [][2]uint16{{21335, 21336}}} // the thd gap: wire addresses of registers 21336-21337
+	rep, err := Commission(context.Background(), &Requester{Reader: f}, tpl, Facts{DeviceID: "d"})
+	require.NoError(t, err)
+	var md bytes.Buffer
+	require.NoError(t, rep.WriteMarkdown(&md))
+	s := md.String()
+	assert.Contains(t, s, "Read OK in every sample: 43")
+	assert.Contains(t, s, "Block reads failed: 1 of 4 (thd: exception 0x02 (illegal data address))")
+	assert.Contains(t, s, "Exit code of this command is 1")
+	assert.False(t, rep.AllReadsOK())
+}
+
+func TestDumpStopReasonAndSkippedMessage(t *testing.T) {
+	script := []error{fmt.Errorf("%w: connection refused", driver.ErrConnection), fmt.Errorf("%w: connection refused", driver.ErrConnection)}
+	q := &Requester{Reader: &fake{script: script}, MaxCommFailures: 1}
+	res, err := Dump(context.Background(), q, nil, DumpRequest{FC: 3, Start: 0, Count: 300, Addressing: config.ZeroBased, MaxBlock: 100})
+	require.NoError(t, err)
+	var tab bytes.Buffer
+	require.NoError(t, res.WriteTable(&tab))
+	assert.Contains(t, tab.String(), "200 row(s) marked skipped")
+	assert.Contains(t, tab.String(), "Last failure: connection_error: modbus: connection error: connection refused")
+	assert.Contains(t, tab.String(), "connection refused", "reason also in the NOTE column")
+
+	// Tripping on the very last request leaves nothing skipped: no message.
+	q = &Requester{Reader: &fake{script: []error{driver.ErrTimeout}}, MaxCommFailures: 1}
+	res, err = Dump(context.Background(), q, nil, DumpRequest{FC: 3, Start: 0, Count: 5, Addressing: config.ZeroBased})
+	require.NoError(t, err)
+	tab.Reset()
+	require.NoError(t, res.WriteTable(&tab))
+	assert.NotContains(t, tab.String(), "marked skipped")
 }

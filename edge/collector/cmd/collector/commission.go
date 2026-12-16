@@ -33,7 +33,7 @@ Where the meter comes from (use one):
                     -serial-port S -baud N -parity none|even|odd -stop-bits 1|2 [-data-bits 8]  (modbus_rtu)
 Common flags:
   -config path      site config file (default: config\site.yaml next to the executable)
-  -timeout D        per-request timeout (default: from the connection, else 1s)
+  -timeout D        per-request timeout (default: from the connection, else 1s; 0 = the driver default, 2s)
   -retries N        retries after timeout, connection error or bad CRC (default: from the connection, else 2)
   -inter-request-delay D   pause between requests (default: from the connection, else 20ms)
   -unit N           override the unit id
@@ -52,7 +52,9 @@ commission flags:
   -out FILE         write the Markdown report to FILE (default: print it)
   -csv FILE         also write one CSV row per point per sample
 
-Exit code: 0 all reads succeeded, 1 a read failed or the run could not start, 2 usage error.
+Output files (-out, -csv, -json) are overwritten if they exist; they are checked before the meter is read.
+Exit code: 0 every read succeeded; 1 a read failed (a block that needs splitting counts) or the run could
+not start (bad config, bad flag value, unwritable file); 2 only when the command line cannot be parsed.
 `
 
 type probeFlags struct {
@@ -127,6 +129,14 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
 		return 1
+	}
+	// Check the output files before the meter is read, so a typo in a path
+	// does not waste a run on site.
+	for _, p := range []string{f.out, f.csvPath, f.jsonPath} {
+		if err := checkWritable(p); err != nil {
+			_, _ = fmt.Fprintf(stderr, "collector %s: cannot write output file: %v\n", name, err)
+			return 1
+		}
 	}
 	reader, err := driver.New(tgt.opts)
 	if err != nil {
@@ -228,11 +238,23 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 	if set["timeout"] {
 		cc.Timeout = f.timeout
 	}
-	if f.retries >= 0 {
+	if set["retries"] {
+		if f.retries < 0 {
+			return t, fmt.Errorf("-retries must be 0 or more (got %d)", f.retries)
+		}
 		cc.Retries = f.retries
 	}
-	if f.delay >= 0 {
+	if set["inter-request-delay"] {
+		if f.delay < 0 {
+			return t, fmt.Errorf("-inter-request-delay must be 0 or more (got %s)", f.delay)
+		}
 		cc.InterRequestDelay = f.delay
+	}
+	if set["interval"] && f.interval < 0 {
+		return t, fmt.Errorf("-interval must be 0 or more (got %s)", f.interval)
+	}
+	if set["timeout"] && f.timeout < 0 {
+		return t, fmt.Errorf("-timeout must be 0 or more (got %s)", f.timeout)
 	}
 	if f.maxFail < 0 {
 		return t, errors.New("-max-comm-failures must be 0 or more")
@@ -298,7 +320,9 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 		return fail(stderr, "dump", err)
 	}
 	res.Device = t.facts.DeviceID
-	res.WriteTable(stdout)
+	if err := res.WriteTable(stdout); err != nil {
+		return fail(stderr, "dump", err)
+	}
 	code := 0
 	for _, r := range res.Rows {
 		if r.Read != commission.ClassOK {
@@ -333,14 +357,14 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 		return fail(stderr, "commission", err)
 	}
 	if f.out != "" {
-		err = writeFile(f.out, func(w io.Writer) error { rep.WriteMarkdown(w); return nil })
+		err = writeFile(f.out, rep.WriteMarkdown)
 		if err != nil {
 			return fail(stderr, "commission", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "Commissioning report written to %s (%d point(s), %d request(s), %d retries)\n",
 			f.out, len(rep.Points), rep.Stats.Attempts, rep.Stats.RetriesUsed)
-	} else {
-		rep.WriteMarkdown(stdout)
+	} else if err := rep.WriteMarkdown(stdout); err != nil {
+		return fail(stderr, "commission", err)
 	}
 	if f.csvPath != "" {
 		if err := writeFile(f.csvPath, rep.WriteCSV); err != nil {
@@ -357,6 +381,19 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 func fail(stderr io.Writer, cmd string, err error) int {
 	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)
 	return 1
+}
+
+// checkWritable makes sure path can be created or overwritten ("" = no file).
+// It does not truncate an existing file.
+func checkWritable(path string) error {
+	if path == "" {
+		return nil
+	}
+	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o666)
+	if err != nil {
+		return err
+	}
+	return fh.Close()
 }
 
 func writeFile(path string, write func(io.Writer) error) error {

@@ -65,6 +65,7 @@ type Report struct {
 	Points       []PointResult
 	Stats        Stats
 	StoppedEarly bool
+	StopReason   string // last communication failure, when the run stopped early
 }
 
 // Commission reads every block once and every point of tpl Samples times,
@@ -102,6 +103,9 @@ func Commission(ctx context.Context, q *Requester, tpl *config.Template, f Facts
 		rep.Points[i] = PointResult{Tag: t, FC: blk.Function, Wire: w}
 	}
 	for s := 0; s < f.Samples; s++ {
+		if s > 0 && (q.Tripped() || ctx.Err() != nil) {
+			break
+		}
 		if s > 0 && f.Interval > 0 {
 			select {
 			case <-ctx.Done():
@@ -127,6 +131,9 @@ func Commission(ctx context.Context, q *Requester, tpl *config.Template, f Facts
 	rep.Finished = time.Now().UTC().Truncate(time.Second)
 	rep.Stats = q.Stats
 	rep.StoppedEarly = q.Tripped()
+	if rep.StoppedEarly {
+		rep.StopReason = q.LastFailure.Reason()
+	}
 	return rep, nil
 }
 
@@ -235,9 +242,10 @@ func cell(s string) string {
 }
 
 // WriteMarkdown writes the report as Markdown, ready to save or attach.
-func (r *Report) WriteMarkdown(w io.Writer) {
+func (r *Report) WriteMarkdown(w io.Writer) error {
 	f, tpl := r.Facts, r.Template
-	p := func(format string, a ...any) { fmt.Fprintf(w, format, a...) }
+	ew := &errWriter{w: w}
+	p := ew.printf
 	p("# Commissioning report: %s\n\n", cell(f.DeviceID))
 	p("Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.\n\n")
 
@@ -284,8 +292,22 @@ func (r *Report) WriteMarkdown(w io.Writer) {
 	p("\n## Summary\n\n")
 	p("- Points in the template: %d\n- Read OK in every sample: %d\n- Read failed (any sample): %d\n- Not requested (stopped early): %d\n- Read OK but decoder says not good (sentinel, NaN, or outside the template's own range): %d\n",
 		len(r.Points), readOK, readFail, skipped, bad)
+	var failedBlocks []string
+	for _, b := range r.Blocks {
+		if !b.Outcome.OK() {
+			failedBlocks = append(failedBlocks, b.Block.Name+": "+b.Outcome.Reason())
+		}
+	}
+	p("- Block reads failed: %d of %d", len(failedBlocks), len(r.Blocks))
+	if len(failedBlocks) > 0 {
+		p(" (%s)", cell(strings.Join(failedBlocks, "; ")))
+	}
+	p("\n")
 	if r.StoppedEarly {
-		p("- Stopped early after %d communication failures in a row (the meter is not answering).\n", f.MaxCommFailures)
+		p("- Stopped early after %d communication failures in a row (the meter is not answering). Last failure: %s\n", f.MaxCommFailures, cell(r.StopReason))
+	}
+	if len(failedBlocks) > 0 || !r.AllReadsOK() {
+		p("- Exit code of this command is 1 because at least one block or point read failed. A block that needs splitting (for example the PM5500 template's thd block, which has a gap at 21336-21337) counts as a failed block read even when every point in it reads OK; the collector splits such a block while polling. Whether that should count as a failure is an owner question.\n")
 	}
 
 	p("\n## Points\n\n")
@@ -321,6 +343,7 @@ func (r *Report) WriteMarkdown(w io.Writer) {
 	p("- Whether any value is plausible (voltage, current, frequency, power factor, energy). No limits were applied.\n")
 	p("- Whether CT/PT ratios and wiring mode in the meter are correct.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
+	return ew.err
 }
 
 func dash(s string) string {
@@ -333,9 +356,11 @@ func dash(s string) string {
 // WriteCSV writes one row per point per sample.
 func (r *Report) WriteCSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"device", "point", "sample", "time_utc", "register", "wire_address", "function", "type",
+	if err := cw.Write([]string{"device", "point", "sample", "time_utc", "register", "wire_address", "function", "type",
 		"raw_hex", "raw_dec", "value", "unit", "scale", "read", "exception_code", "quality", "reason",
-		"response_ms", "attempts", "verify", "counter"})
+		"response_ms", "attempts", "verify", "counter"}); err != nil {
+		return err
+	}
 	for _, pt := range r.Points {
 		for i, s := range pt.Samples {
 			q, val, reason := "", "", ""
@@ -346,11 +371,13 @@ func (r *Report) WriteCSV(w io.Writer) error {
 			if s.Outcome.Class == ClassException {
 				exc = fmt.Sprintf("0x%02X", s.Outcome.Exception)
 			}
-			_ = cw.Write([]string{r.Facts.DeviceID, pt.Tag.Key, strconv.Itoa(i + 1), s.Outcome.At.Format(time.RFC3339Nano),
+			if err := cw.Write([]string{r.Facts.DeviceID, pt.Tag.Key, strconv.Itoa(i + 1), s.Outcome.At.Format(time.RFC3339Nano),
 				strconv.Itoa(pt.Tag.Addr), strconv.Itoa(int(pt.Wire)), strconv.Itoa(pt.FC), string(pt.Tag.Type),
 				hexWords(s.Words), decWords(s.Words), val, pt.Tag.Unit, strconv.FormatFloat(ScaleOf(pt.Tag), 'g', -1, 64),
 				s.Outcome.Class, exc, q, reason, ms(s.Outcome.Elapsed), strconv.Itoa(s.Outcome.Attempts),
-				strconv.FormatBool(pt.Tag.Verify), strconv.FormatBool(pt.Tag.Counter)})
+				strconv.FormatBool(pt.Tag.Verify), strconv.FormatBool(pt.Tag.Counter)}); err != nil {
+				return err
+			}
 		}
 	}
 	cw.Flush()

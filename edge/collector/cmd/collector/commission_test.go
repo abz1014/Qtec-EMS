@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +111,7 @@ func TestCommissionExceptionResponse(t *testing.T) {
 		assert.Equal(t, 1, code, dev)
 		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW | 1 | exception 0x02 (illegal data address) | - | 0/1 |")
 		assert.Contains(t, out, "Read failed (any sample): 1")
+		assert.Contains(t, out, "Block reads failed: 1 of 4 (basic: exception 0x02")
 		assert.Contains(t, out, "| basic | 3 | 3000 | 112 | exception 0x02 (illegal data address) |")
 		assert.Contains(t, out, "exception 2,", "exceptions are counted")
 	}
@@ -238,4 +240,54 @@ func TestProbeUsageErrors(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Contains(t, out, "never write to a meter")
 	assert.Zero(t, b.sim.WriteAttempts())
+}
+
+func TestFlagsAndOutputChecks(t *testing.T) {
+	b := newBench(t)
+	for name, args := range map[string][]string{
+		"negative interval": {"commission", "-config", b.cfg, "-device", "mtr-tcp", "-interval", "-1s"},
+		"negative retries":  {"commission", "-config", b.cfg, "-device", "mtr-tcp", "-retries", "-1"},
+		"negative delay":    {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-inter-request-delay", "-5ms", "-start", "1", "-count", "1"},
+		"negative timeout":  {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-timeout", "-5ms", "-start", "1", "-count", "1"},
+	} {
+		code, _, errs := b.run(args...)
+		assert.Equal(t, 1, code, name)
+		assert.Contains(t, errs, "must be 0 or more", name)
+	}
+	// Unwritable output: refused before any request reaches the meter.
+	bad := filepath.Join(b.dir, "no-such-folder", "r.md")
+	b.sim.ResetRequests()
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", bad)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "cannot write output file")
+	code, _, _ = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", "-json", bad)
+	assert.Equal(t, 1, code)
+	assert.Empty(t, b.sim.Requests())
+}
+
+func TestStopReasonKeptWhenConnectionRefused(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	host, port, _ := strings.Cut(ln.Addr().String(), ":")
+	require.NoError(t, ln.Close()) // nothing listens there now
+	tpl := filepath.Join("..", "..", "templates", "schneider_pm5500.yaml")
+	var out, errb bytes.Buffer
+	code := run([]string{"commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl,
+		"-timeout", "200ms", "-retries", "0", "-max-comm-failures", "2"}, &out, &errb)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out.String(), "Last failure: connection_error")
+	out.Reset()
+	code = run([]string{"dump", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl,
+		"-start", "3000", "-count", "300", "-timeout", "200ms", "-retries", "0", "-max-comm-failures", "1"}, &out, &errb)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out.String(), "Last failure: connection_error")
+}
+
+func TestAbsentUnitStopsEarlyOnGatewayException(t *testing.T) {
+	b := newBench(t)
+	// Unit 99 is not simulated: the simulator answers exception 0x0B.
+	code, out, _ := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-unit", "99")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "Stopped early after 3 communication failures")
+	assert.Less(t, len(b.sim.Requests()), 10)
 }

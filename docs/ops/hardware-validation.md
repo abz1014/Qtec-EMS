@@ -127,9 +127,13 @@ Two read-only commands of `collector.exe` help the engineer on site. Both send o
 
 Before you start:
 
-- Stop the collector service (`collector.exe stop`) when the meter is on a serial line or behind a gateway that takes one connection: two masters must not share the line.
+- **Stop the collector service for every `modbus_rtu` and `modbus_rtu_over_tcp` connection**, including a gateway that accepts several TCP clients: on RS-485 two masters collide, whatever the gateway allows. For `modbus_tcp` meters the service can stay on only when the meter accepts a second connection; if unsure, stop it. On Linux a serial port is not opened exclusively, so the operating system will not stop a second program from using it: stop the service yourself.
+- `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
 - Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
-- Exit code: 0 = every read worked, 1 = a read failed (or the command could not start), 2 = wrong command line.
+- `-timeout 0` means the driver default (2 s), not "no timeout".
+- Output files (`-out`, `-csv`, `-json`) are **overwritten** without asking if they exist. Their folder is checked before the meter is read, so a wrong path fails at once.
+- Exit codes: **0** = every read worked. **1** = a read failed, or the command could not start (config error, wrong value for a flag, unknown device, output file not writable). **2** = only when the command line cannot be parsed (for example an unknown flag). A block that needs splitting counts as a failed read: the PM5500 template's `thd` block has a gap at registers 21336-21337, so the report's "Blocks" table shows exception 02 for it and the exit code is 1 even when every point reads OK (the Summary says so). Whether that should count as a failure is an open owner question.
 
 ### Raw register dump: `collector.exe dump`
 
@@ -148,7 +152,7 @@ collector.exe dump -config C:\path\site.yaml -device mtr-10 -block basic -csv du
 Example (simulator, trimmed):
 
 ```
-REG   WIRE  HEX     DEC    POINT                VALUE     UNIT  READ
+REG   WIRE  HEX     DEC    POINT                VALUE     UNIT  READ                                   NOTE
 3030  3029  0x4364  17252  v_bn (word 1/2)      228.7329  V     ok
 3031  3030  0xBB9F  48031  v_bn (word 2/2)                      ok
 3034  3033  ----    -                                           exception 0x02 (illegal data address)
@@ -167,7 +171,7 @@ collector.exe commission -config C:\path\site.yaml -device mtr-10 -out mtr-10-re
 
 Per point the report shows: register, raw words (hex and decimal), decoded value, unit, scale, the read result (`ok`, `timeout`, `connection_error`, `bad_crc`, `exception 0x02 (illegal data address)`, `skipped`), the quality from the decoder (`good`, or `bad_value` with the reason: sentinel, NaN or Inf, or outside the template's own min/max, which is shown with the value that was read), response time, tries and the time (UTC). Notes carry the template's `verify: true` flag, counter flag, pf lead/lag and, with several samples, the value range. At the top: device, template, connection, unit id, timeout/retries/delay, requests sent, retries used, response time (min, average, max), failed reads by class. The CSV has one row per point per sample.
 
-If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`, so a missing meter does not take minutes. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
+If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`, so a missing meter does not take minutes. Timeouts, connection errors, bad CRC and gateway exceptions 0x0A/0x0B count as communication failures (as in the collector's poller); the last failure, for example "connection refused", is printed in the report and the dump. Once it has stopped, remaining samples are not waited for. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
 
 Run on site against the first PM5500 (replace the config path and device id; use the real COM port or gateway entry already in the site config):
 

@@ -59,6 +59,21 @@ func (o Outcome) CommFail() bool {
 	return o.Class == ClassTimeout || o.Class == ClassConnection || o.Class == ClassCRC
 }
 
+// GatewayFail reports exception 0x0A or 0x0B (gateway path unavailable, target
+// failed to respond): the meter behind the gateway did not answer. The
+// collector (poller/blockread.go) counts these as communication failures too.
+func (o Outcome) GatewayFail() bool {
+	return o.Class == ClassException && (o.Exception == 0x0A || o.Exception == 0x0B)
+}
+
+// Reason is the result with the error text, when there is one.
+func (o Outcome) Reason() string {
+	if o.Detail != "" {
+		return o.Code() + ": " + o.Detail
+	}
+	return o.Code()
+}
+
 // Code is the short human-readable result, e.g. "ok" or "exception 0x02 (illegal data address)".
 func (o Outcome) Code() string {
 	if o.Class == ClassException {
@@ -110,6 +125,9 @@ type Requester struct {
 	MaxCommFailures int
 
 	Stats Stats
+	// LastFailure is the most recent communication failure (timeout, connection
+	// error, bad CRC or gateway exception), kept so a report can say why a run stopped.
+	LastFailure Outcome
 
 	last   time.Time
 	consec int
@@ -197,7 +215,8 @@ func (q *Requester) Read(ctx context.Context, fc driver.FunctionCode, wire, coun
 	case ClassInvalid:
 		q.Stats.Invalid++
 	}
-	if out.CommFail() {
+	if out.CommFail() || out.GatewayFail() {
+		q.LastFailure = out
 		q.consec++
 	} else {
 		q.consec = 0

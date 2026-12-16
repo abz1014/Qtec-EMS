@@ -58,6 +58,7 @@ type DumpResult struct {
 	Requests    int       `json:"requests"`
 	RetriesUsed int       `json:"retries_used"`
 	Skipped     bool      `json:"stopped_after_comm_failures"`
+	StopReason  string    `json:"last_comm_failure,omitempty"`
 }
 
 // Dump reads the range with read function codes only and decodes the template
@@ -111,6 +112,7 @@ func Dump(ctx context.Context, q *Requester, tpl *config.Template, req DumpReque
 		}
 		for i := 0; i < n; i++ {
 			rows[off+i].Read = out.Code()
+			rows[off+i].Reason = out.Detail
 		}
 	}
 	for off := 0; off < req.Count; off += maxBlock {
@@ -121,7 +123,11 @@ func Dump(ctx context.Context, q *Requester, tpl *config.Template, req DumpReque
 	res := &DumpResult{
 		Unit: q.Unit, FC: int(req.FC), Addressing: string(req.Addressing),
 		Start: req.Start, Count: req.Count, Rows: rows, Stats: q.Stats,
-		Requests: q.Stats.Attempts, RetriesUsed: q.Stats.RetriesUsed, Skipped: q.Tripped(),
+		Requests: q.Stats.Attempts, RetriesUsed: q.Stats.RetriesUsed,
+	}
+	res.Skipped = res.skippedRows() > 0
+	if q.Tripped() {
+		res.StopReason = q.LastFailure.Reason()
 	}
 	if tpl != nil {
 		res.Template, res.WordOrder = tpl.Template, string(tpl.WordOrder)
@@ -176,24 +182,46 @@ func annotate(res *DumpResult, tpl *config.Template, first uint16) {
 	}
 }
 
+// skippedRows counts rows that were not requested because the run stopped early.
+func (d *DumpResult) skippedRows() int {
+	n := 0
+	for _, r := range d.Rows {
+		if r.Read == ClassSkipped {
+			n++
+		}
+	}
+	return n
+}
+
 // WriteTable prints the dump as a readable table.
-func (d *DumpResult) WriteTable(w io.Writer) {
-	fmt.Fprintf(w, "Raw register dump (read-only): unit %d, function %d, %d register(s) from %d (%s)\n",
+func (d *DumpResult) WriteTable(w io.Writer) error {
+	ew := &errWriter{w: w}
+	ew.printf("Raw register dump (read-only): unit %d, function %d, %d register(s) from %d (%s)\n",
 		d.Unit, d.FC, d.Count, d.Start, d.Addressing)
 	if d.Template != "" {
-		fmt.Fprintf(w, "Template %s, word order %s\n", d.Template, d.WordOrder)
+		ew.printf("Template %s, word order %s\n", d.Template, d.WordOrder)
 	}
-	fmt.Fprintf(w, "Requests sent %d, retries used %d\n\n", d.Requests, d.RetriesUsed)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "REG\tWIRE\tHEX\tDEC\tPOINT\tVALUE\tUNIT\tREAD\tNOTE")
+	ew.printf("Requests sent %d, retries used %d\n\n", d.Requests, d.RetriesUsed)
+	tw := tabwriter.NewWriter(ew, 0, 0, 2, ' ', 0)
+	tr := &errWriter{w: tw}
+	tr.printf("REG\tWIRE\tHEX\tDEC\tPOINT\tVALUE\tUNIT\tREAD\tNOTE\n")
 	for _, r := range d.Rows {
-		fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		tr.printf("%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.Reg, r.Wire, r.Hex, r.Dec, r.Point, r.Value, r.Unit, r.Read, noteOf(r))
 	}
-	_ = tw.Flush()
-	if d.Skipped {
-		fmt.Fprintln(w, "\nStopped early: too many communication failures in a row; rows marked skipped were not requested.")
+	if err := tw.Flush(); err != nil && ew.err == nil {
+		ew.err = err
 	}
+	if n := d.skippedRows(); n > 0 {
+		ew.printf("\nStopped early: too many communication failures in a row; %d row(s) marked skipped were not requested.\n", n)
+		if d.StopReason != "" {
+			ew.printf("Last failure: %s\n", d.StopReason)
+		}
+	}
+	if tr.err != nil && ew.err == nil {
+		return tr.err
+	}
+	return ew.err
 }
 
 func noteOf(r DumpRow) string {
@@ -203,15 +231,19 @@ func noteOf(r DumpRow) string {
 		}
 		return r.Quality
 	}
-	return ""
+	return r.Reason
 }
 
 // WriteCSV writes one row per register.
 func (d *DumpResult) WriteCSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"register", "wire_address", "hex", "dec", "point", "value", "unit", "read", "quality", "reason"})
+	if err := cw.Write([]string{"register", "wire_address", "hex", "dec", "point", "value", "unit", "read", "quality", "reason"}); err != nil {
+		return err
+	}
 	for _, r := range d.Rows {
-		_ = cw.Write([]string{strconv.Itoa(r.Reg), strconv.Itoa(int(r.Wire)), r.Hex, r.Dec, r.Point, r.Value, r.Unit, r.Read, r.Quality, r.Reason})
+		if err := cw.Write([]string{strconv.Itoa(r.Reg), strconv.Itoa(int(r.Wire)), r.Hex, r.Dec, r.Point, r.Value, r.Unit, r.Read, r.Quality, r.Reason}); err != nil {
+			return err
+		}
 	}
 	cw.Flush()
 	return cw.Error()
