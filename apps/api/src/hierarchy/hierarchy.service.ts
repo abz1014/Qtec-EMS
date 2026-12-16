@@ -136,7 +136,13 @@ export class HierarchyService {
         .map(({ retiredAt, ...d }) => ({
           ...d,
           // OD-05: the date a retired meter stops counting; null = no known date (never counted)
-          retiredAt: retiredAt ? new Date(retiredAt).toISOString() : null,
+          // absent (undefined) when the database engine keeps no dates (SQL Server): the web hides the date form
+          retiredAt:
+            retiredAt === undefined
+              ? undefined
+              : retiredAt
+                ? new Date(retiredAt).toISOString()
+                : null,
           nodeId: placed.get(d.id)!,
         })),
     };

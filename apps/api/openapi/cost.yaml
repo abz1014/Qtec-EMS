@@ -5,7 +5,7 @@ paths:
       summary: PKR cost of the selected meters over a period (TOU energy, MDI, fixed charge)
       description: |
         Query: `from`, `to` (ISO 8601 with offset), `nodeIds` (comma separated hierarchy node ids; empty =
-        the site total meter; an ancestor wins over its descendants; retired meters are never counted) and
+        the site total meter; an ancestor wins over its descendants; a retired meter counts only for time before its retirement date, and never when it has none; OD-05) and
         `grain` (`day`, `month` or `total`, default `total`). Energy is split into peak and off-peak by the
         site-local (Asia/Karachi) hour. The MDI charge is `mdiRatePerKw` x the peak demand of each calendar
         month inside the range (StatsService, `p_dmd_present`, then `p_dmd_peak`, then `p_total`), the fixed

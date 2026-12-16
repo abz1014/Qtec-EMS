@@ -29,6 +29,8 @@ describe('RetiredDate (C-4, OD-05)', () => {
       expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent('Retired on'),
     );
     const put = calls.find((c) => c.method === 'PUT' && c.path === '/devices/mtr-10/retirement')!;
+    expect(screen.getByRole('status')).toHaveTextContent('Retirement date saved.');
+    expect(screen.getByTestId('retired-zone-mtr-10')).toHaveTextContent('Time zone:');
     expect((put.body as { retiredAt: string }).retiredAt).toBe(
       new Date(2026, 11, 10, 8, 30).toISOString(),
     );
@@ -45,6 +47,24 @@ describe('RetiredDate (C-4, OD-05)', () => {
     expect(
       calls.find((c) => c.method === 'PUT' && c.path === '/devices/mtr-10/retirement')!.body,
     ).toEqual({ retiredAt: null });
+    expect(screen.getByRole('status')).toHaveTextContent('Retirement date cleared.');
+    // the Clear button is gone; focus goes to the date box, not to the page
+    expect(screen.getByLabelText('Retirement date of Meter 10')).toHaveFocus();
+  });
+
+  it('hides the date form when the server keeps no dates', () => {
+    const { qc } = backend('admin');
+    wrap(
+      qc,
+      <RetiredDate
+        deviceId="mtr-10"
+        name="Meter 10"
+        siteId="s1"
+        retiredAt={null}
+        supported={false}
+      />,
+    );
+    expect(screen.queryByLabelText('Retirement date of Meter 10')).toBeNull();
   });
 
   it('a viewer sees the date and no controls', () => {

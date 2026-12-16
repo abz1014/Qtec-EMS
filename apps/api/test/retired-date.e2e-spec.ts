@@ -183,6 +183,101 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
     expect(b.body.incomer.deviceIds).toEqual(['g-tot']);
   });
 
+  describe("the pieces of a period add up to the whole, also in the retired meter's own view", () => {
+    // g-ret (node n-ret) is retired at 2025-03-15T00:00Z. BEFORE + RDAY + AFTER = ALL.
+    const P = {
+      before: ['2025-03-10T00:00:00Z', '2025-03-15T00:00:00Z'],
+      rday: ['2025-03-15T00:00:00Z', '2025-03-16T00:00:00Z'],
+      after: ['2025-03-16T00:00:00Z', '2025-03-20T00:00:00Z'],
+      all: ['2025-03-10T00:00:00Z', '2025-03-20T00:00:00Z'],
+    } as const;
+    const win = ([f, t]: readonly [string, string] | readonly string[]) => W(f!, t!);
+
+    it('the meter node: before = 5 days, the day of the date and after = nothing, whole = 5 days', async () => {
+      const own = async (k: keyof typeof P) => (await nodeTotals(win(P[k])))['n-ret'];
+      expect(await own('before')).toBe(5 * DAY_KWH);
+      expect(await own('rday')).toBeNull();
+      expect(await own('after')).toBeNull();
+      expect(await own('all')).toBe(5 * DAY_KWH);
+      let sum = 0;
+      for (const k of ['before', 'rday', 'after'] as const) sum += (await own(k)) ?? 0;
+      expect(sum).toBe(await own('all'));
+    });
+
+    it('cost of the meter node: the energy of the pieces adds up to the whole', async () => {
+      const t = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/cost/tariff',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          schemaVersion: 1,
+          currency: 'PKR',
+          peakWindows: [{ startHour: 18, endHour: 22 }],
+          peakRatePerKwh: 41,
+          offPeakRatePerKwh: 32,
+          mdiRatePerKw: 1250,
+          fixedChargePerMonth: 150000,
+        }),
+      });
+      expect(t.statusCode).toBe(200);
+      const kwh = async (k: keyof typeof P) => {
+        const [f, to] = P[k];
+        const r = await get(`/cost?from=${f}&to=${to}&nodeIds=n-ret`);
+        expect(r.status).toBe(200);
+        return (r.body.peakKwh ?? 0) + (r.body.offpeakKwh ?? 0);
+      };
+      const before = await kwh('before');
+      const rday = await kwh('rday');
+      const after = await kwh('after');
+      const all = await kwh('all');
+      expect(before).toBeCloseTo(5 * DAY_KWH, 1);
+      expect(rday).toBe(0);
+      expect(after).toBe(0);
+      expect(before + rday + after).toBeCloseTo(all, 1);
+    });
+
+    it('an Energy Usage report with the meter as source: the pieces add up to the whole', async () => {
+      const total = async (k: keyof typeof P) => {
+        const [from, to] = P[k];
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/reports/preview',
+          headers: { 'content-type': 'application/json' },
+          payload: JSON.stringify({
+            template: 'energy_usage',
+            includeQuality: true,
+            sources: [{ kind: 'device', id: 'g-ret' }],
+            period: 'custom',
+            from,
+            to,
+            rollup: 'day',
+          }),
+        });
+        expect(res.statusCode).toBe(200);
+        const doc = res.json() as {
+          notes: string[];
+          table: { totalRow?: [string, number] };
+        };
+        return { kwh: doc.table.totalRow?.[1] ?? 0, notes: doc.notes };
+      };
+      const b = await total('before');
+      const r = await total('rday');
+      const a = await total('after');
+      const all = await total('all');
+      expect(b.kwh).toBe(5 * DAY_KWH);
+      expect(r.kwh).toBe(0);
+      expect(a.kwh).toBe(0);
+      expect(b.kwh + r.kwh + a.kwh).toBe(all.kwh);
+      // the periods after the date are not called missing or partial
+      expect(a.notes.join(' ')).not.toMatch(/with no data|partly reported/);
+    });
+
+    it('a retired meter with NO date keeps the old own-history view (not cut)', async () => {
+      const t = await nodeTotals(win(P.after));
+      expect(t['n-nodate']).toBe(4 * DAY_KWH);
+    });
+  });
+
   it('balance of the site: the retired meter is a child only while it counts', async () => {
     const before = await get(`/nodes/plant/energy-balance?${BEFORE}&tagKey=e_act_del`);
     const after = await get(`/nodes/plant/energy-balance?${AFTER}&tagKey=e_act_del`);
@@ -268,6 +363,18 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       expect((await nodeTotals(ALL))['plant']).toBe(35 * DAY_KWH);
     });
 
+    it('data health is not served from its cache after the date is changed', async () => {
+      const url = '/data-health?from=2025-03-14T00:00:00Z&to=2025-03-16T00:00:00Z';
+      const has = async () =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (await get(url)).body.devices.some((d: any) => d.id === 'g-ret');
+      expect(await has()).toBe(true); // cached for a minute
+      expect((await put('g-ret', { retiredAt: null })).status).toBe(200);
+      expect(await has()).toBe(false); // a retired meter with no date is not judged
+      expect((await put('g-ret', { retiredAt: RETIRED_AT })).status).toBe(200);
+      expect(await has()).toBe(true);
+    });
+
     it('refuses a live meter (409), an unknown meter (404) and a bad body (400)', async () => {
       expect((await put('g-live', { retiredAt: '2025-03-12T00:00:00Z' })).status).toBe(409);
       expect((await put('nope', { retiredAt: '2025-03-12T00:00:00Z' })).status).toBe(404);
@@ -285,9 +392,12 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         expect(r.rows.length).toBeGreaterThanOrEqual(2);
         expect(r.rows[0]).toMatchObject({
           target_id: 'g-nodate',
-          detail: { retiredAt: '2025-03-12T00:00:00.000Z' },
+          detail: { retiredAt: '2025-03-12T00:00:00.000Z', previousRetiredAt: null },
         });
-        expect(r.rows[1].detail).toEqual({ retiredAt: null });
+        expect(r.rows[1].detail).toEqual({
+          retiredAt: null,
+          previousRetiredAt: '2025-03-12T00:00:00.000Z',
+        });
       } finally {
         await c.end();
       }

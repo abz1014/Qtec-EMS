@@ -1,4 +1,4 @@
--- 0016_device_retirement.down.sql : reverse of 0016_device_retirement.up.sql.
+-- 0017_device_retirement.down.sql : reverse of 0017_device_retirement.up.sql.
 -- Documented data loss: the entered retirement dates. After this, every retired meter is "retired with no known date"
 -- again (never counted).
 

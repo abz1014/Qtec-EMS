@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retiredForWindow, retiredIdsForWindow, retirementShare } from "./retirement";
+import { retiredForWindow, retiredIdsForWindow, retirementCutAt, retirementShare } from "./retirement";
 
 const from = new Date("2025-03-10T00:00:00Z");
 const to = new Date("2025-03-20T00:00:00Z");
@@ -41,5 +41,21 @@ describe("retirementShare (OD-05)", () => {
       to,
     );
     expect([...ids]).toEqual(["b"]);
+  });
+});
+
+describe("retirementCutAt (own view of a retired meter)", () => {
+  it("cuts at the date, also when it is at or before the window start", () => {
+    expect(retirementCutAt({ enabled: false, retiredAt: "2025-03-15T00:00:00Z" }, to)).toEqual(
+      new Date("2025-03-15T00:00:00Z"),
+    );
+    expect(retirementCutAt({ enabled: false, retiredAt: "2020-01-01T00:00:00Z" }, to)).toEqual(
+      new Date("2020-01-01T00:00:00Z"),
+    );
+  });
+  it("does not cut a live meter, a meter with no date, or a date at or after the window end", () => {
+    expect(retirementCutAt({ enabled: true, retiredAt: "2025-03-15T00:00:00Z" }, to)).toBeNull();
+    expect(retirementCutAt({ enabled: false }, to)).toBeNull();
+    expect(retirementCutAt({ enabled: false, retiredAt: to }, to)).toBeNull();
   });
 });

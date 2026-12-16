@@ -78,7 +78,7 @@ export class PgHistoryRepository extends HistoryRepository {
    * decide which retired devices count at all (`retiredIdsForWindow`); this only cuts the end.
    */
   async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
-    const cuts = await this.retirementCuts(tagIds, from, to);
+    const cuts = await this.retirementCuts(tagIds, to);
     const groups = new Map<string, number[]>();
     for (const id of tagIds) {
       const end = cuts.get(id) ?? to.toISOString();
@@ -96,20 +96,17 @@ export class PgHistoryRepository extends HistoryRepository {
     return parts.flat();
   }
 
-  /** tag id -> ISO end for the tags of retired devices whose date falls strictly inside the window. */
-  private async retirementCuts(
-    tagIds: number[],
-    from: Date,
-    to: Date,
-  ): Promise<Map<number, string>> {
+  /** tag id -> ISO end for the tags of retired devices whose date is before the window end
+   * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
+  private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {
     if (tagIds.length === 0) return new Map();
     const rows = await this.db.query<{ id: number; retired_at: Date }>(
       `SELECT t.id, r.retired_at
          FROM tag t
          JOIN device d ON d.id = t.device_id AND NOT d.enabled
          JOIN app.device_retirement r ON r.device_id = d.id
-        WHERE t.id = ANY($1::integer[]) AND r.retired_at > $2::timestamptz AND r.retired_at < $3::timestamptz`,
-      [tagIds, from.toISOString(), to.toISOString()],
+        WHERE t.id = ANY($1::integer[]) AND r.retired_at < $2::timestamptz`,
+      [tagIds, to.toISOString()],
     );
     return new Map(rows.map((r) => [Number(r.id), r.retired_at.toISOString()]));
   }

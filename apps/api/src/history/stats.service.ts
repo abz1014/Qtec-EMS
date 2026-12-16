@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { retirementShare } from '@qtech-ems/contracts';
+import { retirementCutAt } from '@qtech-ems/contracts';
 import { QueryReader } from '../common/query-reader';
 import { HistoryRepository } from './history.repository';
 import { StatsRepository, StatsSource } from './stats.repository';
@@ -74,8 +74,9 @@ function cutAtRetirement(
   from: Date,
   to: Date,
 ): Date {
-  const share = retirementShare({ enabled: d.enabled, retiredAt: d.retired_at }, from, to);
-  return share.counts && share.until !== null ? share.until : to;
+  const cut = retirementCutAt({ enabled: d.enabled, retiredAt: d.retired_at }, to);
+  // a date at or before the window start leaves an empty window (nothing is read)
+  return cut === null ? to : cut.getTime() > from.getTime() ? cut : from;
 }
 
 @Injectable()

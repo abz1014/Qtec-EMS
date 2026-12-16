@@ -4,8 +4,8 @@ import { Fixture, createFixture } from './db-fixture';
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
-/** Migration 0016 (C-4, OD-05): up, down, up. PostgreSQL only (SQL Server is frozen at 15). */
-describe('migration 0016 device retirement: up / down / up', () => {
+/** Migration 0017 (C-4, OD-05): up, down, up. PostgreSQL only (SQL Server is frozen at 15). */
+describe('migration 0017 device retirement: up / down / up', () => {
   let fixture: Fixture;
   const q = async <T extends object = Record<string, unknown>>(sql: string): Promise<T[]> => {
     const c = new Client({ connectionString: fixture.dsn });

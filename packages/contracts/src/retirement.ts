@@ -43,6 +43,22 @@ export function retirementShare(
   return { counts: true, until: new Date(at) };
 }
 
+/**
+ * Where a retired meter WITH a date is read to: its retirement date when that is before the window end, else null
+ * (no cut). It may be at or before the window start, which leaves nothing to read: a meter's own view of a period
+ * wholly after its date is cut too, so the pieces of a period add up to the whole. A meter with no date is never cut
+ * (it keeps the old own-history view).
+ */
+export function retirementCutAt(
+  d: RetirementLike,
+  to: Date | number,
+): Date | null {
+  if (d.enabled) return null;
+  const at = toMs(d.retiredAt);
+  const t = to instanceof Date ? to.getTime() : to;
+  return at !== null && at < t ? new Date(at) : null;
+}
+
 /** True when the device counts for no part of the window (the old "retired" meaning, for that window). */
 export const retiredForWindow = (
   d: RetirementLike,

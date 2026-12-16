@@ -890,7 +890,13 @@ export function HierarchyEditor({
                             deviceId={n.deviceId}
                             name={n.name}
                             siteId={siteId}
-                            retiredAt={server.retired.find((r) => r.id === n.deviceId)?.retiredAt}
+                            retiredAt={
+                              server.retired.find((r) => r.id === n.deviceId)?.retiredAt ?? null
+                            }
+                            supported={
+                              server.retired.find((r) => r.id === n.deviceId)?.retiredAt !==
+                              undefined
+                            }
                           />
                         )}
                       </li>

@@ -148,6 +148,12 @@ export class NodeEnergyService {
 
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
+    // retirement date of a retired meter that falls inside the window (its energy stops there)
+    const cutAt = (id: string): { countedUntil?: string } => {
+      const d = all.find((x) => x.id === id);
+      const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
+      return at && at < q.to ? { countedUntil: at.toISOString() } : {};
+    };
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -164,6 +170,7 @@ export class NodeEnergyService {
         series: list,
         total,
         complete,
+        ...cutAt(u.deviceId),
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));

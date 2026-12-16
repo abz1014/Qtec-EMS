@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
@@ -20,11 +20,14 @@ export function RetiredDate({
   deviceId,
   name,
   retiredAt,
+  supported = true,
   siteId,
 }: {
   deviceId: string;
   name: string;
   retiredAt: string | null | undefined;
+  /** False when the server keeps no dates (SQL Server, frozen at version 15): the date form is hidden. */
+  supported?: boolean;
   siteId: string;
 }) {
   const qc = useQueryClient();
@@ -35,13 +38,23 @@ export function RetiredDate({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [refocus, setRefocus] = useState(0);
+  // The Clear button disappears once the date is cleared; keyboard focus moves to the date box instead of the page.
+  useEffect(() => {
+    if (refocus > 0) box.current?.querySelector<HTMLInputElement>('input')?.focus();
+  }, [refocus]);
 
   const send = async (next: string | null) => {
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
       const res = await api.putDeviceRetirement(deviceId, next);
       setSaved(res.retiredAt);
+      setDone(res.retiredAt ? 'Retirement date saved.' : 'Retirement date cleared.');
+      if (res.retiredAt === null) setRefocus((n) => n + 1);
       await qc.invalidateQueries({ queryKey: hierarchyKey(siteId) });
     } catch (e) {
       setError(errorText(e));
@@ -50,15 +63,16 @@ export function RetiredDate({
     }
   };
 
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const valid = value !== '' && !Number.isNaN(new Date(value).getTime());
   return (
-    <div className="q-hed-retired-date">
+    <div className="q-hed-retired-date" ref={box}>
       <span className="text-sm text-muted" data-testid={`retired-date-${deviceId}`}>
         {saved
           ? `Retired on ${new Date(saved).toLocaleString()}; counted in totals before this time.`
           : 'No retirement date: not counted in any total.'}
       </span>
-      {reason === null && (
+      {supported && reason === null && (
         <div className="flex flex-wrap items-center gap-2">
           <TextInput
             type="datetime-local"
@@ -66,6 +80,9 @@ export function RetiredDate({
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
+          <span className="text-sm text-muted" data-testid={`retired-zone-${deviceId}`}>
+            Time zone: {zone}
+          </span>
           <Button
             size="sm"
             aria-label={`Save date for ${name}`}
@@ -86,6 +103,14 @@ export function RetiredDate({
           )}
         </div>
       )}
+      <p
+        role="status"
+        aria-live="polite"
+        className="m-0 text-sm text-muted"
+        data-testid={`retired-status-${deviceId}`}
+      >
+        {done}
+      </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-bad-text">
           {error}

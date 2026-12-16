@@ -1,4 +1,4 @@
--- 0016_device_retirement.up.sql : the date a retired meter was retired (plan item C-4, owner decision OD-05).
+-- 0017_device_retirement.up.sql : the date a retired meter was retired (plan item C-4, owner decision OD-05).
 -- A retired meter (device.enabled = false, set by the collector sync) counts in totals only for time before its
 -- retirement date. This table holds that date, one row per device. A device with no row is "retired with no known
 -- date": it is never counted, exactly as before this migration. No existing device gets a row here; the owner decides

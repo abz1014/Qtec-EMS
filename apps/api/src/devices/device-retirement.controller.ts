@@ -14,6 +14,7 @@ import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
+import { DataHealthService } from '../history/data-health.service';
 import { DeviceIdPipe } from './id.pipe';
 
 /**
@@ -25,6 +26,7 @@ export class DeviceRetirementController {
   constructor(
     private readonly repo: HierarchyRepository,
     private readonly audit: AuditService,
+    private readonly dataHealth: DataHealthService,
   ) {}
 
   /** `retiredAt` an ISO instant sets the date, null clears it (the meter is then never counted). */
@@ -39,16 +41,21 @@ export class DeviceRetirementController {
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const at = parsed.data.retiredAt === null ? null : new Date(parsed.data.retiredAt);
     const res = await this.repo.setDeviceRetirement(id, at, req.user?.id ?? null);
-    if (res === 'not_found') throw new NotFoundException(`device "${id}" not found`);
-    if (res === 'not_retired') {
+    if (res.status === 'not_found') throw new NotFoundException(`device "${id}" not found`);
+    if (res.status === 'not_retired') {
       throw new ConflictException(`device "${id}" is not retired; only a retired meter has a date`);
     }
+    // data health is cached for a minute; the date decides which time it judges
+    this.dataHealth.clearCache();
     const retiredAt = at === null ? null : at.toISOString();
     await this.audit.record(req, {
       action: 'device_retirement_update',
       targetType: 'device',
       targetId: id,
-      detail: { retiredAt },
+      detail: {
+        retiredAt,
+        previousRetiredAt: res.previous === null ? null : res.previous.toISOString(),
+      },
     });
     return { deviceId: id, retiredAt };
   }

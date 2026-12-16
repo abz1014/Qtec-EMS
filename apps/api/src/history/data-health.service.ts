@@ -53,6 +53,11 @@ export class DataHealthService {
     return Date.now();
   }
 
+  /** Forgets every cached answer (a retirement date changed, so a window's scope changed). */
+  clearCache(): void {
+    this.cache.clear();
+  }
+
   async summary(q: DataHealthQuery): Promise<DataHealthDto> {
     const key = `${q.nodeId ?? ''}|${q.siteId ?? '*'}|${q.from.getTime()}|${q.to.getTime()}`;
     const t = this.now();

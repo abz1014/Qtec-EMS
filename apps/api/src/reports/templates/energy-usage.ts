@@ -118,19 +118,34 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const sources = scope.sources;
   const deviceIds = [...new Set(sources.flatMap((s) => s.deviceIds))];
 
-  type Cell = { value: number | null; partial: boolean; gap: boolean; reset: boolean };
+  type Cell = {
+    value: number | null;
+    partial: boolean;
+    gap: boolean;
+    reset: boolean;
+    /** After the meter's retirement date: not part of this meter's scope, so never "no data". */
+    out: boolean;
+  };
   const series = new Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>();
+  const cutAt = new Map<string, number>();
   for (const d of data.devices) {
     if (d.tagKey !== ENERGY_TAG) continue;
     const m = series.get(d.deviceId) ?? new Map();
     for (const b of d.series) m.set(Date.parse(b.ts), { b, unit: d.unit });
     series.set(d.deviceId, m);
+    if (d.countedUntil) cutAt.set(d.deviceId, Date.parse(d.countedUntil));
   }
   const rows = i.buckets
     .map((ts) => {
       const cells = new Map<string, Cell>();
       for (const id of deviceIds) {
         const hit = series.get(id)?.get(ts);
+        const until = cutAt.get(id);
+        if (!hit && until !== undefined && ts >= until) {
+          // after the retirement date: out of this meter's scope (not "no data")
+          cells.set(id, { value: null, partial: false, gap: false, reset: false, out: true });
+          continue;
+        }
         cells.set(
           id,
           hit
@@ -139,8 +154,9 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
                 partial: !hit.b.complete,
                 gap: hit.b.nGap > 0,
                 reset: hit.b.nReset > 0,
+                out: false,
               }
-            : { value: null, partial: false, gap: false, reset: false },
+            : { value: null, partial: false, gap: false, reset: false, out: false },
         );
       }
       return { ts, cells };
@@ -194,7 +210,8 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       if (cells.some((c) => c!.partial)) partial++;
       if (cells.some((c) => c!.gap)) gap++;
       if (cells.some((c) => c!.reset)) reset++;
-      if (r.ts <= i.now && cells.length > 0 && cells.every((c) => c!.value === null)) missing++;
+      const inScope = cells.filter((c) => !c!.out);
+      if (r.ts <= i.now && inScope.length > 0 && inScope.every((c) => c!.value === null)) missing++;
     }
     return {
       id: s.selectionId,

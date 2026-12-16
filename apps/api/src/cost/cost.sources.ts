@@ -29,9 +29,11 @@ type N = Pick<HierarchyNode, 'id' | 'parentId' | 'kind' | 'deviceId' | 'isTotal'
  *   rule web `pruneNested` uses): the covered picks are dropped, and a duplicate live Total counts once;
  * - a node with a total meter is that meter; otherwise the sum of its children, looking through
  *   supply/transformer/non-metered levels;
- * - retired (disabled) devices are never counted in any sum, node total or site total; the one exception is a
- *   selection of exactly one retired meter, which shows that meter's own cost with a warning (owner decisions
- *   2026-12-04 and 2026-12-08; gadgets show a sole retired meter's own energy the same way).
+ * - a retired (disabled) device that does not count in the window is not in any sum, node total or site total (OD-05:
+ *   a retired meter counts only for time before its retirement date, and never when it has none; the caller passes
+ *   the retired set for the window); the one exception is a selection of exactly one such meter, which shows that
+ *   meter's own cost with a warning (owner decision 2026-12-08; gadgets show a sole retired meter's own energy the
+ *   same way).
  * Pure.
  */
 export function resolveCostDevices(
