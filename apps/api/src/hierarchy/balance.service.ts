@@ -6,7 +6,7 @@ import type {
   BalanceSummary,
   EnergyBalance,
 } from '@qtech-ems/contracts';
-import { DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE, isNonMeteredKind } from '@qtech-ems/contracts';
+import { counterKwhFactor, DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE, isNonMeteredKind } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
@@ -107,8 +107,8 @@ export class BalanceService {
       const t = tags.find((x) => x.device_id === d);
       if (!t) warnings.push(`device "${d}" has no tag "${q.tagKey}"`);
       else if (!t.is_counter) warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
-      else if (t.unit === 'Wh') usable.set(d, { id: t.id, factor: 1 / 1000 });
-      else if (t.unit === 'kWh') usable.set(d, { id: t.id, factor: 1 });
+      else if (counterKwhFactor(t.unit) !== null)
+        usable.set(d, { id: t.id, factor: counterKwhFactor(t.unit)! });
       else warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
     }
 

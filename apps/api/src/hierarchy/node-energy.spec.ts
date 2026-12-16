@@ -177,6 +177,29 @@ describe('NodeEnergyService', () => {
     expect(r.unassigned).toEqual(['d-u']);
   });
 
+  it('C-8: a Wh, a kWh and a MWh meter with the same energy give the same kWh in buckets and totals', async () => {
+    for (const [unit, stored] of [
+      ['Wh', '100000'],
+      ['kWh', '100'],
+      ['MWh', '0.1'],
+    ] as const) {
+      const hist = {
+        listDevices: async () => [{ id: 'd-inc', name: 'd-inc', enabled: true, unit_id: 1 }],
+        findTags: async () => [{ id: 1, device_id: 'd-inc', key: 'e_act_del', unit, is_counter: true }],
+        energy: async () => [rec(1, 0, { energy: stored })],
+      } as unknown as HistoryRepository;
+      const repo = {
+        siteExists: async () => true,
+        listSiteIds: async () => ['s1'],
+        getCurrent: async () => ({ revision: 1, nodes: tree }),
+      } as unknown as HierarchyRepository;
+      const r = await new NodeEnergyService(repo, hist).nodeEnergy(q);
+      expect(r.unit).toBe('kWh');
+      expect(r.devices[0]).toMatchObject({ deviceId: 'd-inc', total: 100 });
+      expect(r.devices[0]!.series[0]!.energyKwh).toBe(100);
+    }
+  });
+
   it('device-only mode returns no nodes and 404s an unknown device', async () => {
     const svc = make([rec(1, 100_000)]);
     const r = await svc.nodeEnergy({ ...q, deviceIds: ['d-inc'] });

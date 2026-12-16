@@ -1,5 +1,6 @@
 import type { DeviceLatest, DeviceTag, TrendPoint } from '@/shared/api/types';
 import type { LiveDevice } from '@/shared/live/store';
+import { counterKwhFactor, counterToKwh } from '@qtech-ems/contracts';
 import { isDisplayable } from '@/shared/lib/quality';
 
 /** One reading as the page uses it, whichever source it came from. */
@@ -40,12 +41,12 @@ export function usable(r: Reading | undefined): number | null {
   return r && isDisplayable(r.quality, r.value) ? r.value : null;
 }
 
-/** Convert a counter reading to kWh / kvarh. Wh/VARh counters are divided by 1000. */
+/** Convert a counter reading to kWh / kvarh. Wh/VARh counters are divided by 1000, MWh multiplied (shared unit map). */
 export function counterToK(r: Reading | undefined): number | null {
   const v = usable(r);
   if (v === null) return null;
-  const u = r?.unit ?? '';
-  return u === 'Wh' || u === 'VARh' ? v / 1000 : v;
+  // a unit outside the shared map (a plain value, not a counter) is returned as it is
+  return r?.unit === 'VARh' ? v / 1000 : (counterToKwh(r?.unit, v) ?? v);
 }
 
 export interface PhaseRow {
@@ -252,12 +253,14 @@ export function buildReadingRows(readings: Readings): ReadingRow[] {
     .sort()
     .map((key) => {
       const r = readings[key]!;
-      const counter = r.unit === 'Wh' || r.unit === 'VARh';
+      // a counter not already in kWh (Wh, MWh) or kvarh (VARh) is shown converted
+      const f = counterKwhFactor(r.unit);
+      const counter = (f !== null && f !== 1) || r.unit === 'VARh';
       return {
         key,
         label: TAG_LABELS[key] ?? key,
         value: counter ? counterToK(r) : usable(r),
-        unit: counter ? (r.unit === 'Wh' ? 'kWh' : 'kvarh') : (r.unit ?? ''),
+        unit: counter ? (r.unit === 'VARh' ? 'kvarh' : 'kWh') : (r.unit ?? ''),
         quality: r.quality,
         time: r.time,
       };
