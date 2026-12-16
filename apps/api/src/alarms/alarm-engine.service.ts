@@ -103,6 +103,9 @@ export const CATCHUP_APPLY_BATCH = 500;
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
 /** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
 export const PENDING_KEY = 'alarm_catchup_pending';
+/** Incident ids a catch-up derives (see `incId`) carry version 5 and variant 8; random ids are version 4. */
+const isCatchUpIncidentId = (id: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8/.test(id);
 /** Alarm rows newer than the sign of life count as a later stop time only this close to it (a beat + margin). */
 /** A catch-up window on record: from (first minute) to (end, exclusive). */
 interface PendingWindow {
@@ -323,6 +326,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private pendingLatest = new Map<string, ValueDelta>();
   /** A catch-up was applied in this run: a restarted `start()` must not apply another. */
   private catchUpDone = false;
+  /** Open incidents of an interrupted catch-up: the start-up does not close them; the repeat run does (or `start`). */
+  private readonly deferredIncidentCloses = new Set<string>();
   /** A rule rebuild was asked for while a catch-up ran: done at the hand-off. */
   private rebuildAfterCatchUp = false;
   private refsCache = new Map<string, { at: number; refs: DeviceRefs }>();
@@ -429,6 +434,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.priorActivity = await this.readPriorActivity();
       await this.rebuild(true);
       await this.runCatchUp(now);
+      // what the repeat run did not close is closed now, as at any start
+      if (!this.stopped) await this.closeDeferredIncidents(now);
       // stopped during the catch-up: no hand-off, no stop time, no timers; the next start replays the rest
       if (this.stopped) return;
       this.started = true;
@@ -971,6 +978,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     for (const siteId of siteIds) {
       for (const inc of await this.incidents.listOpen(siteId)) {
+        // one an interrupted catch-up opened: the repeat run closes it when its alarms cleared (see `runCatchUp`)
+        if (this.catchUpHistory && isCatchUpIncidentId(inc.id)) {
+          this.deferredIncidentCloses.add(inc.id);
+          continue;
+        }
         await this.incidents.close(inc.id, new Date(now));
       }
     }
@@ -1179,6 +1191,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     await this.announce();
     this.catchUpDone = true;
+  }
+
+  private async closeDeferredIncidents(now: number): Promise<void> {
+    for (const id of [...this.deferredIncidentCloses]) {
+      await this.incidents.close(id, new Date(now));
+      this.deferredIncidentCloses.delete(id);
+    }
   }
 
   /** Sends the announcements owed (alarms found on catch-up that are still active), then clears them from the record. */
@@ -1406,7 +1425,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       };
       const last = new Map<string, InstanceSnapshot>();
       const dup = new Set<string>();
-      const dupIncidents = new Set<string>();
       /** The stored row of a replayed pick-up: `link` rows came from an earlier catch-up (their incident link may be missing). */
       const isStored = (
         s: InstanceSnapshot,
@@ -1462,14 +1480,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
                   row,
                   open: c.op === 'open',
                 });
-              else dupIncidents.add(c.incident.id);
+              // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
-            if (c.alarmKey && incidentSkip.has(c.alarmKey)) {
-              dupIncidents.add(c.incident.id);
-              continue;
-            }
-            if (dupIncidents.has(c.incident.id)) continue;
+            if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
             commands.push({
               ...c,
               incident: { ...c.incident, id: incId(c.incident) },
@@ -1593,10 +1607,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (incomplete) throw incomplete;
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
-        if (dupIncidents.has(inc.id)) continue;
         const id = incidentIds.get(inc.id) ?? incId(inc);
         const endAt = new Date(newest ? now : win.toMs);
         this.enqueue(`incident close ${id}`, () => this.incidents.close(id, endAt));
+        this.deferredIncidentCloses.delete(id);
       }
     } finally {
       // whatever an older window left behind (an error path) goes as soon as its writes are done

@@ -2474,6 +2474,57 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(g.incidents['attach']!.mock.calls[0][0]).toBe(incId);
   });
 
+  it('an interrupted run with three members: all end up on one incident, ended when the replay says (review round 12)', async () => {
+    const hist = (from: number, to: number): BucketRow[] =>
+      ['m1', 'm2', 'm3'].flatMap((d) =>
+        history({ 6: 90, 5: 90, 4: 150, 3: 150, 2: 90, 1: 90 }, d)(from, to),
+      );
+    const devices = ['m1', 'm2', 'm3'];
+    const ids = {
+      m1: '11111111-1111-4111-8111-111111111111',
+      m2: '22222222-2222-4222-8222-222222222222',
+    };
+    // a clean run: what the incident is called and when it ends
+    const a = await make({ heartbeat: T0 - 10 * M, devices, history: hist });
+    await a.host.flush();
+    const incId = a.incidents['create']!.mock.calls[0][0].id as string;
+    const endOf = (f: typeof a) =>
+      f.incidents['close']!.mock.calls.filter((c) => c[0] === incId).map((c) =>
+        (c[1] as Date).getTime(),
+      );
+    expect(endOf(a).length).toBeGreaterThan(0);
+    // the killed run: m1 stored and linked, m2 stored without its link, m3 not stored; the incident was left open
+    // (the start-up defers closing an incident an interrupted catch-up opened)
+    const row = (d: 'm1' | 'm2', over: Record<string, unknown> = {}) =>
+      storedRow({
+        id: ids[d],
+        deviceId: d,
+        startedAt: new Date(T0 - 4 * M),
+        clearedAt: null,
+        state: 'active',
+        ackState: 'active_unacked',
+        ...over,
+      });
+    const b = await make({
+      heartbeat: T0 - 10 * M,
+      devices,
+      history: hist,
+      openIncidents: [{ id: incId }],
+      listRows: (filter) =>
+        filter.startedFrom ? [row('m1', { incidentId: incId }), row('m2')] : [],
+    });
+    await b.host.flush();
+    const attached = b.incidents['attach']!.mock.calls.map((c) => [c[0], c[1]]);
+    // m2 (stored, unlinked) and m3 (new row) both join the one incident; m1 already is on it
+    expect(attached.every(([inc]) => inc === incId)).toBe(true);
+    expect(attached.map(([, al]) => al)).toContain(ids.m2);
+    expect(attached).toHaveLength(2);
+    expect(userPickups(b)).toHaveLength(1);
+    // the end comes from the replay, once, not from the restart (no close at the start-up time)
+    expect(endOf(b)).toEqual(endOf(a));
+    expect(b.incidents['close']!.mock.calls.every((c) => c[0] === incId)).toBe(true);
+  });
+
   it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {
     const f = await make({
       heartbeat: T0 - 12 * M,
