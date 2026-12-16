@@ -48,6 +48,8 @@ import {
 } from './report.model';
 import { REPORT_GENERIC_FAILURE_TEXT, ReportRunner } from './report-runner.service';
 import { csvRenderer } from './render/csv';
+import { pdfRenderer } from './render/pdf';
+import { xlsxRenderer } from './render/xlsx';
 import type { ReportDataPorts } from './templates/report-scope';
 import { alarmSummaryTemplate } from './templates/alarm-summary';
 import { co2Template } from './templates/co2';
@@ -87,8 +89,12 @@ export const REPORT_LIST_MAX = 100;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The formats the server can make now. B5.1b adds pdf and xlsx here (slot 2). */
-const RENDERERS: Partial<Record<ReportFormat, ReportRenderer>> = { csv: csvRenderer };
+/** The formats the server makes: every report template downloads as CSV, PDF and XLSX (B-4). */
+const RENDERERS: Partial<Record<ReportFormat, ReportRenderer>> = {
+  csv: csvRenderer,
+  pdf: pdfRenderer,
+  xlsx: xlsxRenderer,
+};
 
 export interface ReportFile {
   fileName: string;
