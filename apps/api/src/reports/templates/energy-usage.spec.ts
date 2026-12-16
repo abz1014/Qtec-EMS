@@ -347,7 +347,6 @@ describe('Energy Usage template: average per day (B-1)', () => {
     );
   const avg = (m: { kpis: { label: string; value: string; note?: string | null }[] }) =>
     m.kpis.find((k) => k.label.startsWith('Average per'))!;
-  const named = (n: string) => golden.cases.find((x) => x.name === n)!;
 
   it('is the total divided by the days with data, not by the buckets up to the last one', async () => {
     const m = await run(c);
