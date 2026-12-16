@@ -69,6 +69,8 @@ export interface Device {
   unit_id: number;
   connection: string;
   enabled: boolean;
+  /** When a retired meter was retired (ISO); null/absent = not retired, or retired with no known date (C-4, OD-05). */
+  retired_at?: string | null;
 }
 
 /** GET /api/v1/devices/:id/tags (one entry per configured tag). */

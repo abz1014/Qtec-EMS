@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { retirementShare } from '@qtech-ems/contracts';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
@@ -95,16 +96,35 @@ export class DataHealthService {
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
 
+    // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
+    const retired = await this.retiredInScope(q, subtree);
+    const retiredRows = new Map(
+      await Promise.all(
+        retired.map(async (r) => {
+          const [row] = await this.repo.dataHealth([r.id], q.from, new Date(r.until));
+          return [r.id, row] as const;
+        }),
+      ),
+    );
+    const all = [
+      ...counts.map((c) => ({ id: c.device_id, tags: c.tags, mins: minutes })),
+      ...retired.map((r) => ({
+        id: r.id,
+        tags: r.tags,
+        mins: minutesInRange(q.from, new Date(r.until)),
+      })),
+    ];
+    const retiredIds = new Set(retired.map((r) => r.id));
     let good = 0;
     let expected = 0;
-    const devices: DeviceHealthDto[] = counts.map((c) => {
-      const row = byDevice.get(c.device_id);
+    const devices: DeviceHealthDto[] = all.map((c) => {
+      const row = retiredIds.has(c.id) ? retiredRows.get(c.id) : byDevice.get(c.id);
       const g = row?.good_slots ?? 0;
-      const e = c.tags * minutes;
+      const e = c.tags * c.mins;
       good += g;
       expected += e;
       return {
-        id: c.device_id,
+        id: c.id,
         pct: e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
       };
@@ -117,6 +137,39 @@ export class DataHealthService {
     };
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
+    }
+    return out;
+  }
+
+  /**
+   * Retired meters with a known retirement date after the window start: they count for the part of the window before
+   * the date (`until` = the earlier of the date and the window end). Placed meters only (the hierarchy lists them);
+   * a node query keeps those below the node.
+   */
+  private async retiredInScope(
+    q: DataHealthQuery,
+    subtree: Set<string> | null,
+  ): Promise<{ id: string; tags: number; until: string }[]> {
+    // Cheap exit: no retired meter has a date after the window start (the usual case).
+    const dated = (await this.repo.listDevices()).filter(
+      (d) => !d.enabled && d.retired_at && d.retired_at.getTime() > q.from.getTime(),
+    );
+    if (dated.length === 0) return [];
+    const sites =
+      q.siteId !== undefined ? [q.siteId] : (await this.hierarchy.listSites()).map((s) => s.id);
+    const found = new Map<string, string>();
+    for (const site of sites) {
+      for (const r of (await this.hierarchy.get(site)).retired) {
+        if (subtree && !subtree.has(r.id)) continue;
+        const share = retirementShare(r, q.from, q.to);
+        if (!share.counts) continue;
+        found.set(r.id, (share.until ?? q.to).toISOString());
+      }
+    }
+    const out: { id: string; tags: number; until: string }[] = [];
+    for (const [id, until] of found) {
+      const tags = (await this.repo.listTags(id)).filter((t) => !t.is_counter).length;
+      if (tags > 0) out.push({ id, tags, until });
     }
     return out;
   }

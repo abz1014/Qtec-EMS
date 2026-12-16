@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   CostQuerySchema,
   isTariffConfigured,
+  retiredForWindow,
   TariffDocSchema,
   type CostResponse,
   type TariffDoc,
@@ -173,7 +174,10 @@ export class CostService {
       const missing = q.nodeIds.find((id) => !state.nodes.some((n) => n.id === id));
       if (missing) throw new NotFoundException(`node "${missing}" not found`);
     }
-    const sel = resolveCostDevices(state.nodes, state.retired, q.nodeIds);
+    // OD-05 (C-4): a retired meter counts for time before its retirement date; only one that counts for no part of
+    // the window is treated as retired here. The energy read stops at the date (history repository).
+    const retiredNow = state.retired.filter((r) => retiredForWindow(r, q.from, q.to));
+    const sel = resolveCostDevices(state.nodes, retiredNow, q.nodeIds);
     if (sel.droppedIds.length > 0) {
       warnings.push(
         `Nodes ${sel.droppedIds.join(', ')} are already measured by another selected node or total meter and were not added again`,

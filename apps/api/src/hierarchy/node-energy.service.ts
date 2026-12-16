@@ -3,6 +3,7 @@ import {
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
   planNodeEnergy,
+  retiredIdsForWindow,
   type EnergyBucket,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -167,8 +168,13 @@ export class NodeEnergyService {
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
 
-    // Retired (disabled) meters are never counted, past periods included (owner decision 2026-12-04).
-    const retired = new Set(all.filter((d) => !d.enabled).map((d) => d.id));
+    // A retired (disabled) meter counts only for time before its retirement date (OD-05, C-4); with no known date,
+    // or when it was retired before the window, it is not counted. The energy read itself stops at the date.
+    const retired = retiredIdsForWindow(
+      all.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+      q.from,
+      q.to,
+    );
     const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;

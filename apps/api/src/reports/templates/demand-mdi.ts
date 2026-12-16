@@ -17,6 +17,7 @@ import {
   rangeText,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -66,7 +67,11 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const site = snapshotForWindow(
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+        win.from,
+        win.to,
+      );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const devices = scope.deviceIds;

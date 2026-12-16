@@ -25,7 +25,8 @@ describe('DataHealthService', () => {
       .mockResolvedValue([
         { device_id: 'a', good_slots: 90, last_good: new Date('2025-03-10T00:59:00Z') },
       ]);
-    const repo = { analogTagCounts, dataHealth } as unknown as HistoryRepository;
+    const listDevices = jest.fn().mockResolvedValue([]);
+    const repo = { analogTagCounts, dataHealth, listDevices } as unknown as HistoryRepository;
     const subtreeDevices = jest.fn().mockResolvedValue({ siteId: 's1', deviceIds: ['a'] });
     const svc = new DataHealthService(repo, { subtreeDevices } as unknown as HierarchyService);
     let now = 1_000;

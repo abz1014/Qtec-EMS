@@ -20,6 +20,7 @@ import {
   type PeriodGrain,
   type ReportModel,
   type ReportParams,
+  retirementShare,
 } from '@qtech-ems/contracts';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
@@ -37,6 +38,8 @@ export interface DeviceRef {
   id: string;
   name: string;
   enabled: boolean;
+  /** When a retired meter was retired (OD-05, C-4); absent/null = no known date (never counted). */
+  retiredAt?: string | Date | null;
 }
 
 /**
@@ -186,7 +189,13 @@ export function hierarchySnapshot(
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter((d): d is string => !!d));
   const unplacedRetired = devices
     .filter((d) => !d.enabled && !placed.has(d.id) && !listed.has(d.id))
-    .map((d): HierarchyRetiredDevice => ({ id: d.id, name: d.name, enabled: false, nodeId: '' }));
+    .map((d): HierarchyRetiredDevice => ({
+      id: d.id,
+      name: d.name,
+      enabled: false,
+      nodeId: '',
+      retiredAt: d.retiredAt ? new Date(d.retiredAt).toISOString() : null,
+    }));
   return {
     siteId: h.siteId,
     siteName,
@@ -194,6 +203,30 @@ export function hierarchySnapshot(
     retired: [...h.retired, ...unplacedRetired],
     unassigned: h.unassigned,
     devices: [...devices],
+  };
+}
+
+/**
+ * The snapshot as one report window sees it (OD-05, C-4). A placed retired meter that counts for any part of
+ * `[from, to)` (its retirement date is after the window start) is moved back to live, so every scope rule of the
+ * template treats it as a normal meter; the energy and stats reads then stop at the retirement date. A retired meter
+ * with no known date, one retired before the window, and one that is not placed in the tree stay retired.
+ */
+export function snapshotForWindow(
+  snap: HierarchySnapshot,
+  from: Date | number,
+  to: Date | number,
+): HierarchySnapshot {
+  const counted = new Set(
+    snap.retired
+      .filter((r) => r.nodeId !== '' && retirementShare(r, from, to).counts)
+      .map((r) => r.id),
+  );
+  if (counted.size === 0) return snap;
+  return {
+    ...snap,
+    retired: snap.retired.filter((r) => !counted.has(r.id)),
+    devices: snap.devices.map((d) => (counted.has(d.id) ? { ...d, enabled: true } : d)),
   };
 }
 

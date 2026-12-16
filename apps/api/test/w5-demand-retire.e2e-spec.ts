@@ -637,7 +637,7 @@ describe('W5 demand retirement, engine path (postgres)', () => {
         );
       }
       await prepare(c);
-      c.migrate('up', 1);
+      c.migrate('up'); // 0013 and everything after it (the API reads app.device_retirement, 0016)
       app = await createApp({
         databaseUrl: c.dsn,
         host: '127.0.0.1',

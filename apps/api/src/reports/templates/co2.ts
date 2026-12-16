@@ -9,6 +9,7 @@ import {
   reportWindow,
   round,
   sumScope,
+  snapshotForWindow,
   type ReportDataPorts,
 } from './report-scope';
 
@@ -31,7 +32,11 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = reportWindow(params, now);
-  const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  const snap = snapshotForWindow(
+    await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+    w.from,
+    w.to,
+  );
   const scope = sumScope(snap, params.sources);
   const notes = [...w.notes, ...scope.notes];
 

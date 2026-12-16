@@ -81,6 +81,7 @@ describe('API e2e', () => {
         unit_id: 11,
         connection: 'tcp1',
         enabled: false,
+        retired_at: null, // retired with no known date (OD-05)
       },
     ]);
   });

@@ -166,6 +166,8 @@ export interface SiteDevice {
   id: string;
   name: string;
   enabled: boolean;
+  /** When a retired device was retired; null/absent = no known date (C-4, OD-05). */
+  retiredAt?: Date | null;
 }
 
 export interface HierarchyState {
@@ -201,6 +203,16 @@ export abstract class HierarchyRepository {
   abstract listSites(): Promise<SiteSummary[]>;
   /** All devices of the site (enabled and disabled), ordered by id. */
   abstract listSiteDevices(siteId: string): Promise<SiteDevice[]>;
+  /**
+   * Sets (`retiredAt` a Date) or clears (null) the retirement date of a RETIRED (disabled) device. `not_found`: no
+   * such device; `not_retired`: the device is enabled (the date belongs to a retired meter only). PostgreSQL only
+   * (SQL Server is frozen at 15, OD-09).
+   */
+  abstract setDeviceRetirement(
+    deviceId: string,
+    retiredAt: Date | null,
+    setBy: string | null,
+  ): Promise<'ok' | 'not_found' | 'not_retired'>;
   abstract getCurrent(siteId: string): Promise<HierarchyState>;
   /**
    * Atomically replaces the site's node rows and appends a revision, but only when

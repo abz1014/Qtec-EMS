@@ -459,9 +459,36 @@ export class PgHierarchyRepository implements HierarchyRepository {
 
   async listSiteDevices(siteId: string): Promise<SiteDevice[]> {
     return this.db.query<SiteDevice>(
-      'SELECT id, name, enabled FROM public.device WHERE site_id = $1 ORDER BY id',
+      `SELECT d.id, d.name, d.enabled, r.retired_at AS "retiredAt"
+         FROM public.device d LEFT JOIN app.device_retirement r ON r.device_id = d.id
+        WHERE d.site_id = $1 ORDER BY d.id`,
       [siteId],
     );
+  }
+
+  async setDeviceRetirement(
+    deviceId: string,
+    retiredAt: Date | null,
+    setBy: string | null,
+  ): Promise<'ok' | 'not_found' | 'not_retired'> {
+    const dev = await this.db.query<{ enabled: boolean }>(
+      'SELECT enabled FROM public.device WHERE id = $1',
+      [deviceId],
+    );
+    if (dev.length === 0) return 'not_found';
+    if (dev[0]!.enabled) return 'not_retired';
+    if (retiredAt === null) {
+      await this.db.query('DELETE FROM app.device_retirement WHERE device_id = $1', [deviceId]);
+    } else {
+      await this.db.query(
+        `INSERT INTO app.device_retirement (device_id, retired_at, set_by, set_at)
+         VALUES ($1, $2::timestamptz, $3, now())
+         ON CONFLICT (device_id) DO UPDATE
+           SET retired_at = EXCLUDED.retired_at, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at`,
+        [deviceId, retiredAt.toISOString(), setBy],
+      );
+    }
+    return 'ok';
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {

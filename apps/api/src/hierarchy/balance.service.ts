@@ -6,7 +6,12 @@ import type {
   BalanceSummary,
   EnergyBalance,
 } from '@qtech-ems/contracts';
-import { DEFAULT_BALANCE_TAG, HIERARCHY_NODE_ID_RE, isNonMeteredKind } from '@qtech-ems/contracts';
+import {
+  DEFAULT_BALANCE_TAG,
+  HIERARCHY_NODE_ID_RE,
+  isNonMeteredKind,
+  retiredIdsForWindow,
+} from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
@@ -64,9 +69,15 @@ export class BalanceService {
     if (isNonMeteredKind(node.kind)) {
       throw new BadRequestException(`"${node.kind}" nodes are not metered and cannot be balanced`);
     }
-    // Retired (disabled) meters are never counted, past periods included (owner decision 2026-12-04).
-    const retired = new Set(
-      (await this.history.listDevices()).filter((d) => !d.enabled).map((d) => d.id),
+    // A retired meter counts only for time before its retirement date (OD-05, C-4); no known date = not counted.
+    const retired = retiredIdsForWindow(
+      (await this.history.listDevices()).map((d) => ({
+        id: d.id,
+        enabled: d.enabled,
+        retiredAt: d.retired_at,
+      })),
+      q.from,
+      q.to,
     );
     const plan = planBalance(nodes, nodeId, { retired })!;
     if (plan.children.length === 0) {

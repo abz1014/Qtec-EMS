@@ -3,6 +3,7 @@ import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
   abortable,
   listScope,
+  snapshotForWindow,
   modelShell,
   numText,
   reportWindow,
@@ -37,7 +38,11 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = reportWindow(params, now);
-  const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  const snap = snapshotForWindow(
+    await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+    w.from,
+    w.to,
+  );
   const scope = listScope(snap, params.sources);
 
   const end = Math.min(w.to, now);

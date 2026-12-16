@@ -671,7 +671,8 @@ paths:
       description: |
         `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
-        `retired` = placed devices that are disabled. Types: `HierarchyResponse` in
+        `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
+        totals, OD-05; null = no known date, never counted). Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'

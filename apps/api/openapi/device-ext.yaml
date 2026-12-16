@@ -104,3 +104,39 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /devices/{id}/retirement:
+    put:
+      summary: Set or clear the retirement date of a retired meter (admin)
+      description: |
+        Plan item C-4, owner decision OD-05. A retired meter (disabled by the collector sync) counts in totals only for
+        time before its retirement date; a retired meter with no known date is never counted. `retiredAt` is an ISO
+        instant (the instant itself is not counted), or `null` to clear it. 409 when the meter is not retired (a live
+        meter has no date; a meter that is turned back on loses its date). Audited as `device_retirement_update`.
+        The date is also returned as `retired_at` by GET /devices and as `retiredAt` by GET /hierarchy (retired list).
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [retiredAt]
+              properties:
+                retiredAt: { type: string, format: date-time, nullable: true }
+      responses:
+        '200':
+          description: the date after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, retiredAt]
+                properties:
+                  deviceId: { type: string }
+                  retiredAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }

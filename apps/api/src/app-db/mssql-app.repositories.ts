@@ -460,7 +460,16 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
       'SELECT id, name, enabled FROM dbo.device WHERE site_id = @p1 ORDER BY id',
       [siteId],
     );
-    return rows.map((r) => ({ id: r.id, name: r.name, enabled: Boolean(r.enabled) }));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      enabled: Boolean(r.enabled),
+      retiredAt: null, // SQL Server is frozen at 15 (OD-09): no retirement dates there
+    }));
+  }
+
+  async setDeviceRetirement(): Promise<never> {
+    throw new Error('not available on SQL Server');
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {

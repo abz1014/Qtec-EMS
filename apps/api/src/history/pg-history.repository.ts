@@ -15,7 +15,9 @@ import {
   TrendRecord,
 } from './history.repository';
 
-const DEVICE_COLUMNS = 'id, name, template, unit_id, connection, enabled';
+const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id, device.connection, device.enabled,
+       r.retired_at`;
+const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
 @Injectable()
@@ -25,12 +27,14 @@ export class PgHistoryRepository extends HistoryRepository {
   }
 
   listDevices(): Promise<DeviceRecord[]> {
-    return this.db.query<DeviceRecord>(`SELECT ${DEVICE_COLUMNS} FROM device ORDER BY id`);
+    return this.db.query<DeviceRecord>(
+      `SELECT ${DEVICE_COLUMNS} FROM ${DEVICE_FROM} ORDER BY device.id`,
+    );
   }
 
   async getDevice(id: string): Promise<DeviceRecord | null> {
     const rows = await this.db.query<DeviceRecord>(
-      `SELECT ${DEVICE_COLUMNS} FROM device WHERE id = $1`,
+      `SELECT ${DEVICE_COLUMNS} FROM ${DEVICE_FROM} WHERE device.id = $1`,
       [id],
     );
     return rows[0] ?? null;
@@ -68,12 +72,46 @@ export class PgHistoryRepository extends HistoryRepository {
     );
   }
 
-  energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
-    return this.db.query<EnergyRecord>(
-      `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
-         FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
-      [tagIds, from.toISOString(), to.toISOString(), grain],
+  /**
+   * Energy per tag. A tag of a retired device with a retirement date strictly inside `(from, to)` is read only up to
+   * that date (C-4, OD-05: counted for time before it); every other tag reads the whole window. Callers that sum
+   * decide which retired devices count at all (`retiredIdsForWindow`); this only cuts the end.
+   */
+  async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, from, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    const parts = await Promise.all(
+      [...groups].map(([end, ids]) =>
+        this.db.query<EnergyRecord>(
+          `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
+             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
+          [ids, from.toISOString(), end, grain],
+        ),
+      ),
     );
+    return parts.flat();
+  }
+
+  /** tag id -> ISO end for the tags of retired devices whose date falls strictly inside the window. */
+  private async retirementCuts(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+  ): Promise<Map<number, string>> {
+    if (tagIds.length === 0) return new Map();
+    const rows = await this.db.query<{ id: number; retired_at: Date }>(
+      `SELECT t.id, r.retired_at
+         FROM tag t
+         JOIN device d ON d.id = t.device_id AND NOT d.enabled
+         JOIN app.device_retirement r ON r.device_id = d.id
+        WHERE t.id = ANY($1::integer[]) AND r.retired_at > $2::timestamptz AND r.retired_at < $3::timestamptz`,
+      [tagIds, from.toISOString(), to.toISOString()],
+    );
+    return new Map(rows.map((r) => [Number(r.id), r.retired_at.toISOString()]));
   }
 
   latest(deviceId: string | null, lookbackDays: number): Promise<LatestRecord[]> {
