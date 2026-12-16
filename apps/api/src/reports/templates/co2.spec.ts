@@ -138,6 +138,16 @@ describe('CO2 template', () => {
     expect(m.table.totalRow).toEqual(['Total', 150, 0.069]);
   });
 
+  it('B-2: a meter without data is named in a note; with full data there is no such note', async () => {
+    const sel = (...ids: string[]) =>
+      params({ template: 'co2', sources: ids.map((id) => ({ kind: 'device' as const, id })) });
+    const partial = await run(makePorts(), sel('d2', 'd3', 'd4'));
+    expect(partial.notes).toContain('The total is partial: data from 2 of 3 meters (Chiller).');
+    expect(partial.table.totalRow?.[1]).toBe(210);
+    const full = await run(makePorts(), sel('d2', 'd3'));
+    expect(full.notes.join(' ')).not.toMatch(/data from/);
+  });
+
   describe('meter selection', () => {
     it('an empty selection reads the site total meter only', async () => {
       const ports = makePorts();

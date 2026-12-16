@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { toSiteIso } from '@qtech-ems/contracts';
+import { coverageNote, toSiteIso } from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
@@ -185,6 +185,9 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
       ],
       notes: [
         'Totals cover the intervals where the incomer and at least one child have a reading.',
+        ...(coverageNote(b.coverage)
+          ? [`Difference left blank: ${coverageNote(b.coverage)}.`]
+          : []),
         ...b.warnings,
       ],
       extra,

@@ -5,6 +5,7 @@
 // Usage:
 //
 //	collector <run|install|uninstall|start|stop|status|validate|version> [-config path]
+//	collector <dump|commission> -device ID [flags]   (read-only commissioning help)
 package main
 
 import (
@@ -31,6 +32,8 @@ Commands:
   status     print the service status
   validate   load the config, print the poll plan and exit (0 = valid, 1 = errors)
   version    print version, Go version and platform
+  dump       read-only raw register dump of one meter (see "collector dump -h")
+  commission read-only commissioning report of one meter (see "collector commission -h")
 
 Flags:
   -config path   site config file (default: config\site.yaml next to the executable)
@@ -103,6 +106,9 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && isProbeCommand(args[0]) {
+		return cmdProbe(args[0], args[1:], stdout, stderr)
+	}
 	opts, err := parseArgs(args, exeDir())
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
