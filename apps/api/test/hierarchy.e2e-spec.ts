@@ -129,7 +129,13 @@ describe('hierarchy e2e', () => {
     ]);
     expect(ids(got.body.unassigned)).toEqual(['empty-1', 'h-b']);
     expect(got.body.retired).toEqual([
-      { id: 'mtr-11', name: 'Meter 11', enabled: false, nodeId: 'm-old' },
+      {
+        id: 'mtr-11',
+        name: 'Meter 11',
+        enabled: false,
+        nodeId: 'm-old',
+        retiredAt: null, // retired with no known date (OD-05)
+      },
     ]);
 
     // The GET document can be sent back unchanged (derived keys are ignored): no new revision.

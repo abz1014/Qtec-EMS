@@ -671,7 +671,8 @@ paths:
       description: |
         `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
-        `retired` = placed devices that are disabled. Types: `HierarchyResponse` in
+        `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
+        totals, OD-05; null = no known date, never counted). Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -867,9 +868,10 @@ paths:
         other children (the Energy balance residual); it is null when the Total or any child has no
         data, never an inflated number. `coverage` / `unmeteredCoverage` say how many of the meters behind
         the total or the remainder have data and name the missing ones with the reason
-        (`communication_lost`, `no_data`); retired meters are never counted or listed. A node without a
+        (`communication_lost`, `no_data`); a retired meter counts only for time before its retirement date (never listed after it). A node without a
         Total meter is the sum of its measured children. With `deviceId` the call is device-only and
-        `nodes` is empty. Type:
+        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
+        hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -902,7 +904,8 @@ paths:
         measured child that has no data keeps its own bucket residual; when any meter behind the balance has
         no data in the period, `coverage` names it and the summary residual is null (never an inflated one) while
         the summary incomer and children are the sums of the meters with data. Retired
-        (disabled) devices are never counted, past periods included (owner decision 2026-12-04). Type: `EnergyBalance` in `@qtech-ems/contracts`.
+        (disabled) devices count only for time before their retirement date, and never when they have none (OD-05,
+        replacing the 2026-12-04 rule). Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
