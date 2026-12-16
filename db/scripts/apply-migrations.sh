@@ -52,13 +52,13 @@ resume_jobs() {
   paused=""
 }
 trap resume_jobs EXIT
-# A job worker is named after its job with the id in brackets (TimescaleDB 2.32: "Refresh Continuous
-# Aggregate Policy [1000]", "Columnstore Policy [1002]"), in application_name or backend_type; older
-# builds show a plain "background worker". The scheduler is not counted.
+# A job worker of ours is named after its job with the id in brackets (TimescaleDB 2.32: "Refresh
+# Continuous Aggregate Policy [1000]", "Columnstore Policy [1002]"), in application_name or backend_type.
+# Only ids >= 1000 count (the jobs this applier pauses); TimescaleDB's own jobs ("Telemetry Reporter [1]")
+# are not paused and must not hold the wait, and neither must a client session whose name ends in [n].
 job_workers_sql='SELECT count(*) FROM pg_stat_activity
-  WHERE datname = current_database() AND pid <> pg_backend_pid()
-  AND (application_name ~ '"'"'\[[0-9]+\]$'"'"' OR backend_type ~ '"'"'\[[0-9]+\]$'"'"'
-    OR (backend_type ILIKE '"'"'%background worker%'"'"' AND application_name NOT ILIKE '"'"'%scheduler%'"'"'))'
+  WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type <> '"'"'client backend'"'"'
+  AND (application_name ~ '"'"'\[[1-9][0-9]{3,}\]$'"'"' OR backend_type ~ '"'"'\[[1-9][0-9]{3,}\]$'"'"')'
 pause_jobs() {
   [ "$(psqlq -c "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL")" = t ] || return 0
   local ids

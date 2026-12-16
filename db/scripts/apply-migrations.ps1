@@ -84,8 +84,8 @@ function Suspend-Jobs {
     if ((Get-Scalar "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL") -ne 't') { return }
     $ids = Get-Scalar "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x"
     if ($ids) { $script:pausedJobs = (@($script:pausedJobs, $ids) | Where-Object { $_ }) -join ',' }
-    # A job worker is named after its job with the id in brackets (e.g. "Refresh Continuous Aggregate Policy [1000]"); the scheduler is not counted.
-    $q = 'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND (application_name ~ ''\[[0-9]+\]$'' OR backend_type ~ ''\[[0-9]+\]$'' OR (backend_type ILIKE ''%background worker%'' AND application_name NOT ILIKE ''%scheduler%''))'
+    # A job worker of ours is named after its job with the id in brackets (e.g. "Refresh Continuous Aggregate Policy [1000]"). Only ids >= 1000 count (the jobs paused here); TimescaleDB's own jobs ("Telemetry Reporter [1]") and client sessions are not counted.
+    $q = 'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type <> ''client backend'' AND (application_name ~ ''\[[1-9][0-9]{3,}\]$'' OR backend_type ~ ''\[[1-9][0-9]{3,}\]$'')'
     $quiet = 0   # several idle checks in a row: the scheduler may still launch a job it read before the pause committed
     for ($i = 0; $i -lt 240; $i++) {
         if ((Get-Scalar $q) -eq '0') { $quiet++; if ($quiet -ge 3) { return } } else { $quiet = 0 }
