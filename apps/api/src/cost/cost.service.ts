@@ -66,6 +66,8 @@ export function costBucketState(
 export const COST_DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
 const MAX_NODES = 50;
 /** Warnings that would contradict "not counted after the retirement date" (no energy or demand is expected then). */
+/** The coverage note (OD-11) would say "0 of 1 meter" for a meter that is out of scope. */
+const PARTIAL_PREFIX = 'The total is partial:';
 const AFTER_DATE_QUIET = new Set([
   'No energy data for the selected meters in this period',
   'Energy data is incomplete for part of the period',
@@ -244,7 +246,12 @@ export class CostService {
       meterCount: sel.deviceIds.length,
     });
     return afterDate
-      ? { ...cost, warnings: cost.warnings.filter((w) => !AFTER_DATE_QUIET.has(w)) }
+      ? {
+          ...cost,
+          warnings: cost.warnings.filter(
+            (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
+          ),
+        }
       : cost;
   }
 
