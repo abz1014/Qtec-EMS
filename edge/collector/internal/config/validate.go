@@ -90,6 +90,9 @@ func (c *Config) validate() error {
 	default:
 		ve.add("database.sslmode", "invalid value %q", db.SSLMode)
 	}
+	if db.SSLRootCert != "" && db.SSLMode != "verify-ca" && db.SSLMode != "verify-full" {
+		ve.add("database.sslrootcert", "only used with sslmode verify-ca or verify-full (sslmode is %q)", db.SSLMode)
+	}
 	if db.BatchSize < 1 {
 		ve.add("database.batch_size", "must be >= 1 (got %d)", db.BatchSize)
 	}

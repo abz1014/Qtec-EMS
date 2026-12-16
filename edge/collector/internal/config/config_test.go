@@ -103,6 +103,7 @@ func TestSiteValidation(t *testing.T) {
 		{"negative retries", "port: 502}", "port: 502, retries: -1}", "retries"},
 		{"timeout negative", "port: 502}", "port: 502, timeout: -1s}", "timeout"},
 		{"bad sslmode", "database: {", "database: {sslmode: maybe, ", "database.sslmode"},
+		{"sslrootcert without verify mode", "database: {", "database: {sslmode: require, sslrootcert: /x/ca.pem, ", "database.sslrootcert"},
 		{"bad batch size", "database: {", "database: {batch_size: 0, ", "database.batch_size"},
 		{"bad flush interval", "database: {", "database: {flush_interval: 0s, ", "database.flush_interval"},
 		{"bad db port", "database: {", "database: {port: 0, ", "database.port"},
