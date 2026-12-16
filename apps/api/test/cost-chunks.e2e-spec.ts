@@ -67,6 +67,31 @@ describe('cost chunk edges e2e (C-7)', () => {
            FROM generate_series(0, 100 * 1440 + 5 * 60) AS i
            CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'k-main' AND key = 'e_act_del') t`,
       );
+      // Short series for the warning tests: one reading a minute from 2026-02-09 08:00 site for 4 days, each
+      // with the same +1000 Wh a minute. k-head misses 10 minutes inside the hour 10:00-11:00 of 2026-02-10
+      // (the hour that holds a 10:30 start); k-mid misses 10 minutes at 03:10 on 2026-02-11 (inside the window).
+      for (const [id, hole] of [
+        ['k-head', [1565, 1575]],
+        ['k-mid', [2590, 2600]],
+      ] as const) {
+        await c.query(
+          `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+           VALUES ($1, 's1', $1, 'generic', 71, 'tcp1', true)`,
+          [id],
+        );
+        await c.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'e_act_del', 'Wh', true)`,
+          [id],
+        );
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2026-02-09T03:00:00Z' + i * INTERVAL '1 minute', t.id, 1000000 + 1000 * i, 0
+             FROM generate_series(0, 4 * 1440) AS i
+             CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1 AND key = 'e_act_del') t
+            WHERE i NOT BETWEEN $2 AND $3`,
+          [id, hole[0], hole[1]],
+        );
+      }
       await c.query(
         `SELECT ems_compute_energy('2026-01-01T00:00:00Z'::timestamptz, '2026-04-13T00:00:00Z'::timestamptz)`,
       );
@@ -140,6 +165,8 @@ describe('cost chunk edges e2e (C-7)', () => {
             deviceId: 'k-main',
             isTotal: true,
           },
+          { id: 'head', parentId: 'plant', kind: 'meter', name: 'Head', deviceId: 'k-head' },
+          { id: 'mid', parentId: 'plant', kind: 'meter', name: 'Mid', deviceId: 'k-mid' },
         ],
       },
       '0',
@@ -155,5 +182,52 @@ describe('cost chunk edges e2e (C-7)', () => {
     expect(r.body.totals.peak).toBeCloseTo(984000, 1);
     expect(r.body.totals.offpeak).toBeCloseTo(3840000, 1);
     expect(r.body.totals.total).toBeCloseTo(4824000, 1);
+  });
+
+  /*
+   * C-7 follow-up: a window that starts (or ends) off the hour must not warn when its data is complete.
+   * Window 2026-02-10 10:30 to 2026-02-11 10:30 site time: the cost counts the 24 whole hours 11:00 to 10:00.
+   */
+  const SHORT_FROM = '2026-02-10T10:30:00+05:00';
+  const SHORT_TO = '2026-02-11T10:30:00+05:00';
+  const INCOMPLETE = 'Energy data is incomplete for part of the period';
+  const shortCost = (nodeId: string) =>
+    call(
+      'GET',
+      `/cost?from=${encodeURIComponent(SHORT_FROM)}&to=${encodeURIComponent(SHORT_TO)}&nodeIds=${nodeId}`,
+    );
+
+  it('complete data in an off-hour window gives no incomplete warning', async () => {
+    const r = await shortCost('main');
+    expect(r.status).toBe(200);
+    expect(r.body.warnings).not.toContain(INCOMPLETE);
+    expect(r.body.peakKwh + r.body.offpeakKwh).toBeCloseTo(24 * 60, 3);
+  });
+
+  it('a gap only in the part hour before the start does not warn (that hour is not counted)', async () => {
+    const r = await shortCost('head');
+    expect(r.status).toBe(200);
+    expect(r.body.warnings).not.toContain(INCOMPLETE);
+    expect(r.body.peakKwh + r.body.offpeakKwh).toBeCloseTo(24 * 60, 3);
+  });
+
+  it('a real gap inside the window still warns', async () => {
+    const r = await shortCost('mid');
+    expect(r.status).toBe(200);
+    expect(r.body.warnings).toContain(INCOMPLETE);
+  });
+
+  it('DB-L1: the hourly report path counts the part hour at an off-hour start, the cost does not', async () => {
+    const e = await call(
+      'GET',
+      `/energy/nodes?deviceId=k-main&grain=hour&from=${encodeURIComponent(SHORT_FROM)}&to=${encodeURIComponent(SHORT_TO)}`,
+    );
+    expect(e.status).toBe(200);
+    const reportKwh = (e.body.devices[0].series as { energyKwh: number }[]).reduce(
+      (a, b) => a + b.energyKwh,
+      0,
+    );
+    // hours 10:00 (part hour, whole 60 kWh) to 10:00 next day = 25 hours; the cost has the 24 whole hours
+    expect(reportKwh).toBeCloseTo(25 * 60, 3);
   });
 });

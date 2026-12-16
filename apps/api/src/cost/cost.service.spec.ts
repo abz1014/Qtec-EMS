@@ -1,4 +1,4 @@
-import { pickDemandKw, toKw } from './cost.service';
+import { costBucketState, pickDemandKw, toKw, type CostBucketInfo } from './cost.service';
 
 describe('toKw', () => {
   it('converts W, kW, MW; no unit is kW; others are null', () => {
@@ -39,5 +39,65 @@ describe('pickDemandKw', () => {
   });
   it('nothing usable gives null', () => {
     expect(pickDemandKw([]).kw).toBeNull();
+  });
+});
+
+describe('costBucketState (C-7 follow-up)', () => {
+  const H = 3_600_000;
+  const T10 = Date.UTC(2026, 0, 1, 5, 0); // 10:00 site time
+  const NOW = T10 + 48 * H;
+  const bucket = (t: number, over: Partial<CostBucketInfo> = {}): CostBucketInfo => ({
+    ts: new Date(t).toISOString(),
+    nGap: 0,
+    nReset: 0,
+    minutes: 60,
+    expectedMinutes: 60,
+    complete: true,
+    ...over,
+  });
+
+  it('skips the hour that holds an off-hour start (never counted by the cost)', () => {
+    // SQL clips expected to 30 minutes, so it reports complete=false for a full hour of data
+    const b = bucket(T10, { expectedMinutes: 30, complete: false });
+    expect(costBucketState(b, T10 + 30 * 60_000, T10 + 5 * H, NOW)).toEqual({
+      counted: false,
+      complete: true,
+    });
+  });
+
+  it('counts the first whole hour after an off-hour start', () => {
+    expect(costBucketState(bucket(T10 + H), T10 + 30 * 60_000, T10 + 5 * H, NOW).counted).toBe(
+      true,
+    );
+  });
+
+  it('an on-hour start keeps its first hour and its SQL completeness', () => {
+    expect(costBucketState(bucket(T10), T10, T10 + 5 * H, NOW)).toEqual({
+      counted: true,
+      complete: true,
+    });
+    expect(
+      costBucketState(bucket(T10, { complete: false, minutes: 40 }), T10, T10 + 5 * H, NOW),
+    ).toEqual({ counted: true, complete: false });
+  });
+
+  it('a real gap inside the window stays incomplete', () => {
+    const b = bucket(T10 + 2 * H, { minutes: 45, complete: false });
+    expect(costBucketState(b, T10 + 30 * 60_000, T10 + 5 * H, NOW).complete).toBe(false);
+  });
+
+  it('the hour that holds an off-hour end is judged against the whole hour', () => {
+    const to = T10 + 5 * H + 30 * 60_000;
+    const last = T10 + 5 * H;
+    const ok = bucket(last, { expectedMinutes: 30, complete: false });
+    expect(costBucketState(ok, T10, to, NOW)).toEqual({ counted: true, complete: true });
+    const gap = bucket(last, { expectedMinutes: 30, complete: false, minutes: 45 });
+    expect(costBucketState(gap, T10, to, NOW).complete).toBe(false);
+    const gapFlag = bucket(last, { expectedMinutes: 30, complete: false, nGap: 1 });
+    expect(costBucketState(gapFlag, T10, to, NOW).complete).toBe(false);
+  });
+
+  it('ignores a bucket at or after the end', () => {
+    expect(costBucketState(bucket(T10 + 5 * H), T10, T10 + 5 * H, NOW).counted).toBe(false);
   });
 });
