@@ -11,7 +11,7 @@ import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
-import { MAX_HOUR_SPAN_MS } from '../history/dto';
+import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
@@ -171,8 +171,8 @@ export class CostService {
   private async hourlyEnergy(deviceIds: string[], from: Date, to: Date, warnings: string[]) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
-      for (let s = from.getTime(); s < to.getTime(); s += MAX_HOUR_SPAN_MS) {
-        tasks.push({ deviceId, s, e: Math.min(s + MAX_HOUR_SPAN_MS, to.getTime()) });
+      for (const { s, e } of hourChunks(from.getTime(), to.getTime())) {
+        tasks.push({ deviceId, s, e });
       }
     }
     const results = await mapLimit(tasks, COST_CONCURRENCY, async (t) => {
