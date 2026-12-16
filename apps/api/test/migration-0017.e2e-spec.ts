@@ -18,9 +18,10 @@ describe('migration 0017 device retirement: up / down / up', () => {
   };
   const objects = async () =>
     (
-      await q<{ t: string; f: string; g: string }>(
+      await q<{ t: string; f: string; g: string; w: string }>(
         `SELECT to_regclass('app.device_retirement')::text AS t,
                 to_regprocedure('app.device_retirement_clear()')::text AS f,
+                to_regprocedure('app.device_retirement_set(text, timestamptz, text)')::text AS w,
                 (SELECT tgname FROM pg_trigger WHERE tgname = 'device_retirement_clear' AND NOT tgisinternal)::text AS g`,
       )
     )[0]!;
@@ -37,6 +38,7 @@ describe('migration 0017 device retirement: up / down / up', () => {
       t: 'app.device_retirement',
       f: 'app.device_retirement_clear()',
       g: 'device_retirement_clear',
+      w: 'app.device_retirement_set(text,timestamp with time zone,text)',
     });
     // mtr-11 is retired in the fixture and has no row: "retired with no known date"
     expect(await q('SELECT * FROM app.device_retirement')).toHaveLength(0);
@@ -45,7 +47,7 @@ describe('migration 0017 device retirement: up / down / up', () => {
   it('down removes everything, up brings it back empty', async () => {
     await q(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('mtr-11', now())`);
     fixture.migrate('down', 1);
-    expect(await objects()).toEqual({ t: null, f: null, g: null });
+    expect(await objects()).toEqual({ t: null, f: null, g: null, w: null });
     // the device table is untouched
     expect(await q(`SELECT id FROM device WHERE id = 'mtr-11'`)).toHaveLength(1);
     fixture.migrate('up', 1);

@@ -375,6 +375,39 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       expect(await has()).toBe(true);
     });
 
+    it('a meter switched on at the same moment is never given a stale date (two connections)', async () => {
+      const a = new Client({ connectionString: fixture.dsn });
+      const admin = new Client({ connectionString: fixture.dsn });
+      await admin.connect();
+      await admin.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('g-race', 's1', 'Race', 'generic', 90, 'tcp1', false)`,
+      );
+      await a.connect();
+      try {
+        // connection A switches the meter on and keeps the transaction open (the collector sync does this)
+        await a.query('BEGIN');
+        await a.query(`UPDATE device SET enabled = true WHERE id = 'g-race'`);
+        // connection B (the API) tries to give it a date: it must wait for A, look again and refuse
+        let settled = false;
+        const pending = put('g-race', { retiredAt: '2025-03-12T00:00:00Z' }).then((r) => {
+          settled = true;
+          return r;
+        });
+        await new Promise((r) => setTimeout(r, 700));
+        expect(settled).toBe(false); // still waiting on the row lock
+        await a.query('COMMIT');
+        expect((await pending).status).toBe(409);
+        const rows = await admin.query(
+          `SELECT 1 FROM app.device_retirement WHERE device_id = 'g-race'`,
+        );
+        expect(rows.rowCount).toBe(0);
+      } finally {
+        await a.end();
+        await admin.end();
+      }
+    });
+
     it('refuses a live meter (409), an unknown meter (404) and a bad body (400)', async () => {
       expect((await put('g-live', { retiredAt: '2025-03-12T00:00:00Z' })).status).toBe(409);
       expect((await put('nope', { retiredAt: '2025-03-12T00:00:00Z' })).status).toBe(404);

@@ -41,7 +41,7 @@ export function RetiredDate({
   const [done, setDone] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const [refocus, setRefocus] = useState(0);
-  // The Clear button disappears once the date is cleared; keyboard focus moves to the date box instead of the page.
+  // After Save or Clear (the Clear button disappears, and the page re-renders) keyboard focus goes to the date box, not to the page.
   useEffect(() => {
     if (refocus > 0) box.current?.querySelector<HTMLInputElement>('input')?.focus();
   }, [refocus]);
@@ -54,7 +54,7 @@ export function RetiredDate({
       const res = await api.putDeviceRetirement(deviceId, next);
       setSaved(res.retiredAt);
       setDone(res.retiredAt ? 'Retirement date saved.' : 'Retirement date cleared.');
-      if (res.retiredAt === null) setRefocus((n) => n + 1);
+      setRefocus((n) => n + 1);
       await qc.invalidateQueries({ queryKey: hierarchyKey(siteId) });
     } catch (e) {
       setError(errorText(e));

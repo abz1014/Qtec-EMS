@@ -95,7 +95,7 @@ const engines: Engine[] = [
 const meter = (id: string, parentId: string, deviceId: string, sortOrder = 0): HierarchyNode =>
   ({ id, parentId, kind: 'meter', name: id, deviceId, isTotal: false, sortOrder }) as HierarchyNode;
 
-describe.each(engines)('app repositories contract: $name', ({ setup }) => {
+describe.each(engines)('app repositories contract: $name', ({ name, setup }) => {
   let teardown: () => Promise<void>;
   let setAuditTime: (action: string, iso: string) => Promise<void>;
   let users: UserRepository;
@@ -365,10 +365,12 @@ describe.each(engines)('app repositories contract: $name', ({ setup }) => {
     expect(await hierarchy.listSites()).toEqual([
       { id: 's1', name: expect.any(String), timezone: expect.any(String) },
     ]);
+    // PostgreSQL keeps retirement dates (null = none); SQL Server is frozen at 15 and leaves `retiredAt` out
+    const dates = name === 'mssql' ? {} : { retiredAt: null };
     expect(await hierarchy.listSiteDevices('s1')).toEqual([
-      { id: 'empty-1', name: 'No tags', enabled: true, retiredAt: null },
-      { id: 'mtr-10', name: 'Meter 10', enabled: true, retiredAt: null },
-      { id: 'mtr-11', name: 'Meter 11', enabled: false, retiredAt: null },
+      { id: 'empty-1', name: 'No tags', enabled: true, ...dates },
+      { id: 'mtr-10', name: 'Meter 10', enabled: true, ...dates },
+      { id: 'mtr-11', name: 'Meter 11', enabled: false, ...dates },
     ]);
     expect(await hierarchy.getCurrent('s1')).toEqual({ revision: 0, nodes: [] });
 

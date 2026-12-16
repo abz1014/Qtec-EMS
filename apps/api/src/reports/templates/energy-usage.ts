@@ -260,7 +260,8 @@ function qualityNotes(
           ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
           : `${s.label}: no meters below it, so it has no data.`,
       );
-    else if (s.total === null) out.push(`${s.label}: no readings in this period.`);
+    else if (s.total === null && !sources[k]?.retiredBeforeWindow)
+      out.push(`${s.label}: no readings in this period.`);
     const bits: string[] = [];
     if (s.resetBuckets > 0)
       bits.push(
@@ -275,7 +276,11 @@ function qualityNotes(
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
     if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
-      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
+      out.push(
+        sources[k]!.retiredBeforeWindow
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: retired meter, showing its own history (not counted in any total).`,
+      );
   });
   const seen = new Set<string>();
   let shared = false;

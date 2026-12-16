@@ -31,17 +31,32 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
         `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
            ('m-live', 's1', 'Live', 'generic', 80, 'tcp1', true),
            ('m-mid', 's1', 'Retired mid hour', 'generic', 81, 'tcp1', false),
-           ('m-hr', 's1', 'Retired on the hour', 'generic', 82, 'tcp1', false)`,
+           ('m-hr', 's1', 'Retired on the hour', 'generic', 82, 'tcp1', false),
+           ('m-nodate', 's1', 'Retired no date', 'generic', 83, 'tcp1', false)`,
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter)
-         SELECT d, 'e_act_del', 'Wh', true FROM unnest(ARRAY['m-live','m-mid','m-hr']) d`,
+         SELECT d, 'e_act_del', 'Wh', true FROM unnest(ARRAY['m-live','m-mid','m-hr','m-nodate']) d`,
       );
       await c.query(
         `INSERT INTO counter_reading (time, tag_id, value, quality)
          SELECT TIMESTAMPTZ '2025-03-14T00:00:00Z' + i * INTERVAL '1 minute', t.id, 1000 + 1000 * i, 0
            FROM generate_series(0, 4320) AS i
            CROSS JOIN tag t WHERE t.key = 'e_act_del'`,
+      );
+      // demand: p_total (kW) every minute from 2025-03-15T00:00Z; the retired meters' data stops at their date
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter)
+         SELECT d, 'p_total', 'kW', false FROM unnest(ARRAY['m-live','m-mid','m-hr']) d`,
+      );
+      await c.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         SELECT TIMESTAMPTZ '2025-03-15T00:00:00Z' + i * INTERVAL '1 minute', t.id, 100, 99, 101, 6, 6, 0
+           FROM generate_series(0, 719) AS i
+           JOIN tag t ON t.key = 'p_total'
+          WHERE t.device_id = 'm-live'
+             OR (t.device_id = 'm-hr' AND i < 420)
+             OR (t.device_id = 'm-mid' AND i < 390)`,
       );
       await c.query(
         `SELECT ems_compute_energy('2025-03-13T00:00:00Z'::timestamptz, '2025-03-18T00:00:00Z'::timestamptz)`,
@@ -75,6 +90,13 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
           { id: 'n-live', parentId: 'plant', kind: 'meter', name: 'Live', deviceId: 'm-live' },
           { id: 'n-mid', parentId: 'plant', kind: 'meter', name: 'Mid', deviceId: 'm-mid' },
           { id: 'n-hr', parentId: 'plant', kind: 'meter', name: 'Hr', deviceId: 'm-hr' },
+          {
+            id: 'n-nodate',
+            parentId: 'plant',
+            kind: 'meter',
+            name: 'NoDate',
+            deviceId: 'm-nodate',
+          },
         ],
       }),
     });
@@ -162,5 +184,93 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
   it('a window entirely after the date still says the meter is not counted, not "no data"', async () => {
     const r = await preview('2025-03-16T00:00:00Z', '2025-03-17T00:00:00Z', 'day');
     expect(r.notes.join(' ')).not.toMatch(/with no data/);
+  });
+
+  it('demand report: no "lower bound" note for the periods after the retirement date of a meter', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/reports/preview',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        template: 'demand_mdi',
+        includeQuality: true,
+        sources: [
+          { kind: 'device', id: 'm-live' },
+          { kind: 'device', id: 'm-hr' },
+        ],
+        period: 'custom',
+        from: '2025-03-15T00:00:00Z',
+        to: '2025-03-15T12:00:00Z',
+        rollup: 'hour',
+      }),
+    });
+    expect(res.statusCode).toBe(200);
+    const doc = res.json() as { notes: string[] };
+    expect(doc.notes.join(' ')).not.toMatch(/lower bound|no demand reading/);
+  });
+
+  describe('a retired meter viewed alone for a period wholly after its date says "not counted"', () => {
+    const FROM = '2025-03-16T00:00:00Z';
+    const TO = '2025-03-17T00:00:00Z';
+    const report = async (template: string, extra: Record<string, unknown> = {}) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/reports/preview',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          template,
+          includeQuality: true,
+          sources: [{ kind: 'device', id: 'm-hr' }],
+          period: 'custom',
+          from: FROM,
+          to: TO,
+          rollup: 'day',
+          ...extra,
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+      return (res.json() as { notes: string[] }).notes.join(' | ');
+    };
+
+    it('cost: only "was not counted", no "no energy data" or "MDI incomplete"', async () => {
+      const t = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/cost/tariff',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          schemaVersion: 1,
+          currency: 'PKR',
+          peakWindows: [{ startHour: 18, endHour: 22 }],
+          peakRatePerKwh: 41,
+          offPeakRatePerKwh: 32,
+          mdiRatePerKw: 1250,
+          fixedChargePerMonth: 150000,
+        }),
+      });
+      expect(t.statusCode).toBe(200);
+      const r = await get(`/cost?from=${FROM}&to=${TO}&nodeIds=n-hr`);
+      expect(r.warnings).toEqual(['meter m-hr is retired and was not counted']);
+    });
+
+    it('energy usage and demand: "not counted", not "showing its own history" or a data gap', async () => {
+      for (const template of ['energy_usage', 'demand_mdi']) {
+        const notes = await report(template);
+        expect(notes).toContain('Retired meter: not counted in totals');
+        expect(notes).not.toMatch(
+          /own history|own data|no data|no readings|no demand reading|lower bound/,
+        );
+      }
+    });
+
+    it('data health: "not counted", not "no analog data in the period"', async () => {
+      const notes = await report('data_health');
+      expect(notes).toContain('Retired meter: not counted in totals');
+      expect(notes).not.toMatch(/own history|own data|no analog data/);
+    });
+
+    it('a retired meter with no date keeps the old wording (own history shown)', async () => {
+      const notes = await report('energy_usage', { sources: [{ kind: 'device', id: 'm-nodate' }] });
+      expect(notes).not.toContain('not counted in totals');
+    });
   });
 });

@@ -472,40 +472,17 @@ export class PgHierarchyRepository implements HierarchyRepository {
     retiredAt: Date | null,
     setBy: string | null,
   ): Promise<DeviceRetirementResult> {
-    // One statement, so a meter switched back on at the same moment is never given a date: the row is written only
-    // for a device that is still disabled, and the date it replaces is read in the same snapshot.
-    const rows =
-      retiredAt === null
-        ? await this.db.query<{ previous: Date | null; n: number }>(
-            `WITH old AS (SELECT retired_at FROM app.device_retirement WHERE device_id = $1),
-                  del AS (
-                    DELETE FROM app.device_retirement r USING public.device d
-                     WHERE r.device_id = $1 AND d.id = r.device_id AND NOT d.enabled
-                    RETURNING 1)
-             SELECT (SELECT retired_at FROM old) AS previous, (SELECT count(*)::int FROM del) AS n`,
-            [deviceId],
-          )
-        : await this.db.query<{ previous: Date | null; n: number }>(
-            `WITH old AS (SELECT retired_at FROM app.device_retirement WHERE device_id = $1),
-                  ins AS (
-                    INSERT INTO app.device_retirement (device_id, retired_at, set_by, set_at)
-                    SELECT id, $2::timestamptz, $3, now() FROM public.device WHERE id = $1 AND NOT enabled
-                    ON CONFLICT (device_id) DO UPDATE
-                      SET retired_at = EXCLUDED.retired_at, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at
-                    RETURNING 1)
-             SELECT (SELECT retired_at FROM old) AS previous, (SELECT count(*)::int FROM ins) AS n`,
-            [deviceId, retiredAt.toISOString(), setBy],
-          );
-    const previous = rows[0]?.previous ?? null;
-    if (Number(rows[0]?.n ?? 0) > 0) return { status: 'ok', previous };
-    // nothing written: unknown device, a live device, or (clear only) a retired meter that had no date
-    const dev = await this.db.query<{ enabled: boolean }>(
-      'SELECT enabled FROM public.device WHERE id = $1',
-      [deviceId],
+    // One call that locks the device row (FOR UPDATE, inside a SECURITY DEFINER function: the API role may only read
+    // `device`), so a meter switched back on at the same moment is never given a date: the write waits for it, reads
+    // the row again and answers not_retired.
+    const rows = await this.db.query<{ status: string; previous: Date | null }>(
+      'SELECT status, previous FROM app.device_retirement_set($1, $2::timestamptz, $3)',
+      [deviceId, retiredAt === null ? null : retiredAt.toISOString(), setBy],
     );
-    if (dev.length === 0) return { status: 'not_found' };
-    if (dev[0]!.enabled) return { status: 'not_retired' };
-    return { status: 'ok', previous: null };
+    const r = rows[0];
+    if (!r || r.status === 'not_found') return { status: 'not_found' };
+    if (r.status === 'not_retired') return { status: 'not_retired' };
+    return { status: 'ok', previous: r.previous ?? null };
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {

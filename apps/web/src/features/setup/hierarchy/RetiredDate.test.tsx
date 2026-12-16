@@ -30,6 +30,8 @@ describe('RetiredDate (C-4, OD-05)', () => {
     );
     const put = calls.find((c) => c.method === 'PUT' && c.path === '/devices/mtr-10/retirement')!;
     expect(screen.getByRole('status')).toHaveTextContent('Retirement date saved.');
+    // keyboard focus stays on the date box after Save (not on the page body)
+    expect(screen.getByLabelText('Retirement date of Meter 10')).toHaveFocus();
     expect(screen.getByTestId('retired-zone-mtr-10')).toHaveTextContent('Time zone:');
     expect((put.body as { retiredAt: string }).retiredAt).toBe(
       new Date(2026, 11, 10, 8, 30).toISOString(),

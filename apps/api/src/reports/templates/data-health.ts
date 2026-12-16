@@ -72,6 +72,7 @@ async function build(
     const a = avail.get(d.id);
     const pct = a ? Math.round(a.pct * 10) / 10 : null;
     return {
+      id: d.id,
       name: d.name,
       /** null = unknown (no live-status row). */
       online: st ? st.online : null,
@@ -102,9 +103,11 @@ async function build(
     );
   const measured = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
   const avg = measured.length ? measured.reduce((s, r) => s + r.pct, 0) / measured.length : null;
-  if (measured.length < n)
+  // a meter retired before the period is out of scope (already noted as not counted), not a data gap
+  const noFigure = rows.filter((r) => r.pct === null && !snap.retiredBefore?.includes(r.id)).length;
+  if (noFigure > 0)
     notes.push(
-      `${n - measured.length} meter${n - measured.length === 1 ? ' has' : 's have'} no availability figure (no analog data in the period) and ${n - measured.length === 1 ? 'is' : 'are'} left out of the chart and the average.`,
+      `${noFigure} meter${noFigure === 1 ? ' has' : 's have'} no availability figure (no analog data in the period) and ${noFigure === 1 ? 'is' : 'are'} left out of the chart and the average.`,
     );
   // hbar values cannot be null: a meter without an availability figure is left out, never shown as 0.
   const worst = measured.slice().sort((a, b) => a.pct - b.pct || a.name.localeCompare(b.name));

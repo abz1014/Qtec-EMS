@@ -113,7 +113,9 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       let bins = starts.map((ts, bi) => {
         const cells = devices.map((_, di) => peaks[bi * devices.length + di]!);
         const have = cells.filter((c) => c.kw !== null);
-        if (have.length < cells.length && have.length > 0) incompleteBuckets++;
+        // a meter retired before this period starts is out of scope there: its missing reading is not a gap
+        const inScope = devices.filter((d) => !((site.countedUntil?.[d] ?? Infinity) <= ts)).length;
+        if (have.length < inScope && have.length > 0) incompleteBuckets++;
         const kw = have.length ? have.reduce((a, c) => a + (c.kw as number), 0) : null;
         const at = !multi && have.length === 1 ? have[0]!.at : null;
         return { ts, label: bucketLabel(ts, grain, { multiDay, multiYear }), kw, at };
