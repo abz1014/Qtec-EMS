@@ -25,6 +25,7 @@ param(
     [switch]$SkipChecksum
 )
 $ErrorActionPreference = 'Stop'
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Find-PgTool([string]$name) {
     $c = (Get-Command $name -ErrorAction SilentlyContinue).Source
@@ -107,4 +108,4 @@ if (-not $SkipVersionCheck) {
     if ($got -ne "$want/false") { throw "schema_migrations is '$got', expected '$want/false'" }
     Write-Host "[restore] schema_migrations version $want ok"
 }
-Write-Host 'done'
+Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)

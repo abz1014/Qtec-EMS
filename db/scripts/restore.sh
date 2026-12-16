@@ -12,6 +12,7 @@
 #   'extension "timescaledb" already exists' and the matching COMMENT ON EXTENSION. Anything else fails.
 # Password: PGPASSWORD, -p <file>, or inside the DSN. PG_BIN optional (dir of pg_restore/psql).
 set -euo pipefail
+start_s=$SECONDS
 
 dump=""; admin=""; target=""; force=0; pwfile=""; skipver=0; skipsum=0
 while getopts "b:a:t:p:fSC" o; do
@@ -77,4 +78,4 @@ if [ "$skipver" = 0 ]; then
   [ "$got" = "$want/false" ] || { echo "schema_migrations is '$got', expected '$want/false'" >&2; exit 1; }
   echo "[restore] schema_migrations version $want ok"
 fi
-echo "done"
+echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
