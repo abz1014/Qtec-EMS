@@ -86,6 +86,8 @@ and other history reads can pick a plan that runs past their statement limit and
 
 ## SQL Server (`db/mssql`)
 
+**Frozen at version 15 (OD-09, 2026-12-14).** `mssql/migrations/0015_app_reports` is the last SQL Server migration. New features are PostgreSQL only: add a `db/migrations` file and a `Pg*` repository, and do not add a `db/mssql/migrations` file or an `Mssql*` repository. The existing SQL Server files, repositories and CI jobs (`mssql-ci`, `app-mssql`) stay and keep running so they do not rot; they are not extended. The parity tests (`TestSchemaParity`, `TestAppSchemaParity`) only require that every SQL Server table and column still exists in PostgreSQL; PostgreSQL may have more. SQL Server work restarts only when a client pays for it, and then the missing migrations are written in one batch.
+
 Canonical SQL Server schema for the hybrid / option 3 plan; contract: [../docs/db-contract.md](../docs/db-contract.md).
 
 - `mssql/migrations/NNNN_name.up.sql` / `.down.sql` - T-SQL scripts split on `GO` lines (0001 meta, 0002 time series, 0003 aggregates and energy, 0004 views and `rpt`, 0005 `ops` and roles). One transaction per file unless the first line is `-- ems:no-transaction`.
