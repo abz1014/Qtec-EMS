@@ -112,11 +112,12 @@ export function areaNodes(
   const idx: HierarchyIndex = indexHierarchy(hierarchy);
   const usable = (n: HierarchyResponse['nodes'][number]) =>
     !(n.kind === 'meter' && (!n.deviceId || idx.retiredDeviceIds.has(n.deviceId)));
-  // true when the node is a live meter or has one below it (retired meters and the Total meter do not count)
+  // true when the node is a live meter or has one below it (a retired meter does not count)
   const metered = (id: string, depth = 0): boolean => {
     const n = idx.byId.get(id);
     if (!n) return false;
-    if (n.kind === 'meter') return !n.isTotal && usable(n);
+    // a Total meter counts: a feeder measured only by its own Total meter is a metered area
+    if (n.kind === 'meter') return usable(n);
     if (depth >= 8) return false;
     return (idx.children.get(id) ?? []).some((k) => metered(k.id, depth + 1));
   };

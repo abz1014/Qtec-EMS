@@ -139,6 +139,74 @@ describe('cost model', () => {
     expect(r.rows.map((x) => x.name)).toEqual(['Beta', 'Unmetered / losses']);
   });
 
+  describe('B-2: layout 1, every feeder measured by its own Total meter', () => {
+    type N = ReturnType<typeof testHierarchy>['nodes'][number];
+    const n = (id: string, parentId: string | null, kind: string, name: string, extra = {}) =>
+      ({
+        id,
+        parentId,
+        kind,
+        name,
+        deviceId: null,
+        isTotal: false,
+        sortOrder: 0,
+        path: `/${id}/`,
+        depth: 1,
+        ...extra,
+      }) as unknown as N;
+    const h = () => {
+      const base = testHierarchy();
+      base.nodes = [
+        n('s', null, 'site', 'Plant'),
+        n('f1', 's', 'feeder', 'Feeder 1'),
+        n('f1t', 'f1', 'meter', 'Feeder 1 Total', { deviceId: 'd1', isTotal: true }),
+        n('f2', 's', 'feeder', 'Feeder 2'),
+        n('f2t', 'f2', 'meter', 'Feeder 2 Total', { deviceId: 'd2', isTotal: true }),
+        n('f5', 's', 'feeder', 'Old feeder 5'),
+        n('f5m', 'f5', 'meter', 'Old meter 5', { deviceId: 'd3' }),
+      ];
+      base.retired = [{ id: 'd3', name: 'Old meter 5', enabled: false, nodeId: 'f5m' }];
+      return base;
+    };
+    const site = { offpeak: 700, peak: 300, mdi: null, fixed: null };
+    const rowsFor = (e1: number | null, e2: number | null) => {
+      const areas = areaNodes(h(), ['f1', 'f2', 'f5']);
+      const energy: Record<string, number | null> = { f1: e1, f2: e2, f5: null };
+      return {
+        areas,
+        r: areaRows(
+          areas.map((a) => ({ name: a.name, energy: energy[a.id] ?? null, metered: a.metered })),
+          site,
+        ),
+      };
+    };
+
+    it('a Total meter makes its feeder a metered area; a retired-only feeder is not', () => {
+      expect(areaNodes(h(), ['f1', 'f2', 'f5']).map((a) => [a.id, a.metered])).toEqual([
+        ['f1', true],
+        ['f2', true],
+        ['f5', false],
+      ]);
+    });
+
+    it('all meters report: no note, the remainder is the same as without this change', () => {
+      const { r } = rowsFor(400, 350);
+      expect(r.coverage).toBeNull();
+      expect(r.rows).toEqual([
+        { name: 'Feeder 1', value: 400 },
+        { name: 'Feeder 2', value: 350 },
+        { name: 'Unmetered / losses', value: 250 },
+      ]);
+    });
+
+    it('one feeder Total meter silent: no remainder, and the note names it', () => {
+      const { r } = rowsFor(400, null);
+      expect(r.rows.map((x) => x.name)).toEqual(['Feeder 1']);
+      expect(r.coverage?.missing.map((m) => m.name)).toEqual(['Feeder 2']);
+      expect(r.coverage).toMatchObject({ expected: 2, withData: 1 });
+    });
+  });
+
   it('areas are the children of the node, without the total meter and retired meters', () => {
     const h = testHierarchy();
     expect(areaNodes(h, []).map((a) => a.name)).toEqual(['Alpha', 'Beta']);
