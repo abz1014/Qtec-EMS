@@ -2,10 +2,10 @@
 
 ## Owner rules
 
-1. Nothing merges without the owner's explicit approval in chat.
-2. No change to `edge/collector/internal/**`, `edge/collector/templates/**`, `db/migrations/**`, `db/mssql/migrations/**`, or the energy, cost or demand calculations without the owner's approval BEFORE the work starts.
+1. Merging: the orchestrator merges a PR when CI is green, the branch is up to date with main, and 2 independent reviewers say merge-ready (docs-only PRs: 1 reviewer). The owner gets a short daily summary: what merged, what is next, anything stuck. (Owner decision, 2026-12-16; it replaces per-PR approval.)
+2. Work on `edge/collector/internal/**`, `edge/collector/templates/**`, `db/migrations/**`, `db/mssql/migrations/**`, or the energy, cost or demand calculations may start without a further yes only when it is an item of the owner-approved completion plan of 2026-12-16 (keep its item IDs in the PR). Anything outside that plan needs the owner's approval BEFORE the work starts. Engineering decisions (how a number is calculated) come from the owner; code never guesses one. If a decision is missing, the work waits.
 3. Every PR description starts with "Plain summary" in simple English, no jargon: What changed (2-3 sentences); Why; What could break; How the owner can check it by hand, in the browser or on the meter.
-4. No new dependency, database engine, service, CI workflow or feature area without the owner's approval.
+4. The API Windows service and the installer (plan item D-1) are approved. Any other new dependency, database engine, service, CI workflow or feature area needs the owner's approval.
 5. Keep `docs/decisions.md`: one line per decision (date | decision | reason | who decided). Add a line whenever a decision is made.
 6. A feature is built only when a client or a sale needs it. Matching PME is not a reason by itself.
 
