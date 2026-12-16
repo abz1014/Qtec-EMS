@@ -31,7 +31,7 @@ if [ -n "$pwfile" ]; then
   PGPASSWORD="$(head -n 1 "$pwfile" | tr -d '\r\n')"; export PGPASSWORD
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#'; }
+mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1****#I'; }
 
 # target DSN = admin DSN with the database replaced (URI form only: postgres://user@host:port/db?opts)
 case "$admin" in postgres://*|postgresql://*) ;; *) echo "admin dsn must be a postgres:// URI" >&2; exit 2;; esac

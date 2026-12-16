@@ -9,7 +9,8 @@
   The DSN must not contain a password (use a password file). If -CopyTo is a network share, the account that runs
   the task must be able to write to it (SYSTEM has no access to most shares: use -RunAs with a service account, and
   give that account the password when Windows asks; this script never sees it).
-  Needs an elevated PowerShell. Remove the task with: Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false
+  Needs an elevated PowerShell (-WhatIf does not check this: the real run fails with "access denied" if it is not elevated).
+  The task points at this script's folder, so install from a permanent folder (for example C:\QtecEMS\db\scripts), not a temporary copy. Remove the task with: Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false
 .EXAMPLE
   .\install-nightly-backup.ps1 -Dsn postgres://postgres@127.0.0.1:5432/ems_dev -Dir D:\Backups\ems `
       -CopyTo \\nas\ems-backup -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -WhatIf
@@ -28,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Dsn -notmatch '^postgres(ql)?://') { throw 'Dsn must be a postgres:// URI' }
-if ($Dsn -match '^[a-z]+://[^/@]*:[^@]+@') { throw 'Dsn contains a password. Remove it and use -PasswordFile instead.' }
+if ($Dsn -match '^[a-z]+://[^/@]*:[^@]+@' -or $Dsn -match '(?i)[?&]password=') { throw 'Dsn contains a password. Remove it and use -PasswordFile instead.' }
 foreach ($v in @($Dsn, $Dir, $PasswordFile, $CopyTo)) { if ($v -and $v.Contains('"')) { throw 'quotes are not allowed in the arguments' } }
 $backup = Join-Path $PSScriptRoot 'backup.ps1'
 if (-not (Test-Path $backup)) { throw "backup.ps1 not found next to this script: $backup" }
@@ -39,11 +40,14 @@ if (-not (Test-Path -LiteralPath $PasswordFile)) {
     # warn if broad groups can read it
     $broad = @(Get-Acl -LiteralPath $PasswordFile).Access | Where-Object {
         $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -match '(^|\\)(Everyone|Users|Authenticated Users)$' }
-    if ($broad) { Write-Warning "password file is readable by $(($broad | ForEach-Object { $_.IdentityReference.Value }) -join ', '): restrict its ACL to $RunAs (icacls <file> /inheritance:r /grant:r ""${RunAs}:R"")" }
+    if ($broad) { Write-Warning "password file is readable by $(($broad | ForEach-Object { $_.IdentityReference.Value }) -join ', '): restrict its ACL to $RunAs (icacls <file> /inheritance:r /grant:r ""${RunAs}:R"" ""BUILTIN\Administrators:F"")" }
 }
 
-$argText = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Dsn "{1}" -Dir "{2}" -Keep {3} -PasswordFile "{4}"' -f $backup, $Dsn, $Dir, $Keep, $PasswordFile
-if ($CopyTo) { $argText += ' -CopyTo "{0}"' -f $CopyTo }
+# Windows command-line rule: backslashes right before a closing quote must be doubled, otherwise a path such as
+# D:\ or \\nas\share\ turns the quote into a literal and the task gets broken arguments.
+function Format-Arg([string]$v) { '"' + ($v -replace '(\\+)$', '$1$1') + '"' }
+$argText = '-NoProfile -ExecutionPolicy Bypass -File {0} -Dsn {1} -Dir {2} -Keep {3} -PasswordFile {4}' -f (Format-Arg $backup), (Format-Arg $Dsn), (Format-Arg $Dir), $Keep, (Format-Arg $PasswordFile)
+if ($CopyTo) { $argText += ' -CopyTo {0}' -f (Format-Arg $CopyTo) }
 
 Write-Host "Task      : $TaskName (daily $Time, run as $RunAs)"
 Write-Host "Command   : powershell.exe $argText"

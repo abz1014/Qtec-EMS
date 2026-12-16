@@ -192,20 +192,28 @@ jobs:
           .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir (Join-Path $env:RUNNER_TEMP 'bk') -Keep 2
           if (-not (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'bk') -Filter *.dump)) { throw 'no dump written' }
 
-      - name: backup.ps1 -CopyTo, a missing second location, and install script -WhatIf (Windows PowerShell 5.1)
+      - name: backup.ps1 -CopyTo (folder, share root, missing folder) and install script checks (Windows PowerShell 5.1)
         shell: powershell
         run: |
           $bk = Join-Path $env:RUNNER_TEMP 'bk2'; $cp = Join-Path $env:RUNNER_TEMP 'bk2copy'
+          New-Item -ItemType Directory -Force $cp | Out-Null   # the second location must already exist
           .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -Keep 2 -CopyTo $cp
           if ($LASTEXITCODE -ne 0) { throw "backup with -CopyTo failed ($LASTEXITCODE)" }
           if (-not (Get-ChildItem $cp -Filter *.dump) -or -not (Get-ChildItem $cp -Filter *.dump.sha256)) { throw 'copy missing' }
-          # a second location that cannot be created: exit code 3, local backup still there
-          $blocker = Join-Path $env:RUNNER_TEMP 'blocker.txt'; Set-Content $blocker 'x'
-          powershell.exe -NoProfile -File .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -Keep 5 -CopyTo (Join-Path $blocker 'sub')
-          if ($LASTEXITCODE -ne 3) { throw "expected exit 3 for an unusable -CopyTo, got $LASTEXITCODE" }
+          if (Get-ChildItem $cp -Filter *.part) { throw 'a .part file was left behind' }
+          # a second location that is a share root (New-Item fails on those under Windows PowerShell 5.1)
+          $shareDir = Join-Path $env:RUNNER_TEMP 'shareroot'; New-Item -ItemType Directory -Force $shareDir | Out-Null
+          New-SmbShare -Name d2share -Path $shareDir | Out-Null
+          try {
+            .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -Keep 5 -CopyTo '\\localhost\d2share'
+            if ($LASTEXITCODE -ne 0) { throw "backup to a share root failed ($LASTEXITCODE)" }
+            if (-not (Get-ChildItem $shareDir -Filter *.dump.sha256)) { throw 'share root copy missing' }
+          } finally { Remove-SmbShare -Name d2share -Force }
+          # a second location that does not exist is never created: exit code 3, local backup still there
+          $missing = Join-Path $env:RUNNER_TEMP 'not-mounted'
+          powershell.exe -NoProfile -File .\db\scripts\backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -Keep 5 -CopyTo $missing
+          if ($LASTEXITCODE -ne 3) { throw "expected exit 3 for a missing -CopyTo, got $LASTEXITCODE" }
+          if (Test-Path $missing) { throw 'the missing second location was created' }
           if ((Get-ChildItem $bk -Filter *.dump).Count -lt 1) { throw 'local backup missing after failed copy' }
-          Set-Content (Join-Path $env:RUNNER_TEMP 'pw2.txt') 'x'
-          $LASTEXITCODE = 0
-          .\db\scripts\install-nightly-backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -CopyTo $cp -PasswordFile (Join-Path $env:RUNNER_TEMP 'pw2.txt') -WhatIf
-          if ($LASTEXITCODE -ne 0) { throw 'install script -WhatIf failed' }
+          .\db\tests\test-install-nightly-backup.ps1
           if (Get-ScheduledTask -TaskName QtecEMS-DB-Backup -ErrorAction SilentlyContinue) { throw '-WhatIf registered a task' }

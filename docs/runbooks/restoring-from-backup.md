@@ -20,7 +20,7 @@ The full procedure is in [../backup-restore.md](../backup-restore.md). In short:
 3. Ask the owner/developer which dump to use. A restore returns the data to the time of that dump; later readings in the database are not in it.
 4. Is the same PostgreSQL major version (17) and TimescaleDB version installed as when the dump was taken?
 5. The nightly task also copies each dump to a second location (the `-CopyTo` path given to `install-nightly-backup.ps1`; ask the developer for it, it is not in the repo). If the local folder is gone, restore from that copy: it has the same `.dump` and `.sha256` files. Task "Last Result" 3 means last night's second copy failed (the local dump is fine) - tell the developer.
-6. Targets: you lose at most the data since the last nightly dump (RPO 24 hours). Restore time is in the "Targets" section of [../backup-restore.md](../backup-restore.md) (RTO target 4 hours; the restore itself prints `done in N s`).
+6. Targets: you lose at most the data since the last nightly dump (RPO 24 hours, proposed - the owner has not confirmed it yet). Restore time is in the "Targets" section of [../backup-restore.md](../backup-restore.md) (RTO target 4 hours, proposed; the restore itself prints `done in N s`).
 
 ## Fix
 
@@ -48,6 +48,8 @@ It must end with `OK: restored database matches the source`. If the old database
 Making the restored copy the live one (renaming the databases, or changing the connection setting the API and collector use) is a step the developer does. The repo does not give exact site commands for it. Before that step: stop the collector and the API. Keep the old database, renamed - never drop it. After it: start the collector, then the API, and check that collector `healthz` is `ok`, API `/api/v1/health` is `ok`, meters are online, and recent data is present. Use `curl.exe -s <url>` for the checks (see [README.md](README.md)).
 
 Do not restore into a database that has data. Do not restore next to a running collector that points at the same data. Dumps hold all data in clear text: keep the backup folder protected.
+
+If `restore.ps1` fails, the database it created is half-restored: drop it (`DROP DATABASE <target>;`) or run again with `-Force`. If the newest dump fails its checksum, try the next older dump in the second location, then the local copy of it, then the next older local dump; each step back loses another day of data. If none verifies, escalate. Never use `-SkipChecksum` to get past a mismatch. The person running the restore needs read access to the password file. Full steps: [../backup-restore.md](../backup-restore.md) ("If a restore fails").
 
 ## When to escalate
 

@@ -24,11 +24,13 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
 - `pg_dump` prints a harmless warning about circular foreign keys on `continuous_agg` (TimescaleDB catalog); ignore it.
 - Use `pg_dump` 17 against a 17 server. On Windows the scripts fall back to `C:\Program Files\PostgreSQL\17\bin`; `backup.sh`/`restore.sh` honour `PG_BIN`.
 
-## Targets (RPO and RTO)
+## Targets (RPO and RTO) - proposed, waiting for the owner
 
-- **RPO (most data we can lose): 24 hours.** One backup per night; a restore returns the data to the time of that dump. Readings written after it are not in it. The collector buffer only holds readings that were never delivered, so it does not fill the gap.
-- **RTO (time to be running again from a backup): **target 4 hours** from the decision to restore to the system running again. Measured on the development test server (restore only, 2026-12-16): 54 s for a 28 MB dump holding 6 million readings, 3 s for a small database, plus 27 s to run the full verification. That is roughly 2 s per MB of dump; a much larger database is an estimate until the drill is run on it, so record the real `done in N s` at every drill.** Add the time to find the right dump, stop and start services and switch the databases over (about 15 minutes by hand); the restore itself is the part that grows with the database.
-- The off-machine copy has the same RPO. The newest copy must be younger than 36 hours; if it is older, treat the nightly job as failed.
+These numbers are a proposal by the orchestrator. They are not decided until the owner confirms them (see `docs/decisions.md`).
+
+- **RPO (most data we can lose): 24 hours (proposed).** One backup per night; a restore returns the data to the time of that dump. Readings written after it are not in it. The collector buffer only holds readings that were never delivered, so it does not fill the gap.
+- **RTO (time to be running again from a backup): 4 hours (proposed target).** From the decision to restore to the system running again. Measured on the development test server (restore only, 2026-12-16): 54 s for a 28 MB dump holding 6 million readings, 3 s for a small database, plus 27 s to run the full verification. That is roughly 2 s per MB of dump; a much larger database is an estimate until the drill is run on it, so record the real `done in N s` at every drill. Add the time to find the right dump, stop and start services and switch the databases over (about 15 minutes by hand).
+- **Stale-copy rule (proposed): the newest copy must be younger than 36 hours;** if it is older, treat the nightly job as failed.
 
 ## Second copy (off the database machine)
 
@@ -36,15 +38,18 @@ A backup on the same disk as the database is not a backup. Both scripts take an 
 
 ```powershell
 .\db\scripts\backup.ps1 -Dsn postgres://postgres@127.0.0.1:5432/ems_dev -Dir D:\Backups\ems -Keep 14 `
-    -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -CopyTo \\nas\ems-backup
+    -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -CopyTo \\nas\ems-backup\<server-name>
 ```
 
 ```sh
-db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backups/ems -k 14 -p /etc/ems/pgpass -c /mnt/nas/ems-backup
+db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backups/ems -k 14 -p /etc/ems/pgpass -c /mnt/nas/ems-backup/<server-name>
 ```
 
-- Order: dump -> `.sha256` -> local retention -> copy. The copy goes to `<name>.part`, its SHA-256 is recomputed and must equal the dump's, then it gets its real name; the `.sha256` file is copied and checked too. The same `Keep` retention is applied to the second location.
+- **The second location must already exist.** The scripts never create it, so an unmounted NAS cannot make them write to the local disk. If the folder is missing the script prints "second location not found - is the NAS mounted?" and exits 3.
+- **One NAS folder per server.** Give every database server its own folder, for example `\\nas\ems-backup\<server-name>`, so two servers' dumps and their retention never mix. (Create the folder once by hand.)
+- Order: dump -> `.sha256` -> local retention -> copy. Dump and `.sha256` are copied to `.part` names, the dump's SHA-256 is recomputed and must equal the original, then the checksum is renamed first and the dump last (a dump that is visible always has its checksum). The same `Keep` retention is applied to the second location. Leftover `.part` files of an interrupted earlier copy are deleted at the start of the copy step.
 - If the second location is missing, full, or the copy does not verify: an error line is printed, nothing partial is left there, and the exit code is **3**. The local backup is still good and kept. Exit 1 means the dump itself failed.
+- A warning is printed (the backup still succeeds) when the second location is on the same disk or volume as the first: that does not protect against a disk failure.
 - Nothing about the second location is secret: no password goes in the script or in the task. A share needs the account that runs the task to have write access to it (the SYSTEM account usually has none; use a service account).
 - Dumps hold all data in clear text: restrict who can read the second location as well.
 
@@ -57,9 +62,11 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
     -CopyTo \\nas\ems-backup -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -WhatIf
 ```
 
-Drop `-WhatIf` to register it. Defaults: task `QtecEMS-DB-Backup`, daily 02:00, `-Keep 14`, runs as SYSTEM. `-Time`, `-TaskName`, `-Keep` change those; `-RunAs <account>` runs it as another account (Windows asks for that account's password and Task Scheduler keeps it; the script never sees it).
+Drop `-WhatIf` to register it. The task points at the script in the folder you ran it from, so **install from a permanent folder** (for example `C:\QtecEMS\db\scripts`), never a temporary copy. Run it in an elevated PowerShell: `-WhatIf` does not check this, the real run fails with "access denied" if it is not elevated. Defaults: task `QtecEMS-DB-Backup`, daily 02:00, `-Keep 14`, runs as SYSTEM. `-Time`, `-TaskName`, `-Keep` change those; `-RunAs <account>` runs it as another account (Windows asks for that account's password and Task Scheduler keeps it; the script never sees it).
 
 - The script refuses a DSN that contains a password. The password comes from `-PasswordFile`: a one-line file that only the account running the task can read. Restrict it, for example `icacls C:\ProgramData\QtecEMS\pgpass.txt /inheritance:r /grant:r "SYSTEM:R" "BUILTIN\Administrators:F"`. The script warns if Everyone/Users can read the file.
+- The task is stopped after 2 hours (`ExecutionTimeLimit`); a dump or copy that takes longer is cut off and the task shows a failure. If the database ever needs more, change the limit in the installer.
+- The person who runs the restore drill needs read access to the password file too (or must supply the password another way); the file is restricted to the task account.
 - Check: `schtasks /Run /TN "QtecEMS-DB-Backup"` then `schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST` (Last Result must be 0; 3 means the second copy failed). Remove: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false`.
 - On Linux use a plain `crontab` line with `backup.sh` (with `-c` for the second copy).
 
@@ -81,6 +88,11 @@ Steps: verify the `.sha256` (skip: `-SkipChecksum` / `-C`) -> create `<Target>` 
 `--no-owner` means all objects belong to the restoring role; grant to `ems` afterwards if you restore under another role.
 The restore is always into a new database name; to replace production, stop the collector, restore under a new name, verify, then rename databases (`ALTER DATABASE ... RENAME`) or point the DSN at it.
 
+### If a restore fails
+
+- A half-restored database is left behind. Drop it (`DROP DATABASE <target>;`) or run again with `-Force`.
+- If the newest dump fails its checksum (`CHECKSUM MISMATCH`), do not use `-SkipChecksum`. Try the next older dump in the **second location**, then the local copy of the same dump, then the next older local one. Each older dump means more data lost (the RPO grows by a day). If none verifies, stop and escalate to the developer/owner.
+
 ## Restore drill (do quarterly, and after any TimescaleDB/PostgreSQL upgrade)
 
 Takes about 15 minutes plus the restore time. It never touches the live database. Needs the password file and a PostgreSQL 17 + TimescaleDB server with free disk of about 3x the dump size.
@@ -92,13 +104,13 @@ Takes about 15 minutes plus the restore time. It never touches the live database
        -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target ems_drill -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt
    ```
    It must print `checksum ok`, `schema_migrations version N ok` and `done in N s`. That number is the restore part of the RTO.
-3. Check that the numbers match the live database. The live database has moved on since last night, so compare the app schema (it hardly changes); stop the collector first if you also want the readings compared:
+3. Check that the numbers match the live database. The live database has moved on since last night, so compare the app schema (`-Scope app` leaves out the tables and columns that change every minute on a live system: alarm, alarm_transition, incident, user_session, login_attempt, and app_user.failed_count / locked_until). Stop the collector first if you also want the readings compared:
    ```powershell
    .\db\scripts\verify-restore.ps1 -SourceDsn postgres://postgres@127.0.0.1:5432/ems_dev `
        -RestoredDsn postgres://postgres@127.0.0.1:5432/ems_drill -Scope app -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt
    ```
-   It lists the row count of every app table (users, hierarchy_node, site_setting, library_item, report_run, audit_event and the rest) and ends with `OK: restored database matches the source`. A difference is expected only for rows written since the dump (audit events, sessions, login attempts, report runs from today): check the dates, and if anything older differs, stop and escalate. `-Scope all` also compares readings, energy, jobs and chunks and is meant for a source that is not changing. On Linux, run `psql -X -q -At -v scope=app -d <dsn> -f db/scripts/restore-facts.sql` on both databases and `diff` the output.
-4. Smoke-test: query `energy_1d` for yesterday on `ems_drill`; the last reading time must be close to the dump time.
+   It lists the row count of every app table and ends with `OK: restored database matches the source`. `audit_event` and `report_run` only grow, so on a live database they may differ for rows written after the dump. If one of them differs, check the dates: run `SELECT count(*), max(time) FROM app.audit_event;` on `ems_drill` (for `report_run` use `max(requested_at)`), then on the live database `SELECT count(*) FROM app.audit_event WHERE time <= '<that max time>';`. The two counts must be equal. Any other table differing is a problem: stop and escalate. `-Scope all` also compares readings, energy, jobs and chunks and is meant for a source that is not changing. On Linux, run `psql -X -q -At -v scope=app -d <dsn> -f db/scripts/restore-facts.sql` on both databases and `diff` the output.
+4. Smoke-test on `ems_drill`. The last reading must be close to the dump time: `SELECT max(time) FROM counter_reading;`. Yesterday's energy from `energy_1d`, with the time zone written out (`energy_1d` buckets are Asia/Karachi days): `SELECT bucket AT TIME ZONE 'Asia/Karachi' AS day, sum(energy) FROM energy_1d WHERE bucket >= (date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') - interval '1 day') AT TIME ZONE 'Asia/Karachi' AND bucket < date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi' GROUP BY 1;` (it should return one row with a plausible number; when the drill runs on the day after the dump, yesterday is the dump day itself).
 5. `DROP DATABASE ems_drill;` and record date, dump name, size, restore seconds and outcome in the drill log.
 
 ## Caveats
