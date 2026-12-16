@@ -1,4 +1,10 @@
-import { planNodeEnergy, type NodeEnergy, type NodeEnergyUnit } from '@qtech-ems/contracts';
+import {
+  coverageFromIds,
+  planNodeEnergy,
+  type MissingReason,
+  type NodeEnergy,
+  type NodeEnergyUnit,
+} from '@qtech-ems/contracts';
 import * as engine from '../engine';
 import * as history from '../history';
 import { mockHierarchy } from './hierarchy';
@@ -62,6 +68,13 @@ function nodeEnergy(q: URLSearchParams) {
   const retired = new Set(h.retired.map((d) => d.id));
   const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter(Boolean));
+  const byId = new Map(h.nodes.map((n) => [n.id, n]));
+  const nameOf = (id: string) => byId.get(id)?.name ?? id;
+  // like the API: a meter that has stopped answering is "communication lost", one that is online but recorded nothing "no data"
+  const reasonOf = (id: string): MissingReason => {
+    const d = byId.get(id)?.deviceId;
+    return d && engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data';
+  };
   const out: NodeEnergy = {
     siteId: filter.length > 0 ? null : h.siteId,
     tagKey,
@@ -87,6 +100,8 @@ function nodeEnergy(q: URLSearchParams) {
           a.unmeteredTotal !== null && a.total !== null && a.total > 0
             ? Math.round((a.unmeteredTotal / a.total) * 10000) / 100
             : null,
+        coverage: coverageFromIds(a.coverage, nameOf, reasonOf),
+        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf, reasonOf),
       };
     }),
     devices,

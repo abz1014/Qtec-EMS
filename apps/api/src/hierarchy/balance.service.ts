@@ -1,5 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import type {
+  MeterCoverage,
   BalanceBucket,
   BalanceQuality,
   BalanceSource,
@@ -7,6 +14,7 @@ import type {
   EnergyBalance,
 } from '@qtech-ems/contracts';
 import {
+  buildCoverage,
   counterKwhFactor,
   DEFAULT_BALANCE_TAG,
   HIERARCHY_NODE_ID_RE,
@@ -17,7 +25,10 @@ import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
+import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 import { HierarchyService } from './hierarchy.service';
+import { AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 
 export interface BalanceQuery {
   siteId?: string;
@@ -55,7 +66,12 @@ export class BalanceService {
     private readonly hierarchy: HierarchyService,
     private readonly repo: HierarchyRepository,
     private readonly history: HistoryRepository,
-  ) {}
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.thresholdMs = onlineThresholdMs(config);
+  }
+
+  private readonly thresholdMs: number;
 
   async balance(nodeId: string, q: BalanceQuery): Promise<EnergyBalance> {
     if (!HIERARCHY_NODE_ID_RE.test(nodeId)) throw new BadRequestException('invalid node id');
@@ -70,9 +86,9 @@ export class BalanceService {
       throw new BadRequestException(`"${node.kind}" nodes are not metered and cannot be balanced`);
     }
     // Retired (disabled) meters are never counted, past periods included (owner decision 2026-12-04).
-    const retired = new Set(
-      (await this.history.listDevices()).filter((d) => !d.enabled).map((d) => d.id),
-    );
+    const allDevices = await this.history.listDevices();
+    const retired = new Set(allDevices.filter((d) => !d.enabled).map((d) => d.id));
+    const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
     if (plan.children.length === 0) {
       // A node whose children are all gone or retired is a valid state, not a bad request: answer with
@@ -182,6 +198,51 @@ export class BalanceService {
       };
     });
 
+    // Period-level coverage: a source is missing when it has no data in any bucket of the period.
+    const sources = [
+      ...(plan.incomer ? [plan.incomer] : []),
+      ...plan.children.filter((c) => c.kind !== 'unmeasured'),
+    ];
+    // One entry per meter (device): a child made of several meters counts each of them.
+    const hasData = (d: string) => [...(perDevice.get(d)?.values() ?? [])].some((c) => c !== null);
+    const meters = new Map<string, string>();
+    for (const s of sources) {
+      for (const d of s.deviceIds) {
+        if (!meters.has(d))
+          meters.set(d, s.deviceIds.length === 1 ? s.name : (deviceName.get(d) ?? d));
+      }
+    }
+    const lacking = [...meters.keys()].filter((d) => !hasData(d));
+    const reasons = await missingReasons(this.history, lacking, new Date(), this.thresholdMs);
+    const coverage: MeterCoverage | null =
+      meters.size === 0
+        ? null
+        : buildCoverage(
+            [...meters].map(([d, name]) => ({
+              id: d,
+              name,
+              hasData: hasData(d),
+              reason: reasons.get(d) ?? null,
+            })),
+          );
+    const summary = summarize(series);
+    if (coverage && coverage.missing.length > 0) {
+      // OD-11 at the period level (like the node-energy planner): the sums of the meters with data over the whole
+      // period, and the remainder as a dash; the buckets themselves keep their own residual and quality
+      const total = (f: (b: BalanceBucket) => number | null) => {
+        const v = series.map(f).filter((x): x is number => x !== null);
+        return v.length
+          ? round(
+              v.reduce((a, x) => a + x, 0),
+              3,
+            )
+          : null;
+      };
+      summary.incomerKwh = total((b) => b.incomerKwh);
+      summary.childrenKwh = total((b) => b.childrenKwh);
+      summary.residualKwh = null;
+      summary.residualPct = null;
+    }
     return {
       siteId,
       nodeId,
@@ -192,7 +253,8 @@ export class BalanceService {
       incomer: plan.incomer,
       children: plan.children,
       series,
-      summary: summarize(series),
+      summary,
+      coverage,
       warnings,
     };
   }

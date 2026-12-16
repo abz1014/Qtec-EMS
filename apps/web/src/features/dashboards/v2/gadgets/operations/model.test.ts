@@ -310,6 +310,35 @@ describe('energy balance', () => {
     expect(m.incomerName).toBe('Main Incomer');
     expect([m.incomerKwh, m.childrenKwh, m.lossKwh, m.lossPctTotal]).toEqual([2000, 1910, 90, 4.5]);
   });
+  it('B-2: a meter without data makes the difference a dash and carries the coverage', () => {
+    const coverage = {
+      expected: 4,
+      withData: 3,
+      missing: [{ name: 'Meter B', reason: 'communication_lost' as const }],
+    };
+    const m = buildBalance(
+      bal({ coverage, summary: { ...bal().summary, residualKwh: null, residualPct: null } }),
+    );
+    expect(m.lossKwh).toBeNull();
+    expect(m.coverage).toEqual(coverage);
+    // an area row never shows the inflated difference (area 100 - sum 60 = 40 would be wrong)
+    const area = bal({
+      coverage,
+      children: [{ nodeId: 'x', name: 'x', kind: 'meter', deviceIds: ['m2'] }],
+      summary: {
+        incomerKwh: 100,
+        childrenKwh: 60,
+        residualKwh: null,
+        residualPct: null,
+        coveredBuckets: 1,
+        totalBuckets: 1,
+        quality: 'partial',
+      },
+    });
+    const r = areaRow({ nodeId: 'a', name: 'Area A', deviceIds: ['m2', 'm3'] }, area, 1000);
+    expect(r.diffKwh).toBeNull();
+    expect(r.coverage).toEqual(coverage);
+  });
   it('a missing bucket stays a gap, not a zero', () => {
     const m = buildBalance(bal({ series: [bucket(0, 1000, null, [null, null])] }));
     expect(m.children).toEqual([null]);

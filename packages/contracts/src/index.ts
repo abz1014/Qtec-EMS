@@ -19,6 +19,7 @@ export * from "./auth";
 export * from "./users";
 export * from "./settings";
 export * from "./nodeEnergy";
+export * from "./coverage";
 export * from "./report";
 export * from "./alarmApi";
 export * from "./gadgets";
