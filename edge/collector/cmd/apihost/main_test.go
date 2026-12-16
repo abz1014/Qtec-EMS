@@ -187,6 +187,8 @@ func TestStopClosesStdinAndWaitsForCleanExit(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Contains(t, out.String(), "fake-api closed cleanly", "Stop waited for the API to finish by itself")
 	assert.Contains(t, out.String(), "EXIT=1")
+	assert.Contains(t, out.String(), "api process ended")
+	assert.Contains(t, out.String(), "exit_code", "the log names the exit code of the API")
 	assert.EqualValues(t, -1, exitCode.Load(), "a requested stop is not a failure exit")
 }
 

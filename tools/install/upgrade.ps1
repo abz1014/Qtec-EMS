@@ -70,6 +70,8 @@ try {
     $ReleaseDir = (Resolve-Path -LiteralPath $ReleaseDir).Path
     $Root = [IO.Path]::GetFullPath($InstallRoot)
     Write-Host "Q-Tech EMS upgrade  (WhatIf=$WhatIfPreference)   Release: $ReleaseDir   Install root: $Root"
+    # VERSION.json is readable by everyone: when it is missing there is no install here (nothing is created or checked)
+    if ((Get-PathState (Join-Path $Root 'VERSION.json')) -ne 'present') { throw "not an installed EMS (no VERSION.json in $Root): run install.ps1 first" }
     Write-Head 'Folders'
     if ($WhatIfPreference -and -not (Test-Elevated)) {
         Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
@@ -87,16 +89,18 @@ try {
     if ($bad.Count -gt 0) { throw ("release folder is incomplete or changed:`n    " + ($bad -join "`n    ")) }
     $envFile = Join-Path $Root 'config\api.env'
     $pwFile = Join-Path $Root 'secrets\db-password.txt'
-    foreach ($f in (Join-Path $Root 'VERSION.json'), $envFile, $pwFile) {
-        # config and secrets are readable by SYSTEM and Administrators only: Test-Path says "no" for anyone else
-        if (-not (Test-Path -LiteralPath $f)) {
-            if ($WhatIfPreference -and -not (Test-Elevated)) { Write-Warn "cannot see ${f}: this preview needs an elevated PowerShell to read the settings; using defaults" ; continue }
-            throw "not an installed EMS (missing $f): run install.ps1 first"
+    foreach ($f in $envFile, $pwFile) {
+        # config and secrets are readable by SYSTEM and Administrators only
+        $st = Get-PathState $f
+        if ($st -eq 'denied') {
+            if ($WhatIfPreference) { Write-Warn "cannot see ${f}: this preview needs an elevated PowerShell to read the settings; using defaults"; continue }
+            throw "cannot look at ${f}: run in an elevated (Administrator) PowerShell"
         }
+        if ($st -eq 'absent') { throw "not an installed EMS (missing $f): run install.ps1 first" }
     }
     $old = if (Test-Path -LiteralPath (Join-Path $Root 'VERSION.json')) { Get-ReleaseInfo $Root } else { [pscustomobject]@{ version = '(unknown)' } }
     Write-Info "installed: $($old.version)   new: $($new.version)"
-    $settings = if (Test-Path -LiteralPath $envFile) { Read-EnvFile $envFile } else { [ordered]@{ DATABASE_URL = 'postgres://<db-user>@127.0.0.1:5432/<db>' } }
+    $settings = if ((Get-PathState $envFile) -eq 'present') { Read-EnvFile $envFile } else { [ordered]@{ DATABASE_URL = 'postgres://<db-user>@127.0.0.1:5432/<db>' } }
     $dsn = $settings['DATABASE_URL']
     if (-not $dsn) { throw "DATABASE_URL missing in $envFile" }
     $apiPort = if ($settings['API_PORT']) { $settings['API_PORT'] } else { '3000' }
@@ -119,7 +123,7 @@ try {
     # ------------------------------------------------------------------ backup
     Write-Head 'Backup'
     $backup = Join-Path $Root 'db\scripts\backup.ps1'
-    if ($WhatIfPreference -and -not (Test-Path -LiteralPath $pwFile)) { $pwFile = '<secrets\db-password.txt>' }
+    if ($WhatIfPreference -and (Get-PathState $pwFile) -ne 'present') { $pwFile = '<secrets\db-password.txt>' }
     Invoke-Act "back up the database into $BackupDir (db\scripts\backup.ps1)" {
         $a = @{ Dsn = $dsn; Dir = $BackupDir; Keep = $KeepBackups; PasswordFile = $pwFile }
         if ($CopyTo) { $a.CopyTo = $CopyTo }

@@ -64,8 +64,11 @@ On the site PC:
 5. A release folder. On a build PC with git, Go, Node.js 22 and pnpm:
 
    ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass    # only for this PowerShell window, if scripts are blocked
    .\tools\install\build-release.ps1 -OutDir D:\Releases\ems-<date>
    ```
+
+   The same `Set-ExecutionPolicy -Scope Process Bypass` line may be needed in the Administrator PowerShell on the site PC before `install.ps1`. It changes nothing outside that window.
 
    Copy that folder to the site PC (USB or share). It contains `VERSION.json` and `SHA256SUMS`; the installer refuses a folder that is incomplete or changed.
 6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.

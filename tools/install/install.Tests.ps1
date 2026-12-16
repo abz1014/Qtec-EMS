@@ -385,3 +385,85 @@ Describe 'hashing, health address and SQL safety' {
         $script:QuietSql | Should Match "log_min_error_statement = 'panic'"
     }
 }
+
+Describe 'round 4: ems-cli arguments, unreadable private files, missing install' {
+    $here = $PSScriptRoot
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-r4-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $base = (Get-Item -LiteralPath $base).FullName
+    $elevated = Test-Elevated
+
+    function New-FakeRelease([string]$Dir) {
+        foreach ($p in 'bin', 'api\dist', 'web', 'db\migrations', 'db\scripts', 'templates') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $Dir $p) }
+        foreach ($f in 'bin\collector.exe', 'bin\apihost.exe', 'api\dist\main.js', 'api\package.json', 'web\index.html', 'db\migrations\0001.sql', 'db\scripts\apply-migrations.ps1', 'db\scripts\backup.ps1', 'templates\t.yaml') { Set-Content -LiteralPath (Join-Path $Dir $f) -Value 'x' }
+        Set-Content -LiteralPath (Join-Path $Dir 'VERSION.json') -Value '{"version":"9.9.9","commit":"t","built":"2026-01-01T00:00:00Z","node":">=22"}'
+        $lines = foreach ($f in Get-ChildItem -LiteralPath $Dir -Recurse -File | Sort-Object FullName) {
+            $r = $f.FullName.Substring($Dir.Length).TrimStart('\'); if ($r -eq 'SHA256SUMS') { continue }
+            '{0}  {1}' -f (Get-Sha256Hex $f.FullName), $r
+        }
+        [IO.File]::WriteAllText((Join-Path $Dir 'SHA256SUMS'), (($lines -join "`n") + "`n"))
+    }
+    function Lock-ToSystem([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail }
+    function Unlock-Dir([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/grant', "*${me}:(OI)(CI)F") }
+
+    It 'B1: the documented ems-cli command line reaches node as typed (InstallRoot is not positional)' {
+        $r = Join-Path $base 'cli'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $cli = Join-Path $r 'bin\ems-cli.ps1'
+        # the exact line of the docs
+        $o = & powershell.exe -NoProfile -Command "& '$cli' users add alice --role admin" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+        # the "Next" line of the installer summary, with <name> filled in
+        $src = [IO.File]::ReadAllText((Join-Path $here 'install.ps1'))
+        $src | Should Match 'users add <name> --role admin'
+        $o2 = & powershell.exe -NoProfile -Command "& '$cli' users add bob --role admin" 2>&1 | Out-String
+        $o2 | Should Match 'ARGS=users\|add\|bob\|--role\|admin'
+        # an explicit -InstallRoot still works
+        $o3 = & powershell.exe -NoProfile -Command "& '$cli' -InstallRoot '$r' users list" 2>&1 | Out-String
+        $o3 | Should Match 'ARGS=users\|list'
+    }
+    It 'S1: a private file this account cannot see is reported as denied, not as an error' {
+        $d = Join-Path $base 'sec'
+        $null = New-Item -ItemType Directory -Force -Path $d
+        Set-Content -LiteralPath (Join-Path $d 'db-password.txt') -Value 'x'
+        Get-PathState (Join-Path $d 'db-password.txt') | Should Be 'present'
+        Get-PathState (Join-Path $d 'nope.txt') | Should Be 'absent'
+        Lock-ToSystem $d
+        try {
+            Get-PathState (Join-Path $d 'db-password.txt') | Should Be 'denied'     # exists, but cannot be read
+        } finally { Unlock-Dir $d }
+    }
+    It 'S1: upgrade.ps1 -WhatIf without elevation on an install it cannot read warns instead of stopping with "Access is denied"' {
+        if ($elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $rel = Join-Path $base 'rel'; New-FakeRelease $rel
+        $r = Join-Path $base 'root1'
+        foreach ($d in 'config', 'secrets') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $rel 'VERSION.json') -Destination (Join-Path $r 'VERSION.json')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'x'
+        Lock-ToSystem (Join-Path $r 'config'); Lock-ToSystem (Join-Path $r 'secrets')
+        try {
+            $o = & powershell.exe -NoProfile -File (Join-Path $here 'upgrade.ps1') -ReleaseDir $rel -InstallRoot $r -BackupDir (Join-Path $base 'bk') -WhatIf 2>&1 | Out-String
+            $LASTEXITCODE | Should Be 0
+            $o | Should Match 'needs an elevated PowerShell'
+            $o | Should Not Match 'Access is denied'
+        } finally { Unlock-Dir (Join-Path $r 'config'); Unlock-Dir (Join-Path $r 'secrets') }
+    }
+    It 'S2: upgrade.ps1 -WhatIf on a folder with no install says "not an installed EMS" and stops' {
+        $rel = Join-Path $base 'rel2'; New-FakeRelease $rel
+        $r = Join-Path $base 'empty-root'
+        $null = New-Item -ItemType Directory -Force -Path $r
+        $o = & powershell.exe -NoProfile -File (Join-Path $here 'upgrade.ps1') -ReleaseDir $rel -InstallRoot $r -BackupDir (Join-Path $base 'bk') -WhatIf 2>&1 | Out-String
+        $LASTEXITCODE | Should Not Be 0
+        $o | Should Match 'not an installed EMS'
+        $o | Should Not Match 'Checks\s+ok'
+        @(Get-ChildItem -LiteralPath $r -Force).Count | Should Be 0
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}

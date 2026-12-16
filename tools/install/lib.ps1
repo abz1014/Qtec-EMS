@@ -252,14 +252,62 @@ function Get-ServiceImagePath([string]$Name) {
     return "$((Get-ItemProperty $k).ImagePath)" -replace '"', ''
 }
 
-# Stops the EMS services that are running (collector first, then the API). Safe to call again.
+# Stops the EMS services that are running (collector first, then the API). Safe to call again. In a -WhatIf preview the
+# services keep running, so each stop is announced once only.
+$script:StopAnnounced = @{}
 function Stop-EmsServices {
     foreach ($n in @($script:CollectorService, $script:ApiService)) {
         $s = Get-Service -Name $n -ErrorAction SilentlyContinue
         if ($s -and $s.Status -ne 'Stopped') {
-            Invoke-Act "stop service $n (the API needs up to about 40 s to finish)" { Stop-ServiceWait $n 90 }
+            if ($WhatIfPreference -and $script:StopAnnounced[$n]) { continue }
+            $script:StopAnnounced[$n] = $true
+            $note = if ($n -eq $script:ApiService) { ' (it can take up to about 40 s to finish)' } else { '' }
+            Invoke-Act "stop service $n$note" { Stop-ServiceWait $n 90 }
         }
     }
+}
+
+# Does a path exist and can this account read it? Returns 'present', 'absent' or 'denied' (never an error).
+# On a private folder this account cannot look into, a missing file also comes back as "access denied" from Windows,
+# and an existing file may be visible but not readable: both are 'denied'. (Test-Path under -ErrorAction Stop turns
+# these into a bare "Access is denied" error.)
+function Get-PathState([string]$Path) {
+    try {
+        $a = [IO.File]::GetAttributes($Path)
+        if (-not ($a -band [IO.FileAttributes]::Directory)) {
+            $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+            $fs.Dispose()
+        }
+        return 'present'
+    }
+    catch [IO.FileNotFoundException] { return 'absent' }
+    catch [IO.DirectoryNotFoundException] { return 'absent' }
+    catch { return 'denied' }
+}
+
+# Get-NetTCPConnection loads the NetTCPIP module, which prints "New Alias" lines under -WhatIf. Load it quietly.
+function Import-NetTcpModule {
+    # loading a module is not a change of the PC; the module creates its aliases under the session preference
+    $saved = $global:WhatIfPreference
+    try { $global:WhatIfPreference = $false; Import-Module NetTCPIP -Global -ErrorAction SilentlyContinue }
+    finally { $global:WhatIfPreference = $saved }
+}
+
+# Runs collector.exe validate on a site.yaml BEFORE anything changes. The file points templates_dir at the install
+# folder, which does not hold the templates yet on a fresh install, so a temporary copy of the file points it at
+# the release's templates folder. The copy has no password in it (only the path of the password file).
+function Test-CollectorConfig {
+    param([string]$Release, [string]$Config)
+    $exe = Join-Path $Release 'bin\collector.exe'
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("site-check-{0}.yaml" -f [guid]::NewGuid().ToString('N'))
+    try {
+        $text = [IO.File]::ReadAllText($Config)
+        $tpl = (Join-Path $Release 'templates').Replace('\', '/')
+        $text = [regex]::Replace($text, '(?m)^(\s*templates_dir\s*:).*$', ('${1} "' + $tpl + '"'))
+        [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+        $v = Invoke-Native $exe @('validate', '-config', $tmp)
+        if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $($v.Out)" }
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 }
 
 function Stop-ServiceWait([string]$Name, [int]$Seconds) {

@@ -33,7 +33,7 @@ The collector (`edge/collector`) connects to PostgreSQL with pgx, using the
 database:
   host: db.example.internal     # must be a name in the server certificate
   sslmode: verify-full
-  sslrootcert: C:/ProgramData/QtechEMS/db-ca.pem
+  sslrootcert: C:/ProgramData/QtecEMS/db-ca.pem
 ```
 
 3. Start the collector. The password is still read from `password_env` /

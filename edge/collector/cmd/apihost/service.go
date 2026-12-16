@@ -88,6 +88,11 @@ func (p *program) Start(service.Service) error {
 	go func() {
 		defer close(done)
 		err := cmd.Wait()
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		p.log.Info("api process ended", "pid", cmd.Process.Pid, "exit_code", code)
 		p.mu.Lock()
 		stopping := p.stopping
 		p.mu.Unlock()

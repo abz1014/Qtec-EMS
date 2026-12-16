@@ -11,6 +11,8 @@
 .EXAMPLE
   .\ems-cli.ps1 users add alice --role admin
 #>
+# -InstallRoot is NOT positional: "ems-cli.ps1 users add alice --role admin" must reach node as typed.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$InstallRoot = (Split-Path -Parent $PSScriptRoot),
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs

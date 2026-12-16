@@ -32,6 +32,26 @@
   Application database name (required: the repo fixes no production name).
 .PARAMETER DbUser
   Application database login (created if missing). Default: ems.
+.PARAMETER PgHost
+  PostgreSQL server address. Default: 127.0.0.1.
+.PARAMETER PgPort
+  PostgreSQL server port. Default: 5432.
+.PARAMETER AdminUser
+  PostgreSQL superuser used to create the login role and the database. Default: postgres. It must be a superuser:
+  setting the role password with statement logging switched off needs one.
+.PARAMETER AdminPasswordFile
+  A file whose first line is the password of -AdminUser. Without it the script asks (hidden). Not used with -SkipDatabase.
+.PARAMETER DbPasswordFile
+  A file whose first line is the password for the application login (-DbUser). Without it the script asks (hidden), unless
+  a password is already stored in secrets\db-password.txt from an earlier run (it is then kept). If the login already
+  exists, giving a password CHANGES the password of that login.
+.PARAMETER NodePath
+  Full path of node.exe (Node.js 22 or newer) for the API service. Default: the node.exe found on PATH.
+.PARAMETER ApiPort
+  TCP port of the API (web app and REST). Default: 3000. Only used when config\api.env is first written: an existing
+  api.env is kept, edit it to change the port later (the script warns if the two differ).
+.PARAMETER KeepBackups
+  How many database backups to keep in -BackupDir. Default: 14.
 .PARAMETER CollectorConfig
   A finished site.yaml for this site (meters). Copied to <InstallRoot>\config\site.yaml and checked with
   "collector.exe validate". Without it the collector files are installed but the collector service is not.
@@ -142,11 +162,16 @@ try {
 
     $apiSvc = Get-Service -Name $script:ApiService -ErrorAction SilentlyContinue
     if (-not $apiSvc -and -not $SkipServices) {
+        Import-NetTcpModule
         $busy = Get-NetTCPConnection -LocalPort $ApiPort -State Listen -ErrorAction SilentlyContinue
         if ($busy) { throw "TCP port $ApiPort is already used by another program; choose another with -ApiPort" }
         Write-Info "API port $ApiPort is free"
     }
-    if ($CollectorConfig -and -not (Test-Path -LiteralPath $CollectorConfig)) { throw "collector config not found: $CollectorConfig" }
+    if ($CollectorConfig) {
+        if (-not (Test-Path -LiteralPath $CollectorConfig)) { throw "collector config not found: $CollectorConfig" }
+        Test-CollectorConfig $ReleaseDir (Resolve-Path -LiteralPath $CollectorConfig).Path   # a bad site.yaml fails here, before anything changes
+        Write-Info 'collector config is valid (collector.exe validate)'
+    }
     Set-Result 'Prerequisites' 'ok'
 
     # ----------------------------------------------------------------- Database
@@ -185,18 +210,23 @@ try {
         }
 
         # application password: given now, or already stored from an earlier run
-        $haveStored = Test-Path -LiteralPath $secretFile
+        $uq = ConvertTo-SqlIdent $DbUser
+        $roleExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_roles WHERE rolname=$(ConvertTo-SqlLiteral $DbUser);") -eq '1'
+        $secState = Get-PathState $secretFile
+        if ($secState -eq 'denied') {
+            if (-not $WhatIfPreference) { throw "cannot look at ${secretFile}: this account has no access. Run in an elevated (Administrator) PowerShell." }
+            Write-Warn "cannot look at ${secretFile}: a preview needs an elevated PowerShell to see whether a password is stored; assuming none"
+        }
+        $haveStored = ($secState -eq 'present')
         if ($WhatIfPreference -and -not $DbPasswordFile -and -not $haveStored) {
             $dbPw = 'whatif-placeholder'   # -WhatIf does not ask for the application password
         } elseif ($DbPasswordFile -or -not $haveStored) {
-            $dbPw = Read-SecretValue $DbPasswordFile "Password for the new database login '$DbUser' (hidden)"
+            $ask = if ($roleExists) { "NEW password for the EXISTING database login '$DbUser' (this changes its password) (hidden)" } else { "Password for the new database login '$DbUser' (hidden)" }
+            $dbPw = Read-SecretValue $DbPasswordFile $ask
         } else {
             $dbPw = Read-SecretValue $secretFile ''
             Write-Info "using the stored password of $DbUser (secrets\db-password.txt)"
         }
-
-        $uq = ConvertTo-SqlIdent $DbUser
-        $roleExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_roles WHERE rolname=$(ConvertTo-SqlLiteral $DbUser);") -eq '1'
         if (-not $roleExists) {
             Invoke-Act "create login role $DbUser" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
@@ -232,6 +262,8 @@ GRANT ems_app_rw TO $uq;
             Invoke-Act "ensure the timescaledb extension exists in $DbName" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql 'CREATE EXTENSION IF NOT EXISTS timescaledb;'
             }
+        } else {
+            Write-Host "  [WHATIF] would: create the timescaledb extension in $DbName (after the database exists)" -ForegroundColor Yellow
         }
 
         # store the application password for the services (and later upgrades)
@@ -272,20 +304,25 @@ GRANT ems_app_rw TO $uq;
         WEB_DIST     = (Join-Path $Root 'web')
     }
     foreach ($k in $ApiSettings.Keys) { $settings[$k] = "$($ApiSettings[$k])" }
-    if (-not (Test-Path $envFile)) {
+    $envState = Get-PathState $envFile
+    if ($envState -eq 'absent') {
         Invoke-Act "write $envFile (no password in it)" {
             Write-Utf8NoBom $envFile (ConvertTo-EnvFileText $settings "Q-Tech EMS API settings (read by apihost). No password here: it is in secrets\db-password.txt.`nEdit and restart the service $($script:ApiService).")
             Set-InstallAcl $envFile 'Private'; Set-AdminOwner $envFile
         }
+    } elseif ($envState -eq 'denied') {
+        Write-Warn "cannot look at ${envFile} (needs an elevated PowerShell); assuming it exists and is kept"
     } else {
         Write-Info "$envFile exists: kept (delete it and run again to regenerate)"
         $cur = Read-EnvFile $envFile
         if ($cur['DATABASE_URL'] -and $cur['DATABASE_URL'] -ne $settings['DATABASE_URL']) { Write-Warn "DATABASE_URL in api.env differs from the parameters of this run; api.env was not changed" }
+        $curPort = if ($cur['API_PORT']) { $cur['API_PORT'] } else { '3000' }
+        if ($PSBoundParameters.ContainsKey('ApiPort') -and "$ApiPort" -ne $curPort) { Write-Warn "-ApiPort $ApiPort is ignored: api.env keeps API_PORT=$curPort. Edit api.env and restart $($script:ApiService) to change the port." }
     }
     $siteYaml = Join-Path $Root 'config\site.yaml'
     if ($CollectorConfig) {
         $src = (Resolve-Path -LiteralPath $CollectorConfig).Path
-        if (-not (Test-Path $siteYaml) -or (-not (Test-SameFile $src $siteYaml))) {
+        if ((Get-PathState $siteYaml) -ne 'present' -or (-not (Test-SameFile $src $siteYaml))) {
             Invoke-Act "copy the collector config to $siteYaml" { Copy-Item -LiteralPath $src -Destination $siteYaml -Force; Set-InstallAcl $siteYaml 'Private'; Set-AdminOwner $siteYaml }
         }
     }
@@ -297,7 +334,7 @@ GRANT ems_app_rw TO $uq;
     } else {
         Write-Head 'Services'
         if (-not $WhatIfPreference -and -not (Test-Path $secretFile)) { throw "$secretFile is missing: run without -SkipDatabase first or create it" }
-        $haveSite = (Test-Path $siteYaml) -or [bool]$CollectorConfig
+        $haveSite = ((Get-PathState $siteYaml) -ne 'absent') -or [bool]$CollectorConfig
         if ($WhatIfPreference) {
             Write-Host "  [WHATIF] would: register $($script:ApiService) (apihost.exe) and start it" -ForegroundColor Yellow
             if ($haveSite) { Write-Host "  [WHATIF] would: register $($script:CollectorService) and start it" -ForegroundColor Yellow }
@@ -310,7 +347,7 @@ GRANT ems_app_rw TO $uq;
                     $s = Get-Service -Name $n -ErrorAction SilentlyContinue
                     if ($s -and $s.Status -ne 'Running') { Invoke-Act "start service $n" { Start-Service -Name $n } }
                 }
-                $live = if (Test-Path $envFile) { Read-EnvFile $envFile } else { $settings }
+                $live = if ((Get-PathState $envFile) -eq 'present') { Read-EnvFile $envFile } else { $settings }
                 $healthUrl = Get-ApiHealthUrl $live "$ApiPort"
                 $okApi = Wait-HttpOk $healthUrl 90
                 Write-Info "API health: $(if ($okApi) { 'ok' } else { 'NOT OK (see logs\api.log)' })"
@@ -334,7 +371,7 @@ GRANT ems_app_rw TO $uq;
     elseif ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
     else {
         Write-Host "  Install root : $Root"
-        Write-Host "  Web + API    : $((Get-ApiHealthUrl $(if (Test-Path $envFile) { Read-EnvFile $envFile } else { $settings }) "$ApiPort") -replace '/api/v1/health$', '/')   (health: /api/v1/health)"
+        Write-Host "  Web + API    : $((Get-ApiHealthUrl $(if ((Get-PathState $envFile) -eq 'present') { Read-EnvFile $envFile } else { $settings }) "$ApiPort") -replace '/api/v1/health$', '/')   (health: /api/v1/health)"
         Write-Host ('  Next         : create the first administrator:  & "{0}" users add <name> --role admin' -f (Join-Path $Root 'bin\ems-cli.ps1'))
         Write-Host '                 then follow docs\ops\install.md (backup task, meters, remote access).'
     }
