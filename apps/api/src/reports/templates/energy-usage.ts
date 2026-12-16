@@ -78,6 +78,8 @@ export const ENERGY_TAG = 'e_act_del';
 export type CostTile =
   | { state: 'value'; total: number; note: string }
   | { state: 'unset' }
+  /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
+  | { state: 'notCounted' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
   /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
@@ -344,11 +346,13 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'unset'
-              ? 'Set tariff in Setup'
-              : cost.state === 'error'
-                ? 'Cost not available right now'
-                : 'Not available for unassigned meters',
+            cost.state === 'notCounted'
+              ? RETIRED_NOT_COUNTED
+              : cost.state === 'unset'
+                ? 'Set tariff in Setup'
+                : cost.state === 'error'
+                  ? 'Cost not available right now'
+                  : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -358,8 +362,14 @@ export function energyModelOf(
     },
   ];
 
+  // "Retired meter: not counted" is shown whether or not the quality notes are on (as in Demand and Data Health)
+  const retiredNotes = i.scope.sources
+    .filter((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    .map((s) => `${s.label}: ${RETIRED_NOT_COUNTED}.`)
+    .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
   ];
@@ -434,6 +444,13 @@ async function costTile(
     );
     if (c.configured && c.totals.total !== null)
       return { state: 'value', total: c.totals.total, note: '' };
+    // a tariff is set but the only meters were retired before the period: not "Set tariff"
+    if (
+      c.configured &&
+      scope.sources.length > 0 &&
+      scope.sources.every((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    )
+      return { state: 'notCounted' };
     return { state: 'unset' };
   } catch (e) {
     // A run that was stopped stays stopped; a cost that cannot be read says so.

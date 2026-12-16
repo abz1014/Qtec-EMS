@@ -268,6 +268,54 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
       expect(notes).not.toMatch(/own history|own data|no analog data/);
     });
 
+    it('CO2: the retired meter is never listed as missing (no "The total is partial" note)', async () => {
+      const notes = await report('co2');
+      expect(notes).toContain('Retired meter: not counted in totals');
+      expect(notes).not.toMatch(/total is partial|0 of 1 meter/);
+    });
+
+    it('Energy Usage with the quality notes off still says "not counted", and the cost tile does not ask for a tariff', async () => {
+      // a tariff IS set (energy rates only, so a period with no energy has no cost to show)
+      const tariff = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/cost/tariff',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          schemaVersion: 1,
+          currency: 'PKR',
+          peakWindows: [{ startHour: 18, endHour: 22 }],
+          peakRatePerKwh: 41,
+          offPeakRatePerKwh: 32,
+          mdiRatePerKw: null,
+          fixedChargePerMonth: null,
+        }),
+      });
+      expect(tariff.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/reports/preview',
+        headers: { 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          template: 'energy_usage',
+          includeQuality: false,
+          sources: [{ kind: 'device', id: 'm-hr' }],
+          period: 'custom',
+          from: FROM,
+          to: TO,
+          rollup: 'day',
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+      const doc = res.json() as {
+        notes: string[];
+        kpis: { label: string; note?: string }[];
+      };
+      expect(doc.notes).toContain('Hr: Retired meter: not counted in totals.');
+      const cost = doc.kpis.find((k) => k.label === 'Energy cost');
+      expect(cost?.note).toBe('Retired meter: not counted in totals');
+      expect(cost?.note).not.toMatch(/tariff/i);
+    });
+
     it('a retired meter with no date keeps the old wording (own history shown)', async () => {
       const notes = await report('energy_usage', { sources: [{ kind: 'device', id: 'm-nodate' }] });
       expect(notes).not.toContain('not counted in totals');
