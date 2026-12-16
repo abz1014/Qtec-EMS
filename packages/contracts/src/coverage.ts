@@ -8,6 +8,8 @@
 export type MissingReason = "communication_lost" | "no_data";
 
 export interface MissingMeter {
+  /** The meter's own id (node or device id); used to count and match a meter once. */
+  id?: string;
   name: string;
   /** null when the reason is not known. */
   reason: MissingReason | null;
@@ -22,6 +24,7 @@ export interface MeterCoverage {
 }
 
 export interface CoverageMeter {
+  id?: string;
   name: string;
   hasData: boolean;
   /** Retired meters are skipped: neither expected nor missing. */
@@ -39,7 +42,7 @@ export function buildCoverage(meters: readonly CoverageMeter[]): MeterCoverage {
   const live = meters.filter((m) => !m.retired);
   const missing = live
     .filter((m) => !m.hasData)
-    .map((m) => ({ name: m.name, reason: m.reason ?? null }));
+    .map((m) => ({ ...(m.id !== undefined ? { id: m.id } : {}), name: m.name, reason: m.reason ?? null }));
   return { expected: live.length, withData: live.length - missing.length, missing };
 }
 
@@ -52,16 +55,19 @@ export function combineCoverage(
 ): MeterCoverage | null {
   const live = parts.filter((p): p is MeterCoverage => !!p && p.expected > 0);
   if (live.length === 0) return null;
+  // A meter is matched by its id (names can repeat); without an id the name is the key.
+  const keyOf = (m: MissingMeter) => m.id ?? `name:${m.name}`;
   const seen = new Set<string>();
   const missing: MissingMeter[] = [];
   for (const m of live.flatMap((p) => p.missing)) {
-    if (seen.has(m.name)) continue;
-    seen.add(m.name);
+    if (seen.has(keyOf(m))) continue;
+    seen.add(keyOf(m));
     missing.push(m);
   }
   const expected = live.reduce((a, p) => a + p.expected, 0);
-  const withData = live.reduce((a, p) => a + p.withData, 0);
-  return { expected, withData, missing };
+  // the parts are disjoint sets of meters (children of one node), so expected adds up; a meter listed twice
+  // as missing is counted once
+  return { expected, withData: expected - missing.length, missing };
 }
 
 /** True when at least one expected meter has no data. */
@@ -84,6 +90,7 @@ export function coverageFromIds(
   const gone = new Set(ids.missing);
   return buildCoverage(
     ids.expected.map((id) => ({
+      id,
       name: nameOf(id),
       hasData: !gone.has(id),
       reason: gone.has(id) ? reasonOf(id) : null,

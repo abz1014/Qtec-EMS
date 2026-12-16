@@ -177,7 +177,7 @@ describe('BalanceService numbers', () => {
     expect(noInc.summary).toMatchObject({ quality: 'missing', coveredBuckets: 0, totalBuckets: 1 });
   });
 
-  it('B-2: a child without data gives a dash remainder and a coverage note, never an inflated number', async () => {
+  it('B-2: a child without data gives a dash summary remainder and a coverage note, never an inflated number', async () => {
     // d-m has no data; the incomer is 100 and the other children 90, so the old remainder would have been 10
     const now = Date.now();
     const good = (device_id: string) => ({
@@ -188,13 +188,17 @@ describe('BalanceService numbers', () => {
     });
     const rows = [rec(1, T0, 100_000), rec(2, T0, 40_000), rec(3, T0, 25_000), rec(4, T0, 25_000)];
     const r = await make(rows, () => 'Wh', [], [good('d-inc'), good('d-m')]).balance('plant', q);
-    expect(r.series[0]).toMatchObject({ childrenKwh: 90, residualKwh: null, residualPct: null });
+    // the bucket keeps its own residual (unchanged); the period summary has the sums and a dash remainder
+    expect(r.series[0]).toMatchObject({ childrenKwh: 90, residualKwh: 10 });
+    expect(r.summary).toMatchObject({ incomerKwh: 100, childrenKwh: 90 });
     expect(r.summary).toMatchObject({ residualKwh: null, residualPct: null });
     expect(r.coverage).toMatchObject({ expected: 5, withData: 4 });
     // d-m reports good readings now, so it is online: it has no data in the period
-    expect(r.coverage?.missing).toEqual([{ name: 'M', reason: 'no_data' }]);
+    expect(r.coverage?.missing).toEqual([{ id: 'd-m', name: 'M', reason: 'no_data' }]);
     const lost = await make(rows, () => 'Wh', [], []).balance('plant', q);
-    expect(lost.coverage?.missing).toEqual([{ name: 'M', reason: 'communication_lost' }]);
+    expect(lost.coverage?.missing).toEqual([
+      { id: 'd-m', name: 'M', reason: 'communication_lost' },
+    ]);
   });
 
   it('B-2: no note and a real remainder when every meter has data', async () => {
@@ -213,8 +217,9 @@ describe('BalanceService numbers', () => {
     const r = await make([rec(1, T0, 10), rec(2, T0, 4)], (d) =>
       d === 'd-inc' || d === 'd-a1' ? 'kWh' : 'MWh',
     ).balance('plant', q);
-    // area-2 (MWh) is left out: a measured child without data means no remainder, not an inflated 60 % (B-2)
-    expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: null });
+    // area-2 (MWh) is left out; the bucket is unchanged, the summary remainder is a dash (OD-11)
+    expect(r.series[0]).toMatchObject({ incomerKwh: 10, childrenKwh: 4, residualPct: 60 });
+    expect(r.summary.residualPct).toBeNull();
     expect(r.warnings.join('|')).toContain('unsupported unit "MWh"');
     expect(r.warnings.join('|')).toContain('of device "d-y" has unsupported unit');
   });

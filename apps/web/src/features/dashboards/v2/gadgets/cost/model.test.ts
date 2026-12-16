@@ -39,10 +39,10 @@ describe('cost model', () => {
       [
         { name: 'A', energy: 500 },
         { name: 'B', energy: 300 },
-        { name: 'C', energy: null },
       ],
       site,
     );
+    expect(r.coverage).toBeNull();
     expect(r.rows).toEqual([
       { name: 'A', value: 500 },
       { name: 'B', value: 300 },
@@ -52,6 +52,24 @@ describe('cost model', () => {
     // every row adds up to the site total cost: no MDI or fixed charge is counted per area
     expect(r.rows.reduce((s, x) => s + x.value, 0)).toBe(sumParts({ ...site } as CostComponents));
     expect(r.overBy).toBeNull();
+  });
+
+  it('B-2: an area without a cost gives no "Unmetered / losses" row (it would be inflated) and a coverage note', () => {
+    const site = { offpeak: 600, peak: 400, mdi: 300, fixed: 50 };
+    const r = areaRows(
+      [
+        { name: 'A', energy: 500 },
+        { name: 'B', energy: 300 },
+        { name: 'C', energy: null },
+      ],
+      site,
+    );
+    expect(r.rows.map((x) => x.name)).toEqual(['A', 'B', 'Site charges']);
+    expect(r.coverage).toEqual({
+      expected: 3,
+      withData: 2,
+      missing: [{ name: 'C', reason: null }],
+    });
   });
 
   it('cost by area: areas above the site energy give a note value instead of a dropped row', () => {

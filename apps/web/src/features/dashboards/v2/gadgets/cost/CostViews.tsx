@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import {
   bucketStarts,
+  coverageNote,
   type CostBucket,
   type CostComponents,
   type CostResponse,
@@ -284,7 +285,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     if (!t.configured) {
       const site = sampleTotals(period);
       const siteEnergy = energyCost(site);
-      if (siteEnergy === null) return { rows: [], overBy: null };
+      if (siteEnergy === null) return { rows: [], overBy: null, coverage: null };
       const names = areas.length ? areas.map((a) => a.name) : ['Area 1', 'Area 2', 'Area 3'];
       return areaRows(
         names.slice(0, SAMPLE_AREA_SHARES.length).map((name, i) => ({
@@ -322,10 +323,17 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   if (!total.data || !model || model.rows.length === 0)
     return <EnState kind="empty" message={NO_AMOUNT} />;
   const C = readPresetColors();
-  const over =
+  const overText =
     model.overBy === null
       ? undefined
       : `The areas add up to ${Math.round(model.overBy).toLocaleString('en-PK')} PKR more energy cost than the site meter.`;
+  const covText = coverageNote(model.coverage);
+  const over = [
+    overText,
+    covText ? `Unmetered / losses: not available, a meter is missing (${covText}).` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
       <div className="chart" data-fidelity="chart">

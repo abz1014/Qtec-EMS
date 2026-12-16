@@ -10,7 +10,7 @@ import { Pill, QualityValue } from '@/design';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
-import { CoverageNote } from '@/shared/ui';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import { lifecycle } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -147,7 +147,7 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
       </div>
       <p className="gx-note">Unmetered consumption or loss</p>
       <CoverageNote coverage={data.coverage} className="gx-note" />
-      {data.residualPct !== null && (
+      {data.incomerKwh !== null && (
         <dl className="gx-sum">
           <div>
             <dt>Incomer</dt>
@@ -159,7 +159,13 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
           </div>
           <div>
             <dt>Difference</dt>
-            <dd>{fmtNumber(data.residualKwh, 0)} kWh</dd>
+            <dd>
+              {data.residualKwh === null ? (
+                <MissingDash />
+              ) : (
+                `${fmtNumber(data.residualKwh, 0)} kWh`
+              )}
+            </dd>
           </div>
         </dl>
       )}

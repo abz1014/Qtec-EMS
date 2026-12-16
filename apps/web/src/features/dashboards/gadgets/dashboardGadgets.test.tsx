@@ -522,3 +522,48 @@ describe('energy_balance on a non-metered node', () => {
     expect(calls.some((u) => u.pathname.includes('energy-balance'))).toBe(false);
   });
 });
+
+describe('B-2: energy_balance with a meter that has no data', () => {
+  it('shows the incomer and the sum of the meters with data, a dash difference and the note', async () => {
+    const h = testHierarchy();
+    stubApi({
+      '/hierarchy': () => h,
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [
+          { nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] },
+          { nodeId: 'c', name: 'Feeder C', kind: 'meter', deviceIds: ['c'] },
+        ],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'partial',
+        },
+        coverage: {
+          expected: 3,
+          withData: 2,
+          missing: [{ id: 'c', name: 'Feeder C', reason: 'communication_lost' }],
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(
+      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
+    ).toBeVisible();
+    expect(screen.getByText('100 kWh')).toBeInTheDocument();
+    expect(screen.getByText('60 kWh')).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/not available: a meter is missing/);
+  });
+});

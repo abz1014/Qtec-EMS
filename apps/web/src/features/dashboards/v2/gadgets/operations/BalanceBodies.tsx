@@ -6,7 +6,7 @@ import { api } from '@/shared/api/client';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
-import { CoverageNote } from '@/shared/ui';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
 import { areaRow, buildBalance, type AreaRow } from './model';
@@ -100,9 +100,13 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
         {model.incomerName} {kwhCell(model.incomerKwh)} kWh − areas {kwhCell(model.childrenKwh)} kWh
         ={' '}
         <b>
-          {loss === null
-            ? 'loss —'
-            : `${kwhCell(loss)} kWh loss (${fmtNumber(model.lossPctTotal, 1)} %)`}
+          {loss === null ? (
+            <>
+              loss <MissingDash />
+            </>
+          ) : (
+            `${kwhCell(loss)} kWh loss (${fmtNumber(model.lossPctTotal, 1)} %)`
+          )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
       </div>
@@ -275,7 +279,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             </td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.loss)}</td>
+            <td className="op-n">{table.loss === null ? <MissingDash /> : kwhCell(table.loss)}</td>
             <td />
             <td className="op-n">{fmtNumber(pct(table.loss), 1)}</td>
           </tr>

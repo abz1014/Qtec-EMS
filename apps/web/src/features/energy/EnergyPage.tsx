@@ -23,7 +23,7 @@ import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/des
 import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
-import { CoverageNote } from '@/shared/ui';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import {
   METRICS,
   PRESETS,
@@ -226,28 +226,29 @@ export function EnergyPage() {
   const grandTotal = allSelected && rootNode ? rootNode.total : (model?.total ?? null);
   const unmetered = allSelected && rootNode ? rootNode.unmeteredTotal : null;
   // B-2: which meters have no data. All meters shown: what the API says (with the reason). A chosen subset: the
-  // chosen meters that have no data (the reason is borrowed from the API's list by name when it has one).
-  const reasonByName = new Map(
+  // chosen meters that have no data (the reason is borrowed from the API's list by meter when it has one).
+  const nodeDevice = new Map((node.data?.nodes ?? []).map((n) => [n.nodeId, n.deviceId] as const));
+  const reasonByDevice = new Map(
     (node.data?.nodes ?? []).flatMap((n) =>
-      [...(n.coverage?.missing ?? []), ...(n.unmeteredCoverage?.missing ?? [])].map(
-        (m) => [m.name, m.reason] as const,
-      ),
+      [...(n.coverage?.missing ?? []), ...(n.unmeteredCoverage?.missing ?? [])].flatMap((m) => {
+        const d = m.id ? nodeDevice.get(m.id) : null;
+        return d && m.reason ? [[d, m.reason] as const] : [];
+      }),
     ),
   );
   const selectionCoverage: MeterCoverage | null = model
     ? buildCoverage(
         model.meters.map((m) => ({
+          id: m.id,
           name: m.name,
           hasData: m.total !== null,
-          reason: reasonByName.get(m.name) ?? null,
+          reason: reasonByDevice.get(m.id) ?? null,
         })),
       )
     : null;
   const totalCoverage = allSelected && rootNode ? (rootNode.coverage ?? null) : selectionCoverage;
-  const meteredCoverage =
-    allSelected && rootNode
-      ? (rootNode.unmeteredCoverage ?? rootNode.coverage ?? selectionCoverage)
-      : selectionCoverage;
+  // the Metered total is the sum of the plain meters shown, so its note is about those meters
+  const meteredCoverage = selectionCoverage;
   // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
   const showUnmetered =
     unmetered !== null || (allSelected && !!rootNode && rootNode.unmeteredCoverage != null);
@@ -672,7 +673,7 @@ export function EnergyPage() {
                       </th>
                       <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                         {unmetered === null ? (
-                          '—'
+                          <MissingDash />
                         ) : (
                           <>
                             {unmeteredFmt.text}{' '}

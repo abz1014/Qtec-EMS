@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import type {
   MeterCoverage,
   BalanceBucket,
@@ -20,7 +26,6 @@ import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
 import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 import { HierarchyService } from './hierarchy.service';
-import { Inject, Optional } from '@nestjs/common';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 
@@ -174,11 +179,7 @@ export class BalanceService {
       const kids = plan.children.map((c) => read(c, ts));
       const present = kids.filter((k): k is NonNullable<Cell> => k !== null);
       const childrenKwh = present.length > 0 ? present.reduce((a, k) => a + k.kwh, 0) : null;
-      // A measured child with no data counts as nothing, so the remainder would be inflated: no residual then (B-2).
-      const childMissing = plan.children.some(
-        (c, i) => c.kind !== 'unmeasured' && kids[i] === null,
-      );
-      const residual = inc && childrenKwh !== null && !childMissing ? inc.kwh - childrenKwh : null;
+      const residual = inc && childrenKwh !== null ? inc.kwh - childrenKwh : null;
       // A child that is metered must be present and complete for a "good" bucket.
       const allGood =
         inc?.complete === true &&
@@ -217,6 +218,7 @@ export class BalanceService {
         ? null
         : buildCoverage(
             [...meters].map(([d, name]) => ({
+              id: d,
               name,
               hasData: hasData(d),
               reason: reasons.get(d) ?? null,
@@ -224,7 +226,8 @@ export class BalanceService {
           );
     const summary = summarize(series);
     if (coverage && coverage.missing.length > 0) {
-      // never an inflated remainder: show the sums of what has data, and the remainder as a dash
+      // OD-11 at the period level (like the node-energy planner): the sums of the meters with data over the whole
+      // period, and the remainder as a dash; the buckets themselves keep their own residual and quality
       const total = (f: (b: BalanceBucket) => number | null) => {
         const v = series.map(f).filter((x): x is number => x !== null);
         return v.length

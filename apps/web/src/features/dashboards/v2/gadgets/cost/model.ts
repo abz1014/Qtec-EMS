@@ -1,4 +1,5 @@
-import type { CostBucket, CostComponents, PeriodGrain } from '@qtech-ems/contracts';
+import type { CostBucket, CostComponents, MeterCoverage, PeriodGrain } from '@qtech-ems/contracts';
+import { buildCoverage, hasMissing } from '@qtech-ems/contracts';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy/model';
 import { isNonMeteredKind, type HierarchyResponse } from '@qtech-ems/contracts';
 
@@ -77,19 +78,22 @@ export const energyCost = (c: Pick<CostComponents, 'offpeak' | 'peak'>): number 
 export function areaRows(
   areas: ReadonlyArray<{ name: string; energy: number | null }>,
   site: Pick<CostComponents, 'offpeak' | 'peak' | 'mdi' | 'fixed'>,
-): { rows: AreaRow[]; overBy: number | null } {
+): { rows: AreaRow[]; overBy: number | null; coverage: MeterCoverage | null } {
   const rows = areas.flatMap((a) => (a.energy === null ? [] : [{ name: a.name, value: a.energy }]));
   const siteEnergy = energyCost(site);
   const charges =
     site.mdi === null && site.fixed === null ? null : (site.mdi ?? 0) + (site.fixed ?? 0);
   if (charges !== null && charges > 0) rows.push({ name: 'Site charges', value: charges });
   let overBy: number | null = null;
-  if (siteEnergy !== null) {
+  // an area without a cost counts as 0 and would inflate the remainder: no remainder then, a note names it (OD-11)
+  const cov = buildCoverage(areas.map((a) => ({ name: a.name, hasData: a.energy !== null })));
+  const coverage = hasMissing(cov) ? cov : null;
+  if (siteEnergy !== null && coverage === null) {
     const rest = siteEnergy - areas.reduce((s, a) => s + (a.energy ?? 0), 0);
     if (rest > 0.5) rows.push({ name: 'Unmetered / losses', value: rest });
     else if (rest < -0.5) overBy = -rest;
   }
-  return { rows, overBy };
+  return { rows, overBy, coverage: siteEnergy !== null ? coverage : null };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCoverage, coverageNote, remainderOf, type CoverageMeter } from "./coverage";
+import { buildCoverage, combineCoverage, coverageNote, remainderOf, type CoverageMeter } from "./coverage";
 import { planNodeEnergy, type BalanceNode } from "./nodeEnergy";
 
 const meters = (missing: [string, "communication_lost" | "no_data" | null][], total: number) => {
@@ -143,5 +143,18 @@ describe("planNodeEnergy coverage", () => {
     const p = planNodeEnergy(t, () => undefined).get("s")!;
     expect(p.total).toBeNull();
     expect(p.coverage.missing).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("combineCoverage", () => {
+  it("lists a meter once by its id, even when two meters share a name", () => {
+    const a = buildCoverage([
+      { id: "n1", name: "Feeder", hasData: false, reason: "no_data" },
+      { id: "n2", name: "Feeder", hasData: false, reason: "no_data" },
+    ]);
+    const b = buildCoverage([{ id: "n1", name: "Feeder", hasData: false, reason: "no_data" }]);
+    const c = combineCoverage([a, b, null]);
+    expect(c?.missing.map((m) => m.id)).toEqual(["n1", "n2"]);
+    expect(combineCoverage([null, undefined])).toBeNull();
   });
 });

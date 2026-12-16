@@ -188,7 +188,7 @@ describe('NodeEnergyService', () => {
     expect(node('area-2').coverage).toEqual({
       expected: 2,
       withData: 1,
-      missing: [{ name: 'Y', reason: 'communication_lost' }],
+      missing: [{ id: 'y', name: 'Y', reason: 'communication_lost' }],
     });
     expect(node('plant')).toMatchObject({ total: 100, unmeteredTotal: null, unmeteredPct: null });
     expect(node('plant').coverage).toEqual({ expected: 1, withData: 1, missing: [] });
@@ -198,7 +198,7 @@ describe('NodeEnergyService', () => {
     const online2 = [{ device_id: 'd-y', key: 'e_act_del', quality: 0, time: new Date() }];
     const r2 = await make(rows, [], online2).nodeEnergy(q);
     expect(r2.nodes.find((x) => x.nodeId === 'area-2')!.coverage!.missing).toEqual([
-      { name: 'Y', reason: 'no_data' },
+      { id: 'y', name: 'Y', reason: 'no_data' },
     ]);
   });
 

@@ -23,7 +23,11 @@ export async function missingReasons(
   if (deviceIds.length === 0) return out;
   const lastGood = new Map<string, number>();
   try {
-    for (const r of await history.latest(null, LOOKBACK_DAYS)) {
+    // only the missing meters are asked, never the whole site
+    const lists = await Promise.all(
+      [...new Set(deviceIds)].map((d) => history.latest(d, LOOKBACK_DAYS)),
+    );
+    for (const r of lists.flat()) {
       if (r.quality === 0) {
         lastGood.set(r.device_id, Math.max(lastGood.get(r.device_id) ?? 0, r.time.getTime()));
       }

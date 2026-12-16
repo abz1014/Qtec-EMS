@@ -5,7 +5,7 @@ import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
 import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { CoverageNote } from '@/shared/ui';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -84,7 +84,7 @@ export function SankeyBody(props: V2GadgetProps) {
       />
     );
   return (
-    <div className="pl-sk">
+    <div className={flow.coverage ? 'pl-sk pl-sk-partial' : 'pl-sk'}>
       {flow.links.length > 0 && (
         <div className="pl-sk-chart">
           <div className="pl-fill" data-fidelity="chart">
@@ -106,7 +106,7 @@ export function SankeyBody(props: V2GadgetProps) {
         <CoverageNote coverage={flow.coverage} className="pl-cov" />
         {flow.coverage && flow.inc !== null && (
           <div>
-            {flow.rootName} {num(flow.inc)} kWh; unmetered / losses —.
+            {flow.rootName} {num(flow.inc)} kWh; unmetered / losses <MissingDash />.
           </div>
         )}
         {flow.inc !== null && flow.loss !== null ? (

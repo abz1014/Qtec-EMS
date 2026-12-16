@@ -101,6 +101,17 @@
   display: flex;
   flex-direction: column;
 }
+.pl-note {
+  overflow-wrap: anywhere;
+}
+/* B-2: with a coverage note the footer has two more lines; the chart gives up height so both stay in view */
+.pl-sk-partial .pl-sk-chart {
+  min-height: 120px;
+}
+.pl-sk-partial .pl-note {
+  max-height: 45%;
+  overflow-y: auto;
+}
 .pl-sk-chart {
   position: relative;
   flex: 1;
