@@ -389,13 +389,14 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   if (notes.length) {
     // Heading and the first note stay together; they only move to a new page when they do not fit.
     doc.font(R).fontSize(8.5);
-    ensure(16 + doc.heightOfString(notes[0] as string, { width: contentW - 12 }) + 4);
+    // The 4 pt padding after a note is not needed to place it, so it is left out of this check.
+    ensure(16 + doc.heightOfString(notes[0] as string, { width: contentW - 12 }));
     doc.font(B).fontSize(11).fillColor(INK).text('Notes', left, y, { lineBreak: false });
     y += 16;
     for (const n of notes) {
       doc.font(R).fontSize(8.5).fillColor(INK);
       const h = doc.heightOfString(n, { width: contentW - 12 });
-      ensure(h + 4);
+      ensure(h);
       doc.text('-', left, y, { lineBreak: false });
       doc.text(n, left + 12, y, { width: contentW - 12 });
       y += h + 4;
