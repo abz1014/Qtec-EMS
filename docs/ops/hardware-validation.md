@@ -165,7 +165,7 @@ Fill this in before any test. The right-hand column says where the EMS holds the
 | Parity | | `parity`: `none`, `even` or `odd`. Shipped example: `even`. |
 | Data bits | | `data_bits`: must be exactly `8`. |
 | Stop bits | | `stop_bits`: `1` or `2`. Shipped example: `1` (so 8E1 at 19200). |
-| COM port | | `serial_port` in the connection entry, for example `COM3` on Windows or `/dev/ttyUSB0` on Linux. |
+| COM port | | `serial_port` in the connection entry, for example `COM3` on Windows or `/dev/ttyUSB0` on Linux. One serial port is ONE connection: list every meter on that line as a device of the same connection, each with its own `unit_id`. Two connections on the same port are refused at start-up. |
 | CT ratio (primary / secondary) | | Meter setup only. **Not configured in the EMS.** The template has no scaling, so the EMS shows exactly what the meter reports. |
 | PT (VT) ratio, or "direct connect" | | Meter setup only. **Not configured in the EMS.** |
 | Wiring mode (3-wire or 4-wire) and number of CTs | | Meter setup only. **Not configured in the EMS.** It decides which THD tags are valid (section 4.5). |
@@ -408,6 +408,8 @@ Cabling (from the shipped example config `edge/collector/config/site.rtu.example
 - Every device uses the same baud, parity and stop bits and a unique unit id.
 - Shipped example settings: 19200 baud, even parity, 1 stop bit (8E1), `timeout: 1s`, `retries: 2`, `inter_request_delay: 20ms` (keep it at least 3.5 character times, about 2 ms at 19200).
 - The collector never writes to the meter (read-only, function codes 3 and 4 only).
+- **One serial line = one connection with several devices.** Do not add a second `connections:` entry for the same `serial_port` (`COM3` and `com3` count as the same port); the collector refuses to start and says so.
+- **Dead meter on the line (`offline_probe_interval`).** A meter that stops answering is marked "communication lost" after its first failed poll, then probed once per polling cycle. Each probe holds the whole line for one `timeout`, so the other meters update more slowly. The optional connection setting `offline_probe_interval` (for example `30s`) probes a silent meter less often. Default is `0` = every cycle, which is today's behaviour. Trade-offs: (a) if the whole line is down (adapter unplugged, bus fault), every meter stays blank for up to that interval after the line returns; (b) each probe still costs one `timeout`, so with `timeout` at or above the fast interval, meters polled after the dead one miss that cycle once per probe.
 
 Which A/B terminal is which differs between adapters and meters; the repo does not say. If the meter does not answer, swap A and B at one end (de-energised or on the low-voltage communication terminals only, per the manual).
 

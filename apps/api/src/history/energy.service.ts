@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { counterToKwh } from '@qtech-ems/contracts';
 import { EnergyQuery, Grain } from './dto';
 import { HistoryRepository, TagInfo } from './history.repository';
 
@@ -6,7 +7,7 @@ export interface EnergyPoint {
   ts: string;
   /** Interval energy in the tag unit; a decimal string so no precision is lost. */
   energy: string | null;
-  /** energy / 1000; only present when the tag unit is Wh. */
+  /** energy converted to kWh from the tag's own unit (Wh, kWh, MWh); absent for other units. */
   energyKwh?: number;
   nOk: number;
   nGap: number;
@@ -81,8 +82,9 @@ export class EnergyService {
       to: q.to.toISOString(),
       tags: tags.map((t) => {
         const series = byTag.get(t.id) ?? [];
-        if (t.unit === 'Wh') {
-          for (const p of series) if (p.energy !== null) p.energyKwh = Number(p.energy) / 1000;
+        for (const p of series) {
+          const k = p.energy === null ? null : counterToKwh(t.unit, Number(p.energy));
+          if (k !== null) p.energyKwh = k;
         }
         return { deviceId: t.device_id, tagKey: t.key, unit: t.unit, series };
       }),

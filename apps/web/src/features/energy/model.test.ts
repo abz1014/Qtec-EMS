@@ -107,8 +107,14 @@ describe('bucketKwh', () => {
     expect(bucketKwh(bucket(0, null), unit)).toBeNull();
   });
 
+  it('C-8: Wh, kWh and MWh of the same energy give the same kWh', () => {
+    expect(bucketKwh(bucket(0, '2500000'), 'Wh')).toBe(2500);
+    expect(bucketKwh(bucket(0, '2500'), 'kWh')).toBe(2500);
+    expect(bucketKwh(bucket(0, '2.5'), 'MWh')).toBe(2500);
+  });
+
   it('leaves an unknown or missing unit null instead of guessing', () => {
-    expect(bucketKwh(bucket(0, '2500'), 'MWh')).toBeNull();
+    expect(bucketKwh(bucket(0, '2500'), 'GWh')).toBeNull();
     expect(bucketKwh(bucket(0, '2500'), null)).toBeNull();
   });
 });

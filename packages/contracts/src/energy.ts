@@ -36,6 +36,7 @@ export type NodeEnergyUnit = "kWh" | "kvarh" | "kVAh";
 export const NODE_ENERGY_COUNTER_UNITS: Record<string, [number, NodeEnergyUnit]> = {
   Wh: [1 / 1000, "kWh"],
   kWh: [1, "kWh"],
+  MWh: [1000, "kWh"],
   VARh: [1 / 1000, "kvarh"],
   kVARh: [1, "kvarh"],
   varh: [1 / 1000, "kvarh"],
@@ -103,4 +104,31 @@ export interface NodeEnergy {
   /** Enabled devices that are not placed in the hierarchy. */
   unassigned: string[];
   warnings: string[];
+}
+
+/**
+ * Factor that turns a counter's native unit into kWh (Wh 1/1000, kWh 1, MWh 1000). null for any other unit,
+ * including the reactive and apparent ones: those are not kWh and are never guessed. This and
+ * NODE_ENERGY_COUNTER_UNITS are the only place the API and the web app read a counter's unit; the SQL twin is
+ * ems_counter_to_kwh() (migration 0016).
+ */
+export function counterKwhFactor(unit: string | null | undefined): number | null {
+  const u = unit ? NODE_ENERGY_COUNTER_UNITS[unit] : undefined;
+  return u && u[1] === "kWh" ? u[0] : null;
+}
+
+/**
+ * An energy amount in the counter's native unit -> the k-unit of NODE_ENERGY_COUNTER_UNITS (kWh, kvarh, kVAh);
+ * null for an unknown unit. Sub-k units are divided (Wh / 1000) rather than multiplied by 0.001 so the result is
+ * bit-for-bit what the code did before this helper existed.
+ */
+export function counterToK(unit: string | null | undefined, value: number): number | null {
+  const u = unit ? NODE_ENERGY_COUNTER_UNITS[unit] : undefined;
+  if (!u) return null;
+  return u[0] < 1 ? value / Math.round(1 / u[0]) : value * u[0];
+}
+
+/** An energy amount in the counter's native unit -> kWh; null when the unit is not a kWh-family unit. */
+export function counterToKwh(unit: string | null | undefined, value: number): number | null {
+  return counterKwhFactor(unit) === null ? null : counterToK(unit, value);
 }

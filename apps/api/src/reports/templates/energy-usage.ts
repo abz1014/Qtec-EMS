@@ -22,6 +22,7 @@ import {
   type ReportParams,
   type ReportRollup,
   type ReportSource,
+  counterToK,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -55,22 +56,12 @@ const sumOrNull = (xs: (number | null)[]): number | null => {
   return some.length ? some.reduce((a, b) => a + b, 0) : null;
 };
 
-/** Bucket value in kWh or kvarh from the counter's own unit; null when unusable (never 0). */
-const UNIT_DIVISOR: Record<string, number> = {
-  Wh: 1000,
-  kWh: 1,
-  VARh: 1000,
-  kVARh: 1,
-  varh: 1000,
-  kvarh: 1,
-  VAh: 1000,
-  kVAh: 1,
-};
+/** Bucket value in kWh, kvarh or kVAh from the counter's own unit; null when unusable (never 0). */
 export function bucketValue(b: EnergyBucket, rawUnit: string | null): number | null {
-  const div = rawUnit === null ? undefined : UNIT_DIVISOR[rawUnit];
-  if (b.energy !== null && b.energy !== undefined && div !== undefined) {
+  if (b.energy !== null && b.energy !== undefined) {
     const n = Number(b.energy);
-    if (Number.isFinite(n)) return n / div;
+    const k = Number.isFinite(n) ? counterToK(rawUnit, n) : null;
+    if (k !== null) return k;
   }
   if (typeof b.energyKwh === 'number' && Number.isFinite(b.energyKwh)) return b.energyKwh;
   return null;
