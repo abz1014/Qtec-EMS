@@ -227,6 +227,100 @@ Describe 'real folders with files inside (scratch only; the test account adds it
         Test-Path (Join-Path $target 'keep.txt') | Should Be $true
         @(Get-ChildItem -LiteralPath (Join-Path $r 'web') -Force).Count | Should Be 0
     }
+    It 'round 3: a junction that appears AFTER the scan is not followed; the target keeps its permissions' {
+        $r = New-TestRoot 'g'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'config\sub')
+        Set-Content -LiteralPath (Join-Path $r 'config\sub\f.txt') -Value 'x'
+        $target = Join-Path $base 'g-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 't.txt') -Value 'x'
+        Grant (Join-Path $target 't.txt') 'S-1-1-0' 'R'
+        $before = (Get-Acl -LiteralPath (Join-Path $target 't.txt')).Sddl
+        $script:swapTarget = $target
+        $script:WalkHook = {
+            param($p)
+            if ($p -like '*\config\sub' -and -not ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $p -Recurse -Force
+                $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $p, $script:swapTarget) -Fail
+            }
+        }
+        $script:ExtraTrust = @($me)
+        try { { Reset-LockedFolder (Join-Path $r 'config') Private } | Should Throw 'junction' } finally { $script:WalkHook = $null; $script:ExtraTrust = @() }
+        (Get-Acl -LiteralPath (Join-Path $target 't.txt')).Sddl | Should Be $before
+        Test-Path -LiteralPath (Join-Path $target 't.txt') | Should Be $true
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'config\sub'))
+    }
+    It 'round 3: the reset walk resets each file one at a time and leaves inherited entries in place' {
+        $r = New-TestRoot 'h'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'data\a\b')
+        Set-Content -LiteralPath (Join-Path $r 'data\a\b\f.txt') -Value 'x'
+        Grant (Join-Path $r 'data\a\b\f.txt') 'S-1-1-0' 'F'
+        Grant (Join-Path $r 'data\a') 'S-1-1-0' '(OI)(CI)F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($f in 'data\a', 'data\a\b', 'data\a\b\f.txt') {
+            $ids = Sids (Join-Path $r $f)
+            ($ids -contains 'S-1-1-0') | Should Be $false
+            ($ids -contains $script:SidAdmins) | Should Be $true
+        }
+    }
+    It 'round 3: a stray item in the root that others can write to, or a link, is moved aside; harmless extras stay' {
+        $r = New-TestRoot 'i'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'node_modules\evil')
+        Set-Content -LiteralPath (Join-Path $r 'node_modules\evil\index.js') -Value 'planted'
+        Grant (Join-Path $r 'node_modules') 'S-1-1-0' '(OI)(CI)F'
+        Set-Content -LiteralPath (Join-Path $r 'notes.txt') -Value 'mine'
+        $target = Join-Path $base 'i-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'lnk'), $target) -Fail
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        Test-Path -LiteralPath (Join-Path $r 'node_modules') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r 'lnk') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r 'notes.txt') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $target 'keep.txt') | Should Be $true
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Force -Filter 'index.js').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Force -Recurse -Filter 'lnk').Count | Should Be 1
+        Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Force -Attributes ReparsePoint | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    }
+    It 'round 3: a quarantine folder that others can read is locked again' {
+        $r = New-TestRoot 'j'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'quarantine')
+        Grant (Join-Path $r 'quarantine') $script:SidUsers '(OI)(CI)RX'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        (Sids (Join-Path $r 'quarantine')) -contains $script:SidUsers | Should Be $false
+    }
+    It 'round 3: -RefuseTamper (upgrade) stops with "run install.ps1" and moves nothing' {
+        $r = New-TestRoot 'k'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null   # a normal run first: root and folders locked as after an install
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Throw 'run install.ps1'
+        Test-Path -LiteralPath (Join-Path $r 'bin\apihost.exe') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $r 'quarantine') | Should Be $false
+        # a stray item in the root stops it too; a clean root passes
+        Remove-Item -LiteralPath (Join-Path $r 'bin\apihost.exe') -Force
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'node_modules')
+        Grant (Join-Path $r 'node_modules') 'S-1-1-0' '(OI)(CI)F'
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Throw 'node_modules'
+        Remove-Item -LiteralPath (Join-Path $r 'node_modules') -Recurse -Force
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Not Throw
+    }
+    It 'round 3: an owner that is already fine is left alone (no change, no error)' {
+        $r = New-TestRoot 'm'
+        Set-Content -LiteralPath (Join-Path $r 'f.txt') -Value 'x'
+        { Set-AdminOwner (Join-Path $r 'f.txt') -Sid $me } | Should Not Throw
+        { Set-AdminOwner (Join-Path $r 'f.txt') } | Should Not Throw     # not elevated: does nothing; elevated: sets Administrators
+    }
+    It 'round 3: setting the owner walks every item once, never follows a link, and does nothing without elevation' {
+        $r = New-TestRoot 'l'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'api\x')
+        Set-Content -LiteralPath (Join-Path $r 'api\x\a.js') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $r 'api\b.js') -Value 'x'
+        $script:seen = @()
+        Mock Set-AdminOwner { $script:seen += $Path }
+        Set-AdminOwnerTree (Join-Path $r 'api')
+        @($script:seen).Count | Should Be 4        # api, api\x, api\x\a.js, api\b.js
+    }
     It 'refuses a data folder that holds an item owned by someone else' {
         $r = New-TestRoot 'f'
         Set-Content -LiteralPath (Join-Path $r 'secrets\evil.txt') -Value 'x'

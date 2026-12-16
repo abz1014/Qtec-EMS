@@ -369,6 +369,10 @@ function Install-ReleaseFiles {
     Invoke-Act 'copy VERSION.json' { Copy-Item -LiteralPath (Join-Path $Release 'VERSION.json') -Destination (Join-Path $Root 'VERSION.json') -Force }
     $cli = Join-Path $Release 'install\ems-cli.ps1'
     if (Test-Path $cli) { Invoke-Act 'copy bin\ems-cli.ps1' { Copy-Item -LiteralPath $cli -Destination (Join-Path $Root 'bin\ems-cli.ps1') -Force } }
+    Invoke-Act 'set the owner of the program files to Administrators (some PCs make the creating user the owner)' {
+        foreach ($f in 'bin', 'api', 'web', 'db', 'templates') { Set-AdminOwnerTree (Join-Path $Root $f) }
+        Set-AdminOwner (Join-Path $Root 'VERSION.json')
+    }
 }
 
 # ------------------------------------------------- trusted folders (D-1 review)
@@ -480,20 +484,102 @@ function New-LockedFolder {
     if ($p.Count -gt 0) { throw "the new folder $Path is not what was asked for ($($p -join '; ')): another account may have created it first. Remove it as Administrator and run again." }
 }
 
-# Replaces the folder's own ACL (no owner change), then makes every item below it inherit again: foreign explicit
-# entries on single files are dropped and no item is left with an empty ACL.
+# test seam: called with each path right before the walk checks and handles it (lets a test swap in a junction)
+$script:WalkHook = $null
+
+# Top-down walk below $Path that NEVER follows a junction or symbolic link. For each directory below the start, the
+# action runs before its children are listed; for each file, the action runs one at a time. Right before every item the
+# attributes are read again: an item that has become a link since the scan makes the walk stop with an error, before
+# anything is changed on it. $Action gets (path, isDirectory).
+function Invoke-TreeWalk {
+    param([string]$Path, [scriptblock]$Action)
+    $stack = New-Object Collections.Generic.Stack[string]
+    $stack.Push($Path)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        if ($dir -ne $Path) {
+            if ($script:WalkHook) { & $script:WalkHook $dir }
+            $di = New-Object IO.DirectoryInfo($dir)
+            if ($di.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$dir has become a junction or link: stopped before changing anything behind it" }
+            & $Action $dir $true
+        }
+        foreach ($kid in @((New-Object IO.DirectoryInfo($dir)).EnumerateFileSystemInfos())) {
+            $kp = $kid.FullName
+            if ($script:WalkHook) { & $script:WalkHook $kp }
+            $kid.Refresh()
+            if ($kid.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$kp is a junction or link: stopped before changing anything behind it" }
+            if ($kid.Attributes -band [IO.FileAttributes]::Directory) { $stack.Push($kp) } else { & $Action $kp $false }
+        }
+    }
+}
+
+# One item: turns inheritance on and removes every explicit entry (the entries then come from the parent again).
+function Reset-ItemAcl([string]$Path, [bool]$IsDir) {
+    $info = if ($IsDir) { New-Object IO.DirectoryInfo($Path) } else { New-Object IO.FileInfo($Path) }
+    $acl = $info.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+    $acl.SetAccessRuleProtection($false, $false)
+    foreach ($id in @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference } | Select-Object -Unique)) { $acl.PurgeAccessRules($id) }
+    $info.SetAccessControl($acl)
+}
+
+# Replaces the folder's own ACL (no owner change), then walks everything below it top-down (see Invoke-TreeWalk) and
+# makes each item inherit again: foreign explicit entries on single files are dropped and no item is left with an
+# empty ACL. icacls /T is not used: it follows junctions.
 function Reset-LockedFolder {
     param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
     (New-Object IO.DirectoryInfo($Path)).SetAccessControl((New-InstallSecurity -Mode $Mode))
-    $null = Invoke-Native 'icacls.exe' @("$Path\*", '/reset', '/T', '/C', '/Q')
+    Invoke-TreeWalk $Path { param($p, $isDir) Reset-ItemAcl $p $isDir }
+}
+
+# Some PCs make the creating user the owner of new files (policy). Folders and files must be owned by SYSTEM or
+# Administrators, or the next run would refuse them, so the installer sets the owner on what it writes itself.
+# Needs elevation (an account cannot give a file to the Administrators group otherwise); without it this does nothing.
+function Set-AdminOwner {
+    param([string]$Path, [string]$Sid = $script:SidAdmins)
+    if ($Sid -eq $script:SidAdmins -and -not (Test-Elevated)) { return }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $info = Get-Item -LiteralPath $Path -Force
+    if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Path is a junction or link" }
+    $acl = $info.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+    $cur = ConvertTo-SidString $acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if ($cur -in @($script:SidSystem, $script:SidAdmins, $Sid)) { return }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Sid)))
+    $info.SetAccessControl($acl)
+}
+
+# A folder tree (not following links) and everything in it.
+function Set-AdminOwnerTree {
+    param([string]$Path, [string]$Sid = $script:SidAdmins)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Set-AdminOwner $Path $Sid
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        Invoke-TreeWalk $Path { param($p, $isDir) Set-AdminOwner $p $Sid }
+    }
+}
+
+# Moves an item (a folder, a file, or a link itself) into quarantine\<stamp>\<Group>\ without following it.
+function Move-ToQuarantine {
+    param([string]$Root, [string]$Stamp, [string]$Group, [string]$From, [switch]$SkipOwner)
+    $qr = Join-Path $Root 'quarantine'
+    if (-not (Test-Path -LiteralPath $qr)) { New-LockedFolder -Path $qr -Mode Private -SkipOwner:$SkipOwner }
+    $qs = Join-Path $qr $Stamp
+    if (-not (Test-Path -LiteralPath $qs)) { New-LockedFolder -Path $qs -Mode Private -SkipOwner:$SkipOwner }
+    $qg = Join-Path $qs $Group
+    if (-not (Test-Path -LiteralPath $qg)) { New-LockedFolder -Path $qg -Mode Private -SkipOwner:$SkipOwner }
+    $to = Join-Path $qg (Split-Path -Leaf $From)
+    if (Test-Path -LiteralPath $to) { $to = "$to-$([guid]::NewGuid().ToString('N').Substring(0, 8))" }
+    $a = (New-Object IO.FileInfo($From)).Attributes
+    if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Move($From, $to) } else { [IO.File]::Move($From, $to) }
 }
 
 # Makes sure every folder of the install root exists and can be trusted (see the rules above).
 #   -Force            lock the root and the data folders again even when nothing is wrong
-#   -BeforeQuarantine run before a program folder is moved aside (the installer stops the services there)
+#   -BeforeQuarantine run before anything is moved aside (the installer stops the services there)
+#   -RefuseTamper     (upgrade) never move or re-lock anything: a folder that is not as the installer left it stops
+#                     the run with "run install.ps1", which repairs it. Missing folders are still created.
 #   -AlsoTrustSid     test hook: the SID of the account running a test, so it runs without elevation
 function Initialize-InstallLayout {
-    param([string]$Root, [switch]$Force, [switch]$SkipOwner, [scriptblock]$BeforeQuarantine, [string[]]$AlsoTrustSid = @())
+    param([string]$Root, [switch]$Force, [switch]$SkipOwner, [switch]$RefuseTamper, [scriptblock]$BeforeQuarantine, [string[]]$AlsoTrustSid = @())
     $script:ExtraTrust = @($AlsoTrustSid)
     try {
         $plan = @(
@@ -506,6 +592,7 @@ function Initialize-InstallLayout {
             @{ D = 'previous'; M = 'Program'; K = 'Program' }
         )
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $tamper = { param($what) throw "$what. During an upgrade nothing is moved or repaired: run install.ps1 (it moves suspicious items to quarantine and locks the folders again), then upgrade." }
         foreach ($x in $plan) {
             $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
             $m = $x.M; $priv = ($m -eq 'Private'); $name = if ($x.D) { $x.D } else { 'root' }
@@ -519,6 +606,7 @@ function Initialize-InstallLayout {
             }
             if ($x.K -eq 'Root') {
                 if ($own.Count -gt 0 -or $Force) {
+                    if ($RefuseTamper -and $own.Count -gt 0) { & $tamper "$p is too open ($($own -join '; '))" }
                     Invoke-Act "lock $p ($m)$(if ($own.Count) { ': ' + ($own -join '; ') })" { (New-Object IO.DirectoryInfo($p)).SetAccessControl((New-InstallSecurity -Mode $m)) }
                 }
                 continue
@@ -526,15 +614,11 @@ function Initialize-InstallLayout {
             $tree = @(Get-TreeTrustProblems $p -Private:$priv)
             if ($x.K -eq 'Program') {
                 if ($own.Count -gt 0 -or $tree.Count -gt 0) {
-                    $q = Join-Path $Root "quarantine\$stamp\$name"
                     $why = (@($own) + @($tree | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })) -join '; '
-                    Invoke-Act "move $p aside to $q and make it again, locked and empty ($why)" {
+                    if ($RefuseTamper) { & $tamper "$p is not as the installer left it ($why)" }
+                    Invoke-Act "move $p aside into quarantine and make it again, locked and empty ($why)" {
                         if ($BeforeQuarantine) { & $BeforeQuarantine }
-                        $qr = Join-Path $Root 'quarantine'
-                        if (-not (Test-Path -LiteralPath $qr)) { New-LockedFolder -Path $qr -Mode Private -SkipOwner:$SkipOwner }
-                        $qs = Join-Path $qr $stamp
-                        if (-not (Test-Path -LiteralPath $qs)) { New-LockedFolder -Path $qs -Mode Private -SkipOwner:$SkipOwner }
-                        Move-Item -LiteralPath $p -Destination $q
+                        Move-ToQuarantine -Root $Root -Stamp $stamp -Group 'program' -From $p -SkipOwner:$SkipOwner
                         New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner
                     }
                 }
@@ -546,10 +630,39 @@ function Initialize-InstallLayout {
                 throw "refusing to use $p : $($fatal[0].Path) $($fatal[0].Problems -join ', ')$(if ($fatal.Count -gt 1) { " (and $($fatal.Count - 1) more)" }). Inspect it, and as Administrator remove the item or take ownership, then run again."
             }
             if ($own.Count -gt 0 -or $tree.Count -gt 0 -or $Force) {
+                if ($RefuseTamper -and ($own.Count -gt 0 -or $tree.Count -gt 0)) { & $tamper "$p is too open ($($own.Count + $tree.Count) item(s))" }
                 Invoke-Act "lock $p ($m) and reset the permissions of everything inside ($($own.Count + $tree.Count) item(s) too open)" {
                     Reset-LockedFolder $p $m
                     $again = @(Get-FolderTrustProblems $p -Private:$priv) + @(Get-TreeTrustProblems $p -Private:$priv | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })
                     if ($again.Count -gt 0) { throw "could not lock $p : $($again[0..([Math]::Min(2, $again.Count - 1))] -join '; ')" }
+                }
+            }
+        }
+
+        # quarantine\ itself (its content is suspicious by design and is not scanned; nobody but SYSTEM and
+        # Administrators may reach it)
+        $qr = Join-Path $Root 'quarantine'
+        if (Test-Path -LiteralPath $qr) {
+            $qp = @(Get-FolderTrustProblems $qr -Private)
+            if (Test-FatalProblem $qp) { throw "refusing to use $qr : $($qp -join '; '). Inspect it, and as Administrator remove it or take ownership, then run again." }
+            if ($qp.Count -gt 0) {
+                if ($RefuseTamper) { & $tamper "$qr is too open ($($qp -join '; '))" }
+                Invoke-Act "lock $qr (Private): $($qp -join '; ')" { (New-Object IO.DirectoryInfo($qr)).SetAccessControl((New-InstallSecurity -Mode Private)) }
+            }
+        }
+
+        # Anything else in the root (for example a stray node_modules next to api\, which Node would pick up) that
+        # someone else owns, that is a link, or that others can write to is moved aside. Harmless extras are left alone.
+        $known = @($plan | Where-Object { $_.D } | ForEach-Object { $_.D }) + 'quarantine'
+        if (Test-Path -LiteralPath $Root) {
+            foreach ($k in @((New-Object IO.DirectoryInfo($Root)).EnumerateFileSystemInfos())) {
+                if ($known -contains $k.Name) { continue }
+                $kp = @(Get-ItemTrustProblems $k)
+                if ($kp.Count -eq 0) { continue }
+                if ($RefuseTamper) { & $tamper "$($k.FullName) is not part of the install and is not safe ($($kp -join '; '))" }
+                Invoke-Act "move the unexpected item $($k.FullName) aside into quarantine ($($kp -join '; '))" {
+                    if ($BeforeQuarantine) { & $BeforeQuarantine }
+                    Move-ToQuarantine -Root $Root -Stamp $stamp -Group 'root' -From $k.FullName -SkipOwner:$SkipOwner
                 }
             }
         }

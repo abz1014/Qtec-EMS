@@ -238,7 +238,7 @@ GRANT ems_app_rw TO $uq;
         if ($DbPasswordFile -or -not $haveStored) {
             Invoke-Act 'write secrets\db-password.txt (private ACL)' {
                 Write-Utf8NoBom $secretFile ($dbPw + "`n")
-                Set-InstallAcl $secretFile 'Private'
+                Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
             }
         }
         $adminPw = $null
@@ -275,7 +275,7 @@ GRANT ems_app_rw TO $uq;
     if (-not (Test-Path $envFile)) {
         Invoke-Act "write $envFile (no password in it)" {
             Write-Utf8NoBom $envFile (ConvertTo-EnvFileText $settings "Q-Tech EMS API settings (read by apihost). No password here: it is in secrets\db-password.txt.`nEdit and restart the service $($script:ApiService).")
-            Set-InstallAcl $envFile 'Private'
+            Set-InstallAcl $envFile 'Private'; Set-AdminOwner $envFile
         }
     } else {
         Write-Info "$envFile exists: kept (delete it and run again to regenerate)"
@@ -286,7 +286,7 @@ GRANT ems_app_rw TO $uq;
     if ($CollectorConfig) {
         $src = (Resolve-Path -LiteralPath $CollectorConfig).Path
         if (-not (Test-Path $siteYaml) -or (-not (Test-SameFile $src $siteYaml))) {
-            Invoke-Act "copy the collector config to $siteYaml" { Copy-Item -LiteralPath $src -Destination $siteYaml -Force; Set-InstallAcl $siteYaml 'Private' }
+            Invoke-Act "copy the collector config to $siteYaml" { Copy-Item -LiteralPath $src -Destination $siteYaml -Force; Set-InstallAcl $siteYaml 'Private'; Set-AdminOwner $siteYaml }
         }
     }
     Set-Result 'Config' 'ok'
@@ -339,7 +339,7 @@ GRANT ems_app_rw TO $uq;
         Write-Host '                 then follow docs\ops\install.md (backup task, meters, remote access).'
     }
     if ($logFile) { Write-Host "  Log          : $logFile" }
-    if ($transcriptOn) { $null = Stop-Transcript }
+    if ($transcriptOn) { $null = Stop-Transcript; try { Set-AdminOwner $logFile } catch { Write-Warn "could not set the owner of the log: $($_.Exception.Message)" } }
 }
 if ($failed) { exit 1 }
 exit 0

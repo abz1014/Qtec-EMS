@@ -74,7 +74,7 @@ try {
     if ($WhatIfPreference -and -not (Test-Elevated)) {
         Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
     } else {
-        Initialize-InstallLayout $Root -BeforeQuarantine { Stop-EmsServices }   # refuses a folder someone else owns; locks one that is too open
+        Initialize-InstallLayout $Root -RefuseTamper   # refuses a folder someone else owns; anything not as the installer left it stops the run (run install.ps1)
     }
     if (-not $WhatIfPreference) {
         $log = Join-Path $Root ("logs\upgrade-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -212,7 +212,7 @@ try {
     Write-Head 'Summary'
     foreach ($k in $results.Keys) { Write-Host ('  {0,-16} {1}' -f $k, $results[$k]) }
     if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
-    if ($transcriptOn) { $null = Stop-Transcript }
+    if ($transcriptOn) { $null = Stop-Transcript; try { Set-AdminOwner $log } catch { Write-Warn "could not set the owner of the log: $($_.Exception.Message)" } }
 }
 if ($failed) { exit 1 }
 exit 0
