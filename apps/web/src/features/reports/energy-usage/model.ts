@@ -3,6 +3,7 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  bucketDataMinutes,
   type EnergyUsageReportDoc,
   type NodeEnergy,
   type ReportSource,
@@ -118,7 +119,8 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
       }
       return v === null ? null : round3(v);
     });
-    return { ts: toSiteIso(r.ts), values, flags };
+    const dataMinutes = bucketDataMinutes(deviceIds.map((d) => r.cells[d]!));
+    return { ts: toSiteIso(r.ts), values, flags, dataMinutes };
   });
 
   const reportSources: ReportSource[] = sources.map((s) => {

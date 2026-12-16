@@ -13,6 +13,8 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  averagePerDay,
+  bucketDataMinutes,
   siteParts,
   toSiteIso,
   type EnergyBucket,
@@ -117,7 +119,14 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const sources = scope.sources;
   const deviceIds = [...new Set(sources.flatMap((s) => s.deviceIds))];
 
-  type Cell = { value: number | null; partial: boolean; gap: boolean; reset: boolean };
+  type Cell = {
+    value: number | null;
+    partial: boolean;
+    gap: boolean;
+    reset: boolean;
+    minutes: number;
+    expectedMinutes: number;
+  };
   const series = new Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>();
   for (const d of data.devices) {
     if (d.tagKey !== ENERGY_TAG) continue;
@@ -138,8 +147,17 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
                 partial: !hit.b.complete,
                 gap: hit.b.nGap > 0,
                 reset: hit.b.nReset > 0,
+                minutes: hit.b.minutes,
+                expectedMinutes: hit.b.expectedMinutes,
               }
-            : { value: null, partial: false, gap: false, reset: false },
+            : {
+                value: null,
+                partial: false,
+                gap: false,
+                reset: false,
+                minutes: 0,
+                expectedMinutes: 0,
+              },
         );
       }
       return { ts, cells };
@@ -164,7 +182,8 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       }
       return v === null ? null : round(v, 3);
     });
-    return { ts: toSiteIso(r.ts), values, flags };
+    const dataMinutes = bucketDataMinutes(deviceIds.map((d) => r.cells.get(d)!));
+    return { ts: toSiteIso(r.ts), values, flags, dataMinutes };
   });
 
   const reportSources: ReportSource[] = sources.map((s) => {
@@ -306,16 +325,16 @@ export function energyModelOf(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
   );
+  const avg = averagePerDay(doc, total);
   const factor = i.factor ?? doc.emissionFactorKgPerKwh ?? null;
   const cost = i.cost;
   const kpis: ReportModel['kpis'] = [
     { label: 'Total energy', value: numText(total), unit: 'kWh' },
     {
-      label: `Average per ${grain}`,
-      value: numText(
-        total !== null && bins.length ? total / bins.length : total === null ? null : 0,
-      ),
+      label: 'Average per day',
+      value: numText(avg.value),
       unit: 'kWh',
+      note: avg.text,
     },
     {
       label: `Highest ${grain}`,

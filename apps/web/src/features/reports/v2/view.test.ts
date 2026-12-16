@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
+import type { EnergyUsageReportDoc, HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
 import { energyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/energy';
@@ -249,5 +249,96 @@ describe('modelView (server report model, B5.6a)', () => {
     expect(v.moreSubs?.map((s) => s.title)).toEqual(['B']);
     expect(v.notes).toEqual(['one note']);
     expect(v.shareCol).toBeUndefined();
+  });
+});
+
+describe('Energy Usage average per day (B-1)', () => {
+  const FROM = Date.parse('2026-11-01T00:00:00+05:00');
+  const doc = (
+    days: [number, number | null, number][],
+    total: number | null,
+    over: Partial<EnergyUsageReportDoc> = {},
+  ): EnergyUsageReportDoc => ({
+    schemaVersion: 1,
+    template: 'energy_usage',
+    siteId: 's',
+    siteName: 'Site',
+    tz: 'Asia/Karachi',
+    generatedAt: '2026-12-05T00:00:00+05:00',
+    generatedBy: 'Tester',
+    period: {
+      preset: 'custom',
+      label: 'Custom',
+      from: '2026-11-01T00:00:00+05:00',
+      to: '2026-12-01T00:00:00+05:00',
+    },
+    rollup: 'day',
+    tagKey: 'e_act_del',
+    unit: 'kWh',
+    includeQuality: false,
+    sources: [
+      {
+        id: 'm1',
+        label: 'Meter',
+        mode: 'device',
+        meterCount: 1,
+        total,
+        complete: true,
+        partialBuckets: 0,
+        gapBuckets: 0,
+        resetBuckets: 0,
+        missingBuckets: 0,
+      },
+    ],
+    buckets: days.map(([d, v, minutes]) => ({
+      ts: toSiteIso(FROM + (d - 1) * 86_400_000),
+      values: [v],
+      flags: 0,
+      dataMinutes: minutes,
+    })),
+    notes: [],
+    ...over,
+  });
+  const avg = (d: EnergyUsageReportDoc) =>
+    energyView(d, { state: 'unset' }, null).kpis.find((k) => k.l === 'Average per day')!;
+
+  it('4,941 kWh with data on 3 of 30 days is 1,647 per day (was 247), with the days it is based on', () => {
+    // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647
+    const k = avg(
+      doc(
+        [
+          [5, 1647, 1440],
+          [12, 1647, 1440],
+          [20, 1647, 1440],
+        ],
+        4941,
+      ),
+    );
+    expect(k).toEqual({ l: 'Average per day', v: '1,647', u: 'kWh', n: 'data for 3 of 30 days' });
+  });
+
+  it('a part day counts for its hours: 24 h + 12 h = 1.5 days, 360 / 1.5 = 240', () => {
+    const k = avg(
+      doc(
+        [
+          [1, 240, 1440],
+          [2, 120, 720],
+        ],
+        360,
+      ),
+    );
+    expect(k.v).toBe('240');
+    expect(k.n).toBe('data for 1.5 of 30 days');
+  });
+
+  it('no data: a dash and the plain reason, never 0', () => {
+    const k = avg(doc([], null));
+    expect(k.v).toBe('\u2014');
+    expect(k.n).toBe('no data in this period');
+  });
+
+  it('is always per day, also for an hourly or monthly report', () => {
+    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'hour' })).l).toBe('Average per day');
+    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'month' })).l).toBe('Average per day');
   });
 });

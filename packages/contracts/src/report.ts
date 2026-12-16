@@ -41,6 +41,11 @@ export const ReportBucketSchema = /* @__PURE__ */ z.object({
   values: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite().nullable()).max(200),
   /** OR of the REPORT_FLAG_* bits over the sources. */
   flags: /* @__PURE__ */ z.number().int().min(0).max(7),
+  /**
+   * Minutes of the bucket with data over the selected meters (the largest of their covered minutes; Energy Usage
+   * "average per day"). Absent in documents saved before it existed.
+   */
+  dataMinutes: /* @__PURE__ */ z.number().min(0).max(44_640).optional(),
 });
 export type ReportBucket = z.infer<typeof ReportBucketSchema>;
 

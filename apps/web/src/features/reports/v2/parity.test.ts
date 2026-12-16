@@ -17,6 +17,10 @@ interface GoldenCase {
   sources: { kind: 'node' | 'device'; id: string }[];
   /** Overrides the golden cost tile (only unassigned meters have no cost). */
   cost?: CostTile;
+  /** Own period, clock and energy answer (the 'average per day' cases); the golden's are used when absent. */
+  period?: Golden['period'];
+  now?: number;
+  energy?: NodeEnergy;
   expected: {
     doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
     view: {
@@ -51,6 +55,7 @@ const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
 
 /** The page's own pipeline (`useEnergyReport`) for the golden's inputs. */
 function webResult(g: Golden, c: GoldenCase) {
+  const period = c.period ?? g.period;
   const idx = indexHierarchy(g.hierarchy);
   const requested = [
     ...new Set(
@@ -65,15 +70,15 @@ function webResult(g: Golden, c: GoldenCase) {
     requested.length > 0 ? pruneNested(requested, idx) : idx.root ? [idx.root.id] : [];
   const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
   const doc = buildEnergyUsageReport({
-    data: g.energy,
+    data: c.energy ?? g.energy,
     sources,
     siteId: g.site.id,
     siteName: g.site.name,
     generatedBy: g.generatedBy,
-    now: g.now,
-    preset: g.period.preset as 'custom',
-    range: { from: Date.parse(g.period.from), to: Date.parse(g.period.to) },
-    rollup: g.period.rollup,
+    now: c.now ?? g.now,
+    preset: period.preset as 'custom',
+    range: { from: Date.parse(period.from), to: Date.parse(period.to) },
+    rollup: period.rollup,
     includeQuality: true,
     emissionFactorKgPerKwh: g.factor,
   });
@@ -129,6 +134,12 @@ describe('Energy Usage parity with the server template (golden)', () => {
       'retired meter in a mix',
       'sole retired meter',
       'unplaced device',
+      'average per day: data on 3 of 30 days',
+      'average per day: empty first week',
+      'average per day: empty middle day',
+      'average per day: part day of 12 hours',
+      'average per day: no data',
+      'average per day: two meters, an hour counts when one has data',
     ]);
   });
 

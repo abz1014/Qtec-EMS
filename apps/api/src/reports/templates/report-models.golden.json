@@ -18,8 +18,9 @@
       },
       {
         "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -85,8 +86,9 @@
       },
       {
         "label": "Average per day",
-        "value": "427",
-        "unit": "kWh"
+        "value": "465",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -154,8 +156,9 @@
       },
       {
         "label": "Average per day",
-        "value": "427",
-        "unit": "kWh"
+        "value": "465",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -224,8 +227,9 @@
       },
       {
         "label": "Average per day",
-        "value": "450",
-        "unit": "kWh"
+        "value": "491",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -300,8 +304,9 @@
       },
       {
         "label": "Average per day",
-        "value": "40",
-        "unit": "kWh"
+        "value": "44",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -367,8 +372,9 @@
       },
       {
         "label": "Average per day",
-        "value": "150",
-        "unit": "kWh"
+        "value": "164",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -443,8 +449,9 @@
       },
       {
         "label": "Average per day",
-        "value": "10",
-        "unit": "kWh"
+        "value": "11",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -510,8 +517,9 @@
       },
       {
         "label": "Average per day",
-        "value": "310",
-        "unit": "kWh"
+        "value": "338",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -586,8 +594,9 @@
       },
       {
         "label": "Average per day",
-        "value": "40",
-        "unit": "kWh"
+        "value": "44",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -660,7 +669,8 @@
       {
         "label": "Average per day",
         "value": "—",
-        "unit": "kWh"
+        "unit": "kWh",
+        "note": "no data in this period"
       },
       {
         "label": "Highest day",
@@ -726,8 +736,9 @@
       },
       {
         "label": "Average per day",
-        "value": "300",
-        "unit": "kWh"
+        "value": "327",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -802,8 +813,9 @@
       },
       {
         "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -870,7 +882,8 @@
       {
         "label": "Average per day",
         "value": "—",
-        "unit": "kWh"
+        "unit": "kWh",
+        "note": "no data in this period"
       },
       {
         "label": "Highest day",
@@ -932,8 +945,9 @@
       },
       {
         "label": "Average per day",
-        "value": "300",
-        "unit": "kWh"
+        "value": "327",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -1008,8 +1022,9 @@
       },
       {
         "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 days"
       },
       {
         "label": "Highest day",
@@ -1074,9 +1089,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per hour",
+        "label": "Average per day",
         "value": "3,000",
-        "unit": "kWh"
+        "unit": "kWh",
+        "note": "data for 1 of 1 day"
       },
       {
         "label": "Highest hour",

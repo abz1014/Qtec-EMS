@@ -22,6 +22,10 @@ import {
 interface Case {
   name: string;
   sources: ReportParams['sources'];
+  /** Own period, clock and energy answer (the 'average per day' cases); the golden's when absent. */
+  period?: Golden['period'];
+  now?: number;
+  energy?: NodeEnergy;
   expected: {
     doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
     view: {
@@ -56,13 +60,17 @@ const golden = JSON.parse(
 ) as Golden;
 
 const GOLDEN_PARAMS = (c: Case): ReportParams =>
-  params({ sources: c.sources, from: golden.period.from, to: golden.period.to });
+  params({
+    sources: c.sources,
+    from: (c.period ?? golden.period).from,
+    to: (c.period ?? golden.period).to,
+  });
 
-const goldenPorts = () =>
+const goldenPorts = (c: Case) =>
   fakePorts({
     hierarchy: golden.hierarchy,
-    activeAnswer: golden.energy,
-    now: golden.now,
+    activeAnswer: c.energy ?? golden.energy,
+    now: c.now ?? golden.now,
     settings: { contractMdiKw: null, emissionFactorKgPerKwh: golden.factor },
     cost: { configured: true, total: golden.cost.total },
   });
@@ -72,7 +80,7 @@ describe('Energy Usage template: parity with the page (golden)', () => {
     'the same buckets, totals, shares and notes as the page: %s',
     async (_n, c) => {
       const model = await energyUsageTemplate().build(
-        goldenPorts(),
+        goldenPorts(c),
         GOLDEN_PARAMS(c),
         new AbortController().signal,
         { id: 'u1', name: golden.generatedBy },
@@ -100,16 +108,16 @@ describe('Energy Usage template: parity with the page (golden)', () => {
       const doc = buildEnergyDoc({
         site: golden.site,
         scope,
-        data: golden.energy,
-        from: Date.parse(golden.period.from),
-        to: Date.parse(golden.period.to),
+        data: c.energy ?? golden.energy,
+        from: Date.parse((c.period ?? golden.period).from),
+        to: Date.parse((c.period ?? golden.period).to),
         rollup: 'day',
         buckets: reportWindow(
-          params({ from: golden.period.from, to: golden.period.to }),
-          golden.now,
+          params({ from: (c.period ?? golden.period).from, to: (c.period ?? golden.period).to }),
+          c.now ?? golden.now,
         ).buckets,
         preset: 'custom',
-        now: golden.now,
+        now: c.now ?? golden.now,
         includeQuality: true,
         factor: golden.factor,
         cost: golden.cost,
@@ -304,5 +312,55 @@ describe('Energy Usage template: abort', () => {
     await expect(
       energyUsageTemplate().build(fakePorts(), params(), ac.signal),
     ).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe('Energy Usage template: average per day (B-1)', () => {
+  // The same 30-day cases as the golden, built through the template: 4,941 kWh with data on 3 of 30 days.
+  const c = golden.cases.find((x) => x.name === 'average per day: data on 3 of 30 days')!;
+  const run = (k: Case) =>
+    energyUsageTemplate().build(
+      fakePorts({
+        hierarchy: golden.hierarchy,
+        activeAnswer: k.energy ?? golden.energy,
+        now: k.now ?? golden.now,
+        settings: { contractMdiKw: null, emissionFactorKgPerKwh: null },
+      }),
+      params({ sources: k.sources, from: k.period!.from, to: k.period!.to }),
+      new AbortController().signal,
+    );
+  const avg = (m: { kpis: { label: string; value: string; note?: string | null }[] }) =>
+    m.kpis.find((k) => k.label === 'Average per day')!;
+
+  it('is the total divided by the days with data, not by the buckets up to the last one', async () => {
+    const m = await run(c);
+    // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647 (the old figure was 4,941 / 20 = 247)
+    expect(avg(m)).toMatchObject({ value: '1,647', note: 'data for 3 of 30 days' });
+  });
+
+  it('shows a dash and the reason when there is no data', async () => {
+    const m = await run(golden.cases.find((x) => x.name === 'average per day: no data')!);
+    expect(avg(m)).toMatchObject({ value: '—', note: 'no data in this period' });
+  });
+
+  it('puts the data minutes of each bucket in the document', () => {
+    const scope = resolveScope(snapshotOf(golden.hierarchy), c.sources);
+    const doc = buildEnergyDoc({
+      site: golden.site,
+      scope,
+      data: c.energy!,
+      from: Date.parse(c.period!.from),
+      to: Date.parse(c.period!.to),
+      rollup: 'day',
+      buckets: reportWindow(params({ from: c.period!.from, to: c.period!.to }), c.now!).buckets,
+      preset: 'custom',
+      now: c.now!,
+      includeQuality: false,
+      factor: null,
+      cost: { state: 'unset' },
+      generatedBy: 'Tester',
+    });
+    expect(doc.buckets.filter((b) => b.dataMinutes === 1440)).toHaveLength(3);
+    expect(doc.buckets.filter((b) => b.dataMinutes === 0)).toHaveLength(27);
   });
 });
