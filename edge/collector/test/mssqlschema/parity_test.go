@@ -2,9 +2,10 @@ package mssqlschema
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/mstest"
 )
 
 // Needs no database: the freeze rule of frozenParityDiff (OD-09).
@@ -30,7 +31,10 @@ func TestFrozenParityDiff(t *testing.T) {
 
 // Needs no database: the SQL Server migration folder must not grow past the frozen version (OD-09).
 func TestMSSQLMigrationsFrozen(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "..", "db", "mssql", "migrations")
+	dir, err := mstest.FindMigrationsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -59,6 +59,10 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
  * on mssql at all today (config.ts rejects it), so no running system meets a feature without a
  * SQL Server implementation. When a client pays for SQL Server, config.ts must then make a
  * PG-only feature report "not available on SQL Server" (503) until its twin is written.
+ *
+ * A new METHOD on an existing repository: the Mssql* class implements the same interface, so give it a
+ * stub `async newMethod(): Promise<never> { throw new Error('not available on SQL Server'); }` and make the
+ * new contract cases skip the mssql engine (`describe.each(engines)(..., ({ name, setup }) => ...` then `if (name === 'mssql') return;` in the case).
  */
 @Global()
 @Module({
