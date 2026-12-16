@@ -1,3 +1,4 @@
+import { counterKwhFactor, counterToKwh } from '@qtech-ems/contracts';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -129,7 +130,7 @@ export class OverviewService {
     if (deviceIds.length === 0) return out;
     const tags = (
       await this.repo.findTags(deviceIds.map((d) => [d, TODAY_ENERGY_TAG] as const))
-    ).filter((t) => t.is_counter && t.unit === 'Wh');
+    ).filter((t) => t.is_counter && counterKwhFactor(t.unit) !== null);
     if (tags.length === 0) return out;
     const from = karachiDayStart(now);
     const to = new Date(from.getTime() + DAY_MS);
@@ -140,10 +141,14 @@ export class OverviewService {
       'day',
     );
     const deviceOf = new Map(tags.map((t) => [t.id, t.device_id]));
+    const unitOf = new Map(tags.map((t) => [t.id, t.unit]));
     for (const r of rows) {
       const dev = deviceOf.get(r.tag_id);
       if (dev === undefined || r.energy === null) continue;
-      out.set(dev, { kwh: Number(r.energy) / 1000, complete: r.complete });
+      out.set(dev, {
+        kwh: counterToKwh(unitOf.get(r.tag_id), Number(r.energy)) ?? 0,
+        complete: r.complete,
+      });
     }
     return out;
   }
