@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
+  buildCoverage,
+  coverageNote,
   CostQuerySchema,
   isTariffConfigured,
   TariffDocSchema,
@@ -182,13 +184,22 @@ export class CostService {
     warnings.push(...sel.warnings);
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
       warnings,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
+    // B-2: name the meters that have no energy at all, next to the total (the cost itself is unchanged)
+    const cov = buildCoverage(
+      sel.deviceIds.map((id) => ({
+        name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+        hasData: withData.has(id),
+      })),
+    );
+    const covNote = coverageNote(cov);
+    if (covNote) warnings.push(`The total is partial: ${covNote}.`);
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks =
       tariff.mdiRatePerKw === null
@@ -236,6 +247,7 @@ export class CostService {
     let hasEnergy = false;
     let incomplete = false;
     const failed = new Set<string>();
+    const withData = new Set<string>();
     results.forEach((r) => {
       if (typeof r === 'string') {
         if (!failed.has(r)) warnings.push(r);
@@ -246,6 +258,7 @@ export class CostService {
       for (const b of r.devices[0]?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
+        if (b.energy !== null && r.devices[0]) withData.add(r.devices[0].deviceId);
         if (b.energy === null) {
           incomplete = true;
           continue;
@@ -261,7 +274,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete };
+    return { hours, hasEnergy, incomplete, withData };
   }
 
   /**
