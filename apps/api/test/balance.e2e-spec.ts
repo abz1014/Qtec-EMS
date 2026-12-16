@@ -185,11 +185,7 @@ describe('energy balance e2e', () => {
       '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-10T21:00:00Z&grain=hour&tagKey=e_import',
     );
     expect(h.body.series).toHaveLength(2);
-    expect(h.body.series[0]).toMatchObject({
-      incomerKwh: 0.6,
-      childrenKwh: 0.36,
-      residualPct: null,
-    });
+    expect(h.body.series[0]).toMatchObject({ incomerKwh: 0.6, childrenKwh: 0.36, residualPct: 40 });
 
     const sub = await get(`/nodes/feed-1/energy-balance?${DAY1}&tagKey=e_import`);
     expect(sub.status).toBe(200);
