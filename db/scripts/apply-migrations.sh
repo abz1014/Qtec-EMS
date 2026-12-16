@@ -52,16 +52,23 @@ resume_jobs() {
   paused=""
 }
 trap resume_jobs EXIT
+# A job worker is named after its job with the id in brackets (TimescaleDB 2.32: "Refresh Continuous
+# Aggregate Policy [1000]", "Columnstore Policy [1002]"), in application_name or backend_type; older
+# builds show a plain "background worker". The scheduler is not counted.
+job_workers_sql='SELECT count(*) FROM pg_stat_activity
+  WHERE datname = current_database() AND pid <> pg_backend_pid()
+  AND (application_name ~ '"'"'\[[0-9]+\]$'"'"' OR backend_type ~ '"'"'\[[0-9]+\]$'"'"'
+    OR (backend_type ILIKE '"'"'%background worker%'"'"' AND application_name NOT ILIKE '"'"'%scheduler%'"'"'))'
 pause_jobs() {
   [ "$(psqlq -c "SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL")" = t ] || return 0
   local ids
   ids="$(psqlq -c "SELECT coalesce(string_agg(job_id::text, ','), '') FROM (SELECT job_id, alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000 AND scheduled) x")"
   [ -z "$ids" ] || paused="${paused:+$paused,}$ids"
   local i n quiet=0
-  # Two idle checks in a row, a second apart: the scheduler may still be launching a job it
+  # Three idle checks in a row, half a second apart: the scheduler may still be launching a job it
   # read before the pause committed.
   for i in $(seq 1 240); do
-    n="$(psqlq -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type LIKE '%ackground%orker%' AND application_name NOT LIKE '%cheduler%'")"
+    n="$(psqlq -c "$job_workers_sql")"
     if [ "$n" = 0 ]; then quiet=$((quiet + 1)); [ "$quiet" -ge 3 ] && return 0; else quiet=0; fi
     sleep 0.5
   done

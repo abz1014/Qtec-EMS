@@ -73,3 +73,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-14 | Reopened saved reports have no Download menu; Export CSV of the saved copy stays | a download would rebuild from today's data and differ from the saved copy | owner |
 | 2026-12-15 | Add gadget settings to the edit form of new dashboards (card L5.5): options per gadget type, Measurement and Sources hidden where a type has none. This is not the three new gadgets (A4), which stay on hold | users cannot change gadget options in new dashboards; owner approved this card on 2026-12-15 | owner |
 | 2026-12-15 | L5.2a closed with no new PR: an earlier change merged on 2026-12-09 (#251) already did every item | no duplicate work | orchestrator |
+| 2026-12-16 | The upgrade script recognises TimescaleDB job workers by their job name when it waits for them to stop | its old check never matched a job worker, so it did not really wait | owner |
