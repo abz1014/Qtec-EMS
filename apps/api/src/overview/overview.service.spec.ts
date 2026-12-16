@@ -93,6 +93,20 @@ describe('OverviewService', () => {
   });
 
   it.each([
+    ['Wh', '12345'],
+    ['kWh', '12.345'],
+    ['MWh', '0.012345'],
+  ])('C-8: today_kwh is the same for a %s counter (%s stored)', async (unit, stored) => {
+    const { svc, repo } = make();
+    repo.findTags.mockResolvedValue([
+      { id: 1, device_id: 'mtr-10', key: 'e_act_del', unit, is_counter: true },
+    ]);
+    repo.energy.mockResolvedValue([{ tag_id: 1, energy: stored, complete: true }]);
+    const o = await svc.overview(new Date('2026-12-02T10:00:10Z'));
+    expect(o.devices[0]!.today_kwh).toBeCloseTo(12.345, 9);
+  });
+
+  it.each([
     ['00:00:30 PKT', '2026-12-02T19:00:30Z', '2026-12-02T19:00:00.000Z'],
     ['23:59:30 PKT', '2026-12-03T18:59:30Z', '2026-12-02T19:00:00.000Z'],
     ['00:00:00 PKT', '2026-12-02T19:00:00Z', '2026-12-02T19:00:00.000Z'],

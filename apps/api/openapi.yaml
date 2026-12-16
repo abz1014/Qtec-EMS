@@ -78,7 +78,7 @@ paths:
         `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
         seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
-        counter tag `e_act_del` (Wh divided by 1000) for the current Asia/Karachi day, computed
+        counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the current Asia/Karachi day, computed
         with ems_energy; null when the device has no such tag or no energy interval yet.
         `today_complete` is that bucket's `complete` flag (false when today_kwh is null).
       responses:
@@ -1153,7 +1153,7 @@ components:
                       description: decimal string in the tag unit (no precision loss)
                     energyKwh:
                       type: number
-                      description: energy / 1000, present only when the unit is Wh
+                      description: energy converted to kWh from the tag unit (Wh / 1000, kWh as is, MWh x 1000); present only for those three units
                     nOk: { type: integer }
                     nGap: { type: integer }
                     nReset: { type: integer }
