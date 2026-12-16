@@ -106,6 +106,8 @@ async function make(
     /** Catch-up (D-3): the stored sign of life of the previous run, and the 1-minute history of the gap. */
     heartbeat?: number;
     history?: (from: number, to: number) => BucketRow[];
+    /** Rows `instances.list` returns (catch-up looks up the newest alarm activity and the rows stored in its window). */
+    listRows?: (filter: { startedFrom?: Date }) => unknown[];
     /** Calls of the notifier hook: [priority, alarm id]. */
     notified?: [string, string][];
   } = {},
@@ -144,7 +146,10 @@ async function make(
   }
   instances['listActive'] = jest.fn(async () => opts.activeRows ?? []);
   instances['occurrenceCounts'] = jest.fn(async () => new Map());
-  instances['list'] = jest.fn(async () => ({ items: [], next: null }));
+  instances['list'] = jest.fn(async (_site: string, f: unknown) => ({
+    items: opts.listRows ? opts.listRows(f as { startedFrom?: Date }) : [],
+    next: null,
+  }));
   const incidents: Record<string, jest.Mock> = {
     listOpen: jest.fn(async () => opts.openIncidents ?? []),
     close: jest.fn(async (id: unknown) => uuidArg(id)),
@@ -2335,5 +2340,119 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     // an ordinary live pick-up: not marked
     await f.host.flush();
     expect(userPickups(f)[0]!.detail).not.toHaveProperty('foundOnCatchUp');
+  });
+
+  it('an acknowledge and a shelve during the replay survive the hand-off (review A, item 1)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the history callback reads it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        if (fx && from < to && !fx.host.engine.snapshot(KEY)?.shelvedUntil) {
+          fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, 'seen', T0);
+          void fx.host.applyShelve(OPEN_ID, { by: 'Operator', actorId: null }, 30, 'noisy');
+        }
+        return history({ 9: 150, 3: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await f.host.flush();
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_acked' });
+    expect(f.host.engine.snapshot(KEY)?.shelvedUntil).toBeGreaterThan(T0);
+  });
+
+  it('a history read that fails half way and is retried gives no duplicate row (review A, item 2)', async () => {
+    let calls = 0;
+    const f = await make({
+      heartbeat: T0 - 3 * 60 * M,
+      noWait: true,
+      history: (from, to) => {
+        calls += 1;
+        // the second hour of the first attempt fails: the first hour has been read and replayed already
+        if (calls === 2) throw new Error('db blip');
+        return history({ 170: 150 })(from, to);
+      },
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await f.host.flush();
+    expect(calls).toBeGreaterThan(3);
+    expect(userPickups(f)).toHaveLength(1);
+    expect(userPickups(f)[0]!.at).toEqual(new Date(T0 - 170 * M));
+  });
+
+  it('a pick-up whose row an earlier run already stored is not stored again (review A, items 2 and 3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      // the earlier run stored it (cleared and acknowledged: nothing to restore it from), 30 s off the minute stamp
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [
+              openRow({
+                state: 'cleared',
+                ackState: 'normal',
+                startedAt: new Date(T0 - 4 * M + 30_000),
+              }),
+            ]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.lastCatchUp).toMatchObject({ raised: 0 });
+  });
+
+  it('starts after the newest alarm row when that is later than the stored sign of life (review A, item 3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 9: 150, 8: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? []
+          : [openRow({ state: 'cleared', ackState: 'normal', clearedAt: new Date(T0 - 5 * M) })],
+    });
+    expect(f.host.lastCatchUp!.window.fromMs).toBe(T0 - 5 * M);
+    expect(userPickups(f)).toHaveLength(0);
+  });
+
+  it('a chattering rule over hours cannot overflow the write queue and lose rows (review A, item 4)', async () => {
+    const byMinute: Record<number, number> = {};
+    for (let a = 1; a <= 240; a++) byMinute[a] = a % 2 === 0 ? 150 : 90;
+    const f = await make({
+      heartbeat: T0 - 241 * M,
+      history: history(byMinute),
+      noWait: true,
+    });
+    Object.assign(f.host.limits, { hardCap: 20, stepCap: 60 });
+    await f.host.ready;
+    await f.host.flush();
+    expect(f.host.writeStats().dropped).toBe(0);
+    expect(userPickups(f)).toHaveLength(120);
+  });
+
+  it('a rule rebuild asked for during the replay waits for the hand-off (review A, item 5)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the history callback reads it later
+    let fx: Fixture | undefined;
+    let during: Promise<void> | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (fx && !during) {
+          fx.saved();
+          during = fx.host.requestRebuild();
+        }
+        return history({ 4: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await during;
+    await f.host.requestRebuild();
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
   });
 });

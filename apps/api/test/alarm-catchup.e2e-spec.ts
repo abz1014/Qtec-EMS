@@ -52,7 +52,12 @@ describe('alarm catch-up after a stop (e2e)', () => {
     app = undefined;
   };
   /** The stop of the previous run: the engine's last sign of life. A clean close writes `now`, so set it after. */
-  const setAlive = (at: number | null) =>
+  const setAlive = async (at: number | null) => {
+    // the previous run's own rows (its start notice) are newer than the sign of life we put back: forget them
+    await pg.query(`DELETE FROM app.alarm WHERE started_at >= to_timestamp($1 / 1000.0)`, [B]);
+    await setAliveRaw(at);
+  };
+  const setAliveRaw = (at: number | null) =>
     at === null
       ? pg.query(`DELETE FROM app.site_setting WHERE key = $1`, [HEARTBEAT_KEY])
       : pg.query(
@@ -179,7 +184,7 @@ describe('alarm catch-up after a stop (e2e)', () => {
       foundOnCatchUp: true,
       catchUpWindow: {
         from: new Date(B - 44 * M).toISOString(),
-        to: new Date(B).toISOString(),
+        to: expect.any(String),
       },
     });
     expect(await transitions(rows[0].id)).toEqual(['pickup']);
@@ -247,6 +252,29 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(rows[0].id).toBe(open.id);
     expect(rows[0].state).toBe('cleared');
     expect(new Date(rows[0].cleared_at).getTime()).toBe(B - 10 * M);
+  });
+
+  it('a restart with a stale sign of life does not raise the same breach twice (review A, items 2 and 3)', async () => {
+    await store([...span(60, 31, 200), ...span(29, 25, 270), ...span(24, 1, 200)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    const first = await alarms();
+    expect(first).toHaveLength(1);
+    // acknowledged and cleared: nothing restores it, only the stored row shows it exists
+    await pg.query(
+      `UPDATE app.alarm SET acknowledged_at = now(), acknowledged_by = 'x' WHERE id = $1`,
+      [first[0].id],
+    );
+    const total = async () => (await pg.query('SELECT count(*) AS n FROM app.alarm')).rows[0].n;
+    const before = await total();
+    await stop();
+    // the stop time was lost (crash): the old value is back, the history is the same
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    expect(await total()).toBe(before);
+    expect(await alarms()).toHaveLength(1);
   });
 
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
