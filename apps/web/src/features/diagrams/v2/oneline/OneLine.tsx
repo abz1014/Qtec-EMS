@@ -13,7 +13,7 @@ import type { AlarmDto } from '@qtech-ems/contracts';
 import { SLD_SVG, type SldName } from '@/design/icons/sldMarkup';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
-import { M, type OlBranch, type OlItem, type OneLineModel } from './layout';
+import { M, sideName, type OlBranch, type OlItem, type OneLineModel } from './layout';
 import {
   busTitle,
   busVoltage,
@@ -98,6 +98,30 @@ function T({ x, y, cls, anchor, children, title, testId }: TProps) {
     text
   );
 }
+
+/**
+ * A utility or incomer name beside its icon: right-aligned in a fixed column, so it is wrapped on two lines and cut
+ * with an ellipsis at `max` characters instead of running past the edge of the drawing. The full name is on the
+ * label's `<title>` (hover and screen readers) whenever it was shortened (B-5, G24).
+ */
+function SideName({ x, y, max, name }: { x: number; y: number; max: number; name: string }) {
+  const lines = sideName(name, max);
+  const cut = lines.join(' ') !== name.trim().replace(/\s+/g, ' ');
+  const first = lines.length > 1 ? y - 8 : y;
+  return (
+    <g>
+      {cut && <title>{name}</title>}
+      {lines.map((line, i) => (
+        <T key={i} x={x} y={first + i * 16} anchor="end">
+          {line}
+        </T>
+      ))}
+    </g>
+  );
+}
+
+/** Characters of a 12 px label that fit between `left` and `right` (the same 0.58 em estimate the layout uses). */
+const fitChars = (left: number, right: number) => Math.max(8, Math.floor((right - left) / 6.96));
 
 interface MeterGProps {
   deviceId: string;
@@ -217,9 +241,7 @@ const Diagram = memo(function Diagram({
         <g key={`${k}-u`} data-testid={`dg-supply-${b.supply.id}`}>
           <path className="dg-w" d={`M${cu} 40V16H${lastCx}`} />
           <Sld name="utility" x={cu - 18} y={40} size={36} />
-          <T x={cu - 26} y={62} anchor="end">
-            {b.supply.name}
-          </T>
+          <SideName x={cu - 26} y={62} max={fitChars(4, cu - 26)} name={b.supply.name} />
           <path className="dg-w" d={`M${cu} 76V152`} />
           <Breaker cx={cu} y={84} />
           <g className="dg-meter dg-static">
@@ -282,9 +304,12 @@ const Diagram = memo(function Diagram({
             off={off(id)}
             badge={badges.get(id)}
           />
-          <T x={cxI - 26} y={158} anchor="end">
-            {b.incomerName}
-          </T>
+          <SideName
+            x={cxI - 26}
+            y={158}
+            max={fitChars(b.cxU !== null ? b.cxU + 10 : 4, cxI - 26)}
+            name={b.incomerName}
+          />
           <g className={`dg-trend ${t}`} data-testid={`dg-trend-${id}`}>
             <title>{t === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
             <rect
