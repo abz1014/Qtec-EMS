@@ -79,6 +79,8 @@ pause_jobs() {
 # apply <file> <version-after>: runs file + state update.
 apply() {
   local f="$1" after="$2" first
+  # Same test as apply-migrations.ps1: the marker anywhere at the start of a line.
+  if grep -q '^-- ems:pause-jobs' "$f"; then pause_jobs || exit 1; fi
   first="$(head -n 1 "$f" | tr -d '\r')"
   if [ "$first" = "-- ems:no-transaction" ]; then
     psqlq -c "$(setver "$3" true)" >/dev/null
