@@ -58,6 +58,12 @@ export function ThdNotMeasured() {
 }
 
 /**
+ * Short tick labels (0.95, 49.8) leave less room than the axis title (`Power factor`, `Frequency (Hz)`) needs, so the
+ * title was cut at the card's left edge. A wider left margin keeps the whole title inside the card (B-5, G24).
+ */
+export const AXIS_NAME_ROOM = { grid: { left: 42 } } as const;
+
+/**
  * One quantity over time (voltage or current unbalance, power factor, frequency, THD) of the meters the
  * sources resolve to: one line per meter (never summed), against its limit.
  */
@@ -195,6 +201,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
         <Fill
           preset="line"
           ariaLabel={`${doc.title} trend`}
+          option={AXIS_NAME_ROOM}
           data={{
             categories: m.categories,
             unit: m.unit,
