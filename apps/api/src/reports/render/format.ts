@@ -19,11 +19,23 @@ export function pktText(iso: string): string {
 
 type Cell = string | number | null;
 
+const numberFormats = new Map<number, Intl.NumberFormat>();
+
+/** One formatter per number of decimals (building one per cell was the slowest part of the cell text). */
+function numberFormat(dp: number): Intl.NumberFormat {
+  let f = numberFormats.get(dp);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    numberFormats.set(dp, f);
+  }
+  return f;
+}
+
 /** Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none. */
 export function cellText(c: Cell | undefined): string {
   if (c === null || c === undefined) return '-';
   if (typeof c === 'string') return c;
   if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
   const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
-  return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  return numberFormat(dp).format(c);
 }
