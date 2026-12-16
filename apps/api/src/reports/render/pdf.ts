@@ -73,17 +73,34 @@ function oneLine(
   let s = text.replace(/\s+/g, ' ');
   // A text of N characters is never wider than N x 1.1 em (the widest Inter glyph), so a short one is not measured.
   const em = (doc as unknown as { _fontSize: number })._fontSize;
-  if (s.length * em * 1.1 > width && doc.widthOfString(s) > width) {
-    let lo = 0;
-    let hi = s.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (doc.widthOfString(s.slice(0, mid) + '...') <= width) lo = mid;
-      else hi = mid - 1;
+  const mayOverflow = s.length * em * 1.1 > width;
+  // Each text is shaped once here. Drawing with a width and an align would make pdfkit measure it again (to wrap it
+  // and to align it), so the x of a right or centred text is worked out here and it is drawn as plain left text.
+  let w: number | undefined;
+  if (mayOverflow) {
+    w = doc.widthOfString(s);
+    if (w > width) {
+      let lo = 0;
+      let hi = s.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (doc.widthOfString(s.slice(0, mid) + '...') <= width) lo = mid;
+        else hi = mid - 1;
+      }
+      s = s.slice(0, lo) + '...';
+      w = undefined;
     }
-    s = s.slice(0, lo) + '...';
   }
-  doc.text(s, x, y, { width: width + 1, align, lineBreak: false });
+  let dx = 0;
+  if (align !== 'left') {
+    // pdfkit puts a right text at (line width - width of the text without trailing spaces), a centred one at half that.
+    const textW =
+      w !== undefined && !/\s$/.test(s)
+        ? w
+        : doc.widthOfString(align === 'right' ? s.replace(/\s+$/, '') : s);
+    dx = align === 'right' ? width + 1 - textW : (width + 1) / 2 - textW / 2;
+  }
+  doc.text(s, x + dx, y, { lineBreak: false });
 }
 
 interface Table {
@@ -428,6 +445,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         { width: contentW, align: 'center', lineBreak: false },
       );
     page.margins.bottom = saved;
+    if ((i + 1) % 100 === 0) await yieldToLoop(); // a 10 000-row report has about 300 pages
   }
   doc.flushPages();
   doc.end();
