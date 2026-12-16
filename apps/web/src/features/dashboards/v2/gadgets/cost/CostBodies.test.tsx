@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -142,6 +142,19 @@ describe('cost gadgets', () => {
     expect(data.series[0]!.data.every((v) => v > 0)).toBe(true);
     expect(calls[0]!.searchParams.get('grain')).toBe('day');
     expect(calls[0]!.searchParams.has('nodeIds')).toBe(false); // empty selection = the site total
+  });
+
+  it('the note over the plot moves the plot down while it shows, and not otherwise (B-5, G24)', async () => {
+    stub(false);
+    mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_stacked' } }));
+    await screen.findByTestId('chart-stackedBar');
+    expect(chart.calls.at(-1)!.option).toEqual({ grid: { top: 34 } });
+    cleanup();
+    chart.calls.length = 0;
+    stub(false);
+    mount(doc({ type: 'cost_total', period: 'last_30d', options: { view: 'by_area' } }));
+    await screen.findByTestId('chart-hbar');
+    expect(chart.calls.at(-1)!.option).toEqual({ grid: { top: 34 } });
   });
 
   it('tariff not set: plain text without settings.write', async () => {

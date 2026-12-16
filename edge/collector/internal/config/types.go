@@ -112,6 +112,11 @@ type Connection struct {
 	Timeout           time.Duration `yaml:"timeout"`
 	Retries           int           `yaml:"retries"`
 	InterRequestDelay time.Duration `yaml:"inter_request_delay"`
+	// OfflineProbeInterval is how often a silent device on this connection is
+	// probed. 0 (default) = every polling.fast cycle. Values below
+	// polling.fast behave like 0. Set it higher on a shared serial line so a
+	// dead meter's timeout does not slow the healthy meters.
+	OfflineProbeInterval time.Duration `yaml:"offline_probe_interval"`
 
 	// Serial fields (modbus_rtu only). parity is none, even or odd.
 	SerialPort string `yaml:"serial_port"`

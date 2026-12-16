@@ -103,6 +103,20 @@ export function textW(s: string, fs: number, bold = false): number {
   return String(s).length * fs * (bold ? 0.64 : 0.58);
 }
 
+/** Shortens `text` to at most `max` characters, ending in an ellipsis when it was cut. */
+export function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
+/**
+ * The name of a utility or incomer, drawn right-aligned in a fixed column: two lines of at most `max` characters,
+ * the rest cut with an ellipsis. Left alone, a long name ran past the left edge of the drawing and was cut off.
+ * The caller puts the full name on the label's `<title>` (B-5, G24).
+ */
+export function sideName(name: string, max: number): string[] {
+  return wrap(name, max).map((l) => clip(l, max));
+}
+
 /** Two-line word wrap of a load name (the mockup's rule). */
 export function wrap(name: string, max: number): string[] {
   const words = String(name).split(/\s+/);
