@@ -1,6 +1,6 @@
-import { isTariffConfigured, type TariffDoc } from '@qtech-ems/contracts';
+import { isTariffConfigured, type TariffDoc, type TariffVersion } from '@qtech-ems/contracts';
 import { useState, type FormEvent } from 'react';
-import { useDisabledReason } from '@/app/auth';
+import { permissionReason, useAuth, useDisabledReason } from '@/app/auth';
 import { Button, Field, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import './setupCard.css';
@@ -12,7 +12,13 @@ import {
   type RateKey,
   type TariffForm,
 } from './validate';
-import { useLastMonthCost, useSaveTariff, useTariff } from './useTariff';
+import {
+  useLastMonthCost,
+  useSaveTariff,
+  useTariff,
+  useTariffVersions,
+  useVersionMutations,
+} from './useTariff';
 
 const pkr = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 2 });
 const money = (n: number | null) => (n === null ? '—' : `PKR ${pkr.format(n)}`);
@@ -130,16 +136,53 @@ function Preview({ configured }: { configured: boolean }) {
   );
 }
 
-function TariffForm_({ saved }: { saved: TariffDoc }) {
-  const reason = useDisabledReason('settings.write');
+/** A start date typed in the date field: `YYYY-MM-DD`. */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function TariffForm_({
+  saved,
+  withDate,
+  startValue,
+  startLocked,
+  readOnlyReason,
+  submitLabel,
+  onSave,
+  onCancel,
+}: {
+  saved: TariffDoc;
+  /** Versions: show the "applies from" date field. */
+  withDate?: boolean;
+  startValue?: string;
+  /** The first version always starts from the beginning. */
+  startLocked?: boolean;
+  /** Set when the user may not save (replaces the settings.write check). */
+  readOnlyReason?: string | null;
+  submitLabel?: string;
+  /** Default: the single-tariff save (PUT /cost/tariff). */
+  onSave?: (doc: TariffDoc, start: string) => Promise<unknown>;
+  onCancel?: () => void;
+}) {
+  const settingsReason = useDisabledReason('settings.write');
+  const reason = readOnlyReason === undefined ? settingsReason : readOnlyReason;
   const save = useSaveTariff();
   const [form, setForm] = useState<TariffForm>(() => toForm(saved));
+  const [start, setStart] = useState(startValue ?? '');
+  const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const v = validateTariff(form);
   const ro = !!reason;
-  const dirty = JSON.stringify(v.doc) !== JSON.stringify(saved);
+  const needsDate = !!withDate && !startLocked;
+  const dateOk = !needsDate || DATE_RE.test(start);
+  const dirty = withDate ? true : JSON.stringify(v.doc) !== JSON.stringify(saved);
   const saveReason =
-    reason ?? (!v.doc ? 'Fix the highlighted fields first' : !dirty ? 'No changes to save' : null);
+    reason ??
+    (!v.doc
+      ? 'Fix the highlighted fields first'
+      : !dateOk
+        ? 'Pick the date the new rates start'
+        : !dirty
+          ? 'No changes to save'
+          : null);
 
   const setWindow = (i: number, k: 'start' | 'end', value: string) =>
     setForm((f) => ({
@@ -151,6 +194,14 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
     e.preventDefault();
     setMsg(null);
     if (saveReason || !v.doc) return;
+    if (onSave) {
+      setPending(true);
+      onSave(v.doc, start)
+        .then(() => setMsg('Tariff saved.'))
+        .catch((err: unknown) => setMsg(errorText(err)))
+        .finally(() => setPending(false));
+      return;
+    }
     save.mutate(v.doc, {
       onSuccess: () => setMsg('Tariff saved.'),
       onError: (err) => setMsg(errorText(err)),
@@ -163,6 +214,24 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
         <p role="status" className="k2-readonly">
           <b>{reason}.</b> You can read the tariff but not change it.
         </p>
+      )}
+
+      {withDate && (
+        <Field
+          label="Rates apply from (site date)"
+          hint={
+            startLocked
+              ? 'The first version applies from the beginning.'
+              : 'From midnight of this date. Earlier hours keep the rates they had.'
+          }
+        >
+          <TextInput
+            type="date"
+            value={startLocked ? '' : start}
+            disabled={ro || startLocked}
+            onChange={(e) => setStart(e.target.value)}
+          />
+        </Field>
       )}
 
       <h2 className="k2-h">Peak windows (site time, PKT)</h2>
@@ -263,12 +332,13 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
         <Button
           type="submit"
           variant="primary"
-          disabled={save.isPending}
+          disabled={save.isPending || pending}
           disabledReason={saveReason ?? undefined}
         >
-          {save.isPending ? 'Saving...' : 'Save tariff'}
+          {save.isPending || pending ? 'Saving...' : (submitLabel ?? 'Save tariff')}
         </Button>
-        {!ro && (
+        {onCancel && <Button onClick={onCancel}>Cancel</Button>}
+        {!ro && !withDate && (
           <Button
             disabled={!dirty}
             onClick={() => {
@@ -284,8 +354,179 @@ function TariffForm_({ saved }: { saved: TariffDoc }) {
   );
 }
 
+const dateLabel = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'Asia/Karachi',
+});
+const startLabel = (v: TariffVersion) =>
+  v.effectiveFrom === null ? 'The beginning' : dateLabel.format(new Date(v.effectiveFrom));
+const startInput = (v: TariffVersion) => (v.effectiveFrom ? v.effectiveFrom.slice(0, 10) : '');
+
+/** Rate history (C-3): which rates applied from when, add a version from a date, change or delete one (admin). */
+function RateHistory({ versions }: { versions: TariffVersion[] }) {
+  const { can } = useAuth();
+  const admin = can('tariff.manage');
+  const reason = admin ? null : permissionReason('tariff.manage');
+  const { add, edit, remove } = useVersionMutations();
+  const [mode, setMode] = useState<'add' | { id: string } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const inForce = versions.find((v) => v.inForce) ?? versions[0]!;
+  const editing = typeof mode === 'object' && mode ? versions.find((v) => v.id === mode.id) : null;
+  const dayIso = (d: string) => d;
+
+  return (
+    <section className="k2-card" aria-labelledby="k2-history-h">
+      <h2 id="k2-history-h" className="k2-h" style={{ marginTop: 0 }}>
+        Rate history
+      </h2>
+      <p className="k2-note">
+        Each hour is priced with the rates that applied at that time, so adding new rates from a
+        date never changes the months before it. Now in force: version{' '}
+        {versions.indexOf(inForce) + 1}, from {startLabel(inForce)}.
+      </p>
+      <table className="k2-tbl" aria-label="Tariff versions">
+        <thead>
+          <tr>
+            <th scope="col">Version</th>
+            <th scope="col">Applies from</th>
+            <th scope="col">Off-peak (PKR/kWh)</th>
+            <th scope="col">Peak (PKR/kWh)</th>
+            <th scope="col">Status</th>
+            <th scope="col">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {versions.map((v, i) => (
+            <tr key={v.id}>
+              <td>{i + 1}</td>
+              <td>{startLabel(v)}</td>
+              <td>{v.tariff.offPeakRatePerKwh ?? 'Not set'}</td>
+              <td>{v.tariff.peakRatePerKwh ?? 'Not set'}</td>
+              <td>
+                {v.inForce
+                  ? 'In force now'
+                  : v.effectiveFrom && Date.parse(v.effectiveFrom) > Date.now()
+                    ? 'Starts later'
+                    : 'Earlier'}
+              </td>
+              <td>
+                <Button
+                  size="sm"
+                  aria-label={`Edit version ${i + 1}`}
+                  disabledReason={reason ?? undefined}
+                  onClick={() => {
+                    setMode({ id: v.id });
+                    setMsg(null);
+                  }}
+                >
+                  Edit
+                </Button>{' '}
+                {i > 0 &&
+                  (confirm === v.id ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        aria-label={`Confirm delete version ${i + 1}`}
+                        onClick={() =>
+                          remove.mutate(v.id, {
+                            onSuccess: () => {
+                              setConfirm(null);
+                              setMsg('Version deleted.');
+                            },
+                            onError: (err) => setMsg(errorText(err)),
+                          })
+                        }
+                      >
+                        Yes, delete
+                      </Button>{' '}
+                      <Button size="sm" onClick={() => setConfirm(null)}>
+                        Keep
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      aria-label={`Delete version ${i + 1}`}
+                      disabledReason={reason ?? undefined}
+                      onClick={() => setConfirm(v.id)}
+                    >
+                      Delete
+                    </Button>
+                  ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {msg && (
+        <p role="status" className="k2-msg ok">
+          {msg}
+        </p>
+      )}
+      {mode === null && (
+        <div className="k2-actions">
+          <Button
+            variant="primary"
+            disabledReason={reason ?? undefined}
+            onClick={() => {
+              setMode('add');
+              setMsg(null);
+            }}
+          >
+            Add new rates from a date
+          </Button>
+        </div>
+      )}
+      {mode === 'add' && (
+        <TariffForm_
+          key="add"
+          saved={inForce.tariff}
+          withDate
+          readOnlyReason={reason}
+          submitLabel="Add rates"
+          onSave={(doc, start) =>
+            add.mutateAsync({ effectiveFrom: dayIso(start), tariff: doc }).then(() => setMode(null))
+          }
+          onCancel={() => setMode(null)}
+        />
+      )}
+      {editing && (
+        <TariffForm_
+          key={editing.id}
+          saved={editing.tariff}
+          withDate
+          startValue={startInput(editing)}
+          startLocked={editing.effectiveFrom === null}
+          readOnlyReason={reason}
+          submitLabel="Save version"
+          onSave={(doc, start) =>
+            edit
+              .mutateAsync({
+                id: editing.id,
+                effectiveFrom: editing.effectiveFrom === null ? null : dayIso(start),
+                tariff: doc,
+              })
+              .then(() => setMode(null))
+          }
+          onCancel={() => setMode(null)}
+        />
+      )}
+    </section>
+  );
+}
+
 export function TariffPage() {
   const q = useTariff();
+  const vq = useTariffVersions();
+  const versions = vq.data?.versions ?? [];
+  // With two or more versions the single save would be ambiguous (and could reprice old months): history takes over.
+  const history = versions.length >= 2;
   const configured = q.data ? isTariffConfigured(q.data) : false;
   return (
     <div className="k2-page">
@@ -316,10 +557,18 @@ export function TariffPage() {
               </p>
             )}
             <Summary doc={q.data} />
-            <TariffForm_ saved={q.data} />
+            {history ? (
+              <p className="k2-note">
+                The rates have a history (see below). To change a rate, add new rates from a date or
+                edit a version.
+              </p>
+            ) : (
+              <TariffForm_ saved={q.data} />
+            )}
           </>
         )}
       </section>
+      {versions.length >= 1 && <RateHistory versions={versions} />}
       {q.data && (
         <section className="k2-card" aria-labelledby="k2-preview-h">
           <h2 id="k2-preview-h" className="k2-h" style={{ marginTop: 0 }}>

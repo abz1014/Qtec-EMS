@@ -6,7 +6,7 @@ import {
   type CostResponse,
   type TariffDoc,
 } from '@qtech-ems/contracts';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -15,6 +15,7 @@ import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
+import { TariffVersionsService } from './tariff-versions.service';
 import { computeCost, monthSegments, type CostHour, type MonthPeaks } from './cost.calc';
 import { resolveCostDevices } from './cost.sources';
 
@@ -133,30 +134,48 @@ export class CostService {
     private readonly hierarchy: HierarchyService,
     private readonly energy: NodeEnergyService,
     private readonly stats: StatsService,
+    private readonly versions: TariffVersionsService,
   ) {}
 
+  /** The tariff in force now (the newest version that has started). */
   getTariff(): Promise<TariffDoc> {
-    return this.settings.get('tariff_doc');
+    return this.versions.tariffAt();
   }
 
-  /** Validate (400 with the zod path), store as `tariff_doc` and audit `tariff_update`. */
+  /**
+   * Legacy single-tariff save, as before: validate, store as `tariff_doc` and audit `tariff_update`. On PostgreSQL the
+   * rates also go to version 1 (created when there is none). With two or more versions a save would be ambiguous and
+   * could reprice old months, so it is refused (409): an admin adds or edits a version instead (C-3, OD-06).
+   */
   async setTariff(body: unknown, req: AuthedRequest): Promise<TariffDoc> {
+    if (this.versions.supported && (await this.versions.count()) > 1) {
+      throw new ConflictException(
+        'There is more than one tariff version: an admin adds or edits a version with a start date instead',
+      );
+    }
     const parsed = TariffDocSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
       );
     }
-    return this.settings.set('tariff_doc', parsed.data, req, 'tariff_update');
+    const stored = await this.settings.set('tariff_doc', parsed.data, req, 'tariff_update');
+    if (this.versions.supported) await this.versions.saveFirst(stored, req);
+    return stored;
   }
 
   async cost(q: CostQueryParsed): Promise<CostResponse> {
-    const tariff = await this.getTariff();
+    const versions = await this.versions.slices();
     const from = q.from.getTime();
     const to = q.to.getTime();
-    if (!isTariffConfigured(tariff)) {
+    // the versions that price part of the period (the first one when the period is before every start)
+    const used = versions.filter(
+      (v, k) => v.from < to && (k + 1 >= versions.length || versions[k + 1]!.from > from),
+    );
+    if (!used.some((v) => isTariffConfigured(v.tariff))) {
       return computeCost({
-        tariff,
+        tariff: (used[0] ?? versions[0]!).tariff,
+        versions,
         from,
         to,
         grain: q.grain,
@@ -190,12 +209,12 @@ export class CostService {
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // MDI needs no demand data when its rate is not set.
-    const peaks: MonthPeaks =
-      tariff.mdiRatePerKw === null
-        ? new Map()
-        : await this.monthPeaks(sel.deviceIds, from, to, warnings);
+    const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
+      ? new Map()
+      : await this.monthPeaks(sel.deviceIds, from, to, warnings);
     return computeCost({
-      tariff,
+      tariff: used[0]!.tariff,
+      versions,
       from,
       to,
       grain: q.grain,

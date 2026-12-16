@@ -56,6 +56,8 @@ export const PERMISSIONS = {
   "reports.read.all": "engineer",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
+  /** Add, edit and delete tariff versions (C-3, OD-06). */
+  "tariff.manage": "admin",
   /** Read the audit log. */
   "audit.read": "admin",
 } as const satisfies Record<string, Role>;

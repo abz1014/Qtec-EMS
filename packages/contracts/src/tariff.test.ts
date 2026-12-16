@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CostQuerySchema, EMPTY_TARIFF, TariffDocSchema, isPeakHour, isTariffConfigured, type TariffDoc } from "./tariff";
+import { CostQuerySchema, EMPTY_TARIFF, TariffDocSchema, TariffVersionInputSchema, isPeakHour, isTariffConfigured, tariffAt, type TariffDoc } from "./tariff";
 import {
   SYSTEM_SETTING_DEFAULTS,
   SYSTEM_SETTING_KEYS,
@@ -87,5 +87,30 @@ describe("system settings", () => {
     expect(readSystemSetting("alarm_retention_days", -5)).toBe(730);
     expect(readSystemSetting("tariff_doc", tariff)).toEqual(tariff);
     expect(readSystemSetting("tariff_doc", { nonsense: true })).toEqual(EMPTY_TARIFF);
+  });
+});
+
+describe("tariff versions", () => {
+  const b: TariffDoc = { ...tariff, offPeakRatePerKwh: 99 };
+  const slices = [
+    { from: -Infinity, tariff },
+    { from: 1000, tariff: b },
+  ];
+
+  it("picks the version in force at an instant (a start belongs to the new version)", () => {
+    expect(tariffAt(slices, -5_000_000).tariff).toBe(tariff);
+    expect(tariffAt(slices, 999).tariff).toBe(tariff);
+    expect(tariffAt(slices, 1000).tariff).toBe(b);
+    expect(tariffAt(slices, 5000).tariff).toBe(b);
+  });
+
+  it("accepts a date or an hour-precise date-time as a start and refuses other text", () => {
+    for (const ok of ["2026-11-10", "2026-11-10T12:00", "2026-11-10T12:00:00+05:00", "2026-11-10T07:00:00Z"]) {
+      expect(TariffVersionInputSchema.safeParse({ effectiveFrom: ok, tariff }).success).toBe(true);
+    }
+    for (const bad of ["soon", "10/11/2026", "2026-11-10 12:00"]) {
+      expect(TariffVersionInputSchema.safeParse({ effectiveFrom: bad, tariff }).success).toBe(false);
+    }
+    expect(TariffVersionInputSchema.safeParse({ tariff }).success).toBe(true);
   });
 });
