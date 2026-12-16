@@ -2780,6 +2780,57 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(windowsOf(f)).toEqual([]);
   });
 
+  it('a restart in the same minute as a recorded window end, or a clock gone back, still treats it as old (review round 8, 1)', async () => {
+    const liveRow = () =>
+      openRow({ startedAt: new Date(T0 - 20_000), lastPickupAt: new Date(T0 - 20_000) });
+    for (const [hb, nowT] of [
+      [T0 + 30_000, T0 + 45_000],
+      [T0 + 30_000, T0 - 90_000],
+    ]) {
+      const f = await make({
+        heartbeat: hb,
+        pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+        activeRows: [liveRow()],
+        noWait: true,
+        history: history({ 9: 90, 8: 90, 3: 90, 1: 90 }),
+      });
+      f.now.t = nowT;
+      await f.host.ready;
+      await f.host.flush();
+      expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === OPEN_ID)).toEqual([]);
+      expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    }
+  });
+
+  it('an older window publishes no incident frame and leaves no meta behind, also when it fails (review round 8, 2, 3)', async () => {
+    const old = history({ 280: 150, 279: 150, 278: 90 });
+    const f = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    await f.host.flush();
+    expect(f.published.filter((p) => p.event === 'incident')).toEqual([]);
+    expect([...(f.host as any).meta.keys()].filter((k: string) => k.includes('#old'))).toEqual([]);
+    // an old window that fails after its rows were queued
+    const g = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      noWait: true,
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    g.instances['pickup']!.mockImplementation(async () => {
+      throw new Error('disk full');
+    });
+    await g.host.ready;
+    await g.host.flush();
+    expect(g.host.deadLettered()).toBeGreaterThan(0);
+    expect([...(g.host as any).meta.keys()].filter((k: string) => k.includes('#old'))).toEqual([]);
+    expect([...(g.host as any).idToKey.values()].filter((k: string) => k.includes('#old'))).toEqual(
+      [],
+    );
+  });
+
   it('an old window stores its own occurrence under keys of its own, and skips one that is open now (review round 7, 1)', async () => {
     const old = history({ 280: 150, 279: 150, 278: 90 });
     const a = await make({

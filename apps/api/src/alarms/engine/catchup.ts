@@ -71,6 +71,8 @@ export interface CatchUpWindow {
   gapMs: number;
   /** The outage was longer than the cap: the older part is not replayed. */
   truncated: boolean;
+  /** The window that holds the fresh gap (the one ending at this start); only it continues from the open alarms. */
+  newest?: boolean;
 }
 
 /**

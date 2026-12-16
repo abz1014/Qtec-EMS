@@ -109,6 +109,8 @@ interface PendingWindow {
   from: number;
   to: number;
   truncated: boolean;
+  /** Not on record: set when this is (or holds) the fresh gap of this start. */
+  newest?: boolean;
 }
 /** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
 interface StoredRows {
@@ -302,6 +304,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private replayCore: AlarmEngineCore | undefined;
   /** True only while the output of the replay itself is being applied (marks and held notifications are for it alone). */
   private replaying = false;
+  /** True while the output of an older (recorded) window is applied: nothing of it is published. */
+  private replayingOld = false;
+  /** Key suffixes of older windows whose meta still has to go (once their writes are done). */
+  private oldSuffixes = new Set<string>();
   /** Set when rows of a catch-up could not be written: the stop time stays where it was, the next start retries. */
   /** Alarm ids a finished-but-unannounced catch-up still has to notify (from the pending window). */
   private pendingNotify: string[] = [];
@@ -1101,7 +1107,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const pending = await this.readPending(sites);
     this.pendingNotify = pending.notify;
     const all = [...pending.windows];
-    if (fresh) all.push({ from: fresh.fromMs, to: fresh.toMs, truncated: fresh.truncated });
+    if (fresh)
+      all.push({ from: fresh.fromMs, to: fresh.toMs, truncated: fresh.truncated, newest: true });
     all.sort((x, y) => x.from - y.from);
     const merged: PendingWindow[] = [];
     for (const w of all) {
@@ -1109,6 +1116,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (last && w.from <= last.to) {
         last.to = Math.max(last.to, w.to);
         last.truncated = last.truncated || w.truncated;
+        last.newest = last.newest || w.newest;
       } else merged.push({ ...w });
     }
     const cap = Math.floor(this.catchUpCapMs / BUCKET_MS) * BUCKET_MS;
@@ -1147,6 +1155,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             toMs: win.to,
             gapMs: now - win.from,
             truncated: win.truncated,
+            newest: win.newest === true,
           });
           done = true;
         } catch (e) {
@@ -1195,6 +1204,21 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * `foundOnCatchUp` count: a replay is deterministic, so an interrupted run's rows are met again at the same time,
    * while a row the live engine raised is another occurrence (it may even have cleared a minute before a new breach).
    */
+  /**
+   * Drops the meta of older windows (their keys end in `#old<from>`) once the write queue holds nothing that needs it.
+   * Called after a window, on every error path, and at the start of the next one.
+   */
+  private sweepOld(): void {
+    if (this.oldSuffixes.size === 0 || this.queue.length > 0 || this.draining) return;
+    for (const [key, m] of [...this.meta])
+      for (const suffix of this.oldSuffixes)
+        if (key.endsWith(suffix)) {
+          this.dropMeta(key, m.id);
+          break;
+        }
+    this.oldSuffixes.clear();
+  }
+
   /**
    * A stored row of an earlier catch-up whose incident link may be missing (the run died between the row and the
    * link): opens the incident if it is not there (a no-op when it is) and links the row. Both are repeatable.
@@ -1288,6 +1312,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const history = this.catchUpHistory;
     if (!history || (this.catchUpDone && !given)) return null;
     if (this.rebuildP) await this.rebuildP;
+    this.sweepOld();
     const planned = given ? undefined : (await this.planWindows(now))[0];
     const win =
       given ??
@@ -1297,6 +1322,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             toMs: planned.to,
             gapMs: now - planned.from,
             truncated: planned.truncated,
+            newest: planned.newest === true,
           }
         : undefined);
     if (!win) return null;
@@ -1327,7 +1353,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // Only the newest window (the one ending at this start) continues from what is open now. An older window that an
     // earlier run left on record starts from nothing and writes its rows under keys of its own: today's open alarms
     // were not open then, and the live engine must not be handed the state of a time that has passed.
-    const newest = win.toMs >= Math.floor(now / BUCKET_MS) * BUCKET_MS;
+    // (by what planned it, not by the clock: a restart within the same minute, or a clock that went back, leaves a
+    // recorded window ending now, and it is still an old one)
+    const newest = win.newest === true;
     const oldSuffix = `#old${win.fromMs}`;
     const applied = (key: string): string => (newest ? key : `${key}${oldSuffix}`);
     if (newest)
@@ -1345,6 +1373,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.catchingUp = true;
     this.replayCore = core;
     this.applyStarted = false;
+    if (!newest) this.oldSuffixes.add(oldSuffix);
     try {
       // phase 1: read and replay everything; apply nothing
       const stored = await this.storedStarts(win, !newest);
@@ -1490,10 +1519,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         for (const [k, snap] of lastNow) last.set(k, snap);
         for (const c of commands) if (c.kind === 'upsert') touched.add(c.instance.key);
         this.replaying = true;
+        this.replayingOld = !newest;
         try {
           this.handle({ commands, frames });
         } finally {
           this.replaying = false;
+          this.replayingOld = false;
         }
         sinceDrain += commands.length;
         // the write queue has a ceiling: let it drain before it can overflow and drop rows
@@ -1540,6 +1571,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         this.enqueue(`incident close ${id}`, () => this.incidents.close(id, endAt));
       }
     } finally {
+      // whatever an older window left behind (an error path) goes as soon as its writes are done
+      this.sweepOld();
       this.catchingUp = false;
       this.replayCore = undefined;
       this.catchUpMark = null;
@@ -1562,7 +1595,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
     } else {
       // an older window is only stored: its keys are done with, nothing is announced for it
-      for (const [key, m] of [...this.meta]) if (key.endsWith(oldSuffix)) this.dropMeta(key, m.id);
+      this.sweepOld();
     }
     this.lastCatchUp = { ...base, rows, raised, cleared };
     this.log.log(
@@ -2048,7 +2081,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const inc = c.incident;
     const dto = incidentSnapshotToDto(inc);
     const frame: IncidentFrame = { type: 'incident', incident: dto };
-    this.live.publish('incident', frame);
+    // an older window is only stored: clients are told nothing about it
+    if (!this.replayingOld) this.live.publish('incident', frame);
     if (c.op === 'open' && !this.replaying) this.notify(() => this.notifier?.onIncidentOpen(dto));
     if (persisted) return;
     const alarmKey = c.alarmKey;
