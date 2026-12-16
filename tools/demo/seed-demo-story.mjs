@@ -37,7 +37,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
 const apiDir = path.join(repo, 'apps', 'api');
-const { Client } = createRequire(path.join(apiDir, 'package.json'))('pg');
+const apiRequire = createRequire(path.join(apiDir, 'package.json'));
+const { Client } = apiRequire('pg');
+const { TariffDocSchema } = apiRequire('@qtech-ems/contracts');
 
 // ---------------------------------------------------------------------------------------------- story constants
 // Neutral demo values. The owner adjusts them here (listed in the B-7 pull request, "Waiting for the owner").
@@ -101,6 +103,10 @@ const INCOMER_TAGS = [
   ['freq', 'Hz'],
 ];
 const COUNTER = ['e_act_del', 'Wh'];
+
+const KNOWN_SCHEMA_VERSION = 16;
+const ADVISORY_LOCK_KEY = 7_340_116; // one copy of this script per database
+const MARKER_KEY = 'demo_story_marker'; // app.site_setting row the script sets on the site it creates
 
 // ---------------------------------------------------------------------------------------------- small helpers
 function fail(msg) {
@@ -453,13 +459,18 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(args.site)) fail('--site must be lowercase letters, digits and dashes');
   if (!Number.isInteger(args.days) || args.days < 7 || args.days > 90) fail('--days must be a whole number from 7 to 90');
+  if (args.follow && !(Number.isInteger(args.livePort) && args.livePort >= 1 && args.livePort <= 65535)) {
+    fail('--live-port must be a whole number from 1 to 65535');
+  }
   let dsn = process.env.DATABASE_URL;
   if (args.envFile) {
+    // A file that was named must carry the DSN: never fall back to whatever DATABASE_URL the shell happens to hold.
     try {
-      dsn = readEnvFile(args.envFile).DATABASE_URL ?? dsn;
+      dsn = readEnvFile(args.envFile).DATABASE_URL;
     } catch (e) {
       fail(`cannot read the env file: ${e.code ?? 'error'}`);
     }
+    if (!dsn) fail('the env file has no DATABASE_URL= line');
   }
   if (!dsn) fail('no DATABASE_URL: give --env-file <file> (a line DATABASE_URL=postgres://...) or set it in the environment');
   let dbName;
@@ -488,10 +499,27 @@ async function main() {
     if (v.rows.length !== 1 || v.rows[0].dirty || Number(v.rows[0].version) < 16) {
       fail('the database schema is not at version 16 or newer (run db/scripts/apply-migrations.ps1 up first)');
     }
-    const other = await db.query(`SELECT id FROM device WHERE site_id = $1 AND id NOT LIKE 'dm-%'`, [args.site]);
-    if (other.rowCount > 0) fail(`site "${args.site}" holds meters this script did not create; pick another --site`);
+    if (Number(v.rows[0].version) > KNOWN_SCHEMA_VERSION) {
+      console.warn(`WARNING: the database schema is version ${v.rows[0].version}, newer than version ${KNOWN_SCHEMA_VERSION} this script was written for. Check the result by hand.`);
+    }
+    // One copy at a time: a second copy would wipe and rewrite rows the first one is still writing.
+    const lock = await db.query('SELECT pg_try_advisory_lock($1) AS ok', [ADVISORY_LOCK_KEY]);
+    if (!lock.rows[0].ok) fail('another copy of this script is running against this database. Nothing was written.');
+    // Takeover guard. An existing site is refused unless the script created it (every meter is dm-NN AND the marker the
+    // script sets is there). A real site that is still being set up, or a wrong --site, is never renamed or rewritten.
+    const siteRow = await db.query('SELECT id FROM site WHERE id = $1', [args.site]);
+    if (siteRow.rowCount > 0) {
+      const devs = await db.query(`SELECT id FROM device WHERE site_id = $1 AND id NOT LIKE 'dm-%'`, [args.site]);
+      const mark = await db.query('SELECT 1 FROM app.site_setting WHERE site_id = $1 AND key = $2', [args.site, MARKER_KEY]);
+      if (devs.rowCount > 0 || mark.rowCount === 0) {
+        fail(`site "${args.site}" already exists and was not created by this script (no demo marker, or it holds other meters). Pick a new --site. Nothing was written.`);
+      }
+    }
     const clash = await db.query(`SELECT id FROM device WHERE id LIKE 'dm-%' AND site_id <> $1`, [args.site]);
     if (clash.rowCount > 0) fail('meter ids dm-NN already belong to another site; pick another --site or database');
+
+    // Bind the live-feed port BEFORE any data is rewritten: if it is taken (a real collector, a second copy) we stop here.
+    const live = args.follow ? await startLive(args.livePort) : null;
 
     log(`Database "${dbName}", site "${args.site}": ${args.days} days, ${fmt(start)} to ${fmt(end)} (${total} minutes)`);
 
@@ -501,6 +529,10 @@ async function main() {
     await db.query(
       `INSERT INTO site (id, name) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
       [args.site, STORY.siteName],
+    );
+    await db.query(
+      `INSERT INTO app.site_setting (site_id, key, value) VALUES ($1, $2, '{"v": true}'::jsonb) ON CONFLICT (site_id, key) DO NOTHING`,
+      [args.site, MARKER_KEY],
     );
     for (const m of METERS) {
       await db.query(
@@ -522,6 +554,12 @@ async function main() {
     const ids = tagRows.rows.map((r) => r.id);
 
     // --- wipe the demo rows of these meters (this is what makes a second run give the same data)
+    // earliest demo row of an earlier run: the aggregate refresh below must also cover days that fall out of the new window
+    const oldMin = await db.query(
+      'SELECT extract(epoch FROM least((SELECT min(time) FROM counter_reading WHERE tag_id = ANY($1)), (SELECT min(bucket) FROM sample_1m WHERE tag_id = ANY($1)))) * 1000 AS ms',
+      [ids],
+    );
+    const refreshFrom = Math.min(start, oldMin.rows[0].ms === null ? start : Math.floor(Number(oldMin.rows[0].ms) / DAY) * DAY - PKT);
     await db.query('DELETE FROM energy_1m WHERE tag_id = ANY($1)', [ids]);
     await db.query('DELETE FROM counter_reading WHERE tag_id = ANY($1)', [ids]);
     await db.query('DELETE FROM sample_1m WHERE tag_id = ANY($1)', [ids]);
@@ -733,22 +771,34 @@ async function main() {
         [uuid(`${args.site}:event:${e.kind}:${e.t}`), e.t, e.dev, e.kind, JSON.stringify(e.detail)],
       );
     }
-    // tariff (system setting, shared by the whole database): written only when none exists, or with --overwrite-tariff
-    await db.query(
-      `INSERT INTO app.system_setting (key, value, updated_by) VALUES ('tariff_doc', $1::jsonb, 'seed-demo-story')
-       ON CONFLICT (key) DO UPDATE SET value = CASE WHEN $2::boolean THEN EXCLUDED.value ELSE app.system_setting.value END, updated_by = CASE WHEN $2::boolean THEN EXCLUDED.updated_by ELSE app.system_setting.updated_by END, updated_at = CASE WHEN $2::boolean THEN now() ELSE app.system_setting.updated_at END`,
-      [JSON.stringify({ v: STORY.tariff }), args.overwriteTariff],
-    );
+    // tariff (system setting, shared by the whole database): written only when none exists, or with --overwrite-tariff.
+    // Validated with the API's own schema and audited like PUT /settings/tariff (tariff_update).
+    const tariff = TariffDocSchema.parse(STORY.tariff);
+    const had = await db.query("SELECT 1 FROM app.system_setting WHERE key = 'tariff_doc'");
+    if (had.rowCount === 0 || args.overwriteTariff) {
+      await db.query(
+        `INSERT INTO app.system_setting (key, value, updated_by) VALUES ('tariff_doc', $1::jsonb, 'seed-demo-story')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [JSON.stringify({ v: tariff })],
+      );
+      await db.query(
+        `INSERT INTO app.audit_event (action, actor_name, target_type, target_id, detail)
+         VALUES ('tariff_update', 'seed-demo-story', 'system_setting', 'tariff_doc', '{}'::jsonb)`,
+      );
+    } else {
+      log('A tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
+    }
     await db.query('COMMIT');
 
     // --- derived data (outside the transaction: aggregate refresh cannot run inside one)
-    log('Computing interval energy ...');
+    // NOTE: ems_compute_energy has no meter filter: it recomputes interval energy of EVERY counter meter in this window.
+    log('Computing interval energy (all counter meters of the database, story window) ...');
     for (let t = start; t < end + MIN; t += 7 * DAY) {
       await db.query('SELECT ems_compute_energy(to_timestamp($1 / 1000.0), to_timestamp($2 / 1000.0))', [t, Math.min(t + 7 * DAY, end + MIN)]);
     }
     log('Refreshing aggregates ...');
     for (const cagg of ['energy_1h', 'energy_1d', 'sample_1h', 'sample_1d']) {
-      await db.query(`CALL refresh_continuous_aggregate('${cagg}', NULL, NULL)`);
+      await db.query(`CALL refresh_continuous_aggregate('${cagg}', to_timestamp($1 / 1000.0), to_timestamp($2 / 1000.0))`, [refreshFrom, end + MIN]);
     }
     await db.query('ANALYZE tag; ANALYZE device;');
 
@@ -768,7 +818,7 @@ async function main() {
     log(`  communication gap (Compressors): ${fmt(ev.gap.from)} to ${fmt(ev.gap.to)}`);
     log(`  voltage dip (incomer): ${fmt(ev.sag.from)}; alarms written: ${alarms.length} (${alarms.filter((a) => !a.clearedAt).length} active)`);
 
-    if (args.follow) await follow(db, tagId, gen, start, ev, args.livePort);
+    if (live) await follow(db, tagId, gen, start, ev, live);
   } catch (e) {
     try {
       await db.query('ROLLBACK');
@@ -790,7 +840,7 @@ async function applyHierarchyAndSettings(db, dsn, site) {
   const sig = (id, parent, kind, name, dev) => [id, parent ?? '', kind, name, dev ?? ''].join('|');
   const a = want.map((x) => sig(x.id, x.parentId, x.kind, x.name, x.deviceId)).sort().join('\n');
   const b = have.rows.map((x) => sig(x.id, x.parent_id, x.kind, x.name, x.device_id)).sort().join('\n');
-  const env = { ...process.env, DATABASE_URL: dsn };
+  const env = { ...process.env, DATABASE_URL: dsn, DB_ENGINE: 'postgres' };
   const cli = (argv) =>
     spawnSync(process.execPath, [path.join(apiDir, 'dist', 'cli.js'), ...argv], { cwd: apiDir, env, encoding: 'utf8' });
   if (a === b) {
@@ -815,14 +865,12 @@ async function applyHierarchyAndSettings(db, dsn, site) {
 }
 
 /** Keeps writing readings every 5 seconds (raw sample, counter, and each finished minute) until Ctrl+C. */
-async function follow(db, tagId, gen, start, ev, livePort) {
-  // A tiny stand-in for the collector's /live/stream (same SSE shape), so the API's live tiles and alarm engine see the
-  // demo meters as online. Start the API with LIVE_URL=http://127.0.0.1:<livePort>/live/stream (the default 9108 needs no setting).
-  const state = {}; // device -> tag -> { value | int_str, time }
-  const setLive = (dev, key, value, t) => {
-    const d = (state[dev] ??= {});
-    d[key] = key === COUNTER[0] ? { int_str: String(value), quality: 'good', time: new Date(t).toISOString() } : { value, quality: 'good', time: new Date(t).toISOString() };
-  };
+/**
+ * A tiny stand-in for the collector's /live/stream (same SSE shape), so the API's live tiles and alarm engine see the
+ * demo meters as online. Binds the port first; rejects if it is taken. The API must read it: LIVE_URL=http://127.0.0.1:<port>/live/stream.
+ */
+async function startLive(port) {
+  const state = {}; // device -> tag -> { value | int_str, quality, time }
   const clients = new Set();
   const body = () => JSON.stringify({ devices: Object.fromEntries(Object.entries(state).map(([id, tags]) => [id, { online: true, tags }])) });
   const server = http.createServer((req, res) => {
@@ -836,20 +884,30 @@ async function follow(db, tagId, gen, start, ev, livePort) {
     req.on('close', () => clients.delete(res));
   });
   await new Promise((resolve, reject) => {
-    server.once('error', (e) => reject(new Error(`live port ${livePort} is not available (${e.code}); is the real collector running? use --live-port`)));
-    server.listen(livePort, '127.0.0.1', resolve);
+    server.once('error', (e) => reject(new Error(`live port ${port} is not available (${e.code}); a real collector or another copy may be using it. Use --live-port. Nothing was written.`)));
+    server.listen(port, '127.0.0.1', resolve);
   });
   const timer = setInterval(() => {
     for (const c of clients) c.write(`event: delta\ndata: ${body()}\n\n`);
   }, 1000);
-  const live = {
+  return {
+    port,
+    setLive(dev, key, value, t) {
+      const d = (state[dev] ??= {});
+      const time = new Date(t).toISOString();
+      d[key] = key === COUNTER[0] ? { int_str: String(value), quality: 'good', time } : { value, quality: 'good', time };
+    },
     close() {
       clearInterval(timer);
       for (const c of clients) c.end();
       server.close();
     },
   };
-  console.log(`Follow mode: a new reading every 5 seconds, live feed on http://127.0.0.1:${livePort}/live/stream. Press Ctrl+C to stop.`);
+}
+
+async function follow(db, tagId, gen, start, ev, live) {
+  const setLive = live.setLive;
+  console.log(`Follow mode: a new reading every 5 seconds, live feed on http://127.0.0.1:${live.port}/live/stream. Press Ctrl+C to stop.`);
   let stop = false;
   process.on('SIGINT', () => {
     stop = true;
