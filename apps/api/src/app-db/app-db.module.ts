@@ -52,6 +52,17 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
 /**
  * Provides the app-schema repositories. DB_ENGINE=mssql still fails config validation until F6, but
  * the MSSQL set is wired here and proven by the shared contract tests.
+ *
+ * SQL Server is frozen at migration 0015 (OD-09). The providers below that pick an Mssql* class stay
+ * as they are. A NEW feature needs only PostgreSQL: provide its Pg* repository directly (no engine
+ * switch, no Mssql* twin, no db/mssql/migrations file). That is safe because the app cannot start
+ * on mssql at all today (config.ts rejects it), so no running system meets a feature without a
+ * SQL Server implementation. When a client pays for SQL Server, config.ts must then make a
+ * PG-only feature report "not available on SQL Server" (503) until its twin is written.
+ *
+ * A new METHOD on an existing repository: the Mssql* class implements the same interface, so give it a
+ * stub `async newMethod(): Promise<never> { throw new Error('not available on SQL Server'); }` and make the
+ * new contract cases skip the mssql engine (`describe.each(engines)(..., ({ name, setup }) => ...` then `if (name === 'mssql') return;` in the case).
  */
 @Global()
 @Module({

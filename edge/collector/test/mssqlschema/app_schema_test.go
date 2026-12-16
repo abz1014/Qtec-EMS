@@ -3,7 +3,6 @@ package mssqlschema
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"testing"
 
@@ -469,15 +468,12 @@ func TestAppSchemaParity(t *testing.T) {
 	}
 	_ = mrows.Close()
 
-	if len(pgCols) != 18 || len(msCols) != 18 {
-		t.Errorf("app tables: pg %d, mssql %d, want 18 each", len(pgCols), len(msCols))
+	// SQL Server is frozen at migration 0015 (OD-09): 18 app tables, never more. PostgreSQL may have more
+	// tables and columns (PG-only features); every SQL Server table and column must still exist in PostgreSQL.
+	if len(msCols) != 18 || len(pgCols) < 18 {
+		t.Errorf("app tables: pg %d (at least 18), mssql %d (frozen at 18)", len(pgCols), len(msCols))
 	}
-	for tn, p := range pgCols {
-		m := msCols[tn]
-		sort.Strings(p)
-		sort.Strings(m)
-		if strings.Join(p, ",") != strings.Join(m, ",") {
-			t.Errorf("app.%s: columns differ\n pg    %v\n mssql %v", tn, p, m)
-		}
+	for _, msg := range frozenParityDiff("app", pgCols, msCols) {
+		t.Error(msg)
 	}
 }
