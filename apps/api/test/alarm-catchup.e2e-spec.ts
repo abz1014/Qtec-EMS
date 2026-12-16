@@ -1,0 +1,289 @@
+import { randomBytes } from 'node:crypto';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { AlarmEngineService, HEARTBEAT_KEY } from '../src/alarms/alarm-engine.service';
+import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { hashToken } from '../src/auth/auth.service';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const M = 60_000;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Body = any;
+
+/**
+ * D-3: the engine evaluates the rules over the time it was not running, from stored sample_1m. Each scenario is a
+ * restart of the whole API on the same database: the previous app is closed, the stored sign of life and the
+ * history of the "outage" are set, a new app starts and catches up.
+ */
+describe('alarm catch-up after a stop (e2e)', () => {
+  let fixture: Fixture;
+  let pg: Client;
+  let app: NestFastifyApplication | undefined;
+  let host: AlarmEngineService;
+  let tagId = 0;
+  let ruleId = '';
+  let engineerToken = '';
+  /** Start of the current minute: every scenario hangs its history off it. */
+  const B = Math.floor(Date.now() / M) * M;
+
+  const start = async (): Promise<void> => {
+    await stop();
+    app = await createApp({
+      databaseUrl: fixture.dsn,
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+      auth: 'on',
+      liveUrl: undefined,
+      alarmEvalMs: 0,
+    });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    host = app.get(AlarmEngineService);
+    await host.ready;
+  };
+  const stop = async (): Promise<void> => {
+    await app?.close();
+    app = undefined;
+  };
+  /** The stop of the previous run: the engine's last sign of life. A clean close writes `now`, so set it after. */
+  const setAlive = (at: number | null) =>
+    at === null
+      ? pg.query(`DELETE FROM app.site_setting WHERE key = $1`, [HEARTBEAT_KEY])
+      : pg.query(
+          `INSERT INTO app.site_setting (site_id, key, value) VALUES ('s1', $1, $2::jsonb)
+           ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value`,
+          [HEARTBEAT_KEY, JSON.stringify({ v: at })],
+        );
+  /** One stored minute per entry: `agoMin` minutes before B, value `v`. */
+  const store = async (rows: [agoMin: number, v: number][]): Promise<void> => {
+    if (rows.length === 0) return;
+    await pg.query(
+      `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+       SELECT to_timestamp(($1::bigint - a * 60000) / 1000.0), $2, v, v, v, 30, 30, 0
+         FROM unnest($3::int[], $4::float8[]) AS r(a, v)`,
+      [B, tagId, rows.map((r) => r[0]), rows.map((r) => r[1])],
+    );
+  };
+  /** Values by minute ago from `from` down to `to` (inclusive), constant. */
+  const span = (from: number, to: number, v: number): [number, number][] =>
+    Array.from({ length: from - to + 1 }, (_, i) => [from - i, v]);
+  const alarms = async () =>
+    (
+      await pg.query(
+        `SELECT id, state, level, started_at, cleared_at, extreme_value, detail, priority
+           FROM app.alarm WHERE rule_id = $1 ORDER BY started_at`,
+        [ruleId],
+      )
+    ).rows as Body[];
+  const transitions = async (id: string) =>
+    (
+      await pg.query(
+        `SELECT kind FROM app.alarm_transition WHERE alarm_id = $1 ORDER BY time, id`,
+        [id],
+      )
+    ).rows.map((r: Body) => r.kind as string);
+  const reset = async () => {
+    await stop();
+    await pg.query('TRUNCATE app.alarm CASCADE');
+    await pg.query('DELETE FROM app.incident');
+    await pg.query('DELETE FROM sample_1m');
+  };
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn as string);
+    pg = new Client({ connectionString: fixture.dsn });
+    await pg.connect();
+    tagId = (
+      await pg.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter, meta) VALUES ('mtr-10', 'v_an', 'V', false, '{}')
+         RETURNING id`,
+      )
+    ).rows[0].id;
+    // first start of this install: no sign of life stored, nothing to catch up
+    await start();
+    const user = await app!.get(UserRepository).create({
+      username: 'eng',
+      displayName: 'eng',
+      role: 'engineer',
+      passwordHash: '!',
+    });
+    engineerToken = randomBytes(32).toString('base64url');
+    await app!.get(SessionRepository).create({
+      tokenHash: hashToken(engineerToken),
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      ip: null,
+      userAgent: null,
+    });
+    const res = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/alarms/rules',
+      headers: { [CSRF_HEADER]: CSRF_VALUE, cookie: `${SESSION_COOKIE}=${engineerToken}` },
+      payload: {
+        type: 'threshold',
+        siteId: 's1',
+        name: 'High L1 voltage',
+        priority: 'high',
+        tagKey: 'v_an',
+        levels: { hi: { setpoint: 250, priority: 'high' } },
+        scope: { kind: 'devices', ids: ['mtr-10'] },
+        delayOnS: 0,
+        delayOffS: 0,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    ruleId = (JSON.parse(res.body) as Body).id;
+    expect(host.lastCatchUp).toBeUndefined();
+  });
+
+  afterEach(reset);
+
+  afterAll(async () => {
+    await stop();
+    await pg?.end();
+    await fixture?.drop();
+  });
+
+  it('writes a sign of life that the next start can read', async () => {
+    await start();
+    await host.writeHeartbeat(B);
+    const r = await pg.query(`SELECT value FROM app.site_setting WHERE key = $1`, [HEARTBEAT_KEY]);
+    expect(r.rows[0].value).toEqual({ v: B });
+  });
+
+  it('raises a breach that happened while the API was down, at its real start time, once', async () => {
+    await store([...span(60, 31, 200), ...span(30, 1, 270)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    // the seeded built-in rules read the same tag and raise their own rows from the same history
+    expect(host.lastCatchUp!.raised).toBeGreaterThanOrEqual(1);
+    expect(host.lastCatchUp!.rules).toBeGreaterThanOrEqual(1);
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      state: 'active',
+      level: 'hi',
+      priority: 'high',
+      extreme_value: 270,
+    });
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 30 * M);
+    expect(rows[0].detail).toMatchObject({
+      ruleName: 'High L1 voltage',
+      foundOnCatchUp: true,
+      catchUpWindow: {
+        from: new Date(B - 44 * M).toISOString(),
+        to: new Date(B).toISOString(),
+      },
+    });
+    expect(await transitions(rows[0].id)).toEqual(['pickup']);
+    const live = host.engine.snapshots().find((s) => s.ruleId.length > 0 && s.level === 'hi');
+    expect(live).toMatchObject({ state: 'active_unacked', occurrences: 1 });
+  });
+
+  it('an alarm open before the stop is continued, not raised again', async () => {
+    // first run: the breach is found and stored
+    await store(span(30, 1, 270));
+    await setAlive(B - 45 * M);
+    await start();
+    await host.flush();
+    const first = await alarms();
+    expect(first).toHaveLength(1);
+    const total = async () => (await pg.query('SELECT count(*) AS n FROM app.alarm')).rows[0].n;
+    const before = await total();
+    await stop();
+    // second stop: 10 minutes down while it is still over the limit
+    await store(span(0, 0, 275));
+    await setAlive(B - 10 * M);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(await total()).toBe(before); // no row of any rule was added by the second catch-up
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(first[0].id);
+    expect(rows[0].state).toBe('active');
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 30 * M);
+    expect(await transitions(rows[0].id)).toEqual(expect.arrayContaining(['pickup']));
+    expect((await transitions(rows[0].id)).filter((k) => k === 'pickup')).toHaveLength(1);
+  });
+
+  it('a breach that ended during the gap is stored raised and cleared, with both real times', async () => {
+    await store([...span(60, 31, 200), ...span(29, 25, 270), ...span(24, 1, 200)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    expect(host.lastCatchUp!.raised).toBeGreaterThanOrEqual(1);
+    expect(host.lastCatchUp!.cleared).toBeGreaterThanOrEqual(1);
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: 'cleared', extreme_value: 270 });
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 29 * M);
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(B - 24 * M);
+    expect(rows[0].detail).toMatchObject({ foundOnCatchUp: true });
+    expect(await transitions(rows[0].id)).toEqual(expect.arrayContaining(['pickup', 'dropout']));
+  });
+
+  it('clears an alarm that was open before the stop when the value came back during the gap', async () => {
+    await store(span(30, 1, 270));
+    await setAlive(B - 45 * M);
+    await start();
+    await host.flush();
+    const [open] = await alarms();
+    await stop();
+    // down again; meanwhile it went back to normal at 10 minutes ago
+    await pg.query('DELETE FROM sample_1m');
+    await store([...span(30, 11, 270), ...span(10, 1, 200)]);
+    await setAlive(B - 20 * M);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(open.id);
+    expect(rows[0].state).toBe('cleared');
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(B - 10 * M);
+  });
+
+  it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
+    const rows: [number, number][] = [
+      ...span(3 * 24 * 60, 50 * 60 + 5, 200),
+      ...span(50 * 60 + 4, 50 * 60, 270), // 50 h ago: outside the cap
+      ...span(50 * 60 - 1, 5 * 60 + 5, 200),
+      ...span(5 * 60 + 4, 5 * 60, 270), // 5 h ago: inside
+      ...span(5 * 60 - 1, 1, 200),
+    ];
+    await store(rows);
+    await setAlive(B - 3 * 24 * 60 * M);
+    await start();
+    expect(host.lastCatchUp?.window).toMatchObject({
+      fromMs: B - 24 * 60 * M,
+      toMs: B,
+      truncated: true,
+    });
+    await host.flush();
+    const found = await alarms();
+    expect(found).toHaveLength(1);
+    expect(new Date(found[0].started_at).getTime()).toBe(B - (5 * 60 + 4) * M);
+    expect(found[0].detail.catchUpWindow.truncated).toBe(true);
+  });
+
+  it('with no stored history for the gap nothing is raised', async () => {
+    await setAlive(B - 30 * M);
+    await start();
+    expect(host.lastCatchUp).toMatchObject({ raised: 0, cleared: 0, rows: 0 });
+    expect(await alarms()).toHaveLength(0);
+  });
+
+  it('without a stored sign of life (first start or upgrade) the history is not replayed', async () => {
+    await store(span(30, 1, 270));
+    await setAlive(null);
+    await start();
+    expect(host.lastCatchUp).toBeUndefined();
+    expect(await alarms()).toHaveLength(0);
+  });
+});

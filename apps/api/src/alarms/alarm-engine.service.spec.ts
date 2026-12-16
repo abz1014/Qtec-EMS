@@ -7,6 +7,7 @@ import type { AlarmV2Dto } from '@qtech-ems/contracts';
 import {
   AlarmEngineService,
   DEFAULT_QUEUE_LIMITS,
+  HEARTBEAT_KEY,
   MAX_EXTREME_HISTORY,
   QUEUE_HARD_CAP,
   QUEUE_STEP_CAP,
@@ -18,6 +19,7 @@ import { synthesizeLegacyDoc } from '../app-db/alarm.repositories';
 import { planW5Demand } from './w5-demand-retire';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
+import type { BucketRow } from './engine/catchup';
 
 /** Small queue limits for the ceiling tests (production: 100k jobs, 400k steps, 16 extremes). */
 const CAP = 20;
@@ -101,6 +103,11 @@ async function make(
     retired?: string[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
+    /** Catch-up (D-3): the stored sign of life of the previous run, and the 1-minute history of the gap. */
+    heartbeat?: number;
+    history?: (from: number, to: number) => BucketRow[];
+    /** Calls of the notifier hook: [priority, alarm id]. */
+    notified?: [string, string][];
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -192,7 +199,11 @@ async function make(
       get: jest.fn(async (_site: string, key: string) =>
         key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
-          : { v: 1 },
+          : key === HEARTBEAT_KEY
+            ? opts.heartbeat === undefined
+              ? null
+              : { value: { v: opts.heartbeat } }
+            : { v: 1 },
       ),
       put: jest.fn(),
     } as never,
@@ -208,6 +219,17 @@ async function make(
     } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
+    {
+      onPickup: (a: AlarmV2Dto) => void opts.notified?.push([a.priority, a.id]),
+      onIncidentOpen: () => undefined,
+    } as never,
+    opts.history
+      ? ({
+          buckets: jest.fn(async (_pairs: unknown, from: Date, to: Date) =>
+            opts.history!(from.getTime(), to.getTime()),
+          ),
+        } as never)
+      : undefined,
   );
   host.now = () => now.t;
   host.retryBaseMs = 10;
@@ -2081,5 +2103,237 @@ describe('the converted W5 demand rule in the engine host (B2.6w)', () => {
       .filter((x) => x.ruleType === 'demand_mdi' && x.state.startsWith('active'));
     expect(active).toHaveLength(1);
     expect(active[0]!.ruleId).toBe(TARGET_ID);
+  });
+});
+
+describe('AlarmEngineService catch-up after a stop (D-3)', () => {
+  const M = 60_000;
+  const OPEN_ID = '22222222-2222-4222-8222-222222222222';
+  /** One minute of `v_an` on `m1` per entry of `byMinute` (key = minutes before the start, 10 = oldest). */
+  const history =
+    (byMinute: Record<number, number | null>) =>
+    (from: number, to: number): BucketRow[] =>
+      Object.entries(byMinute)
+        .map(([ago, avg]) => ({
+          bucketMs: T0 - Number(ago) * M,
+          deviceId: 'm1',
+          tagKey: 'v_an',
+          avg,
+          quality: 0,
+        }))
+        .filter((r) => r.bucketMs >= from && r.bucketMs < to);
+  const openRow = (over: Record<string, unknown> = {}) => ({
+    id: OPEN_ID,
+    siteId: 's1',
+    ruleId: RULE_ID,
+    ruleRevision: 3,
+    kind: 'threshold',
+    level: 'hi',
+    category: 'power_quality',
+    deviceId: 'm1',
+    tagKey: 'v_an',
+    priority: 'high',
+    state: 'active',
+    ackState: 'active_unacked',
+    startedAt: new Date(T0 - 20 * M),
+    lastPickupAt: new Date(T0 - 20 * M),
+    lastPickupKey: new Date(T0 - 20 * M).toISOString(),
+    clearedAt: null,
+    lastValue: 130,
+    setpoint: 100,
+    unit: 'V',
+    direction: 'high',
+    detail: {},
+    extremeValue: 140,
+    extremeAt: new Date(T0 - 20 * M),
+    extremePhase: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    incidentId: null,
+    chattering: false,
+    revision: 5,
+    ...over,
+  });
+  const ROC_ID = '44444444-4444-4444-8444-444444444444';
+  const KEY = `${RULE_ID}|m1|hi`;
+  const userPickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.map((c) => c[0]).filter((i) => i.ruleId === RULE_ID);
+
+  it('does nothing without a stored sign of life (first start or upgrade)', async () => {
+    const f = await make({ history: history({ 5: 150, 4: 150 }) });
+    expect(f.host.lastCatchUp).toBeUndefined();
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+  });
+
+  it('raises a breach of the gap at its real start time, marks it, notifies once, and does not pick it up again', async () => {
+    const notified: [string, string][] = [];
+    // stopped 10 minutes ago; the value was over the setpoint from 4 minutes ago and still is
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 160, 2: 155, 1: 150 }),
+      notified,
+    });
+    expect(f.host.lastCatchUp).toMatchObject({ rules: 1, raised: 1, cleared: 0 });
+    await f.host.flush();
+    const pickups = userPickups(f);
+    expect(pickups).toHaveLength(1);
+    expect(pickups[0]!.at).toEqual(new Date(T0 - 4 * M));
+    expect(pickups[0]!.detail).toMatchObject({
+      ruleName: 'High volts',
+      foundOnCatchUp: true,
+      catchUpWindow: {
+        from: new Date(T0 - 10 * M).toISOString(),
+        to: new Date(T0).toISOString(),
+      },
+    });
+    expect(f.host.engine.snapshot(KEY)?.extremeValue).toBe(160);
+    expect(notified).toEqual([['high', pickups[0]!.id]]);
+    // the live engine continues the same occurrence: a live reading above the setpoint is not a second pick-up
+    await step(f, 'm1', 'v_an', 170);
+    await step(f, 'm1', 'v_an', 170);
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(notified).toHaveLength(1);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({
+      state: 'active_unacked',
+      occurrences: 1,
+    });
+    // and a later live pick-up is an ordinary one: no mark
+    await step(f, 'm1', 'v_an', 80);
+    await step(f, 'm1', 'v_an', 160);
+    await f.host.flush();
+    const later = userPickups(f);
+    expect(later).toHaveLength(2);
+    expect(later[1]!.detail).not.toHaveProperty('foundOnCatchUp');
+  });
+
+  it('a breach that ended during the gap is stored raised and cleared, with both real times, and not announced', async () => {
+    const notified: [string, string][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 8: 90, 7: 150, 6: 152, 5: 90, 4: 90, 3: 90 }),
+      notified,
+    });
+    expect(f.host.lastCatchUp).toMatchObject({ raised: 1, cleared: 1 });
+    await f.host.flush();
+    const [p] = userPickups(f);
+    expect(p!.at).toEqual(new Date(T0 - 7 * M));
+    const drop = f.instances['dropout']!.mock.calls.find((c) => c[0] === p!.id)!;
+    expect(drop[1]).toEqual(new Date(T0 - 5 * M));
+    expect(f.host.engine.snapshot(KEY)?.state).toBe('rtn_unacked');
+    expect(notified).toEqual([]);
+  });
+
+  it('an alarm open before the stop is continued: no second row, no second notification', async () => {
+    const notified: [string, string][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 9: 150, 8: 160, 7: 150, 3: 150 }),
+      activeRows: [openRow()],
+      notified,
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(notified).toEqual([]);
+    expect(f.host.liveOf(OPEN_ID)).toMatchObject({ occurrences: 1 });
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({
+      state: 'active_unacked',
+      startedAt: T0 - 20 * M,
+    });
+  });
+
+  it('clears an alarm that was open before the stop when it came back during the gap', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 9: 150, 8: 90, 7: 90, 3: 90 }),
+      activeRows: [openRow()],
+    });
+    await f.host.flush();
+    const drop = f.instances['dropout']!.mock.calls.find((c) => c[0] === OPEN_ID)!;
+    expect(drop[1]).toEqual(new Date(T0 - 8 * M));
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)?.state).toBe('rtn_unacked');
+  });
+
+  it('respects the cap: only the newest part of a long outage is replayed', async () => {
+    const reads: [number, number][] = [];
+    const f = await make({
+      heartbeat: T0 - 3 * 24 * 60 * M,
+      history: (from, to) => {
+        reads.push([from, to]);
+        return [];
+      },
+    });
+    const w = f.host.lastCatchUp!.window;
+    expect(w.toMs - w.fromMs).toBe(24 * 60 * M);
+    expect(w.truncated).toBe(true);
+    expect(Math.min(...reads.map((r) => r[0]))).toBe(T0 - 24 * 60 * M);
+    expect(Math.max(...reads.map((r) => r[1]))).toBe(T0);
+  });
+
+  it('lists what it cannot replay and skips it', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({}),
+      rules: [
+        ruleRec(),
+        {
+          ...ruleRec({ id: ROC_ID, kind: 'rate_of_change', name: 'ROC' }),
+          doc: {
+            schemaVersion: 1,
+            id: ROC_ID,
+            type: 'rate_of_change',
+            name: 'ROC',
+            enabled: true,
+            priority: 'high',
+            scope: { kind: 'all' },
+            delayOnS: 0,
+            delayOffS: 0,
+            tagKey: 'v_an',
+            delta: 5,
+            windowS: 60,
+            direction: 'both',
+          },
+        },
+      ],
+    });
+    expect(f.host.lastCatchUp!.skipped).toMatchObject({
+      rate_of_change: 1,
+      system: expect.any(Number),
+    });
+    expect(f.host.lastCatchUp!.rules).toBe(1);
+  });
+
+  it('a failed history read does not stop the engine from starting', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: () => {
+        throw new Error('db down');
+      },
+      noWait: true,
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await step(f, 'm1', 'v_an', 150);
+    expect(userFrames(f).map((x) => x.transition)).toEqual(['pickup']);
+  });
+
+  it('holds live readings while the replay runs, then applies them', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 5: 90 }),
+    });
+    expect(f.host.lastCatchUp).toBeDefined();
+    await step(f, 'm1', 'v_an', 150);
+    expect(userFrames(f).map((x) => x.transition)).toEqual(['pickup']);
+    // an ordinary live pick-up: not marked
+    await f.host.flush();
+    expect(userPickups(f)[0]!.detail).not.toHaveProperty('foundOnCatchUp');
   });
 });
