@@ -97,6 +97,18 @@ describe('costBucketState (C-7 follow-up)', () => {
     expect(costBucketState(gapFlag, T10, to, NOW).complete).toBe(false);
   });
 
+  it('an hour still in progress is counted and never flagged, even with minutes missing', () => {
+    const now = T10 + 2 * H + 20 * 60_000; // 12:20, the 12:00 hour is running
+    const running = bucket(T10 + 2 * H, { minutes: 15, expectedMinutes: 20, complete: false });
+    expect(costBucketState(running, T10, T10 + 5 * H, now)).toEqual({
+      counted: true,
+      complete: true,
+    });
+    // the hour before it is finished: a real gap there still warns
+    const done = bucket(T10 + H, { minutes: 50, complete: false });
+    expect(costBucketState(done, T10, T10 + 5 * H, now).complete).toBe(false);
+  });
+
   it('ignores a bucket at or after the end', () => {
     expect(costBucketState(bucket(T10 + 5 * H), T10, T10 + 5 * H, NOW).counted).toBe(false);
   });

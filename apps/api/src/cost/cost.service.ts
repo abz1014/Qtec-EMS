@@ -38,7 +38,8 @@ export interface CostBucketInfo {
  * The energy SQL also returns the hour that holds `from` and clips its expected minutes to the window, so
  * for a window that starts off the hour that bucket is never counted and would always look incomplete:
  * it is skipped here. The hour that holds `to` is counted whole, but its expected minutes are clipped to
- * `to`, so its completeness is judged against the whole hour (up to `now`) instead.
+ * `to`, so its completeness is judged against the whole hour instead. An hour still in progress at `now` is
+ * counted but never flagged.
  */
 export function costBucketState(
   b: CostBucketInfo,
@@ -48,6 +49,9 @@ export function costBucketState(
 ): { counted: boolean; complete: boolean } {
   const t = Date.parse(b.ts);
   if (t < Math.ceil(from / HOUR_MS) * HOUR_MS || t >= to) return { counted: false, complete: true };
+  // the hour in progress is still being written (the minute data lags a few minutes): counted, never flagged,
+  // as `hoursIn` in cost.calc.ts does not call it missing either
+  if (t + HOUR_MS > now) return { counted: true, complete: true };
   if (t + HOUR_MS <= to) return { counted: true, complete: b.complete };
   const expected = Math.max(0, Math.min(60, Math.floor((now - t) / 60_000)));
   return {

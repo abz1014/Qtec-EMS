@@ -217,7 +217,7 @@ describe('cost chunk edges e2e (C-7)', () => {
     expect(r.body.warnings).toContain(INCOMPLETE);
   });
 
-  it('DB-L1: the hourly report path counts the part hour at an off-hour start, the cost does not', async () => {
+  it('DB-L1 (current behaviour, owner decision pending): the report path counts the part hour at an off-hour start, the cost does not', async () => {
     const e = await call(
       'GET',
       `/energy/nodes?deviceId=k-main&grain=hour&from=${encodeURIComponent(SHORT_FROM)}&to=${encodeURIComponent(SHORT_TO)}`,
@@ -227,7 +227,10 @@ describe('cost chunk edges e2e (C-7)', () => {
       (a, b) => a + b.energyKwh,
       0,
     );
-    // hours 10:00 (part hour, whole 60 kWh) to 10:00 next day = 25 hours; the cost has the 24 whole hours
+    // hours 10:00 (part hour, whole 60 kWh) to 10:00 next day = 25 hours; the cost has the 24 whole hours.
+    // If the owner aligns the reports to the cost, change 25 to 24 here.
     expect(reportKwh).toBeCloseTo(25 * 60, 3);
+    const c = await shortCost('main');
+    expect(c.body.peakKwh + c.body.offpeakKwh).toBeCloseTo(24 * 60, 3);
   });
 });
