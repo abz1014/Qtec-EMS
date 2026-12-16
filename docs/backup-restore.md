@@ -26,7 +26,7 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
 
 ## Targets (RPO and RTO) - proposed, waiting for the owner
 
-These numbers are a proposal by the orchestrator. They are not decided until the owner confirms them (see `docs/decisions.md`).
+These numbers are a proposal by the orchestrator. They are not decided until the owner confirms them.
 
 - **RPO (most data we can lose): 24 hours (proposed).** One backup per night; a restore returns the data to the time of that dump. Readings written after it are not in it. The collector buffer only holds readings that were never delivered, so it does not fill the gap.
 - **RTO (time to be running again from a backup): 4 hours (proposed target).** From the decision to restore to the system running again. Measured on the development test server (restore only, 2026-12-16): 54 s for a 28 MB dump holding 6 million readings, 3 s for a small database, plus 27 s to run the full verification. That is roughly 2 s per MB of dump; a much larger database is an estimate until the drill is run on it, so record the real `done in N s` at every drill. Add the time to find the right dump, stop and start services and switch the databases over (about 15 minutes by hand).
@@ -38,7 +38,7 @@ A backup on the same disk as the database is not a backup. Both scripts take an 
 
 ```powershell
 .\db\scripts\backup.ps1 -Dsn postgres://postgres@127.0.0.1:5432/ems_dev -Dir D:\Backups\ems -Keep 14 `
-    -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -CopyTo \\nas\ems-backup\<server-name>
+    -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt -CopyTo \\nas\ems-backup
 ```
 
 ```sh
@@ -46,7 +46,7 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
 ```
 
 - **The second location must already exist.** The scripts never create it, so an unmounted NAS cannot make them write to the local disk. If the folder is missing the script prints "second location not found - is the NAS mounted?" and exits 3.
-- **One NAS folder per server.** Give every database server its own folder, for example `\\nas\ems-backup\<server-name>`, so two servers' dumps and their retention never mix. (Create the folder once by hand.)
+- **Open question for the owner: how to keep several servers apart on one NAS.** The retention (`Keep`) is applied per database name in the folder you give. If two servers use the same folder and the same database name, their dumps mix and one server's retention deletes the other's. Two ways to avoid it: one folder per server, or the server name in the path (for example `\\nas\ems-backup\<server-name>`). The scripts work with either; until the owner decides, use a separate folder for each server (or a different database name).
 - Order: dump -> `.sha256` -> local retention -> copy. Dump and `.sha256` are copied to `.part` names, the dump's SHA-256 is recomputed and must equal the original, then the checksum is renamed first and the dump last (a dump that is visible always has its checksum). The same `Keep` retention is applied to the second location. Leftover `.part` files of an interrupted earlier copy are deleted at the start of the copy step.
 - If the second location is missing, full, or the copy does not verify: an error line is printed, nothing partial is left there, and the exit code is **3**. The local backup is still good and kept. Exit 1 means the dump itself failed.
 - A warning is printed (the backup still succeeds) when the second location is on the same disk or volume as the first: that does not protect against a disk failure.
