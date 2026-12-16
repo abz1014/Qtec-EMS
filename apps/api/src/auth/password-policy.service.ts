@@ -85,6 +85,11 @@ export class PasswordPolicyService {
     this.seen.set(key, { at: now, suppressed: 0 });
     if (this.seen.size > 50) {
       for (const [k, v] of this.seen) if (now - v.at >= ERROR_EVERY_MS) this.seen.delete(k);
+      // hard cap: Map keeps insertion order, so the first keys are the oldest
+      for (const k of this.seen.keys()) {
+        if (this.seen.size <= 50) break;
+        this.seen.delete(k);
+      }
     }
     this.log.error(`password history ${what} failed: ${(err as Error).message}${extra}`);
   }
