@@ -110,7 +110,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  // Minutes with data per bucket (gap time counts as data, as in the total; see energyAverage.ts).
+  // Minutes with data per bucket. Gap time is NOT counted as data for now (countsGapMinutes is false, pending the owner; see energyAverage.ts).
   const rowStarts = rows.map((r) => r.ts);
   const hourSource = rollup === 'hour' ? data.devices : i.hourly;
   const dataMinutes = hourSource

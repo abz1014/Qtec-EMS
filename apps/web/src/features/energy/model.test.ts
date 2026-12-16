@@ -129,10 +129,41 @@ describe('buildEnergyModel', () => {
     const m = model();
     expect(m.peak).toMatchObject({ ts: t0 + H, value: 3.5 });
     expect(m.daysWithData).toBe(1);
-    // Data minutes: 14:00 has 60 (meter a), 15:00 has 30 (meter a; meter b has no value): 90 minutes = 0.0625 day.
-    // 6.5 kWh / 0.0625 day = 104 kWh per day, over "0.1 of 0.6 days" (midnight to 15:30 is 15.5 h = 0.65 day).
-    expect(m.avgPerDay).toBe(104);
-    expect(m.avgNote).toBe('data for 0.1 of 0.6 days');
+    expect(m.avgPerDay).toBe(6.5);
+  });
+  it('old Energy page card keeps main figure at day grain: total / days with data, no data-minutes note', () => {
+    // One day bucket with a gap (partial minutes): main shows total / 1 day, not a per-data-hour figure.
+    const day = Date.parse('2026-11-21T19:00:00Z'); // Nov 22 00:00 PKT
+    const dayData: Energy = {
+      grain: 'day',
+      from: '',
+      to: '',
+      tags: [
+        {
+          deviceId: 'a',
+          tagKey: 'e_act_del',
+          unit: 'Wh',
+          series: [bucket(day, '40000', { minutes: 960, expectedMinutes: 1440, complete: false, nGap: 1 })],
+        },
+        {
+          deviceId: 'b',
+          tagKey: 'e_act_del',
+          unit: 'Wh',
+          series: [bucket(day, '24800', { minutes: 1440, expectedMinutes: 1440 })],
+        },
+      ],
+    };
+    const dayNow = Date.parse('2026-12-02T10:30:00Z');
+    const m = buildEnergyModel(dayData, meters, {
+      range: { from: day, to: day + 24 * H },
+      grain: 'day',
+      metric: 'e_act_del',
+      now: dayNow,
+    });
+    expect(m.total).toBe(64.8);
+    expect(m.daysWithData).toBe(1);
+    expect(m.avgPerDay).toBe(64.8);
+    expect('avgNote' in m).toBe(false);
   });
   it('flags partial, gap and reset buckets', () => {
     const m = model();
