@@ -30,7 +30,10 @@ import { Readable } from 'node:stream';
 import { AuditFilter, AuditRepository } from '../app-db/app.repositories';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
-import { PasswordPolicyError } from '../auth/password-policy.service';
+import {
+  PasswordHistoryUnavailableError,
+  PasswordPolicyError,
+} from '../auth/password-policy.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
 import { auditCsvChunks } from './audit-csv';
@@ -50,7 +53,7 @@ export class UsersController {
     targetId: string | undefined,
     err: unknown,
   ): Promise<never> {
-    if (err instanceof PasswordPolicyError) {
+    if (err instanceof PasswordPolicyError || err instanceof PasswordHistoryUnavailableError) {
       await this.audit.record(req, {
         action: 'password_policy_rejected',
         targetType: 'user',
