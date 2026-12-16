@@ -5,6 +5,8 @@ migrations `db/migrations/0001..0006`) and Microsoft SQL Server (MSSQL, canonica
 migrations `db/mssql/migrations`, task H1). Plan: [sqlserver-hybrid-plan.md](sqlserver-hybrid-plan.md)
 (section numbers below refer to it). MSSQL baseline: SQL Server 2019 feature set (2019, 2022, 2025 tested).
 
+**SQL Server is frozen at version 15 (OD-09, 2026-12-14).** Everything in this contract about "both engines" describes the objects up to PG 0015 / MSSQL 0015. PostgreSQL objects added after that (new tables, new columns) have no SQL Server twin and are not listed here as mirrors; the parity tests (`TestSchemaParity`, `TestAppSchemaParity`) accept PG-only tables and columns and only fail when a SQL Server table or column is missing in PostgreSQL. Rules R1 and the mapping tables below apply to the frozen set only. When a client pays for SQL Server, the missing migrations are written in one batch and this note is removed.
+
 Conformance tests live in `edge/collector/test/conformance` (plan section 8). Backends: `pg`,
 `mssql-replica` (option 2), `mssql-native` (option 3). A rule is conformant when its tests pass on all
 backends that exist in the phase. Tests marked `(H1)` are constraint/schema tests of task H1; their names

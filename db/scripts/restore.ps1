@@ -25,6 +25,7 @@ param(
     [switch]$SkipChecksum
 )
 $ErrorActionPreference = 'Stop'
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Find-PgTool([string]$name) {
     $c = (Get-Command $name -ErrorAction SilentlyContinue).Source
@@ -35,13 +36,15 @@ function Find-PgTool([string]$name) {
 }
 $psql = Find-PgTool 'psql'
 $pgrestore = Find-PgTool 'pg_restore'
-$masked = $AdminDsn -replace '(://[^:/@]*):[^@]*@', '$1:****@'
+$masked = $AdminDsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]password=)[^&]*', '$1****'
 
 if (-not (Test-Path -LiteralPath $Backup)) { throw "dump not found: $Backup" }
 if ($AdminDsn -notmatch '^postgres(ql)?://') { throw 'AdminDsn must be a postgres:// URI' }
 $tdsn = $AdminDsn -replace '^([a-z]+://[^/]*)/[^?]*', "`$1/$Target"
 if ($tdsn -notmatch "/$Target(\?|$)") { throw 'could not build target dsn (AdminDsn needs /dbname)' }
 
+$prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the script
+try {
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
     $env:PGPASSWORD = ((Get-Content -LiteralPath $PasswordFile -TotalCount 1) -as [string]).Trim()
@@ -107,4 +110,7 @@ if (-not $SkipVersionCheck) {
     if ($got -ne "$want/false") { throw "schema_migrations is '$got', expected '$want/false'" }
     Write-Host "[restore] schema_migrations version $want ok"
 }
-Write-Host 'done'
+Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)
+} finally {
+    if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+}
