@@ -33,6 +33,8 @@ export function gridStyle({
   return {
     gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
     gridTemplateRows: `repeat(${rows}, minmax(${minRow}px, 1fr))`,
+    // a card past the declared rows gets the same minimum height, not a sliver
+    gridAutoRows: `minmax(${minRow}px, 1fr)`,
     ...(gap != null ? { gap: `${gap}px` } : {}),
   };
 }
