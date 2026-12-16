@@ -152,3 +152,10 @@
   min-height: 240px;
   max-height: min(40vh, 340px);
 }
+
+/* The v2 form keeps the dialog top fixed, so the Gadget type select does not move when the type changes. */
+.q-backdrop:has(.ed-form-dialog) {
+  place-items: start center;
+  padding-top: 6vh;
+  overflow: auto;
+}

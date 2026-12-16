@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { DashboardDoc, GadgetDoc, GadgetType } from '@qtech-ems/contracts';
 import { Button, EmptyState, Select } from '@/design';
-import { gadgetTypeChoices, gadgetTypeLabel, type GadgetUi } from './gadgetTypes';
+import { gadgetTypeChoices, gadgetTypeLabel, v2Cols, type GadgetUi } from './gadgetTypes';
 import { moveGadget, removeGadget } from './docOps';
 import './edit.css';
 
@@ -31,7 +31,10 @@ export function GadgetList({ doc, onChange, onEdit, onAdd, ui = 'v1' }: GadgetLi
               <div className="ed-item-main">
                 <div className="ed-item-title">{g.title}</div>
                 <div className="ed-item-meta">
-                  {gadgetTypeLabel(g.type, ui)} · {g.span} of 12 columns
+                  {gadgetTypeLabel(g.type, ui)} ·{' '}
+                  {ui === 'v2'
+                    ? `${g.cell?.w ?? 1} of ${v2Cols(doc)} columns`
+                    : `${g.span} of 12 columns`}
                 </div>
               </div>
               <div className="ed-item-actions">

@@ -29,6 +29,7 @@ import { measurementChoices, measurementLabel, measurementOptionText } from './m
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
 import { getPath, selectionToSources, setPath, sourcesToSelection } from './docOps';
+import { v2FieldError, v2SettingsFor, type V2Field } from './v2Settings';
 import './edit.css';
 
 export interface GadgetEditFormProps {
@@ -70,6 +71,9 @@ function Form({
   const [draft, setDraft] = useState<GadgetDoc>(gadget);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // v2 option fields the user changed (only those are checked) and the problems found
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // Keep an unregistered current type selectable so editing it does not silently change it.
   const types = useMemo(() => {
@@ -91,7 +95,9 @@ function Form({
   const periodOptions = periodList.includes(draft.period)
     ? periodList
     : [draft.period, ...periodList];
-  const choices = measurementChoices(draft.type);
+  const v2 = ui === 'v2' ? v2SettingsFor(draft.type) : null;
+  // v2 renderers fix their own measurement, so only the v1 form offers it
+  const choices = ui === 'v1' ? measurementChoices(draft.type) : null;
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
   const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
@@ -138,13 +144,31 @@ function Form({
       sources: selection ? selectionToSources(selection) : draft.sources,
       // a type with no period control keeps its stored comparison (the period rule must not change it)
       compare: showPeriod ? pc.compare : draft.compare,
-      // The default is stored as "unset" so the gadget keeps following its type's default.
-      measurement: choices && measurement !== defaultMeasurement ? measurement : undefined,
+      // The default is stored as "unset" so the gadget keeps following its type's default. In v2 the field is
+      // hidden, so whatever is stored stays.
+      measurement:
+        ui === 'v2'
+          ? draft.measurement
+          : choices && measurement !== defaultMeasurement
+            ? measurement
+            : undefined,
     };
+    if (v2) {
+      // only the fields the user changed are checked: a stored value that is no longer offered never blocks Apply
+      const found: Record<string, string> = {};
+      for (const f of v2.fields) {
+        const msg = touched.has(f.key) ? v2FieldError(f, draft.options) : undefined;
+        if (msg) found[f.key] = msg;
+      }
+      setFieldErrors(found);
+      if (Object.keys(found).length > 0) return;
+    }
     const r = GadgetDocSchema.safeParse(candidate);
     if (!r.success) {
       setError(
-        r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
+        ui === 'v2'
+          ? 'Check the gadget settings: the title must be 1 to 120 characters.'
+          : r.error.issues.map((i) => `${i.path.join('.') || 'gadget'}: ${i.message}`).join('; '),
       );
       return;
     }
@@ -152,7 +176,12 @@ function Form({
   };
 
   return (
-    <Dialog open title={title} onClose={onCancel}>
+    <Dialog
+      open
+      title={title}
+      onClose={onCancel}
+      {...(ui === 'v2' ? { className: 'ed-form-dialog' } : {})}
+    >
       <form
         className="ed-form"
         onSubmit={(e) => {
@@ -169,7 +198,7 @@ function Form({
             />
           </Field>
           <div className="ed-row">
-            <Field label="Gadget type">
+            <Field label="Gadget type" {...(v2?.description ? { hint: v2.description } : {})}>
               <Select value={draft.type} onChange={(e) => changeType(e.target.value as GadgetType)}>
                 {types.map((t) => (
                   <option key={t.type} value={t.type}>
@@ -208,7 +237,7 @@ function Form({
               </Field>
             )}
           </div>
-          {def && <p className="q-hint">{def.description}</p>}
+          {!v2 && def && <p className="q-hint">{def.description}</p>}
           {showPeriod && (
             <div className="ed-row">
               <Field label="Period">
@@ -252,63 +281,82 @@ function Form({
               </Select>
             </Field>
           )}
-          {def?.editFields.map((f) => {
-            const raw = getPath(draft.options, f.key);
-            const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
-            const shown = raw ?? getPath(def.defaultOptions as Record<string, unknown>, f.key);
-            return (
-              <Field key={f.key} label={f.label}>
-                {f.kind === 'select' ? (
-                  <Select value={String(shown ?? '')} onChange={(e) => set(e.target.value)}>
-                    {f.choices?.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </Select>
-                ) : f.kind === 'boolean' ? (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(shown)}
-                    onChange={(e) => set(e.target.checked)}
-                  />
-                ) : f.kind === 'number' ? (
-                  <TextInput
-                    type="number"
-                    value={typeof raw === 'number' ? raw : ''}
-                    placeholder={shown === undefined ? undefined : String(shown)}
-                    onChange={(e) =>
-                      set(e.target.value === '' ? undefined : Number(e.target.value))
-                    }
-                  />
-                ) : (
-                  <TextInput
-                    value={typeof raw === 'string' ? raw : ''}
-                    placeholder={shown === undefined ? undefined : String(shown)}
-                    onChange={(e) => set(e.target.value === '' ? undefined : e.target.value)}
-                  />
-                )}
-              </Field>
-            );
-          })}
-          <fieldset className="ed-sources">
-            <legend>Sources</legend>
-            <p className="q-hint">
-              Leave empty to use the site total (lists of meters, such as meters online and events,
-              cover every enabled meter).
-            </p>
-            {isBalanceType(draft.type) && hierarchy ? (
-              // A balance needs a metered total: supply and transformer nodes are not offered.
-              <SourcesPickerView
-                hierarchy={balanceablePickerTree(hierarchy)}
-                value={value}
-                onChange={setSelection}
-                label="Gadget sources"
-              />
-            ) : (
-              <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
-            )}
-          </fieldset>
+          {v2?.fields.map((f) => (
+            <V2OptionField
+              key={`${draft.type}.${f.key}`}
+              field={f}
+              options={draft.options}
+              error={fieldErrors[f.key]}
+              onChange={(options, changed) => {
+                patch({ options });
+                const gone = new Set([f.key, ...changed]);
+                setTouched((t) => new Set([...t, ...gone]));
+                setFieldErrors((e) =>
+                  Object.fromEntries(Object.entries(e).filter(([k]) => !gone.has(k))),
+                );
+              }}
+            />
+          ))}
+          {ui === 'v1' &&
+            def?.editFields.map((f) => {
+              const raw = getPath(draft.options, f.key);
+              const set = (v: unknown) => patch({ options: setPath(draft.options, f.key, v) });
+              const shown = raw ?? getPath(def.defaultOptions as Record<string, unknown>, f.key);
+              return (
+                <Field key={f.key} label={f.label}>
+                  {f.kind === 'select' ? (
+                    <Select value={String(shown ?? '')} onChange={(e) => set(e.target.value)}>
+                      {f.choices?.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : f.kind === 'boolean' ? (
+                    <input
+                      type="checkbox"
+                      checked={Boolean(shown)}
+                      onChange={(e) => set(e.target.checked)}
+                    />
+                  ) : f.kind === 'number' ? (
+                    <TextInput
+                      type="number"
+                      value={typeof raw === 'number' ? raw : ''}
+                      placeholder={shown === undefined ? undefined : String(shown)}
+                      onChange={(e) =>
+                        set(e.target.value === '' ? undefined : Number(e.target.value))
+                      }
+                    />
+                  ) : (
+                    <TextInput
+                      value={typeof raw === 'string' ? raw : ''}
+                      placeholder={shown === undefined ? undefined : String(shown)}
+                      onChange={(e) => set(e.target.value === '' ? undefined : e.target.value)}
+                    />
+                  )}
+                </Field>
+              );
+            })}
+          {(!v2 || v2.showSources) && (
+            <fieldset className="ed-sources">
+              <legend>Sources</legend>
+              <p className="q-hint">
+                Leave empty to use the site total (lists of meters, such as meters online and
+                events, cover every enabled meter).
+              </p>
+              {isBalanceType(draft.type) && hierarchy ? (
+                // A balance needs a metered total: supply and transformer nodes are not offered.
+                <SourcesPickerView
+                  hierarchy={balanceablePickerTree(hierarchy)}
+                  value={value}
+                  onChange={setSelection}
+                  label="Gadget sources"
+                />
+              ) : (
+                <SourcesPicker value={value} onChange={setSelection} label="Gadget sources" />
+              )}
+            </fieldset>
+          )}
         </div>
         {overlapReason && (
           <p role="alert" className="q-err">
@@ -332,5 +380,70 @@ function Form({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** One type-specific v2 setting. A stored value the list does not offer stays selectable, so opening the form never changes it. */
+function V2OptionField({
+  field,
+  options,
+  error,
+  onChange,
+}: {
+  field: V2Field;
+  options: GadgetDoc['options'];
+  error: string | undefined;
+  /** The new options, and the keys that were cleared with the change. */
+  onChange: (options: GadgetDoc['options'], cleared: readonly string[]) => void;
+}) {
+  const raw = getPath(options, field.key);
+  const errProp = error ? { error } : {};
+  if (field.kind === 'number') {
+    const h = field.hints[String(options[field.by] ?? field.byFallback)];
+    return (
+      <Field label={field.label} {...(h ? { hint: h.hint } : {})} {...errProp}>
+        <TextInput
+          type="number"
+          step="any"
+          value={typeof raw === 'number' ? raw : ''}
+          {...(h ? { placeholder: h.placeholder } : {})}
+          onChange={(e) =>
+            onChange(
+              setPath(
+                options,
+                field.key,
+                e.target.value === '' ? undefined : Number(e.target.value),
+              ),
+              [],
+            )
+          }
+        />
+      </Field>
+    );
+  }
+  const shown = typeof raw === 'string' ? raw : field.fallback;
+  const dw = field.disabledWhen;
+  const locked = dw ? options[dw.key] === dw.equals : false;
+  return (
+    <Field label={field.label} {...(locked && dw ? { hint: dw.reason } : {})} {...errProp}>
+      <Select
+        value={shown}
+        disabled={locked}
+        onChange={(e) => {
+          let next = setPath(options, field.key, e.target.value);
+          for (const k of field.clears ?? []) next = setPath(next, k, undefined);
+          onChange(next, field.clears ?? []);
+        }}
+      >
+        {field.choices.map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+        {!field.choices.some((c) => c.value === shown) && (
+          <option value={shown}>{shown} (no longer offered)</option>
+        )}
+      </Select>
+    </Field>
   );
 }

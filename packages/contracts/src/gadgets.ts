@@ -16,6 +16,8 @@ import { PeriodPresetSchema } from "./periodSchemas";
 
 export interface GadgetMeta {
   label: string;
+  /** One short sentence for the edit form: what the gadget shows and which settings it has. */
+  description: string;
   /** Periods offered in the dropdown, first = default. Empty = no period control (live or fixed). */
   periods: readonly PeriodPreset[];
   /** Where the numbers come from (API route or live store). */
@@ -31,9 +33,10 @@ const P12 = ["last_12m_over_prev", "this_year"] as const;
 
 /** Every gadget type has an entry (enforced by the type, and by a unit test). */
 export const GADGET_META: Record<GadgetType, GadgetMeta> = {
-  kpi: { label: "KPI tile", periods: ["today"], source: "GET /overview" },
+  kpi: { label: "KPI tile", description: "One live number for the site or the meters you choose.", periods: ["today"], source: "GET /overview" },
   period_compare: {
     label: "Energy usage",
+    description: "Energy per day or month against the previous period. Choose kWh or kvarh.",
     periods: [
       "this_week_over_last",
       "last_12m_over_prev",
@@ -46,40 +49,46 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   },
   ranking: {
     label: "Area energy ranking",
+    description: "Ranks the areas under a node by energy used in the period.",
     periods: ["last_7d", "today", "yesterday", "last_30d", "this_month", "last_month"],
     source: "GET /energy/nodes per child of the node",
   },
-  heatmap: { label: "Heat map", periods: P30, source: "GET /energy/nodes, hour x day" },
+  heatmap: { label: "Heat map", description: "Energy or peak demand by hour and day, or one map per area.", periods: P30, source: "GET /energy/nodes, hour x day" },
   line_profile: {
     label: "24 h load profile",
+    description: "The 24 hour load profile of the site or the meters you choose.",
     periods: ["today", "yesterday"],
     source: "GET /trends (batch) p_total",
   },
   recent_events: {
     label: "Recent voltage events",
+    description: "Recent voltage events and their duration.",
     periods: ["last_30d", "last_7d"],
     source: "GET /alarms (history) and GET /events",
   },
-  device_status: { label: "Meter status", periods: ["today"], source: "GET /devices + live store" },
-  energy_kpi: { label: "Energy KPI", periods: ["today_over_yesterday"], source: "GET /energy/nodes" },
+  device_status: { label: "Meter status", description: "Which meters are online, late or offline.", periods: ["today"], source: "GET /devices + live store" },
+  energy_kpi: { label: "Energy KPI", description: "Energy today against yesterday.", periods: ["today_over_yesterday"], source: "GET /energy/nodes" },
   demand_mdi: {
     label: "Demand vs MDI",
+    description: "Highest demand per day or month, with the contract MDI as a limit line.",
     // Daily peak lists the 30-day windows, monthly peak the year ones (two gadgets of one type).
     periods: ["last_30d", "last_7d", "this_month", "last_month", "last_12m_over_prev", "this_year"],
     source: "GET /devices/:id/stats (peak demand) + contract MDI",
   },
-  power_factor: { label: "Power factor", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
+  power_factor: { label: "Power factor", description: "Power factor from the energy readings of the period.", periods: P30, source: "GET /energy/nodes (kWh, kvarh)" },
   fleet_health: {
     label: "Data health",
+    description: "How complete the data is across all meters.",
     // The mockup's Data Health by Meter gadget lists these five (SD1 follow-up).
     periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month"],
     source: "GET /data-health",
   },
-  energy_balance: { label: "Incomer vs sum of children", periods: P30, source: "GET /nodes/:id/energy-balance" },
-  carbon: { label: "Green KPIs", periods: ["this_year", "this_month", "last_30d"], source: "GET /energy/nodes x site emission factor" },
+  energy_balance: { label: "Incomer vs sum of children", description: "Compares an incomer with the sum of the meters below it.", periods: P30, source: "GET /nodes/:id/energy-balance" },
+  carbon: { label: "Green KPIs", description: "Emissions from the energy used, with the site emission factor.", periods: ["this_year", "this_month", "last_30d"], source: "GET /energy/nodes x site emission factor" },
 
   cost_breakdown: {
     label: "Energy cost breakdown",
+    description: "Energy cost split by tariff component. Needs tariff rates.",
     periods: ["last_30d", "this_month", "last_month", "this_year"],
     source: "GET /cost",
     needsTariff: true,
@@ -87,6 +96,7 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   },
   cost_total: {
     label: "Total energy cost",
+    description: "Total energy cost for the period. Choose how it is split. Needs tariff rates.",
     periods: ["last_7d", "last_30d", "this_month", "last_month"],
     source: "GET /cost (grain day) or by area",
     needsTariff: true,
@@ -94,37 +104,42 @@ export const GADGET_META: Record<GadgetType, GadgetMeta> = {
   },
   weather: {
     label: "Weather",
+    description: "Current weather and the forecast for the site location.",
     periods: [],
     source: "GET /weather (Open-Meteo, site location)",
     // Live (DEV-008): no Preview badge. The not-configured state comes from GET /weather at runtime.
   },
   itic_scatter: {
     label: "Recent voltage events (ITIC)",
+    description: "Voltage events plotted by size and duration against the ITIC curve.",
     periods: ["last_30d", "last_7d"],
     source: "GET /alarms (voltage_ln with extremeValue and duration)",
   },
-  energy_pf_combo: { label: "Daily energy with power factor", periods: ["last_30d", "last_7d", "this_month"], source: "GET /energy/nodes (kWh, kvarh) per day" },
-  ranking_by_day: { label: "Meter energy ranking by day", periods: ["last_7d", "last_30d", "this_month", "last_month"], source: "GET /energy/nodes per meter, grain day" },
+  energy_pf_combo: { label: "Daily energy with power factor", description: "Daily energy with the power factor drawn over it.", periods: ["last_30d", "last_7d", "this_month"], source: "GET /energy/nodes (kWh, kvarh) per day" },
+  ranking_by_day: { label: "Meter energy ranking by day", description: "Ranks meters by energy used, day by day.", periods: ["last_7d", "last_30d", "this_month", "last_month"], source: "GET /energy/nodes per meter, grain day" },
   quantity_trend: {
     label: "Quantity trend",
+    description: "One quantity over time, one line per meter, against its limit.",
     periods: ["last_7d", "today", "yesterday", "last_30d"],
     source: "GET /trends (batch), virtual ~v_unbalance / ~i_unbalance",
   },
-  balance_by_area: { label: "Balance by area", periods: P30, source: "GET /nodes/:id/energy-balance per area" },
+  balance_by_area: { label: "Balance by area", description: "Energy balance of each area under a node.", periods: P30, source: "GET /nodes/:id/energy-balance per area" },
   sankey: {
     label: "Plant energy flow",
+    description: "How the energy of a node flows to its areas and meters.",
     periods: ["last_30d", "last_7d", "today", "yesterday", "this_month", "last_month", "this_year"],
     source: "GET /energy/nodes (node, children, residual)",
   },
   alarm_summary: {
     label: "Alarm summary",
+    description: "Alarm counts by priority or kind, or communication events only.",
     // The mockup's Communication Events gadget lists these five; the plain alarm summary shares the list.
     periods: ["last_30d", "last_7d", "today", "yesterday", "this_month"],
     source: "GET /alarms and GET /alarms/counts",
   },
-  pf_gauge: { label: "Power factor gauge", periods: ["today", "last_7d", "last_30d"], source: "GET /energy/nodes (kWh, kvarh)" },
-  co2_trend: { label: "CO2 trend", periods: P12, source: "GET /energy/nodes x emission factor; target co2_target_kg_per_month" },
-  normalised_kpi: { label: "Normalised KPI", periods: ["this_month", "last_month", "this_year"], source: "GET /energy/nodes / GET /kpi-denominators" },
+  pf_gauge: { label: "Power factor gauge", description: "Power factor as a gauge.", periods: ["today", "last_7d", "last_30d"], source: "GET /energy/nodes (kWh, kvarh)" },
+  co2_trend: { label: "CO2 trend", description: "Carbon emissions month by month against a target.", periods: P12, source: "GET /energy/nodes x emission factor; target co2_target_kg_per_month" },
+  normalised_kpi: { label: "Normalised KPI", description: "Energy divided by a figure you enter, such as tonnes produced.", periods: ["this_month", "last_month", "this_year"], source: "GET /energy/nodes / GET /kpi-denominators" },
 };
 
 
