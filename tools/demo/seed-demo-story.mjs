@@ -554,12 +554,18 @@ async function main() {
     const ids = tagRows.rows.map((r) => r.id);
 
     // --- wipe the demo rows of these meters (this is what makes a second run give the same data)
-    // earliest demo row of an earlier run: the aggregate refresh below must also cover days that fall out of the new window
-    const oldMin = await db.query(
-      'SELECT extract(epoch FROM least((SELECT min(time) FROM counter_reading WHERE tag_id = ANY($1)), (SELECT min(bucket) FROM sample_1m WHERE tag_id = ANY($1)))) * 1000 AS ms',
+    // earliest AND latest demo row of an earlier run: the aggregate refresh below must cover days that fall out of the new
+    // window at either end (the aggregates are materialized_only, so stale buckets would otherwise stay), in whole local days.
+    const old = await db.query(
+      `SELECT extract(epoch FROM least((SELECT min(time) FROM counter_reading WHERE tag_id = ANY($1)), (SELECT min(bucket) FROM sample_1m WHERE tag_id = ANY($1)))) * 1000 AS lo,
+              extract(epoch FROM greatest((SELECT max(time) FROM counter_reading WHERE tag_id = ANY($1)), (SELECT max(bucket) FROM sample_1m WHERE tag_id = ANY($1)),
+                                          (SELECT max(bucket) FROM energy_1m WHERE tag_id = ANY($1)))) * 1000 AS hi`,
       [ids],
     );
-    const refreshFrom = Math.min(start, oldMin.rows[0].ms === null ? start : Math.floor(Number(oldMin.rows[0].ms) / DAY) * DAY - PKT);
+    const oldLo = old.rows[0].lo === null ? start : Number(old.rows[0].lo);
+    const oldHi = old.rows[0].hi === null ? end : Number(old.rows[0].hi);
+    const refreshFrom = localMidnight(Math.min(start, oldLo));
+    const refreshTo = localMidnight(Math.max(end + MIN, oldHi + MIN)) + 2 * DAY; // next local midnight plus one day
     await db.query('DELETE FROM energy_1m WHERE tag_id = ANY($1)', [ids]);
     await db.query('DELETE FROM counter_reading WHERE tag_id = ANY($1)', [ids]);
     await db.query('DELETE FROM sample_1m WHERE tag_id = ANY($1)', [ids]);
@@ -798,7 +804,7 @@ async function main() {
     }
     log('Refreshing aggregates ...');
     for (const cagg of ['energy_1h', 'energy_1d', 'sample_1h', 'sample_1d']) {
-      await db.query(`CALL refresh_continuous_aggregate('${cagg}', to_timestamp($1 / 1000.0), to_timestamp($2 / 1000.0))`, [refreshFrom, end + MIN]);
+      await db.query(`CALL refresh_continuous_aggregate('${cagg}', to_timestamp($1 / 1000.0), to_timestamp($2 / 1000.0))`, [refreshFrom, refreshTo]);
     }
     await db.query('ANALYZE tag; ANALYZE device;');
 
