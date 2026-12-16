@@ -224,7 +224,18 @@ export class BalanceService {
           );
     const summary = summarize(series);
     if (coverage && coverage.missing.length > 0) {
-      // never an inflated remainder: keep the sums of what has data, show the remainder as a dash
+      // never an inflated remainder: show the sums of what has data, and the remainder as a dash
+      const total = (f: (b: BalanceBucket) => number | null) => {
+        const v = series.map(f).filter((x): x is number => x !== null);
+        return v.length
+          ? round(
+              v.reduce((a, x) => a + x, 0),
+              3,
+            )
+          : null;
+      };
+      summary.incomerKwh = total((b) => b.incomerKwh);
+      summary.childrenKwh = total((b) => b.childrenKwh);
       summary.residualKwh = null;
       summary.residualPct = null;
     }

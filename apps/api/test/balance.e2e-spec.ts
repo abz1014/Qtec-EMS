@@ -117,15 +117,17 @@ describe('energy balance e2e', () => {
     expect(r.body.incomer).toMatchObject({ deviceIds: ['b-inc'] });
     expect(r.body.series).toHaveLength(1);
     // Twice the e_import numbers (14.4 / 8.64 kWh; the retired f2 is not counted): they come from the
-    // e_act_del counters. children = f1 only: 17.28, residual 28.8 - 17.28 = 11.52.
+    // e_act_del counters. children = f1 only: 17.28. 'lonely' (mtr-10) is metered but has no data, so the
+    // remainder (it would be 28.8 - 17.28 = 11.52, inflated by the missing meter) is not stated (B-2, OD-11).
     expect(r.body.series[0]).toMatchObject({
       incomerKwh: 28.8,
       childrenKwh: 17.28,
-      residualKwh: 11.52,
+      residualKwh: null,
+      residualPct: null,
       byChild: [17.28, null],
     });
-    expect(r.body.series[0].quality).not.toBe('missing');
-    expect(r.body.summary.quality).not.toBe('missing');
+    expect(r.body.coverage).toMatchObject({ expected: 3, withData: 2 });
+    expect(r.body.coverage.missing).toEqual([{ name: 'Name lonely', reason: expect.any(String) }]);
   });
 
   it('incomer = sum of feeders, residual 40 % (the retired meter is not counted)', async () => {
@@ -151,18 +153,18 @@ describe('energy balance e2e', () => {
         ts: '2025-03-10T19:00:00.000Z',
         incomerKwh: 14.4,
         childrenKwh: 8.64, // f1 only: the retired f2 (4.32) is not counted
-        residualKwh: 5.76,
-        residualPct: 40,
+        residualKwh: null, // 'lonely' is metered but has no data: no remainder (it would read 5.76 = 40 %)
+        residualPct: null,
         byChild: [8.64, null],
-        quality: 'partial', // 'lonely' is metered but has no data
+        quality: 'missing',
       },
     ]);
     expect(r.body.summary).toMatchObject({
       incomerKwh: 14.4,
       childrenKwh: 8.64,
-      residualKwh: 5.76,
-      residualPct: 40,
-      coveredBuckets: 1,
+      residualKwh: null,
+      residualPct: null,
+      coveredBuckets: 0,
       totalBuckets: 1,
     });
   });
@@ -172,7 +174,11 @@ describe('energy balance e2e', () => {
       '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-10T21:00:00Z&grain=hour&tagKey=e_import',
     );
     expect(h.body.series).toHaveLength(2);
-    expect(h.body.series[0]).toMatchObject({ incomerKwh: 0.6, childrenKwh: 0.36, residualPct: 40 });
+    expect(h.body.series[0]).toMatchObject({
+      incomerKwh: 0.6,
+      childrenKwh: 0.36,
+      residualPct: null,
+    });
 
     const sub = await get(`/nodes/feed-1/energy-balance?${DAY1}&tagKey=e_import`);
     expect(sub.status).toBe(200);
@@ -190,17 +196,17 @@ describe('energy balance e2e', () => {
     expect(none.body.summary.quality).toBe('missing');
   });
 
-  it('a day where a feeder has no data is flagged partial and the residual absorbs it', async () => {
+  it('a day where a feeder has no data has no remainder, it is not absorbed (B-2)', async () => {
     const r = await get(
       '/nodes/plant/energy-balance?from=2025-03-11T19:00:00Z&to=2025-03-12T19:00:00Z&grain=day&tagKey=e_import',
     );
     expect(r.body.series[0]).toMatchObject({
       incomerKwh: 14.4,
       childrenKwh: 8.64,
-      residualKwh: 5.76,
-      residualPct: 40,
+      residualKwh: null,
+      residualPct: null,
       byChild: [8.64, null],
-      quality: 'partial',
+      quality: 'missing',
     });
   });
 
@@ -213,15 +219,19 @@ describe('energy balance e2e', () => {
       basis: 'total_meter',
       total: 14.4, // the Total meter, not 14.4 + its feeders
       childrenTotal: 8.64, // the retired f2 is not counted
-      unmeteredTotal: 5.76,
-      unmeteredPct: 40,
+      // 'lonely' (mtr-10) has no data: the remainder (5.76) is a dash and the note names the meter (B-2)
+      unmeteredTotal: null,
+      unmeteredPct: null,
     });
+    expect(node('plant').coverage).toMatchObject({ expected: 1, withData: 1, missing: [] });
+    expect(node('plant').unmeteredCoverage).toMatchObject({ expected: 3, withData: 2 });
+    expect(node('plant').unmeteredCoverage.missing[0]).toMatchObject({ name: 'Name lonely-m' });
     expect(node('feed-1')).toMatchObject({ basis: 'children_sum', total: 8.64 });
     const dev = (id: string) => r.body.devices.find((x: { deviceId: string }) => x.deviceId === id);
     expect(dev('b-inc')).toMatchObject({ total: 14.4, unit: 'Wh' });
     expect(dev('b-inc').series[0]).toMatchObject({ energyKwh: 14.4, complete: true });
     const bal = await get(`/nodes/plant/energy-balance?${DAY1}&tagKey=e_import`);
-    expect(node('plant').unmeteredTotal).toBe(bal.body.summary.residualKwh);
+    expect(node('plant').unmeteredTotal).toBe(bal.body.summary.residualKwh); // both a dash
 
     const only = await get(`/energy/nodes?${DAY1}&tagKey=e_import&deviceId=b-f1`);
     expect(only.body.nodes).toEqual([]);
