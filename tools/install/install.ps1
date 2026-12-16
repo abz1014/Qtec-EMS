@@ -11,6 +11,11 @@
   Steps: Prerequisites, Folders, Database, Files, Config, Services, Summary.
   -WhatIf shows every change and makes none (it still reads the PC and the database server).
 
+  The install root is checked before anything is written (see docs\ops\install.md, "Who may touch the install folder"):
+  a folder or file owned by another account is refused, a program folder with anything suspicious inside is moved aside to
+  quarantine\. Setting the role password needs a PostgreSQL superuser as -AdminUser (statement logging is switched off for
+  that session; pg_stat_statements with track_utility may still keep the CREATE ROLE text).
+
   Passwords: the database administrator password and the password of the application database login are
   read from a file (-AdminPasswordFile, -DbPasswordFile: first line) or typed at a hidden prompt. They are never
   put on a command line, never printed, never written into the repo. The application password is stored once, in
@@ -44,7 +49,7 @@
 .PARAMETER NoStart
   Register the services but do not start them.
 .PARAMETER RepairAcl
-  Apply the folder permissions again everywhere.
+  Lock the root and the data folders (config, secrets, data, logs, templates) again even when nothing looks wrong.
 .EXAMPLE
   .\install.ps1 -DbName ems_site -WhatIf
 .EXAMPLE
@@ -99,8 +104,12 @@ try {
     # The root is under ProgramData, where users can create folders: every folder is created locked, an existing one
     # is checked (owner, entries) before anything is put in it. This must come before the first file is written.
     Write-Head 'Folders'
-    Initialize-InstallLayout $Root -Force:$RepairAcl
-    Set-Result 'Folders' 'ok (created locked or checked)'
+    if ($WhatIfPreference -and -not (Test-Elevated)) {
+        Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
+    } else {
+        Initialize-InstallLayout $Root -Force:$RepairAcl -BeforeQuarantine { Stop-EmsServices }
+    }
+    Set-Result 'Folders' $(if ($WhatIfPreference -and -not (Test-Elevated)) { 'not checked (preview without elevation)' } else { 'ok (created locked or checked)' })
     if (-not $WhatIfPreference) {
         $logFile = Join-Path $LogDir ("install-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $null = Start-Transcript -Path $logFile -Force; $transcriptOn = $true

@@ -147,33 +147,113 @@ Describe 'trusted folder check (review: privilege escalation through the install
     }
 }
 
-Describe 'folders are created locked' {
-    $base = Join-Path $env:TEMP ("d1-lock-{0}" -f [guid]::NewGuid())
+Describe 'real folders with files inside (scratch only; the test account adds its own SID so no elevation is needed)' {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-real-{0}" -f [guid]::NewGuid())
     $null = New-Item -ItemType Directory -Force -Path $base
-    It 'a Private folder has a protected ACL without Users or Everyone' {
-        $p = Join-Path $base 'priv'
-        New-LockedFolder -Path $p -Mode Private -SkipOwner
-        Test-AclPrivate $p | Should Be $true
-        @(Get-FolderTrustProblems $p | Where-Object { $_ -notlike 'owner*' }).Count | Should Be 0
+    $base = (Get-Item -LiteralPath $base).FullName
+    function New-TestRoot([string]$Name) {
+        $r = Join-Path $base $Name
+        foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        return $r
     }
-    It 'a Program folder lets Users read but not write' {
-        $p = Join-Path $base 'prog'
-        New-LockedFolder -Path $p -Mode Program -SkipOwner
-        Test-AclPrivate $p | Should Be $false
-        @(Get-FolderTrustProblems $p | Where-Object { $_ -notlike 'owner*' }).Count | Should Be 0
+    function Grant([string]$Path, [string]$Sid, [string]$Rights) { $null = Invoke-Native 'icacls.exe' @($Path, '/grant', "*${Sid}:$Rights") -Fail }
+    function Sids([string]$Path) { return @((Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }) }
+
+    It 'A: re-locking keeps the files readable by SYSTEM and Administrators (no empty ACL) and drops Users' {
+        $r = New-TestRoot 'a'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'x'
+        Grant (Join-Path $r 'secrets') $script:SidUsers '(OI)(CI)RX'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($f in 'secrets\db-password.txt', 'config\api.env') {
+            $ids = Sids (Join-Path $r $f)
+            ($ids -contains $script:SidSystem) | Should Be $true
+            ($ids -contains $script:SidAdmins) | Should Be $true
+            ($ids -contains $script:SidUsers) | Should Be $false
+        }
+        # the secrets file really gives SYSTEM full control (not only an entry that exists)
+        $rule = (Get-Acl -LiteralPath (Join-Path $r 'secrets\db-password.txt')).Access | Where-Object { $_.IdentityReference.Value -match 'SYSTEM' }
+        ("$($rule.FileSystemRights)") | Should Match 'FullControl'
     }
-    It 'Initialize-InstallLayout under -WhatIf creates nothing' {
-        $root = Join-Path $base 'root'
-        $WhatIfPreference = $true
-        try { Initialize-InstallLayout $root -SkipOwner } finally { $WhatIfPreference = $false }
-        Test-Path $root | Should Be $false
+    It 'B: a planted program file with Everyone:F is moved aside, deep inside too, and the folder is made again empty and locked' {
+        $r = New-TestRoot 'b'
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'api\node_modules\m')
+        Set-Content -LiteralPath (Join-Path $r 'api\node_modules\m\index.js') -Value 'planted'
+        Grant (Join-Path $r 'api\node_modules\m\index.js') 'S-1-1-0' 'F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'bin') -Force).Count | Should Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'api') -Force).Count | Should Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Filter 'apihost.exe').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Filter 'index.js').Count | Should Be 1
+        (Sids (Join-Path $r 'bin')) -contains 'S-1-1-0' | Should Be $false
     }
-    It 'Initialize-InstallLayout refuses an existing folder that someone else owns' {
-        $root = Join-Path $base 'taken'
-        $null = New-Item -ItemType Directory -Path $root
+    It 'B: an extra entry on a single file in a data folder is dropped by the reset' {
+        $r = New-TestRoot 'b2'
+        Set-Content -LiteralPath (Join-Path $r 'config\site.yaml') -Value 'x'
+        Grant (Join-Path $r 'config\site.yaml') 'S-1-1-0' 'F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        (Sids (Join-Path $r 'config\site.yaml')) -contains 'S-1-1-0' | Should Be $false
+        (Sids (Join-Path $r 'config\site.yaml')) -contains $script:SidSystem | Should Be $true
+    }
+    It 'C: after the root is locked again the private folders do not keep Users read' {
+        $r = New-TestRoot 'c'
+        Grant $r $script:SidUsers '(OI)(CI)M'          # root too open
+        foreach ($d in 'secrets', 'data', 'logs', 'config') {
+            Set-Content -LiteralPath (Join-Path $r "$d\f.txt") -Value 'x'
+            Grant (Join-Path $r $d) $script:SidUsers '(OI)(CI)RX'
+        }
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($d in 'secrets', 'data', 'logs', 'config') {
+            (Sids (Join-Path $r $d)) -contains $script:SidUsers | Should Be $false
+            (Sids (Join-Path $r "$d\f.txt")) -contains $script:SidUsers | Should Be $false
+        }
+        (Sids $r) -contains $script:SidUsers | Should Be $true   # Program mode: Users read-only on the root
+        $script:ExtraTrust = @($me)   # the test account's own entry is not a problem here
+        try { @(Get-FolderTrustProblems $r | Where-Object { $_ -like '*write rights*' }).Count | Should Be 0 } finally { $script:ExtraTrust = @() }
+    }
+    It 'E: a junction inside a data folder is refused; inside a program folder it is moved aside and its target is untouched' {
+        $r = New-TestRoot 'e'
+        $target = Join-Path $base 'e-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'config\link'), $target) -Fail
+        { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } | Should Throw 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'config\link')) -Fail
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'web\link'), $target) -Fail
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        Test-Path (Join-Path $target 'keep.txt') | Should Be $true
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'web') -Force).Count | Should Be 0
+    }
+    It 'refuses a data folder that holds an item owned by someone else' {
+        $r = New-TestRoot 'f'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\evil.txt') -Value 'x'
+        $someone = New-Object Security.Principal.SecurityIdentifier('S-1-5-21-1-2-3-1001')
+        Mock Get-EntryAcl { $Info.GetAccessControl() }
+        Mock Get-EntryAcl { $s = New-Object Security.AccessControl.FileSecurity; $s.SetOwner($someone); $s } -ParameterFilter { $Info.Name -eq 'evil.txt' }
+        { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } | Should Throw 'evil.txt'
+    }
+    It 'D: a new folder whose owner or entries are wrong is reported, not trusted' {
+        $p = Join-Path $base 'new-d'
         Mock Get-FolderTrustProblems { @('owner is S-1-5-21-1-2-3-1001, not SYSTEM or Administrators') }
-        { Initialize-InstallLayout $root -SkipOwner } | Should Throw 'refusing to use'
+        $script:ExtraTrust = @($me)
+        try { { New-LockedFolder -Path $p -Mode Private -SkipOwner } | Should Throw 'not what was asked for' } finally { $script:ExtraTrust = @() }
     }
+    It 'E: TrustedInstaller is not an accepted owner' {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is S-1-5-80'
+    }
+    It 'a private item readable by Users is a problem; the same entry on a program item is not' {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)))
+        $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($script:SidUsers)), 'ReadAndExecute', 'Allow')))
+        @(Get-AclTrustProblems $s -Private).Count | Should Be 1
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }
 

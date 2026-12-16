@@ -91,7 +91,7 @@ function Test-SameFile([string]$A, [string]$B) {
 #   Private  : SYSTEM read, Administrators full, nobody else  (config, secrets, logs, buffer)
 #   Program  : SYSTEM full, Administrators full, Users read+execute (program files)
 function Set-InstallAcl {
-    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode, [switch]$Recurse)
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
     $isDir = Test-Path -LiteralPath $Path -PathType Container
     $inh = if ($isDir) { '(OI)(CI)' } else { '' }
     if ($Mode -eq 'Private') {
@@ -100,7 +100,6 @@ function Set-InstallAcl {
         $grants = @("*$($script:SidSystem):${inh}F", "*$($script:SidAdmins):${inh}F", "*$($script:SidUsers):${inh}RX")
     }
     $a = @($Path, '/inheritance:r', '/grant:r') + $grants
-    if ($Recurse -and $isDir) { $a += @('/T', '/C', '/Q') }
     $null = Invoke-Native 'icacls.exe' $a -Fail
 }
 
@@ -373,96 +372,186 @@ function Install-ReleaseFiles {
 }
 
 # ------------------------------------------------- trusted folders (D-1 review)
-# The install root sits under ProgramData, where ordinary users may create folders. A folder that someone else
+# The install root sits under ProgramData, where ordinary users can create folders. A folder that someone else
 # created or can write to must never be trusted: the services run as LocalSystem and start programs from it.
-# Rules: the OWNER is SYSTEM or Administrators (or TrustedInstaller), and no Allow entry gives a write-type right
-# to anyone else (CREATOR OWNER entries only apply to children and are allowed).
+# A path is trusted when its OWNER is SYSTEM or Administrators, no Allow entry gives a write-type right to anyone
+# else (CREATOR OWNER entries only apply to children and are allowed), and it is not a junction or symbolic link.
+# For private folders (config, secrets, data, logs) nobody else may read either.
+#   program folders (bin, api, web, db, previous): their content comes from the release, so a folder with ANY
+#       problem inside is moved aside (quarantine\<time>\<name>) and made again, locked and empty.
+#   data folders (config, secrets, data, logs, templates): content is kept. If any item is owned by someone else, or
+#       is a link, the installer REFUSES. Otherwise the folder's own ACL is replaced and every item below it is reset
+#       to inherit again (this also drops entries somebody added to a single file).
 $script:SidCreatorOwner = 'S-1-3-0'
-$script:SidTrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$script:ExtraTrust = @()    # test hook only (Initialize-InstallLayout -AlsoTrustSid): the test account's own SID
 $script:WriteRights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+$script:ReadRights = [Security.AccessControl.FileSystemRights]'ReadData, ListDirectory, ExecuteFile, Traverse'
 
 function ConvertTo-SidString($Identity) {
     try { return $Identity.Translate([Security.Principal.SecurityIdentifier]).Value } catch { return "$Identity" }
 }
 
 # $Acl is a FileSystemSecurity (Get-Acl result or an in-memory DirectorySecurity, so the logic is testable).
-# Returns an array of problems; empty = trusted.
-function Get-AclTrustProblems($Acl) {
+# -Private also refuses read access for any other account. Returns an array of problems; empty = trusted.
+function Get-AclTrustProblems($Acl, [switch]$Private) {
     $problems = @()
+    $ok = @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)
     $owner = ConvertTo-SidString $Acl.GetOwner([Security.Principal.SecurityIdentifier])
-    if ($owner -notin @($script:SidSystem, $script:SidAdmins, $script:SidTrustedInstaller)) { $problems += "owner is $owner, not SYSTEM or Administrators" }
+    if ($owner -notin $ok) { $problems += "owner is $owner, not SYSTEM or Administrators" }
     foreach ($r in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($r.AccessControlType -ne 'Allow') { continue }
         $sid = $r.IdentityReference.Value
-        if ($sid -in @($script:SidSystem, $script:SidAdmins, $script:SidTrustedInstaller, $script:SidCreatorOwner)) { continue }
+        if ($sid -in $ok -or $sid -eq $script:SidCreatorOwner) { continue }
         if (($r.FileSystemRights -band $script:WriteRights) -ne 0) { $problems += "$sid has write rights ($($r.FileSystemRights))" }
+        elseif ($Private -and ($r.FileSystemRights -band $script:ReadRights) -ne 0) { $problems += "$sid can read a private item" }
     }
     return $problems
 }
 
-function Get-FolderTrustProblems([string]$Path) { return @(Get-AclTrustProblems (Get-Acl -LiteralPath $Path)) }
+# test seam: the ACL of a file or folder
+function Get-EntryAcl($Info) { return $Info.GetAccessControl() }
 
-# Builds the protected ACL of a new install folder. Private: SYSTEM and Administrators full. Program: plus Users read+execute.
+# An unreadable item or a link becomes a problem, never an exception.
+function Get-ItemTrustProblems($Info, [switch]$Private) {
+    if ($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @('is a junction or symbolic link') }
+    try { $acl = Get-EntryAcl $Info } catch { return @("cannot read its permissions: $($_.Exception.Message)") }
+    return @(Get-AclTrustProblems $acl -Private:$Private)
+}
+
+# Everything below $Path (junctions and links are reported, never followed). Returns @{ Path; Problems } items with
+# at least one problem.
+function Get-TreeTrustProblems([string]$Path, [switch]$Private) {
+    $found = @()
+    $stack = New-Object Collections.Generic.Stack[IO.DirectoryInfo]
+    $stack.Push((New-Object IO.DirectoryInfo($Path)))
+    while ($stack.Count -gt 0) {
+        $d = $stack.Pop()
+        try { $kids = @($d.EnumerateFileSystemInfos()) } catch { $found += @{ Path = $d.FullName; Problems = @("cannot list: $($_.Exception.Message)") }; continue }
+        foreach ($k in $kids) {
+            $p = @(Get-ItemTrustProblems $k -Private:$Private)
+            if ($p.Count -gt 0) { $found += @{ Path = $k.FullName; Problems = $p } }
+            if (($k.Attributes -band [IO.FileAttributes]::Directory) -and -not ($k.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $stack.Push($k) }
+        }
+    }
+    return $found
+}
+
+# Problems of the folder itself (not its content).
+function Get-FolderTrustProblems([string]$Path, [switch]$Private) {
+    return @(Get-ItemTrustProblems (New-Object IO.DirectoryInfo($Path)) -Private:$Private)
+}
+
+function Test-FatalProblem([string[]]$Problems) {
+    return @($Problems | Where-Object { $_ -like 'owner is*' -or $_ -like 'is a junction*' -or $_ -like 'cannot *' }).Count -gt 0
+}
+
+# Builds the protected ACL of an install folder. Private: SYSTEM and Administrators full. Program: plus Users read+execute.
 function New-InstallSecurity {
-    param([ValidateSet('Private', 'Program')][string]$Mode, [switch]$SkipOwner)
+    param([ValidateSet('Private', 'Program')][string]$Mode, [switch]$SetOwner)
     $fs = [Security.AccessControl.FileSystemRights]
     $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
     $none = [Security.AccessControl.PropagationFlags]::None
     $allow = [Security.AccessControl.AccessControlType]::Allow
     $sec = New-Object Security.AccessControl.DirectorySecurity
     $sec.SetAccessRuleProtection($true, $false)
-    $sys = New-Object Security.Principal.SecurityIdentifier($script:SidSystem)
-    $adm = New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)
-    $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
-    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sys, $fs::FullControl, $inh, $none, $allow)))
-    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($adm, $fs::FullControl, $inh, $none, $allow)))
-    if ($Mode -eq 'Program') { $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, [Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize', $inh, $none, $allow))) }
-    if (-not $SkipOwner) { $sec.SetOwner($adm) }
+    $full = @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)
+    foreach ($s in $full) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($s)
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $fs::FullControl, $inh, $none, $allow)))
+    }
+    if ($Mode -eq 'Program') {
+        $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, [Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize', $inh, $none, $allow)))
+    }
+    if ($SetOwner) { $sec.SetOwner((New-Object Security.Principal.SecurityIdentifier($script:SidAdmins))) }
     return $sec
 }
 
 # Creates a folder that is locked from its first moment (the protected ACL is part of the create call, so there
-# is no time in which it inherits the open ProgramData ACL). The parent folder must exist.
+# is no time in which it inherits the open ProgramData ACL), then checks the result: if someone created the folder
+# in the meantime, Create() succeeds without applying the ACL, so owner and entries are verified again.
 function New-LockedFolder {
     param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode, [switch]$SkipOwner)
     $parent = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Force -Path $parent }
-    $sec = New-InstallSecurity -Mode $Mode -SkipOwner:$SkipOwner
-    $di = New-Object IO.DirectoryInfo($Path)
-    $di.Create($sec)
+    $sec = New-InstallSecurity -Mode $Mode -SetOwner:(-not $SkipOwner)
+    (New-Object IO.DirectoryInfo($Path)).Create($sec)
+    $p = @(Get-FolderTrustProblems $Path -Private:($Mode -eq 'Private'))
+    if ($p.Count -gt 0) { throw "the new folder $Path is not what was asked for ($($p -join '; ')): another account may have created it first. Remove it as Administrator and run again." }
 }
 
-# Makes sure every folder of the install root exists and can be trusted.
-#  - missing: created locked (root: Program mode, so users can read the program files)
-#  - existing, owner not SYSTEM/Administrators: REFUSED (someone else created it; its content cannot be trusted)
-#  - existing, owner fine but entries too open: locked again, recursively
-#  - -Force: lock again everywhere
+# Replaces the folder's own ACL (no owner change), then makes every item below it inherit again: foreign explicit
+# entries on single files are dropped and no item is left with an empty ACL.
+function Reset-LockedFolder {
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
+    (New-Object IO.DirectoryInfo($Path)).SetAccessControl((New-InstallSecurity -Mode $Mode))
+    $null = Invoke-Native 'icacls.exe' @("$Path\*", '/reset', '/T', '/C', '/Q')
+}
+
+# Makes sure every folder of the install root exists and can be trusted (see the rules above).
+#   -Force            lock the root and the data folders again even when nothing is wrong
+#   -BeforeQuarantine run before a program folder is moved aside (the installer stops the services there)
+#   -AlsoTrustSid     test hook: the SID of the account running a test, so it runs without elevation
 function Initialize-InstallLayout {
-    param([string]$Root, [switch]$Force, [switch]$SkipOwner)
-    $plan = @(
-        @{ D = ''; M = 'Program' },
-        @{ D = 'bin'; M = 'Program' }, @{ D = 'api'; M = 'Program' }, @{ D = 'web'; M = 'Program' }, @{ D = 'db'; M = 'Program' },
-        @{ D = 'templates'; M = 'Program' }, @{ D = 'previous'; M = 'Program' },
-        @{ D = 'config'; M = 'Private' }, @{ D = 'secrets'; M = 'Private' }, @{ D = 'data'; M = 'Private' }, @{ D = 'logs'; M = 'Private' }
-    )
-    foreach ($x in $plan) {
-        $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
-        $m = $x.M
-        if (-not (Test-Path -LiteralPath $p)) {
-            Invoke-Act "create locked folder $p ($m)" { New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner }
-            continue
-        }
-        $probs = @(Get-FolderTrustProblems $p)
-        $ownerBad = @($probs | Where-Object { $_ -like 'owner is*' }).Count -gt 0
-        if ($ownerBad) {
-            throw "refusing to use $p : $($probs -join '; '). Another account created this folder, so its content cannot be trusted. Inspect it, and as Administrator remove it or take ownership, then run again."
-        }
-        $needs = ($probs.Count -gt 0) -or $Force -or ($m -eq 'Private' -and -not (Test-AclPrivate $p))
-        if ($needs) {
-            Invoke-Act "lock $p ($m)$(if ($probs.Count) { ': ' + ($probs -join '; ') })" {
-                Set-InstallAcl $p $m -Recurse
-                if (-not $SkipOwner) { $null = Invoke-Native 'icacls.exe' @($p, '/setowner', "*$($script:SidAdmins)", '/T', '/C', '/Q') -Fail }
+    param([string]$Root, [switch]$Force, [switch]$SkipOwner, [scriptblock]$BeforeQuarantine, [string[]]$AlsoTrustSid = @())
+    $script:ExtraTrust = @($AlsoTrustSid)
+    try {
+        $plan = @(
+            @{ D = ''; M = 'Program'; K = 'Root' },
+            @{ D = 'config'; M = 'Private'; K = 'Data' }, @{ D = 'secrets'; M = 'Private'; K = 'Data' },
+            @{ D = 'data'; M = 'Private'; K = 'Data' }, @{ D = 'logs'; M = 'Private'; K = 'Data' },
+            @{ D = 'templates'; M = 'Program'; K = 'Data' },
+            @{ D = 'bin'; M = 'Program'; K = 'Program' }, @{ D = 'api'; M = 'Program'; K = 'Program' },
+            @{ D = 'web'; M = 'Program'; K = 'Program' }, @{ D = 'db'; M = 'Program'; K = 'Program' },
+            @{ D = 'previous'; M = 'Program'; K = 'Program' }
+        )
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        foreach ($x in $plan) {
+            $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
+            $m = $x.M; $priv = ($m -eq 'Private'); $name = if ($x.D) { $x.D } else { 'root' }
+            if (-not (Test-Path -LiteralPath $p)) {
+                Invoke-Act "create locked folder $p ($m)" { New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner }
+                continue
+            }
+            $own = @(Get-FolderTrustProblems $p -Private:$priv)
+            if (Test-FatalProblem $own) {
+                throw "refusing to use $p : $($own -join '; '). Another account created this folder, or it is a link, so its content cannot be trusted. Inspect it, and as Administrator remove it or take ownership, then run again."
+            }
+            if ($x.K -eq 'Root') {
+                if ($own.Count -gt 0 -or $Force) {
+                    Invoke-Act "lock $p ($m)$(if ($own.Count) { ': ' + ($own -join '; ') })" { (New-Object IO.DirectoryInfo($p)).SetAccessControl((New-InstallSecurity -Mode $m)) }
+                }
+                continue
+            }
+            $tree = @(Get-TreeTrustProblems $p -Private:$priv)
+            if ($x.K -eq 'Program') {
+                if ($own.Count -gt 0 -or $tree.Count -gt 0) {
+                    $q = Join-Path $Root "quarantine\$stamp\$name"
+                    $why = (@($own) + @($tree | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })) -join '; '
+                    Invoke-Act "move $p aside to $q and make it again, locked and empty ($why)" {
+                        if ($BeforeQuarantine) { & $BeforeQuarantine }
+                        $qr = Join-Path $Root 'quarantine'
+                        if (-not (Test-Path -LiteralPath $qr)) { New-LockedFolder -Path $qr -Mode Private -SkipOwner:$SkipOwner }
+                        $qs = Join-Path $qr $stamp
+                        if (-not (Test-Path -LiteralPath $qs)) { New-LockedFolder -Path $qs -Mode Private -SkipOwner:$SkipOwner }
+                        Move-Item -LiteralPath $p -Destination $q
+                        New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner
+                    }
+                }
+                continue
+            }
+            # data folder
+            $fatal = @($tree | Where-Object { Test-FatalProblem $_.Problems })
+            if ($fatal.Count -gt 0) {
+                throw "refusing to use $p : $($fatal[0].Path) $($fatal[0].Problems -join ', ')$(if ($fatal.Count -gt 1) { " (and $($fatal.Count - 1) more)" }). Inspect it, and as Administrator remove the item or take ownership, then run again."
+            }
+            if ($own.Count -gt 0 -or $tree.Count -gt 0 -or $Force) {
+                Invoke-Act "lock $p ($m) and reset the permissions of everything inside ($($own.Count + $tree.Count) item(s) too open)" {
+                    Reset-LockedFolder $p $m
+                    $again = @(Get-FolderTrustProblems $p -Private:$priv) + @(Get-TreeTrustProblems $p -Private:$priv | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })
+                    if ($again.Count -gt 0) { throw "could not lock $p : $($again[0..([Math]::Min(2, $again.Count - 1))] -join '; ')" }
+                }
             }
         }
-    }
+    } finally { $script:ExtraTrust = @() }
 }

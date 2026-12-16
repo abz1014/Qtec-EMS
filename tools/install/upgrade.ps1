@@ -71,7 +71,11 @@ try {
     $Root = [IO.Path]::GetFullPath($InstallRoot)
     Write-Host "Q-Tech EMS upgrade  (WhatIf=$WhatIfPreference)   Release: $ReleaseDir   Install root: $Root"
     Write-Head 'Folders'
-    Initialize-InstallLayout $Root     # refuses a folder someone else owns; locks one that is too open
+    if ($WhatIfPreference -and -not (Test-Elevated)) {
+        Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
+    } else {
+        Initialize-InstallLayout $Root -BeforeQuarantine { Stop-EmsServices }   # refuses a folder someone else owns; locks one that is too open
+    }
     if (-not $WhatIfPreference) {
         $log = Join-Path $Root ("logs\upgrade-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $null = Start-Transcript -Path $log -Force; $transcriptOn = $true
@@ -96,6 +100,7 @@ try {
     $dsn = $settings['DATABASE_URL']
     if (-not $dsn) { throw "DATABASE_URL missing in $envFile" }
     $apiPort = if ($settings['API_PORT']) { $settings['API_PORT'] } else { '3000' }
+    $healthUrl = Get-ApiHealthUrl $settings $apiPort    # also used by the rollback after an early failure
     $siteYaml = Join-Path $Root 'config\site.yaml'
     $haveCollector = [bool](Get-Service -Name $script:CollectorService -ErrorAction SilentlyContinue)
     # the password is read when it is needed (not at all in -WhatIf)
@@ -158,7 +163,6 @@ try {
     if (-not $WhatIfPreference) {
         # The service registrations point at the same paths, so the services find the new files.
         Start-Service -Name $script:ApiService
-        $healthUrl = Get-ApiHealthUrl (Read-EnvFile $envFile) $apiPort
         $okApi = Wait-HttpOk $healthUrl 90
         $okCol = $true
         if ($haveCollector) {

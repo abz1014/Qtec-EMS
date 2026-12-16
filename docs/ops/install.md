@@ -32,7 +32,17 @@ Windows services (both start at boot, restart 10 seconds after a failure, run as
 
 ### Who may touch the install folder
 
-The install root is under `ProgramData`, where ordinary users can create folders. The services run as LocalSystem and start programs from it, so the installer never trusts a folder it did not make: a missing folder is created already locked (owner Administrators; SYSTEM and Administrators full; Users read-only on program folders, no access on `config`, `secrets`, `data`, `logs`); an existing folder is **refused** if its owner is not SYSTEM or Administrators (someone else may have put files in it); if only the permissions are too open it is locked again. The upgrade locks the new empty folders before it copies anything in. If the installer refuses a folder, inspect it, then as Administrator remove it or take ownership of it, and run again.
+The install root is under `ProgramData`, where ordinary users can create folders. The services run as LocalSystem and start programs from it, so the installer never trusts a folder, or anything inside one, that it did not make. A path is trusted when its owner is SYSTEM or Administrators, nobody else has a write-type right on it, and it is not a junction or symbolic link (private folders: nobody else may read it either).
+
+- A missing folder is created already locked (the ACL is part of the create call, and is checked again afterwards). The root and the program folders: SYSTEM and Administrators full, Users read-only. `config`, `secrets`, `data`, `logs`: SYSTEM and Administrators only.
+- The root is locked again if its permissions are too open (this also drops entries added by hand).
+- `config`, `secrets`, `data`, `logs`, `templates` keep their content. If anything inside is owned by another account, or is a link, the installer **refuses** and names the item. Otherwise the folder's permissions are replaced and every item inside is reset to inherit again, which drops extra entries on single files.
+- `bin`, `api`, `web`, `db`, `previous` come from the release anyway. If anything inside has a problem (a planted file, a link, an open entry), the folder is moved to `quarantine\<time>\<name>` and made again, locked and empty. The services are stopped first. The quarantine folder is yours to inspect and delete.
+- The upgrade locks every new empty folder before it copies anything into it. A preview (`-WhatIf`) without elevation skips these checks and says so, because it cannot read the private folders.
+
+If the installer refuses a folder, inspect it, then as Administrator remove it or take ownership of it, and run again. `-RepairAcl` locks the root and the data folders again even when nothing looks wrong.
+
+Database passwords: the installer sets the role password with statement logging switched off for that session (this needs the PostgreSQL superuser as `-AdminUser`). `pg_stat_statements`, if enabled with `track_utility`, can still keep the text of a `CREATE ROLE` or `ALTER ROLE` statement: if you use it, reset the statistics after the install (`SELECT pg_stat_statements_reset();`).
 
 ### How the API service works
 
