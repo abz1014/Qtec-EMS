@@ -27,7 +27,7 @@ describe('migration 0017 device retirement: up / down / up', () => {
     )[0]!;
 
   beforeAll(async () => {
-    fixture = await createFixture(adminDsn);
+    fixture = await createFixture(adminDsn, { migrateTo: 17 }); // 0017 is the last file here; later migrations must not move 'down 1'
   });
   afterAll(async () => {
     await fixture?.drop();
