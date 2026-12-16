@@ -2749,6 +2749,59 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 10 * M)]);
   });
 
+  it('an old window on record is replayed from nothing; the live row and the live engine are untouched (review round 7, 1)', async () => {
+    const liveRow = () => openRow({ startedAt: new Date(T0 - 30 * M) });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [liveRow()],
+      // normal in the old window; the live alarm goes on in the new gap
+      history: (from, to) =>
+        from < T0 - 100 * M
+          ? history({})(from, to)
+          : history({
+              10: 150,
+              9: 150,
+              8: 150,
+              7: 150,
+              6: 150,
+              5: 150,
+              4: 150,
+              3: 150,
+              2: 150,
+              1: 150,
+            })(from, to),
+    });
+    await f.host.flush();
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect(f.host.engine.snapshot(KEY)?.startedAt).toBe(T0 - 30 * M);
+    expect(windowsOf(f)).toEqual([]);
+  });
+
+  it('an old window stores its own occurrence under keys of its own, and skips one that is open now (review round 7, 1)', async () => {
+    const old = history({ 280: 150, 279: 150, 278: 90 });
+    const a = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    await a.host.flush();
+    expect(userPickups(a).map((p) => p.at)).toEqual([new Date(T0 - 280 * M)]);
+    expect(a.host.engine.snapshot(KEY)).toBeUndefined();
+    // the same occurrence while the alarm is open now: not merged into the live row
+    const b = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [openRow({ startedAt: new Date(T0 - 30 * M) })],
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({ 1: 150 })(from, to)),
+    });
+    await b.host.flush();
+    expect(userPickups(b)).toHaveLength(0);
+    expect(b.instances['dropout']).not.toHaveBeenCalled();
+  });
+
   it('an alarm open at the stop that clears in the gap and breaches again is raised again (G3)', async () => {
     const f = await make({
       heartbeat: T0 - 10 * M,

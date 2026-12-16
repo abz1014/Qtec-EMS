@@ -1219,7 +1219,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async storedStarts(win: CatchUpWindow): Promise<StoredRows> {
+  private async storedStarts(win: CatchUpWindow, every = false): Promise<StoredRows> {
     const out: StoredRows = { starts: new Map(), spans: new Map() };
     for (const siteId of this.dirs.keys()) {
       let after: AlarmListFilter['after'];
@@ -1239,7 +1239,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           // Only a clear that was written before this start counts: a row still open is continued by the replay
           // (it may clear and breach again inside the window), and one the restore just closed was open all along.
           const to = r.clearedAt ? r.clearedAt.getTime() : Infinity;
-          if (to >= win.fromMs && to < (this.firstStartedAt ?? this.startedAt))
+          // (an older window: every row that existed in it, open or not, is a record of that alarm)
+          if (to >= win.fromMs && (every || to < (this.firstStartedAt ?? this.startedAt)))
             out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
           if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
             out.starts.set(k, [
@@ -1323,10 +1324,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     core.setRules(replayable, win.fromMs);
     core.setDisabledDevices(this.retiredIds, win.fromMs);
     const ids = new Set(replayable.map((r) => r.id));
-    core.restore(
-      this.engine.snapshots().filter((s) => ids.has(s.ruleId)),
-      win.fromMs,
-    );
+    // Only the newest window (the one ending at this start) continues from what is open now. An older window that an
+    // earlier run left on record starts from nothing and writes its rows under keys of its own: today's open alarms
+    // were not open then, and the live engine must not be handed the state of a time that has passed.
+    const newest = win.toMs >= Math.floor(now / BUCKET_MS) * BUCKET_MS;
+    const oldSuffix = `#old${win.fromMs}`;
+    const applied = (key: string): string => (newest ? key : `${key}${oldSuffix}`);
+    if (newest)
+      core.restore(
+        this.engine.snapshots().filter((s) => ids.has(s.ruleId)),
+        win.fromMs,
+      );
 
     const outputs: EngineOutput[] = [];
     let rows: number;
@@ -1339,7 +1347,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.applyStarted = false;
     try {
       // phase 1: read and replay everything; apply nothing
-      const stored = await this.storedStarts(win);
+      const stored = await this.storedStarts(win, !newest);
       const pairs = readPairs(replayable);
       rows = (
         await replayWindow(
@@ -1424,7 +1432,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               continue;
             }
             if (dupIncidents.has(c.incident.id)) continue;
-            commands.push({ ...c, incident: { ...c.incident, id: incId(c.incident) } });
+            commands.push({
+              ...c,
+              incident: { ...c.incident, id: incId(c.incident) },
+              ...(c.alarmKey ? { alarmKey: applied(c.alarmKey) } : {}),
+            });
             continue;
           }
           const key = c.instance.key;
@@ -1436,16 +1448,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               else dupRow.delete(key);
               continue;
             }
+            // the database keeps one open row per alarm: an old occurrence cannot be added while it is open now
+            if (!newest && isActiveState(this.engine.snapshot(key)?.state ?? 'normal')) {
+              dup.add(key);
+              dupRow.delete(key);
+              continue;
+            }
             dup.delete(key);
             dupRow.delete(key);
             raised += 1;
-            raisedKeys.add(key);
+            raisedKeys.add(applied(key));
           } else if (dup.has(key)) continue;
           else if (c.transition?.kind === 'dropout') cleared += 1;
           lastNow.push([key, c.instance]);
-          commands.push(c);
+          commands.push(newest ? c : { ...c, instance: { ...c.instance, key: applied(key) } });
         }
-        const frames = out.frames.filter((f) => f.type !== 'alarm_counts' && !dup.has(f.alarm.key));
+        const frames = newest
+          ? out.frames.filter((f) => f.type !== 'alarm_counts' && !dup.has(f.alarm.key))
+          : [];
         // A write looks its row up by the key's newest episode. A new pick-up of a key whose earlier episode is still
         // waiting in the queue would take that drop-out for itself and merge the two rows: write them first.
         try {
@@ -1489,31 +1509,35 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
-      // the live engine takes over the state the replay ended in (open alarms, their episodes and extremes)
-      const final = new Map<string, Partial<InstanceSnapshot>>();
-      for (const [key, snap] of last)
-        if (this.engine.snapshot(key) || snap.state !== 'normal') final.set(key, snap);
-      // (only what was applied: the rows of the rest are not written, so the live engine must not know them)
-      if (!incomplete)
-        for (const snap of core.snapshots())
-          if (this.engine.snapshot(snap.key) || snap.state !== 'normal') final.set(snap.key, snap);
-      for (const key of dup) final.delete(key);
-      for (const [key, snap] of final)
-        if (snap.incidentId && incidentIds.has(snap.incidentId))
-          final.set(key, { ...snap, incidentId: incidentIds.get(snap.incidentId) as string });
-      // an operator acknowledged the row during the hand-over: the state we hand over says so too
-      for (const [key, snap] of final) {
-        if (!this.meta.get(key)?.ack) continue;
-        if (snap.state === 'active_unacked') final.set(key, { ...snap, state: 'active_acked' });
-        else if (snap.state === 'rtn_unacked') final.set(key, { ...snap, state: 'normal' });
+      if (newest) {
+        // the live engine takes over the state the replay ended in (open alarms, their episodes and extremes)
+        const final = new Map<string, Partial<InstanceSnapshot>>();
+        for (const [key, snap] of last)
+          if (this.engine.snapshot(key) || snap.state !== 'normal') final.set(key, snap);
+        // (only what was applied: the rows of the rest are not written, so the live engine must not know them)
+        if (!incomplete)
+          for (const snap of core.snapshots())
+            if (this.engine.snapshot(snap.key) || snap.state !== 'normal')
+              final.set(snap.key, snap);
+        for (const key of dup) final.delete(key);
+        for (const [key, snap] of final)
+          if (snap.incidentId && incidentIds.has(snap.incidentId))
+            final.set(key, { ...snap, incidentId: incidentIds.get(snap.incidentId) as string });
+        // an operator acknowledged the row during the hand-over: the state we hand over says so too
+        for (const [key, snap] of final) {
+          if (!this.meta.get(key)?.ack) continue;
+          if (snap.state === 'active_unacked') final.set(key, { ...snap, state: 'active_acked' });
+          else if (snap.state === 'rtn_unacked') final.set(key, { ...snap, state: 'normal' });
+        }
+        this.handle(this.engine.restore([...final.values()], now), true);
       }
-      this.handle(this.engine.restore([...final.values()], now), true);
       if (incomplete) throw incomplete;
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         if (dupIncidents.has(inc.id)) continue;
         const id = incidentIds.get(inc.id) ?? incId(inc);
-        this.enqueue(`incident close ${id}`, () => this.incidents.close(id, new Date(now)));
+        const endAt = new Date(newest ? now : win.toMs);
+        this.enqueue(`incident close ${id}`, () => this.incidents.close(id, endAt));
       }
     } finally {
       this.catchingUp = false;
@@ -1531,9 +1555,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         'some rows could not be stored; the window stays on record and is replayed at the next start',
       );
     // the announcements are owed from now on (kept on record until sent)
-    for (const key of raisedKeys) {
-      const m = this.meta.get(key);
-      if (m && !this.pendingNotify.includes(m.id)) this.pendingNotify.push(m.id);
+    if (newest) {
+      for (const key of raisedKeys) {
+        const m = this.meta.get(key);
+        if (m && !this.pendingNotify.includes(m.id)) this.pendingNotify.push(m.id);
+      }
+    } else {
+      // an older window is only stored: its keys are done with, nothing is announced for it
+      for (const [key, m] of [...this.meta]) if (key.endsWith(oldSuffix)) this.dropMeta(key, m.id);
     }
     this.lastCatchUp = { ...base, rows, raised, cleared };
     this.log.log(

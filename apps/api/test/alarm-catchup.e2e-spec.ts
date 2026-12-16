@@ -399,6 +399,30 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(await count()).toEqual(before);
   });
 
+  it('an old window left on record is replayed from nothing: the live row is not closed before it began (review round 7)', async () => {
+    await store([...span(299, 31, 200), ...span(30, 1, 270)]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    const before = await alarms();
+    expect(before).toHaveLength(1);
+    expect(before[0].state).toBe('active');
+    // an earlier run left the window five hours back on record; live running went on since
+    await pg.query(
+      `INSERT INTO app.site_setting (site_id, key, value) VALUES ('s1', 'alarm_catchup_pending', $1::jsonb)
+       ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ windows: [{ from: B - 300 * M, to: B - 240 * M }] })],
+    );
+    await setAliveRaw(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: before[0].id, state: 'active', cleared_at: null });
+    expect(new Date(rows[0].started_at).getTime()).toBe(new Date(before[0].started_at).getTime());
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),
