@@ -423,6 +423,25 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(new Date(rows[0].started_at).getTime()).toBe(new Date(before[0].started_at).getTime());
   });
 
+  it('a repeat run keeps a row the interrupted run left open: not cleared before its own start, no duplicate (review round 9)', async () => {
+    await store([...span(60, 5, 200), ...span(4, 1, 270)]);
+    await setAlive(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    const before = await alarms();
+    expect(before).toHaveLength(1);
+    expect(before[0].state).toBe('active');
+    // the interrupted run never moved the stop time on: the same window again
+    await setAliveRaw(B - 10 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: before[0].id, state: 'active', cleared_at: null });
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 4 * M);
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),

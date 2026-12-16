@@ -2780,6 +2780,40 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(windowsOf(f)).toEqual([]);
   });
 
+  it('a repeat run after a stop in the apply: the catch-up row left open keeps its start and stays active (review round 9)', async () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const row = () =>
+      openRow({
+        id: C,
+        startedAt: new Date(T0 - 4 * M),
+        lastPickupAt: new Date(T0 - 4 * M),
+        detail: { foundOnCatchUp: true },
+      });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+      activeRows: [row()],
+      listRows: (filter) => (filter.startedFrom ? [row()] : []),
+      history: history({
+        10: 90,
+        9: 90,
+        8: 90,
+        7: 90,
+        6: 90,
+        5: 90,
+        4: 150,
+        3: 150,
+        2: 150,
+        1: 150,
+      }),
+    });
+    await f.host.flush();
+    expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === C)).toEqual([]);
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect(f.host.engine.snapshot(KEY)?.startedAt).toBe(T0 - 4 * M);
+  });
+
   it('a restart in the same minute as a recorded window end, or a clock gone back, still treats it as old (review round 8, 1)', async () => {
     const liveRow = () =>
       openRow({ startedAt: new Date(T0 - 20_000), lastPickupAt: new Date(T0 - 20_000) });

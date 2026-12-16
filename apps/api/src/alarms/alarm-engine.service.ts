@@ -1360,7 +1360,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const applied = (key: string): string => (newest ? key : `${key}${oldSuffix}`);
     if (newest)
       core.restore(
-        this.engine.snapshots().filter((s) => ids.has(s.ruleId)),
+        // Only alarms that began before the window: one that began inside it was written by an earlier, interrupted
+        // run of this window; the replay meets it again at its own start (the same-start check) and must not
+        // start from it, or it would clear that alarm before it began.
+        this.engine.snapshots().filter((s) => ids.has(s.ruleId) && (s.startedAt ?? 0) < win.fromMs),
         win.fromMs,
       );
 
