@@ -5,7 +5,8 @@
 -- scope=app : only the app schema, and without the tables and columns that change every minute on a live system
 --             (alarm, alarm_transition, incident, user_session, login_attempt, app_user.failed_count and
 --             app_user.locked_until). Use it to compare a restored backup with a LIVE database that has moved on.
---             audit_event and report_run only ever grow, so on a live database they may legitimately have more rows.
+--             audit_event and report_run grow and are also trimmed by retention (report_run status also changes), so on a live
+--             database they may legitimately differ; compare them over a time window both sides have (see docs/backup-restore.md).
 -- Only counts and hashes are printed, never row values, so password hashes and report files stay out of logs.
 -- Row hashes are order independent (count + sums of two 64-bit slices of md5 of each row), so there is no 1 GB
 -- string_agg limit on a big table and no dependence on collation.

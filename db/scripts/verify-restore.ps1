@@ -9,7 +9,7 @@
                not change since the backup (a test source, or a live database with the collector stopped).
   -Scope app : app schema only, without the volatile tables (alarm, alarm_transition, incident, user_session,
                login_attempt) and columns (app_user.failed_count, locked_until). Use it to compare a restored
-               backup with a LIVE database that has moved on; audit_event and report_run may have more rows live.
+               backup with a LIVE database that has moved on; audit_event and report_run grow and are trimmed by retention, so they may differ live.
   Exit code 0 = identical, 1 = a difference or an error. Password: PGPASSWORD, -PasswordFile (first line), or inside the DSN.
 .EXAMPLE
   .\verify-restore.ps1 -SourceDsn postgres://postgres@127.0.0.1:5432/ems_dev -RestoredDsn postgres://postgres@127.0.0.1:5432/ems_drill -Scope all -PasswordFile C:\ProgramData\QtecEMS\pgpass.txt
