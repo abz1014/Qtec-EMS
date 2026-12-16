@@ -19,7 +19,8 @@ The full procedure is in [../backup-restore.md](../backup-restore.md). In short:
 2. Is PostgreSQL itself running? If only the service is stopped, you do not need a restore: see [database-down.md](database-down.md).
 3. Ask the owner/developer which dump to use. A restore returns the data to the time of that dump; later readings in the database are not in it.
 4. Is the same PostgreSQL major version (17) and TimescaleDB version installed as when the dump was taken?
-5. Where an off-machine copy of the backups is kept is not stated in the repo (it is a planned item) - ask the developer.
+5. The nightly task also copies each dump to a second location (the `-CopyTo` path given to `install-nightly-backup.ps1`; ask the developer for it, it is not in the repo). If the local folder is gone, restore from that copy: it has the same `.dump` and `.sha256` files. Task "Last Result" 3 means last night's second copy failed (the local dump is fine) - tell the developer.
+6. Targets: you lose at most the data since the last nightly dump (RPO 24 hours, proposed - the owner has not confirmed it yet). Restore time is in the "Targets" section of [../backup-restore.md](../backup-restore.md) (RTO target 4 hours, proposed; the restore itself prints `done in N s`).
 
 ## Fix
 
@@ -34,14 +35,24 @@ The restore always goes into a NEW database name. Provide the password with `-Pa
     -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored -PasswordFile <password-file>
 ```
 
-It must print `checksum ok` and `schema_migrations version N ok`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
+It must print `checksum ok`, `schema_migrations version N ok` and `done in N s`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
+
+Check the numbers before going live. Compare the restored database with the old one (app schema: users, hierarchy, tariff, report templates and runs, audit); it prints row counts only, no passwords:
+
+```powershell
+.\db\scripts\verify-restore.ps1 -SourceDsn postgres://postgres@127.0.0.1:5432/<database> -RestoredDsn postgres://postgres@127.0.0.1:5432/<database>_restored -Scope app -PasswordFile <password-file>
+```
+
+It must end with `OK: restored database matches the source`. If the old database is damaged and cannot be read, skip this and check by hand that users can log in and the hierarchy and tariff look right. Rows written after the dump (today's audit events, sessions) may differ.
 
 Making the restored copy the live one (renaming the databases, or changing the connection setting the API and collector use) is a step the developer does. The repo does not give exact site commands for it. Before that step: stop the collector and the API. Keep the old database, renamed - never drop it. After it: start the collector, then the API, and check that collector `healthz` is `ok`, API `/api/v1/health` is `ok`, meters are online, and recent data is present. Use `curl.exe -s <url>` for the checks (see [README.md](README.md)).
 
 Do not restore into a database that has data. Do not restore next to a running collector that points at the same data. Dumps hold all data in clear text: keep the backup folder protected.
 
+If `restore.ps1` fails, the database it created is half-restored: drop it (`DROP DATABASE <target>;`) or run again with `-Force`. If the newest dump fails its checksum, try the next older dump in the second location, then the local copy of it, then the next older local dump; each step back loses another day of data. If none verifies, escalate. Never use `-SkipChecksum` to get past a mismatch. The person running the restore needs read access to the password file. Full steps: [../backup-restore.md](../backup-restore.md) ("If a restore fails").
+
 ## When to escalate
 
 - `checksum` fails, `pg_restore` reports errors, or the version check fails.
-- No usable backup exists, or the newest backup is older than a day.
+- No usable backup exists, or the newest backup is older than a day, or the second copy is older than 36 hours.
 - Before you replace the live database: always have the developer or owner agree first.

@@ -27,7 +27,7 @@ if (-not $psql) {
 }
 
 $migDir = Join-Path $PSScriptRoot '..\migrations'
-$masked = $Dsn -replace '(://[^:/@]*):[^@]*@', '$1:****@'
+$masked = $Dsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]password=)[^&]*', '$1****'
 
 function Get-Ver([string]$name) { [int64]($name -replace '_.*$', '') }
 

@@ -12,6 +12,7 @@
 #   'extension "timescaledb" already exists' and the matching COMMENT ON EXTENSION. Anything else fails.
 # Password: PGPASSWORD, -p <file>, or inside the DSN. PG_BIN optional (dir of pg_restore/psql).
 set -euo pipefail
+start_s=$SECONDS
 
 dump=""; admin=""; target=""; force=0; pwfile=""; skipver=0; skipsum=0
 while getopts "b:a:t:p:fSC" o; do
@@ -30,7 +31,7 @@ if [ -n "$pwfile" ]; then
   PGPASSWORD="$(head -n 1 "$pwfile" | tr -d '\r\n')"; export PGPASSWORD
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#'; }
+mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1****#I'; }
 
 # target DSN = admin DSN with the database replaced (URI form only: postgres://user@host:port/db?opts)
 case "$admin" in postgres://*|postgresql://*) ;; *) echo "admin dsn must be a postgres:// URI" >&2; exit 2;; esac
@@ -77,4 +78,4 @@ if [ "$skipver" = 0 ]; then
   [ "$got" = "$want/false" ] || { echo "schema_migrations is '$got', expected '$want/false'" >&2; exit 1; }
   echo "[restore] schema_migrations version $want ok"
 fi
-echo "done"
+echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
