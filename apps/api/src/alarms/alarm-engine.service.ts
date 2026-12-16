@@ -1092,6 +1092,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     let raised = 0;
     let cleared = 0;
     const raisedKeys = new Set<string>();
+    let mark: Record<string, unknown> | null;
     this.catchingUp = true;
     this.replayCore = core;
     try {
@@ -1133,6 +1134,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // never more waiting commands than a quarter of the queue ceiling
       const batch = Math.max(1, Math.min(CATCHUP_APPLY_BATCH, Math.floor(this.limits.hardCap / 4)));
       let sinceDrain = 0;
+      /** Keys with episodes handled since the queue last drained. */
+      const touched = new Set<string>();
       for (const out of outputs) {
         if (this.stopped) break;
         const commands = out.commands.filter((c) => {
@@ -1152,11 +1155,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           return true;
         });
         const frames = out.frames.filter((f) => f.type !== 'alarm_counts' && !dup.has(f.alarm.key));
+        // A write looks its row up by the key's newest episode. A new pick-up of a key whose earlier episode is still
+        // waiting in the queue would take that drop-out for itself and merge the two rows: write them first.
+        if (
+          commands.some(
+            (c) =>
+              c.kind === 'upsert' && c.transition?.kind === 'pickup' && touched.has(c.instance.key),
+          )
+        ) {
+          await this.flush(60_000);
+          touched.clear();
+        }
+        for (const c of commands) if (c.kind === 'upsert') touched.add(c.instance.key);
         this.handle({ commands, frames });
         sinceDrain += commands.length;
         // the write queue has a ceiling: let it drain before it can overflow and drop rows
         if (sinceDrain >= batch) {
           sinceDrain = 0;
+          touched.clear();
           await this.flush(60_000);
         }
       }
@@ -1173,6 +1189,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         this.enqueue(`incident close ${inc.id}`, () => this.incidents.close(inc.id, new Date(now)));
       }
     } finally {
+      mark = this.catchUpMark;
       this.catchingUp = false;
       this.replayCore = undefined;
       this.catchUpMark = null;
@@ -1188,7 +1205,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const m = this.meta.get(key);
       if (!s || !m || !isActiveState(s.state)) continue;
       if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
-      const dto = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
+      const base = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
+      const dto = { ...base, detail: { ...base.detail, ...mark } };
       this.notify(() => this.notifier?.onPickup(dto));
     }
     this.lastCatchUp = { ...base, rows, raised, cleared };
@@ -1405,7 +1423,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     transition: AlarmFrame['transition'],
     highlighted: boolean,
   ): void {
-    const dto = snapshotToDto(s, m, this.names(s.siteId), highlighted);
+    const plain = snapshotToDto(s, m, this.names(s.siteId), highlighted);
+    const dto = this.catchUpMark
+      ? { ...plain, detail: { ...plain.detail, ...this.catchUpMark } }
+      : plain;
     this.published.set(s.key, highlighted);
     const frame: AlarmFrame = { type: 'alarm', transition, alarm: dto };
     this.live.publish('alarm', frame);

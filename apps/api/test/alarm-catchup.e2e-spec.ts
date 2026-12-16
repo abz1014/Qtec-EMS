@@ -277,6 +277,27 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(await alarms()).toHaveLength(1);
   });
 
+  it('two occurrences of the same rule in one gap are stored as two rows with their own times (review F1)', async () => {
+    await store([
+      ...span(60, 41, 200),
+      ...span(40, 38, 270),
+      ...span(37, 33, 200),
+      ...span(32, 30, 270),
+      ...span(29, 1, 200),
+    ]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => new Date(r.started_at).getTime())).toEqual([B - 40 * M, B - 32 * M]);
+    expect(rows.map((r) => new Date(r.cleared_at).getTime())).toEqual([B - 37 * M, B - 29 * M]);
+    expect(rows.map((r) => r.state)).toEqual(['cleared', 'cleared']);
+    // the first one is acknowledged by the system when the second picks up (as live)
+    for (const r of rows)
+      expect(await transitions(r.id)).toEqual(expect.arrayContaining(['pickup', 'dropout']));
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),

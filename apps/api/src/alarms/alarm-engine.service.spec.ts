@@ -110,6 +110,8 @@ async function make(
     listRows?: (filter: { startedFrom?: Date }) => unknown[];
     /** Calls of the notifier hook: [priority, alarm id]. */
     notified?: [string, string][];
+    /** Every alarm the notifier hook received. */
+    notifiedDto?: AlarmV2Dto[];
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -225,7 +227,10 @@ async function make(
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
     {
-      onPickup: (a: AlarmV2Dto) => void opts.notified?.push([a.priority, a.id]),
+      onPickup: (a: AlarmV2Dto) => {
+        opts.notified?.push([a.priority, a.id]);
+        opts.notifiedDto?.push(a);
+      },
       onIncidentOpen: () => undefined,
     } as never,
     opts.history
@@ -2454,5 +2459,49 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     await f.host.requestRebuild();
     await f.host.flush();
     expect(userPickups(f)).toHaveLength(1);
+  });
+
+  it('two occurrences of the same rule in one gap are two rows with their own times (review F1)', async () => {
+    const f = await make({
+      heartbeat: T0 - 12 * M,
+      // over the limit 9..7 minutes ago and again 4..3 minutes ago
+      history: history({
+        11: 90,
+        9: 150,
+        8: 150,
+        7: 150,
+        6: 90,
+        5: 90,
+        4: 150,
+        3: 150,
+        2: 90,
+        1: 90,
+      }),
+    });
+    await f.host.flush();
+    const [p1, p2] = userPickups(f);
+    expect(userPickups(f)).toHaveLength(2);
+    expect(p1!.at).toEqual(new Date(T0 - 9 * M));
+    expect(p2!.at).toEqual(new Date(T0 - 4 * M));
+    expect(p1!.id).not.toBe(p2!.id);
+    const drops = f.instances['dropout']!.mock.calls.filter((c) => [p1!.id, p2!.id].includes(c[0]));
+    expect(drops.map((c) => [c[0], c[1]])).toEqual([
+      [p1!.id, new Date(T0 - 6 * M)],
+      [p2!.id, new Date(T0 - 2 * M)],
+    ]);
+  });
+
+  it('the notifier sees the found-on-catch-up mark (review F4)', async () => {
+    const notifiedDto: AlarmV2Dto[] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 4: 150, 3: 150 }),
+      notifiedDto,
+    });
+    expect(notifiedDto).toHaveLength(1);
+    expect(notifiedDto[0]!.detail).toMatchObject({ foundOnCatchUp: true });
+    expect(f.published.filter((p) => p.event === 'alarm').map((p) => p.data.alarm.detail)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ foundOnCatchUp: true })]),
+    );
   });
 });
