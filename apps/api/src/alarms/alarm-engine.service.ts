@@ -1480,7 +1480,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const key = c.instance.key;
           if (c.transition?.kind === 'pickup') {
             const hit = isStored(c.instance, c.transition.at);
-            if (hit?.open && hit.id) {
+            // (in an older window only a row no live alarm tracks: one the live engine holds is not touched)
+            if (hit?.open && hit.id && (newest || !this.idToKey.has(hit.id))) {
               // the stored row is still open: only this pick-up is skipped; the rest of the episode (its clear, a
               // later extreme) goes on that row, which the key's meta now points at
               const k = applied(key);

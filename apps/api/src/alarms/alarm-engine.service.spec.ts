@@ -2856,6 +2856,36 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     });
   });
 
+  it('an old window never adopts an open stored row the live engine tracks: DB and engine agree, an ack reaches it (review round 11)', async () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const byMin: Record<number, number> = {};
+    for (let a = 300; a > 240; a--) byMin[a] = a > 280 ? 90 : a > 260 ? 150 : 90;
+    for (let a = 10; a >= 1; a--) byMin[a] = 150;
+    const row = () =>
+      openRow({
+        id: C,
+        startedAt: new Date(T0 - 280 * M),
+        lastPickupAt: new Date(T0 - 280 * M),
+        detail: { foundOnCatchUp: true },
+      });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [row()],
+      listRows: (filter) => (filter.startedFrom ? [row()] : []),
+      history: history(byMin),
+    });
+    await f.host.flush();
+    // the row stays open in the database and in the engine; the old window wrote nothing for it
+    expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === C)).toEqual([]);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect((f.host as any).idToKey.get(C)).toBe(KEY);
+    expect((f.host as any).meta.get(KEY).id).toBe(C);
+    // an acknowledge by id reaches the engine
+    f.host.applyAck(C, { by: 'Operator', actorId: null }, 'seen', f.now.t);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_acked' });
+  });
+
   it('a restart in the same minute as a recorded window end, or a clock gone back, still treats it as old (review round 8, 1)', async () => {
     const liveRow = () =>
       openRow({ startedAt: new Date(T0 - 20_000), lastPickupAt: new Date(T0 - 20_000) });
