@@ -39,6 +39,22 @@ database:
 3. Start the collector. The password is still read from `password_env` /
    `password_file`; it is never written to the log or into any error text.
 
+## Things to know
+
+- A relative `sslrootcert` path is resolved against the folder of `site.yaml`,
+  like `password_file` (a Windows service starts in System32, so prefer a
+  full path anyway).
+- If `host` is an IP address, the server certificate must list that IP in its
+  SANs. Otherwise verify-full fails with `doesn't contain any IP SANs`.
+- The CA file is read only at startup. Restart the collector after replacing it.
+- A missing or unreadable file stops startup. A wrong CA or a host name
+  mismatch does NOT stop the collector: it keeps running and buffers locally.
+  At info level the x509 error appears once, in the startup WARN line. If data
+  stops reaching the database, check that WARN and the health endpoint
+  (database up/down).
+- `collector validate` does not open the CA file, so it cannot tell you the
+  path is wrong. Only a real start does.
+
 ## Errors you may see
 
 - `store: database.sslrootcert "..." cannot be read: ...` - wrong path or the

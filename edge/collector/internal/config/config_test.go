@@ -500,3 +500,17 @@ func TestOfflineProbeInterval(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "offline_probe_interval")
 }
+
+func TestSSLRootCertResolvedAgainstConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	y := strings.Replace(baseSite, "database: {", "database: {sslmode: verify-full, sslrootcert: certs/ca.pem, ", 1)
+	cfg, err := Parse([]byte(y), filepath.Join(dir, "s.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "certs", "ca.pem"), cfg.Database.SSLRootCert)
+
+	abs := filepath.Join(dir, "abs-ca.pem")
+	y = strings.Replace(baseSite, "database: {", "database: {sslmode: verify-ca, sslrootcert: '"+strings.ReplaceAll(abs, `\`, `/`)+"', ", 1)
+	cfg, err = Parse([]byte(y), filepath.Join(t.TempDir(), "s.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.FromSlash(strings.ReplaceAll(abs, `\`, `/`)), filepath.FromSlash(cfg.Database.SSLRootCert))
+}

@@ -57,7 +57,7 @@ func fakePG(t *testing.T, cert tls.Certificate) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -65,13 +65,13 @@ func fakePG(t *testing.T, cert tls.Certificate) int {
 				return
 			}
 			go func() {
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(5 * time.Second))
+				defer func() { _ = c.Close() }()
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 				be := pgproto3.NewBackend(c, c)
 				if _, err := be.ReceiveStartupMessage(); err != nil {
 					return
 				}
-				c.Write([]byte{'S'})
+				_, _ = c.Write([]byte{'S'})
 				tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
 				if tc.Handshake() != nil {
 					return
@@ -93,7 +93,7 @@ func fakePG(t *testing.T, cert tls.Certificate) int {
 					if _, ok := m.(*pgproto3.Query); ok {
 						be.Send(&pgproto3.EmptyQueryResponse{})
 						be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
-						be.Flush()
+						_ = be.Flush()
 					}
 				}
 			}()
@@ -156,8 +156,20 @@ func TestPrivateCATLS(t *testing.T) {
 	t.Run("private CA not trusted without sslrootcert", func(t *testing.T) {
 		db := base
 		db.SSLMode = "verify-full"
-		if err := ping(t, db); err == nil {
-			t.Fatal("expected refusal: CA is unknown to the system")
+		if err := ping(t, db); err == nil || !strings.Contains(err.Error(), "unknown authority") {
+			t.Fatalf("expected unknown authority, got %v", err)
+		}
+	})
+	t.Run("different CA refused", func(t *testing.T) {
+		otherCA, _ := makeCerts(t, dir, "unrelated.test")
+		db := base
+		db.SSLMode, db.SSLRootCert = "verify-full", otherCA
+		err := ping(t, db)
+		if err == nil || !strings.Contains(err.Error(), "unknown authority") {
+			t.Fatalf("expected unknown authority, got %v", err)
+		}
+		if strings.Contains(err.Error(), "pw-secret-123") {
+			t.Fatal("password leaked")
 		}
 	})
 	t.Run("missing CA file", func(t *testing.T) {
@@ -170,7 +182,9 @@ func TestPrivateCATLS(t *testing.T) {
 	})
 	t.Run("CA file without certificate", func(t *testing.T) {
 		bad := filepath.Join(dir, "bad.pem")
-		os.WriteFile(bad, []byte("not a cert"), 0o600)
+		if err := os.WriteFile(bad, []byte("not a cert"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		db := base
 		db.SSLMode, db.SSLRootCert = "verify-full", bad
 		err := ping(t, db)
