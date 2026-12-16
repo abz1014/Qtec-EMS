@@ -345,6 +345,34 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(new Date(rows[0].started_at).getTime()).toBe(B - 40 * M);
   });
 
+  it('an alarm open at the stop that clears in the gap and breaches again gives two rows (G3)', async () => {
+    // the first alarm began before the stop and is still open in the database; the gap clears it and breaches again
+    await store([
+      ...span(60, 41, 200),
+      ...span(40, 30, 270),
+      ...span(29, 20, 200),
+      ...span(19, 15, 270),
+      ...span(14, 1, 200),
+    ]);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    await stop();
+    // as the database was at the stop: the first row open, the second not yet written
+    await pg.query(`DELETE FROM app.alarm WHERE started_at > to_timestamp($1 / 1000.0)`, [
+      B - 40 * M,
+    ]);
+    await pg.query(
+      `UPDATE app.alarm SET state = 'active', cleared_at = NULL, acknowledged_at = NULL WHERE rule_id = $1`,
+      [ruleId],
+    );
+    await setAliveRaw(B - 35 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows.map((r) => new Date(r.started_at).getTime())).toEqual([B - 40 * M, B - 19 * M]);
+  });
+
   it('respects the 24 hour cap: a breach older than that is not raised, a newer one is', async () => {
     const rows: [number, number][] = [
       ...span(3 * 24 * 60, 50 * 60 + 5, 200),

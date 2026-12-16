@@ -110,6 +110,9 @@ async function make(
     heartbeat?: number;
     /** A catch-up window an earlier run left unfinished (`alarm_catchup_pending`). */
     pending?: Record<string, unknown>;
+    /** Settings reads / the pending-window write fail (a database blip). */
+    failSettingsGet?: boolean;
+    failPendingPut?: boolean;
     /** Alarm transitions the engine finds after the sign of life: `instances.history`. */
     transitions?: (filter: { from?: Date; to?: Date }) => { time: Date }[];
     history?: (from: number, to: number) => BucketRow[];
@@ -219,20 +222,23 @@ async function make(
     instances as never,
     incidents as never,
     {
-      get: jest.fn(async (_site: string, key: string) =>
-        key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
+      get: jest.fn(async (_site: string, key: string) => {
+        if (opts.failSettingsGet && (key === HEARTBEAT_KEY || key === PENDING_KEY))
+          throw new Error('database blip');
+        return key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
           : key === PENDING_KEY
-            ? pendingValue && typeof pendingValue['from'] === 'number'
+            ? pendingValue && Array.isArray(pendingValue['windows'])
               ? { value: pendingValue }
               : null
             : key === HEARTBEAT_KEY
               ? opts.heartbeat === undefined
                 ? null
                 : { value: { v: opts.heartbeat } }
-              : { v: 1 },
-      ),
+              : { v: 1 };
+      }),
       put: jest.fn(async (_site: string, key: string, value: unknown) => {
+        if (key === PENDING_KEY && opts.failPendingPut) throw new Error('database blip');
         opts.puts?.push([key, value]);
         if (key === PENDING_KEY) pendingValue = value as Record<string, unknown>;
       }),
@@ -2565,7 +2571,12 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(userPickups(g).map((p) => p.at)).toEqual([new Date(T0 - 4 * M)]);
   });
 
-  it('one dead letter keeps the window pending, the heartbeat keeps advancing, the next start replays only that window (review round 4, A)', async () => {
+  const windowsOf = (f: Fixture) =>
+    ((f.pendingValue()?.['windows'] as { from: number; to: number }[] | undefined) ?? []).map(
+      (w) => [w.from, w.to],
+    );
+
+  it('one dead letter keeps the window on record, the heartbeat keeps advancing, the next start replays only that window (review round 4, A)', async () => {
     const puts: [string, unknown][] = [];
     const f = await make({
       heartbeat: T0 - 10 * M,
@@ -2579,12 +2590,12 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     await f.host.ready;
     expect(f.host.deadLettered()).toBeGreaterThan(0);
     expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
-    expect(f.pendingValue()).toMatchObject({ from: T0 - 10 * M, to: T0 });
-    // next start: the heartbeat moved on; only the pending window is read, not the live-evaluated time after it
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
+    // next start: the heartbeat moved on; only the window on record and the new gap are read
     const calls: [number, number][] = [];
     const g = await make({
       heartbeat: T0 - 1 * M,
-      pending: { from: T0 - 10 * M, to: T0 - 5 * M },
+      pending: { windows: [{ from: T0 - 10 * M, to: T0 - 5 * M }] },
       history: (from, to) => {
         calls.push([from, to]);
         return history({})(from, to);
@@ -2596,20 +2607,121 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
       expect((from >= T0 - 10 * M && to <= T0 - 5 * M) || (from >= T0 - 1 * M && to <= T0)).toBe(
         true,
       );
-    expect(g.pendingValue()?.['from']).toBeUndefined();
+    expect(windowsOf(g)).toEqual([]);
   });
 
-  it('an unfinished window older than the cap keeps its start (review round 4, F)', async () => {
+  it('a window on record keeps its start; a merged window is cut to the cap (review round 5, 3)', async () => {
     const calls: [number, number][] = [];
+    const h = (from: number, to: number) => {
+      calls.push([from, to]);
+      return history({})(from, to);
+    };
     await make({
       heartbeat: T0 - 1 * M,
-      pending: { from: T0 - 30 * 60 * M, to: T0 - 6 * 60 * M, truncated: true },
+      pending: { windows: [{ from: T0 - 30 * 60 * M, to: T0 - 6 * 60 * M, truncated: true }] },
+      history: h,
+    });
+    expect(Math.min(...calls.map((c) => c[0]))).toBe(T0 - 30 * 60 * M);
+    calls.length = 0;
+    await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 40 * 60 * M, to: T0 - 6 * 60 * M }] },
+      history: h,
+    });
+    expect(Math.min(...calls.map((c) => c[0]))).toBe(T0 - 30 * 60 * M);
+  });
+
+  it('a failing window stays on record with the later gap; the heartbeat moves on (review round 5, 2)', async () => {
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 30 * M, to: T0 - 20 * M }] },
+      noWait: true,
+      puts,
       history: (from, to) => {
-        calls.push([from, to]);
+        if (from < T0 - 15 * M) throw new Error('history down');
         return history({})(from, to);
       },
     });
-    expect(Math.min(...calls.map((c) => c[0]))).toBe(T0 - 30 * 60 * M);
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    expect(windowsOf(f)).toEqual([
+      [T0 - 30 * M, T0 - 20 * M],
+      [T0 - 10 * M, T0],
+    ]);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
+  });
+
+  it('the sign of life does not move when the gap cannot be put on record (review round 5, 2)', async () => {
+    const puts: [string, unknown][] = [];
+    const a = await make({
+      heartbeat: T0 - 10 * M,
+      puts,
+      failPendingPut: true,
+      history: history({}),
+    });
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(a.host.lastCatchUp).toBeUndefined();
+    const b = await make({
+      heartbeat: T0 - 10 * M,
+      puts,
+      failSettingsGet: true,
+      history: history({}),
+    });
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(b.host.lastCatchUp).toBeUndefined();
+  });
+
+  it('an alarm open at the stop that clears in the gap and breaches again is raised again (G3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      history: history({ 10: 150, 9: 150, 8: 90, 7: 90, 6: 150, 5: 150, 4: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom ? [openRow({ startedAt: new Date(T0 - 30 * M) })] : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 6 * M)]);
+  });
+
+  it('the same when the restore had closed the row (cleared at the start time) (G3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 10: 150, 9: 150, 8: 90, 7: 90, 6: 150, 5: 150, 4: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [storedRow({ startedAt: new Date(T0 - 30 * M), clearedAt: new Date(T0), detail: {} })]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 10 * M), new Date(T0 - 6 * M)]);
+  });
+
+  it('writes that cannot keep up hand over what was applied; a live breach then opens a fresh row (review round 5, 4)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: history({ 9: 150, 8: 90, 7: 90, 6: 150, 5: 90, 4: 90 }),
+    });
+    f.host.catchUpDrainMs = 50;
+    f.host.catchUpRetryMs = 0;
+    let n = 0;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string }) => {
+      n += 1;
+      if (n === 1) await new Promise((r) => setTimeout(r, 300));
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    const first = userPickups(f)[0].id;
+    await new Promise((r) => setTimeout(r, 400));
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    const ids = userPickups(f).map((p) => p.id);
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    expect(ids[ids.length - 1]).not.toBe(first);
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
   });
 
   it('the stop time includes alarm activity just after the last sign of life, and no later (review round 4, B)', async () => {
@@ -2644,21 +2756,22 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     f.instances['pickup']!.mockImplementation(() => new Promise(() => undefined));
     await f.host.ready;
     expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
-    expect(f.pendingValue()).toMatchObject({ from: T0 - 10 * M });
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
   });
 
   it('an announcement a stopped run did not send goes out at the next start, then the window is cleared (review round 4, E)', async () => {
     const notified: [string, string][] = [];
     const f = await make({
       heartbeat: T0 - 1 * M,
-      pending: { from: T0 - 10 * M, to: T0 - 5 * M, notify: [OPEN_ID] },
+      pending: { windows: [], notify: [OPEN_ID] },
       activeRows: [openRow()],
       history: history({}),
       notified,
     });
     await f.host.flush();
     expect(notified.map((n) => n[1])).toContain(OPEN_ID);
-    expect(f.pendingValue()?.['from']).toBeUndefined();
+    expect(windowsOf(f)).toEqual([]);
+    expect(f.pendingValue()?.['notify']).toBeUndefined();
   });
 
   it('the found alarm is announced after its rows are stored (review round 3, item 9)', async () => {

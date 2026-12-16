@@ -57,6 +57,7 @@ import {
   systemRuleUuid,
 } from './engine-map';
 import {
+  BUCKET_MS,
   CATCHUP_CAP_MS,
   REPLAY_TICK_MS,
   SKIPPED_REASON,
@@ -102,6 +103,12 @@ export const HEARTBEAT_KEY = 'alarm_engine_alive';
 /** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
 export const PENDING_KEY = 'alarm_catchup_pending';
 /** Alarm rows newer than the sign of life count as a later stop time only this close to it (a beat + margin). */
+/** A catch-up window on record: from (first minute) to (end, exclusive). */
+interface PendingWindow {
+  from: number;
+  to: number;
+  truncated: boolean;
+}
 /** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
 interface StoredRows {
   starts: Map<string, number[]>;
@@ -297,6 +304,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** Set when rows of a catch-up could not be written: the stop time stays where it was, the next start retries. */
   /** Alarm ids a finished-but-unannounced catch-up still has to notify (from the pending window). */
   private pendingNotify: string[] = [];
+  /** Windows still to replay (on record in `PENDING_KEY`), oldest first. */
+  private pendingWindows: PendingWindow[] = [];
   /** Newest alarm transition just after the last sign of life, read before the restore (see `readPriorActivity`). */
   private priorActivity: number | null = null;
   /** True once the apply phase of the current window began (a retry after that would apply twice). */
@@ -1042,32 +1051,43 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** The windows (and owed announcements) an earlier run left on record, from every site. */
   private async readPending(
     siteIds: Iterable<string>,
-  ): Promise<{ from: number; to: number; truncated: boolean; notify: string[] } | null> {
-    let best: { from: number; to: number; truncated: boolean; notify: string[] } | null = null;
+  ): Promise<{ windows: PendingWindow[]; notify: string[] }> {
+    const windows: PendingWindow[] = [];
+    const notify = new Set<string>();
     for (const siteId of siteIds) {
       const v = (await this.settings.get(siteId, PENDING_KEY))?.value as
-        { from?: unknown; to?: unknown; truncated?: unknown; notify?: unknown } | undefined;
-      if (typeof v?.from !== 'number' || typeof v.to !== 'number') continue;
-      if (best && best.from <= v.from) continue;
-      best = {
-        from: v.from,
-        to: v.to,
-        truncated: v.truncated === true,
-        notify: Array.isArray(v.notify)
-          ? v.notify.filter((x): x is string => typeof x === 'string')
-          : [],
-      };
+        { windows?: unknown; notify?: unknown } | undefined;
+      if (Array.isArray(v?.windows))
+        for (const w of v.windows as { from?: unknown; to?: unknown; truncated?: unknown }[])
+          if (typeof w?.from === 'number' && typeof w.to === 'number')
+            windows.push({ from: w.from, to: w.to, truncated: w.truncated === true });
+      if (Array.isArray(v?.notify))
+        for (const x of v.notify) if (typeof x === 'string') notify.add(x);
     }
-    return best;
+    return { windows, notify: [...notify] };
+  }
+
+  /** Puts the unfinished windows and owed announcements on record. False when a site could not store them. */
+  private savePending(): Promise<boolean> {
+    return this.putAll(PENDING_KEY, {
+      windows: this.pendingWindows.map((w) => ({
+        from: w.from,
+        to: w.to,
+        ...(w.truncated ? { truncated: true } : {}),
+      })),
+      ...(this.pendingNotify.length > 0 ? { notify: this.pendingNotify } : {}),
+    });
   }
 
   /**
-   * The windows to replay: a window an earlier run did not finish (kept in `PENDING_KEY`, with its original start so
-   * the cap does not move), then the time since the last sign of life. When they touch, one window.
+   * The windows to replay: the ones an earlier run left on record (each from its original start, so the cap does not
+   * move) and the time since the last sign of life. Windows that touch are one; none is longer than the cap.
+   * Throws when the settings cannot be read: the start then does not go on (and so writes no new sign of life).
    */
-  private async planWindows(now: number): Promise<CatchUpWindow[]> {
+  private async planWindows(now: number): Promise<PendingWindow[]> {
     const sites = [...this.dirs.keys()];
     const hb = await this.readHeartbeat(sites);
     const a = this.priorActivity;
@@ -1075,53 +1095,95 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       hb !== null && a !== null && a > hb && a <= hb + HEARTBEAT_MS + ACTIVITY_MARGIN_MS ? a : hb;
     const fresh = planWindow(stop, now, this.catchUpCapMs);
     const pending = await this.readPending(sites);
-    this.pendingNotify = pending?.notify ?? [];
-    if (!pending) return fresh ? [fresh] : [];
-    const p: CatchUpWindow = {
-      fromMs: pending.from,
-      toMs: pending.to,
-      gapMs: now - pending.from,
-      truncated: pending.truncated,
-    };
-    if (!fresh) return [p];
-    if (fresh.fromMs <= p.toMs)
-      return [{ ...p, toMs: Math.max(p.toMs, fresh.toMs), gapMs: now - p.fromMs }];
-    return [p, fresh];
+    this.pendingNotify = pending.notify;
+    const all = [...pending.windows];
+    if (fresh) all.push({ from: fresh.fromMs, to: fresh.toMs, truncated: fresh.truncated });
+    all.sort((x, y) => x.from - y.from);
+    const merged: PendingWindow[] = [];
+    for (const w of all) {
+      const last = merged[merged.length - 1];
+      if (last && w.from <= last.to) {
+        last.to = Math.max(last.to, w.to);
+        last.truncated = last.truncated || w.truncated;
+      } else merged.push({ ...w });
+    }
+    const cap = Math.floor(this.catchUpCapMs / BUCKET_MS) * BUCKET_MS;
+    for (const w of merged)
+      if (w.to - w.from > cap) {
+        this.log.warn(
+          `alarm catch-up: a window of ${Math.round((w.to - w.from) / 3_600_000)} h is cut to the newest ${Math.round(cap / 3_600_000)} h`,
+        );
+        w.from = w.to - cap;
+        w.truncated = true;
+      }
+    return merged;
   }
 
-  /** `catchUp` for each window, a few attempts each; a failure is logged and never stops the start. */
+  /**
+   * `catchUp` for each window, a few attempts each. Every window is put on record first; a window that fails stays on
+   * record (with the ones behind it) and is tried again at every start. If the windows cannot be put on record this
+   * throws: the start does not go on and no new sign of life is written, so the gap is not lost.
+   */
   private async runCatchUp(now: number): Promise<void> {
     if (!this.catchUpHistory || this.catchUpDone) return;
-    let wins: CatchUpWindow[];
-    try {
-      wins = await this.planWindows(now);
-    } catch (e) {
-      this.log.error(`alarm catch-up: windows not planned: ${(e as Error).message}`);
-      return;
+    const wins = await this.planWindows(now);
+    this.pendingWindows = wins;
+    if (wins.length > 0 || this.pendingNotify.length > 0) {
+      if (!(await this.savePending()))
+        throw new Error('the catch-up windows could not be put on record');
     }
-    for (const win of wins) {
+    while (this.pendingWindows.length > 0) {
+      const win = this.pendingWindows[0];
       let done = false;
       this.applyStarted = false;
       for (let attempt = 1; attempt <= 3 && !this.stopped && !done; attempt++) {
         try {
-          await this.catchUp(now, win);
+          await this.catchUp(now, {
+            fromMs: win.from,
+            toMs: win.to,
+            gapMs: now - win.from,
+            truncated: win.truncated,
+          });
           done = true;
         } catch (e) {
           if (this.stopped) return;
           this.log.error(`alarm catch-up attempt ${attempt} failed: ${(e as Error).message}`);
-          // after the apply began a second run would apply twice: the window stays pending for the next start
+          // after the apply began a second run would apply twice: the window stays on record for the next start
           if (this.applyStarted) break;
           if (attempt < 3) await sleep(this.catchUpRetryMs);
         }
       }
+      if (this.stopped) return;
       if (!done) {
-        if (this.stopped) return;
-        // the window stays pending; a later window is not run, it would overwrite the pending one
-        this.log.error('alarm catch-up gave up: conditions during the stop were not evaluated');
+        this.log.error(
+          `alarm catch-up gave up for now on ${new Date(win.from).toISOString()} .. ${new Date(win.to).toISOString()}; ` +
+            'it stays on record and is tried again at the next start',
+        );
         break;
       }
+      this.pendingWindows.shift();
+      await this.savePending();
     }
+    await this.announce();
     this.catchUpDone = true;
+  }
+
+  /** Sends the announcements owed (alarms found on catch-up that are still active), then clears them from the record. */
+  private async announce(): Promise<void> {
+    if (this.pendingNotify.length === 0) return;
+    // one notification per occurrence: the live engine continues the same episode and never picks it up again
+    for (const id of this.pendingNotify) {
+      const key = this.idToKey.get(id);
+      const s = key ? this.engine.snapshot(key) : undefined;
+      const m = key ? this.meta.get(key) : undefined;
+      if (!s || !m || !isActiveState(s.state)) continue;
+      if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
+      const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
+      const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
+      this.notify(() => this.notifier?.onPickup(dto));
+    }
+    this.pendingNotify = [];
+    await this.savePending();
   }
 
   /**
@@ -1146,8 +1208,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         for (const r of page.items) {
           const k = `${r.ruleId ?? ''}|${r.deviceId}|${r.level}`;
           const from = r.startedAt.getTime();
+          // Only a clear that was written before this start counts: a row still open is continued by the replay
+          // (it may clear and breach again inside the window), and one the restore just closed was open all along.
           const to = r.clearedAt ? r.clearedAt.getTime() : Infinity;
-          if (to >= win.fromMs) out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
+          if (to >= win.fromMs && to < this.startedAt)
+            out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
           if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
             out.starts.set(k, [...(out.starts.get(k) ?? []), from]);
         }
@@ -1187,10 +1252,21 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * (same rule, device, level, same start) with everything that belongs to its episode.
    */
   async catchUp(now = this.now(), given?: CatchUpWindow): Promise<CatchUpReport | null> {
+    // `given` is a window on record; without one the next planned window is replayed (no record is kept)
     const history = this.catchUpHistory;
     if (!history || (this.catchUpDone && !given)) return null;
     if (this.rebuildP) await this.rebuildP;
-    const win = given ?? (await this.planWindows(now))[0];
+    const planned = given ? undefined : (await this.planWindows(now))[0];
+    const win =
+      given ??
+      (planned
+        ? {
+            fromMs: planned.from,
+            toMs: planned.to,
+            gapMs: now - planned.from,
+            truncated: planned.truncated,
+          }
+        : undefined);
     if (!win) return null;
     const { replayable, skipped } = partitionRules(this.engineRules.values());
     const skippedOut: Record<string, number> = {};
@@ -1201,7 +1277,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       .join('; ');
     const span = `${new Date(win.fromMs).toISOString()} .. ${new Date(win.toMs).toISOString()}`;
     if (replayable.length === 0) {
-      await this.putAll(PENDING_KEY, {});
       this.lastCatchUp = { ...base, rows: 0, raised: 0, cleared: 0 };
       this.log.log(`alarm catch-up ${span}: no rule can be replayed from history`);
       return this.lastCatchUp;
@@ -1232,10 +1307,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.replayCore = core;
     this.applyStarted = false;
     try {
-      // The window stays on record until its rows are stored and announced: whatever stops this run (a stop, a
-      // database outage) leaves it for the next start, which replays it and skips what is already stored.
-      if (!(await this.putAll(PENDING_KEY, this.pendingValue(win, this.pendingNotify))))
-        throw new Error('the pending window could not be stored');
       // phase 1: read and replay everything; apply nothing
       const stored = await this.storedStarts(win);
       const pairs = readPairs(replayable);
@@ -1279,10 +1350,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // never more waiting commands than a quarter of the queue ceiling
       const batch = Math.max(1, Math.min(CATCHUP_APPLY_BATCH, Math.floor(this.limits.hardCap / 4)));
       let sinceDrain = 0;
+      // set when the writes could not keep up: what was applied is handed over, the rest stays on record
+      let incomplete: Error | undefined;
       /** Keys with episodes handled since the queue last drained. */
       const touched = new Set<string>();
       for (const out of outputs) {
         if (this.stopped) throw new Error('the service is stopping');
+        const lastNow: [string, InstanceSnapshot][] = [];
         const commands = out.commands.filter((c) => {
           if (c.kind === 'incident') {
             const drop = dupIncidents.has(c.incident.id) || !!(c.alarmKey && dup.has(c.alarmKey));
@@ -1300,21 +1374,31 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             raisedKeys.add(key);
           } else if (dup.has(key)) return false;
           else if (c.transition?.kind === 'dropout') cleared += 1;
-          last.set(key, c.instance);
+          lastNow.push([key, c.instance]);
           return true;
         });
         const frames = out.frames.filter((f) => f.type !== 'alarm_counts' && !dup.has(f.alarm.key));
         // A write looks its row up by the key's newest episode. A new pick-up of a key whose earlier episode is still
         // waiting in the queue would take that drop-out for itself and merge the two rows: write them first.
-        if (
-          commands.some(
-            (c) =>
-              c.kind === 'upsert' && c.transition?.kind === 'pickup' && touched.has(c.instance.key),
-          )
-        ) {
-          await this.drainAll();
-          touched.clear();
+        try {
+          if (
+            commands.some(
+              (c) =>
+                c.kind === 'upsert' &&
+                c.transition?.kind === 'pickup' &&
+                touched.has(c.instance.key),
+            )
+          ) {
+            await this.drainAll();
+            touched.clear();
+          }
+        } catch (e) {
+          if (this.stopped) throw e;
+          incomplete = e as Error;
+          break;
         }
+        // only now is this output applied: it joins the state handed over
+        for (const [k, snap] of lastNow) last.set(k, snap);
         for (const c of commands) if (c.kind === 'upsert') touched.add(c.instance.key);
         this.replaying = true;
         try {
@@ -1327,15 +1411,23 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (sinceDrain >= batch) {
           sinceDrain = 0;
           touched.clear();
-          await this.drainAll();
+          try {
+            await this.drainAll();
+          } catch (e) {
+            if (this.stopped) throw e;
+            incomplete = e as Error;
+            break;
+          }
         }
       }
       // the live engine takes over the state the replay ended in (open alarms, their episodes and extremes)
       const final = new Map<string, Partial<InstanceSnapshot>>();
       for (const [key, snap] of last)
         if (this.engine.snapshot(key) || snap.state !== 'normal') final.set(key, snap);
-      for (const snap of core.snapshots())
-        if (this.engine.snapshot(snap.key) || snap.state !== 'normal') final.set(snap.key, snap);
+      // (only what was applied: the rows of the rest are not written, so the live engine must not know them)
+      if (!incomplete)
+        for (const snap of core.snapshots())
+          if (this.engine.snapshot(snap.key) || snap.state !== 'normal') final.set(snap.key, snap);
       for (const key of dup) final.delete(key);
       // an operator acknowledged the row during the hand-over: the state we hand over says so too
       for (const [key, snap] of final) {
@@ -1344,6 +1436,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         else if (snap.state === 'rtn_unacked') final.set(key, { ...snap, state: 'normal' });
       }
       this.handle(this.engine.restore([...final.values()], now), true);
+      if (incomplete) throw incomplete;
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         if (dupIncidents.has(inc.id)) continue;
@@ -1358,35 +1451,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         void this.requestRebuild();
       }
     }
-    // rows first; the window is cleared only when the queue is empty, nothing was lost and the news went out
+    // rows first: the window leaves the record only when the queue is empty and nothing was lost
     await this.drainAll();
-    const notifyIds = new Set(this.pendingNotify);
+    if (this.deadLetters > deadBefore)
+      throw new Error(
+        'some rows could not be stored; the window stays on record and is replayed at the next start',
+      );
+    // the announcements are owed from now on (kept on record until sent)
     for (const key of raisedKeys) {
       const m = this.meta.get(key);
-      if (m) notifyIds.add(m.id);
-    }
-    if (this.deadLetters > deadBefore) {
-      await this.putAll(PENDING_KEY, this.pendingValue(win, [...notifyIds]));
-      this.log.error(
-        'alarm catch-up: some rows could not be stored; the window is kept so the next start tries again',
-      );
-    } else {
-      // kept with the ids until announced: a stop before the announcement still sends it at the next start
-      await this.putAll(PENDING_KEY, this.pendingValue(win, [...notifyIds]));
-      // one notification per occurrence: an alarm found on catch-up that is still active now is announced once, here;
-      // the live engine continues the same episode and never picks it up again
-      for (const id of notifyIds) {
-        const key = this.idToKey.get(id);
-        const s = key ? this.engine.snapshot(key) : undefined;
-        const m = key ? this.meta.get(key) : undefined;
-        if (!s || !m || !isActiveState(s.state)) continue;
-        if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
-        const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
-        const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
-        this.notify(() => this.notifier?.onPickup(dto));
-      }
-      this.pendingNotify = [];
-      await this.putAll(PENDING_KEY, {});
+      if (m && !this.pendingNotify.includes(m.id)) this.pendingNotify.push(m.id);
     }
     this.lastCatchUp = { ...base, rows, raised, cleared };
     this.log.log(
@@ -1395,15 +1469,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         (skipNote ? `; not replayed: ${skipNote}` : ''),
     );
     return this.lastCatchUp;
-  }
-
-  private pendingValue(win: CatchUpWindow, notify: readonly string[]): Record<string, unknown> {
-    return {
-      from: win.fromMs,
-      to: win.toMs,
-      ...(win.truncated ? { truncated: true } : {}),
-      ...(notify.length > 0 ? { notify } : {}),
-    };
   }
 
   // ------------------------------------------------------------------------------------------ meta

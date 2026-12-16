@@ -740,7 +740,8 @@ export class MssqlIncidentRepository implements IncidentRepository {
   }): Promise<IncidentRecord> {
     const id = i.id ?? randomUUID();
     await this.db.execute(
-      `INSERT INTO app.incident (id, site_id, signature, category, title, started_at, max_priority, alarm_count, device_count)
+      `IF NOT EXISTS (SELECT 1 FROM app.incident WHERE id = @p1)
+       INSERT INTO app.incident (id, site_id, signature, category, title, started_at, max_priority, alarm_count, device_count)
        VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, 0, 0)`,
       [id, i.siteId, i.signature, i.category, nv(i.title), i.startedAt, i.maxPriority],
     );

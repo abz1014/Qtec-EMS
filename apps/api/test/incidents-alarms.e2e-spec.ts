@@ -280,6 +280,23 @@ describe('GET /incidents/:id/alarms (postgres)', () => {
     await drop?.();
   });
 
+  it('creating an incident with an id that exists is a no-op, so a retried write is safe (D-3)', async () => {
+    const repo = app.get(IncidentRepository);
+    const id = randomUUID();
+    const input = {
+      id,
+      siteId: 's1',
+      signature: 'retry',
+      category: 'power_quality' as const,
+      title: 'retry',
+      startedAt: new Date(),
+      maxPriority: 'high' as const,
+    };
+    const first = await repo.create(input);
+    const again = await repo.create(input);
+    expect(again.id).toBe(first.id);
+  });
+
   it('a viewer gets the alarms of the incident (200), newest pick-up first, as alarm DTOs', async () => {
     const r = await get('u-viewer', `/incidents/${s.inc}/alarms`);
     expect(r.status).toBe(200);
