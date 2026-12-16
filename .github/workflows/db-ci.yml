@@ -205,6 +205,7 @@ jobs:
           if ($LASTEXITCODE -ne 3) { throw "expected exit 3 for an unusable -CopyTo, got $LASTEXITCODE" }
           if ((Get-ChildItem $bk -Filter *.dump).Count -lt 2) { throw 'local backup missing after failed copy' }
           Set-Content (Join-Path $env:RUNNER_TEMP 'pw2.txt') 'x'
+          $LASTEXITCODE = 0
           .\db\scripts\install-nightly-backup.ps1 -Dsn $env:NOTICE_DSN -Dir $bk -CopyTo $cp -PasswordFile (Join-Path $env:RUNNER_TEMP 'pw2.txt') -WhatIf
           if ($LASTEXITCODE -ne 0) { throw 'install script -WhatIf failed' }
           if (Get-ScheduledTask -TaskName QtecEMS-DB-Backup -ErrorAction SilentlyContinue) { throw '-WhatIf registered a task' }
