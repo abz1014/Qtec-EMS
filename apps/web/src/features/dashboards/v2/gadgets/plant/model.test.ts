@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePeriod, siteMidnight, type TrendPoint } from '@qtech-ems/contracts';
+import { coverageNote, resolvePeriod, siteMidnight, type TrendPoint } from '@qtech-ems/contracts';
 import { toEnergy } from '@/shared/api/queries';
 import { heatViewOf } from './HeatmapBody';
 import {
@@ -535,11 +535,22 @@ describe('the residual follows what is drawn', () => {
     });
     expect(r.total).toBe(900);
   });
-  it('a leg without a reading is not drawn and is not part of the metered sum', () => {
+  it('a leg without a reading is not drawn and is not part of the metered sum; the loss is a dash (B-2)', () => {
     const f = buildFlow(nodeEnergy(TREE, { inc: 1000, a1: 300, a2: 200 }), null);
     expect(f.metered).toBe(500);
-    expect(f.loss).toBe(500);
-    expectBalanced(f);
+    // the missing meters would count as 0 and inflate the loss to 500: no loss is drawn or stated
+    expect(f.loss).toBeNull();
+    expect(f.links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
+    expect(f.coverage?.missing.length).toBeGreaterThan(0);
+    expect(coverageNote(f.coverage)).toMatch(/^data from \d+ of \d+ meters? \(/);
+  });
+  it('B-2: the ranking states no loss and carries the note when a meter has no data', () => {
+    const r = rankAreas(nodeEnergy(TREE, { inc: 1000, a1: 300, a2: 200 }), null);
+    expect(r.incomer).toMatchObject({ kwh: 1000, lossKwh: null, lossPct: null });
+    expect(r.coverage?.missing.length).toBeGreaterThan(0);
+    // all meters present: no note
+    expect(rankAreas(nodeEnergy(TREE, TOTALS), null).coverage).toBeNull();
+    expect(buildFlow(nodeEnergy(TREE, TOTALS), null).coverage).toBeNull();
   });
   it('the mixed TX1/TX2 site keeps 500 unmetered and names the site, not the incomer', () => {
     const f = buildFlow(nodeEnergy(MIXED, TOTALS), null);
