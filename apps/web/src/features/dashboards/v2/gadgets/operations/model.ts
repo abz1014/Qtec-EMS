@@ -482,18 +482,28 @@ export function areaRow(
 export interface HealthRow {
   id: string;
   name: string;
-  pct: number;
+  /** null while the meter is collecting (under 10 minutes of history): listed, but not scored. */
+  pct: number | null;
 }
 
-/** Meters sorted worst first; retired or unknown meters (no name) are never listed. */
+/**
+ * Meters, scored ones worst first and then the meters still collecting data (pct null, listed so the count of
+ * active meters is complete). Retired or unknown meters (no name) are never listed.
+ */
 export function healthRows(
-  devices: readonly { id: string; pct: number; collecting?: boolean }[],
+  devices: readonly { id: string; pct: number | null }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
-  return devices
-    .filter((d) => names.has(d.id) && Number.isFinite(d.pct) && !d.collecting)
-    .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }))
-    .sort((a, b) => a.pct - b.pct);
+  const rows = devices
+    .filter((d) => names.has(d.id) && (d.pct === null || Number.isFinite(d.pct)))
+    .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }));
+  const scored = rows
+    .filter((r) => r.pct !== null)
+    .sort((a, b) => (a.pct as number) - (b.pct as number));
+  const collecting = rows
+    .filter((r) => r.pct === null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...scored, ...collecting];
 }
 
 export const healthColour = (pct: number): 'ok' | 'warn' | 'bad' =>

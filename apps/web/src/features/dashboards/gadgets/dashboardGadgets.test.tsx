@@ -247,10 +247,18 @@ describe('buildFleetHealth', () => {
       pct: 90,
       devices: [
         { id: 'a', pct: 90 },
-        { id: 'b', pct: 0, collecting: true },
+        { id: 'b', pct: null },
       ],
     };
     expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+    const only = { pct: null, collecting: true, devices: [{ id: 'b', pct: null }] };
+    expect(buildFleetHealth(devs, ov, only, ['b'], 3, now)).toMatchObject({
+      healthPct: null,
+      healthCollecting: true,
+    });
+    expect(buildFleetHealth(devs, ov, only, null, 3, now)).toMatchObject({
+      healthCollecting: true,
+    });
   });
   it('limits the offline list and says how many are hidden', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({

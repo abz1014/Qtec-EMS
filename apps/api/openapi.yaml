@@ -1111,7 +1111,12 @@ components:
             required: [id, pct, lastGood]
             properties:
               id: { type: string }
-              pct: { type: number }
+              pct:
+                {
+                  type: number,
+                  nullable: true,
+                  description: 'null while this meter is collecting (under 10 minutes of history)',
+                }
               lastGood: { type: string, format: date-time, nullable: true }
               collecting:
                 {

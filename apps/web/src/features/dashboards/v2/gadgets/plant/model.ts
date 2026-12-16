@@ -586,7 +586,8 @@ export interface StatusInput {
   }>;
   /** Today's energy per device from the shared energy service (preferred over the overview's number). */
   today?: ReadonlyMap<string, { kwh: number | null }> | undefined;
-  health: ReadonlyArray<{ id: string; pct: number }>;
+  /** pct is null while a meter is collecting (under 10 minutes of history): shown as no value, not 0 %. */
+  health: ReadonlyArray<{ id: string; pct: number | null }>;
   parentOf: ReadonlyMap<string, string>;
   /** Active alarms per device; null when the alarm service failed (the column shows a dash, not 0). */
   alarmsByDevice: ReadonlyMap<string, number> | null;
@@ -603,7 +604,7 @@ export interface StatusInput {
  */
 export function buildStatus(i: StatusInput): StatusRow[] {
   const ov = new Map(i.overview.map((o) => [o.id, o]));
-  const hp = new Map(i.health.map((h) => [h.id, h.pct]));
+  const hp = new Map(i.health.filter((h) => h.pct !== null).map((h) => [h.id, h.pct as number]));
   return i.devices.map((d) => {
     const o = ov.get(d.id);
     const online = !!o?.online;

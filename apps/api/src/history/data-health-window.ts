@@ -43,7 +43,7 @@ export function deviceWindow(
   if (siteFirst === null || clip(siteFirst) < need) return { minutes: 0, collecting: true };
   if (!first) return { minutes: full, collecting: false };
   const minutes = clip(first);
-  return minutes < need ? { minutes, collecting: true } : { minutes, collecting: false };
+  return { minutes, collecting: minutes < need };
 }
 
 export function earliest(dates: Iterable<Date>): Date | null {

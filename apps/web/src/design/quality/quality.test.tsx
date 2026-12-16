@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DataHealthPill,
   dataHealthText,
+  dataHealthStateWord,
   NoDataHatch,
   QualityPill,
   QualityValue,
@@ -98,6 +99,10 @@ describe('DataHealthPill / NoDataHatch', () => {
   });
   it('dataHealthText covers collecting, percentage and unknown', () => {
     expect(dataHealthText(null, true)).toBe('Collecting data');
+    expect(dataHealthStateWord(null, { collecting: true })).toBe('collecting data');
+    expect(dataHealthStateWord(0.99)).toBe('good');
+    expect(dataHealthStateWord(0.9)).toBe('reduced');
+    expect(dataHealthStateWord(0.5)).toBe('low');
     expect(dataHealthText(0.924)).toBe('92%');
     expect(dataHealthText(0)).toBe('0%');
     expect(dataHealthText(null)).toBe('unknown');

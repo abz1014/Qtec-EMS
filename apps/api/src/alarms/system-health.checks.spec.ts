@@ -61,7 +61,11 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
   });
 
   it('a mature site with a meter that never reported: that meter is 0 %, not hidden', async () => {
-    const { checks } = make({ devices: ['m1', 'm2'], good: 120, firsts: { m1: at(-5000) } });
+    const { checks } = make({
+      devices: ['m1', 'm2'],
+      good: 120,
+      firsts: { m1: at(-5000) },
+    });
     expect(await checks.dataHealth('s', ['m1', 'm2'], now)).toEqual([
       { deviceId: 'm1', pct: 100 },
       { deviceId: 'm2', pct: 0 },

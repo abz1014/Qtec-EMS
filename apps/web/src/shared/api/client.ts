@@ -59,7 +59,7 @@ export interface DataHealth {
   pct: number | null;
   goodSlots: number;
   expectedSlots: number;
-  devices: { id: string; pct: number; lastGood: string | null; collecting?: boolean }[];
+  devices: { id: string; pct: number | null; lastGood: string | null; collecting?: boolean }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;
   /** Why pct is null (nodeId queries). */

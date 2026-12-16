@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useMeterRows } from '@/shared/live/useMeterState';
 import { useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { DataHealthPill, Pill, dataHealthText, dataHealthTone } from '@/design';
+import { DataHealthPill, Pill, dataHealthStateWord, dataHealthTone } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -134,12 +134,12 @@ export function DataHealthLive() {
   const q = useDataHealth();
   const pct = q.data?.pct;
   const ratio = pct === null || pct === undefined ? null : pct / 100;
-  const collecting = q.data?.collecting === true;
+  const state = { collecting: q.data?.collecting === true };
   return (
     <>
-      <DataHealthPill ratio={ratio} collecting={collecting} />
+      <DataHealthPill ratio={ratio} {...state} />
       <span role="status" className="sr-only">
-        Data collection status: {dataHealthText(ratio, collecting)}
+        Data health: {dataHealthStateWord(ratio, state)}
       </span>
     </>
   );

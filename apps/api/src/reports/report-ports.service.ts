@@ -173,7 +173,9 @@ export class ReportPortsService implements ReportDataPorts {
   ): Promise<AvailabilityRow[]> {
     return withQuerySignal(signal, async () => {
       const r = await this.health.summary({ siteId: q.siteId, from: q.from, to: q.to });
-      return r.devices.map((d) => ({ id: d.id, pct: d.pct, lastGood: d.lastGood }));
+      return r.devices
+        .filter((d): d is typeof d & { pct: number } => d.pct !== null)
+        .map((d) => ({ id: d.id, pct: d.pct, lastGood: d.lastGood }));
     });
   }
 

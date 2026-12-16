@@ -111,7 +111,7 @@ describe('data health e2e', () => {
     // a window that ends before any data was collected is "collecting", not 0 %
     const r = await get('/data-health?siteId=s2&from=2024-01-01T00:00:00Z&to=2024-01-01T01:00:00Z');
     expect(r.body).toMatchObject({ pct: null, collecting: true, goodSlots: 0, expectedSlots: 0 });
-    expect(r.body.devices[0]).toMatchObject({ lastGood: null, collecting: true });
+    expect(r.body.devices[0]).toMatchObject({ lastGood: null, pct: null, collecting: true });
   });
 
   it('nodeId: health over the node subtree, 404 unknown, null with reason when empty', async () => {

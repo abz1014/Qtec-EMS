@@ -39,13 +39,13 @@ export function buildDeviceStatus(
     today_kwh: number | null;
     today_complete: boolean;
   }>,
-  health: Array<{ id: string; pct: number; collecting?: boolean }>,
+  health: Array<{ id: string; pct: number | null }>,
   deviceIds: string[] | null,
   maxRows: number,
   now: Date,
 ): DeviceStatusData {
   const ov = new Map(overview.map((o) => [o.id, o]));
-  const hp = new Map(health.filter((h) => !h.collecting).map((h) => [h.id, h.pct]));
+  const hp = new Map(health.filter((h) => h.pct !== null).map((h) => [h.id, h.pct as number]));
   const all = devices
     .filter((d) => d.enabled && (deviceIds === null || deviceIds.includes(d.id)))
     .map<StatusRow>((d) => {

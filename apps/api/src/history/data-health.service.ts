@@ -8,8 +8,8 @@ export { minutesInRange };
 
 export interface DeviceHealthDto {
   id: string;
-  /** Percentage 0-100 rounded to 2 decimals. */
-  pct: number;
+  /** Percentage 0-100 rounded to 2 decimals; null while this meter is collecting (too little history). */
+  pct: number | null;
   /** Newest good minute in range (ISO UTC), or null. */
   lastGood: string | null;
   /** True when this meter has too little history to judge; it is left out of the totals. */
@@ -67,6 +67,8 @@ export class DataHealthService {
   }
 
   private async compute(q: DataHealthQuery): Promise<DataHealthDto> {
+    // The minute in progress has no row yet (it is written once the minute ends): never count it as missing.
+    const to = new Date(Math.floor(q.to.getTime() / 60_000) * 60_000);
     let siteId = q.siteId ?? null;
     let subtree: Set<string> | null = null;
     if (q.nodeId !== undefined) {
@@ -89,14 +91,14 @@ export class DataHealthService {
     const rows = await this.repo.dataHealth(
       counts.map((c) => c.device_id),
       q.from,
-      q.to,
+      to,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
     const firsts = new Map(
       (
         await this.repo.firstAnalogSamples(
           counts.map((c) => c.device_id),
-          q.to,
+          to,
         )
       ).map((f) => [f.device_id, f.first_bucket]),
     );
@@ -108,7 +110,7 @@ export class DataHealthService {
     const devices: DeviceHealthDto[] = counts.map((c) => {
       const row = byDevice.get(c.device_id);
       const g = row?.good_slots ?? 0;
-      const w = deviceWindow(q.from, q.to, firsts.get(c.device_id), siteFirst);
+      const w = deviceWindow(q.from, to, firsts.get(c.device_id), siteFirst);
       const e = c.tags * w.minutes;
       if (!w.collecting) {
         good += g;
@@ -117,7 +119,7 @@ export class DataHealthService {
       }
       return {
         id: c.device_id,
-        pct: e > 0 ? round2((100 * g) / e) : 0,
+        pct: w.collecting ? null : e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
       };

@@ -24,6 +24,8 @@ export interface FleetHealthData {
   meters: Array<{ id: string; name: string; kind: MeterStateKind; label: string }>;
   /** 24 h data health 0..100 over the meters in scope; null when it could not be measured. */
   healthPct: number | null;
+  /** True when healthPct is null only because the meters are still collecting data (under 10 minutes). */
+  healthCollecting: boolean;
 }
 
 /** Pure: meters online plus the 24 h data health of the same meters. */
@@ -31,7 +33,11 @@ export function buildFleetHealth(
   devices: Parameters<typeof buildDeviceStatus>[0],
   overview: Parameters<typeof buildDeviceStatus>[1],
   health:
-    | { pct: number | null; devices: Array<{ id: string; pct: number; collecting?: boolean }> }
+    | {
+        pct: number | null;
+        devices: Array<{ id: string; pct: number | null }>;
+        collecting?: boolean;
+      }
     | undefined,
   deviceIds: string[] | null,
   maxOffline: number,
@@ -39,16 +45,18 @@ export function buildFleetHealth(
 ): FleetHealthData {
   const s = buildDeviceStatus(devices, overview, health?.devices ?? [], deviceIds, 10_000, now);
   const down = s.rows.filter((r) => r.tone !== 'ok');
-  const scoped =
-    deviceIds === null
-      ? []
-      : (health?.devices ?? []).filter((d) => deviceIds.includes(d.id) && !d.collecting);
+  const inScope =
+    deviceIds === null ? [] : (health?.devices ?? []).filter((d) => deviceIds.includes(d.id));
+  const scoped = inScope.filter((d): d is typeof d & { pct: number } => d.pct !== null);
   const healthPct =
     deviceIds === null
       ? (health?.pct ?? null)
       : scoped.length
         ? scoped.reduce((a, d) => a + d.pct, 0) / scoped.length
         : null;
+  const healthCollecting =
+    healthPct === null &&
+    (deviceIds === null ? health?.collecting === true : inScope.length > 0 && scoped.length === 0);
   return {
     online: s.onlineCount,
     total: s.rows.length,
@@ -61,6 +69,7 @@ export function buildFleetHealth(
       label: r.status,
     })),
     healthPct,
+    healthCollecting,
   };
 }
 
@@ -110,7 +119,10 @@ function View({ data, ctx }: { data: FleetHealthData; ctx: GadgetContext<Options
         />
       </div>
       <div className="gx-mdi">
-        <DataHealthPill ratio={data.healthPct === null ? null : data.healthPct / 100} />
+        <DataHealthPill
+          ratio={data.healthPct === null ? null : data.healthPct / 100}
+          collecting={data.healthCollecting}
+        />
       </div>
       <ul className="gx-meters" aria-label="Meters">
         {data.meters.slice(0, LIST_MAX).map((m) => (
