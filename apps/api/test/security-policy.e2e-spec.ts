@@ -397,13 +397,22 @@ describe('password policy and persistent login throttle e2e', () => {
   });
 
   it('with password_history dropped, a password change is refused (fail closed) and the old password still works', async () => {
-    await pg.query('DROP TABLE app.password_history');
-    await makeUser('pp-nohist', 'viewer', PW_USER);
-    const token = cookieOf((await login('pp-nohist', PW_USER, nextIp())).res);
-    const r = await changePassword(token, PW_USER, 'No-History-Table-Pass-1');
-    expect(r.status).toBe(503);
-    expect(r.body.message).toMatch(/Could not check your password history/);
-    expect((await login('pp-nohist', PW_USER, nextIp())).status).toBe(200);
-    expect((await login('pp-nohist', 'No-History-Table-Pass-1', nextIp())).status).toBe(401);
+    // renamed (not dropped) so the table, its index and its rows come back untouched
+    await pg.query('ALTER TABLE app.password_history RENAME TO password_history_off');
+    try {
+      await makeUser('pp-nohist', 'viewer', PW_USER);
+      const token = cookieOf((await login('pp-nohist', PW_USER, nextIp())).res);
+      const r = await changePassword(token, PW_USER, 'No-History-Table-Pass-1');
+      expect(r.status).toBe(503);
+      expect(r.body.message).toMatch(/Could not check the password history/);
+      expect((await login('pp-nohist', PW_USER, nextIp())).status).toBe(200);
+      expect((await login('pp-nohist', 'No-History-Table-Pass-1', nextIp())).status).toBe(401);
+      const audit = await pg.query(
+        `SELECT detail FROM app.audit_event WHERE action = 'password_policy_rejected' ORDER BY id DESC LIMIT 1`,
+      );
+      expect(audit.rows[0]?.detail).toEqual({ reason: 'history_unavailable' });
+    } finally {
+      await pg.query('ALTER TABLE app.password_history_off RENAME TO password_history');
+    }
   });
 });

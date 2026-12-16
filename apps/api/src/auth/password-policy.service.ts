@@ -39,9 +39,11 @@ export class PasswordPolicyError extends BadRequestException {
 
 /** The 503 when the password history cannot be read: the change is refused (fail closed), nothing is saved. */
 export const HISTORY_UNAVAILABLE_MESSAGE =
-  'Could not check your password history. Try again in a minute; if it keeps happening, contact your administrator.';
+  'Could not check the password history. Try again in a minute; if it keeps happening, contact your administrator.';
 
 export class PasswordHistoryUnavailableError extends ServiceUnavailableException {
+  /** What the audit trail records (never the password), like PasswordPolicyError.reason. */
+  readonly reason = 'history_unavailable' as const;
   constructor() {
     super(HISTORY_UNAVAILABLE_MESSAGE);
   }
@@ -62,7 +64,7 @@ export interface PolicySubject {
 @Injectable()
 export class PasswordPolicyService {
   private readonly log = new Logger('PasswordPolicy');
-  private lastError = 0;
+  private readonly seen = new Map<string, { at: number; suppressed: number }>();
 
   constructor(
     private readonly settings: SystemSettingsService,
@@ -70,12 +72,21 @@ export class PasswordPolicyService {
     private readonly passwords: PasswordService,
   ) {}
 
+  /** Logs one line per kind+message per minute; repeats are counted and reported on the next line. */
   private fault(what: string, err: unknown): void {
+    const key = `${what}: ${(err as Error).message}`;
     const now = Date.now();
-    if (now - this.lastError >= ERROR_EVERY_MS) {
-      this.lastError = now;
-      this.log.error(`password history ${what} failed: ${(err as Error).message}`);
+    const seen = this.seen.get(key);
+    if (seen && now - seen.at < ERROR_EVERY_MS) {
+      seen.suppressed++;
+      return;
     }
+    const extra = seen && seen.suppressed > 0 ? ` (${seen.suppressed} similar suppressed)` : '';
+    this.seen.set(key, { at: now, suppressed: 0 });
+    if (this.seen.size > 50) {
+      for (const [k, v] of this.seen) if (now - v.at >= ERROR_EVERY_MS) this.seen.delete(k);
+    }
+    this.log.error(`password history ${what} failed: ${(err as Error).message}${extra}`);
   }
 
   /**

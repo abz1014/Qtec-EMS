@@ -5,7 +5,7 @@ import { errorText } from './errors';
 describe('errorText', () => {
   it('shows the API message for a refused password change (history could not be checked)', () => {
     const message =
-      'Could not check your password history. Try again in a minute; if it keeps happening, contact your administrator.';
+      'Could not check the password history. Try again in a minute; if it keeps happening, contact your administrator.';
     const e = new ApiError(503, { statusCode: 503, error: 'Service Unavailable', message }, 'x');
     expect(errorText(e)).toBe(message);
   });

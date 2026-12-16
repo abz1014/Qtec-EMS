@@ -104,6 +104,7 @@ describe('PasswordPolicyService', () => {
     expect(err).toBeInstanceOf(PasswordHistoryUnavailableError);
     expect((err as PasswordHistoryUnavailableError).getStatus()).toBe(503);
     expect((err as Error).message).toBe(HISTORY_UNAVAILABLE_MESSAGE);
+    expect((err as PasswordHistoryUnavailableError).reason).toBe('history_unavailable');
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain('connection lost');
     expect(logged[0]).not.toContain('New-Password-777');
@@ -125,5 +126,30 @@ describe('PasswordPolicyService', () => {
     const { svc, repo } = make({ history: 3 });
     repo.addPasswordHash.mockRejectedValue(new Error('no such table'));
     await expect(svc.remember('u', 'hash')).resolves.toBeUndefined();
+  });
+
+  it('throttles the log per kind and message: repeats are counted, a different error is logged at once', async () => {
+    const { svc, repo } = make({ history: 3 });
+    const logged: string[] = [];
+    jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation((m: unknown) => void logged.push(String(m)));
+    const current = await passwords.hash('Old-Password-666');
+    const subject = { id: 'u', passwordHash: current };
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    repo.recentPasswordHashes.mockRejectedValue(new Error('conn A'));
+    for (let i = 0; i < 3; i++) await svc.assertAllowed('New-Password-777', subject).catch(() => 0);
+    expect(logged).toHaveLength(1);
+    repo.recentPasswordHashes.mockRejectedValue(new Error('conn B'));
+    await svc.assertAllowed('New-Password-777', subject).catch(() => 0);
+    expect(logged).toHaveLength(2);
+    expect(logged[1]).toContain('conn B');
+    now += 61_000;
+    repo.recentPasswordHashes.mockRejectedValue(new Error('conn A'));
+    await svc.assertAllowed('New-Password-777', subject).catch(() => 0);
+    expect(logged).toHaveLength(3);
+    expect(logged[2]).toContain('(2 similar suppressed)');
+    jest.restoreAllMocks();
   });
 });
