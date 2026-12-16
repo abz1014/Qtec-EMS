@@ -13,7 +13,7 @@ import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
-import { MAX_HOUR_SPAN_MS } from '../history/dto';
+import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
@@ -21,6 +21,46 @@ import { computeCost, monthSegments, type CostHour, type MonthPeaks } from './co
 import { resolveCostDevices } from './cost.sources';
 
 export const COST_ENERGY_TAG = 'e_act_del';
+const HOUR_MS = 3_600_000;
+
+/** The part of an hour bucket the cost cares about (the fields of an energy bucket it reads). */
+export interface CostBucketInfo {
+  ts: string;
+  nGap: number;
+  nReset: number;
+  minutes: number;
+  expectedMinutes: number;
+  complete: boolean;
+}
+
+/**
+ * Whether an hour bucket belongs to the cost and whether its data is complete.
+ *
+ * The cost counts the whole hours whose start lies in [ceil(from), to) (see `energyIn` in cost.calc.ts).
+ * The energy SQL also returns the hour that holds `from` and clips its expected minutes to the window, so
+ * for a window that starts off the hour that bucket is never counted and would always look incomplete:
+ * it is skipped here. The hour that holds `to` is counted whole, but its expected minutes are clipped to
+ * `to`, so its completeness is judged against the whole hour instead. An hour still in progress at `now` is
+ * counted but never flagged.
+ */
+export function costBucketState(
+  b: CostBucketInfo,
+  from: number,
+  to: number,
+  now: number = Date.now(),
+): { counted: boolean; complete: boolean } {
+  const t = Date.parse(b.ts);
+  if (t < Math.ceil(from / HOUR_MS) * HOUR_MS || t >= to) return { counted: false, complete: true };
+  // the hour in progress is still being written (the minute data lags a few minutes): counted, never flagged,
+  // as `hoursIn` in cost.calc.ts does not call it missing either
+  if (t + HOUR_MS > now) return { counted: true, complete: true };
+  if (t + HOUR_MS <= to) return { counted: true, complete: b.complete };
+  const expected = Math.max(0, Math.min(60, Math.floor((now - t) / 60_000)));
+  return {
+    counted: true,
+    complete: b.nGap === 0 && b.nReset === 0 && b.minutes >= expected,
+  };
+}
 /** Demand keys in order of preference (meter demand register, its peak register, instantaneous power). */
 export const COST_DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
 const MAX_NODES = 50;
@@ -182,8 +222,8 @@ export class CostService {
   private async hourlyEnergy(deviceIds: string[], from: Date, to: Date, warnings: string[]) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
-      for (let s = from.getTime(); s < to.getTime(); s += MAX_HOUR_SPAN_MS) {
-        tasks.push({ deviceId, s, e: Math.min(s + MAX_HOUR_SPAN_MS, to.getTime()) });
+      for (const { s, e } of hourChunks(from.getTime(), to.getTime())) {
+        tasks.push({ deviceId, s, e });
       }
     }
     const results = await mapLimit(tasks, COST_CONCURRENCY, async (t) => {
@@ -216,6 +256,8 @@ export class CostService {
       }
       for (const w of r.warnings) warnings.push(w);
       for (const b of r.devices[0]?.series ?? []) {
+        const state = costBucketState(b, from.getTime(), to.getTime());
+        if (!state.counted) continue;
         if (b.energy !== null && r.devices[0]) withData.add(r.devices[0].deviceId);
         if (b.energy === null) {
           incomplete = true;
@@ -226,7 +268,7 @@ export class CostService {
         sums.set(t, (sums.get(t) ?? 0) + kwh);
         metersAt.set(t, (metersAt.get(t) ?? 0) + 1);
         hasEnergy = true;
-        if (!b.complete) incomplete = true;
+        if (!state.complete) incomplete = true;
       }
     });
     const hours: CostHour[] = [...sums]

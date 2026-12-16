@@ -28,7 +28,7 @@ import { formatIssues } from '../common/zod';
 import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
 import { AuthService } from './auth.service';
-import { PasswordPolicyError } from './password-policy.service';
+import { PasswordHistoryUnavailableError, PasswordPolicyError } from './password-policy.service';
 import { AuthedRequest, DEV_USER } from './auth.guard';
 
 @Controller('auth')
@@ -172,7 +172,7 @@ export class AuthController {
         req.headers['user-agent'] ?? null,
       );
     } catch (err) {
-      if (err instanceof PasswordPolicyError) {
+      if (err instanceof PasswordPolicyError || err instanceof PasswordHistoryUnavailableError) {
         await this.audit.record(req, {
           action: 'password_policy_rejected',
           targetType: 'user',

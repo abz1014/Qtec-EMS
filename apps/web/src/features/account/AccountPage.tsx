@@ -55,7 +55,7 @@ function ChangePassword() {
         </Field>
         <Field
           label="New password"
-          hint={`At least ${PASSWORD_MIN_LENGTH_FLOOR} characters`}
+          hint={`At least the length your administrator set (never under ${PASSWORD_MIN_LENGTH_FLOOR} characters)`}
           error={tooShort ? `Use at least ${PASSWORD_MIN_LENGTH_FLOOR} characters` : undefined}
         >
           <TextInput

@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -394,15 +393,11 @@ func TestSchemaParity(t *testing.T) {
 	_ = mrows.Close()
 
 	for _, tn := range tables {
-		p, m := append([]string(nil), pgCols[tn]...), append([]string(nil), msCols[tn]...)
-		if len(p) == 0 || len(m) == 0 {
-			t.Errorf("%s: missing (pg %d cols, mssql %d cols)", tn, len(p), len(m))
-			continue
+		if len(pgCols[tn]) == 0 || len(msCols[tn]) == 0 {
+			t.Errorf("%s: missing (pg %d cols, mssql %d cols)", tn, len(pgCols[tn]), len(msCols[tn]))
 		}
-		sort.Strings(p)
-		sort.Strings(m)
-		if strings.Join(p, ",") != strings.Join(m, ",") {
-			t.Errorf("%s: columns differ\n pg    %v\n mssql %v", tn, p, m)
-		}
+	}
+	for _, msg := range frozenParityDiff("dbo", pgCols, msCols) {
+		t.Error(msg)
 	}
 }
