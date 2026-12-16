@@ -129,7 +129,10 @@ describe('buildEnergyModel', () => {
     const m = model();
     expect(m.peak).toMatchObject({ ts: t0 + H, value: 3.5 });
     expect(m.daysWithData).toBe(1);
-    expect(m.avgPerDay).toBe(6.5);
+    // Data minutes: 14:00 has 60 (meter a), 15:00 has 30 (meter a; meter b has no value): 90 minutes = 0.0625 day.
+    // 6.5 kWh / 0.0625 day = 104 kWh per day, over "0.1 of 0.6 days" (midnight to 15:30 is 15.5 h = 0.65 day).
+    expect(m.avgPerDay).toBe(104);
+    expect(m.avgNote).toBe('data for 0.1 of 0.6 days');
   });
   it('flags partial, gap and reset buckets', () => {
     const m = model();

@@ -674,7 +674,7 @@
       },
       {
         "label": "Highest day",
-        "value": "-",
+        "value": "—",
         "unit": "kWh",
         "note": ""
       },
@@ -887,7 +887,7 @@
       },
       {
         "label": "Highest day",
-        "value": "-",
+        "value": "—",
         "unit": "kWh",
         "note": ""
       },
@@ -1089,10 +1089,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "3,000",
+        "label": "Average per hour",
+        "value": "125.0",
         "unit": "kWh",
-        "note": "data for 1 of 1 day"
+        "note": "data for 24 of 24 hours"
       },
       {
         "label": "Highest hour",

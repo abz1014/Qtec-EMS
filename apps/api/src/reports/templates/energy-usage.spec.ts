@@ -26,6 +26,8 @@ interface Case {
   period?: Golden['period'];
   now?: number;
   energy?: NodeEnergy;
+  /** The hour-grain answer the data hours come from (day and month cases); the day answer when absent. */
+  hourly?: NodeEnergy;
   expected: {
     doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
     view: {
@@ -45,7 +47,7 @@ interface Golden {
   site: { id: string; name: string };
   hierarchy: HierarchyResponse;
   energy: NodeEnergy;
-  period: { preset: string; from: string; to: string; rollup: 'day' };
+  period: { preset: string; from: string; to: string; rollup: 'hour' | 'day' | 'month' };
   factor: number;
   cost: CostTile & { total: number };
   generatedBy: string;
@@ -64,12 +66,14 @@ const GOLDEN_PARAMS = (c: Case): ReportParams =>
     sources: c.sources,
     from: (c.period ?? golden.period).from,
     to: (c.period ?? golden.period).to,
+    rollup: (c.period ?? golden.period).rollup,
   });
 
 const goldenPorts = (c: Case) =>
   fakePorts({
     hierarchy: golden.hierarchy,
     activeAnswer: c.energy ?? golden.energy,
+    ...(c.hourly ? { hourlyAnswer: c.hourly } : {}),
     now: c.now ?? golden.now,
     settings: { contractMdiKw: null, emissionFactorKgPerKwh: golden.factor },
     cost: { configured: true, total: golden.cost.total },
@@ -109,11 +113,16 @@ describe('Energy Usage template: parity with the page (golden)', () => {
         site: golden.site,
         scope,
         data: c.energy ?? golden.energy,
+        hourly: (c.hourly ?? c.energy ?? golden.energy).devices,
         from: Date.parse((c.period ?? golden.period).from),
         to: Date.parse((c.period ?? golden.period).to),
-        rollup: 'day',
+        rollup: (c.period ?? golden.period).rollup,
         buckets: reportWindow(
-          params({ from: (c.period ?? golden.period).from, to: (c.period ?? golden.period).to }),
+          params({
+            from: (c.period ?? golden.period).from,
+            to: (c.period ?? golden.period).to,
+            rollup: (c.period ?? golden.period).rollup,
+          }),
           c.now ?? golden.now,
         ).buckets,
         preset: 'custom',
@@ -323,19 +332,59 @@ describe('Energy Usage template: average per day (B-1)', () => {
       fakePorts({
         hierarchy: golden.hierarchy,
         activeAnswer: k.energy ?? golden.energy,
+        ...(k.hourly ? { hourlyAnswer: k.hourly } : {}),
         now: k.now ?? golden.now,
         settings: { contractMdiKw: null, emissionFactorKgPerKwh: null },
       }),
-      params({ sources: k.sources, from: k.period!.from, to: k.period!.to }),
+      params({
+        sources: k.sources,
+        from: k.period!.from,
+        to: k.period!.to,
+        rollup: k.period!.rollup,
+      }),
       new AbortController().signal,
     );
   const avg = (m: { kpis: { label: string; value: string; note?: string | null }[] }) =>
-    m.kpis.find((k) => k.label === 'Average per day')!;
+    m.kpis.find((k) => k.label.startsWith('Average per'))!;
+  const named = (n: string) => golden.cases.find((x) => x.name === n)!;
 
   it('is the total divided by the days with data, not by the buckets up to the last one', async () => {
     const m = await run(c);
     // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647 (the old figure was 4,941 / 20 = 247)
     expect(avg(m)).toMatchObject({ value: '1,647', note: 'data for 3 of 30 days' });
+  });
+
+  it('a two-day gap counts as data like its energy: 345.6 kWh over 4 days = 86.4, not over 2', async () => {
+    // day 5 holds 1,440 own + 2 x 1,440 gap minutes (3 days), day 8 holds 1,440: 4 days with data
+    const m = await run(named('average per day: two-day gap (gap time counts as data)'));
+    expect(avg(m)).toMatchObject({
+      label: 'Average per day',
+      value: '86',
+      note: 'data for 4 of 30 days',
+    });
+  });
+
+  it('an hour report is per hour: 140 kWh over 14 of 24 hours = 10.0', async () => {
+    const m = await run(named('average per hour: 14 of 24 hours'));
+    expect(avg(m)).toMatchObject({
+      label: 'Average per hour',
+      value: '10.0',
+      note: 'data for 14 of 24 hours',
+    });
+  });
+
+  it('a two-day gap at hour grain: 1 + 24 carried + 1 = 26 hours, 1,560 / 26 = 60.0', async () => {
+    const m = await run(named('average per hour: two-day gap at hour grain'));
+    expect(avg(m)).toMatchObject({ value: '60.0', note: 'data for 26 of 48 hours' });
+  });
+
+  it('a month report is per day: 4,100 / (31 + 10 days) = 100', async () => {
+    const m = await run(named('average per day: month grain (31 + 10 days of 61)'));
+    expect(avg(m)).toMatchObject({
+      label: 'Average per day',
+      value: '100',
+      note: 'data for 41 of 61 days',
+    });
   });
 
   it('shows a dash and the reason when there is no data', async () => {

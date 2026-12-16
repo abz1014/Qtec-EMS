@@ -3,13 +3,16 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
-  bucketDataMinutes,
+  bucketCapMinutes,
+  coveredMinutesByBucket,
+  dataMinutesPerBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
   type ReportSource,
 } from '@qtech-ems/contracts';
 import {
   PRESETS as ENERGY_PRESETS,
+  bucketKwh,
   bucketLabelLong,
   buildEnergyModel,
   customRange,
@@ -68,6 +71,8 @@ export const rollupAllowed = (range: Range | null, g: EnergyGrain) =>
 
 export interface BuildInput {
   data: NodeEnergy;
+  /** Hour-grain energy of the selected meters (day and month reports); the data hours come from it. */
+  hourly?: NodeEnergy['devices'];
   sources: readonly ResolvedSource[];
   siteId: string | null;
   siteName: string;
@@ -105,7 +110,29 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  const buckets = rows.map((r) => {
+  // Minutes with data per bucket (gap time counts as data, as in the total; see energyAverage.ts).
+  const rowStarts = rows.map((r) => r.ts);
+  const hourSource = rollup === 'hour' ? data.devices : i.hourly;
+  const dataMinutes = hourSource
+    ? coveredMinutesByBucket(
+        deviceIds.map((id) => {
+          const m = new Map<number, { value: number | null; minutes: number }>();
+          for (const d of hourSource)
+            if (d.deviceId === id && d.tagKey === REPORT_TAG)
+              for (const b of d.series)
+                m.set(Date.parse(b.ts), { value: bucketKwh(b, d.unit), minutes: b.minutes });
+          return m;
+        }),
+        rowStarts,
+        range.from,
+        range.to,
+        i.now,
+      )
+    : dataMinutesPerBucket(
+        deviceIds.map((d) => rows.map((r) => r.cells[d]!)),
+        bucketCapMinutes(rowStarts, range.from, range.to, i.now),
+      );
+  const buckets = rows.map((r, k) => {
     let flags = 0;
     const values = sources.map((s) => {
       let v: number | null = null;
@@ -119,8 +146,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
       }
       return v === null ? null : round3(v);
     });
-    const dataMinutes = bucketDataMinutes(deviceIds.map((d) => r.cells[d]!));
-    return { ts: toSiteIso(r.ts), values, flags, dataMinutes };
+    return { ts: toSiteIso(r.ts), values, flags, dataMinutes: dataMinutes[k]! };
   });
 
   const reportSources: ReportSource[] = sources.map((s) => {

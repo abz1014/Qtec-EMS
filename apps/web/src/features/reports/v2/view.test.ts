@@ -300,7 +300,7 @@ describe('Energy Usage average per day (B-1)', () => {
     ...over,
   });
   const avg = (d: EnergyUsageReportDoc) =>
-    energyView(d, { state: 'unset' }, null).kpis.find((k) => k.l === 'Average per day')!;
+    energyView(d, { state: 'unset' }, null).kpis.find((k) => k.l.startsWith('Average per'))!;
 
   it('4,941 kWh with data on 3 of 30 days is 1,647 per day (was 247), with the days it is based on', () => {
     // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647
@@ -337,8 +337,20 @@ describe('Energy Usage average per day (B-1)', () => {
     expect(k.n).toBe('no data in this period');
   });
 
-  it('is always per day, also for an hourly or monthly report', () => {
-    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'hour' })).l).toBe('Average per day');
+  it('an hourly report is per hour: 24 kWh over 24 data hours = 1.0 per hour, "data for 24 of 24 hours"', () => {
+    const d = doc([[1, 24, 1440]], 24, {
+      rollup: 'hour',
+      period: {
+        preset: 'custom',
+        label: 'Custom',
+        from: '2026-11-01T00:00:00+05:00',
+        to: '2026-11-02T00:00:00+05:00',
+      },
+    });
+    expect(avg(d)).toMatchObject({ l: 'Average per hour', v: '1.0', n: 'data for 24 of 24 hours' });
+  });
+
+  it('a monthly report stays per day', () => {
     expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'month' })).l).toBe('Average per day');
   });
 });

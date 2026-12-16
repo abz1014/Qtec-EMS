@@ -1,4 +1,9 @@
-import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
+import {
+  NODE_ENERGY_COUNTER_UNITS,
+  averageFromMinutes,
+  bucketCapMinutes,
+  dataMinutesPerBucket,
+} from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket, EnergyGrain } from '@/shared/api/types';
 import { fmtKwh, type Formatted } from '@/shared/lib/format';
 
@@ -230,7 +235,10 @@ export interface EnergyModel {
   meters: MeterTotal[];
   total: number | null;
   peak: { ts: number; value: number; label: string } | null;
+  /** kWh per day with data (the shared rule of `@qtech-ems/contracts` `averageFromMinutes`); null = no data. */
   avgPerDay: number | null;
+  /** "data for 3 of 30 days", or "no data in this period". */
+  avgNote: string;
   daysWithData: number;
   partialBuckets: number;
   flaggedBuckets: number;
@@ -329,6 +337,18 @@ export function buildEnergyModel(
     };
   });
 
+  // Hours with data over the selected meters (gap time counts as data, like its energy), on the whole axis.
+  const dataMinutes = dataMinutesPerBucket(
+    meters.map((mt) => rows.map((r) => r.cells[mt.id]!)),
+    bucketCapMinutes(
+      rows.map((r) => r.ts),
+      range.from,
+      range.to,
+      now,
+    ),
+  ).reduce((a, m) => a + m, 0);
+  const periodMinutes = Math.max(0, (Math.min(range.to, now) - range.from) / 60_000);
+
   if (opts.trim !== false) {
     const hasData = (r: Row) => meters.some((m) => r.cells[m.id]!.value !== null);
     const first = rows.findIndex(hasData);
@@ -393,6 +413,7 @@ export function buildEnergyModel(
       peak = { ts: r.ts, value: r.total, label: r.longLabel };
   }
 
+  const avg = averageFromMinutes(grand, dataMinutes, periodMinutes, 'day');
   const days = new Set(rows.filter((r) => r.total !== null).map((r) => startOfSiteDay(r.ts)));
   return {
     grain,
@@ -401,7 +422,8 @@ export function buildEnergyModel(
     meters: meterTotals,
     total: grand,
     peak,
-    avgPerDay: grand !== null && days.size > 0 ? grand / days.size : null,
+    avgPerDay: avg.value,
+    avgNote: avg.text,
     daysWithData: days.size,
     partialBuckets: rows.filter((r) => r.partial).length,
     flaggedBuckets: rows.filter((r) => r.gap || r.reset).length,

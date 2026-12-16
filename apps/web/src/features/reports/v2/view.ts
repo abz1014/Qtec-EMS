@@ -155,8 +155,8 @@ export function energyView(
   const factor = factorKgPerKwh ?? doc.emissionFactorKgPerKwh ?? null;
   const kpis: ReportKpi[] = [
     { l: 'Total energy', v: kwhText(total), u: 'kWh' },
-    { l: 'Average per day', v: kwhText(avg.value), u: 'kWh', n: avg.text },
-    { l: `Highest ${unitWord}`, v: peak ? kwhText(peak.v) : '-', u: 'kWh', n: peak?.label ?? '' },
+    { l: avg.label, v: kwhText(avg.value, avg.per === 'hour' ? 1 : 0), u: 'kWh', n: avg.text },
+    { l: `Highest ${unitWord}`, v: peak ? kwhText(peak.v) : '\u2014', u: 'kWh', n: peak?.label ?? '' },
     cost.state === 'value'
       ? { l: 'Energy cost', v: kwhText(cost.total), u: 'PKR', n: cost.note }
       : {

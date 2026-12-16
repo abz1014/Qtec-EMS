@@ -11,18 +11,37 @@ const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
 /**
- * B-1: Energy Usage "average per day" against the real database. One meter counts 60 Wh every minute, but only on
- * three site days of November 2026 (the 5th, 12th and 20th; readings every minute from 00:00 to 23:59). The other
- * 27 days have no readings. The counter carries on from where it stopped, so nothing is hidden in the jumps.
- * Hand check: a day has 1,439 minute-to-minute steps of 60 Wh = 86.34 kWh, three days = 259.02 kWh (the service's
- * own total, shown as 259, is the figure compared with). Average = total / 3 days = 86, shown with "data for 3 of
- * 30 days". The old rule divided by the 20 buckets up to the last reading and would show 13.
+ * B-1: Energy Usage average on the real database. Every meter counts 60 Wh a minute (86.4 kWh a day) while it
+ * reads. A gap interval (the first reading after silence) carries the whole gap's energy and minutes, so gap time
+ * counts as covered, like its energy (OD-03). All hand figures below follow from "a reading every minute".
+ *
+ *  d-part   readings 00:00 to 11:59 on 3 Nov only. 719 one-minute steps = 719 min = 11.98 h = 0.4993 day
+ *           ("0.5 of 30 days"); 719 x 60 Wh = 43.14 kWh; 43.14 / 0.4993 = 86.4 per day.
+ *  d-night  readings 06:00 to 17:59 on 10 and 11 Nov, none overnight, the counter flat overnight (0 Wh). Steps:
+ *           719 + overnight gap 721 (17:59 to 06:00) + 719 = 2,159 min = 1.4993 days ("1.5 of 30 days");
+ *           energy 2 x 719 x 60 = 86.28 kWh; 86.28 / 1.4993 = 57.5 per day.
+ *  d-miss   a full day on 15 Nov and one on 18 Nov, no readings between. The first reading on the 18th makes a gap
+ *           interval from 23:59 on the 15th, 2,881 min (the whole silent time) that counts as covered, with the
+ *           counter's rise as its energy: 1,439 + 2,881 + 1,439 = 5,759 min = 3.9993 days ("4 of 30 days");
+ *           energy 5,759 x 60 = 345.54 kWh; 345.54 / 3.9993 = 86.4 per day.
+ *  d-h1/h2  one meter reads the first half of 20 Nov (00:00 to 11:59), the other the second half (12:00 to 23:59):
+ *           719 + 719 = 1,438 min of different hours = 0.9986 day ("1 of 30 days"), energy 86.28 kWh, 86.4 per day;
+ *           the largest-meter rule would give half a day.
+ * Hour, day and month reports of the same period must show the same days (hours / 24).
  */
-describe('Energy Usage average per day on PostgreSQL (B-1)', () => {
+describe('Energy Usage average on PostgreSQL (B-1)', () => {
   let fixture: Fixture;
   let app: NestFastifyApplication;
   let token = '';
   const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
+  const METERS = ['d-part', 'd-night', 'd-miss', 'd-h1', 'd-h2', 'd-none'];
+
+  /** `count` one-minute readings from `start` (site time), the counter rising 60 Wh a minute from `base`. */
+  const readings = (dev: string, start: string, count: number, base: number): string =>
+    `INSERT INTO counter_reading (time, tag_id, value, quality)
+     SELECT TIMESTAMPTZ '${start}' + i * INTERVAL '1 minute', t.id, ${base} + 60 * i, 0
+       FROM generate_series(0, ${count - 1}) AS i
+       JOIN tag t ON t.device_id = '${dev}' AND t.key = 'e_act_del'`;
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -32,22 +51,30 @@ describe('Energy Usage average per day on PostgreSQL (B-1)', () => {
       await pg.query(
         `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
       );
-      await pg.query(
-        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
-         VALUES ('d-avg', 's1', 'Average meter', 'generic', 90, 'tcp1', true)`,
-      );
-      await pg.query(
-        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('d-avg', 'e_act_del', 'Wh', true)`,
-      );
-      // site days 5, 12 and 20 of November 2026 (Pakistan time = UTC+5): day n starts at 2026-10-31T19:00Z + (n-1) days
-      await pg.query(
-        `INSERT INTO counter_reading (time, tag_id, value, quality)
-         SELECT TIMESTAMPTZ '2026-10-31T19:00:00Z' + (d.n - 1) * INTERVAL '1 day' + i * INTERVAL '1 minute', t.id,
-                1000000 + 60 * (i + 1440 * d.k), 0
-           FROM generate_series(0, 1439) AS i
-           CROSS JOIN (VALUES (5, 0), (12, 1), (20, 2)) AS d(n, k)
-           JOIN tag t ON t.device_id = 'd-avg' AND t.key = 'e_act_del'`,
-      );
+      for (const [k, id] of METERS.entries()) {
+        await pg.query(
+          `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+           VALUES ($1, 's1', $1, 'generic', $2, 'tcp1', true)`,
+          [id, 90 + k],
+        );
+        await pg.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'e_act_del', 'Wh', true)`,
+          [id],
+        );
+      }
+      const T = (d: string, hhmm: string) => `2026-11-${d}T${hhmm}:00+05:00`;
+      const q = [
+        readings('d-part', T('03', '00:00'), 720, 1_000_000),
+        readings('d-night', T('10', '06:00'), 720, 2_000_000),
+        // the counter stays flat overnight: the first reading of the 11th equals the last of the 10th
+        readings('d-night', T('11', '06:00'), 720, 2_000_000 + 60 * 719),
+        readings('d-miss', T('15', '00:00'), 1440, 3_000_000),
+        // the counter keeps rising through the three silent days (60 Wh a minute for 4,320 minutes)
+        readings('d-miss', T('18', '00:00'), 1440, 3_000_000 + 60 * 4320),
+        readings('d-h1', T('20', '00:00'), 720, 4_000_000),
+        readings('d-h2', T('20', '12:00'), 720, 5_000_000),
+      ];
+      for (const sql of q) await pg.query(sql);
       await pg.query(
         `SELECT ems_compute_energy('2026-10-30T00:00:00Z'::timestamptz, '2026-12-02T00:00:00Z'::timestamptz)`,
       );
@@ -99,14 +126,13 @@ describe('Energy Usage average per day on PostgreSQL (B-1)', () => {
         siteId: 's1',
         nodes: [
           { id: 'plant', parentId: null, kind: 'site', name: 'Plant' },
-          {
-            id: 'm-avg',
+          ...METERS.map((id) => ({
+            id: `n-${id}`,
             parentId: 'plant',
             kind: 'meter',
-            name: 'Average meter',
-            deviceId: 'd-avg',
-            isTotal: true,
-          },
+            name: id,
+            deviceId: id,
+          })),
         ],
       }),
     });
@@ -118,7 +144,8 @@ describe('Energy Usage average per day on PostgreSQL (B-1)', () => {
     await fixture?.drop();
   });
 
-  const preview = async (from: string, to: string) => {
+  type Kpis = { kpis: { label: string; value: string; note?: string }[] };
+  const preview = async (devices: string[], rollup: string, from: string, to: string) => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/reports/preview',
@@ -129,37 +156,105 @@ describe('Energy Usage average per day on PostgreSQL (B-1)', () => {
       },
       payload: JSON.stringify({
         template: 'energy_usage',
-        sources: [],
+        sources: devices.map((id) => ({ kind: 'device', id })),
         period: 'custom',
         from,
         to,
-        rollup: 'day',
+        rollup,
       }),
     });
     expect(res.statusCode).toBe(200);
-    return res.json() as { kpis: { label: string; value: string; note?: string }[] };
+    return res.json() as Kpis;
   };
-  const kpi = (m: { kpis: { label: string; value: string; note?: string }[] }, label: string) =>
-    m.kpis.find((k) => k.label === label)!;
+  const kpi = (m: Kpis, start: string) => m.kpis.find((k) => k.label.startsWith(start))!;
+  /** "data for 0.5 of 4 days" -> [0.5, 4] */
+  const nums = (note: string) => [...note.matchAll(/[\d.]+/g)].map((x) => Number(x[0]));
 
-  it('three days with data in a 30-day month: the average is the total over 3 days, not over the days up to the last reading', async () => {
-    const m = await preview('2026-11-01T00:00:00+05:00', '2026-12-01T00:00:00+05:00');
-    const total = Number(kpi(m, 'Total energy').value.replace(/,/g, ''));
-    // 3 days x 1,439 steps x 60 Wh = 258.66 kWh -> 259 shown
-    expect(total).toBe(259);
-    const avg = kpi(m, 'Average per day');
-    expect(avg.label).toBe('Average per day');
-    expect(avg.note).toBe('data for 3 of 30 days');
-    // old rule: 258.66 / 20 buckets = 12.9 (13); new rule: 258.66 / 3 = 86.2 (86)
-    expect(avg.value).toBe('86');
+  const CASES: [
+    name: string,
+    devices: string[],
+    from: string,
+    to: string,
+    days: string,
+    perDay: string,
+  ][] = [
+    // name, meters, a short window around the data, days shown at day grain, kWh per day
+    [
+      'a part day (12 h)',
+      ['d-part'],
+      '2026-11-02T00:00:00+05:00',
+      '2026-11-05T00:00:00+05:00',
+      '0.5',
+      '86',
+    ],
+    [
+      '06-18 with no readings overnight, counter flat',
+      ['d-night'],
+      '2026-11-10T00:00:00+05:00',
+      '2026-11-13T00:00:00+05:00',
+      '1.5',
+      '58',
+    ],
+    [
+      'a meter with no readings for two days between full days',
+      ['d-miss'],
+      '2026-11-14T00:00:00+05:00',
+      '2026-11-20T00:00:00+05:00',
+      '4',
+      '86',
+    ],
+    [
+      'two meters on different halves of one day',
+      ['d-h1', 'd-h2'],
+      '2026-11-19T00:00:00+05:00',
+      '2026-11-22T00:00:00+05:00',
+      '1',
+      '86',
+    ],
+  ];
+
+  it.each(CASES)(
+    '%s: day, hour and month reports show the same days',
+    async (_n, devices, from, to, days, perDay) => {
+      const periodDays = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+      const day = await preview(devices, 'day', from, to);
+      expect(kpi(day, 'Average').label).toBe('Average per day');
+      expect(kpi(day, 'Average').note).toBe(`data for ${days} of ${periodDays} days`);
+      expect(kpi(day, 'Average').value).toBe(perDay);
+      const month = await preview(devices, 'month', from, to);
+      expect(kpi(month, 'Average').note).toBe(kpi(day, 'Average').note);
+      expect(kpi(month, 'Average').value).toBe(perDay);
+      const hour = await preview(devices, 'hour', from, to);
+      expect(kpi(hour, 'Average').label).toBe('Average per hour');
+      // the same time as hours: days x 24 (12 h for 0.5 day, 36 h for 1.5 days)
+      const [dataHours, periodHours] = nums(kpi(hour, 'Average').note!);
+      expect(periodHours).toBe(periodDays * 24);
+      expect(Math.abs(dataHours! - Number(days) * 24)).toBeLessThanOrEqual(0.5);
+      // 86.4 kWh a day is 3.6 kWh an hour (57.5 a day is 2.4)
+      expect(Number(kpi(hour, 'Average').value)).toBeCloseTo(Number(perDay) / 24, 0);
+    },
+  );
+
+  it('the gap meter over the whole month: the two silent days count, 4 of 30 days, 345.54 kWh over 3.9993 days', async () => {
+    const m = await preview(
+      ['d-miss'],
+      'day',
+      '2026-11-01T00:00:00+05:00',
+      '2026-12-01T00:00:00+05:00',
+    );
+    expect(kpi(m, 'Total energy').value).toBe('346');
+    expect(kpi(m, 'Average')).toMatchObject({ value: '86', note: 'data for 4 of 30 days' });
   });
 
   it('a period with no readings has no total and a dash for the average', async () => {
-    const m = await preview('2026-11-22T00:00:00+05:00', '2026-11-29T00:00:00+05:00');
+    const m = await preview(
+      ['d-none'],
+      'day',
+      '2026-11-22T00:00:00+05:00',
+      '2026-11-29T00:00:00+05:00',
+    );
     expect(kpi(m, 'Total energy').value).toBe('\u2014');
-    expect(kpi(m, 'Average per day')).toMatchObject({
-      value: '\u2014',
-      note: 'no data in this period',
-    });
+    expect(kpi(m, 'Average')).toMatchObject({ value: '\u2014', note: 'no data in this period' });
+    expect(kpi(m, 'Highest').value).toBe('\u2014');
   });
 });

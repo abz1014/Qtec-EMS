@@ -1,13 +1,13 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import type { CostResponse, EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import type { CostResponse, EnergyUsageReportDoc, NodeEnergy } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import {
   buildEnergyUsageReport,
   REPORT_TAG,
   type ReportPreset,
 } from '@/features/reports/energy-usage/model';
-import { request } from '@/shared/api/client';
+import { api, request } from '@/shared/api/client';
 import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import {
@@ -98,6 +98,15 @@ export function costQuery(
   return { nodeIds, from, to };
 }
 
+/** The hour-grain windows (at most 60 days each) of a run for the given meters; none for an hour report. */
+function hourlyWindows(run: RunParams | null, ids: string[]) {
+  if (!run || run.rollup === 'hour' || ids.length === 0) return [];
+  const out: { ids: string[]; from: string; to: string }[] = [];
+  for (let a = run.from; a < run.to; a += 60 * 86_400_000)
+    out.push({ ids, from: toSiteIso(a), to: toSiteIso(Math.min(run.to, a + 60 * 86_400_000)) });
+  return out;
+}
+
 export type EnergyReportState =
   | { state: 'loading' }
   | { state: 'error'; retry: () => void }
@@ -130,19 +139,56 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
         }
       : null,
   );
+  const selection = useMemo(() => {
+    if (!run || !hier.index) return null;
+    if (run.selection.length > 0) return pruneNested(run.selection, hier.index);
+    return hier.index.root ? [hier.index.root.id] : [];
+  }, [run, hier.index]);
+
+  // Day and month reports read the selected meters' hour-grain energy too, in windows the service allows (60 days),
+  // because the data hours are counted per hour (energyAverage.ts). An hour report already has them.
+  const hourlyIds = useMemo(() => {
+    if (!run || run.rollup === 'hour' || !hier.index || !selection || !q.data) return [];
+    const have = new Set(
+      q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
+    );
+    const ids = resolveSources(selection, hier.index, {
+      unassigned: hier.data?.unassigned,
+    }).flatMap((s) => s.deviceIds);
+    return [...new Set(ids)].filter((id) => have.has(id)).sort();
+  }, [run, hier.index, hier.data, selection, q.data]);
+  const hourly = useQueries({
+    queries: hourlyWindows(run, hourlyIds).map((w) => ({
+      queryKey: ['node-energy', 'report-hourly', w] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.nodeEnergy(
+          { deviceId: w.ids, tagKey: REPORT_TAG, from: w.from, to: w.to, grain: 'hour' },
+          signal,
+        ),
+    })),
+  });
+  const hourlyPending = hourly.some((h) => h.isPending);
+  const hourlyDevices = useMemo(() => {
+    if (hourlyIds.length === 0 || hourly.length === 0 || hourly.some((h) => !h.data))
+      return undefined;
+    const merged = new Map<string, NodeEnergy['devices'][number]>();
+    for (const h of hourly)
+      for (const d of h.data!.devices) {
+        const m = merged.get(d.deviceId);
+        merged.set(d.deviceId, m ? { ...m, series: [...m.series, ...d.series] } : d);
+      }
+    return [...merged.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hourlyIds, ...hourly.map((h) => h.data)]);
+
   const ready =
     !!run &&
     !!q.data &&
     !q.isPlaceholderData &&
     !q.isFetching &&
     !!hier.data &&
-    !settings.isPending;
-
-  const selection = useMemo(() => {
-    if (!run || !hier.index) return null;
-    if (run.selection.length > 0) return pruneNested(run.selection, hier.index);
-    return hier.index.root ? [hier.index.root.id] : [];
-  }, [run, hier.index]);
+    !settings.isPending &&
+    !hourlyPending;
 
   const cost = useReportCost(
     ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
@@ -153,6 +199,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     const sources = resolveSources(selection, hier.index, { unassigned: hier.data?.unassigned });
     const built = buildEnergyUsageReport({
       data: q.data,
+      ...(hourlyDevices ? { hourly: hourlyDevices } : {}),
       sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
@@ -174,7 +221,18 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       };
     }
     return built;
-  }, [ready, run, q.data, hier.index, hier.data, selection, siteId, site, settings.data]);
+  }, [
+    ready,
+    run,
+    q.data,
+    hourlyDevices,
+    hier.index,
+    hier.data,
+    selection,
+    siteId,
+    site,
+    settings.data,
+  ]);
 
   const factor = settings.data?.emissionFactorKgPerKwh ?? null;
   // Checked on what was ticked, before the ancestor-wins pruning, so a selection that overlaps says so.

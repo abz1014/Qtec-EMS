@@ -21,6 +21,8 @@ interface GoldenCase {
   period?: Golden['period'];
   now?: number;
   energy?: NodeEnergy;
+  /** The hour-grain answer the data hours come from (day and month cases); the day answer when absent. */
+  hourly?: NodeEnergy;
   expected: {
     doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
     view: {
@@ -71,6 +73,7 @@ function webResult(g: Golden, c: GoldenCase) {
   const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
   const doc = buildEnergyUsageReport({
     data: c.energy ?? g.energy,
+    hourly: (c.hourly ?? c.energy ?? g.energy).devices,
     sources,
     siteId: g.site.id,
     siteName: g.site.name,
@@ -136,10 +139,15 @@ describe('Energy Usage parity with the server template (golden)', () => {
       'unplaced device',
       'average per day: data on 3 of 30 days',
       'average per day: empty first week',
-      'average per day: empty middle day',
+      'average per day: empty middle day (the gap before it covers it)',
       'average per day: part day of 12 hours',
       'average per day: no data',
       'average per day: two meters, an hour counts when one has data',
+      'average per day: two-day gap (gap time counts as data)',
+      'average per hour: 14 of 24 hours',
+      'average per hour: two-day gap at hour grain',
+      'average per day: month grain (31 + 10 days of 61)',
+      'average per day: two meters cover different halves of one day (union of hours)',
     ]);
   });
 

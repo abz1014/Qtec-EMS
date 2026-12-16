@@ -14,12 +14,15 @@ import {
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
   averagePerDay,
-  bucketDataMinutes,
+  bucketCapMinutes,
+  coveredMinutesByBucket,
+  dataMinutesPerBucket,
   siteParts,
   toSiteIso,
   type EnergyBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
+  type NodeEnergyDevice,
   type ReportModel,
   type ReportParams,
   type ReportRollup,
@@ -97,6 +100,8 @@ export interface EnergyUsageInput {
   site: { id: string | null; name: string };
   scope: Scope;
   data: NodeEnergy;
+  /** Hour-grain energy of the selected meters (day and month reports); the data hours come from it. */
+  hourly?: NodeEnergyDevice[];
   from: number;
   to: number;
   rollup: ReportRollup;
@@ -168,7 +173,29 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  const buckets = rows.map((r) => {
+  // Minutes with data per bucket (gap time counts as data, as in the total; see energyAverage.ts).
+  const hourSource = rollup === 'hour' ? data.devices : i.hourly;
+  const rowStarts = rows.map((r) => r.ts);
+  const dataMinutes = hourSource
+    ? coveredMinutesByBucket(
+        deviceIds.map((id) => {
+          const m = new Map<number, { value: number | null; minutes: number }>();
+          for (const d of hourSource)
+            if (d.deviceId === id && d.tagKey === ENERGY_TAG)
+              for (const b of d.series)
+                m.set(Date.parse(b.ts), { value: bucketValue(b, d.unit), minutes: b.minutes });
+          return m;
+        }),
+        rowStarts,
+        i.from,
+        i.to,
+        i.now,
+      )
+    : dataMinutesPerBucket(
+        deviceIds.map((d) => rows.map((r) => r.cells.get(d)!)),
+        bucketCapMinutes(rowStarts, i.from, i.to, i.now),
+      );
+  const buckets = rows.map((r, k) => {
     let flags = 0;
     const values = sources.map((s) => {
       let v: number | null = null;
@@ -182,8 +209,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       }
       return v === null ? null : round(v, 3);
     });
-    const dataMinutes = bucketDataMinutes(deviceIds.map((d) => r.cells.get(d)!));
-    return { ts: toSiteIso(r.ts), values, flags, dataMinutes };
+    return { ts: toSiteIso(r.ts), values, flags, dataMinutes: dataMinutes[k]! };
   });
 
   const reportSources: ReportSource[] = sources.map((s) => {
@@ -331,14 +357,14 @@ export function energyModelOf(
   const kpis: ReportModel['kpis'] = [
     { label: 'Total energy', value: numText(total), unit: 'kWh' },
     {
-      label: 'Average per day',
-      value: numText(avg.value),
+      label: avg.label,
+      value: numText(avg.value, avg.per === 'hour' ? 1 : 0),
       unit: 'kWh',
       note: avg.text,
     },
     {
       label: `Highest ${grain}`,
-      value: peak ? numText(peak.v) : '-',
+      value: peak ? numText(peak.v) : '\u2014',
       unit: 'kWh',
       note: peak?.label ?? '',
     },
@@ -448,6 +474,47 @@ async function costTile(
   }
 }
 
+/** The energy service allows 62 days at hour grain: longer periods are read in windows of 60 days. */
+const HOURLY_WINDOW_MS = 60 * DAY;
+
+/**
+ * The selected meters' hour-grain energy over the period (the report's data hours, `energyAverage.ts`), one
+ * meter at a time and in windows of 60 days. A meter without a kWh counter has no series.
+ */
+async function hourlyEnergy(
+  ports: ReportDataPorts,
+  siteId: string,
+  deviceIds: string[],
+  from: number,
+  to: number,
+  signal: AbortSignal,
+): Promise<NodeEnergyDevice[]> {
+  const out: NodeEnergyDevice[] = [];
+  for (const deviceId of deviceIds) {
+    const series: NodeEnergyDevice['series'] = [];
+    let first: NodeEnergyDevice | null = null;
+    for (let a = from; a < to; a += HOURLY_WINDOW_MS) {
+      const r = await abortable(signal, () =>
+        ports.deviceEnergy(
+          {
+            siteId,
+            deviceId,
+            from: new Date(a),
+            to: new Date(Math.min(to, a + HOURLY_WINDOW_MS)),
+            grain: 'hour',
+          },
+          signal,
+        ),
+      );
+      if (!r.device) continue;
+      first ??= r.device;
+      series.push(...r.device.series);
+    }
+    if (first) out.push({ ...first, series });
+  }
+  return out;
+}
+
 export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
   return {
     id: 'energy_usage',
@@ -480,10 +547,22 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         costTile(ports, scope, win.from, win.to, signal),
       ]);
       throwIfAborted(signal);
+      const hourly =
+        win.grain === 'hour'
+          ? undefined
+          : await hourlyEnergy(
+              ports,
+              site.siteId,
+              [...new Set(scope.sources.flatMap((s) => s.deviceIds))],
+              win.from,
+              win.to,
+              signal,
+            );
       const input: EnergyUsageInput = {
         site: { id: site.siteId, name: site.siteName },
         scope,
         data,
+        ...(hourly ? { hourly } : {}),
         from: win.from,
         to: win.to,
         rollup: win.grain,

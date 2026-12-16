@@ -476,6 +476,7 @@ export function EnergyPage() {
                 label="Average per day"
                 value={avgPerDay === null ? 'No data' : avg.text}
                 unit={avgPerDay === null ? undefined : avg.unit}
+                note={model.avgNote}
               />
               <Tile
                 label="Largest share"

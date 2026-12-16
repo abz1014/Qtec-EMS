@@ -112,27 +112,30 @@ export type DayValue = number | null | { wh: number; partial: true };
 
 export function dayBucket(dayStart: number, v: DayValue): EnergyBucket {
   const ts = new Date(dayStart).toISOString();
+  // A day still running holds only the minutes up to `NOW` (the service clips expected minutes to now).
+  const expected = Math.max(0, Math.min(1440, Math.round((NOW - dayStart) / 60_000)));
   if (v === null)
     return {
       ts,
       energy: null,
       nOk: 0,
-      nGap: 1440,
+      nGap: expected,
       nReset: 0,
       minutes: 0,
-      expectedMinutes: 1440,
+      expectedMinutes: expected,
       complete: false,
     };
   const wh = typeof v === 'number' ? v : v.wh;
   const partial = typeof v !== 'number';
+  const covered = partial ? expected - 60 : expected;
   return {
     ts,
     energy: String(wh),
-    nOk: partial ? 1380 : 1440,
+    nOk: covered,
     nGap: partial ? 60 : 0,
     nReset: 0,
-    minutes: partial ? 1380 : 1440,
-    expectedMinutes: 1440,
+    minutes: covered,
+    expectedMinutes: expected,
     complete: !partial,
   };
 }
@@ -264,6 +267,8 @@ export interface FakePortsOpts {
   now?: number;
   /** The energy answers to use as they are (the golden), instead of building them from counters. */
   activeAnswer?: NodeEnergy;
+  /** The hour-grain energy `deviceEnergy` answers from (the golden's); default: the same answer as `activeAnswer`. */
+  hourlyAnswer?: NodeEnergy;
 }
 
 export type FakePorts = ReportDataPorts & {
@@ -296,7 +301,14 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
       rec('hierarchy', signal);
       return Promise.resolve(snap);
     },
-    deviceEnergy: unexpected('deviceEnergy'),
+    deviceEnergy: (q, signal) => {
+      rec('deviceEnergy', signal);
+      const all = o.hourlyAnswer ?? o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH);
+      return Promise.resolve({
+        device: all.devices.find((d) => d.deviceId === q.deviceId) ?? null,
+        warnings: [],
+      });
+    },
     availability: unexpected('availability'),
     liveStatus: unexpected('liveStatus'),
     alarmPage: unexpected('alarmPage'),
