@@ -217,3 +217,4 @@ jobs:
           if ((Get-ChildItem $bk -Filter *.dump).Count -lt 1) { throw 'local backup missing after failed copy' }
           .\db\tests\test-install-nightly-backup.ps1
           if (Get-ScheduledTask -TaskName QtecEMS-DB-Backup -ErrorAction SilentlyContinue) { throw '-WhatIf registered a task' }
+          exit 0   # the step exit code would otherwise be the 3 left by the expected-failure check above
