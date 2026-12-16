@@ -72,11 +72,14 @@ async function build(
     // a meter retired before the period (a dated retirement) is out of scope, never listed as missing (OD-11)
     const coverage = buildCoverage(
       ids
-        .filter((id) => !snap.retiredBefore?.includes(id))
+        // map first, filter after: `k` must stay the index of the id in `ids`, which is the order of `results`
         .map((id, k) => ({
+          id,
           name: snap.devices.find((d) => d.id === id)?.name ?? id,
           hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
-        })),
+        }))
+        .filter((m) => !snap.retiredBefore?.includes(m.id))
+        .map(({ name, hasData }) => ({ name, hasData })),
     );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);
