@@ -1,5 +1,7 @@
 # Decisions log
+
 One line per decision, oldest first. Add a line whenever a decision is made. Sources for the first entries: the orchestrator's system overview and status board (decisions section) and `docs/redesign/deviations.md` (Approved rows). Entries dated 2026-12-02 are the Phase A defaults accepted together. "orchestrator" means the lead AI agent decided within the owner's delegation.
+
 | Date | Decision | Reason | Who decided |
 |---|---|---|---|
 | 2026-12-01 | Phase 2a plan approved (tasks T0 to T22) and the build started | Agreed scope before building | owner |
