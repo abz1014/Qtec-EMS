@@ -29,9 +29,12 @@ export class SystemHealthChecks {
     if (deviceIds.length === 0) return [];
     const to = new Date(Math.floor(now / MINUTE_MS) * MINUTE_MS);
     const from = new Date(to.getTime() - windowMin * MINUTE_MS);
-    const [tags, health, firstRows, collector] = await Promise.all([
-      this.history.analogTagCounts(siteId),
-      this.history.dataHealth([...deviceIds], from, to),
+    const tags = await this.history.analogTagCounts(siteId);
+    const starts = new Map(
+      tags.flatMap((t) => (t.enabled_at ? [[t.device_id, t.enabled_at] as const] : [])),
+    );
+    const [health, firstRows, collector] = await Promise.all([
+      this.history.dataHealth([...deviceIds], from, to, starts),
       this.history.firstAnalogSamples([...deviceIds], to),
       this.history.collectorStatus(),
     ]);

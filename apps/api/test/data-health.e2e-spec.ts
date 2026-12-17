@@ -310,6 +310,24 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
          FROM generate_series(40, 3000) AS i
          CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'dev-g2') t`,
     );
+    // g3: a meter with a long history that was switched off and back on 30 minutes ago (enabled_at is newer than its data)
+    await c.query(`INSERT INTO site (id, name) VALUES ('g3', 'g3')`);
+    await c.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('dev-g3', 'g3', 'g3', 'generic', 52, 'tcp1', true)`,
+    );
+    await c.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('dev-g3', 'p', 'W', false)`,
+    );
+    await c.query(
+      `UPDATE device SET enabled_at = now() - interval '30 minutes' WHERE id = 'dev-g3'`,
+    );
+    await c.query(
+      `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+       SELECT date_trunc('minute', now()) - i * INTERVAL '1 minute', t.id, 1, 1, 1, 6, 6, 0
+         FROM generate_series(1, 3000) AS i
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'dev-g3') t`,
+    );
     app = await createApp(
       { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
@@ -396,5 +414,20 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     expect(b.devices[0]).toMatchObject({ id: 'dev-g2', noData: { since: b.noData.since } });
     await heartbeat(5000, 600);
     expect((await live('g2')).noData).toMatchObject({ cause: 'collector_not_connected' });
+  });
+
+  it('a re-enabled meter with older history: good minutes are counted from the same start as expected ones, never over 100 %', async () => {
+    await heartbeat(5000, 3);
+    const b = await live('g3');
+    expect(b.expectedSlots).toBeGreaterThanOrEqual(28);
+    expect(b.expectedSlots).toBeLessThanOrEqual(30);
+    // the data from before enabled_at is not counted: good equals expected exactly (not 60 of 30)
+    expect(b.goodSlots).toBe(b.expectedSlots);
+    expect(b.pct).toBe(100);
+    expect(b.devices[0]).toMatchObject({ id: 'dev-g3', pct: 100 });
+    const checks = app.get(SystemHealthChecks, { strict: false });
+    expect(await checks.dataHealth('g3', ['dev-g3'], Date.now())).toEqual([
+      { deviceId: 'dev-g3', pct: 100 },
+    ]);
   });
 });

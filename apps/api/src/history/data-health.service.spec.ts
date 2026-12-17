@@ -190,6 +190,12 @@ describe('data health starts at the first reading', () => {
     expect(r.byDevice.get('a')).toEqual(C());
     expect(r.noData).toBeNull();
   });
+  it('a past report period on a site that never reported is not "no data" (the same live rule as the other path)', () => {
+    const past = new Date(NOW - 3 * 3_600_000);
+    const r = run([{ id: 'a', goodSlots: 0 }], { to: past, collector: collector(5000) });
+    expect(r.byDevice.get('a')).toEqual(C());
+    expect(r.noData).toBeNull();
+  });
   it('under 10 minutes of history -> collecting; 10 or more -> measured over that time only', () => {
     expect(one({ id: 'a', first: at(55), lastGood: at(59), goodSlots: 5 })).toEqual(C());
     expect(one({ id: 'a', first: at(50), lastGood: at(59), goodSlots: 10 })).toEqual(M(10));

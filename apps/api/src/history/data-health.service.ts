@@ -117,10 +117,15 @@ export class DataHealthService {
     }
     let counts = await this.repo.analogTagCounts(siteId);
     if (subtree) counts = counts.filter((c) => subtree.has(c.device_id));
+    // each meter is counted (good and expected minutes alike) from the same start: max(from, enabled_at, first reading)
+    const starts = new Map(
+      counts.flatMap((c) => (c.enabled_at ? [[c.device_id, c.enabled_at] as const] : [])),
+    );
     const rows = await this.repo.dataHealth(
       counts.map((c) => c.device_id),
       q.from,
       to,
+      starts,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
     const ids = counts.map((c) => c.device_id);
@@ -192,14 +197,14 @@ export class DataHealthService {
       }
       return {
         id: c.id,
-        pct: unscored ? null : e > 0 ? round2((100 * g) / e) : 0,
+        pct: unscored ? null : e > 0 ? round2(Math.min(100, (100 * g) / e)) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
         ...(w.noData ? { noData: noDataDto(w.noData) } : {}),
       };
     });
     const out: DataHealthDto = {
-      pct: expected > 0 ? round2((100 * good) / expected) : null,
+      pct: expected > 0 ? round2(Math.min(100, (100 * good) / expected)) : null,
       goodSlots: good,
       expectedSlots: expected,
       devices,

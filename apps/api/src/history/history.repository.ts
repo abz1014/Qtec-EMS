@@ -183,7 +183,12 @@ export abstract class HistoryRepository {
    *      AND s.bucket >= @from AND s.bucket < @to
    *    GROUP BY t.device_id;
    */
-  abstract dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]>;
+  abstract dataHealth(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    starts?: ReadonlyMap<string, Date>,
+  ): Promise<DataHealthRecord[]>;
   /**
    * Each device's first analog minute row strictly before `before` (any quality, so a meter that reports only bad
    * readings still counts as collecting). Devices with no such row are absent. Data health clips its window to this.

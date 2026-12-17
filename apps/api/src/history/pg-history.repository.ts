@@ -197,9 +197,22 @@ export class PgHistoryRepository extends HistoryRepository {
     }));
   }
 
-  async dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]> {
+  /**
+   * `starts` (optional) gives a device its own lower bound: it is counted from max(from, starts[device]), the same
+   * start its expected minutes use (a meter switched on later must not count good minutes from before that).
+   */
+  async dataHealth(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    starts?: ReadonlyMap<string, Date>,
+  ): Promise<DataHealthRecord[]> {
     if (deviceIds.length === 0) return [];
-    // T-SQL equivalent is documented on HistoryRepository.dataHealth.
+    // T-SQL equivalent is documented on HistoryRepository.dataHealth (add the per-device start as a join).
+    const fromMs = from.getTime();
+    const fromAt = deviceIds.map(
+      (id) => new Date(Math.max(fromMs, starts?.get(id)?.getTime() ?? fromMs)),
+    );
     const rows = await this.db.query<{
       device_id: string;
       good_slots: string;
@@ -210,11 +223,11 @@ export class PgHistoryRepository extends HistoryRepository {
               MAX(CASE WHEN s.n_good > 0 THEN s.bucket END) AS last_good
          FROM sample_1m s
          JOIN tag t ON t.id = s.tag_id
+         JOIN unnest($1::text[], $4::timestamptz[]) AS w(device_id, from_at) ON w.device_id = t.device_id
         WHERE NOT t.is_counter
-          AND t.device_id = ANY($1::text[])
-          AND s.bucket >= $2::timestamptz AND s.bucket < $3::timestamptz
+          AND s.bucket >= w.from_at AND s.bucket < $3::timestamptz
         GROUP BY t.device_id`,
-      [deviceIds, from.toISOString(), to.toISOString()],
+      [deviceIds, from.toISOString(), to.toISOString(), fromAt.map((d) => d.toISOString())],
     );
     return rows.map((r) => ({
       device_id: r.device_id,

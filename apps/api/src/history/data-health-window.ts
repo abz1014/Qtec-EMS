@@ -130,6 +130,11 @@ export function healthWindows(i: HealthWindowInput): HealthWindows {
   };
 
   if (siteFirst === null) {
+    // a past report period (not live) on a site that never reported: nothing was collected, nothing to judge
+    if (!live) {
+      for (const d of i.devices) byDevice.set(d.id, collecting());
+      return { byDevice, noData: null, siteNeverReported: true };
+    }
     const since = i.devices.length ? Math.min(...i.devices.map(waitStart)) : collectorStart;
     if (ref - since < graceMs) {
       for (const d of i.devices) byDevice.set(d.id, collecting());
