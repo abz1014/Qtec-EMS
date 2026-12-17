@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import { checkRuleForm, formShifts, shiftsText, toRuleForm } from './shiftForm';
 
 const base = { effectiveFrom: null, dayStart: '06:00', shifts: [] as never[] };
@@ -49,7 +50,7 @@ describe('shift form', () => {
     expect(text).toMatch(/used twice/);
     expect(text).toMatch(/24 hours/);
     expect(
-      checkRuleForm({ ...f, shifts: [{ name: '', hours: 'x' }] }, '2026-12-18').problems.join(' '),
+      checkRuleForm({ ...f, shifts: [{ name: 'A', hours: 'x' }] }, '2026-12-18').problems.join(' '),
     ).toMatch(/length/);
   });
 
@@ -57,5 +58,24 @@ describe('shift form', () => {
     const f = { from: '2026-12-20', dayStart: '06:30', shifts: [{ name: 'All', hours: '24' }] };
     expect(checkRuleForm(f, '2026-12-18').ok).toBe(true);
     expect(shiftsText(DEFAULT.shifts)).toBe('A 06:00-14:00, B 14:00-22:00, C 22:00-06:00');
+  });
+
+  it("refuses at 05:30 an earlier day start from today's date, field by field", () => {
+    const f = { from: '2026-12-19', dayStart: '00:00', shifts: [{ name: 'A', hours: '24' }] };
+    const ctx = {
+      rules: [DEFAULT_CALENDAR_RULE],
+      timeZone: 'Asia/Karachi',
+      now: Date.parse('2026-12-19T00:30:00Z'),
+    };
+    const c = checkRuleForm(f, '2026-12-19', ctx);
+    expect(c.ok).toBe(false);
+    expect(c.from).toMatch(/already run/);
+    expect(checkRuleForm({ ...f, from: '2026-12-20' }, '2026-12-19', ctx).ok).toBe(true);
+    expect(checkRuleForm({ ...f, from: '2026-02-30' }, '2026-12-19', ctx).from).toMatch(
+      /real date/,
+    );
+    expect(
+      checkRuleForm({ ...f, shifts: [{ name: '', hours: '24' }] }, '2026-12-19').shifts[0],
+    ).toMatch(/name/);
   });
 });

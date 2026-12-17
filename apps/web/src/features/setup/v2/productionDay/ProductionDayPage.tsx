@@ -17,6 +17,7 @@ import {
   formShifts,
   shiftsText,
   toRuleForm,
+  type ChangeContext,
   type RuleForm,
 } from './shiftForm';
 
@@ -32,12 +33,15 @@ const STATE_TEXT = { past: 'Earlier', current: 'In force now', future: 'Starts l
 function RuleFormView({
   initial,
   minFrom,
+  ctx,
   submitLabel,
   onSave,
   onCancel,
 }: {
   initial: RuleForm;
   minFrom: string;
+  /** The calendar the change is checked against (the time check of the server, run here too). */
+  ctx: ChangeContext;
   submitLabel: string;
   onSave: (f: RuleForm) => Promise<unknown>;
   onCancel: () => void;
@@ -45,15 +49,18 @@ function RuleFormView({
   const [form, setForm] = useState<RuleForm>(initial);
   const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // problems are shown after the first blur or the first save, not on every keystroke from the moment it opens
+  const [show, setShow] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     top.current?.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
   }, []);
-  const check = checkRuleForm(form, minFrom);
+  const check = checkRuleForm(form, minFrom, { ...ctx, now: Date.now() });
   const starts = formShifts(form);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    setShow(true);
     if (!check.ok) return;
     setPending(true);
     onSave(form)
@@ -65,13 +72,20 @@ function RuleFormView({
       ...f,
       shifts: f.shifts.map((s, j) => (j === i ? { ...s, [k]: value } : s)),
     }));
+  const err = (m: string | undefined) => (show ? m : undefined);
   return (
-    <form onSubmit={submit} noValidate aria-label="Production calendar change">
+    <form
+      onSubmit={submit}
+      onBlurCapture={() => setShow(true)}
+      noValidate
+      aria-label="Production calendar change"
+    >
       <div ref={top}>
         <div className="k2-grid">
           <Field
             label="Applies from (production day)"
             hint={`The first production day that uses this setup. Earlier days keep theirs. Earliest: ${minFrom}.`}
+            error={err(check.from)}
           >
             <TextInput
               type="date"
@@ -83,6 +97,7 @@ function RuleFormView({
           <Field
             label="Day starts at (site time)"
             hint="The production day runs from this time to the same time next day."
+            error={err(check.dayStart)}
           >
             <TextInput
               type="time"
@@ -100,23 +115,27 @@ function RuleFormView({
       </p>
       {form.shifts.map((s, i) => (
         <div className="k2-row" key={i}>
-          <Field label={`Shift ${i + 1} name`}>
+          <Field
+            label={`Shift ${i + 1} name`}
+            error={err(s.name.trim() === '' ? check.shifts[i] : undefined)}
+          >
             <TextInput
               value={s.name}
               maxLength={20}
               onChange={(e) => setShift(i, 'name', e.target.value)}
             />
           </Field>
-          <Field label={`Shift ${i + 1} length (hours)`}>
+          <Field
+            label={`Shift ${i + 1} length (hours)`}
+            error={err(s.name.trim() === '' ? undefined : check.shifts[i])}
+          >
             <TextInput
               inputMode="decimal"
               value={s.hours}
               onChange={(e) => setShift(i, 'hours', e.target.value)}
             />
           </Field>
-          <span className="k2-note" aria-label={`Shift ${i + 1} starts`}>
-            Starts {starts[i]?.start ?? '--:--'}
-          </span>
+          <span className="k2-note">Starts {starts[i]?.start ?? '--:--'}</span>
           <Button
             size="sm"
             aria-label={`Remove shift ${i + 1}`}
@@ -137,9 +156,9 @@ function RuleFormView({
       <p className="k2-note" data-testid="shift-total">
         Shifts add up to {check.totalMinutes / 60} h of {DAY_MINUTES / 60} h.
       </p>
-      {check.problems.length > 0 && (
+      {show && check.general.length > 0 && (
         <ul role="alert" className="k2-msg bad" data-testid="form-problem">
-          {check.problems.map((p) => (
+          {check.general.map((p) => (
             <li key={p}>{p}</li>
           ))}
         </ul>
@@ -150,12 +169,7 @@ function RuleFormView({
         </p>
       )}
       <div className="k2-actions">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={pending}
-          disabledReason={check.ok ? undefined : 'Fix the problems above first'}
-        >
+        <Button type="submit" variant="primary" disabled={pending}>
           {pending ? 'Saving...' : submitLabel}
         </Button>
         <Button onClick={onCancel}>Cancel</Button>
@@ -176,10 +190,25 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
   const [mode, setMode] = useState<'add' | { id: string } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const msgRef = useRef<HTMLParagraphElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  // focus follows the result: a saved change or a delete moves to its status line, which says what happened
+  useEffect(() => {
+    if (msg) msgRef.current?.focus();
+  }, [msg]);
+  useEffect(() => {
+    if (confirm) confirmRef.current?.focus();
+  }, [confirm]);
   const inForce = cal.rules.find((r) => r.state === 'current') ?? cal.rules[0]!;
   const minFrom = addLabelDays(cal.today.label, 1);
   const editing: CalendarRuleRecord | null =
     typeof mode === 'object' && mode ? (cal.rules.find((r) => r.id === mode.id) ?? null) : null;
+  /** The calendar a change is checked against: the rules without the one being edited. */
+  const ctxFor = (skipId?: string) => ({
+    rules: cal.rules.filter((r) => r.id !== skipId),
+    timeZone: cal.timeZone,
+    now: Date.now(),
+  });
   const toInput = (f: RuleForm) => ({
     effectiveFrom: f.from,
     dayStart: f.dayStart,
@@ -239,6 +268,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                       {confirm === r.id ? (
                         <>
                           <Button
+                            ref={confirmRef}
                             size="sm"
                             variant="primary"
                             aria-label={`Confirm delete rule ${i + 1}`}
@@ -277,7 +307,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
         </table>
       </div>
       {msg && (
-        <p role="status" className="k2-msg ok">
+        <p ref={msgRef} tabIndex={-1} role="status" className="k2-msg ok">
           {msg}
         </p>
       )}
@@ -301,6 +331,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           key="add"
           initial={toRuleForm(inForce)}
           minFrom={minFrom}
+          ctx={ctxFor()}
           submitLabel="Add change"
           onSave={(f) =>
             add.mutateAsync(toInput(f)).then(() => {
@@ -316,6 +347,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           key={editing.id}
           initial={toRuleForm(editing, editing.effectiveFrom ?? '')}
           minFrom={minFrom}
+          ctx={ctxFor(editing.id)}
           submitLabel="Save change"
           onSave={(f) =>
             edit.mutateAsync({ id: editing.id, ...toInput(f) }).then(() => {

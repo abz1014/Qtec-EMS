@@ -9,12 +9,15 @@ import {
 } from '@nestjs/common';
 import {
   CalendarRuleInputSchema,
+  calendarChangeProblem,
+  calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
   SITE_TIMEZONE,
   productionDayAt,
   shiftAt,
   type CalendarRule,
   type CalendarRuleRecord,
+  type ShiftDef,
   type ProductionCalendarResponse,
   type ProductionDay,
 } from '@qtech-ems/contracts';
@@ -27,8 +30,6 @@ import {
 import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 
-const MIN_YEAR = 2000;
-const MAX_YEAR = 2100;
 /** How long the rules of a site and the device-to-site map are reused (a write clears them at once). */
 const CACHE_MS = 30_000;
 
@@ -47,19 +48,8 @@ const toRule = (r: CalendarRuleRow): CalendarRule => ({
 
 /** A real `YYYY-MM-DD` date in a sane year; throws 400. */
 export function parseCalendarDate(raw: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (!m) throw new BadRequestException('effectiveFrom must be a date (YYYY-MM-DD)');
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const real = new Date(Date.UTC(y, mo - 1, d));
-  if (
-    y < MIN_YEAR ||
-    y > MAX_YEAR ||
-    real.getUTCFullYear() !== y ||
-    real.getUTCMonth() !== mo - 1 ||
-    real.getUTCDate() !== d
-  ) {
-    throw new BadRequestException('effectiveFrom is not a real date');
-  }
+  const problem = calendarDateProblem(raw);
+  if (problem) throw new BadRequestException(problem);
   return raw;
 }
 
@@ -207,15 +197,26 @@ export class ProductionCalendarService {
     return p.data;
   }
 
-  /** A rule may only start after today's production day: today (running) and the past are never rewritten. */
-  private async needFuture(siteId: string, effectiveFrom: string, now: number) {
-    const cal = await this.calendarOf(siteId, now);
-    const today = productionDayAt(cal.rules, cal.timeZone, now).label;
-    if (effectiveFrom <= today) {
-      throw new BadRequestException(
-        `effectiveFrom: a change can only start after today's production day (${today}), so days that have started are never rewritten`,
-      );
-    }
+  /**
+   * A rule may only start after today's production day, and must not move time that has already run: the production
+   * day it starts must begin after now under the old and under the new calendar (`calendarChangeProblem`).
+   * `skipId` leaves the rule being changed out of the old calendar.
+   */
+  private async needFuture(
+    siteId: string,
+    input: { effectiveFrom: string; dayStart: string; shifts: ShiftDef[] },
+    now: number,
+    skipId?: string,
+  ) {
+    const timeZone = (await this.calendarOf(siteId, now)).timeZone;
+    const rows = (await this.repo.list(siteId)).filter((r) => r.id !== skipId);
+    const before: CalendarRule[] = rows.length > 0 ? rows.map(toRule) : [DEFAULT_CALENDAR_RULE];
+    const after = [
+      ...before.filter((r) => r.effectiveFrom !== input.effectiveFrom),
+      { effectiveFrom: input.effectiveFrom, dayStart: input.dayStart, shifts: input.shifts },
+    ];
+    const problem = calendarChangeProblem(before, after, timeZone, input.effectiveFrom, now);
+    if (problem) throw new BadRequestException(problem);
   }
 
   private async mutable(siteId: string, id: string, now: number): Promise<CalendarRuleRow> {
@@ -254,7 +255,7 @@ export class ProductionCalendarService {
     await this.zoneOf(siteId);
     this.needWritable();
     const input = this.parse(body);
-    await this.needFuture(siteId, input.effectiveFrom, now);
+    await this.needFuture(siteId, input, now);
     const at = new Date(now);
     const by = req.user?.username ?? null;
     const rec: CalendarRuleRow = {
@@ -299,7 +300,7 @@ export class ProductionCalendarService {
     this.needWritable();
     const input = this.parse(body);
     const before = await this.mutable(siteId, id, now);
-    await this.needFuture(siteId, input.effectiveFrom, now);
+    await this.needFuture(siteId, input, now, id);
     try {
       const ok = await this.repo.update(
         siteId,

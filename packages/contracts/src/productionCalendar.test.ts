@@ -4,7 +4,9 @@ import {
   DEFAULT_CALENDAR_RULE,
   addLabelDays,
   averagePerProductionDay,
+  MAX_DAYS_BETWEEN,
   calendarRuleProblems,
+  changeTouchesPast,
   needsSubHourData,
   productionDayAt,
   productionDayByLabel,
@@ -347,5 +349,29 @@ describe("rule validation", () => {
       calendarRuleProblems("06:07", [s("A", "06:07", 1440)]).join(" "),
     ).toMatch(/15 minutes/);
     expect(calendarRuleProblems("06:00", [s("A", "06:00", 1440)])).toEqual([]);
+  });
+});
+
+describe("range limit and past-safe changes", () => {
+  it("throws instead of stopping silently past the day limit", () => {
+    const from = k("2026-01-01T00:00");
+    expect(() => productionDaysBetween(DEFAULT, KHI, from, from + (MAX_DAYS_BETWEEN + 5) * 86_400_000)).toThrow(RangeError);
+    expect(productionDaysBetween(DEFAULT, KHI, from, from + 10 * 86_400_000)).toHaveLength(11);
+  });
+
+  it("moves a skipped wall time forward by the size of the gap", () => {
+    // New York, 8 Mar 2026: 02:00 jumps to 03:00, so 02:30 shows as 03:30
+    expect(iso(zonedToInstant(2026, 3, 8, 150, "America/New_York"))).toBe("2026-03-08T07:30:00.000Z");
+  });
+
+  it("refuses a change that would move hours that already ran", () => {
+    const now = k("2026-12-19T05:30"); // still production day 18 Dec
+    const earlier = [DEFAULT_CALENDAR_RULE, rule("2026-12-19", "00:00", [["A", "00:00", 1440]])];
+    expect(changeTouchesPast(DEFAULT, earlier, KHI, "2026-12-19", now)).toBe(k("2026-12-19T00:00"));
+    const later = [DEFAULT_CALENDAR_RULE, rule("2026-12-20", "07:00", [["A", "07:00", 1440]])];
+    expect(changeTouchesPast(DEFAULT, later, KHI, "2026-12-20", now)).toBeNull();
+    // 06:30 on the 19th: the new day (07:00) would pull 06:00-06:30 of day 19 back into day 18
+    const moved = [DEFAULT_CALENDAR_RULE, rule("2026-12-19", "07:00", [["A", "07:00", 1440]])];
+    expect(changeTouchesPast(DEFAULT, moved, KHI, "2026-12-19", k("2026-12-19T06:30"))).toBe(k("2026-12-19T06:00"));
   });
 });

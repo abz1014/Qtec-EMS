@@ -1,4 +1,4 @@
-import { NotFoundException, NotImplementedException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, NotImplementedException } from '@nestjs/common';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import {
   UnsupportedProductionCalendarRepository,
@@ -23,6 +23,7 @@ function make(opts: { tz?: string; supported?: boolean } = {}) {
       : ({
           supported: true,
           list: jest.fn(async () => []),
+          insert: jest.fn(async () => undefined),
         } as unknown as ProductionCalendarRepository);
   const audit = { record: jest.fn() };
   const svc = new ProductionCalendarService(
@@ -83,6 +84,36 @@ describe('ProductionCalendarService', () => {
     const req = { user: { username: 'a' } } as unknown as AuthedRequest;
     await expect(svc.create('s1', {}, req, NOW)).rejects.toBeInstanceOf(NotImplementedException);
     await expect(svc.remove('s1', 'x', req, NOW)).rejects.toBeInstanceOf(NotImplementedException);
+  });
+
+  describe('a change never rewrites time that has already run', () => {
+    const shifts = (start: string) => [{ name: 'A', start, lengthMinutes: 1440 }];
+    const req = { user: { username: 'a' } } as unknown as AuthedRequest;
+    // 05:30 on 19 Dec site time: still production day 18 Dec
+    const EARLY = Date.parse('2026-12-19T00:30:00Z');
+
+    it('refuses, at 05:30, a rule from today\'s date with an earlier day start', async () => {
+      const { svc, repo } = make();
+      const body = { effectiveFrom: '2026-12-19', dayStart: '00:00', shifts: shifts('00:00') };
+      await expect(svc.create('s1', body, req, EARLY)).rejects.toThrow(/already run/);
+      await expect(svc.create('s1', body, req, EARLY)).rejects.toBeInstanceOf(BadRequestException);
+      expect((repo as unknown as { insert: jest.Mock }).insert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a rule from today\'s date once that day has started', async () => {
+      const { svc } = make();
+      const body = { effectiveFrom: '2026-12-19', dayStart: '07:00', shifts: shifts('07:00') };
+      await expect(svc.create('s1', body, req, Date.parse('2026-12-19T01:30:00Z'))).rejects.toThrow(
+        /after today's production day/,
+      );
+    });
+
+    it('accepts the same change from the next date', async () => {
+      const { svc, repo } = make();
+      const body = { effectiveFrom: '2026-12-20', dayStart: '00:00', shifts: shifts('00:00') };
+      await svc.create('s1', body, req, EARLY).catch(() => undefined); // the stub list has no new row to show back
+      expect((repo as unknown as { insert: jest.Mock }).insert).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('parses only real dates', () => {

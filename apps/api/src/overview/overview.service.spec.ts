@@ -180,10 +180,21 @@ describe('OverviewService', () => {
 
   it('marks today incomplete when an hour of the day has no row yet', async () => {
     const { svc, repo } = make();
-    repo.energy.mockResolvedValue(hourRows(1, '2026-12-02T01:00:00Z', 9, 12345));
+    repo.energy.mockResolvedValue(hourRows(1, '2026-12-02T01:00:00Z', 8, 12345));
     const o = await svc.overview(new Date('2026-12-02T10:00:10Z'));
     expect(o.devices[0]!.today_kwh).toBeCloseTo(12.345, 9);
     expect(o.devices[0]!.today_complete).toBe(false);
+  });
+
+  it('does not flag today incomplete during the first minute of a new hour', async () => {
+    const { svc, repo } = make();
+    // 10:00:30Z: the tenth hour (09:00-10:00Z) is finished, the eleventh has run 30 s and has no row yet
+    repo.energy.mockResolvedValue(hourRows(1, '2026-12-02T01:00:00Z', 9, 12345));
+    const early = await svc.overview(new Date('2026-12-02T10:00:30Z'));
+    expect(early.devices[0]!.today_complete).toBe(true);
+    // 10:01:10Z: that hour has a whole minute, so its row is now expected
+    const later = await svc.overview(new Date('2026-12-02T10:01:10Z'));
+    expect(later.devices[0]!.today_complete).toBe(false);
   });
 
   it('honours a configured threshold', async () => {

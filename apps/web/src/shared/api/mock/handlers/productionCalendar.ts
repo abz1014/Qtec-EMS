@@ -1,5 +1,7 @@
 import {
   CalendarRuleInputSchema,
+  calendarChangeProblem,
+  calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
   SITE_TIMEZONE,
   productionDayAt,
@@ -55,38 +57,64 @@ function view(now: number): ProductionCalendarResponse {
   };
 }
 
-/** GET/POST/PUT/DELETE /settings/site/:id/production-calendar (F-1) for the demo site; kept for the session. */
+const READ_ONLY_FIRST =
+  'The first rule applies from the beginning and cannot be changed or deleted';
+const READ_ONLY_STARTED = 'This rule has already started, so it is read-only';
+
+/**
+ * GET/POST/PUT/DELETE /settings/site/:id/production-calendar (F-1) for the demo site; kept for the session. Same
+ * checks, order and messages as the API: 400 for the shape, the date and the time (`calendarChangeProblem`), 404,
+ * then 409 for a first or started rule and for a start date that is taken.
+ */
 export const productionCalendarHandler: MockHandler = ({ path, method, body }) => {
   const m = /^\/settings\/site\/[^/]+\/production-calendar(?:\/([^/]+))?$/.exec(path);
   if (!m) return undefined;
   const id = m[1];
   const now = Date.now();
   if (method === 'GET' && !id) return json(view(now));
+  const todayLabel = () => view(now).today.label;
+  const mutable = (r: Stored | undefined) => {
+    if (!r) return notFound(`production calendar rule "${id}" not found`);
+    if (r.effectiveFrom === null) return bad(READ_ONLY_FIRST, 409);
+    if (r.effectiveFrom <= todayLabel()) return bad(READ_ONLY_STARTED, 409);
+    return null;
+  };
   if (method === 'DELETE' && id) {
     const r = rules.find((x) => x.id === id);
-    if (!r) return notFound('rule not found');
-    if (r.effectiveFrom === null || r.effectiveFrom <= view(now).today.label)
-      return bad('This rule cannot be deleted', 409);
+    const refused = mutable(r);
+    if (refused) return refused;
     rules = rules.filter((x) => x.id !== id);
     return new Response(null, { status: 204 });
   }
   if (method === 'POST' || method === 'PUT') {
+    if (method === 'PUT' && !id) return undefined;
     const parsed = CalendarRuleInputSchema.safeParse(body);
-    if (!parsed.success) return bad(parsed.error.issues.map((i) => i.message).join('; '));
-    if (parsed.data.effectiveFrom <= view(now).today.label)
-      return bad("effectiveFrom: a change can only start after today's production day");
-    if (rules.some((r) => r.effectiveFrom === parsed.data.effectiveFrom && r.id !== id))
-      return bad('Another rule of this site already starts on that date.', 409);
-    if (method === 'POST') {
-      rules = [...rules, { id: `mock-${++seq}`, ...parsed.data }];
-    } else {
-      const r = rules.find((x) => x.id === id);
-      if (!r) return notFound('rule not found');
-      if (r.effectiveFrom === null || r.effectiveFrom <= view(now).today.label)
-        return bad('This rule is read-only', 409);
-      rules = rules.map((x) => (x.id === id ? { id: x.id, ...parsed.data } : x));
+    if (!parsed.success) {
+      return bad(
+        parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
+      );
     }
-    const out = view(now).rules.find((r) => r.effectiveFrom === parsed.data.effectiveFrom)!;
+    const input = parsed.data;
+    const dateProblem = calendarDateProblem(input.effectiveFrom);
+    if (dateProblem) return bad(dateProblem);
+    const before: CalendarRule[] = rules.filter((r) => r.id !== id);
+    if (method === 'PUT') {
+      const refused = mutable(rules.find((x) => x.id === id));
+      if (refused) return refused;
+    }
+    const after: CalendarRule[] = [
+      ...before.filter((r) => r.effectiveFrom !== input.effectiveFrom),
+      { effectiveFrom: input.effectiveFrom, dayStart: input.dayStart, shifts: input.shifts },
+    ];
+    const problem = calendarChangeProblem(before, after, SITE_TIMEZONE, input.effectiveFrom, now);
+    if (problem) return bad(problem);
+    if (before.some((r) => r.effectiveFrom === input.effectiveFrom))
+      return bad('Another rule of this site already starts on that date.', 409);
+    rules =
+      method === 'POST'
+        ? [...rules, { id: `mock-${++seq}`, ...input }]
+        : rules.map((x) => (x.id === id ? { id: x.id, ...input } : x));
+    const out = view(now).rules.find((r) => r.effectiveFrom === input.effectiveFrom)!;
     return json(out, method === 'POST' ? 201 : 200);
   }
   return undefined;

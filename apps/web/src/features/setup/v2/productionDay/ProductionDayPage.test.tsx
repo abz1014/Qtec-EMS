@@ -82,15 +82,38 @@ describe('ProductionDayPage', () => {
     expect(calls.some((c) => c.method === 'DELETE')).toBe(true);
   });
 
-  it('blocks the save and says why while the shifts do not add up to 24 hours', async () => {
+  it('shows problems only after the first blur or save, linked to the field, and blocks the save', async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, <ProductionDayPage />);
     fireEvent.click(
       await screen.findByRole('button', { name: 'Change day start or shifts from a date' }),
     );
+    // nothing is announced from the moment the form opens
+    expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.change(screen.getByLabelText('Shift 1 length (hours)'), { target: { value: '9' } });
-    expect(screen.getByTestId('form-problem')).toHaveTextContent('24 hours');
-    expect(off(screen.getByRole('button', { name: 'Add change' }))).toBe(true);
+    expect(screen.queryByTestId('form-problem')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    expect(await screen.findByTestId('form-problem')).toHaveTextContent('24 hours');
+    const from = screen.getByLabelText(/Applies from/);
+    expect(from).toHaveAttribute('aria-invalid', 'true');
+    expect(from.getAttribute('aria-describedby')).toMatch(/-e/);
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('moves focus to the status line after a save', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Change day start or shifts from a date' }),
+    );
+    const from = addLabelDays(new Date().toISOString().slice(0, 10), 5);
+    fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: from } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    const status = await screen.findByText('Change added.');
+    await waitFor(() => expect(status).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete rule 2' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Confirm delete rule 2' })).toHaveFocus(),
+    );
   });
 });

@@ -158,8 +158,10 @@ export class OverviewService {
         new Date(g.day.end),
         'hour',
       );
-      // hours that have started (the running one included): each must have a complete row for a complete day
-      const hours = Math.ceil((Math.min(now.getTime(), g.day.end) - g.day.start) / HOUR_MS);
+      // hours that have run for at least one whole minute (a new hour needs a minute of data before its row can be
+      // complete, so it does not flag the day incomplete in its first minute): each needs a complete row
+      const elapsed = Math.min(now.getTime(), g.day.end) - g.day.start;
+      const hours = elapsed < 60_000 ? 0 : Math.floor((elapsed - 60_000) / HOUR_MS) + 1;
       const byTag = new Map<number, EnergyRecord[]>();
       for (const r of rows) byTag.set(r.tag_id, [...(byTag.get(r.tag_id) ?? []), r]);
       for (const t of g.tags) {

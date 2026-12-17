@@ -232,8 +232,8 @@ export function zoneOffsetMs(ms: number, tz: string): number {
 
 /**
  * The UTC instant at which the wall clock of `tz` shows the given date and minutes after midnight. `minutes` may
- * pass 1440 (the next date). A wall time skipped by a clock change gives the instant just after the gap; a repeated
- * one gives the first.
+ * pass 1440 (the next date). A wall time skipped by a clock change moves forward by the size of the gap (02:30 on a
+ * night when 02:00 jumps to 03:00 is 03:30); a repeated one gives the first.
  */
 export function zonedToInstant(
   y: number,
@@ -379,7 +379,10 @@ export function shiftAt(
   return { day, shift };
 }
 
-/** Every production day that overlaps [from, to), oldest first. */
+/** The most production days `productionDaysBetween` returns (about 11 years); a longer range throws a RangeError. */
+export const MAX_DAYS_BETWEEN = 4000;
+
+/** Every production day that overlaps [from, to), oldest first. Throws a RangeError past `MAX_DAYS_BETWEEN` days. */
 export function productionDaysBetween(
   rules: readonly CalendarRule[],
   tz: string,
@@ -389,9 +392,14 @@ export function productionDaysBetween(
   if (!(to > from)) return [];
   const out: ProductionDay[] = [];
   let day = productionDayAt(rules, tz, from);
-  for (let guard = 0; guard < 4000; guard++) {
+  for (;;) {
     out.push(day);
     if (day.end >= to) break;
+    if (out.length >= MAX_DAYS_BETWEEN) {
+      throw new RangeError(
+        `productionDaysBetween: the range covers more than ${MAX_DAYS_BETWEEN} production days; ask for a shorter range`,
+      );
+    }
     day = productionDayByLabel(rules, tz, addLabelDays(day.label, 1));
   }
   return out;
@@ -468,4 +476,74 @@ export function productionDayLabels(
   const out = new Set<string>();
   for (const t of instants) out.add(productionDayAt(rules, tz, t).label);
   return [...out].sort();
+}
+
+/**
+ * Would changing the calendar from `before` to `after` start in the future? The production day with label `label` is
+ * the first one the change can touch; its start (and so the end of the day before it) must be later than `now` under
+ * both calendars, otherwise time that has already run would move to another production day. Date-only checks miss
+ * this: at 05:30 a rule from today's date with an earlier day start would pull the hours already run into it.
+ * Returns the first start that is not later than `now` (ms), or null when the change is safe.
+ */
+export function changeTouchesPast(
+  before: readonly CalendarRule[],
+  after: readonly CalendarRule[],
+  tz: string,
+  label: string,
+  now: number,
+): number | null {
+  for (const rules of [before, after]) {
+    const start = productionDayStart(rules, tz, label);
+    if (start <= now) return start;
+  }
+  return null;
+}
+
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2100;
+
+/** Problem with a rule start date (`YYYY-MM-DD`): not a real date or a year outside 2000 to 2100; null when fine. */
+export function calendarDateProblem(raw: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return "effectiveFrom must be a date (YYYY-MM-DD)";
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const real = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    y < MIN_YEAR ||
+    y > MAX_YEAR ||
+    real.getUTCFullYear() !== y ||
+    real.getUTCMonth() !== mo - 1 ||
+    real.getUTCDate() !== d
+  ) {
+    return "effectiveFrom is not a real date";
+  }
+  return null;
+}
+
+const wallText = (ms: number, tz: string) => {
+  const p = zonedParts(ms, tz);
+  return `${pad2(p.h)}:${pad2(p.min)} on ${dateKey(p.y, p.m, p.d)}`;
+};
+
+/**
+ * Why a rule starting on production-day label `label` cannot be saved now, in plain words, or null when it can. The
+ * label must be after today's production day, and the change must not move time that has already run (see
+ * `changeTouchesPast`). `before` is the calendar without the rule being added or changed, `after` the calendar with it.
+ */
+export function calendarChangeProblem(
+  before: readonly CalendarRule[],
+  after: readonly CalendarRule[],
+  tz: string,
+  label: string,
+  now: number,
+): string | null {
+  const today = productionDayAt(before, tz, now).label;
+  if (label <= today) {
+    return `effectiveFrom: a change can only start after today's production day (${today}), so days that have started are never rewritten`;
+  }
+  const past = changeTouchesPast(before, after, tz, label, now);
+  if (past !== null) {
+    return `effectiveFrom: this change would move time that has already run into another production day (a day would start at ${wallText(past, tz)}); pick a later date`;
+  }
+  return null;
 }

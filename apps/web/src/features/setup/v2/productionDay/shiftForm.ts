@@ -1,6 +1,8 @@
 import {
   CALENDAR_STEP_MINUTES,
   PRODUCTION_DAY_MINUTES,
+  calendarChangeProblem,
+  calendarDateProblem,
   calendarRuleProblems,
   minutesToTime,
   timeToMinutes,
@@ -44,31 +46,84 @@ export function formShifts(f: RuleForm): ShiftDef[] {
   });
 }
 
+/** The calendar a change is checked against: the rules without the one being changed, the zone and "now". */
+export interface ChangeContext {
+  rules: readonly CalendarRule[];
+  timeZone: string;
+  now: number;
+}
+
 export interface RuleCheck {
+  /** Problem per field, in plain words; undefined when the field is fine. */
+  from?: string;
+  dayStart?: string;
+  shifts: (string | undefined)[];
+  /** Problems with the shifts as a whole (they must tile the 24 h). */
+  general: string[];
+  /** All problems in one list. */
   problems: string[];
   /** Total of the shift lengths in minutes, for the "adds up to" line. */
   totalMinutes: number;
   ok: boolean;
 }
 
-/** Problems in plain words; the same rules as the server (the contracts check), plus the date. */
-export function checkRuleForm(f: RuleForm, minFrom: string): RuleCheck {
+const stripPath = (m: string) => m.replace(/^effectiveFrom: /, '');
+
+/**
+ * Problems in plain words; the same rules as the server (the contracts checks), including the date and the rule that
+ * a change must not move time that has already run. `minFrom` is the earliest date; `ctx` adds the time check.
+ */
+export function checkRuleForm(f: RuleForm, minFrom: string, ctx?: ChangeContext): RuleCheck {
   const shifts = formShifts(f);
-  const problems: string[] = [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.from)) problems.push('Pick the date the change starts.');
-  else if (f.from < minFrom)
-    problems.push(`The change must start on ${minFrom} or later, after today's production day.`);
-  const bad = shifts.some(
-    (s) => !Number.isInteger(s.lengthMinutes) || s.lengthMinutes < CALENDAR_STEP_MINUTES,
+  const rowErrors = shifts.map((s) =>
+    s.name === ''
+      ? 'Give the shift a name.'
+      : !Number.isInteger(s.lengthMinutes) || s.lengthMinutes < CALENDAR_STEP_MINUTES
+        ? 'Needs a length of at least a quarter of an hour.'
+        : undefined,
   );
-  if (bad) problems.push('Every shift needs a length of at least a quarter of an hour.');
-  if (shifts.some((s) => s.name === '')) problems.push('Every shift needs a name.');
-  if (!bad) problems.push(...calendarRuleProblems(f.dayStart, shifts));
+  const rowsOk = rowErrors.every((e) => e === undefined);
+  let dayStart: string | undefined;
+  const general: string[] = [];
+  if (rowsOk) {
+    for (const p of calendarRuleProblems(f.dayStart, shifts)) {
+      if (/day start/i.test(p)) dayStart = p;
+      else general.push(p);
+    }
+  }
+  let from: string | undefined;
+  const dateProblem = calendarDateProblem(f.from);
+  if (!f.from) from = 'Pick the date the change starts.';
+  else if (dateProblem) from = stripPath(dateProblem);
+  else if (f.from < minFrom) {
+    from = `The change must start on ${minFrom} or later, after today's production day.`;
+  } else if (ctx && rowsOk && !dayStart && general.length === 0) {
+    const after: CalendarRule[] = [
+      ...ctx.rules.filter((r) => r.effectiveFrom !== f.from),
+      { effectiveFrom: f.from, dayStart: f.dayStart, shifts },
+    ];
+    const p = calendarChangeProblem(ctx.rules, after, ctx.timeZone, f.from, ctx.now);
+    if (p) from = stripPath(p);
+  }
+  const problems = [
+    ...(from ? [from] : []),
+    ...(dayStart ? [dayStart] : []),
+    ...rowErrors.flatMap((e, i) => (e ? [`Shift ${i + 1}: ${e}`] : [])),
+    ...general,
+  ];
   const totalMinutes = shifts.reduce(
     (a, s) => a + (Number.isFinite(s.lengthMinutes) ? s.lengthMinutes : 0),
     0,
   );
-  return { problems: [...new Set(problems)], totalMinutes, ok: problems.length === 0 };
+  return {
+    from,
+    dayStart,
+    shifts: rowErrors,
+    general,
+    problems,
+    totalMinutes,
+    ok: problems.length === 0,
+  };
 }
 
 export const DAY_MINUTES = PRODUCTION_DAY_MINUTES;

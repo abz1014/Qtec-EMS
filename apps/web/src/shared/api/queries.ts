@@ -200,10 +200,15 @@ export function useCalendarCut(): { rules: CalendarRule[]; timeZone: string; set
   };
 }
 
+/** The day start ("06:00") of the running production day of the site. */
+export function useTodayDayStart(): string {
+  const cut = useCalendarCut();
+  return productionDayAt(cut.rules, cut.timeZone, Date.now()).dayStart;
+}
+
 /** "Today (since 06:00)": the label of the running production day, with the day start of the site. */
 export function useTodayLabel(): string {
-  const cut = useCalendarCut();
-  return todayLabel(productionDayAt(cut.rules, cut.timeZone, Date.now()).dayStart);
+  return todayLabel(useTodayDayStart());
 }
 
 /**
