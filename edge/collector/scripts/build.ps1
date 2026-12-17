@@ -24,7 +24,8 @@ $targets = @(
     @{ cmd = 'collector'; os = 'windows'; arch = 'amd64'; ext = '.exe' },
     @{ cmd = 'collector'; os = 'linux';   arch = 'amd64'; ext = '' },
     @{ cmd = 'collector'; os = 'linux';   arch = 'arm64'; ext = '' },
-    @{ cmd = 'emssim';    os = 'windows'; arch = 'amd64'; ext = '.exe' }
+    @{ cmd = 'emssim';    os = 'windows'; arch = 'amd64'; ext = '.exe' },
+    @{ cmd = 'apihost';   os = 'windows'; arch = 'amd64'; ext = '.exe' }
 )
 
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
