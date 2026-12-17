@@ -138,6 +138,14 @@ export function AlarmDrawer({
           </dd>
           <dt>Cleared</dt>
           <dd>{fmtIsoDateTime(a.clearedAt)}</dd>
+          {a.detail['foundOnCatchUp'] === true && (
+            <>
+              <dt>Found</dt>
+              <dd>
+                After a restart, from the stored history (times are to the minute). Not seen live.
+              </dd>
+            </>
+          )}
           <dt>Duration</dt>
           <dd>
             <LiveDuration alarm={a} now={now} />
