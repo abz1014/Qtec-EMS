@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useMeterRows } from '@/shared/live/useMeterState';
 import { useDataHealth } from '@/shared/api/queries';
 import { useOverviewRefetchMs } from '@/shared/live/useLive';
-import { DataHealthPill, Pill, dataHealthStateWord, dataHealthTone } from '@/design';
+import { DataHealthPill, Pill, dataHealthStateWord, dataHealthTone, noDataText } from '@/design';
 import { useActiveSite } from '@/shared/site';
 import { ChevronDown } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -109,7 +109,9 @@ export function MobileStatusChip({
     pct === null || pct === undefined
       ? health?.collecting
         ? 'Collecting data'
-        : '—'
+        : health?.noData
+          ? noDataText(health.noData)
+          : '—'
       : `${Math.round(pct)} %`;
   const spoken = `${alarmText ? `${alarmText} · ` : ''}${offlineText} · ${pctText}, show status details`;
   return (
@@ -134,7 +136,7 @@ export function DataHealthLive() {
   const q = useDataHealth();
   const pct = q.data?.pct;
   const ratio = pct === null || pct === undefined ? null : pct / 100;
-  const state = { collecting: q.data?.collecting === true };
+  const state = { collecting: q.data?.collecting === true, noData: q.data?.noData };
   return (
     <>
       <DataHealthPill ratio={ratio} {...state} />

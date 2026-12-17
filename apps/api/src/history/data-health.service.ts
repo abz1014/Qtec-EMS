@@ -3,7 +3,12 @@ import { retirementShare } from '@qtech-ems/contracts';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
-import { deviceWindow, earliest, minutesInRange } from './data-health-window';
+import {
+  NO_DATA_CAUSE_TEXT,
+  NoDataCause,
+  healthWindows,
+  minutesInRange,
+} from './data-health-window';
 
 export { minutesInRange };
 
@@ -15,6 +20,8 @@ export interface DeviceHealthDto {
   lastGood: string | null;
   /** True when this meter has too little history to judge; it is left out of the totals. */
   collecting?: true;
+  /** True when nothing has been received from it for over 15 minutes (see DataHealthDto.noData). */
+  noData?: true;
 }
 
 export interface DataHealthDto {
@@ -25,6 +32,12 @@ export interface DataHealthDto {
   devices: DeviceHealthDto[];
   /** True when pct is null only because the system has not been collecting long enough to judge (new install). */
   collecting?: true;
+  /**
+   * Set when pct is null because nothing has been received for over 15 minutes (owner answer 4, F-17): since when,
+   * and the cause (`collector_not_connected` = no recent collector heartbeat; `no_meter_replies` = collector
+   * running). `message` is the cause in words. This is a setup/connection state, never "communication lost".
+   */
+  noData?: { since: string; cause: NoDataCause; message: string };
   /** Why pct is null, when it is. */
   reason?: string;
 }
@@ -108,7 +121,21 @@ export class DataHealthService {
         )
       ).map((f) => [f.device_id, f.first_bucket]),
     );
-    const siteFirst = earliest(firsts.values());
+    const collector = await this.repo.collectorStatus();
+    const windows = healthWindows({
+      from: q.from,
+      to,
+      now: this.now(),
+      devices: counts.map((c) => ({
+        id: c.device_id,
+        enabledAt: c.enabled_at,
+        first: firsts.get(c.device_id),
+        goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
+      })),
+      collector: collector
+        ? { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s }
+        : null,
+    });
 
     // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
     const retired = await this.retiredInScope(q, subtree);
@@ -139,19 +166,20 @@ export class DataHealthService {
       // A retired meter is judged over the part of the window before its date (OD-05); a live meter only over
       // the time the system has been collecting from it.
       const w = isRetired
-        ? { minutes: c.mins, collecting: false }
-        : deviceWindow(q.from, to, firsts.get(c.id), siteFirst);
+        ? { minutes: c.mins, collecting: false, noData: false }
+        : windows.byDevice.get(c.id)!;
       const e = c.tags * w.minutes;
-      if (!w.collecting) {
+      if (!w.collecting && !w.noData) {
         good += g;
         expected += e;
         anyMeasured = true;
       }
       return {
         id: c.id,
-        pct: w.collecting ? null : e > 0 ? round2((100 * g) / e) : 0,
+        pct: w.collecting || w.noData ? null : e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
+        ...(w.noData ? { noData: true as const } : {}),
       };
     });
     const out: DataHealthDto = {
@@ -160,7 +188,15 @@ export class DataHealthService {
       expectedSlots: expected,
       devices,
     };
-    if (out.pct === null && counts.length > 0 && !anyMeasured) out.collecting = true;
+    if (out.pct === null && counts.length > 0 && !anyMeasured) {
+      if (windows.noData) {
+        out.noData = {
+          since: windows.noData.since.toISOString(),
+          cause: windows.noData.cause,
+          message: NO_DATA_CAUSE_TEXT[windows.noData.cause],
+        };
+      } else out.collecting = true;
+    }
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
     }

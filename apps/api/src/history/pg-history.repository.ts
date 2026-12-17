@@ -4,6 +4,7 @@ import { EventsQuery, Grain } from './dto';
 import {
   AnalogTagCount,
   DataHealthRecord,
+  CollectorStatusRecord,
   FirstSampleRecord,
   DeviceRecord,
   EnergyRecord,
@@ -181,14 +182,18 @@ export class PgHistoryRepository extends HistoryRepository {
   }
 
   async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
-    const rows = await this.db.query<{ device_id: string; tags: string }>(
-      `SELECT d.id AS device_id, count(*) AS tags
+    const rows = await this.db.query<{ device_id: string; tags: string; enabled_at: Date | null }>(
+      `SELECT d.id AS device_id, count(*) AS tags, d.enabled_at
          FROM device d JOIN tag t ON t.device_id = d.id
         WHERE d.enabled AND NOT t.is_counter AND ($1::text IS NULL OR d.site_id = $1::text)
         GROUP BY d.id ORDER BY d.id`,
       [siteId],
     );
-    return rows.map((r) => ({ device_id: r.device_id, tags: Number(r.tags) }));
+    return rows.map((r) => ({
+      device_id: r.device_id,
+      tags: Number(r.tags),
+      enabled_at: r.enabled_at,
+    }));
   }
 
   async dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]> {
@@ -231,5 +236,14 @@ export class PgHistoryRepository extends HistoryRepository {
       [deviceIds, before.toISOString()],
     );
     return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
+  }
+
+  async collectorStatus(): Promise<CollectorStatusRecord | null> {
+    const rows = await this.db.query<{ first_started_at: Date; beat_age_s: string }>(
+      `SELECT first_started_at, extract(epoch FROM (now() - beat_at)) AS beat_age_s
+         FROM collector_heartbeat LIMIT 1`,
+    );
+    const r = rows[0];
+    return r ? { first_started_at: r.first_started_at, beat_age_s: Number(r.beat_age_s) } : null;
   }
 }

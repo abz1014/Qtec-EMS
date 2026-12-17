@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { RouteSkeleton, dataHealthStateWord } from '@/design';
+import { RouteSkeleton, dataHealthStateWord, noDataText } from '@/design';
 import logo from '@/assets/logo-qtech-mark.png';
 import { useDataHealth } from '@/shared/api/queries';
 import { AlarmAnnunciator } from '@/shared/alarms/AlarmAnnunciator';
@@ -121,11 +121,14 @@ export function ShellV2() {
     pct === null || pct === undefined
       ? health?.collecting
         ? 'Collecting data'
-        : '—'
+        : health?.noData
+          ? noDataText(health.noData)
+          : '—'
       : `${Math.round(pct)}%`;
   // Spoken only when the state changes (collecting / no data / good / reduced / low), not on every percentage.
   const healthWord = dataHealthStateWord(pct === null || pct === undefined ? null : pct / 100, {
     collecting: health?.collecting === true,
+    noData: health?.noData,
   });
 
   return (

@@ -251,6 +251,17 @@ describe('buildFleetHealth', () => {
       ],
     };
     expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    expect(
+      buildFleetHealth(
+        devs,
+        ov,
+        { pct: null, noData: nd, devices: [{ id: 'b', pct: null, noData: true }] },
+        null,
+        3,
+        now,
+      ),
+    ).toMatchObject({ healthPct: null, healthCollecting: false, healthNoData: nd });
     const only = { pct: null, collecting: true, devices: [{ id: 'b', pct: null }] };
     expect(buildFleetHealth(devs, ov, only, ['b'], 3, now)).toMatchObject({
       healthPct: null,

@@ -10,12 +10,21 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
     good?: number;
     firsts?: Record<string, Date>;
     devices?: string[];
+    /** Minutes since the collector first started (default 2: just installed). */
+    collectorAgo?: number;
+    /** Minutes since each device was enabled (default: not known). */
+    enabledAgo?: Record<string, number>;
   }) => {
     const devices = opts.devices ?? ['m1'];
     const repo = {
-      analogTagCounts: jest
-        .fn()
-        .mockResolvedValue(devices.map((d) => ({ device_id: d, tags: opts.tags ?? 2 }))),
+      analogTagCounts: jest.fn().mockResolvedValue(
+        devices.map((d) => ({
+          device_id: d,
+          tags: opts.tags ?? 2,
+          enabled_at:
+            opts.enabledAgo?.[d] === undefined ? null : new Date(now - opts.enabledAgo[d] * 60_000),
+        })),
+      ),
       dataHealth: jest
         .fn()
         .mockResolvedValue(
@@ -29,6 +38,10 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
           first_bucket,
         })),
       ),
+      collectorStatus: jest.fn().mockResolvedValue({
+        first_started_at: new Date(now - (opts.collectorAgo ?? 2) * 60_000),
+        beat_age_s: 5,
+      }),
     } as unknown as HistoryRepository;
     return { checks: new SystemHealthChecks(repo), devices };
   };
@@ -75,5 +88,29 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
   it('a meter without analog tags stays null', async () => {
     const { checks } = make({ tags: 0, firsts: { m1: at(-5000) } });
     expect(await checks.dataHealth('s', ['m1'], now)).toEqual([{ deviceId: 'm1', pct: null }]);
+  });
+
+  it('15 minutes with no reading at all: 0 %, so the data-health alarm fires; before that it is unknown', async () => {
+    const before = make({ collectorAgo: 14 });
+    expect(await before.checks.dataHealth('s', ['m1'], now)).toEqual([
+      { deviceId: 'm1', pct: null },
+    ]);
+    const after = make({ collectorAgo: 15 });
+    expect(await after.checks.dataHealth('s', ['m1'], now)).toEqual([{ deviceId: 'm1', pct: 0 }]);
+  });
+
+  it('a newly enabled meter on a mature site: unknown for 15 minutes, then 0 % (owner answer 41)', async () => {
+    const mk = (enabledAgo: number) =>
+      make({
+        devices: ['old', 'new'],
+        good: 0,
+        firsts: { old: at(-5000) },
+        collectorAgo: 5000,
+        enabledAgo: { new: enabledAgo },
+      });
+    const inGrace = await mk(10).checks.dataHealth('s', ['new'], now);
+    expect(inGrace).toEqual([{ deviceId: 'new', pct: null }]);
+    const late = await mk(16).checks.dataHealth('s', ['new'], now);
+    expect(late).toEqual([{ deviceId: 'new', pct: 0 }]);
   });
 });

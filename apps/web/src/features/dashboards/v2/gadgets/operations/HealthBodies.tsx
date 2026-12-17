@@ -8,6 +8,7 @@ import {
   type EventsPage,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
+import { noDataText } from '@/design';
 import { api, request } from '@/shared/api/client';
 import { useAlarmCounts, useAlarmPollInterval } from '@/shared/alarms/store';
 import { fmtNumber } from '@/shared/lib/format';
@@ -46,7 +47,14 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     q.data
       ? {
           headers: ['Meter', 'Data health %'],
-          rows: rows.map((r) => [r.name, r.pct === null ? 'Collecting data' : +r.pct.toFixed(2)]),
+          rows: rows.map((r) => [
+            r.name,
+            r.pct === null
+              ? r.noData
+                ? 'No data received'
+                : 'Collecting data'
+              : +r.pct.toFixed(2),
+          ]),
           filename: 'data-health',
         }
       : null,
@@ -60,9 +68,11 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
       <OpsState
         kind="empty"
         message={
-          q.data.collecting
-            ? 'Collecting data'
-            : (q.data.reason ?? 'No active meters to report on.')
+          q.data.noData
+            ? `${noDataText(q.data.noData)}. ${q.data.noData.message}`
+            : q.data.collecting
+              ? 'Collecting data'
+              : (q.data.reason ?? 'No active meters to report on.')
         }
       />
     );
@@ -75,7 +85,14 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     <div className="op-hl">
       <div className="op-total">
         Site health{' '}
-        <b>{q.data.pct === null ? 'Collecting data' : `${fmtNumber(q.data.pct, 0)} %`}</b>
+        <b>
+          {q.data.pct === null
+            ? q.data.noData
+              ? noDataText(q.data.noData)
+              : 'Collecting data'
+            : `${fmtNumber(q.data.pct, 0)} %`}
+        </b>
+        {q.data.noData && <small>{q.data.noData.message}</small>}
         <small>
           {online} of {rows.length} active meters online now
         </small>
@@ -96,7 +113,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
         <ul className="op-hl-collecting" aria-label="Meters still collecting data">
           {collecting.map((r) => (
             <li key={r.id}>
-              <span>{r.name}</span> <span>Collecting data</span>
+              <span>{r.name}</span> <span>{r.noData ? 'No data received' : 'Collecting data'}</span>
             </li>
           ))}
         </ul>

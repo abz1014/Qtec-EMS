@@ -59,9 +59,24 @@ export interface DataHealth {
   pct: number | null;
   goodSlots: number;
   expectedSlots: number;
-  devices: { id: string; pct: number | null; lastGood: string | null; collecting?: boolean }[];
+  devices: {
+    id: string;
+    pct: number | null;
+    lastGood: string | null;
+    collecting?: boolean;
+    noData?: boolean;
+  }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;
+  /**
+   * Set when pct is null because nothing has been received for over 15 minutes: since when (ISO), the cause and the
+   * cause in words ("Collector not connected (PC/network)" or "Collector running, no meter replies (...)").
+   */
+  noData?: {
+    since: string;
+    cause: 'collector_not_connected' | 'no_meter_replies';
+    message: string;
+  };
   /** Why pct is null (nodeId queries). */
   reason?: string;
 }

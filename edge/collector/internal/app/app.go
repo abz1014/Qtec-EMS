@@ -263,6 +263,9 @@ func (a *App) Run(ctx context.Context) error {
 	wg.Go(func() { a.sampler.Run(runCtx) })
 	wg.Go(func() { a.agg.Run(runCtx) })
 	wg.Go(func() { a.clock.Run(runCtx) })
+	if b, ok := a.st.(beater); ok {
+		wg.Go(func() { a.runHeartbeat(runCtx, b, heartbeatEvery) })
+	}
 	a.log.Info("collector running", "devices", len(a.reg.AllDevices()),
 		"connections", len(a.reg.Connections), "health", a.HealthAddr())
 

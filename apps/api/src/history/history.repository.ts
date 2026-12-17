@@ -96,6 +96,16 @@ export interface DataHealthRecord {
 export interface AnalogTagCount {
   device_id: string;
   tags: number;
+  /** When the device was last turned on (device.enabled_at, migration 0022); null = not known (older devices). */
+  enabled_at?: Date | null;
+}
+
+/** The collector's sign of life (collector_heartbeat, migration 0022; plan item F-17). */
+export interface CollectorStatusRecord {
+  /** The collector's first ever start. */
+  first_started_at: Date;
+  /** Seconds since its last beat, by the database clock (so no two machines' clocks are compared). */
+  beat_age_s: number;
 }
 
 /**
@@ -178,4 +188,12 @@ export abstract class HistoryRepository {
    *    GROUP BY t.device_id;
    */
   abstract firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]>;
+  /**
+   * The collector's heartbeat row, or null when the collector has never written one (no collector yet, or a
+   * collector older than migration 0022).
+   *
+   * T-SQL equivalent (not built: SQL Server is frozen at version 15):
+   *   SELECT first_started_at, DATEDIFF(second, beat_at, SYSUTCDATETIME()) AS beat_age_s FROM collector_heartbeat;
+   */
+  abstract collectorStatus(): Promise<CollectorStatusRecord | null>;
 }

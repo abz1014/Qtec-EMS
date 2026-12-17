@@ -440,6 +440,10 @@ describe('data health and communication events', () => {
     );
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
   });
+  it('keeps the no-data flag on a meter with nothing received for 15 minutes', () => {
+    const rows = healthRows([{ id: 'a', pct: null, noData: true }], new Map([['a', 'A']]));
+    expect(rows).toEqual([{ id: 'a', name: 'A', pct: null, noData: true }]);
+  });
   it('lists a meter still collecting data (pct null) after the scored ones, not hidden', () => {
     const rows = healthRows(
       [

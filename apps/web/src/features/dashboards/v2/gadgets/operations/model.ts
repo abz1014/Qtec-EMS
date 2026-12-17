@@ -497,8 +497,10 @@ export function areaRow(
 export interface HealthRow {
   id: string;
   name: string;
-  /** null while the meter is collecting (under 10 minutes of history): listed, but not scored. */
+  /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
   pct: number | null;
+  /** True when pct is null because nothing has been received for over 15 minutes (not "collecting"). */
+  noData?: true;
 }
 
 /**
@@ -506,12 +508,17 @@ export interface HealthRow {
  * active meters is complete). Retired or unknown meters (no name) are never listed.
  */
 export function healthRows(
-  devices: readonly { id: string; pct: number | null }[],
+  devices: readonly { id: string; pct: number | null; noData?: boolean }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
   const rows = devices
     .filter((d) => names.has(d.id) && (d.pct === null || Number.isFinite(d.pct)))
-    .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }));
+    .map((d) => ({
+      id: d.id,
+      name: names.get(d.id)!,
+      pct: d.pct,
+      ...(d.noData ? { noData: true as const } : {}),
+    }));
   const scored = rows
     .filter((r) => r.pct !== null)
     .sort((a, b) => (a.pct as number) - (b.pct as number));

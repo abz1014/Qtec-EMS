@@ -2,7 +2,13 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const health = vi.hoisted(() => ({
-  data: undefined as undefined | { pct: number | null; collecting?: boolean },
+  data: undefined as
+    | undefined
+    | {
+        pct: number | null;
+        collecting?: boolean;
+        noData?: { since: string; cause: string; message: string };
+      },
 }));
 vi.mock('@/shared/api/queries', () => ({ useDataHealth: () => health }));
 
@@ -15,6 +21,22 @@ describe('DataHealthLive (top bar pill)', () => {
     expect(screen.getByText('Collecting data')).toBeInTheDocument();
     expect(screen.getByRole('status').textContent).toBe('Data health: collecting data');
     expect(screen.queryByText(/%/)).toBeNull();
+  });
+  it('no data for 15 minutes: "No data received since <time>" and the cause in the status region', () => {
+    health.data = {
+      pct: null,
+      noData: {
+        since: '2026-12-17T09:05:00Z',
+        cause: 'no_meter_replies',
+        message: 'Collector running, no meter replies (RS-485/gateway/setup)',
+      },
+    };
+    render(<DataHealthLive />);
+    expect(screen.getByText('No data received since 14:05')).toBeInTheDocument();
+    expect(screen.getByRole('status').textContent).toBe(
+      'Data health: no data, Collector running, no meter replies (RS-485/gateway/setup)',
+    );
+    expect(document.body.textContent?.toLowerCase()).not.toContain('communication lost');
   });
   it('a measured value shows the percentage; the region says only good / reduced / low', () => {
     health.data = { pct: 92.4 };

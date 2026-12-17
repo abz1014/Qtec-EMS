@@ -270,3 +270,93 @@ describe('data health: window starts at the first reading (e2e)', () => {
     expect(await run('f4')).toEqual([{ deviceId: 'dev-f4', pct: 12.5 }]);
   });
 });
+
+describe('data health: no data for 15 minutes, and the cause (F-17, owner answers 4 and 41) (e2e)', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let c: Client;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    await c.query(`INSERT INTO site (id, name) VALUES ('g1', 'g1')`);
+    // a meter on its own site, with an analog tag and not one reading ever
+    await c.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('dev-g1', 'g1', 'g1', 'generic', 50, 'tcp1', true)`,
+    );
+    await c.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('dev-g1', 'p', 'W', false)`,
+    );
+    // the trigger stamped enabled_at = now; this meter was set up long ago
+    await c.query(`UPDATE device SET enabled_at = now() - interval '1 day' WHERE id = 'dev-g1'`);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await c?.end();
+    await fixture?.drop();
+  });
+
+  const heartbeat = async (startedMinAgo: number, beatSecAgo: number) => {
+    await c.query('DELETE FROM collector_heartbeat');
+    await c.query(
+      `INSERT INTO collector_heartbeat (first_started_at, started_at, beat_at, version)
+       VALUES (now() - make_interval(mins => $1), now() - make_interval(mins => $1),
+               now() - make_interval(secs => $2), 't')`,
+      [startedMinAgo, beatSecAgo],
+    );
+  };
+  // each call uses a new window end, so the 60 s cache never serves an old answer
+  let n = 0;
+  const live = async () => {
+    const to = Date.now() - 61_000 - 1000 * ++n;
+    const url = `/data-health?siteId=g1&from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
+    const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+    return res.json();
+  };
+
+  it('collector started 5 minutes ago, nothing read yet: collecting', async () => {
+    await heartbeat(5, 3);
+    const b = await live();
+    expect(b).toMatchObject({ pct: null, collecting: true });
+    expect(b.noData).toBeUndefined();
+  });
+
+  it('20 minutes, collector beating, no reading: no data, meters not replying', async () => {
+    await heartbeat(20, 3);
+    const b = await live();
+    expect(b).toMatchObject({
+      pct: null,
+      noData: { cause: 'no_meter_replies', message: expect.stringContaining('no meter replies') },
+    });
+    expect(Date.parse(b.noData.since)).toBeLessThan(Date.now() - 19 * 60_000);
+    expect(b.collecting).toBeUndefined();
+    expect(b.devices[0]).toMatchObject({ id: 'dev-g1', pct: null, noData: true });
+  });
+
+  it('20 minutes, last beat 10 minutes ago: collector not connected', async () => {
+    await heartbeat(20, 600);
+    const b = await live();
+    expect(b.noData).toMatchObject({ cause: 'collector_not_connected' });
+  });
+
+  it('the alarm check: unknown inside 15 minutes, 0 % after (so the alarm fires)', async () => {
+    const checks = app.get(SystemHealthChecks, { strict: false });
+    await heartbeat(5, 3);
+    expect(await checks.dataHealth('g1', ['dev-g1'], Date.now())).toEqual([
+      { deviceId: 'dev-g1', pct: null },
+    ]);
+    await heartbeat(20, 3);
+    expect(await checks.dataHealth('g1', ['dev-g1'], Date.now())).toEqual([
+      { deviceId: 'dev-g1', pct: 0 },
+    ]);
+  });
+});

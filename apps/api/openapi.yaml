@@ -1105,13 +1105,31 @@ components:
           {
             type: number,
             nullable: true,
-            description: 'null when there are no expected slots, or while the system has under 10 minutes of history to judge (see collecting)',
+            description: 'null when there are no expected slots, while the system has under 10 minutes of history to judge (see collecting), or when nothing has been received for over 15 minutes (see noData)',
           }
         collecting:
           {
             type: boolean,
             description: 'present (true) when pct is null only because too little history exists (new install); show "Collecting data"',
           }
+        noData:
+          type: object
+          description: 'present when pct is null because nothing has been received for over 15 minutes (F-17); show "No data received since <time>". Never worded as "communication lost".'
+          required: [since, cause, message]
+          properties:
+            since:
+              {
+                type: string,
+                format: date-time,
+                description: "the collector's first start, or the meter's enabled_at if later",
+              }
+            cause:
+              type: string
+              enum: [collector_not_connected, no_meter_replies]
+              description: 'collector_not_connected = no collector heartbeat in the last 60 s; no_meter_replies = collector heartbeat present but no readings'
+            message:
+              type: string
+              description: 'the cause in words: "Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
         goodSlots: { type: integer }
         expectedSlots: { type: integer }
         devices:
@@ -1132,6 +1150,11 @@ components:
                 {
                   type: boolean,
                   description: 'true when this meter has under 10 minutes of history; it is left out of the totals',
+                }
+              noData:
+                {
+                  type: boolean,
+                  description: 'true when nothing has been received from this meter for over 15 minutes; pct is null',
                 }
     Trend:
       type: object
