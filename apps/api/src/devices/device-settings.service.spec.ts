@@ -53,6 +53,7 @@ describe('DeviceSettingsService', () => {
       ratedCurrentA: null,
       nominalVoltageV: null,
       ratedKva: null,
+      wiring: null,
       updatedAt: null,
       updatedBy: null,
     });
@@ -100,6 +101,18 @@ describe('DeviceSettingsService', () => {
       updatedBy: 'new',
       updatedAt: '2026-02-01T00:00:00.000Z',
     });
+  });
+
+  it('wiring is stored as 3 or 4 and read back; a stored number that is neither reads as not set', async () => {
+    const a = await service.update('mtr-1', { wiring: 3 }, 'u1');
+    expect(repo.calls[0]).toEqual({ wiring: 3 });
+    expect(a.wiring).toBe(3);
+    const b = await service.update('mtr-1', { wiring: null }, 'u1');
+    expect(b.wiring).toBeNull();
+    const odd: DeviceSettingRecord[] = [
+      { deviceId: 'd', key: 'wiring', value: 5, updatedBy: null, updatedAt: new Date(2026, 0, 1) },
+    ];
+    expect(toDeviceSettings('d', odd).wiring).toBeNull();
   });
 
   it('toChanges drops undefined fields; changeEntries rejects non-positive values', () => {

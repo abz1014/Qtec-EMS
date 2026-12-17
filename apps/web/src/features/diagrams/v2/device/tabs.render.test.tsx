@@ -64,6 +64,7 @@ const settings = (ratedCurrentA: number | null) => ({
   ratedCurrentA,
   nominalVoltageV: null,
   ratedKva: null,
+  wiring: null,
   updatedAt: null,
   updatedBy: null,
 });

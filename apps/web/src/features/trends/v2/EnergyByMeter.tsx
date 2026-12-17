@@ -25,7 +25,16 @@ import { trendStackedOption } from './trendOption';
 type Grain = 'hour' | 'day';
 
 /** Energy by Meter: stacked kWh per meter, per hour or per site day. Retired meters are not in the hierarchy, so never counted. */
-export function EnergyByMeter() {
+export function EnergyByMeter({
+  period: controlled,
+  onPeriod,
+  window: controlledWindow,
+}: {
+  /** The period from the explorer's URL; absent = the view keeps its own (an old link, or no explorer around it). */
+  period?: TrendPeriodId;
+  onPeriod?: (p: TrendPeriodId) => void;
+  window?: { from: number; to: number } | null;
+} = {}) {
   const h = useHierarchy();
   // An old /trends/energy link (meters, metric, preset, from, to) opens the same view; read once per mount.
   const [params] = useSearchParams();
@@ -63,15 +72,18 @@ export function EnergyByMeter() {
     }
     return { sources: allSources.filter((s) => kept.has(s.selectionId)), notes, narrowed: true };
   }, [allSources, legacy, h.data, showAll]);
-  const [period, setPeriod] = useState<TrendPeriodId>(legacy.period ?? 'last_7d');
+  const [ownPeriod, setOwnPeriod] = useState<TrendPeriodId>(legacy.period ?? 'last_7d');
+  const period = controlled ?? ownPeriod;
+  const setPeriod = (p: TrendPeriodId) => (onPeriod ? onPeriod(p) : setOwnPeriod(p));
+  const customWindow = controlledWindow ?? legacy.window;
   const [grain, setGrain] = useState<Grain>(() =>
     legacy.period === 'today' || legacy.period === 'yesterday' ? 'hour' : 'day',
   );
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
   const range = useMemo(
-    () => trendRange(period, now, legacy.window),
+    () => trendRange(period, now, customWindow),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, Math.floor(now / 3_600_000)],
+    [period, customWindow?.from, customWindow?.to, Math.floor(now / 3_600_000)],
   );
   const ids = useMemo(() => [...new Set(sources.flatMap((x) => x.deviceIds))], [sources]);
   const q = useQuery({
@@ -134,8 +146,10 @@ export function EnergyByMeter() {
         period={period}
         onPeriod={(id) => setPeriod(id as TrendPeriodId)}
         options={[
-          ...(legacy.window ? ([['window', 'Custom window']] as const) : []),
-          ...(legacy.period === 'this_month' ? ([['this_month', 'This month']] as const) : []),
+          ...(customWindow ? ([['window', 'Custom window']] as const) : []),
+          ...(legacy.period === 'this_month' || period === 'this_month'
+            ? ([['this_month', 'This month']] as const)
+            : []),
           ...TREND_PERIODS,
         ]}
         live={range.live}

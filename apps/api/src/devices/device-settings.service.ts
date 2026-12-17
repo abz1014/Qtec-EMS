@@ -18,7 +18,12 @@ export function toDeviceSettings(deviceId: string, rows: DeviceSettingRecord[]):
   const out = emptyDeviceSettings(deviceId);
   let latest: DeviceSettingRecord | undefined;
   for (const r of rows) {
-    out[DEVICE_SETTING_FIELDS[r.key]] = r.value;
+    if (r.key === 'wiring') {
+      // only 3 or 4 mean something; any other stored number (not possible past the DB check) reads as not set
+      out.wiring = r.value === 3 || r.value === 4 ? r.value : null;
+    } else {
+      out[DEVICE_SETTING_FIELDS[r.key]] = r.value;
+    }
     if (!latest || r.updatedAt > latest.updatedAt) latest = r;
   }
   if (latest) {

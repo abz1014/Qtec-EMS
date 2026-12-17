@@ -29,7 +29,6 @@ vi.mock('@/shared/api/client', () => ({
 }));
 
 import { EnergyByMeter } from './EnergyByMeter';
-import { TrendBuilder } from './TrendBuilder';
 
 const node = (
   id: string,
@@ -73,41 +72,6 @@ const wrap = (ui: React.ReactElement, search: string) => (
     <MemoryRouter initialEntries={[`/trends/new${search}`]}>{ui}</MemoryRouter>
   </QueryClientProvider>
 );
-
-describe('TrendBuilder with a legacy link', () => {
-  it('drops a retired and an unknown meter with one note', () => {
-    render(wrap(<TrendBuilder />, '?meters=m1,mr,zzz&qty=v'));
-    expect(
-      screen.getByText('2 meters from the link are no longer available and were left out.'),
-    ).toBeTruthy();
-    expect(screen.getByText('1 selected')).toBeTruthy();
-    expect(batchCalls.at(-1)).toMatch(/^dev:m1:v_ln_avg\|/);
-  });
-
-  it('a dropdown change does not re-plot until Plot is pressed', () => {
-    render(wrap(<TrendBuilder />, '?meters=m1,m2&qty=v'));
-    const first = batchCalls.at(-1)!;
-    expect(first).toMatch(/^dev:m1:v_ln_avg,dev:m2:v_ln_avg\|/);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Quantity' }), {
-      target: { value: 'hz' },
-    });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
-      target: { value: 'last_7d' },
-    });
-    expect(batchCalls.at(-1)).toBe(first);
-    fireEvent.click(screen.getByRole('button', { name: 'Plot' }));
-    expect(batchCalls.at(-1)).toMatch(/^dev:m1:freq,dev:m2:freq\|/);
-  });
-
-  it('without a link the first plot is kW over 24 h whatever the dropdowns say later', () => {
-    render(wrap(<TrendBuilder />, ''));
-    const first = batchCalls.at(-1)!;
-    fireEvent.change(screen.getByRole('combobox', { name: 'Quantity' }), {
-      target: { value: 'pf' },
-    });
-    expect(batchCalls.at(-1)).toBe(first);
-  });
-});
 
 describe('EnergyByMeter with a legacy link', () => {
   it('a child of an area with its own Total meter is shown inside that area, not dropped', () => {

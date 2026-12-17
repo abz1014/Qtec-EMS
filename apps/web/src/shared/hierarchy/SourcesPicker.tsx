@@ -2,10 +2,11 @@ import { useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { EmptyState, Skeleton } from '@/design';
 import { useHierarchy } from './useHierarchy';
-import { SourcesTree } from './SourcesTree';
-import { buildTreeItems, filterItems } from './treeItems';
+import { SourcesTree, type SourcesTreeProps } from './SourcesTree';
+import { buildTreeItems, filterItems, type TreeItem } from './treeItems';
 import './sources.css';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
+import type { ReactNode } from 'react';
 
 export interface SourcesPickerViewProps {
   hierarchy: HierarchyResponse;
@@ -16,6 +17,12 @@ export interface SourcesPickerViewProps {
   multiple?: boolean;
   /** Accessible name; default "Sources". */
   label?: string;
+  /** Reshapes the tree before searching (for example hides or greys the retired meters). */
+  transformItems?: (items: TreeItem[]) => TreeItem[];
+  /** A health dot per row (the Trends meter tree). */
+  status?: SourcesTreeProps['status'];
+  /** Extra controls between the selection line and the tree. */
+  toolbar?: ReactNode;
 }
 
 /** Presentational picker over an already-loaded hierarchy. */
@@ -25,11 +32,17 @@ export function SourcesPickerView({
   onChange,
   multiple = true,
   label = 'Sources',
+  transformItems,
+  status,
+  toolbar,
 }: SourcesPickerViewProps) {
   const [query, setQuery] = useState('');
   const treeWrap = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const all = useMemo(() => buildTreeItems(hierarchy), [hierarchy]);
+  const all = useMemo(() => {
+    const built = buildTreeItems(hierarchy);
+    return transformItems ? transformItems(built) : built;
+  }, [hierarchy, transformItems]);
   const items = useMemo(() => filterItems(all, query), [all, query]);
 
   const toggle = (id: string) => {
@@ -73,6 +86,7 @@ export function SourcesPickerView({
           <span>None selected</span>
         )}
       </div>
+      {toolbar}
       <div ref={treeWrap} className="q-picker-tree">
         {hierarchy.nodes.length === 0 && hierarchy.unassigned.length === 0 ? (
           <EmptyState
@@ -89,6 +103,7 @@ export function SourcesPickerView({
             label={label}
             multiple={multiple}
             forceExpanded={query.trim() !== ''}
+            status={status}
             onLeaveTop={() => searchRef.current?.focus()}
           />
         )}

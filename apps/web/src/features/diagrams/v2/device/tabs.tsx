@@ -623,6 +623,7 @@ export function SetupTab({
     ['Rated current', set(settings?.ratedCurrentA, 'A')],
     ['Nominal voltage', set(settings?.nominalVoltageV, 'V')],
     ['Rated apparent power', set(settings?.ratedKva, 'kVA')],
+    ['Wiring', settings?.wiring === 3 ? '3-wire' : '4-wire'],
     ['THD', state === 'none' ? NOT_MEASURED : 'Reported by the meter'],
   ];
   return (

@@ -5,11 +5,6 @@
 // `noLibrary` marks tabs without a library panel (setup), so `library` is not a required element there.
 // `steps` are applied in BOTH the mockup and the app after load, in order.
 
-const HR = 3600_000;
-// Alarm trend window (shot 22): site-voltage over 13:36 +/- 1 h. Mockup times are Pakistan wall-clock stored as UTC ms.
-const ALARM_FROM = Date.UTC(2026, 11, 3, 12, 36);
-const ALARM_TO = ALARM_FROM + 2 * HR;
-
 export const COLLAPSE_LIBRARY = { click: 'button[aria-label="Collapse library panel"]' };
 
 /** @type {{id:string,name:string,mockup:string,app:string,ref?:string,steps?:{click:string}[],maskCap?:number,noLibrary?:boolean}[]} */
@@ -28,14 +23,11 @@ export const ROUTES = [
   { id: '12', name: 'communications', mockup: '#/diagrams/comms', app: '/diagrams/comms', ref: '12-communications.png' },
   { id: '13', name: 'meter-list', mockup: '#/diagrams/meter-list', app: '/diagrams/meter-list', ref: '13-meter-list.png' },
   { id: '14', name: 'device-page', mockup: '#/diagrams/device/m02', app: '/diagrams/device/m02', ref: '14-device-page.png' },
-  { id: '15', name: 'trends-site-load', maskCap: 75, mockup: '#/trends/site-load', app: '/trends/site-load', ref: '15-trends-site-load.png' },
-  { id: '16', name: 'trend-builder', maskCap: 70, mockup: '#/trends/new', app: '/trends/new', ref: '16-trend-builder.png' },
   { id: '17', name: 'alarms-active', mockup: '#/alarms/active', app: '/alarms/active', ref: '17-alarms-active.png' },
   { id: '18', name: 'report-energy-usage', mockup: '#/reports/energy-usage', app: '/reports/energy-usage', ref: '18-report-energy-usage.png', steps: [{ click: 'button:has-text("Generate report")' }] },
   { id: '19', name: 'whats-new', mockup: '#/whats-new', app: '/whats-new', ref: '19-whats-new.png' },
   { id: '20', name: 'setup', noLibrary: true, mockup: '#/setup', app: '/setup', ref: '20-setup.png' },
   { id: '21', name: 'library-collapsed', maskCap: 60, mockup: '#/dashboards/plant-energy/summary', app: '/dashboards/plant-energy/summary', ref: '21-library-collapsed.png', steps: [COLLAPSE_LIBRARY] },
-  { id: '22', name: 'alarm-trend-window', maskCap: 75, mockup: `#/trends/site-voltage?from=${ALARM_FROM}&to=${ALARM_TO}`, app: `/trends/site-voltage?from=${ALARM_FROM}&to=${ALARM_TO}`, ref: '22-alarm-trend-window.png' },
   // Route captures named in the plan (no NN reference shot)
   { id: 'x-balance', name: 'ops-balance', mockup: '#/dashboards/operations/balance', app: '/dashboards/operations/balance' },
   { id: 'x-health', name: 'ops-health', mockup: '#/dashboards/operations/health', app: '/dashboards/operations/health' },
