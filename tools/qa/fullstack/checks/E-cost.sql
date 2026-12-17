@@ -53,7 +53,9 @@ walk AS (
 sel AS (SELECT DISTINCT hn.device_id FROM walk JOIN hn USING (id) WHERE hn.live_meter)
 , w AS (SELECT date_trunc('month', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi' AS f,
                now() AS t),
-tf AS (SELECT value->'v' AS j FROM app.system_setting WHERE key = 'tariff_doc'),
+-- version 1 (from the beginning) of app.tariff_version (migration 0019); the old setting row only when there is none
+tf AS (SELECT COALESCE((SELECT rates FROM app.tariff_version WHERE effective_from IS NULL),
+                       (SELECT value->'v' FROM app.system_setting WHERE key = 'tariff_doc')) AS j),
 etag AS (SELECT t.id, sel.device_id FROM sel JOIN tag t ON t.device_id = sel.device_id AND t.key = 'e_act_del'),
 hours AS (
   SELECT e.ts, sum(e.energy) / 1000.0 AS kwh

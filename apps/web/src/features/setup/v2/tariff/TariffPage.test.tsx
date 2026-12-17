@@ -147,4 +147,120 @@ describe('TariffPage', () => {
     await waitFor(() => expect(calls.some((c) => c.path === '/cost/tariff')).toBe(true));
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
+
+  describe('rate history (C-3)', () => {
+    const rates = async (off: string, peak: string) => {
+      fireEvent.change(await screen.findByLabelText('Off-peak rate (PKR per kWh)'), {
+        target: { value: off },
+      });
+      fireEvent.change(screen.getByLabelText('Peak rate (PKR per kWh)', { exact: true }), {
+        target: { value: peak },
+      });
+    };
+
+    it('admin adds new rates from a date; the older version stays in the list', async () => {
+      const { qc, calls } = backend('admin');
+      wrap(qc, <TariffPage />);
+      await rates('32', '41');
+      fireEvent.click(await screen.findByRole('button', { name: 'Save tariff' }));
+      expect(await screen.findByText('Tariff saved.')).toBeInTheDocument();
+      // the first save is version 1, from the beginning
+      expect(await screen.findByRole('table', { name: 'Tariff versions' })).toHaveTextContent(
+        'From the beginning',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Add new rates from a date' }));
+      // the form is the second one on the page: the new rates start from a date
+      const offs = screen.getAllByLabelText('Off-peak rate (PKR per kWh)');
+      fireEvent.change(offs[offs.length - 1]!, { target: { value: '40' } });
+      const add = screen.getByRole('button', { name: 'Add rates' });
+      expect(off(add)).toBe(true); // no date yet
+      fireEvent.change(screen.getByLabelText('Rates apply from (site date)'), {
+        target: { value: '2026-01-01' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Add rates' }));
+      await waitFor(() =>
+        expect(calls.find((c) => c.method === 'POST')?.path).toBe('/cost/tariff/versions'),
+      );
+      expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+        effectiveFrom: '2026-01-01',
+        tariff: { offPeakRatePerKwh: 40, peakRatePerKwh: 41 },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole('table', { name: 'Tariff versions' })).toHaveTextContent(
+          '1 Jan 2026',
+        ),
+      );
+      // two versions: the single save form is gone, the history takes over
+      expect(screen.queryByRole('button', { name: 'Save tariff' })).toBeNull();
+      // the first version cannot be deleted
+      expect(screen.queryByRole('button', { name: 'Delete version 1' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Delete version 2' })).toBeInTheDocument();
+      expect(screen.getByText('Rates added.')).toBeInTheDocument();
+      // the focus is back on the button that opened the form
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Add new rates from a date' })).toHaveFocus(),
+      );
+    });
+
+    it('delete sends no JSON content type without a body (the server answers 400 to that)', async () => {
+      const { qc, calls } = backend('admin');
+      wrap(qc, <TariffPage />);
+      await rates('32', '41');
+      fireEvent.click(await screen.findByRole('button', { name: 'Save tariff' }));
+      await screen.findByRole('table', { name: 'Tariff versions' });
+      fireEvent.click(screen.getByRole('button', { name: 'Add new rates from a date' }));
+      fireEvent.change(await screen.findByLabelText('Rates apply from (site date)'), {
+        target: { value: '2026-01-01' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Add rates' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete version 2' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm delete version 2' }));
+      expect(await screen.findByText('Version deleted.')).toBeInTheDocument();
+      const del = calls.find((c) => c.method === 'DELETE')!;
+      expect(del.headers.get('content-type')).toBeNull();
+    });
+
+    it('editing a version that starts at 12:00 keeps the 12:00', async () => {
+      const { qc, calls } = backend('admin');
+      wrap(qc, <TariffPage />);
+      await rates('32', '41');
+      fireEvent.click(await screen.findByRole('button', { name: 'Save tariff' }));
+      await screen.findByRole('table', { name: 'Tariff versions' });
+      // a version added through the API with a start at 12:00
+      await fetch('/api/v1/cost/tariff/versions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          effectiveFrom: '2026-01-01T12:00:00+05:00',
+          tariff: calls.find((c) => c.method === 'PUT')!.body,
+        }),
+      });
+      await qc.invalidateQueries({ queryKey: ['cost'] });
+      expect(await screen.findByText('1 Jan 2026, 12:00')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit version 2' }));
+      expect(await screen.findByText(/From 12:00 \(site time\) on this date/)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Rates apply from (site date)'), {
+        target: { value: '2026-01-05' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save version' }));
+      await waitFor(() =>
+        expect(calls.some((c) => c.method === 'PUT' && c.path.includes('/versions/'))).toBe(true),
+      );
+      expect(
+        calls.find((c) => c.method === 'PUT' && c.path.includes('/versions/'))!.body,
+      ).toMatchObject({
+        effectiveFrom: '2026-01-05T12:00:00+05:00',
+      });
+    });
+
+    it('an engineer sees the history but its buttons are disabled with a reason', async () => {
+      const { qc } = backend('engineer');
+      wrap(qc, <TariffPage />);
+      await rates('32', '41');
+      fireEvent.click(await screen.findByRole('button', { name: 'Save tariff' }));
+      await screen.findByRole('table', { name: 'Tariff versions' });
+      expect(off(screen.getByRole('button', { name: 'Add new rates from a date' }))).toBe(true);
+      expect(off(screen.getByRole('button', { name: 'Edit version 1' }))).toBe(true);
+    });
+  });
 });

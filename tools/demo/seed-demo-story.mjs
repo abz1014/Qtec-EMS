@@ -547,6 +547,19 @@ async function main() {
 
     log(`Database "${dbName}", site "${args.site}": ${args.days} days, ${fmt(start)} to ${fmt(end)} (${total} minutes)`);
 
+    // Tariff versions (migration 0019): from then on the API reads app.tariff_version, so the seed must write and compare
+    // version 1 there. A database with more than one version is never changed by --overwrite-tariff: refuse before
+    // anything is written.
+    const versionsTable = (await db.query("SELECT to_regclass('app.tariff_version') AS t")).rows[0].t !== null;
+    if (versionsTable && args.overwriteTariff) {
+      const n = Number((await db.query('SELECT count(*) AS n FROM app.tariff_version')).rows[0].n);
+      if (n > 1) {
+        throw new Error(
+          `--overwrite-tariff refused: this database has ${n} tariff versions. The seed only replaces a single tariff. Delete the extra versions in Setup > Tariff (as an administrator) first, or leave the tariff as it is.`,
+        );
+      }
+    }
+
     // --- generate in memory (chunks are written inside one transaction)
     const gen = new Generator(start, ev);
     await db.query('BEGIN');
@@ -804,19 +817,41 @@ async function main() {
     // tariff (system setting, shared by the whole database): written only when none exists, or with --overwrite-tariff.
     // Validated with the API's own schema and audited like PUT /settings/tariff (tariff_update).
     const tariff = TariffDocSchema.parse(STORY.tariff);
-    const had = await db.query("SELECT 1 FROM app.system_setting WHERE key = 'tariff_doc'");
-    if (had.rowCount === 0 || args.overwriteTariff) {
+    // With the versions table the tariff of the database is version 1 (what the API reads); tariff_doc is kept in step
+    // as the API's old single save does. Without the table (schema before 0019) the setting is the tariff.
+    const setting = await db.query("SELECT value FROM app.system_setting WHERE key = 'tariff_doc'");
+    const versions = versionsTable
+      ? await db.query('SELECT id, rates FROM app.tariff_version ORDER BY effective_from ASC NULLS FIRST')
+      : null;
+    const had = versionsTable ? versions.rowCount > 0 : setting.rowCount > 0;
+    if (!had || args.overwriteTariff) {
+      const before = versionsTable ? (versions.rows[0]?.rates ?? null) : (setting.rows[0]?.value?.v ?? null);
       await db.query(
         `INSERT INTO app.system_setting (key, value, updated_by) VALUES ('tariff_doc', $1::jsonb, 'seed-demo-story')
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [JSON.stringify({ v: tariff })],
       );
+      if (versionsTable) {
+        if (versions.rowCount === 0) {
+          await db.query(
+            `INSERT INTO app.tariff_version (id, effective_from, rates, created_at, created_by, updated_at, updated_by)
+             VALUES (gen_random_uuid(), NULL, $1::jsonb, now(), 'seed-demo-story', now(), 'seed-demo-story')`,
+            [JSON.stringify(tariff)],
+          );
+        } else {
+          await db.query(
+            `UPDATE app.tariff_version SET rates = $2::jsonb, updated_at = now(), updated_by = 'seed-demo-story' WHERE id = $1`,
+            [versions.rows[0].id, JSON.stringify(tariff)],
+          );
+        }
+      }
       await db.query(
         `INSERT INTO app.audit_event (action, actor_name, target_type, target_id, detail)
-         VALUES ('tariff_update', 'seed-demo-story', 'system_setting', 'tariff_doc', '{}'::jsonb)`,
+         VALUES ('tariff_update', 'seed-demo-story', 'system_setting', 'tariff_doc', $1::jsonb)`,
+        [JSON.stringify({ before, after: tariff })],
       );
     } else {
-      const cur = await db.query("SELECT value FROM app.system_setting WHERE key = 'tariff_doc'");
+      const cur = versionsTable ? { rows: [{ value: { v: versions.rows[0].rates } }] } : setting;
       const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
       const same = canon(cur.rows[0].value?.v) === canon(tariff);
       log(same ? 'The tariff in this database is already the story tariff.' : 'A different tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
