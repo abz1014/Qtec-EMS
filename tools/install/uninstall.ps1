@@ -57,7 +57,7 @@ foreach ($n in @($script:CollectorService, $script:ApiService)) {
     }
 }
 
-$script:RefusedFolders = @()    # folders not deleted because a link is in the way (a delete could go through it)
+$script:RefusedFolders = @()    # folders not deleted because a link is in the way, or they could not be checked (a delete could go through a link)
 if ($RemoveProgramFiles) {
     Write-Head 'Program files'
     foreach ($d in 'bin', 'api', 'web', 'db', 'previous') {
@@ -73,11 +73,13 @@ if ($RemoveData) {
     }
 }
 Write-Head 'Summary'
-if ($script:RefusedFolders.Count -gt 0) { Write-Host "  NOT deleted (a link is in the way): $($script:RefusedFolders -join ', ')" -ForegroundColor Yellow }
+if ($script:RefusedFolders.Count -gt 0) { Write-Host "  NOT deleted (a link is in the way, or a folder could not be checked): $($script:RefusedFolders -join ', ')" -ForegroundColor Yellow }
+if ($script:UncheckedFolders.Count -gt 0) { Write-Host "  Not checked for links in this preview (needs an elevated PowerShell): $($script:UncheckedFolders -join ', ')" }
 if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
 else {
     Write-Host '  Services removed. Kept: ' -NoNewline
     $kept = @('database'); if (-not $RemoveProgramFiles) { $kept += 'program files' }; if (-not $RemoveData) { $kept += 'config, secrets, buffer, logs' }
+    foreach ($r in $script:RefusedFolders) { $kept += "$(Split-Path -Leaf $r) (not deleted)" }
     Write-Host ($kept -join ', ')
 }
 exit $(if ($script:RefusedFolders.Count -gt 0) { 1 } else { 0 })

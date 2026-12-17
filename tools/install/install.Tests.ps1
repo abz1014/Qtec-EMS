@@ -616,7 +616,8 @@ Describe 'uninstall: the install root is verified before anything is run or dele
         $clean = Join-Path $base 'dl-clean'
         $null = New-Item -ItemType Directory -Force -Path (Join-Path $clean 'x')
         Set-Content -LiteralPath (Join-Path $clean 'x\f.txt') -Value 'x'
-        (Find-LinkInTree $dirty) | Should Match 'lnk$'
+        (Find-LinkInTree $dirty).Path | Should Match 'lnk$'
+        (Find-LinkInTree $dirty).Kind | Should Be 'link'
         (Find-LinkInTree $clean) | Should Be $null
         $script:RefusedFolders = @()
         Remove-InstallFolder $dirty
@@ -626,6 +627,35 @@ Describe 'uninstall: the install root is verified before anything is run or dele
         Test-Path -LiteralPath $clean | Should Be $false
         @($script:RefusedFolders).Count | Should Be 1
         $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $dirty 'a\b\lnk'))
+        $script:RefusedFolders = @()
+    }
+    It 'a folder this account cannot list is "not checked" in a non-elevated -WhatIf preview: not refused, exit-code neutral' {
+        if (Test-Elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $d = Join-Path $base 'priv1'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $d 'sub')
+        Set-Content -LiteralPath (Join-Path $d 'sub\f.txt') -Value 'x'
+        $null = Invoke-Native 'icacls.exe' @($d, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail
+        $script:RefusedFolders = @(); $script:UncheckedFolders = @()
+        $WhatIfPreference = $true
+        try { $out = Remove-InstallFolder $d 6>&1 | Out-String; $out = $out -replace "\s+", " " } finally { $WhatIfPreference = $false; $null = Invoke-Native 'icacls.exe' @($d, '/grant', "*${me}:(OI)(CI)F") }
+        $out | Should Match 'not checked for links'
+        $out | Should Not Match 'junction or link'
+        @($script:RefusedFolders).Count | Should Be 0
+        @($script:UncheckedFolders).Count | Should Be 1
+        Test-Path -LiteralPath $d | Should Be $true
+        $script:UncheckedFolders = @()
+    }
+    It 'a folder this account cannot list is refused in a real run, with the true reason (no access, not a link)' {
+        if (Test-Elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $d = Join-Path $base 'priv2'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $d 'sub')
+        $null = Invoke-Native 'icacls.exe' @($d, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail
+        $script:RefusedFolders = @(); $script:UncheckedFolders = @()
+        try { $out = (Remove-InstallFolder $d 6>&1 | Out-String) -replace "\s+", " " } finally { $null = Invoke-Native 'icacls.exe' @($d, '/grant', "*${me}:(OI)(CI)F") }
+        $out | Should Match 'cannot check .* no access'
+        $out | Should Not Match 'junction or link'
+        @($script:RefusedFolders).Count | Should Be 1
+        Test-Path -LiteralPath $d | Should Be $true
         $script:RefusedFolders = @()
     }
     It 'a folder inside the root that is a link is not deleted' {

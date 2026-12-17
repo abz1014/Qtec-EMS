@@ -448,15 +448,17 @@ function ConvertTo-AccountName([string]$Sid) {
     try { return "$((New-Object Security.Principal.SecurityIdentifier($Sid)).Translate([Security.Principal.NTAccount]).Value) ($Sid)" } catch { return $Sid }
 }
 
-# First junction or link anywhere below $Path (never followed), or $null. Reads only.
+# First problem below $Path, never following a link. Reads only. Returns $null when the tree is clean, or an object
+# with Kind = 'link' (a junction or symbolic link) or 'noaccess' (a folder this account cannot list, so it cannot be
+# checked) and the Path.
 function Find-LinkInTree([string]$Path) {
     $stack = New-Object Collections.Generic.Stack[string]
     $stack.Push($Path)
     while ($stack.Count -gt 0) {
         $dir = $stack.Pop()
-        try { $kids = @((New-Object IO.DirectoryInfo($dir)).EnumerateFileSystemInfos()) } catch { return "$dir (cannot be listed)" }
+        try { $kids = @((New-Object IO.DirectoryInfo($dir)).EnumerateFileSystemInfos()) } catch { return [pscustomobject]@{ Kind = 'noaccess'; Path = $dir } }
         foreach ($k in $kids) {
-            if ($k.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $k.FullName }
+            if ($k.Attributes -band [IO.FileAttributes]::ReparsePoint) { return [pscustomobject]@{ Kind = 'link'; Path = $k.FullName } }
             if ($k.Attributes -band [IO.FileAttributes]::Directory) { $stack.Push($k.FullName) }
         }
     }
@@ -464,14 +466,27 @@ function Find-LinkInTree([string]$Path) {
 }
 
 # Deletes one top-level install folder (uninstall), but never one that is a link or holds a link anywhere inside:
-# a recursive delete could go through it and remove the real folders behind it. Refused folders are collected in
-# $script:RefusedFolders.
+# a recursive delete could go through it and remove the real folders behind it. A folder this account cannot look into
+# cannot be checked: in a non-elevated -WhatIf preview that is only reported ("not checked", in
+# $script:UncheckedFolders); in any other run the delete is refused (fail safe) with that reason. Refused folders are
+# collected in $script:RefusedFolders.
 $script:RefusedFolders = @()
+$script:UncheckedFolders = @()
 function Remove-InstallFolder([string]$p) {
     if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; $script:RefusedFolders += $p; return }
     if (-not (Test-Path -LiteralPath $p)) { return }
     $inner = Find-LinkInTree $p
-    if ($inner) { Write-Warn "$p holds a junction or link ($inner): not deleted. Remove that link by hand (rmdir), then run again."; $script:RefusedFolders += $p; return }
+    if ($inner -and $inner.Kind -eq 'noaccess') {
+        if ($WhatIfPreference -and -not (Test-Elevated)) {
+            Write-Info "$p : not checked for links (cannot look inside $($inner.Path): run elevated for a full preview)"
+            $script:UncheckedFolders += $p
+        } else {
+            Write-Warn "cannot check $($inner.Path): no access (run in an elevated PowerShell). $p was not deleted."
+            $script:RefusedFolders += $p
+        }
+        return
+    }
+    if ($inner) { Write-Warn "$p holds a junction or link ($($inner.Path)): not deleted. Remove that link by hand (rmdir), then run again."; $script:RefusedFolders += $p; return }
     Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force }
 }
 # $Acl is a FileSystemSecurity (Get-Acl result or an in-memory DirectorySecurity, so the logic is testable).
