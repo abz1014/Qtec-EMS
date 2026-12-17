@@ -422,6 +422,7 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         [IO.File]::WriteAllText((Join-Path $Dir 'SHA256SUMS'), (($lines -join "`n") + "`n"))
     }
     function Lock-ToSystem([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail }
+    function Grant([string]$Path, [string]$Sid, [string]$Rights) { $null = Invoke-Native 'icacls.exe' @($Path, '/grant', "*${Sid}:$Rights") -Fail }
     function Unlock-Dir([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/grant', "*${me}:(OI)(CI)F") }
 
     It 'B1: the documented ems-cli command line reaches node as typed (InstallRoot is not positional)' {
@@ -480,6 +481,33 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         $o | Should Match 'not an installed EMS'
         $o | Should Not Match 'Checks\s+ok'
         @(Get-ChildItem -LiteralPath $r -Force).Count | Should Be 0
+    }
+    It 'follow-up: a root that is a junction is refused before anything behind it is touched (real run, SDDL unchanged)' {
+        $t = Join-Path $base 'rl-target'
+        foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous', 'quarantine') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $t $d) }
+        Grant (Join-Path $t 'quarantine') $script:SidUsers '(OI)(CI)RX'      # too open for a private folder
+        $r = Join-Path $base 'rl-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $r, $t) -Fail
+        $before = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }   # not WhatIf
+        $msg | Should Match 'junction'
+        $after = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        ($after -join '|') | Should Be ($before -join '|')
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $r)
+    }
+    It 'follow-up: a folder above the root that is a link is refused before anything is changed' {
+        $t = Join-Path $base 'up-target'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $t 'inst\quarantine')
+        Grant (Join-Path $t 'inst\quarantine') $script:SidUsers '(OI)(CI)RX'
+        $l = Join-Path $base 'up-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $l, $t) -Fail
+        $q = Join-Path $t 'inst\quarantine'
+        $before = (Get-Acl -LiteralPath $q).Sddl
+        $msg = ''; try { Initialize-InstallLayout (Join-Path $l 'inst') -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'junction'
+        (Get-Acl -LiteralPath $q).Sddl | Should Be $before
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $l)
     }
     It 'follow-up: ems-cli.ps1 run with powershell.exe -File finds its install folder (no -InstallRoot)' {
         $r = Join-Path $base 'clifile'

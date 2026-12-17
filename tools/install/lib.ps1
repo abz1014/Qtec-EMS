@@ -641,6 +641,21 @@ function Initialize-InstallLayout {
         )
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $tamper = { param($what) throw "$what. During an upgrade nothing is moved or repaired: run install.ps1 (it moves suspicious items to quarantine and locks the folders again), then upgrade." }
+        # Nothing below is touched until the root itself is verified: no folder above it is a link, and it is not a link
+        # or owned by someone else. Only reads happen here. A child is never checked or changed before its parent.
+        $up = $Root
+        while ($up) {
+            if ((Test-Path -LiteralPath $up) -and ((Get-Item -LiteralPath $up -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "refusing to use $Root : $up is a junction or symbolic link. Use the real folder as -InstallRoot; nothing was changed."
+            }
+            $up = Split-Path -Parent $up
+        }
+        if (Test-Path -LiteralPath $Root) {
+            $rootFirst = @(Get-FolderTrustProblems $Root)
+            if (Test-FatalProblem $rootFirst) {
+                throw "refusing to use $Root : $($rootFirst -join '; '). Another account created this folder, or it is a link, so its content cannot be trusted. Inspect it, and as Administrator remove it or take ownership, then run again."
+            }
+        }
         # quarantine\ itself, checked first so that a planted link is named for what it is (its content is suspicious by design and is not scanned; nobody but SYSTEM and
         # Administrators may reach it)
         $qr = Join-Path $Root 'quarantine'
