@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Client } from 'pg';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -27,7 +29,11 @@ describe('migration 0017 device retirement: up / down / up', () => {
     )[0]!;
 
   beforeAll(async () => {
-    fixture = await createFixture(adminDsn);
+    // stop at 0017 (counts the files up to and including 0017), so a later migration never changes what "down 1" removes
+    const upTo17 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
+      (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 17,
+    ).length;
+    fixture = await createFixture(adminDsn, { migrateTo: upTo17 });
   });
   afterAll(async () => {
     await fixture?.drop();
