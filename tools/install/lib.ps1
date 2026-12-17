@@ -443,13 +443,44 @@ function ConvertTo-SidString($Identity) {
     try { return $Identity.Translate([Security.Principal.SecurityIdentifier]).Value } catch { return "$Identity" }
 }
 
+# A SID as "DOMAIN\name (S-1-...)" so a person can tell who it is; the bare SID when Windows cannot translate it.
+function ConvertTo-AccountName([string]$Sid) {
+    try { return "$((New-Object Security.Principal.SecurityIdentifier($Sid)).Translate([Security.Principal.NTAccount]).Value) ($Sid)" } catch { return $Sid }
+}
+
+# First junction or link anywhere below $Path (never followed), or $null. Reads only.
+function Find-LinkInTree([string]$Path) {
+    $stack = New-Object Collections.Generic.Stack[string]
+    $stack.Push($Path)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        try { $kids = @((New-Object IO.DirectoryInfo($dir)).EnumerateFileSystemInfos()) } catch { return "$dir (cannot be listed)" }
+        foreach ($k in $kids) {
+            if ($k.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $k.FullName }
+            if ($k.Attributes -band [IO.FileAttributes]::Directory) { $stack.Push($k.FullName) }
+        }
+    }
+    return $null
+}
+
+# Deletes one top-level install folder (uninstall), but never one that is a link or holds a link anywhere inside:
+# a recursive delete could go through it and remove the real folders behind it. Refused folders are collected in
+# $script:RefusedFolders.
+$script:RefusedFolders = @()
+function Remove-InstallFolder([string]$p) {
+    if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; $script:RefusedFolders += $p; return }
+    if (-not (Test-Path -LiteralPath $p)) { return }
+    $inner = Find-LinkInTree $p
+    if ($inner) { Write-Warn "$p holds a junction or link ($inner): not deleted. Remove that link by hand (rmdir), then run again."; $script:RefusedFolders += $p; return }
+    Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force }
+}
 # $Acl is a FileSystemSecurity (Get-Acl result or an in-memory DirectorySecurity, so the logic is testable).
 # -Private also refuses read access for any other account. Returns an array of problems; empty = trusted.
 function Get-AclTrustProblems($Acl, [switch]$Private) {
     $problems = @()
     $ok = @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)
     $owner = ConvertTo-SidString $Acl.GetOwner([Security.Principal.SecurityIdentifier])
-    if ($owner -notin $ok) { $problems += "owner is $owner, not SYSTEM or Administrators" }
+    if ($owner -notin $ok) { $problems += "owner is $(ConvertTo-AccountName $owner), not SYSTEM or Administrators" }
     foreach ($r in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($r.AccessControlType -ne 'Allow') { continue }
         $sid = $r.IdentityReference.Value

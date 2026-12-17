@@ -52,31 +52,32 @@ foreach ($n in @($script:CollectorService, $script:ApiService)) {
         $uargs = if ($n -eq $script:ApiService) { @('uninstall') } else { @('uninstall', '-config', (Join-Path $Root 'config\site.yaml')) }
         Invoke-Act "remove service $n" { $null = Invoke-Native $exe $uargs -Fail }
     } else {
-        Invoke-Act "remove service $n (sc.exe delete; its exe is gone)" { $null = Invoke-Native 'sc.exe' @('delete', $n) -Fail }
+        $why = if (Test-IsLink (Join-Path $Root 'bin')) { 'bin is a link: its program is not run' } else { 'its exe is gone' }
+        Invoke-Act "remove service $n (sc.exe delete; $why)" { $null = Invoke-Native 'sc.exe' @('delete', $n) -Fail }
     }
 }
 
+$script:RefusedFolders = @()    # folders not deleted because a link is in the way (a delete could go through it)
 if ($RemoveProgramFiles) {
     Write-Head 'Program files'
     foreach ($d in 'bin', 'api', 'web', 'db', 'previous') {
         $p = Join-Path $Root $d
-        if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; continue }
-        if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+        Remove-InstallFolder $p
     }
 }
 if ($RemoveData) {
     Write-Head 'Data'
     foreach ($d in 'config', 'secrets', 'data', 'templates', 'logs') {
         $p = Join-Path $Root $d
-        if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; continue }
-        if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+        Remove-InstallFolder $p
     }
 }
 Write-Head 'Summary'
+if ($script:RefusedFolders.Count -gt 0) { Write-Host "  NOT deleted (a link is in the way): $($script:RefusedFolders -join ', ')" -ForegroundColor Yellow }
 if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
 else {
     Write-Host '  Services removed. Kept: ' -NoNewline
     $kept = @('database'); if (-not $RemoveProgramFiles) { $kept += 'program files' }; if (-not $RemoveData) { $kept += 'config, secrets, buffer, logs' }
     Write-Host ($kept -join ', ')
 }
-exit 0
+exit $(if ($script:RefusedFolders.Count -gt 0) { 1 } else { 0 })

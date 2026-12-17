@@ -355,7 +355,7 @@ Describe 'real folders with files inside (scratch only; the test account adds it
     It 'E: TrustedInstaller is not an accepted owner' {
         $s = New-Object Security.AccessControl.DirectorySecurity
         $s.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')))
-        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is S-1-5-80'
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is .*S-1-5-80'
     }
     It 'a private item readable by Users is a problem; the same entry on a program item is not' {
         $s = New-Object Security.AccessControl.DirectorySecurity
@@ -597,6 +597,36 @@ Describe 'uninstall: the install root is verified before anything is run or dele
         $script:ExtraTrust = @($me)     # the test account stands in for Administrators
         try { { Assert-InstallRootSafe $r } | Should Not Throw } finally { $script:ExtraTrust = @() }
         { Assert-InstallRootSafe (Join-Path $base 'does-not-exist-yet') } | Should Not Throw
+    }
+    It 'wording: an owner is shown as an account name with its SID, and as the bare SID when Windows cannot translate it' {
+        (ConvertTo-AccountName 'S-1-5-32-544') | Should Match 'Administrators \(S-1-5-32-544\)'
+        (ConvertTo-AccountName 'S-1-5-21-1-2-3-1001') | Should Be 'S-1-5-21-1-2-3-1001'
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is BUILTIN\\Users \(S-1-5-32-545\)'
+    }
+    It 'a folder that holds a link anywhere inside is not deleted; a clean one is' {
+        $t = Join-Path $base 'dl-target'
+        $null = New-Item -ItemType Directory -Force -Path $t
+        Set-Content -LiteralPath (Join-Path $t 'canary.txt') -Value 'canary'
+        $dirty = Join-Path $base 'dl-dirty'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $dirty 'a\b')
+        Set-Content -LiteralPath (Join-Path $dirty 'a\b\f.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $dirty 'a\b\lnk'), $t) -Fail
+        $clean = Join-Path $base 'dl-clean'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $clean 'x')
+        Set-Content -LiteralPath (Join-Path $clean 'x\f.txt') -Value 'x'
+        (Find-LinkInTree $dirty) | Should Match 'lnk$'
+        (Find-LinkInTree $clean) | Should Be $null
+        $script:RefusedFolders = @()
+        Remove-InstallFolder $dirty
+        Remove-InstallFolder $clean
+        Test-Path -LiteralPath (Join-Path $t 'canary.txt') | Should Be $true
+        Test-Path -LiteralPath $dirty | Should Be $true
+        Test-Path -LiteralPath $clean | Should Be $false
+        @($script:RefusedFolders).Count | Should Be 1
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $dirty 'a\b\lnk'))
+        $script:RefusedFolders = @()
     }
     It 'a folder inside the root that is a link is not deleted' {
         $r = Join-Path $base 'inner'
