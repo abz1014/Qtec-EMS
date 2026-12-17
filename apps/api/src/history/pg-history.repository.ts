@@ -223,11 +223,11 @@ export class PgHistoryRepository extends HistoryRepository {
               MAX(CASE WHEN s.n_good > 0 THEN s.bucket END) AS last_good
          FROM sample_1m s
          JOIN tag t ON t.id = s.tag_id
-         JOIN unnest($1::text[], $4::timestamptz[]) AS w(device_id, from_at) ON w.device_id = t.device_id
+         JOIN unnest($1::text[], $3::timestamptz[]) AS w(device_id, from_at) ON w.device_id = t.device_id
         WHERE NOT t.is_counter
-          AND s.bucket >= w.from_at AND s.bucket < $3::timestamptz
+          AND s.bucket >= w.from_at AND s.bucket < $2::timestamptz
         GROUP BY t.device_id`,
-      [deviceIds, from.toISOString(), to.toISOString(), fromAt.map((d) => d.toISOString())],
+      [deviceIds, to.toISOString(), fromAt.map((d) => d.toISOString())],
     );
     return rows.map((r) => ({
       device_id: r.device_id,

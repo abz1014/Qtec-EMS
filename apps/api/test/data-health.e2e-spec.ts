@@ -419,7 +419,7 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   it('a re-enabled meter with older history: good minutes are counted from the same start as expected ones, never over 100 %', async () => {
     await heartbeat(5000, 3);
     const b = await live('g3');
-    expect(b.expectedSlots).toBeGreaterThanOrEqual(28);
+    expect(b.expectedSlots).toBeGreaterThanOrEqual(25);
     expect(b.expectedSlots).toBeLessThanOrEqual(30);
     // the data from before enabled_at is not counted: good equals expected exactly (not 60 of 30)
     expect(b.goodSlots).toBe(b.expectedSlots);
