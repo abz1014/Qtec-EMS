@@ -1,0 +1,119 @@
+package energy_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+)
+
+// C-2 with the one shared body of migration 0020: the tag function and the late-data job apply the gap-spread rules,
+// and energy_unallocated stays correct when a recount changes a gap.
+
+// longGapMinutes: 60 minutes of readings, a gap of 25 hours, 30 minutes of readings, a gap of 8 days, 30 minutes.
+func longGapReadings(e *env, d0 time.Time, tag int) {
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
+	        SELECT $1::timestamptz + m * interval '1 minute', $2, 1000 + 10*m, 0
+	          FROM generate_series(0, 59) m`, d0, tag)
+	g1 := 59 + 25*60
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
+	        SELECT $1::timestamptz + m * interval '1 minute', $2, 1000 + 10*m, 0
+	          FROM generate_series($3::int, $3::int + 29) m`, d0, tag, g1)
+	g2 := g1 + 29 + 8*1440
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
+	        SELECT $1::timestamptz + m * interval '1 minute', $2, 1000 + 10*m, 0
+	          FROM generate_series($3::int, $3::int + 29) m`, d0, tag, g2)
+}
+
+// The tag function in pieces of one day (the late-data job) equals the all-tags function, with a gap of over 24 hours
+// (spread) and a gap of over 7 days (unallocated), for a plain and for a second meter.
+func TestComputeEnergyTagEqualsAllTagsLongGaps(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	d0 := lateStart()
+	tags := []int{e.tag("a", `{}`), e.tag("b", `{}`)}
+	for _, tag := range tags {
+		longGapReadings(e, d0, tag)
+	}
+	end := d0.Add(11 * 24 * time.Hour)
+	e.exec(`SELECT ems_compute_energy($1, $2)`, d0, end)
+	want := e.dump()
+	var un, spread int
+	e.one(&un, `SELECT count(*)::int FROM energy_unallocated`)
+	e.one(&spread, `SELECT count(*)::int FROM energy_1m WHERE span_minutes = 1 AND status = 1`)
+	if un != 2 || spread != 2*(25*60) {
+		t.Fatalf("setup: %d unallocated rows, %d spread rows", un, spread)
+	}
+	e.exec(`DELETE FROM energy_1m`)
+	e.exec(`DELETE FROM energy_unallocated`)
+	for _, tag := range tags {
+		for d := d0; d.Before(end); d = d.Add(24 * time.Hour) {
+			e.exec(`SELECT ems_compute_energy_tag($1, $2, $3)`, tag, d, minTime(d.Add(24*time.Hour), end))
+		}
+	}
+	if got := e.dump(); got != want || got == "" {
+		t.Fatalf("tag function %s != all-tags function %s", got, want)
+	}
+}
+
+func (e *env) unalloc(tag int) (rows int, prev string, delta string) {
+	e.t.Helper()
+	e.one(&rows, `SELECT count(*)::int FROM energy_unallocated WHERE tag_id = $1`, tag)
+	if rows == 1 {
+		e.one(&prev, `SELECT prev_value::text FROM energy_unallocated WHERE tag_id = $1`, tag)
+		e.one(&delta, `SELECT delta::text FROM energy_unallocated WHERE tag_id = $1`, tag)
+	}
+	return
+}
+
+// A late reading inside a gap of over 7 days: the late-data job recounts the meter and the unallocated row follows
+// the new gap (no second row, the old one is gone); a second late reading that makes both gaps short removes it.
+func TestUnallocatedFollowsLateRecount(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	d0 := lateStart()
+	tag := e.tag("a", `{}`)
+	other := e.tag("other", `{}`)
+	longGapReadings(e, d0, other)
+	longGapReadings(e, d0, tag)
+	e.job()
+	// minute of the last reading before the 8-day gap and of the first one after it
+	last := 59 + 25*60 + 29
+	next := last + 8*1440
+	if n, prev, delta := e.unalloc(tag); n != 1 || prev != fmt.Sprint(1000+10*last) || delta != fmt.Sprint(10*8*1440) {
+		t.Fatalf("first run: %d rows, prev %s, delta %s", n, prev, delta)
+	}
+	otherBefore := e.md5Rows(q1m, other)
+	// a late reading 12 hours into the gap: the gap before it is 12 h (spread), the one after it 7.5 days (unallocated)
+	m1 := last + 12*60
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality) VALUES ($1, $2, $3, 0)`,
+		d0.Add(time.Duration(m1)*time.Minute), tag, 1000+10*m1)
+	e.job()
+	if n, prev, delta := e.unalloc(tag); n != 1 || prev != fmt.Sprint(1000+10*m1) || delta != fmt.Sprint(10*(next-m1)) {
+		t.Fatalf("after first late reading: %d rows, prev %s, delta %s", n, prev, delta)
+	}
+	// a second one 5 days after the first: both gaps are now under 7 days, so nothing is unallocated
+	m2 := m1 + 5*1440
+	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality) VALUES ($1, $2, $3, 0)`,
+		d0.Add(time.Duration(m2)*time.Minute), tag, 1000+10*m2)
+	e.job()
+	if n, _, _ := e.unalloc(tag); n != 0 {
+		t.Fatalf("after second late reading: %d unallocated rows, want 0", n)
+	}
+	// every counter unit between the first and the last reading is in a bucket (none lost, none counted twice)
+	var sum string
+	e.one(&sum, `SELECT sum(delta)::text FROM energy_1m WHERE tag_id = $1 AND status IN (0,1,3)`, tag)
+	if want := fmt.Sprint(10 * (next + 29)); sum != want {
+		t.Fatalf("energy in buckets %s, want %s", sum, want)
+	}
+	var multi int
+	e.one(&multi, `SELECT count(*)::int FROM energy_1m WHERE tag_id = $1 AND span_minutes > 1`, tag)
+	if multi != 0 {
+		t.Fatalf("%d leftover multi-minute rows", multi)
+	}
+	if got := e.md5Rows(q1m, other); got != otherBefore {
+		t.Fatal("another meter's rows were rewritten")
+	}
+	if n, _, _ := e.unalloc(other); n != 1 {
+		t.Fatalf("another meter's unallocated rows %d, want 1", n)
+	}
+}

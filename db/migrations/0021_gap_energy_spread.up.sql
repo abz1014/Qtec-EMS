@@ -1,6 +1,7 @@
 -- 0021_gap_energy_spread.up.sql : gap energy is spread evenly over the gap minutes (plan item C-2, gap DB-H1, OD-03).
 -- PostgreSQL only; SQL Server stays frozen at version 15 and keeps today's single-row gap. This number may be
 -- renumbered again at merge if another migration lands first (migrations only move forward, so they land in number order).
+-- It replaces ems_compute_energy_tag (the one body made by 0020); ems_compute_energy is untouched.
 --
 -- Owner decision OD-03 (2026-12-14): gap energy is the counter after minus the counter before, spread evenly over
 -- the gap minutes, each minute going to its own tariff period, and labelled estimated.
@@ -66,7 +67,9 @@ LANGUAGE sql STABLE AS $$
    GROUP BY u.tag_id
 $$;
 
-CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)
+-- The one body of the energy calculation (migration 0020 made ems_compute_energy a one-line call of this function with
+-- p_tag NULL, so replacing it here also changes the two-argument function and the late-data job, which counts one tag).
+CREATE OR REPLACE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
 RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -95,14 +98,26 @@ BEGIN
   ) ON COMMIT DELETE ROWS;
   TRUNCATE _ems_win, _ems_calc;
 
-  INSERT INTO _ems_win
-  SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
-         r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
-    FROM counter_reading r
-    JOIN tag t ON t.id = r.tag_id AND t.is_counter
-   WHERE r.quality = 0 AND r.value IS NOT NULL
-     AND r.time >= v_from AND r.time < p_to
-   ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  IF p_tag IS NULL THEN
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  ELSE
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.tag_id = p_tag
+       AND r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  END IF;
 
   INSERT INTO _ems_calc
   WITH seed AS (
@@ -167,9 +182,14 @@ BEGIN
    WHERE v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
      AND (b.delta = 0 OR b.cur_time - b.prev_time <= INTERVAL '7 days');
 
-  -- drop every interval owned by this run (see header), for all tags
-  DELETE FROM energy_1m e
-   WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  -- drop every interval owned by this run (see header), for all tags or for the one tag
+  IF p_tag IS NULL THEN
+    DELETE FROM energy_1m e
+     WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  ELSE
+    DELETE FROM energy_1m e
+     WHERE e.tag_id = p_tag AND e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  END IF;
 
   -- stale spread rows: a row written here that covers several minutes (a gap kept as one row because spreading is off,
   -- effective_from moved forward, or a rollover gap) must not leave rows from an earlier spread inside its span, or the
@@ -182,7 +202,7 @@ BEGIN
   -- nothing is deleted then.
   -- gaps over 7 days (_ems_calc holds them as single rows at this point): kept in energy_unallocated, in no bucket
   DELETE FROM energy_unallocated u
-   WHERE (u.prev_time >= v_from AND u.cur_time < p_to)
+   WHERE (u.prev_time >= v_from AND u.cur_time < p_to AND (p_tag IS NULL OR u.tag_id = p_tag))
       OR EXISTS (SELECT 1 FROM _ems_calc c WHERE c.tag_id = u.tag_id AND c.prev_time = u.prev_time);
   INSERT INTO energy_unallocated (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes)
   SELECT c.tag_id, c.prev_time, c.cur_time, c.prev_value, c.cur_value, c.delta, c.span_minutes
@@ -216,3 +236,5 @@ BEGIN
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
 END $$;
+
+-- ems_compute_energy(p_from, p_to) stays the one-line call of ems_compute_energy_tag(NULL, ...) made by migration 0020.

@@ -1,4 +1,4 @@
--- 0021_gap_energy_spread.down.sql : collapses spread gaps back into one row per gap, restores the 0006 ems_compute_energy
+-- 0021_gap_energy_spread.down.sql : collapses spread gaps back into one row per gap, restores the 0020 ems_compute_energy_tag
 -- body (one row per gap) and drops the setting. Spread rows are status 1 with span_minutes = 1 (an ordinary gap row
 -- always has span_minutes >= 2). Rows of one gap share (tag_id, prev_time, cur_time); the first one gets the sum and the
 -- span, the others are deleted, so the gap total is unchanged. Rollups follow from the changed energy_1m rows.
@@ -38,7 +38,8 @@ DROP TABLE energy_unallocated;
 -- writes the single row when it next runs over the range.
 DROP TABLE ems_gap_spread_setting;
 
-CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)
+-- restore the body of ems_compute_energy_tag exactly as migration 0020 left it (ems_compute_energy stays its one-line call)
+CREATE OR REPLACE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
 RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -61,14 +62,26 @@ BEGIN
   ) ON COMMIT DELETE ROWS;
   TRUNCATE _ems_win, _ems_calc;
 
-  INSERT INTO _ems_win
-  SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
-         r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
-    FROM counter_reading r
-    JOIN tag t ON t.id = r.tag_id AND t.is_counter
-   WHERE r.quality = 0 AND r.value IS NOT NULL
-     AND r.time >= v_from AND r.time < p_to
-   ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  IF p_tag IS NULL THEN
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  ELSE
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.tag_id = p_tag
+       AND r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  END IF;
 
   INSERT INTO _ems_calc
   WITH seed AS (
@@ -115,9 +128,13 @@ BEGIN
          c.p_val, c.c_val, c.p_time, c.c_time
     FROM classified c;
 
-  -- drop every interval owned by this run (see header), for all tags
-  DELETE FROM energy_1m e
-   WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  IF p_tag IS NULL THEN
+    DELETE FROM energy_1m e
+     WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  ELSE
+    DELETE FROM energy_1m e
+     WHERE e.tag_id = p_tag AND e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  END IF;
 
   INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status,
                          prev_value, cur_value, prev_time, cur_time)
