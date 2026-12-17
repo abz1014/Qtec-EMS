@@ -22,8 +22,8 @@
 --       over 7 days ........ NOT spread: the energy goes into no minute, hour or day bucket. It is stored in table
 --                            energy_unallocated (option "b": a separate table, so every existing bucket sum and rollup is
 --                            untouched) and only the period-total readers (ems_energy_unallocated) see it.
---   * a gap in which the counter did not move (difference 0) is a measured zero (plant off): one status 0 row per
---     minute, not estimated, whatever its length;
+--   * a gap in which the counter did not move (difference 0) is a measured zero (plant off): ONE status 0 row (owner, 2026-12-18)
+--       (its minutes count as measured coverage; ems_energy credits them to every hour, day or month they cover), whatever its length;
 --   * a gap whose counter wrapped (status 3 rollover) or went backwards (status 2 reset) is not spread and keeps
 --     today's behaviour (reset: no energy; no review queue here, plan item C-1 owns that);
 --   * history is not rewritten: only intervals whose end reading is at or after ems_gap_spread_setting.effective_from
@@ -69,6 +69,23 @@ $$;
 
 -- The one body of the energy calculation (migration 0020 made ems_compute_energy a one-line call of this function with
 -- p_tag NULL, so replacing it here also changes the two-argument function and the late-data job, which counts one tag).
+-- Measured-zero stretches (answer 178 and the owner's "one zero row" answer of 2026-12-18): a gap in which the counter did
+-- not move is ONE energy_1m row (status 0, delta 0, span_minutes = the stretch) in the slot of the last good reading.
+-- The hourly and daily rollups credit that row to the hour and the day of its first minute, so ems_energy spreads its
+-- minutes over the hours, days or months it covers (see below). This small table lists the stretches so that look-up
+-- is one index read per meter and never scans compressed history.
+CREATE TABLE energy_zero_stretch (
+  tag_id       integer NOT NULL REFERENCES tag(id),
+  prev_time    timestamptz NOT NULL,
+  cur_time     timestamptz NOT NULL,
+  bucket       timestamptz NOT NULL,      -- slot of prev_time = bucket of the energy_1m row
+  span_minutes integer NOT NULL CHECK (span_minutes > 1),
+  PRIMARY KEY (tag_id, prev_time)
+);
+CREATE INDEX energy_zero_stretch_cur_idx ON energy_zero_stretch (tag_id, cur_time);
+COMMENT ON TABLE energy_zero_stretch IS
+'Gaps in which the counter did not move, stored as one measured-zero energy_1m row (C-2). Read only by ems_energy to count the stretch minutes in every hour, day or month it covers. Rebuilt by ems_compute_energy_tag with the rows.';
+
 CREATE OR REPLACE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
 RETURNS integer
 LANGUAGE plpgsql AS $$
@@ -166,21 +183,24 @@ BEGIN
     FROM classified c
   )
   -- every interval that is not a plain gap (and every gap when spreading is off or the gap ends before effective_from)
-  SELECT b.bucket, b.tag_id, b.delta, b.span_minutes, b.status, b.prev_value, b.cur_value, b.prev_time, b.cur_time
+  -- A gap in which the counter did not move stays ONE row, now a measured zero (status 0, whatever its length).
+  SELECT b.bucket, b.tag_id, b.delta, b.span_minutes,
+         CASE WHEN v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff AND b.delta = 0
+              THEN 0 ELSE b.status END::smallint,
+         b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
    WHERE NOT (v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
-              AND (b.delta = 0 OR b.cur_time - b.prev_time <= INTERVAL '7 days'))
+              AND b.delta > 0 AND b.cur_time - b.prev_time <= INTERVAL '7 days')
   UNION ALL
-  -- a plain gap of up to 7 days (or of any length with no energy): one row per gap minute, whole units that add up to
-  -- the counter difference. A difference of 0 is a measured zero (status 0), not an estimate.
+  -- a plain gap of up to 7 days with energy: one row per gap minute, whole units that add up to the counter difference
   SELECT b.bucket + g.k * INTERVAL '1 minute', b.tag_id,
          div((g.k + 1) * b.delta, b.span_minutes) - div(g.k * b.delta, b.span_minutes),
-         1, CASE WHEN b.delta = 0 THEN 0 ELSE b.status END::smallint,
+         1, b.status,
          b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
    CROSS JOIN LATERAL generate_series(0, b.span_minutes - 1) AS g(k)
    WHERE v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
-     AND (b.delta = 0 OR b.cur_time - b.prev_time <= INTERVAL '7 days');
+     AND b.delta > 0 AND b.cur_time - b.prev_time <= INTERVAL '7 days';
 
   -- drop every interval owned by this run (see header), for all tags or for the one tag
   IF p_tag IS NULL THEN
@@ -210,6 +230,15 @@ BEGIN
    WHERE v_on AND c.status = 1 AND c.span_minutes > 1 AND c.cur_time >= v_eff
      AND c.delta > 0 AND c.cur_time - c.prev_time > INTERVAL '7 days';
 
+  -- measured-zero stretches: the list follows the rows (a row written here with status 0 over several minutes)
+  DELETE FROM energy_zero_stretch z
+   WHERE (z.prev_time >= v_from AND z.cur_time < p_to AND (p_tag IS NULL OR z.tag_id = p_tag))
+      OR EXISTS (SELECT 1 FROM _ems_calc c WHERE c.tag_id = z.tag_id AND c.prev_time = z.prev_time);
+  INSERT INTO energy_zero_stretch (tag_id, prev_time, cur_time, bucket, span_minutes)
+  SELECT c.tag_id, c.prev_time, c.cur_time, c.bucket, c.span_minutes
+    FROM _ems_calc c
+   WHERE c.status = 0 AND c.span_minutes > 1;
+
   FOR v_r IN SELECT c.tag_id AS tag_id, c.bucket AS b0, c.bucket + c.span_minutes * INTERVAL '1 minute' AS b1,
                     (v_on AND c.status = 1 AND c.cur_time >= v_eff AND c.delta > 0
                      AND c.cur_time - c.prev_time > INTERVAL '7 days') AS unalloc
@@ -238,3 +267,151 @@ BEGIN
 END $$;
 
 -- ems_compute_energy(p_from, p_to) stays the one-line call of ems_compute_energy_tag(NULL, ...) made by migration 0020.
+
+-- ems_energy: the 0012 body plus the minutes of measured-zero stretches in every bucket they cover (same signature, result and grants).
+CREATE OR REPLACE FUNCTION ems_energy(
+  p_tag_ids integer[],
+  p_from    timestamptz,
+  p_to      timestamptz,
+  p_grain   text)
+RETURNS TABLE (tag_id integer, ts timestamptz, energy numeric, n_ok bigint,
+               n_gap bigint, n_reset bigint, minutes bigint,
+               expected_minutes bigint, complete boolean)
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  -- first and last whole-day boundaries inside the window, and the hour holding p_from
+  v_fs timestamptz;
+  v_fe timestamptz;
+  v_hf timestamptz;
+BEGIN
+  IF p_grain NOT IN ('hour', 'day', 'month') THEN
+    RAISE EXCEPTION 'ems_energy: unknown grain %, expected hour, day or month', p_grain
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  IF p_to <= p_from THEN
+    RETURN;
+  END IF;
+
+  v_hf := time_bucket('1 hour', p_from);
+  v_fe := time_bucket('1 day', p_to, 'Asia/Karachi');
+  v_fs := time_bucket('1 day', p_from, 'Asia/Karachi');
+  IF v_fs < p_from THEN
+    v_fs := ((v_fs AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi';
+  END IF;
+
+  RETURN QUERY
+  WITH dsrc AS (
+    -- whole days inside the window
+    SELECT e.tag_id, e.bucket, e.energy, e.n_ok, e.n_gap, e.n_reset, e.minutes
+      FROM energy_1d e
+     WHERE p_grain IN ('day', 'month') AND e.tag_id = ANY (p_tag_ids)
+       AND e.bucket >= v_fs AND e.bucket < v_fe
+    UNION ALL
+    -- partial first day, then partial last day, from hourly rows (when the window sits inside one
+    -- day, v_fs > v_fe and the second range starts at v_fs, so no hour is counted twice)
+    SELECT h.tag_id, time_bucket('1 day', h.bucket, 'Asia/Karachi'),
+           sum(h.energy), sum(h.n_ok), sum(h.n_gap), sum(h.n_reset), sum(h.minutes)
+      FROM energy_1h h
+     WHERE p_grain IN ('day', 'month') AND h.tag_id = ANY (p_tag_ids)
+       AND h.bucket >= v_hf AND h.bucket < least(v_fs, p_to)
+     GROUP BY h.tag_id, time_bucket('1 day', h.bucket, 'Asia/Karachi')
+    UNION ALL
+    SELECT h.tag_id, time_bucket('1 day', h.bucket, 'Asia/Karachi'),
+           sum(h.energy), sum(h.n_ok), sum(h.n_gap), sum(h.n_reset), sum(h.minutes)
+      FROM energy_1h h
+     WHERE p_grain IN ('day', 'month') AND h.tag_id = ANY (p_tag_ids)
+       AND h.bucket >= greatest(v_fe, v_fs, v_hf) AND h.bucket < p_to
+     GROUP BY h.tag_id, time_bucket('1 day', h.bucket, 'Asia/Karachi')
+  ), src AS (
+    SELECT e.tag_id, e.bucket, e.energy, e.n_ok, e.n_gap, e.n_reset, e.minutes
+      FROM energy_1h e
+     WHERE p_grain = 'hour' AND e.tag_id = ANY (p_tag_ids)
+       AND e.bucket >= v_hf AND e.bucket < p_to
+    UNION ALL
+    SELECT d.tag_id, d.bucket, d.energy, d.n_ok, d.n_gap, d.n_reset, d.minutes
+      FROM dsrc d
+     WHERE p_grain = 'day'
+    UNION ALL
+    SELECT d.tag_id,
+           time_bucket('1 month', d.bucket, 'Asia/Karachi'),
+           sum(d.energy), sum(d.n_ok)::bigint, sum(d.n_gap)::bigint,
+           sum(d.n_reset)::bigint, sum(d.minutes)::bigint
+      FROM dsrc d
+     WHERE p_grain = 'month'
+     GROUP BY d.tag_id, time_bucket('1 month', d.bucket, 'Asia/Karachi')
+  ), zs AS (
+    -- measured-zero stretches that reach into the counted range [v_hf, p_to): the part of each stretch inside it
+    SELECT z.tag_id, z.bucket AS zb, z.span_minutes AS n,
+           greatest(z.bucket, v_hf) AS gs,
+           least(z.bucket + z.span_minutes * INTERVAL '1 minute', p_to) AS ge
+      FROM energy_zero_stretch z
+     WHERE z.tag_id = ANY (p_tag_ids) AND z.bucket < p_to
+       AND z.bucket + z.span_minutes * INTERVAL '1 minute' > v_hf
+  ), zb AS (
+    -- the grain buckets each stretch covers; b_end is the end of that bucket
+    SELECT z.tag_id, z.zb, z.n, z.gs, z.ge, g.b,
+           CASE p_grain
+             WHEN 'hour'  THEN g.b + INTERVAL '1 hour'
+             WHEN 'day'   THEN ((g.b AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi'
+             ELSE ((g.b AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 month') AT TIME ZONE 'Asia/Karachi'
+           END AS b_end
+      FROM zs z
+     CROSS JOIN LATERAL (
+       SELECT x AS b FROM generate_series(time_bucket('1 hour', z.gs), time_bucket('1 hour', z.ge - INTERVAL '1 minute'), INTERVAL '1 hour') x
+        WHERE p_grain = 'hour'
+       UNION ALL
+       SELECT x AT TIME ZONE 'Asia/Karachi'
+         FROM generate_series(date_trunc('day', z.gs AT TIME ZONE 'Asia/Karachi'),
+                              date_trunc('day', (z.ge - INTERVAL '1 minute') AT TIME ZONE 'Asia/Karachi'), INTERVAL '1 day') x
+        WHERE p_grain = 'day'
+       UNION ALL
+       SELECT x AT TIME ZONE 'Asia/Karachi'
+         FROM generate_series(date_trunc('month', z.gs AT TIME ZONE 'Asia/Karachi'),
+                              date_trunc('month', (z.ge - INTERVAL '1 minute') AT TIME ZONE 'Asia/Karachi'), INTERVAL '1 month') x
+        WHERE p_grain = 'month'
+     ) g
+     WHERE z.ge > z.gs
+  ), adj AS (
+    -- minutes of the stretch in the bucket, minus what the rollup already credited to the bucket of its first minute
+    SELECT q.tag_id, q.b AS bucket,
+           sum(q.ov - q.cred)::bigint AS dm, sum(q.ov - q.credrow)::bigint AS dn
+      FROM (
+        SELECT z.tag_id, z.b,
+               floor(extract(epoch FROM (least(z.ge, z.b_end) - greatest(z.gs, z.b))) / 60) AS ov,
+               CASE WHEN z.zb >= v_hf AND z.zb >= z.b AND z.zb < z.b_end THEN z.n ELSE 0 END AS cred,
+               CASE WHEN z.zb >= v_hf AND z.zb >= z.b AND z.zb < z.b_end THEN 1 ELSE 0 END AS credrow
+          FROM zb z
+      ) q
+     GROUP BY q.tag_id, q.b
+  ), merged AS (
+    SELECT s.tag_id, s.bucket, s.energy, s.n_ok + coalesce(a.dn, 0) AS n_ok, s.n_gap, s.n_reset,
+           s.minutes + coalesce(a.dm, 0) AS minutes
+      FROM src s LEFT JOIN adj a ON a.tag_id = s.tag_id AND a.bucket = s.bucket
+    UNION ALL
+    SELECT a.tag_id, a.bucket, 0::numeric, a.dn, 0, 0, a.dm
+      FROM adj a
+     WHERE NOT EXISTS (SELECT 1 FROM src s WHERE s.tag_id = a.tag_id AND s.bucket = a.bucket)
+  ), sized AS (
+    SELECT s.*,
+           CASE p_grain
+             WHEN 'hour'  THEN s.bucket + INTERVAL '1 hour'
+             WHEN 'day'   THEN ((s.bucket AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi'
+             ELSE ((s.bucket AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 month') AT TIME ZONE 'Asia/Karachi'
+           END AS bucket_end
+      FROM merged s
+  ), expd AS (
+    SELECT z.*,
+           greatest(0, floor(extract(epoch FROM (
+             least(z.bucket_end, p_to, now()) - greatest(z.bucket, p_from))) / 60))::bigint AS expected
+      FROM sized z
+  )
+  SELECT x.tag_id, x.bucket, x.energy, x.n_ok::bigint, x.n_gap::bigint, x.n_reset::bigint,
+         x.minutes::bigint, x.expected,
+         (x.n_reset = 0 AND x.n_gap = 0 AND x.minutes = x.expected)
+    FROM expd x
+   ORDER BY x.tag_id, x.bucket;
+END $$;
+
+COMMENT ON FUNCTION ems_energy(integer[], timestamptz, timestamptz, text) IS
+'Interval energy per tag and bucket over [p_from, p_to). p_grain is hour (energy_1h), day (Asia/Karachi days) or month (Asia/Karachi months); any other grain raises an exception. Day and month buckets are clipped to the window: whole days come from energy_1d, the partial first and last day from the energy_1h rows inside the window, so a bucket only counts in-window energy (hour is the finest grain and a window edge inside an hour is not split). A clipped bucket keeps the label of its full day or month start. complete is true only when the bucket has no reset, no gap and minutes covered equals expected_minutes (bucket length clipped to [p_from, p_to] and to now()). Buckets without any energy interval are not returned; an empty or inverted window returns no rows. A measured-zero stretch (one energy_1m row over several minutes, C-2) counts its minutes and ok intervals in every bucket it covers, not only in the bucket of its first minute.';

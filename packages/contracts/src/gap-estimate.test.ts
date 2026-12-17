@@ -6,7 +6,9 @@ import {
   formatGapDuration,
   gapStats,
   gapStatsOfMeters,
+  unallocatedExcludedNote,
   unallocatedNote,
+  unallocatedOfEnergy,
 } from "./energy";
 
 const hour = (g: number) => ({ gapMinutes: g, expectedMinutes: 60 });
@@ -64,5 +66,21 @@ describe("estimated gap energy (C-2, owner answers 171 and 172)", () => {
       ["Unallocated energy: 1,234.6 kWh."],
     );
     expect(unallocatedNote(5, "kvarh")).toBe("Unallocated energy: 5 kvarh");
+  });
+
+  it("the unallocated line where the figure is not in a total, and its sum over meters", () => {
+    expect(unallocatedExcludedNote(11520, "kWh", "CO2")).toBe(
+      "Unallocated energy: 11,520 kWh (not in CO2)",
+    );
+    const e = {
+      tags: [
+        { deviceId: "a", unallocatedKwh: 100 },
+        { deviceId: "b" },
+        { deviceId: "c", unallocatedKwh: 20.5 },
+      ],
+    };
+    expect(unallocatedOfEnergy(e)).toBe(120.5);
+    expect(unallocatedOfEnergy(e, ["a", "b"])).toBe(100);
+    expect(unallocatedOfEnergy(undefined)).toBe(0);
   });
 });

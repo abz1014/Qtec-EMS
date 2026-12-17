@@ -72,19 +72,14 @@ func TestSpreadLimitsAt24HoursAnd7Days(t *testing.T) {
 	}
 }
 
-// A gap in which the counter did not move is measured zeros (status 0), not estimated rows, at any length.
-func TestSpreadZeroGapIsMeasuredZero(t *testing.T) {
+// A gap in which the counter did not move is ONE measured-zero row (status 0, its whole span), at any length.
+func TestSpreadZeroGapIsOneMeasuredZeroRow(t *testing.T) {
 	e := newEnv(t)
 	e.spreadOn()
 	tag, _ := e.gapOf(10*time.Minute, 0)
 	rs := e.rows(tag)
-	if len(rs) != 10 {
+	if len(rs) != 1 || rs[0].Status != 0 || rs[0].Span != 10 || !deltaIs(rs[0], "0") {
 		t.Fatalf("rows %s", show(rs))
-	}
-	for _, r := range rs {
-		if r.Status != 0 || r.Span != 1 || !deltaIs(r, "0") {
-			t.Fatalf("row %+v", r)
-		}
 	}
 	e2 := newEnv(t)
 	e2.spreadOn()
@@ -92,8 +87,12 @@ func TestSpreadZeroGapIsMeasuredZero(t *testing.T) {
 	if n := e2.count(`SELECT count(*)::int FROM energy_unallocated`); n != 0 {
 		t.Fatalf("unallocated rows %d", n)
 	}
-	if n := e2.count(`SELECT count(*)::int FROM energy_1m WHERE tag_id=$1 AND status=0`, tag2); n != 8*1440 {
-		t.Fatalf("zero rows %d", n)
+	rs = e2.rows(tag2)
+	if len(rs) != 1 || rs[0].Status != 0 || rs[0].Span != 8*1440 {
+		t.Fatalf("rows %s", show(rs))
+	}
+	if n := e2.count(`SELECT count(*)::int FROM energy_zero_stretch WHERE tag_id=$1 AND span_minutes=$2`, tag2, 8*1440); n != 1 {
+		t.Fatalf("stretch rows %d", n)
 	}
 }
 

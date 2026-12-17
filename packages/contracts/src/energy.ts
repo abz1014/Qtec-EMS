@@ -24,6 +24,8 @@ export interface Energy {
     tagKey: string;
     unit: string | null;
     series: EnergyBucket[];
+    /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
+    unallocatedKwh?: number;
   }[];
 }
 
@@ -222,6 +224,25 @@ export const GAP_MDI_NOTE = "Estimated intervals are not used for demand (MDI)";
 /** "Unallocated energy: 1,234.5 kWh": gaps over 7 days, kept out of every bucket and shown beside the period total. */
 export function unallocatedNote(amount: number, unit: string): string {
   return `Unallocated energy: ${amount.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${unit}`;
+}
+
+/** "Unallocated energy: 1,234.5 kWh (not in CO2)": the same line where the figure is not part of a total. */
+export function unallocatedExcludedNote(amount: number, unit: string, what: string): string {
+  return `${unallocatedNote(amount, unit)} (not in ${what})`;
+}
+
+/** The unallocated kWh of the given devices (all when `deviceIds` is omitted) in one GET /energy answer. */
+export function unallocatedOfEnergy(
+  e: { tags: readonly { deviceId: string; unallocatedKwh?: number }[] } | null | undefined,
+  deviceIds?: readonly string[],
+): number {
+  if (!e) return 0;
+  let sum = 0;
+  for (const t of e.tags) {
+    if (deviceIds && !deviceIds.includes(t.deviceId)) continue;
+    sum += t.unallocatedKwh ?? 0;
+  }
+  return sum;
 }
 
 /**

@@ -52,7 +52,7 @@ Energy status (`energy_1m.status`; hourly/daily `energy` sums status 0, 1, 3 onl
 | Code | Name | Meaning | `delta` |
 |---|---|---|---|
 | 0 | ok | consecutive minute slots, `delta = cur - prev` | not NULL |
-| 1 | gap | slots missing in between. PostgreSQL from migration 0021 (OD-03): one row per gap minute, `span_minutes` = 1, the counter difference spread evenly in whole units (rollover and reset gaps excepted); PostgreSQL before 0021 and SQL Server: whole delta on the first bucket, `span_minutes` = minutes covered | not NULL |
+| 1 | gap | slots missing in between. PostgreSQL from migration 0021 (OD-03): one row per gap minute, `span_minutes` = 1, the counter difference spread evenly in whole units (rollover and reset gaps excepted); a gap in which the counter did not move is ONE status 0 row over the whole span (measured zero, minutes counted as coverage by `ems_energy`); PostgreSQL before 0021 and SQL Server: whole delta on the first bucket, `span_minutes` = minutes covered | not NULL |
 | 2 | reset | counter went backwards, no valid rollover; flagged, no energy (no spike) | NULL |
 | 3 | rollover | counter wrapped at `tag.meta.rollover_modulus` (drop > modulus/2): `cur + modulus - prev` | not NULL |
 

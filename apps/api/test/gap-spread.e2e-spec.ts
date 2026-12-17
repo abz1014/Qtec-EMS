@@ -222,6 +222,15 @@ describe('gap energy is spread evenly per minute (C-2, OD-03)', () => {
     const c = await get(`${q('&nodeIds=long')}`);
     expect(c.warnings.join(' ')).toContain('Unallocated energy: 11,520 kWh (not priced)');
     expect(c.peakKwh + c.offpeakKwh).toBeLessThan(1500);
+    // the plain energy answer (dashboards, KPI, Site now) carries it per meter in kWh, and the reports can read it
+    const plain = await get(
+      `/energy?deviceId=g-long&tagKey=e_act_del&from=${encodeURIComponent(FROM)}&to=${encodeURIComponent(TO)}&grain=day`,
+    );
+    expect(plain.tags[0].unallocatedKwh).toBeCloseTo(11520, 6);
+    const plainEarly = await get(
+      `/energy?deviceId=g-long&tagKey=e_act_del&from=${encodeURIComponent('2026-11-01T00:00:00Z')}&to=${encodeURIComponent('2026-11-05T00:00:00Z')}&grain=day`,
+    );
+    expect(plainEarly.tags[0].unallocatedKwh).toBeUndefined();
     // the site node (Total meter g-main) has none
     const site = await get(`/energy/nodes?${win}`);
     expect(site.nodes.find((n: { nodeId: string }) => n.nodeId === 'long').unallocated).toBeCloseTo(

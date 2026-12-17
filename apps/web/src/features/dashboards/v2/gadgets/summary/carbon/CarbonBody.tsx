@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { toSiteIso } from '@qtech-ems/contracts';
+import { toSiteIso, unallocatedExcludedNote, unallocatedOfEnergy } from '@qtech-ems/contracts';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import { useSiteSettings } from '@/shared/api/queries';
@@ -77,6 +77,7 @@ export function CarbonBody({ doc, period: preset, sources }: V2GadgetProps) {
     { from: toSiteIso(period.current.from), to: toSiteIso(period.current.to) },
     period.grain,
   );
+  const unalloc = unallocatedOfEnergy(energy.data, ids);
   const factor = settings.data?.emissionFactorKgPerKwh;
   const model = useMemo(
     () =>
@@ -124,6 +125,9 @@ export function CarbonBody({ doc, period: preset, sources }: V2GadgetProps) {
       </div>
       <div className="sum-kpi-cap">Carbon Emissions</div>
       <div className="sum-kpi-note">Grid factor {factor} kg/kWh</div>
+      {unalloc > 0 && (
+        <div className="sum-kpi-note">{unallocatedExcludedNote(unalloc, 'kWh', 'CO2')}</div>
+      )}
     </div>
   );
 }

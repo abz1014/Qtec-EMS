@@ -22,6 +22,8 @@ export interface EnergySeries {
   tagKey: string;
   unit: string | null;
   series: EnergyPoint[];
+  /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
+  unallocatedKwh?: number;
 }
 
 export interface EnergyDto {
@@ -60,6 +62,15 @@ export class EnergyService {
       q.to,
       q.grain,
     );
+    const unalloc = new Map(
+      (
+        await this.repo.unallocated(
+          tags.map((t) => t.id),
+          q.from,
+          q.to,
+        )
+      ).map((u) => [u.tag_id, Number(u.energy)] as const),
+    );
     const byTag = new Map<number, EnergyPoint[]>();
     for (const r of rows) {
       const point: EnergyPoint = {
@@ -86,7 +97,15 @@ export class EnergyService {
           const k = p.energy === null ? null : counterToKwh(t.unit, Number(p.energy));
           if (k !== null) p.energyKwh = k;
         }
-        return { deviceId: t.device_id, tagKey: t.key, unit: t.unit, series };
+        const u = unalloc.get(t.id);
+        const uk = u === undefined ? null : counterToKwh(t.unit, u);
+        return {
+          deviceId: t.device_id,
+          tagKey: t.key,
+          unit: t.unit,
+          series,
+          ...(uk !== null && uk > 0 ? { unallocatedKwh: uk } : {}),
+        };
       }),
     };
   }
