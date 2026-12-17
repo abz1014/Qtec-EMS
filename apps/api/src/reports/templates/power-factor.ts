@@ -179,9 +179,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         ...(bins.length > 0 && withPf.length === 0
           ? ['No power factor can be worked out for this period.']
           : []),
-        ...(unalloc > 0
-          ? [`${unallocatedExcludedNote(unalloc, 'kWh', 'the power factor')}.`]
-          : []),
+        ...(unalloc > 0 ? [`${unallocatedExcludedNote(unalloc, 'kWh', 'the power factor')}.`] : []),
         ...active.warnings,
         ...reactive.warnings,
       ];
