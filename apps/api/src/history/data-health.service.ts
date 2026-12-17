@@ -3,13 +3,34 @@ import { retirementShare } from '@qtech-ems/contracts';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
+import {
+  NO_DATA_CAUSE_TEXT,
+  NoDataCause,
+  healthWindows,
+  minutesInRange,
+} from './data-health-window';
+
+export { minutesInRange };
 
 export interface DeviceHealthDto {
   id: string;
-  /** Percentage 0-100 rounded to 2 decimals. */
-  pct: number;
+  /** Percentage 0-100 rounded to 2 decimals; null while this meter is collecting (too little history). */
+  pct: number | null;
   /** Newest good minute in range (ISO UTC), or null. */
   lastGood: string | null;
+  /** True when this meter has too little history to judge; it is left out of the totals. */
+  collecting?: true;
+  /**
+   * Set when nothing has been received from this meter for over 15 minutes. A working meter keeps its pct (the
+   * outage lowers it); a meter on a site that has never reported has pct null.
+   */
+  noData?: NoDataDto;
+}
+
+export interface NoDataDto {
+  since: string;
+  cause: NoDataCause;
+  message: string;
 }
 
 export interface DataHealthDto {
@@ -18,20 +39,21 @@ export interface DataHealthDto {
   goodSlots: number;
   expectedSlots: number;
   devices: DeviceHealthDto[];
+  /** True when pct is null only because the system has not been collecting long enough to judge (new install). */
+  collecting?: true;
+  /**
+   * Set when every meter in scope has received nothing for over 15 minutes (owner answers 4 and "yes show it", F-17):
+   * since when, and the cause (`collector_not_connected` = no recent collector heartbeat; `no_meter_replies` =
+   * collector running). pct is null when no meter ever reported, otherwise it is the real (lowered) percentage.
+   * This is a setup/connection state, never "communication lost".
+   */
+  noData?: NoDataDto;
   /** Why pct is null, when it is. */
   reason?: string;
 }
 
 export const DATA_HEALTH_TTL_MS = 60_000;
-const MINUTE_MS = 60_000;
 const MAX_CACHE_ENTRIES = 256;
-
-/** Whole minute boundaries m*60000 with from <= m < to. */
-export function minutesInRange(from: Date, to: Date): number {
-  const first = Math.ceil(from.getTime() / MINUTE_MS);
-  const last = Math.ceil(to.getTime() / MINUTE_MS) - 1;
-  return Math.max(0, last - first + 1);
-}
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -74,7 +96,8 @@ export class DataHealthService {
   }
 
   private async compute(q: DataHealthQuery): Promise<DataHealthDto> {
-    const minutes = minutesInRange(q.from, q.to);
+    // The minute in progress has no row yet (it is written once the minute ends): never count it as missing.
+    const to = new Date(Math.floor(q.to.getTime() / 60_000) * 60_000);
     let siteId = q.siteId ?? null;
     let subtree: Set<string> | null = null;
     if (q.nodeId !== undefined) {
@@ -94,12 +117,44 @@ export class DataHealthService {
     }
     let counts = await this.repo.analogTagCounts(siteId);
     if (subtree) counts = counts.filter((c) => subtree.has(c.device_id));
+    // each meter is counted (good and expected minutes alike) from the same start: max(from, enabled_at, first reading)
+    const starts = new Map(
+      counts.flatMap((c) => (c.enabled_at ? [[c.device_id, c.enabled_at] as const] : [])),
+    );
     const rows = await this.repo.dataHealth(
       counts.map((c) => c.device_id),
       q.from,
-      q.to,
+      to,
+      starts,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
+    const ids = counts.map((c) => c.device_id);
+    const firsts = new Map(
+      (await this.repo.firstAnalogSamples(ids, to)).map((f) => [f.device_id, f.first_bucket]),
+    );
+    const lasts = new Map(
+      (await this.repo.lastGoodAnalogSamples(ids, to)).map((f) => [f.device_id, f.last_bucket]),
+    );
+    const collector = await this.repo.collectorStatus();
+    const windows = healthWindows({
+      from: q.from,
+      to,
+      // the database clock: enabled_at, the collector's first start and the buckets are database times
+      now: collector.db_now.getTime(),
+      devices: counts.map((c) => ({
+        id: c.device_id,
+        enabledAt: c.enabled_at,
+        first: firsts.get(c.device_id),
+        lastGood: lasts.get(c.device_id),
+        goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
+      })),
+      collector: { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s },
+    });
+    const noDataDto = (n: { since: Date; cause: NoDataCause }): NoDataDto => ({
+      since: n.since.toISOString(),
+      cause: n.cause,
+      message: NO_DATA_CAUSE_TEXT[n.cause],
+    });
 
     // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
     const retired = await this.retiredInScope(q, subtree);
@@ -112,7 +167,7 @@ export class DataHealthService {
       ),
     );
     const all = [
-      ...counts.map((c) => ({ id: c.device_id, tags: c.tags, mins: minutes })),
+      ...counts.map((c) => ({ id: c.device_id, tags: c.tags, mins: 0 })),
       ...retired.map((r) => ({
         id: r.id,
         tags: r.tags,
@@ -122,24 +177,42 @@ export class DataHealthService {
     const retiredIds = new Set(retired.map((r) => r.id));
     let good = 0;
     let expected = 0;
+    let anyMeasured = false;
     const devices: DeviceHealthDto[] = all.map((c) => {
-      const row = retiredIds.has(c.id) ? retiredRows.get(c.id) : byDevice.get(c.id);
+      const isRetired = retiredIds.has(c.id);
+      const row = isRetired ? retiredRows.get(c.id) : byDevice.get(c.id);
       const g = row?.good_slots ?? 0;
-      const e = c.tags * c.mins;
-      good += g;
-      expected += e;
+      // A retired meter is judged over the part of the window before its date (OD-05); a live meter only over
+      // the time the system has been collecting from it.
+      const w = isRetired
+        ? { minutes: c.mins, collecting: false, noData: null }
+        : windows.byDevice.get(c.id)!;
+      const e = c.tags * w.minutes;
+      // On a site that has never reported there is nothing to score; a working meter that stopped stays scored.
+      const unscored = w.collecting || (w.noData !== null && windows.siteNeverReported);
+      if (!unscored) {
+        good += g;
+        expected += e;
+        anyMeasured = true;
+      }
       return {
         id: c.id,
-        pct: e > 0 ? round2((100 * g) / e) : 0,
+        // nothing was expected (it did not exist yet in this window): no percentage, never 0 %
+        pct: unscored || e <= 0 ? null : round2(Math.min(100, (100 * g) / e)),
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
+        ...(w.collecting ? { collecting: true as const } : {}),
+        ...(w.noData ? { noData: noDataDto(w.noData) } : {}),
       };
     });
     const out: DataHealthDto = {
-      pct: expected > 0 ? round2((100 * good) / expected) : null,
+      pct: expected > 0 ? round2(Math.min(100, (100 * good) / expected)) : null,
       goodSlots: good,
       expectedSlots: expected,
       devices,
     };
+    // A retired meter that is still measured does not hide "no data" for the live meters in scope.
+    if (windows.noData) out.noData = noDataDto(windows.noData);
+    else if (out.pct === null && counts.length > 0 && !anyMeasured) out.collecting = true;
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
     }
