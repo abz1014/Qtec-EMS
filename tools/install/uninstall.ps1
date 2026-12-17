@@ -1,0 +1,77 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Removes the Q-Tech EMS services. Keeps all data unless told otherwise. Plan item D-1, gap G4.
+.DESCRIPTION
+  By default only the two Windows services (QtechEmsApi, QtechEmsCollector) are stopped and removed.
+  Every file, the config, the secrets, the buffer, the logs and the database stay.
+    -RemoveProgramFiles  also deletes bin, api, web, db, previous (program files; the config and data stay).
+    -RemoveData          also deletes config, secrets, data, templates and logs of the install root.
+                         Needs -ConfirmRemoveData with the install root path typed again.
+  The database is never dropped by this script, and the nightly backup task (install-nightly-backup.ps1)
+  is not touched: remove them by hand if you really want that (docs\ops\install.md).
+  -WhatIf shows what would be done.
+.EXAMPLE
+  .\uninstall.ps1 -WhatIf
+.EXAMPLE
+  .\uninstall.ps1 -RemoveProgramFiles -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [string]$InstallRoot = (Join-Path $env:ProgramData 'QtecEMS'),
+    [switch]$RemoveProgramFiles,
+    [switch]$RemoveData,
+    [string]$ConfirmRemoveData
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib.ps1')
+
+$Root = [IO.Path]::GetFullPath($InstallRoot)
+if (-not $WhatIfPreference -and -not (Test-Elevated)) {
+    Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview.' -ForegroundColor Red
+    exit 1
+}
+if ($RemoveData) {
+    if ($ConfirmRemoveData -ne $Root) {
+        Write-Host "ERROR: -RemoveData deletes the config, secrets, buffered readings and logs and cannot be undone. Type the install root again to confirm: -ConfirmRemoveData $Root" -ForegroundColor Red
+        exit 1
+    }
+}
+Write-Host "Q-Tech EMS uninstall  (WhatIf=$WhatIfPreference)   Install root: $Root"
+
+Write-Head 'Services'
+foreach ($n in @($script:CollectorService, $script:ApiService)) {
+    $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+    if (-not $s) { Write-Info "$n is not installed"; continue }
+    if ($s.Status -ne 'Stopped') { Invoke-Act "stop service $n (the API can take up to about 40 s)" { Stop-ServiceWait $n 90 } }
+    $exe = if ($n -eq $script:ApiService) { Join-Path $Root 'bin\apihost.exe' } else { Join-Path $Root 'bin\collector.exe' }
+    if (Test-Path $exe) {
+        $uargs = if ($n -eq $script:ApiService) { @('uninstall') } else { @('uninstall', '-config', (Join-Path $Root 'config\site.yaml')) }
+        Invoke-Act "remove service $n" { $null = Invoke-Native $exe $uargs -Fail }
+    } else {
+        Invoke-Act "remove service $n (sc.exe delete; its exe is gone)" { $null = Invoke-Native 'sc.exe' @('delete', $n) -Fail }
+    }
+}
+
+if ($RemoveProgramFiles) {
+    Write-Head 'Program files'
+    foreach ($d in 'bin', 'api', 'web', 'db', 'previous') {
+        $p = Join-Path $Root $d
+        if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+    }
+}
+if ($RemoveData) {
+    Write-Head 'Data'
+    foreach ($d in 'config', 'secrets', 'data', 'templates', 'logs') {
+        $p = Join-Path $Root $d
+        if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+    }
+}
+Write-Head 'Summary'
+if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
+else {
+    Write-Host '  Services removed. Kept: ' -NoNewline
+    $kept = @('database'); if (-not $RemoveProgramFiles) { $kept += 'program files' }; if (-not $RemoveData) { $kept += 'config, secrets, buffer, logs' }
+    Write-Host ($kept -join ', ')
+}
+exit 0
