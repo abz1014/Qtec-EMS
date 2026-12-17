@@ -1,4 +1,4 @@
--- 0018_gap_energy_spread.up.sql : gap energy is spread evenly over the gap minutes (plan item C-2, gap DB-H1, OD-03).
+-- 0021_gap_energy_spread.up.sql : gap energy is spread evenly over the gap minutes (plan item C-2, gap DB-H1, OD-03).
 -- PostgreSQL only; SQL Server stays frozen at version 15 and keeps today's single-row gap. This number may be
 -- renumbered again at merge if another migration lands first (migrations only move forward, so they land in number order).
 --
@@ -38,7 +38,7 @@ CREATE TABLE ems_gap_spread_setting (
 );
 INSERT INTO ems_gap_spread_setting DEFAULT VALUES;
 COMMENT ON TABLE ems_gap_spread_setting IS
-'One row. enabled = false: gaps stay one row in the slot of the last good reading (the behaviour before 0018). effective_from: only gaps whose end reading is at or after it are spread; older history is left as it is until the owner decides to recompute it (C-2, OD-03).';
+'One row. enabled = false: gaps stay one row in the slot of the last good reading (the behaviour before 0021). effective_from: only gaps whose end reading is at or after it are spread; older history is left as it is until the owner decides to recompute it (C-2, OD-03).';
 
 -- Gaps over 7 days (172). One row per gap, keyed by the last good reading before it. The energy is the counter after
 -- minus the counter before and is in no energy_1m row, so no energy_1h / energy_1d bucket contains it.

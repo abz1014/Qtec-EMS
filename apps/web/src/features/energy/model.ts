@@ -1,4 +1,5 @@
 import {
+  GAP_MDI_NOTE,
   GAP_OVER_24H_WARNING,
   GAP_WARNING_MINUTES,
   NODE_ENERGY_COUNTER_UNITS,
@@ -465,7 +466,7 @@ export function flagNotes(c: {
     );
   if (c.gap) {
     out.push(
-      `Communication gap in this period. ${estimatedEnergyNote(c.gapMinutes ?? 0)}${
+      `Communication gap in this period. ${estimatedEnergyNote(c.gapMinutes ?? 0)}. ${GAP_MDI_NOTE}${
         c.longGap || (c.gapMinutes ?? 0) > GAP_WARNING_MINUTES ? `. ${GAP_OVER_24H_WARNING}` : ''
       }.`,
     );

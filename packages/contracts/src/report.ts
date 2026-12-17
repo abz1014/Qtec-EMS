@@ -33,6 +33,8 @@ export const ReportSourceSchema = /* @__PURE__ */ z.object({
   gapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
   /** Longest run of periods with estimated minutes, in minutes; absent when none. */
   longestGapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
+  /** Energy of gaps over 7 days (kWh), in no period and not in `total`; absent when none. */
+  unallocated: /* @__PURE__ */ z.number().finite().min(0).optional(),
   resetBuckets: /* @__PURE__ */ z.number().int().min(0),
   missingBuckets: /* @__PURE__ */ z.number().int().min(0),
 });

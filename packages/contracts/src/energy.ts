@@ -73,6 +73,11 @@ export interface NodeEnergyDevice {
    * here on are out of scope for this meter, not missing.
    */
   countedUntil?: string;
+  /**
+   * Energy of gaps longer than 7 days whose end reading lies in the range (kWh/kvarh like `total`): in no bucket and
+   * not in `total` (C-2, owner answer 172). Absent when there is none.
+   */
+  unallocated?: number;
 }
 
 export interface NodeEnergyNode {
@@ -99,6 +104,8 @@ export interface NodeEnergyNode {
   coverage?: MeterCoverage | null;
   /** The meters behind `unmeteredTotal` (the Total meter and every child); null without a Total meter. */
   unmeteredCoverage?: MeterCoverage | null;
+  /** Unallocated energy behind the node (same selection as `total`); absent when none. */
+  unallocated?: number;
 }
 
 /**
@@ -172,7 +179,7 @@ export const GAP_OVER_24H_WARNING =
 
 /**
  * Estimated minutes of a series of consecutive buckets (`gapMinutes` = the `nGap` of the bucket, which counts
- * estimated minutes since migration 0018) and the longest run of consecutive buckets with estimated minutes. A run
+ * estimated minutes since migration 0021) and the longest run of consecutive buckets with estimated minutes. A run
  * goes on across a bucket only when the bucket before it is fully estimated (or is the first of the run), so two
  * separate gaps in neighbouring buckets are not joined. `inLong[i]` is true when bucket i belongs to a run over
  * GAP_WARNING_MINUTES. At coarse grains (day, month) the run length is an approximation of the gap length.
@@ -207,4 +214,44 @@ export function gapStats(buckets: readonly { gapMinutes: number; expectedMinutes
   });
   close();
   return { total, longest, inLong };
+}
+
+/** Said next to every estimated-energy note: the demand (MDI) never uses estimated intervals (owner answer 171). */
+export const GAP_MDI_NOTE = "Estimated intervals are not used for demand (MDI)";
+
+/** "Unallocated energy: 1,234.5 kWh": gaps over 7 days, kept out of every bucket and shown beside the period total. */
+export function unallocatedNote(amount: number, unit: string): string {
+  return `Unallocated energy: ${amount.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${unit}`;
+}
+
+/**
+ * `gapStats` of a source with several meters: per bucket the most estimated minutes any of its meters has (so three
+ * meters with the same outage read as one outage, not three). `rows[i]` holds the cells of bucket i.
+ */
+export function gapStatsOfMeters(
+  rows: readonly (readonly { gapMinutes: number; expectedMinutes: number }[])[],
+): ReturnType<typeof gapStats> {
+  return gapStats(
+    rows.map((cells) => ({
+      gapMinutes: Math.max(0, ...cells.map((c) => c.gapMinutes)),
+      expectedMinutes: Math.max(0, ...cells.map((c) => c.expectedMinutes)),
+    })),
+  );
+}
+
+/** The report lines about estimated and unallocated energy of one source, in the order they are written. */
+export function estimatedEnergyLines(s: {
+  gapMinutes?: number;
+  longestGapMinutes?: number;
+  unallocated?: number;
+  unit?: string;
+}): string[] {
+  const out: string[] = [];
+  if ((s.gapMinutes ?? 0) > 0) {
+    let line = `${estimatedEnergyNote(s.gapMinutes!)}. ${GAP_MDI_NOTE}`;
+    if ((s.longestGapMinutes ?? 0) > GAP_WARNING_MINUTES) line += `. ${GAP_OVER_24H_WARNING}`;
+    out.push(`${line}.`);
+  }
+  if ((s.unallocated ?? 0) > 0) out.push(`${unallocatedNote(s.unallocated!, s.unit ?? "kWh")}.`);
+  return out;
 }

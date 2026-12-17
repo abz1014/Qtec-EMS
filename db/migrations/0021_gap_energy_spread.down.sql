@@ -1,4 +1,4 @@
--- 0018_gap_energy_spread.down.sql : collapses spread gaps back into one row per gap, restores the 0006 ems_compute_energy
+-- 0021_gap_energy_spread.down.sql : collapses spread gaps back into one row per gap, restores the 0006 ems_compute_energy
 -- body (one row per gap) and drops the setting. Spread rows are status 1 with span_minutes = 1 (an ordinary gap row
 -- always has span_minutes >= 2). Rows of one gap share (tag_id, prev_time, cur_time); the first one gets the sum and the
 -- span, the others are deleted, so the gap total is unchanged. Rollups follow from the changed energy_1m rows.
@@ -27,7 +27,7 @@ BEGIN
   END LOOP;
 END $$;
 
--- gaps over 7 days go back to the single row at the minute of the last good reading (the behaviour before 0018)
+-- gaps over 7 days go back to the single row at the minute of the last good reading (the behaviour before 0021)
 INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status, prev_value, cur_value, prev_time, cur_time)
 SELECT time_bucket('1 minute', u.prev_time), u.tag_id, u.delta, u.span_minutes, 1, u.prev_value, u.cur_value, u.prev_time, u.cur_time
   FROM energy_unallocated u

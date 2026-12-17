@@ -100,6 +100,26 @@ describe('gap energy is spread evenly per minute (C-2, OD-03)', () => {
          CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'g-main' AND key = 'e_act_del') t
         WHERE i NOT BETWEEN 1076 AND 1084`,
     );
+    // a second meter with a gap of exactly 8 days (more than 7): 11,520 kWh of it must be in no bucket
+    await sql(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('g-long', 's1', 'Gap long', 'generic', 71, 'tcp1', true)`,
+    );
+    await sql(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('g-long', 'e_act_del', 'Wh', true)`,
+    );
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT TIMESTAMPTZ '2026-11-01T00:00:10Z' + i * INTERVAL '1 minute', t.id, 1000000 + 1000 * i, 0
+         FROM generate_series(0, 1440) AS i
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'g-long' AND key = 'e_act_del') t`,
+    );
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT TIMESTAMPTZ '2026-11-10T00:00:10Z' + i * INTERVAL '1 minute', t.id, 13960000 + 1000 * i, 0
+         FROM generate_series(0, 1439) AS i
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'g-long' AND key = 'e_act_del') t`,
+    );
     // the migration sets effective_from to its own time; this data is older, so move it back
     await sql(`UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2000-01-01+00'`);
     app = await createApp({
@@ -138,6 +158,7 @@ describe('gap energy is spread evenly per minute (C-2, OD-03)', () => {
         nodes: [
           node('plant', null, 'site'),
           node('main', 'plant', 'meter', { deviceId: 'g-main', isTotal: true }),
+          node('long', 'plant', 'meter', { deviceId: 'g-long' }),
         ],
       }),
     });
@@ -171,5 +192,41 @@ describe('gap energy is spread evenly per minute (C-2, OD-03)', () => {
     const r = await cost();
     expect(r.peakKwh).toBeCloseTo(235, 6);
     expect(r.offpeakKwh).toBeCloseTo(1205, 6);
+  });
+
+  it('a gap over 7 days is in no bucket: shown beside the total, never priced (owner answer 172)', async () => {
+    await sql(`UPDATE ems_gap_spread_setting SET enabled = true`);
+    await recompute();
+    const get = async (url: string) =>
+      JSON.parse(
+        (
+          await app.inject({
+            method: 'GET',
+            url: `/api/v1${url}`,
+            headers: { cookie: `${SESSION_COOKIE}=${token}` },
+          })
+        ).body,
+      );
+    const win = `from=${encodeURIComponent(FROM)}&to=${encodeURIComponent(TO)}&tagKey=e_act_del&grain=day`;
+    const r = await get(`/energy/nodes?${win}&deviceId=g-long`);
+    const dev = r.devices[0];
+    expect(dev.unallocated).toBeCloseTo(11520, 6); // 8 days x 1440 min x 1 kWh
+    // the buckets and the total hold only the day after the gap, not the gap
+    expect(dev.total).toBeLessThan(1500);
+    // a window that does not contain the end of the gap does not show it
+    const early = await get(
+      `/energy/nodes?from=${encodeURIComponent('2026-11-01T00:00:00Z')}&to=${encodeURIComponent('2026-11-05T00:00:00Z')}&tagKey=e_act_del&grain=day&deviceId=g-long`,
+    );
+    expect(early.devices[0].unallocated).toBeUndefined();
+    // cost leaves it out and says so next to the cost
+    const c = await get(`${q('&nodeIds=long')}`);
+    expect(c.warnings.join(' ')).toContain('Unallocated energy: 11,520 kWh (not priced)');
+    expect(c.peakKwh + c.offpeakKwh).toBeLessThan(1500);
+    // the site node (Total meter g-main) has none
+    const site = await get(`/energy/nodes?${win}`);
+    expect(site.nodes.find((n: { nodeId: string }) => n.nodeId === 'long').unallocated).toBeCloseTo(
+      11520,
+      6,
+    );
   });
 });

@@ -127,6 +127,7 @@ describe('NodeEnergyService', () => {
           .filter(([d]) => ids[d] !== undefined)
           .map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
       energy: async () => rows,
+      unallocated: async () => [],
       latest: async () => latestRows,
     } as unknown as HistoryRepository;
     const repo = {
@@ -223,6 +224,7 @@ describe('NodeEnergyService', () => {
           { id: 1, device_id: 'd-inc', key: 'e_act_del', unit, is_counter: true },
         ],
         energy: async () => [rec(1, 0, { energy: stored })],
+        unallocated: async () => [],
       } as unknown as HistoryRepository;
       const repo = {
         siteExists: async () => true,
@@ -421,6 +423,7 @@ describe('NodeEnergyService: a second live Total under one parent is a duplicate
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs.map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
       energy: async () => [rec(1, 100_000), rec(2, 100_000), rec(3, 40_000)],
+      unallocated: async () => [],
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,

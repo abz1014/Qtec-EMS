@@ -532,7 +532,7 @@ WHERE e.status = 2 AND e.bucket >= p.run_start AND e.bucket <= p.run_end
 ORDER BY explained, t.device_id, t.key, e.bucket;
 
 \echo
-\echo '=== 10c. energy_1m: gap rows (status 1) per device; since migration 0018 a spread gap has one row per minute, so gap_intervals counts estimated minutes; each should match a documented disruption (informational) ==='
+\echo '=== 10c. energy_1m: gap rows (status 1) per device; since migration 0021 a spread gap has one row per minute, so gap_intervals counts estimated minutes; each should match a documented disruption (informational) ==='
 SELECT t.device_id AS device, count(*) AS gap_intervals, sum(e.span_minutes) AS minutes_covered,
        min(e.bucket) AS first_gap, max(e.bucket) AS last_gap
 FROM energy_1m e JOIN tag t ON t.id = e.tag_id CROSS JOIN soak_par p

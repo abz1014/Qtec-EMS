@@ -167,6 +167,15 @@ export class NodeEnergyService {
 
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
+    // energy of gaps over 7 days: in no bucket, so in no total; shown beside it (C-2, owner answer 172)
+    const unalloc = new Map<string, number>();
+    if (usable.size > 0) {
+      for (const r of await this.history.unallocated([...usable.keys()], q.from, q.to)) {
+        const u = usable.get(r.tag_id);
+        if (!u || !(Number(r.energy) > 0)) continue;
+        unalloc.set(u.deviceId, round(Number(r.energy) * u.factor));
+      }
+    }
     // retirement date of a retired meter that falls inside the window (its energy stops there)
     const cutAt = (id: string): { countedUntil?: string } => {
       const d = all.find((x) => x.id === id);
@@ -190,6 +199,7 @@ export class NodeEnergyService {
         total,
         complete,
         ...cutAt(u.deviceId),
+        ...(unalloc.has(u.deviceId) ? { unallocated: unalloc.get(u.deviceId)! } : {}),
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
@@ -202,6 +212,13 @@ export class NodeEnergyService {
       q.to,
     );
     const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
+    // the same selection as `total`, applied to the unallocated amounts
+    const unallocPlan =
+      unalloc.size > 0
+        ? planNodeEnergy(nodes, (d) => ({ total: unalloc.get(d) ?? null, complete: true }), {
+            retired,
+          })
+        : null;
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
     const missingNodeIds = new Set(
       [...plan.values()].flatMap((a) => [
@@ -244,6 +261,9 @@ export class NodeEnergyService {
             : null,
         coverage: coverageOf(a.coverage),
         unmeteredCoverage: coverageOf(a.unmeteredCoverage),
+        ...((unallocPlan?.get(n.id)?.total ?? 0) > 0
+          ? { unallocated: round(unallocPlan!.get(n.id)!.total as number) }
+          : {}),
       };
     });
     const placed = new Set(nodes.map((n) => n.deviceId).filter(Boolean));
