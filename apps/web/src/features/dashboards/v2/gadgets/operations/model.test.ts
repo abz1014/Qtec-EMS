@@ -440,6 +440,46 @@ describe('data health and communication events', () => {
     );
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
   });
+  it('keeps the no-data flag on a meter with nothing received for 15 minutes', () => {
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    const rows = healthRows(
+      [
+        { id: 'a', pct: null, noData: nd },
+        { id: 'w', pct: 40, noData: nd },
+        { id: 'c', pct: null },
+      ],
+      new Map([
+        ['a', 'A'],
+        ['w', 'W'],
+        ['c', 'C'],
+      ]),
+    );
+    // a working meter that stopped keeps its percentage and its flag; no-data rows come before collecting ones
+    expect(rows).toEqual([
+      { id: 'w', name: 'W', pct: 40, noData: nd },
+      { id: 'a', name: 'A', pct: null, noData: nd },
+      { id: 'c', name: 'C', pct: null },
+    ]);
+  });
+  it('lists a meter still collecting data (pct null) after the scored ones, not hidden', () => {
+    const rows = healthRows(
+      [
+        { id: 'new', pct: null },
+        { id: 'a', pct: 100 },
+        { id: 'b', pct: 60 },
+      ],
+      new Map([
+        ['new', 'New'],
+        ['a', 'A'],
+        ['b', 'B'],
+      ]),
+    );
+    expect(rows).toEqual([
+      { id: 'b', name: 'B', pct: 60 },
+      { id: 'a', name: 'A', pct: 100 },
+      { id: 'new', name: 'New', pct: null },
+    ]);
+  });
   it('colours by the example thresholds', () => {
     expect([healthColour(100), healthColour(97), healthColour(80)]).toEqual(['ok', 'warn', 'bad']);
   });

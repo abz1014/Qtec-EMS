@@ -497,18 +497,39 @@ export function areaRow(
 export interface HealthRow {
   id: string;
   name: string;
-  pct: number;
+  /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
+  pct: number | null;
+  /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
+  noData?: { since: string; message: string };
 }
 
-/** Meters sorted worst first; retired or unknown meters (no name) are never listed. */
+/**
+ * Meters, scored ones worst first and then the meters still collecting data (pct null, listed so the count of
+ * active meters is complete). Retired or unknown meters (no name) are never listed.
+ */
 export function healthRows(
-  devices: readonly { id: string; pct: number }[],
+  devices: readonly {
+    id: string;
+    pct: number | null;
+    noData?: { since: string; message: string };
+  }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
-  return devices
-    .filter((d) => names.has(d.id) && Number.isFinite(d.pct))
-    .map((d) => ({ id: d.id, name: names.get(d.id)!, pct: d.pct }))
-    .sort((a, b) => a.pct - b.pct);
+  const rows = devices
+    .filter((d) => names.has(d.id) && (d.pct === null || Number.isFinite(d.pct)))
+    .map((d) => ({
+      id: d.id,
+      name: names.get(d.id)!,
+      pct: d.pct,
+      ...(d.noData ? { noData: { since: d.noData.since, message: d.noData.message } } : {}),
+    }));
+  const scored = rows
+    .filter((r) => r.pct !== null)
+    .sort((a, b) => (a.pct as number) - (b.pct as number));
+  const unscored = rows
+    .filter((r) => r.pct === null)
+    .sort((a, b) => Number(!!b.noData) - Number(!!a.noData) || a.name.localeCompare(b.name));
+  return [...scored, ...unscored];
 }
 
 export const healthColour = (pct: number): 'ok' | 'warn' | 'bad' =>

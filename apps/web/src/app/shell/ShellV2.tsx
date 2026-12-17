@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { RouteSkeleton } from '@/design';
+import { RouteSkeleton, dataHealthStateWord, noDataText } from '@/design';
 import logo from '@/assets/logo-qtech-mark.png';
 import { useDataHealth } from '@/shared/api/queries';
 import { AlarmAnnunciator } from '@/shared/alarms/AlarmAnnunciator';
@@ -88,7 +88,8 @@ function UserButton() {
 export function ShellV2() {
   const { pathname, search } = useLocation();
   const { sites, site, setSiteId } = useActiveSite();
-  const pct = useDataHealth().data?.pct;
+  const health = useDataHealth().data;
+  const pct = health?.pct;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const route = parseV2Route(pathname);
   const showLib = route !== null && LIBRARY_SPECS[route.tab] !== undefined;
@@ -116,7 +117,18 @@ export function ShellV2() {
     setCollapsed(c);
     writeCollapsed(c);
   };
-  const healthText = pct === null || pct === undefined ? '—' : `${Math.round(pct)}%`;
+  const healthText = health?.noData
+    ? noDataText(health.noData)
+    : pct === null || pct === undefined
+      ? health?.collecting
+        ? 'Collecting data'
+        : '—'
+      : `${Math.round(pct)}%`;
+  // Spoken only when the state changes (collecting / no data / good / reduced / low), not on every percentage.
+  const healthWord = dataHealthStateWord(pct === null || pct === undefined ? null : pct / 100, {
+    collecting: health?.collecting === true,
+    noData: health?.noData,
+  });
 
   return (
     <div
@@ -140,6 +152,9 @@ export function ShellV2() {
             <span className="tb-health" aria-label={`${healthText}, data health`}>
               <Ico name="heart" size={16} />
               <span>{healthText}</span>
+            </span>
+            <span role="status" className="sr-only">
+              Data health: {healthWord}
             </span>
             <Clock />
           </KioskChrome>
@@ -197,6 +212,9 @@ export function ShellV2() {
               <Ico name="heart" size={16} />
               <span>{healthText}</span>
             </Link>
+            <span role="status" className="sr-only">
+              Data health: {healthWord}
+            </span>
             <Clock />
             <Link
               to="/setup"
