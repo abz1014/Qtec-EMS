@@ -14,10 +14,14 @@
 # -InstallRoot is NOT positional: "ems-cli.ps1 users add alice --role admin" must reach node as typed.
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$InstallRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$InstallRoot,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs
 )
 $ErrorActionPreference = 'Stop'
+# the default is set here, not in the param block: under "powershell.exe -File" on 5.1 $PSScriptRoot is empty there
+if (-not $InstallRoot) { $InstallRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath) }
+# a relative -InstallRoot is taken from the PowerShell location (not the process folder) and made absolute before Push-Location
+$InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallRoot)
 $envFile = Join-Path $InstallRoot 'config\api.env'
 $pwFile = Join-Path $InstallRoot 'secrets\db-password.txt'
 $cli = Join-Path $InstallRoot 'api\dist\cli.js'

@@ -95,6 +95,8 @@ Describe 'folder permissions' {
         Set-InstallAcl $d 'Program'
         Test-AclPrivate $d | Should Be $false
     }
+    # the Program/Private ACL above leaves this account without delete rights: give them back (it owns the folder), then remove
+    $null = & icacls.exe $d /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F" /C /Q
     Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
 }
 
@@ -321,6 +323,21 @@ Describe 'real folders with files inside (scratch only; the test account adds it
         Set-AdminOwnerTree (Join-Path $r 'api')
         @($script:seen).Count | Should Be 4        # api, api\x, api\x\a.js, api\b.js
     }
+    It 'follow-up: a planted quarantine junction is named as such, even when a program folder also has a problem' {
+        $r = New-TestRoot 'q'
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        $target = Join-Path $base 'q-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'quarantine'), $target) -Fail
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'quarantine'
+        $msg | Should Match 'junction'
+        Test-Path -LiteralPath (Join-Path $r 'bin\apihost.exe') | Should Be $true     # nothing was moved
+        @(Get-ChildItem -LiteralPath $target -Force).Count | Should Be 0              # nothing was moved into the link target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'quarantine'))
+    }
     It 'refuses a data folder that holds an item owned by someone else' {
         $r = New-TestRoot 'f'
         Set-Content -LiteralPath (Join-Path $r 'secrets\evil.txt') -Value 'x'
@@ -405,6 +422,7 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         [IO.File]::WriteAllText((Join-Path $Dir 'SHA256SUMS'), (($lines -join "`n") + "`n"))
     }
     function Lock-ToSystem([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail }
+    function Grant([string]$Path, [string]$Sid, [string]$Rights) { $null = Invoke-Native 'icacls.exe' @($Path, '/grant', "*${Sid}:$Rights") -Fail }
     function Unlock-Dir([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/grant', "*${me}:(OI)(CI)F") }
 
     It 'B1: the documented ems-cli command line reaches node as typed (InstallRoot is not positional)' {
@@ -463,6 +481,77 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         $o | Should Match 'not an installed EMS'
         $o | Should Not Match 'Checks\s+ok'
         @(Get-ChildItem -LiteralPath $r -Force).Count | Should Be 0
+    }
+    It 'follow-up: a root that is a junction is refused before anything behind it is touched (real run, SDDL unchanged)' {
+        $t = Join-Path $base 'rl-target'
+        foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous', 'quarantine') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $t $d) }
+        Grant (Join-Path $t 'quarantine') $script:SidUsers '(OI)(CI)RX'      # too open for a private folder
+        $r = Join-Path $base 'rl-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $r, $t) -Fail
+        $before = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }   # not WhatIf
+        $msg | Should Match 'junction'
+        $after = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        ($after -join '|') | Should Be ($before -join '|')
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $r)
+    }
+    It 'follow-up: a folder above the root that is a link is refused before anything is changed' {
+        $t = Join-Path $base 'up-target'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $t 'inst\quarantine')
+        Grant (Join-Path $t 'inst\quarantine') $script:SidUsers '(OI)(CI)RX'
+        $l = Join-Path $base 'up-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $l, $t) -Fail
+        $q = Join-Path $t 'inst\quarantine'
+        $before = (Get-Acl -LiteralPath $q).Sddl
+        $msg = ''; try { Initialize-InstallLayout (Join-Path $l 'inst') -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'junction'
+        (Get-Acl -LiteralPath $q).Sddl | Should Be $before
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $l)
+    }
+    It 'follow-up: ems-cli.ps1 run with powershell.exe -File finds its install folder (no -InstallRoot)' {
+        $r = Join-Path $base 'clifile'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $o = & powershell.exe -NoProfile -File (Join-Path $r 'bin\ems-cli.ps1') users add alice --role admin 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+    }
+    It 'follow-up: a relative -InstallRoot works (taken from the PowerShell location)' {
+        $r = Join-Path $base 'clirel'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $cli = Join-Path $r 'bin\ems-cli.ps1'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$base'; & '$cli' -InstallRoot clirel users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$r'; & '.\bin\ems-cli.ps1' -InstallRoot . users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+    }
+    It 'follow-up: a failed validation names the user file, not the temporary copy' {
+        $rel = Join-Path $base 'rel4'; New-FakeRelease $rel
+        $cfg = Join-Path $base 'site4.yaml'; Set-Content -LiteralPath $cfg -Value 'site: x'
+        # collector.exe reports the path it was given (the temporary copy)
+        Mock Invoke-Native { [pscustomobject]@{ Code = 1; Out = ('INVALID: config ' + $ArgList[2] + ': yaml error') } }
+        $msg = ''; try { Test-CollectorConfig $rel $cfg } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'site4.yaml: yaml error'
+        $msg | Should Match 'is not valid'
+        $msg | Should Not Match 'site-check-'
+    }
+    It 'follow-up: Test-CollectorConfig leaves no temporary copy behind, also in a -WhatIf preview and when validation fails' {
+        $rel = Join-Path $base 'rel3'; New-FakeRelease $rel     # collector.exe here is not a real program: validation fails
+        $cfg = Join-Path $base 'site.yaml'
+        Set-Content -LiteralPath $cfg -Value "templates_dir: ../templates`nsite: {id: x}"
+        $tmpDir = [IO.Path]::GetTempPath()
+        $before = @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count
+        $WhatIfPreference = $true
+        try { try { Test-CollectorConfig $rel $cfg } catch { } } finally { $WhatIfPreference = $false }
+        try { Test-CollectorConfig $rel $cfg } catch { }
+        @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count | Should Be $before
     }
     Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
