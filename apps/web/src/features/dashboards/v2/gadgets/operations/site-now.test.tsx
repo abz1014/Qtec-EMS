@@ -66,3 +66,35 @@ describe('B-2: Site now tiles with a meter that has no energy today', () => {
     expect(screen.getByText('data from 2 of 3 meters (Feeder C)')).toBeInTheDocument();
   });
 });
+
+describe('Site now: gaps over 7 days (owner, 2026-12-18)', () => {
+  it('names the unallocated energy next to the energy today', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': (u) => {
+        const r = energyResponse(u, () => 1000);
+        return { ...r, devices: r.devices.map((d) => ({ ...d, unallocated: 1500 })) };
+      },
+    });
+    const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <SiteNowBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={{ deviceIds: ['a'], groups: null }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Unallocated energy: 1,500 kWh')).toBeInTheDocument();
+  });
+});

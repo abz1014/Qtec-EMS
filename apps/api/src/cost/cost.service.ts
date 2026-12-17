@@ -6,6 +6,7 @@ import {
   isTariffConfigured,
   retiredForWindow,
   TariffDocSchema,
+  unallocatedNote,
   type CostResponse,
   type TariffDoc,
 } from '@qtech-ems/contracts';
@@ -308,6 +309,7 @@ export class CostService {
     let incomplete = false;
     const failed = new Set<string>();
     const withData = new Set<string>();
+    let unallocated = 0;
     results.forEach((r) => {
       if (typeof r === 'string') {
         if (!failed.has(r)) warnings.push(r);
@@ -315,6 +317,7 @@ export class CostService {
         return;
       }
       for (const w of r.warnings) warnings.push(w);
+      unallocated += r.devices[0]?.unallocated ?? 0;
       for (const b of r.devices[0]?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
@@ -331,6 +334,10 @@ export class CostService {
         if (!state.complete) incomplete = true;
       }
     });
+    // gaps over 7 days are in no hour, so they are never priced (owner answer 172): said next to the cost
+    if (unallocated > 0) {
+      warnings.push(`${unallocatedNote(unallocated, 'kWh')} (not priced)`);
+    }
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);

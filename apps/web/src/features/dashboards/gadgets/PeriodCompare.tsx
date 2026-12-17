@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { bucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import {
+  bucketStarts,
+  toSiteIso,
+  unallocatedNote,
+  unallocatedOfEnergy,
+} from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { fmtNumber, fmtSignedPct } from '@/shared/lib/format';
@@ -38,6 +43,8 @@ export interface PeriodCompareData {
   changePct: number | null;
   /** Closed buckets without a reading. */
   missing: number;
+  /** kWh of gaps over 7 days that end in the period, kept out of every bucket; absent when none. */
+  unallocated?: number;
 }
 
 /** Pure: align the two energy responses onto the period axes. */
@@ -84,6 +91,9 @@ export function buildPeriodCompare(
     previousLikeForLike: likeForLike,
     changePct: pctChange(closedTotal, likeForLike),
     missing: closedCurrent.filter((v) => v === null).length,
+    ...(unallocatedOfEnergy(currentEnergy, ids) > 0
+      ? { unallocated: unallocatedOfEnergy(currentEnergy, ids) }
+      : {}),
   };
 }
 
@@ -161,6 +171,9 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
         </p>
       )}
       {data.inProgressIndex >= 0 && <p className="gx-note">Hatched bar: still in progress</p>}
+      {data.unallocated !== undefined && (
+        <p className="gx-note">{unallocatedNote(data.unallocated, data.unit)}</p>
+      )}
     </div>
   );
 }

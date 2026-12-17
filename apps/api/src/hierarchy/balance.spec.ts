@@ -94,6 +94,7 @@ describe('BalanceService numbers', () => {
             is_counter: true,
           })),
       energy: async () => rows,
+      unallocated: async () => [],
       latest: async () => latestRows,
       listDevices: async () => disabled.map((id) => ({ id, name: id, enabled: false })),
     } as unknown as HistoryRepository;

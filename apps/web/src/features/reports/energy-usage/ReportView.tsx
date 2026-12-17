@@ -4,6 +4,7 @@ import {
   REPORT_FLAG_GAP,
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
+  formatGapDuration,
   type EnergyUsageReportDoc,
 } from '@qtech-ems/contracts';
 import { Button } from '@/design';
@@ -48,7 +49,11 @@ function qualityOf(s: EnergyUsageReportDoc['sources'][number]): string {
   const bits = [
     s.total === null ? 'No data' : '',
     s.resetBuckets ? `${s.resetBuckets} reset` : '',
-    s.gapBuckets ? `${s.gapBuckets} gap` : '',
+    s.gapMinutes
+      ? `${formatGapDuration(s.gapMinutes)} estimated`
+      : s.gapBuckets
+        ? `${s.gapBuckets} gap`
+        : '',
     s.partialBuckets - s.gapBuckets - s.resetBuckets > 0
       ? `${s.partialBuckets - s.gapBuckets - s.resetBuckets} partial`
       : '',

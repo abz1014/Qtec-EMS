@@ -2,6 +2,7 @@ import {
   buildCoverage,
   counterToKwh,
   coverageNote,
+  unallocatedExcludedNote,
   type ReportModel,
   type ReportParams,
 } from '@qtech-ems/contracts';
@@ -52,6 +53,7 @@ async function build(
   const kwh: (number | null)[] = w.buckets.map(() => null);
   const end = Math.min(w.to, now);
   let incomplete = false;
+  let unalloc = 0;
   if (scope.deviceIds.length > 0 && end > w.from) {
     const ids = scope.deviceIds;
     const results = await mapLimit(ids, ENERGY_CONCURRENCY, signal, (deviceId) =>
@@ -87,6 +89,7 @@ async function build(
       for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
       const d = r.device;
       if (!d) continue;
+      unalloc += d.unallocated ?? 0;
       const unit = d.unit ?? 'kWh';
       for (const b of d.series) {
         const i = bucketIndex(w.buckets, Date.parse(b.ts));
@@ -100,6 +103,7 @@ async function build(
       }
     }
   }
+  if (unalloc > 0) notes.push(`${unallocatedExcludedNote(unalloc, 'kWh', 'CO2')}.`);
   if (incomplete)
     notes.push('Some periods have incomplete meter data; their energy may be understated.');
   if (scope.deviceIds.length === 0)

@@ -99,6 +99,21 @@ describe('CO2 template', () => {
     expect(m.table.headers).toEqual(['Period', 'Energy (kWh)', 'Emissions (tCO2e)']);
   });
 
+  it('names the unallocated energy of gaps over 7 days and keeps it out of the CO2 (owner, 2026-12-18)', async () => {
+    const withGap = makePorts(0.4573, {
+      deviceEnergy: (q) =>
+        Promise.resolve({
+          device: { ...energyByDevice[q.deviceId]!, unallocated: 11520 },
+          warnings: [],
+        }),
+    });
+    const m = await run(withGap);
+    expect(m.notes).toContain('Unallocated energy: 11,520 kWh (not in CO2).');
+    const plain = await run(makePorts());
+    expect(plain.notes.some((n) => n.startsWith('Unallocated energy'))).toBe(false);
+    expect(m.table.totalRow).toEqual(plain.table.totalRow);
+  });
+
   it('has the four KPIs with the average per day', async () => {
     const m = await run(makePorts());
     expect(m.kpis).toEqual([

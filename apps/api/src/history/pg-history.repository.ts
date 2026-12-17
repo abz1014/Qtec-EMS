@@ -6,6 +6,7 @@ import {
   DataHealthRecord,
   DeviceRecord,
   EnergyRecord,
+  UnallocatedRecord,
   EventRecord,
   HistoryRepository,
   LatestRecord,
@@ -94,6 +95,33 @@ export class PgHistoryRepository extends HistoryRepository {
       ),
     );
     return parts.flat();
+  }
+
+  /** Gaps over 7 days (energy_unallocated): read with the same retirement cut as `energy`. A database that is not
+   * migrated to 0021 yet has no such table and no such gaps. */
+  async unallocated(tagIds: number[], from: Date, to: Date): Promise<UnallocatedRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    try {
+      const parts = await Promise.all(
+        [...groups].map(([end, ids]) =>
+          this.db.query<UnallocatedRecord>(
+            `SELECT tag_id, energy::text AS energy
+               FROM ems_energy_unallocated($1::integer[], $2::timestamptz, $3::timestamptz)`,
+            [ids, from.toISOString(), end],
+          ),
+        ),
+      );
+      return parts.flat();
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === '42883' || code === '42P01') return [];
+      throw e;
+    }
   }
 
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end
