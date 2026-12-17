@@ -556,3 +556,59 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
     Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+Describe 'uninstall: the install root is verified before anything is run or deleted' {
+    $here = $PSScriptRoot
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-un-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $base = (Get-Item -LiteralPath $base).FullName
+
+    It 'a root that is a junction is refused: nothing behind it is run or deleted (real run, all remove switches)' {
+        $t = Join-Path $base 'target'
+        foreach ($d in 'bin', 'api', 'web', 'db', 'previous', 'config', 'secrets', 'data', 'templates', 'logs') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $t $d) }
+        Set-Content -LiteralPath (Join-Path $t 'bin\apihost.exe') -Value 'canary'
+        Set-Content -LiteralPath (Join-Path $t 'secrets\canary.txt') -Value 'canary'
+        $r = Join-Path $base 'rootlink'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $r, $t) -Fail
+        $o = & powershell.exe -NoProfile -File (Join-Path $here 'uninstall.ps1') -InstallRoot $r -RemoveProgramFiles -RemoveData -ConfirmRemoveData $r 2>&1 | Out-String
+        $LASTEXITCODE | Should Not Be 0
+        $o | Should Match 'junction'
+        $o | Should Match 'Nothing was changed'
+        foreach ($p in 'bin\apihost.exe', 'secrets\canary.txt', 'api', 'config', 'logs') { Test-Path -LiteralPath (Join-Path $t $p) | Should Be $true }
+        # the same in a preview
+        $o2 = & powershell.exe -NoProfile -File (Join-Path $here 'uninstall.ps1') -InstallRoot $r -RemoveProgramFiles -RemoveData -ConfirmRemoveData $r -WhatIf 2>&1 | Out-String
+        $o2 | Should Match 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $r)
+    }
+    It 'a folder above the root that is a junction is refused too' {
+        $t = Join-Path $base 'target2'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $t 'inst\bin')
+        Set-Content -LiteralPath (Join-Path $t 'inst\bin\canary.txt') -Value 'canary'
+        $l = Join-Path $base 'uplink'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $l, $t) -Fail
+        { Assert-InstallRootSafe (Join-Path $l 'inst') } | Should Throw 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $l)
+        Test-Path -LiteralPath (Join-Path $t 'inst\bin\canary.txt') | Should Be $true
+    }
+    It 'a normal layout (a real folder owned by a trusted account) passes the check' {
+        $r = Join-Path $base 'normal'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'bin')
+        $script:ExtraTrust = @($me)     # the test account stands in for Administrators
+        try { { Assert-InstallRootSafe $r } | Should Not Throw } finally { $script:ExtraTrust = @() }
+        { Assert-InstallRootSafe (Join-Path $base 'does-not-exist-yet') } | Should Not Throw
+    }
+    It 'a folder inside the root that is a link is not deleted' {
+        $r = Join-Path $base 'inner'
+        $t = Join-Path $base 'inner-target'
+        $null = New-Item -ItemType Directory -Force -Path $r, $t
+        Set-Content -LiteralPath (Join-Path $t 'canary.txt') -Value 'canary'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'bin'), $t) -Fail
+        Test-IsLink (Join-Path $r 'bin') | Should Be $true
+        Test-IsLink $r | Should Be $false
+        Test-IsLink (Join-Path $r 'nothing') | Should Be $false
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'bin'))
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}

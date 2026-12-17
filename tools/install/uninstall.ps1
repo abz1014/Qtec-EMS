@@ -27,6 +27,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
 $Root = [IO.Path]::GetFullPath($InstallRoot)
+# Before any service call, program run or delete: the root (and every folder above it) must not be a link, and must not
+# belong to someone else. The deletes below would otherwise go through a link and remove the real folders behind it.
+try { Assert-InstallRootSafe $Root } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; Write-Host '  Nothing was changed.'; exit 1 }
 if (-not $WhatIfPreference -and -not (Test-Elevated)) {
     Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview.' -ForegroundColor Red
     exit 1
@@ -45,7 +48,7 @@ foreach ($n in @($script:CollectorService, $script:ApiService)) {
     if (-not $s) { Write-Info "$n is not installed"; continue }
     if ($s.Status -ne 'Stopped') { Invoke-Act "stop service $n (the API can take up to about 40 s)" { Stop-ServiceWait $n 90 } }
     $exe = if ($n -eq $script:ApiService) { Join-Path $Root 'bin\apihost.exe' } else { Join-Path $Root 'bin\collector.exe' }
-    if (Test-Path $exe) {
+    if ((Test-Path $exe) -and -not (Test-IsLink (Split-Path -Parent $exe))) {
         $uargs = if ($n -eq $script:ApiService) { @('uninstall') } else { @('uninstall', '-config', (Join-Path $Root 'config\site.yaml')) }
         Invoke-Act "remove service $n" { $null = Invoke-Native $exe $uargs -Fail }
     } else {
@@ -57,6 +60,7 @@ if ($RemoveProgramFiles) {
     Write-Head 'Program files'
     foreach ($d in 'bin', 'api', 'web', 'db', 'previous') {
         $p = Join-Path $Root $d
+        if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; continue }
         if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
 }
@@ -64,6 +68,7 @@ if ($RemoveData) {
     Write-Head 'Data'
     foreach ($d in 'config', 'secrets', 'data', 'templates', 'logs') {
         $p = Join-Path $Root $d
+        if (Test-IsLink $p) { Write-Warn "$p is a junction or link: not deleted (delete the link itself by hand)"; continue }
         if (Test-Path $p) { Invoke-Act "delete $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
 }
