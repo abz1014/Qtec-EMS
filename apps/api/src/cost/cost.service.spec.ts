@@ -1,3 +1,5 @@
+import { UnsupportedTariffVersionRepository } from '../app-db/tariff-version.repositories';
+import { TariffVersionsService } from './tariff-versions.service';
 import {
   CostService,
   costBucketState,
@@ -179,7 +181,20 @@ describe('CostService: B-2 partial total', () => {
         ],
       }),
     };
-    return new CostService(settings as never, hierarchy as never, energy as never, {} as never);
+    // SQL Server engine: the single stored tariff is the one version, as before versions existed
+    const versions = new TariffVersionsService(
+      new UnsupportedTariffVersionRepository(),
+      settings as never,
+      {} as never,
+    );
+    return new CostService(
+      settings as never,
+      hierarchy as never,
+      energy as never,
+      {} as never,
+      versions,
+      {} as never,
+    );
   };
   const q = {
     nodeIds: ['a', 'c'],

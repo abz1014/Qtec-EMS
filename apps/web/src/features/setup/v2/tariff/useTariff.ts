@@ -4,6 +4,8 @@ import {
   toSiteIso,
   type CostResponse,
   type TariffDoc,
+  type TariffVersion,
+  type TariffVersionList,
 } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
@@ -49,4 +51,43 @@ export function useLastMonthCost(enabled: boolean) {
     enabled,
   });
   return { ...q, range: r };
+}
+
+export const tariffVersionsKey = ['cost', 'tariff', 'versions'] as const;
+
+/** The JSON header only goes with a body: the server answers 400 to a Content-Type with no body (a DELETE). */
+const jsonInit = (method: string, body?: unknown): RequestInit =>
+  body === undefined
+    ? { method }
+    : { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
+
+/** Tariff versions (C-3). An error (SQL Server answers 501) leaves `data` undefined: the page then shows no history. */
+export function useTariffVersions() {
+  return useQuery({
+    queryKey: tariffVersionsKey,
+    queryFn: () => request<TariffVersionList>('/cost/tariff/versions'),
+    retry: false,
+  });
+}
+
+/** Add (no id) or change (id) a version, or delete one; cost and tariff queries refresh after each. */
+export function useVersionMutations() {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: ['cost'] });
+  const add = useMutation({
+    mutationFn: (v: { effectiveFrom: string | null; tariff: TariffDoc }) =>
+      request<TariffVersion>('/cost/tariff/versions', undefined, jsonInit('POST', v)),
+    onSuccess: done,
+  });
+  const edit = useMutation({
+    mutationFn: (v: { id: string; effectiveFrom: string | null; tariff: TariffDoc }) =>
+      request<TariffVersion>(`/cost/tariff/versions/${v.id}`, undefined, jsonInit('PUT', v)),
+    onSuccess: done,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      request<void>(`/cost/tariff/versions/${id}`, undefined, jsonInit('DELETE')),
+    onSuccess: done,
+  });
+  return { add, edit, remove };
 }
