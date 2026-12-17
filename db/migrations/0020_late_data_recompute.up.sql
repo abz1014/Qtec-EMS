@@ -31,20 +31,12 @@
 -- refresh policies look back, so it never reached energy_1h/1d. The job now also refreshes the rollups for old
 -- ranges whose rows changed (only invalidated parts are rebuilt).
 --
--- ems_compute_energy itself is NOT changed. ems_compute_energy_tag is a copy of its body (migration 0006) with the
--- tag filter. The guard below stops this migration if ems_compute_energy has changed since (for example gap spread,
--- C-2): the copy must then be rebuilt from the new body. The test TestComputeEnergyTagEqualsAllTags checks that both
--- give the same rows.
-DO $$
-DECLARE
-  v_md5 text;
-BEGIN
-  SELECT md5(replace(prosrc, E'\r', '')) INTO v_md5
-    FROM pg_proc WHERE oid = 'ems_compute_energy(timestamptz, timestamptz)'::regprocedure;
-  IF v_md5 IS DISTINCT FROM 'cce6b987ef3f9c634ee3309267721592' THEN
-    RAISE EXCEPTION 'ems_compute_energy changed (md5 %): rebuild ems_compute_energy_tag from the current body before applying 0020', v_md5;
-  END IF;
-END $$;
+-- ONE BODY for the energy calculation. ems_compute_energy_tag(p_tag, p_from, p_to) holds the calculation of
+-- migration 0006 unchanged, with an optional tag filter (p_tag NULL = every tag). The two-argument
+-- ems_compute_energy(p_from, p_to) is now a one-line call of it with NULL, so its results, signature, grants and
+-- locking are as before and there is a single copy. Any later change to the calculation replaces the body of
+-- ems_compute_energy_tag (gap spread, C-2, does so in 0021) and the two-argument function follows by itself.
+-- The test TestComputeEnergyTagEqualsAllTags compares the two entry points.
 
 CREATE TABLE IF NOT EXISTS ems_late_range (
   id          bigserial PRIMARY KEY,
@@ -147,10 +139,10 @@ CREATE TRIGGER ems_note_late_counter AFTER INSERT ON counter_reading
 CREATE TRIGGER ems_note_late_sample AFTER INSERT ON sample_1m
   REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION ems_note_late_sample();
 
--- The calculation of ems_compute_energy (migration 0006), for ONE tag. Same rules, same ownership of rows
--- (bucket >= floor(p_from), bucket < p_to, cur_time < p_to), only for p_tag. The delete is bounded by the constant
--- tag and the time limits, so on compressed history only that tag's batches of the range are opened.
-CREATE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
+-- The calculation of ems_compute_energy (migration 0006), optionally for ONE tag. Same rules, same ownership of rows
+-- (bucket >= floor(p_from), bucket < p_to, cur_time < p_to). With a tag, every read and the delete are bounded by the
+-- constant tag and the time limits, so on compressed history only that tag's batches of the range are opened.
+CREATE OR REPLACE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
 RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -163,30 +155,41 @@ BEGIN
 
   PERFORM pg_advisory_xact_lock(297650028545);
 
-  CREATE TEMP TABLE IF NOT EXISTS _ems_win_t (
+  CREATE TEMP TABLE IF NOT EXISTS _ems_win (
     tag_id integer, slot timestamptz, time timestamptz, value numeric(20,0)
   ) ON COMMIT DELETE ROWS;
-  CREATE TEMP TABLE IF NOT EXISTS _ems_calc_t (
+  CREATE TEMP TABLE IF NOT EXISTS _ems_calc (
     bucket timestamptz, tag_id integer, delta numeric(20,0), span_minutes integer,
     status smallint, prev_value numeric(20,0), cur_value numeric(20,0),
     prev_time timestamptz, cur_time timestamptz
   ) ON COMMIT DELETE ROWS;
-  TRUNCATE _ems_win_t, _ems_calc_t;
+  TRUNCATE _ems_win, _ems_calc;
 
-  INSERT INTO _ems_win_t
-  SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
-         r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
-    FROM counter_reading r
-    JOIN tag t ON t.id = r.tag_id AND t.is_counter
-   WHERE r.tag_id = p_tag
-     AND r.quality = 0 AND r.value IS NOT NULL
-     AND r.time >= v_from AND r.time < p_to
-   ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  IF p_tag IS NULL THEN
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  ELSE
+    INSERT INTO _ems_win
+    SELECT DISTINCT ON (r.tag_id, time_bucket('1 minute', r.time))
+           r.tag_id, time_bucket('1 minute', r.time), r.time, r.value
+      FROM counter_reading r
+      JOIN tag t ON t.id = r.tag_id AND t.is_counter
+     WHERE r.tag_id = p_tag
+       AND r.quality = 0 AND r.value IS NOT NULL
+       AND r.time >= v_from AND r.time < p_to
+     ORDER BY r.tag_id, time_bucket('1 minute', r.time), r.time DESC;
+  END IF;
 
-  INSERT INTO _ems_calc_t
+  INSERT INTO _ems_calc
   WITH seed AS (
     SELECT s.tag_id, time_bucket('1 minute', s.time) AS slot, s.time, s.value
-      FROM (SELECT DISTINCT tag_id FROM _ems_win_t) w
+      FROM (SELECT DISTINCT tag_id FROM _ems_win) w
       CROSS JOIN LATERAL (
         SELECT r.tag_id, r.time, r.value
           FROM counter_reading r
@@ -196,7 +199,7 @@ BEGIN
   ), allr AS (
     SELECT * FROM seed
     UNION ALL
-    SELECT * FROM _ems_win_t
+    SELECT * FROM _ems_win
   ), paired AS (
     SELECT tag_id,
            lag(slot)  OVER w AS p_slot,  slot  AS c_slot,
@@ -228,19 +231,32 @@ BEGIN
          c.p_val, c.c_val, c.p_time, c.c_time
     FROM classified c;
 
-  DELETE FROM energy_1m e
-   WHERE e.tag_id = p_tag AND e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  IF p_tag IS NULL THEN
+    DELETE FROM energy_1m e
+     WHERE e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  ELSE
+    DELETE FROM energy_1m e
+     WHERE e.tag_id = p_tag AND e.bucket >= v_from AND e.bucket < p_to AND e.cur_time < p_to;
+  END IF;
 
   INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status,
                          prev_value, cur_value, prev_time, cur_time)
   SELECT bucket, tag_id, delta, span_minutes, status, prev_value, cur_value, prev_time, cur_time
-    FROM _ems_calc_t
+    FROM _ems_calc
   ON CONFLICT (tag_id, bucket) DO UPDATE SET
     delta = EXCLUDED.delta, span_minutes = EXCLUDED.span_minutes, status = EXCLUDED.status,
     prev_value = EXCLUDED.prev_value, cur_value = EXCLUDED.cur_value,
     prev_time = EXCLUDED.prev_time, cur_time = EXCLUDED.cur_time;
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
+END $$;
+
+-- The two-argument entry point (used by the 5-minute and the daily job): every tag, through the one body above.
+CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)
+RETURNS integer
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN ems_compute_energy_tag(NULL, p_from, p_to);
 END $$;
 
 -- Interval energy of one tag in the buckets [p_from, p_to), the same statuses the rollups sum.

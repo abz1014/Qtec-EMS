@@ -53,6 +53,8 @@ CALL ems_recompute_energy_range('2026-11-01+05', '2026-11-08+05', 42);   -- mete
 CALL ems_recompute_energy_range('2026-11-01+05', '2026-11-08+05');       -- every meter, with today's settings, not logged
 ```
 
+Warning: the form without a tag recounts every meter in one statement per day. On compressed days it can hit the TimescaleDB limit of 100000 decompressed tuples per statement ("tuple decompression limit exceeded") at roughly 70 or more one-minute meters. Use the per-meter form (the job does) or recount in short ranges.
+
 The range start is used as given: a late reading in the same minute as a stored one replaces that minute's value, so the interval that starts in the previous minute changes; start the range at the last reading before that minute (the job does this by itself). The range end is used as given too: the interval that runs from the last reading inside it to the next reading after it is not rebuilt, so end the range after the next reading when you need it.
 
 Rollback and the queue: `ems_late_range` and `ems_recount_log` are their own tables and the `down` file leaves them in place, so late readings that are still waiting survive a rollback and are counted after the next `up`. Late readings that arrive while 0020 is not applied are never noted (recount them by hand with the command above). `ems_compute_energy_tag` is a copy of the body of `ems_compute_energy` (0006) with a tag filter; the `up` file stops if `ems_compute_energy` has changed, and `TestComputeEnergyTagEqualsAllTags` checks that both give the same rows.
