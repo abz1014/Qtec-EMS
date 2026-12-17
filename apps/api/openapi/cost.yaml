@@ -32,16 +32,20 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
   /cost/tariff:
     get:
-      summary: Site tariff (system setting tariff_doc)
-      description: Returns a `TariffDoc`; the empty tariff (all rates null) until Setup stores one.
+      summary: Site tariff in force now
+      description: |
+        Returns a `TariffDoc`: the tariff version in force now (PostgreSQL), or the stored `tariff_doc` (SQL Server).
+        The empty tariff (all rates null) until Setup stores one.
       responses:
         '200': { description: TariffDoc }
         '401': { $ref: '#/components/responses/Error' }
     put:
-      summary: Store the site tariff (engineer)
+      summary: Store the single site tariff (engineer)
       description: |
         Body is a `TariffDoc`. Peak windows must not overlap (400 with the path). Records a
-        `tariff_update` audit event. Returns the stored `TariffDoc`.
+        `tariff_update` audit event. Returns the stored `TariffDoc`. On PostgreSQL the rates also become
+        version 1 (created when none exists). With two or more tariff versions it answers 409: an admin adds
+        or edits a version instead.
       requestBody:
         required: true
         content:
@@ -52,3 +56,67 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /cost/tariff/versions:
+    get:
+      summary: Tariff versions (C-3, OD-06)
+      description: |
+        `{ versions: TariffVersion[] }`, version 1 first (`effectiveFrom: null` = from the beginning), then by
+        start. `inForce` marks the one in force now. Each hour of a cost is priced with the version in force at
+        that hour (site time). 501 on SQL Server.
+      responses:
+        '200': { description: TariffVersionList }
+        '401': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Add a tariff version (admin)
+      description: |
+        Body `{ effectiveFrom, tariff }`. `effectiveFrom` is a date (`YYYY-MM-DD`, site midnight) or an ISO
+        date-time on a whole site hour; required once a version exists, and not used for the very first
+        version (it is from the beginning). A start in the past is accepted. 409 when another version starts at
+        the same time. Audited as `tariff_version_create`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: TariffVersion }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+  /cost/tariff/versions/{id}:
+    put:
+      summary: Change the rates and/or start of a version (admin)
+      description: |
+        Same body as POST. The first version keeps "from the beginning". Audited as `tariff_version_update` with
+        the old and new start and rates.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: TariffVersion }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a version (admin)
+      description: |
+        The first version (and so the only one) cannot be deleted (409). Audited as `tariff_version_delete`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }

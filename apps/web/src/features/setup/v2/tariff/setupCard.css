@@ -142,3 +142,13 @@
 .ems-v2 .k2-head .k2-state {
   margin-left: 0;
 }
+
+/* Rate history: a table wider than the card scrolls sideways inside it; the region takes focus so the keyboard can scroll it. */
+.ems-v2 .k2-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.ems-v2 .k2-scroll:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
