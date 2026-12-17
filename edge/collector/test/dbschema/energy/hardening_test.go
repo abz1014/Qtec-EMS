@@ -15,7 +15,9 @@ import (
 func (e *env) dump() string {
 	var s string
 	e.one(&s, `SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY tag_id, bucket)), '') FROM energy_1m t`)
-	return s
+	var u string
+	e.one(&u, `SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY tag_id, prev_time)), '') FROM energy_unallocated t`)
+	return s + u
 }
 
 // (a) overlapping concurrent runs: no deadlock, result equals a sequential run.

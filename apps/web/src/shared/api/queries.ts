@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
 import { ALARM_POLL_FALLBACK_MS, refreshQueries, useAlarmStore } from '@/shared/alarms';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
@@ -105,6 +106,12 @@ export function toEnergy(d: NodeEnergy): Energy {
       tagKey: x.tagKey,
       unit: x.unit,
       series: x.series,
+      // kWh only: an unallocated amount of a kvarh or kVAh counter is not a kWh figure
+      ...((x.unallocated ?? 0) > 0 &&
+      x.unit !== null &&
+      NODE_ENERGY_COUNTER_UNITS[x.unit]?.[1] === 'kWh'
+        ? { unallocatedKwh: x.unallocated }
+        : {}),
     })),
   };
 }
@@ -161,6 +168,8 @@ const siteIso = (ms: number) => {
 export interface TodayEnergy {
   kwh: number | null;
   complete: boolean;
+  /** kWh of gaps over 7 days that end today, kept out of the total; absent when none. */
+  unallocated?: number;
 }
 
 /**
@@ -182,7 +191,14 @@ export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
  */
 const selectTodayEnergy = (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
   new Map<string, TodayEnergy>(
-    d.devices.map((x) => [x.deviceId, { kwh: x.total, complete: x.complete }]),
+    d.devices.map((x) => [
+      x.deviceId,
+      {
+        kwh: x.total,
+        complete: x.complete,
+        ...((x.unallocated ?? 0) > 0 ? { unallocated: x.unallocated } : {}),
+      },
+    ]),
   );
 
 function useEnergyDevices(ids: string[], dayStart: number) {

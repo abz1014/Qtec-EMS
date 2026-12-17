@@ -23,6 +23,9 @@ import {
   type ReportRollup,
   type ReportSource,
   counterToK,
+  estimatedEnergyLines,
+  unallocatedNote,
+  gapStatsOfMeters,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -116,6 +119,9 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
     partial: boolean;
     gap: boolean;
     reset: boolean;
+    /** Estimated (gap) minutes of the bucket and the minutes it is expected to cover (see `gapStats`). */
+    gapMin: number;
+    expMin: number;
     /** After the meter's retirement date: not part of this meter's scope, so never "no data". */
     out: boolean;
   };
@@ -136,7 +142,15 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
         const until = cutAt.get(id);
         if (!hit && until !== undefined && ts >= until) {
           // after the retirement date: out of this meter's scope (not "no data")
-          cells.set(id, { value: null, partial: false, gap: false, reset: false, out: true });
+          cells.set(id, {
+            value: null,
+            partial: false,
+            gap: false,
+            reset: false,
+            gapMin: 0,
+            expMin: 0,
+            out: true,
+          });
           continue;
         }
         cells.set(
@@ -147,9 +161,19 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
                 partial: !hit.b.complete,
                 gap: hit.b.nGap > 0,
                 reset: hit.b.nReset > 0,
+                gapMin: hit.b.nGap,
+                expMin: hit.b.expectedMinutes,
                 out: false,
               }
-            : { value: null, partial: false, gap: false, reset: false, out: false },
+            : {
+                value: null,
+                partial: false,
+                gap: false,
+                reset: false,
+                gapMin: 0,
+                expMin: 0,
+                out: false,
+              },
         );
       }
       return { ts, cells };
@@ -194,10 +218,22 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       total = present.length ? present.reduce((a, d) => a + (d!.total as number), 0) : null;
       complete = ds.length > 0 && ds.every((d) => d!.complete);
     }
+    // gaps over 7 days (in no bucket): the node's own amount, else the sum of its meters
+    const unalloc = node
+      ? (node.unallocated ?? 0)
+      : s.deviceIds.reduce((a, d) => a + (devById.get(d)?.unallocated ?? 0), 0);
     let partial = 0;
     let gap = 0;
     let reset = 0;
     let missing = 0;
+    const gapSt = gapStatsOfMeters(
+      rows.map((r) =>
+        s.deviceIds
+          .map((d) => r.cells.get(d))
+          .filter((c) => !!c)
+          .map((c) => ({ gapMinutes: c!.gapMin, expectedMinutes: c!.expMin })),
+      ),
+    );
     for (const r of rows) {
       const cells = s.deviceIds.map((d) => r.cells.get(d)).filter((c) => !!c);
       if (cells.some((c) => c!.partial)) partial++;
@@ -215,6 +251,8 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       complete,
       partialBuckets: partial,
       gapBuckets: gap,
+      ...(gapSt.total > 0 ? { gapMinutes: gapSt.total, longestGapMinutes: gapSt.longest } : {}),
+      ...(unalloc > 0 ? { unallocated: round(unalloc, 3) } : {}),
       resetBuckets: reset,
       missingBuckets: missing,
     };
@@ -269,14 +307,12 @@ function qualityNotes(
       bits.push(
         `${plural(s.resetBuckets, unit)} with a counter reset (the reset is excluded, not counted as a spike)`,
       );
-    if (s.gapBuckets > 0)
-      bits.push(
-        `${plural(s.gapBuckets, unit)} with a communication gap (energy during the gap is not estimated)`,
-      );
     const onlyPartial = Math.max(0, s.partialBuckets - s.gapBuckets - s.resetBuckets);
     if (onlyPartial > 0) bits.push(`${plural(onlyPartial, unit)} only partly reported`);
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
+    for (const line of estimatedEnergyLines({ ...s, unit: doc.unit }))
+      out.push(`${s.label}: ${line}`);
     if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
       out.push(
         sources[k]!.retiredBeforeWindow
@@ -318,6 +354,7 @@ export function energyModelOf(
   while (bins.length > 0 && bins[bins.length - 1]!.v === null) bins = bins.slice(0, -1);
 
   const total = sumOrNull(doc.sources.map((s) => s.total));
+  const unalloc = doc.sources.reduce((a, s) => a + (s.unallocated ?? 0), 0);
   const peak = bins.reduce<{ label: string; v: number } | null>(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
@@ -325,7 +362,12 @@ export function energyModelOf(
   const factor = i.factor ?? doc.emissionFactorKgPerKwh ?? null;
   const cost = i.cost;
   const kpis: ReportModel['kpis'] = [
-    { label: 'Total energy', value: numText(total), unit: 'kWh' },
+    {
+      label: 'Total energy',
+      value: numText(total),
+      unit: 'kWh',
+      ...(unalloc > 0 ? { note: unallocatedNote(unalloc, 'kWh') } : {}),
+    },
     {
       label: `Average per ${grain}`,
       value: numText(
