@@ -2,8 +2,14 @@ package energy_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 // C-2 with the one shared body of migration 0020: the tag function and the late-data job apply the gap-spread rules,
@@ -115,5 +121,22 @@ func TestUnallocatedFollowsLateRecount(t *testing.T) {
 	}
 	if n, _, _ := e.unalloc(other); n != 1 {
 		t.Fatalf("another meter's unallocated rows %d, want 1", n)
+	}
+}
+
+// The down file must not race the energy jobs: it carries the pause-jobs marker (apply-migrations pauses the jobs)
+// and takes the lock of the calculation, so a run cannot write spread rows during the collapse.
+func TestDownFileQuiescesJobs(t *testing.T) {
+	dir, err := pgtest.FindMigrationsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("%04d_gap_energy_spread.down.sql", spreadMigration(t))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !regexp.MustCompile(`(?m)^-- ems:pause-jobs`).MatchString(s) || !strings.Contains(s, "pg_advisory_xact_lock(297650028545)") {
+		t.Fatal("down file lacks the pause-jobs marker or the calculation lock")
 	}
 }

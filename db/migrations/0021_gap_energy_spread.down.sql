@@ -6,10 +6,14 @@
 -- that gap. Even so, collapsing a very large amount of compressed history in one transaction can reach
 -- timescaledb.max_tuples_decompressed_per_dml_transaction (default 100000 tuples); that limit is an owner setting and
 -- is not changed here. If the down file stops with "tuple decompression limit exceeded", raise it for the session.
+-- ems:pause-jobs  (apply-migrations pauses TimescaleDB jobs and waits for running workers before this file, so the 5-minute job cannot write spread rows while they are collapsed)
 DO $$
 DECLARE
   v_g record;
 BEGIN
+  -- the same lock ems_compute_energy_tag takes: a run that is already going finishes first, a later one waits for this
+  -- transaction, so no spread row is written between the collapse and the old function body coming back
+  PERFORM pg_advisory_xact_lock(297650028545);
   FOR v_g IN
     SELECT tag_id, prev_time, cur_time, min(bucket) AS first_bucket, sum(delta) AS total,
            (extract(epoch FROM (time_bucket('1 minute', cur_time) - time_bucket('1 minute', prev_time))) / 60)::integer AS span
