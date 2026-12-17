@@ -306,7 +306,7 @@ function Test-CollectorConfig {
         $text = [regex]::Replace($text, '(?m)^(\s*templates_dir\s*:).*$', ('${1} "' + $tpl + '"'))
         [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
         $v = Invoke-Native $exe @('validate', '-config', $tmp)
-        if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $($v.Out)" }
+        if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $("$($v.Out)".Replace($tmp, $Config))" }
     } finally { Remove-Item -LiteralPath $tmp -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue }   # also in a -WhatIf preview: the copy holds addresses and the DB user
 }
 

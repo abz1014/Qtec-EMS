@@ -95,6 +95,8 @@ Describe 'folder permissions' {
         Set-InstallAcl $d 'Program'
         Test-AclPrivate $d | Should Be $false
     }
+    # the Program/Private ACL above leaves this account without delete rights: give them back (it owns the folder), then remove
+    $null = & icacls.exe $d /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F" /C /Q
     Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
 }
 
@@ -488,6 +490,29 @@ Describe 'round 4: ems-cli arguments, unreadable private files, missing install'
         Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
         $o = & powershell.exe -NoProfile -File (Join-Path $r 'bin\ems-cli.ps1') users add alice --role admin 2>&1 | Out-String
         $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+    }
+    It 'follow-up: a relative -InstallRoot works (taken from the PowerShell location)' {
+        $r = Join-Path $base 'clirel'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $cli = Join-Path $r 'bin\ems-cli.ps1'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$base'; & '$cli' -InstallRoot clirel users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$r'; & '.\bin\ems-cli.ps1' -InstallRoot . users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+    }
+    It 'follow-up: a failed validation names the user file, not the temporary copy' {
+        $rel = Join-Path $base 'rel4'; New-FakeRelease $rel
+        $cfg = Join-Path $base 'site4.yaml'; Set-Content -LiteralPath $cfg -Value 'site: x'
+        # collector.exe reports the path it was given (the temporary copy)
+        Mock Invoke-Native { [pscustomobject]@{ Code = 1; Out = ('INVALID: config ' + $ArgList[2] + ': yaml error') } }
+        $msg = ''; try { Test-CollectorConfig $rel $cfg } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'site4.yaml: yaml error'
+        $msg | Should Match 'is not valid'
+        $msg | Should Not Match 'site-check-'
     }
     It 'follow-up: Test-CollectorConfig leaves no temporary copy behind, also in a -WhatIf preview and when validation fails' {
         $rel = Join-Path $base 'rel3'; New-FakeRelease $rel     # collector.exe here is not a real program: validation fails
