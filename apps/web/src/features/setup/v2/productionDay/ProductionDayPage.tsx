@@ -52,6 +52,16 @@ function RuleFormView({
   // problems are shown after the first blur or the first save, not on every keystroke from the moment it opens
   const [show, setShow] = useState(false);
   const top = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [failedSubmits, setFailedSubmits] = useState(0);
+  // a refused save moves focus to the first field with a problem (or to the list of problems)
+  useEffect(() => {
+    if (failedSubmits === 0) return;
+    const el =
+      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      formRef.current?.querySelector<HTMLElement>('[data-testid="form-problem"]');
+    el?.focus();
+  }, [failedSubmits]);
   useEffect(() => {
     top.current?.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
   }, []);
@@ -61,7 +71,10 @@ function RuleFormView({
     e.preventDefault();
     setMsg(null);
     setShow(true);
-    if (!check.ok) return;
+    if (!check.ok) {
+      setFailedSubmits((n) => n + 1);
+      return;
+    }
     setPending(true);
     onSave(form)
       .catch((err: unknown) => setMsg(errorText(err)))
@@ -75,6 +88,7 @@ function RuleFormView({
   const err = (m: string | undefined) => (show ? m : undefined);
   return (
     <form
+      ref={formRef}
       onSubmit={submit}
       onBlurCapture={() => setShow(true)}
       noValidate
@@ -157,7 +171,7 @@ function RuleFormView({
         Shifts add up to {check.totalMinutes / 60} h of {DAY_MINUTES / 60} h.
       </p>
       {show && check.general.length > 0 && (
-        <ul role="alert" className="k2-msg bad" data-testid="form-problem">
+        <ul role="alert" tabIndex={-1} className="k2-msg bad" data-testid="form-problem">
           {check.general.map((p) => (
             <li key={p}>{p}</li>
           ))}
@@ -190,12 +204,25 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
   const [mode, setMode] = useState<'add' | { id: string } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const problemRef = useRef<HTMLParagraphElement>(null);
+  // after a cancel or a keep, focus goes back to the button that opened it
+  const [back, setBack] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!back) return;
+    sectionRef.current?.querySelector<HTMLElement>(`[data-focus-key="${back}"]`)?.focus();
+    setBack(null);
+  }, [back, mode, confirm]);
   const msgRef = useRef<HTMLParagraphElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   // focus follows the result: a saved change or a delete moves to its status line, which says what happened
   useEffect(() => {
     if (msg) msgRef.current?.focus();
   }, [msg]);
+  useEffect(() => {
+    if (problem) problemRef.current?.focus();
+  }, [problem]);
   useEffect(() => {
     if (confirm) confirmRef.current?.focus();
   }, [confirm]);
@@ -217,7 +244,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
   });
 
   return (
-    <section className="k2-card" aria-labelledby="k2-pd-rules-h">
+    <section ref={sectionRef} className="k2-card" aria-labelledby="k2-pd-rules-h">
       <h2 id="k2-pd-rules-h" className="k2-h" style={{ marginTop: 0 }}>
         Day start and shifts
       </h2>
@@ -258,10 +285,12 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                       <Button
                         size="sm"
                         aria-label={`Edit rule ${i + 1}`}
+                        data-focus-key={`edit-${r.id}`}
                         disabledReason={reason ?? undefined}
                         onClick={() => {
                           setMode({ id: r.id });
                           setMsg(null);
+                          setProblem(null);
                         }}
                       >
                         Edit
@@ -277,15 +306,25 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                               remove.mutate(r.id, {
                                 onSuccess: () => {
                                   setConfirm(null);
+                                  setProblem(null);
                                   setMsg('Rule deleted.');
                                 },
-                                onError: (err) => setMsg(errorText(err)),
+                                onError: (err) => {
+                                  setMsg(null);
+                                  setProblem(errorText(err));
+                                },
                               })
                             }
                           >
                             Yes, delete
                           </Button>{' '}
-                          <Button size="sm" onClick={() => setConfirm(null)}>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setConfirm(null);
+                              setBack(`delete-${r.id}`);
+                            }}
+                          >
                             Keep
                           </Button>
                         </>
@@ -293,6 +332,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                         <Button
                           size="sm"
                           aria-label={`Delete rule ${i + 1}`}
+                          data-focus-key={`delete-${r.id}`}
                           disabledReason={reason ?? undefined}
                           onClick={() => setConfirm(r.id)}
                         >
@@ -307,6 +347,11 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           </tbody>
         </table>
       </div>
+      {problem && (
+        <p ref={problemRef} tabIndex={-1} role="alert" className="k2-msg bad">
+          {problem}
+        </p>
+      )}
       {msg && (
         <p ref={msgRef} tabIndex={-1} role="status" className="k2-msg ok">
           {msg}
@@ -317,10 +362,12 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           <Button
             variant="primary"
             aria-label="Change day start or shifts from a date"
+            data-focus-key="add"
             disabledReason={reason ?? undefined}
             onClick={() => {
               setMode('add');
               setMsg(null);
+              setProblem(null);
             }}
           >
             Change day start or shifts from a date
@@ -340,7 +387,10 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
               setMode(null);
             })
           }
-          onCancel={() => setMode(null)}
+          onCancel={() => {
+            setMode(null);
+            setBack('add');
+          }}
         />
       )}
       {editing && (
@@ -356,7 +406,10 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
               setMode(null);
             })
           }
-          onCancel={() => setMode(null)}
+          onCancel={() => {
+            setMode(null);
+            setBack(`edit-${editing.id}`);
+          }}
         />
       )}
     </section>

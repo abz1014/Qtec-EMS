@@ -390,3 +390,25 @@ describe("calendarEditProblem", () => {
   });
 });
 });
+
+describe("first rule and empty days", () => {
+  it("refuses to change or delete the first rule", () => {
+    const stored = [DEFAULT_CALENDAR_RULE];
+    const now = k("2026-12-20T07:00");
+    expect(calendarEditProblem(stored, { oldFrom: null }, KHI, now)).toMatch(/first rule/);
+    expect(
+      calendarEditProblem(stored, { oldFrom: null, next: rule("2026-12-25", "07:00", [["A", "07:00", 1440]]) }, KHI, now),
+    ).toMatch(/first rule/);
+  });
+  it("a delete message has no effectiveFrom prefix", () => {
+    const stored = [DEFAULT_CALENDAR_RULE, rule("2026-12-20", "23:00", [["A", "23:00", 1440]])];
+    expect(calendarEditProblem(stored, { oldFrom: "2026-12-20" }, KHI, k("2026-12-20T07:00"))).not.toMatch(/^effectiveFrom/);
+  });
+  it("shiftAt does not crash on a day that has no length", () => {
+    // Pacific/Apia skipped 30 Dec 2011 entirely
+    const apia = "Pacific/Apia";
+    const ms = Date.parse("2011-12-30T12:00:00Z");
+    const r = shiftAt(DEFAULT, apia, ms);
+    expect(r.shift.end).toBeGreaterThanOrEqual(r.shift.start);
+  });
+});

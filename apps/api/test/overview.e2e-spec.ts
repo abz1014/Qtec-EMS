@@ -61,16 +61,18 @@ describe('overview / latest / static web e2e', () => {
            JOIN tag t ON t.device_id = x.dev AND t.key = 'p_total'`,
         [anchor.toISOString()],
       );
-      // Counter: k readings at dayStart + 1..k minutes (+1000 Wh each), all inside the current production
+      // Counter: k readings at dayStart + 0..k-1 minutes (+1000 Wh each), all inside the current production
       // day and at least 2 minutes before the anchor, plus one reading at dayStart - 1 min (yesterday, so
       // its interval belongs to yesterday and the device always has a latest e_act_del, even at k = 0).
+      // Every reading is one minute after the one before: a longer gap would be spread over its minutes by the gap
+      // rule (0021) once it ends after that rule's start, which would make the sum depend on the database clock.
       // the production day (06:00 to 06:00 site time, F-1): the default calendar of the fixture site
       const dayStart = new Date(productionDayAt([], SITE_TIMEZONE, anchor.getTime()).start);
       const minutesSinceDayStart = Math.floor((anchor.getTime() - dayStart.getTime()) / 60_000);
       const k = Math.max(0, Math.min(60, minutesSinceDayStart - 2));
       await c.query(
         `INSERT INTO counter_reading (time, tag_id, value, quality)
-         SELECT $1::timestamptz + make_interval(mins => CASE WHEN i = 0 THEN -1 ELSE i END),
+         SELECT $1::timestamptz + make_interval(mins => i - 1),
                 tg.id, 5000 + 1000 * (i - 1), 0
            FROM generate_series(0, $2::int) AS i
            CROSS JOIN (SELECT id FROM tag WHERE device_id = 'ov-1' AND key = 'e_act_del') tg`,

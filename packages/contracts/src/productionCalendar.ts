@@ -374,8 +374,9 @@ export function shiftAt(
 ): { day: ProductionDay; shift: ShiftSpan } {
   const day = productionDayAt(rules, tz, ms);
   const spans = shiftsOfDay(rules, tz, day.label);
-  const shift =
-    spans.find((s) => ms >= s.start && ms < s.end) ?? spans[spans.length - 1]!;
+  // a zone can skip a whole date, which leaves a day with no length and no shifts: give it an empty span
+  const shift = spans.find((s) => ms >= s.start && ms < s.end) ??
+    spans[spans.length - 1] ?? { name: "", start: day.start, end: day.end };
   return { day, shift };
 }
 
@@ -554,7 +555,8 @@ export function calendarChangeProblem(
  * for an add); `next` is the rule as it will be (undefined for a delete). The first production day the change can
  * touch has the label `min(oldFrom, next.effectiveFrom)`: it must be after today under the stored calendar, and must
  * start later than now under the stored and the changed calendar. So deleting a rule, or moving its date later, is
- * checked from the day it used to start. Returns plain words, or null when the change is safe.
+ * checked from the day it used to start. The first rule (`oldFrom` null) can never be changed or deleted. Returns plain
+ * words, or null when the change is safe.
  */
 export function calendarEditProblem(
   before: readonly CalendarRule[],
@@ -563,6 +565,9 @@ export function calendarEditProblem(
   now: number,
 ): string | null {
   const next = edit.next;
+  if (edit.oldFrom === null) {
+    return "the first rule applies from the beginning and cannot be changed or deleted";
+  }
   const after: CalendarRule[] = [
     ...before.filter((r) => r.effectiveFrom !== edit.oldFrom && r.effectiveFrom !== next?.effectiveFrom),
     ...(next ? [next] : []),
@@ -570,5 +575,7 @@ export function calendarEditProblem(
   const dates = [edit.oldFrom, next?.effectiveFrom].filter((d): d is string => !!d);
   if (dates.length === 0) return null;
   const label = dates.reduce((a, b) => (a < b ? a : b));
-  return calendarChangeProblem(before, after, tz, label, now);
+  const problem = calendarChangeProblem(before, after, tz, label, now);
+  // a delete has no effectiveFrom field to point at
+  return problem && !next ? problem.replace(/^effectiveFrom: /, "") : problem;
 }

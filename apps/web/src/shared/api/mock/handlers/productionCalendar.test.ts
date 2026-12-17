@@ -63,4 +63,16 @@ describe('mock production calendar (same checks as the API)', () => {
     };
     expect(ask('PUT', `${URL_}/mock-1`, rename).status).toBe(200);
   });
+
+  it('keeps the rules sorted by start date after a POST and a PUT', async () => {
+    ask('POST', URL_, one('2026-12-28'));
+    ask('POST', URL_, one('2026-12-22'));
+    ask('PUT', `${URL_}/mock-1`, one('2026-12-30'));
+    const body = await ask('GET', URL_).json();
+    expect(body.rules.map((r: { effectiveFrom: string | null }) => r.effectiveFrom)).toEqual([
+      null,
+      '2026-12-22',
+      '2026-12-30',
+    ]);
+  });
 });

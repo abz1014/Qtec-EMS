@@ -116,4 +116,34 @@ describe('ProductionDayPage', () => {
       expect(screen.getByRole('button', { name: 'Confirm delete rule 2' })).toHaveFocus(),
     );
   });
+
+  it('moves focus to the first invalid field after a refused save, and back after Cancel and Keep', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    const open = await screen.findByRole('button', {
+      name: 'Change day start or shifts from a date',
+    });
+    fireEvent.click(open);
+    fireEvent.change(screen.getByLabelText('Shift 1 length (hours)'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    await waitFor(() => expect(screen.getByLabelText(/Applies from/)).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Change day start or shifts from a date' }),
+      ).toHaveFocus(),
+    );
+    // add a rule, then Delete -> Keep puts focus back on Delete
+    fireEvent.click(screen.getByRole('button', { name: 'Change day start or shifts from a date' }));
+    const from = addLabelDays(new Date().toISOString().slice(0, 10), 5);
+    fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: from } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    await screen.findByText('Change added.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete rule 2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Delete rule 2' })).toHaveFocus(),
+    );
+  });
 });
