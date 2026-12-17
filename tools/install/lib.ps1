@@ -1,0 +1,718 @@
+# Shared helpers for install.ps1, upgrade.ps1 and uninstall.ps1 (plan item D-1, gap G4).
+# Dot-source this file: . (Join-Path $PSScriptRoot 'lib.ps1')
+# The caller scripts use [CmdletBinding(SupportsShouldProcess)]: $WhatIfPreference is read here, so
+# -WhatIf stops every change (files, ACLs, services, database) and only prints what would happen.
+# Passwords never go on a command line, into a log or into the repo: psql gets PGPASSWORD through its own
+# process environment, SQL with a password goes through psql's standard input.
+
+Set-StrictMode -Version 2.0
+
+# Names that already exist in the repo today (collector runbook, tools/dev-admin-setup.ps1).
+$script:CollectorService = 'QtechEmsCollector'
+$script:ApiService       = 'QtechEmsApi'
+$script:SidSystem = 'S-1-5-18'
+$script:SidAdmins = 'S-1-5-32-544'
+$script:SidUsers  = 'S-1-5-32-545'
+
+function Write-Info([string]$m) { Write-Host "  $m" }
+function Write-Warn([string]$m) { Write-Host "  WARNING: $m" -ForegroundColor Yellow }
+function Write-Head([string]$m) { Write-Host ''; Write-Host "=== $m ===" -ForegroundColor Cyan }
+
+function Test-Elevated {
+    $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Runs a state-changing action, or only prints it under -WhatIf.
+function Invoke-Act {
+    param([string]$Desc, [scriptblock]$Do)
+    if ($WhatIfPreference) { Write-Host "  [WHATIF] would: $Desc" -ForegroundColor Yellow; return }
+    Write-Host "  -> $Desc"
+    & $Do
+}
+
+# Runs a native command; returns @{Code; Out}. Never throws on a non-zero exit unless -Fail.
+function Invoke-Native {
+    param([string]$File, [string[]]$ArgList = @(), [switch]$Fail)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $File @ArgList 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev }
+    $text = (@($out) -join "`n").Trim()
+    if ($Fail -and $code -ne 0) { throw "$([IO.Path]::GetFileName($File)) $($ArgList[0]) failed (exit $code): $text" }
+    return @{ Code = $code; Out = $text }
+}
+
+# ------------------------------------------------------------------ secrets
+# A password comes from a file (first line) or, when no file is given, from a hidden prompt.
+# The value is returned in memory only; never print it.
+function Read-SecretValue {
+    param([string]$File, [string]$Prompt)
+    if ($File) {
+        if (-not (Test-Path -LiteralPath $File)) { throw "password file not found: $File" }
+        $line = (Get-Content -LiteralPath $File -TotalCount 1)
+        $v = if ($null -eq $line) { '' } else { "$line".Trim() }
+        if (-not $v) { throw "password file is empty: $File" }
+        return $v
+    }
+    $s = Read-Host -Prompt $Prompt -AsSecureString
+    $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
+    try { $v = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+    if (-not $v) { throw 'an empty password is not accepted' }
+    return $v
+}
+
+# Replaces every occurrence of the given secrets in text (for error messages).
+function Hide-Secret([string]$Text, [string[]]$Secrets) {
+    foreach ($s in $Secrets) { if ($s) { $Text = $Text.Replace($s, '****') } }
+    return $Text
+}
+
+# ------------------------------------------------------------------ hashing
+# SHA-256 computed directly (Get-FileHash returns nothing under -WhatIf in Windows PowerShell 5.1). Upper-case hex.
+function Get-Sha256Hex([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $fs = [IO.File]::OpenRead($Path)
+        try { $bytes = $sha.ComputeHash($fs) } finally { $fs.Dispose() }
+    } finally { $sha.Dispose() }
+    return ([BitConverter]::ToString($bytes) -replace '-', '')
+}
+
+function Test-SameFile([string]$A, [string]$B) {
+    if (-not ((Test-Path -LiteralPath $A) -and (Test-Path -LiteralPath $B))) { return $false }
+    return (Get-Sha256Hex $A) -eq (Get-Sha256Hex $B)
+}
+
+# ---------------------------------------------------------------- ACL helpers
+# Folders and files are locked with icacls and well-known SIDs (works on any Windows language).
+#   Private  : SYSTEM read, Administrators full, nobody else  (config, secrets, logs, buffer)
+#   Program  : SYSTEM full, Administrators full, Users read+execute (program files)
+function Set-InstallAcl {
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
+    $isDir = Test-Path -LiteralPath $Path -PathType Container
+    $inh = if ($isDir) { '(OI)(CI)' } else { '' }
+    if ($Mode -eq 'Private') {
+        $grants = @("*$($script:SidSystem):${inh}F", "*$($script:SidAdmins):${inh}F")
+    } else {
+        $grants = @("*$($script:SidSystem):${inh}F", "*$($script:SidAdmins):${inh}F", "*$($script:SidUsers):${inh}RX")
+    }
+    $a = @($Path, '/inheritance:r', '/grant:r') + $grants
+    $null = Invoke-Native 'icacls.exe' $a -Fail
+}
+
+# True when the folder/file has inheritance removed and no broad group (Users, Everyone, Authenticated Users)
+# can read it.
+function Test-AclPrivate([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected) { return $false }
+    foreach ($r in $acl.Access) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' }
+        if ($sid -in @('S-1-1-0', 'S-1-5-11', $script:SidUsers)) { return $false }
+    }
+    return $true
+}
+
+# ----------------------------------------------------------------- settings
+# api.env: plain KEY=VALUE lines, no password (the password stays in secrets\db-password.txt).
+function ConvertTo-EnvFileText {
+    param([System.Collections.IDictionary]$Settings, [string]$Header)
+    $lines = @()
+    if ($Header) { $lines += ($Header -split "`n" | ForEach-Object { "# $_" }) }
+    foreach ($k in ($Settings.Keys | Sort-Object)) {
+        $v = "$($Settings[$k])"
+        if ($k -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "invalid setting name: $k" }
+        if ($v -match '[\r\n]') { throw "setting $k contains a line break" }
+        $lines += "$k=$v"
+    }
+    return (($lines -join "`n") + "`n")
+}
+
+function Read-EnvFile([string]$Path) {
+    $h = [ordered]@{}
+    foreach ($line in (Get-Content -LiteralPath $Path)) {
+        $t = "$line".Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $i = $t.IndexOf('=')
+        if ($i -lt 1) { continue }
+        $h[$t.Substring(0, $i).Trim()] = $t.Substring($i + 1).Trim()
+    }
+    return $h
+}
+
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
+}
+
+# postgres://user@host:port/db  (no password; the apihost wrapper and the scripts add it from the file)
+function Get-DbUrl([string]$User, [string]$HostName, [int]$Port, [string]$Db) {
+    return 'postgres://{0}@{1}:{2}/{3}' -f [Uri]::EscapeDataString($User), $HostName, $Port, [Uri]::EscapeDataString($Db)
+}
+
+# -------------------------------------------------------------------- psql
+function Get-PsqlPath([string]$Hint) {
+    if ($Hint -and (Test-Path -LiteralPath $Hint)) { return $Hint }
+    $c = Get-Command psql -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    foreach ($v in 17, 16, 15) {
+        $f = "C:\Program Files\PostgreSQL\$v\bin\psql.exe"
+        if (Test-Path $f) { return $f }
+    }
+    throw 'psql not found on PATH or under C:\Program Files\PostgreSQL. Install the PostgreSQL client tools (the installer does not install a database engine).'
+}
+
+# Runs SQL through psql. The SQL goes through standard input (so a password inside it is never on a command
+# line); the password of the login goes through PGPASSWORD of the child process only. Returns trimmed stdout.
+function Invoke-PsqlSql {
+    param(
+        [string]$Psql, [string]$HostName, [int]$Port, [string]$User, [string]$Db,
+        [string]$Password, [string]$Sql, [string[]]$Hide = @()
+    )
+    # these values go into a command line: allow only plain names and addresses (no spaces, quotes, leading dash)
+    if ($HostName -notmatch '^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,252}$') { throw "invalid database host name: $HostName" }
+    foreach ($n in $User, $Db) { if ($n -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,62}$') { throw "invalid database name or user: $n" } }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Psql
+    $psi.Arguments = "-h $HostName -p $Port -U $User -d $Db -X -A -t -w -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f -"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    if ($Password) { $psi.EnvironmentVariables['PGPASSWORD'] = $Password }
+    $psi.EnvironmentVariables['PGCONNECT_TIMEOUT'] = '10'
+    $p = [Diagnostics.Process]::Start($psi)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $p.StandardInput.Write($Sql)
+    $p.StandardInput.Close()
+    $p.WaitForExit()
+    $out = $outTask.Result.Trim()
+    $err = $errTask.Result.Trim()
+    if ($p.ExitCode -ne 0) {
+        throw ("psql ($User@$Db) failed: " + (Hide-Secret $err ($Hide + @($Password))))
+    }
+    return $out
+}
+
+# First lines of any SQL that carries a password: keep it out of the server log (needs a superuser session).
+$script:QuietSql = "SET log_statement = 'none'; SET log_min_error_statement = 'panic'; SET log_min_duration_statement = -1;`n"
+
+# SQL string literal ('' doubled). standard_conforming_strings is on by default, so nothing else needs escaping.
+function ConvertTo-SqlLiteral([string]$Value) { return "'" + $Value.Replace("'", "''") + "'" }
+# SQL identifier ("" doubled).
+function ConvertTo-SqlIdent([string]$Value) { return '"' + $Value.Replace('"', '""') + '"' }
+
+# ------------------------------------------------------------------ release
+# A release folder (made by build-release.ps1) has VERSION.json and SHA256SUMS.
+$script:ReleaseParts = @('bin\collector.exe', 'bin\apihost.exe', 'api\dist\main.js', 'api\package.json',
+    'web\index.html', 'db\migrations', 'db\scripts\apply-migrations.ps1', 'db\scripts\backup.ps1', 'templates')
+
+function Get-ReleaseInfo([string]$Dir) {
+    $vf = Join-Path $Dir 'VERSION.json'
+    if (-not (Test-Path -LiteralPath $vf)) { throw "not a release folder (VERSION.json missing): $Dir" }
+    return (Get-Content -LiteralPath $vf -Raw | ConvertFrom-Json)
+}
+
+# Checks the required parts exist and every file matches SHA256SUMS. Returns an array of problems (empty = fine).
+function Test-ReleaseFolder([string]$Dir) {
+    $problems = @()
+    foreach ($p in $script:ReleaseParts) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $p))) { $problems += "missing: $p" }
+    }
+    $sums = Join-Path $Dir 'SHA256SUMS'
+    if (-not (Test-Path -LiteralPath $sums)) { return @($problems + 'missing: SHA256SUMS') }
+    foreach ($line in (Get-Content -LiteralPath $sums -Encoding UTF8)) {
+        if ($line -notmatch '^([0-9a-fA-F]{64})  (.+)$') { continue }
+        $f = Join-Path $Dir $Matches[2]
+        if (-not (Test-Path -LiteralPath $f)) { $problems += "listed but missing: $($Matches[2])"; continue }
+        if ((Get-Sha256Hex $f) -ne $Matches[1].ToUpper()) { $problems += "changed: $($Matches[2])" }
+    }
+    return $problems
+}
+
+# robocopy wrapper: exit codes 0-7 are success. -Mirror deletes files not in the source.
+function Copy-Tree {
+    param([string]$From, [string]$To, [switch]$Mirror)
+    $null = New-Item -ItemType Directory -Force -Path $To
+    $a = @($From, $To, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2')
+    if ($Mirror) { $a = @($From, $To, '/MIR', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') }
+    $r = Invoke-Native 'robocopy.exe' $a
+    if ($r.Code -ge 8) { throw "robocopy $From -> $To failed (exit $($r.Code)): $($r.Out)" }
+}
+
+# ----------------------------------------------------------------- services
+function Get-ServiceImagePath([string]$Name) {
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    if (-not (Test-Path $k)) { return $null }
+    return "$((Get-ItemProperty $k).ImagePath)" -replace '"', ''
+}
+
+# Stops the EMS services that are running (collector first, then the API). Safe to call again. In a -WhatIf preview the
+# services keep running, so each stop is announced once only.
+$script:StopAnnounced = @{}
+function Stop-EmsServices {
+    foreach ($n in @($script:CollectorService, $script:ApiService)) {
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if ($s -and $s.Status -ne 'Stopped') {
+            if ($WhatIfPreference -and $script:StopAnnounced[$n]) { continue }
+            $script:StopAnnounced[$n] = $true
+            $note = if ($n -eq $script:ApiService) { ' (it can take up to about 40 s to finish)' } else { '' }
+            Invoke-Act "stop service $n$note" { Stop-ServiceWait $n 90 }
+        }
+    }
+}
+
+# Does a path exist and can this account read it? Returns 'present', 'absent' or 'denied' (never an error).
+# On a private folder this account cannot look into, a missing file also comes back as "access denied" from Windows,
+# and an existing file may be visible but not readable: both are 'denied'. (Test-Path under -ErrorAction Stop turns
+# these into a bare "Access is denied" error.)
+function Get-PathState([string]$Path) {
+    try {
+        $a = [IO.File]::GetAttributes($Path)
+        if (-not ($a -band [IO.FileAttributes]::Directory)) {
+            $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+            $fs.Dispose()
+        }
+        return 'present'
+    }
+    catch [IO.FileNotFoundException] { return 'absent' }
+    catch [IO.DirectoryNotFoundException] { return 'absent' }
+    catch { return 'denied' }
+}
+
+# Get-NetTCPConnection loads the NetTCPIP module, which prints "New Alias" lines under -WhatIf. Load it quietly.
+function Import-NetTcpModule {
+    # loading a module is not a change of the PC; the module creates its aliases under the session preference
+    $saved = $global:WhatIfPreference
+    try { $global:WhatIfPreference = $false; Import-Module NetTCPIP -Global -ErrorAction SilentlyContinue }
+    finally { $global:WhatIfPreference = $saved }
+}
+
+# Runs collector.exe validate on a site.yaml BEFORE anything changes. The file points templates_dir at the install
+# folder, which does not hold the templates yet on a fresh install, so a temporary copy of the file points it at
+# the release's templates folder. The copy has no password in it (only the path of the password file).
+function Test-CollectorConfig {
+    param([string]$Release, [string]$Config)
+    $exe = Join-Path $Release 'bin\collector.exe'
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("site-check-{0}.yaml" -f [guid]::NewGuid().ToString('N'))
+    try {
+        $text = [IO.File]::ReadAllText($Config)
+        $tpl = (Join-Path $Release 'templates').Replace('\', '/')
+        $text = [regex]::Replace($text, '(?m)^(\s*templates_dir\s*:).*$', ('${1} "' + $tpl + '"'))
+        [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+        $v = Invoke-Native $exe @('validate', '-config', $tmp)
+        if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $($v.Out)" }
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+}
+
+function Stop-ServiceWait([string]$Name, [int]$Seconds) {
+    $s = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $s -or $s.Status -eq 'Stopped') { return }
+    Stop-Service -Name $Name -Force
+    $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($Seconds))
+}
+
+# Where the API answers on this PC, from its settings: https when it serves TLS itself (TLS_CERT_FILE), the
+# host from API_HOST (a wildcard address means "this PC": 127.0.0.1), the port from API_PORT.
+function Get-ApiHealthUrl([System.Collections.IDictionary]$Settings, [string]$DefaultPort = '3000') {
+    $scheme = if ($Settings['TLS_CERT_FILE']) { 'https' } else { 'http' }
+    $h = "$($Settings['API_HOST'])".Trim().Trim('[', ']')
+    if (-not $h -or $h -in @('0.0.0.0', '::', 'localhost')) { $h = '127.0.0.1' }
+    if ($h.Contains(':')) { $h = "[$h]" }
+    $port = if ($Settings['API_PORT']) { $Settings['API_PORT'] } else { $DefaultPort }
+    return "${scheme}://${h}:${port}/api/v1/health"
+}
+
+function Wait-HttpOk {
+    param([string]$Url, [int]$Seconds)
+    # a local check of our own service: its certificate is for the site name, not for this address
+    $oldCb = [Net.ServicePointManager]::ServerCertificateValidationCallback
+    if ($Url.StartsWith('https')) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+    }
+    try { return (Wait-HttpOkInner $Url $Seconds) } finally { [Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCb }
+}
+
+function Wait-HttpOkInner {
+    param([string]$Url, [int]$Seconds)
+    $end = (Get-Date).AddSeconds($Seconds)
+    $last = ''
+    while ((Get-Date) -lt $end) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5
+            if ([int]$r.StatusCode -eq 200) { return $true }
+        } catch {
+            $resp = $_.Exception.Response
+            $last = if ($resp) { "HTTP $([int]$resp.StatusCode)" } else { 'no answer' }
+        }
+        Start-Sleep -Seconds 2
+    }
+    Write-Warn "$Url did not answer 200 within ${Seconds}s (last: $last)"
+    return $false
+}
+
+# Registers the API service through apihost.exe. Idempotent: an existing registration with the same command
+# line is kept; a different one is replaced.
+function Install-ApiService {
+    param([string]$Root, [string]$Node, [string]$Account = 'LocalSystem')
+    $host_ = Join-Path $Root 'bin\apihost.exe'
+    $hargs = @('-node', $Node, '-app', (Join-Path $Root 'api\dist\main.js'), '-env-file', (Join-Path $Root 'config\api.env'),
+        '-password-file', (Join-Path $Root 'secrets\db-password.txt'), '-log-file', (Join-Path $Root 'logs\api.log'),
+        '-workdir', (Join-Path $Root 'api'))
+    $v = Invoke-Native $host_ (@('validate') + $hargs)
+    if ($v.Code -ne 0) { throw "apihost validate failed: $($v.Out)" }
+    $img = Get-ServiceImagePath $script:ApiService
+    $same = $img -and $img.ToLower().Contains($host_.ToLower()) -and $img.ToLower().Contains((Join-Path $Root 'config\api.env').ToLower()) -and $img.ToLower().Contains($Node.ToLower())
+    if ($img -and -not $same) {
+        Invoke-Act "replace the registration of service $($script:ApiService)" {
+            $null = Invoke-Native $host_ @('uninstall') -Fail; Start-Sleep -Seconds 2
+        }
+        $img = $null
+    }
+    if (-not $img) {
+        Invoke-Act "register service $($script:ApiService) (automatic start, restart 10 s after a failure)" {
+            $null = Invoke-Native $host_ (@('install') + $hargs) -Fail
+        }
+    } else { Write-Info "service $($script:ApiService) is already registered correctly" }
+}
+
+# Registers the collector service from an existing, valid site config.
+function Install-CollectorService {
+    param([string]$Root, [string]$Config)
+    $exe = Join-Path $Root 'bin\collector.exe'
+    $v = Invoke-Native $exe @('validate', '-config', $Config)
+    if ($v.Code -ne 0) { throw "collector validate failed: $($v.Out)" }
+    $img = Get-ServiceImagePath $script:CollectorService
+    $same = $img -and $img.ToLower().Contains($exe.ToLower()) -and $img.ToLower().Contains($Config.ToLower())
+    if ($img -and -not $same) {
+        Invoke-Act "replace the registration of service $($script:CollectorService)" {
+            $null = Invoke-Native $exe @('uninstall', '-config', $Config) -Fail; Start-Sleep -Seconds 2
+        }
+        $img = $null
+    }
+    if (-not $img) {
+        Invoke-Act "register service $($script:CollectorService)" { $null = Invoke-Native $exe @('install', '-config', $Config) -Fail }
+    } else { Write-Info "service $($script:CollectorService) is already registered correctly" }
+}
+
+# Copies the program files of a release into the install root (services must be stopped).
+function Install-ReleaseFiles {
+    param([string]$Release, [string]$Root)
+    foreach ($e in 'collector.exe', 'apihost.exe') {
+        $src = Join-Path $Release "bin\$e"; $dst = Join-Path $Root "bin\$e"
+        if (-not (Test-SameFile $src $dst)) {
+            Invoke-Act "copy bin\$e" { Copy-Item -LiteralPath $src -Destination $dst -Force }
+        }
+    }
+    Invoke-Act 'copy api (mirror: old files not in the release are removed)' { Copy-Tree (Join-Path $Release 'api') (Join-Path $Root 'api') -Mirror }
+    Invoke-Act 'copy web (mirror)' { Copy-Tree (Join-Path $Release 'web') (Join-Path $Root 'web') -Mirror }
+    Invoke-Act 'copy database scripts and migrations (mirror)' { Copy-Tree (Join-Path $Release 'db') (Join-Path $Root 'db') -Mirror }
+    Invoke-Act 'copy meter templates (templates you added yourself are kept)' { Copy-Tree (Join-Path $Release 'templates') (Join-Path $Root 'templates') }
+    Invoke-Act 'copy VERSION.json' { Copy-Item -LiteralPath (Join-Path $Release 'VERSION.json') -Destination (Join-Path $Root 'VERSION.json') -Force }
+    $cli = Join-Path $Release 'install\ems-cli.ps1'
+    if (Test-Path $cli) { Invoke-Act 'copy bin\ems-cli.ps1' { Copy-Item -LiteralPath $cli -Destination (Join-Path $Root 'bin\ems-cli.ps1') -Force } }
+    Invoke-Act 'set the owner of the program files to Administrators (some PCs make the creating user the owner)' {
+        foreach ($f in 'bin', 'api', 'web', 'db', 'templates') { Set-AdminOwnerTree (Join-Path $Root $f) }
+        Set-AdminOwner (Join-Path $Root 'VERSION.json')
+    }
+}
+
+# ------------------------------------------------- trusted folders (D-1 review)
+# The install root sits under ProgramData, where ordinary users can create folders. A folder that someone else
+# created or can write to must never be trusted: the services run as LocalSystem and start programs from it.
+# A path is trusted when its OWNER is SYSTEM or Administrators, no Allow entry gives a write-type right to anyone
+# else (CREATOR OWNER entries only apply to children and are allowed), and it is not a junction or symbolic link.
+# For private folders (config, secrets, data, logs) nobody else may read either.
+#   program folders (bin, api, web, db, previous): their content comes from the release, so a folder with ANY
+#       problem inside is moved aside (quarantine\<time>\<name>) and made again, locked and empty.
+#   data folders (config, secrets, data, logs, templates): content is kept. If any item is owned by someone else, or
+#       is a link, the installer REFUSES. Otherwise the folder's own ACL is replaced and every item below it is reset
+#       to inherit again (this also drops entries somebody added to a single file).
+$script:SidCreatorOwner = 'S-1-3-0'
+$script:ExtraTrust = @()    # test hook only (Initialize-InstallLayout -AlsoTrustSid): the test account's own SID
+$script:WriteRights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+$script:ReadRights = [Security.AccessControl.FileSystemRights]'ReadData, ListDirectory, ExecuteFile, Traverse'
+
+function ConvertTo-SidString($Identity) {
+    try { return $Identity.Translate([Security.Principal.SecurityIdentifier]).Value } catch { return "$Identity" }
+}
+
+# $Acl is a FileSystemSecurity (Get-Acl result or an in-memory DirectorySecurity, so the logic is testable).
+# -Private also refuses read access for any other account. Returns an array of problems; empty = trusted.
+function Get-AclTrustProblems($Acl, [switch]$Private) {
+    $problems = @()
+    $ok = @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)
+    $owner = ConvertTo-SidString $Acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if ($owner -notin $ok) { $problems += "owner is $owner, not SYSTEM or Administrators" }
+    foreach ($r in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        $sid = $r.IdentityReference.Value
+        if ($sid -in $ok -or $sid -eq $script:SidCreatorOwner) { continue }
+        if (($r.FileSystemRights -band $script:WriteRights) -ne 0) { $problems += "$sid has write rights ($($r.FileSystemRights))" }
+        elseif ($Private -and ($r.FileSystemRights -band $script:ReadRights) -ne 0) { $problems += "$sid can read a private item" }
+    }
+    return $problems
+}
+
+# test seam: the ACL of a file or folder
+function Get-EntryAcl($Info) { return $Info.GetAccessControl() }
+
+# An unreadable item or a link becomes a problem, never an exception.
+function Get-ItemTrustProblems($Info, [switch]$Private) {
+    if ($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @('is a junction or symbolic link') }
+    try { $acl = Get-EntryAcl $Info } catch { return @("cannot read its permissions: $($_.Exception.Message)") }
+    return @(Get-AclTrustProblems $acl -Private:$Private)
+}
+
+# Everything below $Path (junctions and links are reported, never followed). Returns @{ Path; Problems } items with
+# at least one problem.
+function Get-TreeTrustProblems([string]$Path, [switch]$Private) {
+    $found = @()
+    $stack = New-Object Collections.Generic.Stack[IO.DirectoryInfo]
+    $stack.Push((New-Object IO.DirectoryInfo($Path)))
+    while ($stack.Count -gt 0) {
+        $d = $stack.Pop()
+        try { $kids = @($d.EnumerateFileSystemInfos()) } catch { $found += @{ Path = $d.FullName; Problems = @("cannot list: $($_.Exception.Message)") }; continue }
+        foreach ($k in $kids) {
+            $p = @(Get-ItemTrustProblems $k -Private:$Private)
+            if ($p.Count -gt 0) { $found += @{ Path = $k.FullName; Problems = $p } }
+            if (($k.Attributes -band [IO.FileAttributes]::Directory) -and -not ($k.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $stack.Push($k) }
+        }
+    }
+    return $found
+}
+
+# Problems of the folder itself (not its content).
+function Get-FolderTrustProblems([string]$Path, [switch]$Private) {
+    return @(Get-ItemTrustProblems (New-Object IO.DirectoryInfo($Path)) -Private:$Private)
+}
+
+function Test-FatalProblem([string[]]$Problems) {
+    return @($Problems | Where-Object { $_ -like 'owner is*' -or $_ -like 'is a junction*' -or $_ -like 'cannot *' }).Count -gt 0
+}
+
+# Builds the protected ACL of an install folder. Private: SYSTEM and Administrators full. Program: plus Users read+execute.
+function New-InstallSecurity {
+    param([ValidateSet('Private', 'Program')][string]$Mode, [switch]$SetOwner)
+    $fs = [Security.AccessControl.FileSystemRights]
+    $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    $allow = [Security.AccessControl.AccessControlType]::Allow
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    $full = @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)
+    foreach ($s in $full) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($s)
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $fs::FullControl, $inh, $none, $allow)))
+    }
+    if ($Mode -eq 'Program') {
+        $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usr, [Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize', $inh, $none, $allow)))
+    }
+    if ($SetOwner) { $sec.SetOwner((New-Object Security.Principal.SecurityIdentifier($script:SidAdmins))) }
+    return $sec
+}
+
+# Creates a folder that is locked from its first moment (the protected ACL is part of the create call, so there
+# is no time in which it inherits the open ProgramData ACL), then checks the result: if someone created the folder
+# in the meantime, Create() succeeds without applying the ACL, so owner and entries are verified again.
+function New-LockedFolder {
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode, [switch]$SkipOwner)
+    $parent = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Force -Path $parent }
+    $sec = New-InstallSecurity -Mode $Mode -SetOwner:(-not $SkipOwner)
+    (New-Object IO.DirectoryInfo($Path)).Create($sec)
+    $p = @(Get-FolderTrustProblems $Path -Private:($Mode -eq 'Private'))
+    if ($p.Count -gt 0) { throw "the new folder $Path is not what was asked for ($($p -join '; ')): another account may have created it first. Remove it as Administrator and run again." }
+}
+
+# test seam: called with each path right before the walk checks and handles it (lets a test swap in a junction)
+$script:WalkHook = $null
+
+# Top-down walk below $Path that NEVER follows a junction or symbolic link. For each directory below the start, the
+# action runs before its children are listed; for each file, the action runs one at a time. Right before every item the
+# attributes are read again: an item that has become a link since the scan makes the walk stop with an error, before
+# anything is changed on it. $Action gets (path, isDirectory).
+function Invoke-TreeWalk {
+    param([string]$Path, [scriptblock]$Action)
+    $stack = New-Object Collections.Generic.Stack[string]
+    $stack.Push($Path)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        if ($dir -ne $Path) {
+            if ($script:WalkHook) { & $script:WalkHook $dir }
+            $di = New-Object IO.DirectoryInfo($dir)
+            if ($di.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$dir has become a junction or link: stopped before changing anything behind it" }
+            & $Action $dir $true
+        }
+        foreach ($kid in @((New-Object IO.DirectoryInfo($dir)).EnumerateFileSystemInfos())) {
+            $kp = $kid.FullName
+            if ($script:WalkHook) { & $script:WalkHook $kp }
+            $kid.Refresh()
+            if ($kid.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$kp is a junction or link: stopped before changing anything behind it" }
+            if ($kid.Attributes -band [IO.FileAttributes]::Directory) { $stack.Push($kp) } else { & $Action $kp $false }
+        }
+    }
+}
+
+# One item: turns inheritance on and removes every explicit entry (the entries then come from the parent again).
+function Reset-ItemAcl([string]$Path, [bool]$IsDir) {
+    $info = if ($IsDir) { New-Object IO.DirectoryInfo($Path) } else { New-Object IO.FileInfo($Path) }
+    $acl = $info.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+    $acl.SetAccessRuleProtection($false, $false)
+    foreach ($id in @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference } | Select-Object -Unique)) { $acl.PurgeAccessRules($id) }
+    $info.SetAccessControl($acl)
+}
+
+# Replaces the folder's own ACL (no owner change), then walks everything below it top-down (see Invoke-TreeWalk) and
+# makes each item inherit again: foreign explicit entries on single files are dropped and no item is left with an
+# empty ACL. icacls /T is not used: it follows junctions.
+function Reset-LockedFolder {
+    param([string]$Path, [ValidateSet('Private', 'Program')][string]$Mode)
+    (New-Object IO.DirectoryInfo($Path)).SetAccessControl((New-InstallSecurity -Mode $Mode))
+    Invoke-TreeWalk $Path { param($p, $isDir) Reset-ItemAcl $p $isDir }
+}
+
+# Some PCs make the creating user the owner of new files (policy). Folders and files must be owned by SYSTEM or
+# Administrators, or the next run would refuse them, so the installer sets the owner on what it writes itself.
+# Needs elevation (an account cannot give a file to the Administrators group otherwise); without it this does nothing.
+function Set-AdminOwner {
+    param([string]$Path, [string]$Sid = $script:SidAdmins)
+    if ($Sid -eq $script:SidAdmins -and -not (Test-Elevated)) { return }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $info = Get-Item -LiteralPath $Path -Force
+    if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Path is a junction or link" }
+    $acl = $info.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+    $cur = ConvertTo-SidString $acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if ($cur -in @($script:SidSystem, $script:SidAdmins, $Sid)) { return }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier($Sid)))
+    $info.SetAccessControl($acl)
+}
+
+# A folder tree (not following links) and everything in it.
+function Set-AdminOwnerTree {
+    param([string]$Path, [string]$Sid = $script:SidAdmins)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Set-AdminOwner $Path $Sid
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        Invoke-TreeWalk $Path { param($p, $isDir) Set-AdminOwner $p $Sid }
+    }
+}
+
+# Moves an item (a folder, a file, or a link itself) into quarantine\<stamp>\<Group>\ without following it.
+function Move-ToQuarantine {
+    param([string]$Root, [string]$Stamp, [string]$Group, [string]$From, [switch]$SkipOwner)
+    $qr = Join-Path $Root 'quarantine'
+    if (-not (Test-Path -LiteralPath $qr)) { New-LockedFolder -Path $qr -Mode Private -SkipOwner:$SkipOwner }
+    $qs = Join-Path $qr $Stamp
+    if (-not (Test-Path -LiteralPath $qs)) { New-LockedFolder -Path $qs -Mode Private -SkipOwner:$SkipOwner }
+    $qg = Join-Path $qs $Group
+    if (-not (Test-Path -LiteralPath $qg)) { New-LockedFolder -Path $qg -Mode Private -SkipOwner:$SkipOwner }
+    $to = Join-Path $qg (Split-Path -Leaf $From)
+    if (Test-Path -LiteralPath $to) { $to = "$to-$([guid]::NewGuid().ToString('N').Substring(0, 8))" }
+    $a = (New-Object IO.FileInfo($From)).Attributes
+    if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Move($From, $to) } else { [IO.File]::Move($From, $to) }
+}
+
+# Makes sure every folder of the install root exists and can be trusted (see the rules above).
+#   -Force            lock the root and the data folders again even when nothing is wrong
+#   -BeforeQuarantine run before anything is moved aside (the installer stops the services there)
+#   -RefuseTamper     (upgrade) never move or re-lock anything: a folder that is not as the installer left it stops
+#                     the run with "run install.ps1", which repairs it. Missing folders are still created.
+#   -AlsoTrustSid     test hook: the SID of the account running a test, so it runs without elevation
+function Initialize-InstallLayout {
+    param([string]$Root, [switch]$Force, [switch]$SkipOwner, [switch]$RefuseTamper, [scriptblock]$BeforeQuarantine, [string[]]$AlsoTrustSid = @())
+    $script:ExtraTrust = @($AlsoTrustSid)
+    try {
+        $plan = @(
+            @{ D = ''; M = 'Program'; K = 'Root' },
+            @{ D = 'config'; M = 'Private'; K = 'Data' }, @{ D = 'secrets'; M = 'Private'; K = 'Data' },
+            @{ D = 'data'; M = 'Private'; K = 'Data' }, @{ D = 'logs'; M = 'Private'; K = 'Data' },
+            @{ D = 'templates'; M = 'Program'; K = 'Data' },
+            @{ D = 'bin'; M = 'Program'; K = 'Program' }, @{ D = 'api'; M = 'Program'; K = 'Program' },
+            @{ D = 'web'; M = 'Program'; K = 'Program' }, @{ D = 'db'; M = 'Program'; K = 'Program' },
+            @{ D = 'previous'; M = 'Program'; K = 'Program' }
+        )
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $tamper = { param($what) throw "$what. During an upgrade nothing is moved or repaired: run install.ps1 (it moves suspicious items to quarantine and locks the folders again), then upgrade." }
+        foreach ($x in $plan) {
+            $p = if ($x.D) { Join-Path $Root $x.D } else { $Root }
+            $m = $x.M; $priv = ($m -eq 'Private'); $name = if ($x.D) { $x.D } else { 'root' }
+            if (-not (Test-Path -LiteralPath $p)) {
+                Invoke-Act "create locked folder $p ($m)" { New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner }
+                continue
+            }
+            $own = @(Get-FolderTrustProblems $p -Private:$priv)
+            if (Test-FatalProblem $own) {
+                throw "refusing to use $p : $($own -join '; '). Another account created this folder, or it is a link, so its content cannot be trusted. Inspect it, and as Administrator remove it or take ownership, then run again."
+            }
+            if ($x.K -eq 'Root') {
+                if ($own.Count -gt 0 -or $Force) {
+                    if ($RefuseTamper -and $own.Count -gt 0) { & $tamper "$p is too open ($($own -join '; '))" }
+                    Invoke-Act "lock $p ($m)$(if ($own.Count) { ': ' + ($own -join '; ') })" { (New-Object IO.DirectoryInfo($p)).SetAccessControl((New-InstallSecurity -Mode $m)) }
+                }
+                continue
+            }
+            $tree = @(Get-TreeTrustProblems $p -Private:$priv)
+            if ($x.K -eq 'Program') {
+                if ($own.Count -gt 0 -or $tree.Count -gt 0) {
+                    $why = (@($own) + @($tree | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })) -join '; '
+                    if ($RefuseTamper) { & $tamper "$p is not as the installer left it ($why)" }
+                    Invoke-Act "move $p aside into quarantine and make it again, locked and empty ($why)" {
+                        if ($BeforeQuarantine) { & $BeforeQuarantine }
+                        Move-ToQuarantine -Root $Root -Stamp $stamp -Group 'program' -From $p -SkipOwner:$SkipOwner
+                        New-LockedFolder -Path $p -Mode $m -SkipOwner:$SkipOwner
+                    }
+                }
+                continue
+            }
+            # data folder
+            $fatal = @($tree | Where-Object { Test-FatalProblem $_.Problems })
+            if ($fatal.Count -gt 0) {
+                throw "refusing to use $p : $($fatal[0].Path) $($fatal[0].Problems -join ', ')$(if ($fatal.Count -gt 1) { " (and $($fatal.Count - 1) more)" }). Inspect it, and as Administrator remove the item or take ownership, then run again."
+            }
+            if ($own.Count -gt 0 -or $tree.Count -gt 0 -or $Force) {
+                if ($RefuseTamper -and ($own.Count -gt 0 -or $tree.Count -gt 0)) { & $tamper "$p is too open ($($own.Count + $tree.Count) item(s))" }
+                Invoke-Act "lock $p ($m) and reset the permissions of everything inside ($($own.Count + $tree.Count) item(s) too open)" {
+                    Reset-LockedFolder $p $m
+                    $again = @(Get-FolderTrustProblems $p -Private:$priv) + @(Get-TreeTrustProblems $p -Private:$priv | ForEach-Object { "$($_.Path): $($_.Problems -join ', ')" })
+                    if ($again.Count -gt 0) { throw "could not lock $p : $($again[0..([Math]::Min(2, $again.Count - 1))] -join '; ')" }
+                }
+            }
+        }
+
+        # quarantine\ itself (its content is suspicious by design and is not scanned; nobody but SYSTEM and
+        # Administrators may reach it)
+        $qr = Join-Path $Root 'quarantine'
+        if (Test-Path -LiteralPath $qr) {
+            $qp = @(Get-FolderTrustProblems $qr -Private)
+            if (Test-FatalProblem $qp) { throw "refusing to use $qr : $($qp -join '; '). Inspect it, and as Administrator remove it or take ownership, then run again." }
+            if ($qp.Count -gt 0) {
+                if ($RefuseTamper) { & $tamper "$qr is too open ($($qp -join '; '))" }
+                Invoke-Act "lock $qr (Private): $($qp -join '; ')" { (New-Object IO.DirectoryInfo($qr)).SetAccessControl((New-InstallSecurity -Mode Private)) }
+            }
+        }
+
+        # Anything else in the root (for example a stray node_modules next to api\, which Node would pick up) that
+        # someone else owns, that is a link, or that others can write to is moved aside. Harmless extras are left alone.
+        $known = @($plan | Where-Object { $_.D } | ForEach-Object { $_.D }) + 'quarantine'
+        if (Test-Path -LiteralPath $Root) {
+            foreach ($k in @((New-Object IO.DirectoryInfo($Root)).EnumerateFileSystemInfos())) {
+                if ($known -contains $k.Name) { continue }
+                $kp = @(Get-ItemTrustProblems $k)
+                if ($kp.Count -eq 0) { continue }
+                if ($RefuseTamper) { & $tamper "$($k.FullName) is not part of the install and is not safe ($($kp -join '; '))" }
+                Invoke-Act "move the unexpected item $($k.FullName) aside into quarantine ($($kp -join '; '))" {
+                    if ($BeforeQuarantine) { & $BeforeQuarantine }
+                    Move-ToQuarantine -Root $Root -Stamp $stamp -Group 'root' -From $k.FullName -SkipOwner:$SkipOwner
+                }
+            }
+        }
+    } finally { $script:ExtraTrust = @() }
+}
