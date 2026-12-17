@@ -73,7 +73,7 @@ describe('site settings e2e', () => {
       const b = await call('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.45 });
       expect(b.body).toEqual({ siteId: 's1', contractMdiKw: 1800, emissionFactorKgPerKwh: 0.45 });
       const rows = await c.query(
-        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' ORDER BY key`,
+        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT IN ('alarm_engine_alive', 'alarm_catchup_pending') ORDER BY key`,
       );
       expect(rows.rows).toEqual([
         { key: 'contract_mdi_kw', value: { v: 1800 } },

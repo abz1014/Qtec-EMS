@@ -762,6 +762,40 @@ describe('drawer mini trend', () => {
     expect(dlg).toHaveTextContent('4 occurrences of this rule on this meter');
     expect(dlg).not.toHaveTextContent('4 pick-ups');
   });
+  it('an alarm found on catch-up after a restart says so in the drawer (D-3)', async () => {
+    store.push(
+      alarm({
+        id: 'cu1',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        category: 'system_health',
+        deviceId: 'mtr-13',
+        tagKey: null,
+        detail: { message: 'Comm lost mtr-13', foundOnCatchUp: true },
+      }),
+    );
+    trendsAnswer = answer('mtr-13', 'p_total', 'kW');
+    await openDrawer('cu1', 'Comm lost mtr-13');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'After a restart, from the stored history',
+    );
+  });
+  it('an ordinary alarm has no catch-up line', async () => {
+    store.push(
+      alarm({
+        id: 'cu2',
+        kind: 'comm_loss',
+        ruleType: 'comm_loss',
+        category: 'system_health',
+        deviceId: 'mtr-13',
+        tagKey: null,
+        detail: { message: 'Comm lost mtr-13' },
+      }),
+    );
+    trendsAnswer = answer('mtr-13', 'p_total', 'kW');
+    await openDrawer('cu2', 'Comm lost mtr-13');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('After a restart');
+  });
   it('a demand alarm stays on the site trend by the hierarchy site node id, not the alarm site id, and not its first incomer', async () => {
     store.push(
       alarm({

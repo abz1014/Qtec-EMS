@@ -115,6 +115,29 @@ describe('CO2 template', () => {
     });
   });
 
+  it('coverage: a retired-before meter listed first does not shift the live meter onto its data (C-4)', async () => {
+    // d2 (has data) is out of scope for the whole period; d4 (Chiller) has no data at all. The ids are [d2, d4]:
+    // d4 must be judged on its own (empty) series, not on d2's.
+    const ports = makePorts(0.4573, {
+      hierarchy: () => Promise.resolve({ ...snapshot(), retiredBefore: ['d2'] }),
+    });
+    const m = await run(
+      ports,
+      params({
+        template: 'co2',
+        sources: [
+          { kind: 'device', id: 'd2' },
+          { kind: 'device', id: 'd4' },
+        ],
+      }),
+    );
+    expect(ports.queries.map((q) => q.deviceId)).toEqual(['d2', 'd4']);
+    const partial = m.notes.filter((n) => n.startsWith('The total is partial'));
+    expect(partial).toHaveLength(1);
+    expect(partial[0]).toContain('Chiller');
+    expect(partial[0]).not.toContain('Press 1');
+  });
+
   it('with no factor shows dashes and the note, never 0', async () => {
     const m = await run(makePorts(null));
     expect(m.notes).toContain('No emission factor set');
