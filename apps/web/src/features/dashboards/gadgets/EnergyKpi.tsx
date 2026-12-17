@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { unallocatedNote } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import { fmtNumber, fmtSignedPct } from '@/shared/lib/format';
 import { energyUnit, hhmm } from './model';
@@ -78,6 +79,9 @@ function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Optio
         <p className="gx-note">
           {data.missing} {data.missing === 1 ? 'hour has' : 'hours have'} no reading
         </p>
+      )}
+      {data.unallocated !== undefined && (
+        <p className="gx-note">{unallocatedNote(data.unallocated, data.unit)}</p>
       )}
       {data.inProgressIndex >= 0 && (
         <p className="gx-note">

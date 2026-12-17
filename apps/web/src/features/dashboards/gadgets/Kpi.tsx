@@ -1,7 +1,13 @@
 import { measurementLabel } from '../edit/measurements';
 import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
-import { buildCoverage, startOfSiteDay, toSiteIso, type MeterCoverage } from '@qtech-ems/contracts';
+import {
+  buildCoverage,
+  startOfSiteDay,
+  toSiteIso,
+  unallocatedNote,
+  type MeterCoverage,
+} from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
@@ -44,6 +50,8 @@ export interface KpiData {
   /** Lowest and highest value so far today (the live value included); null when unknown. */
   min: { value: number; ts: number } | null;
   max: { value: number; ts: number } | null;
+  /** kWh of gaps over 7 days that end today, kept out of the total (today's energy only); absent when none. */
+  unallocated?: number;
 }
 
 interface Reading {
@@ -230,6 +238,10 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
       refetchInterval: 60_000,
     })),
   });
+  const unalloc =
+    ctx.measurement === 'today_kwh'
+      ? devices.reduce((a, d) => a + (today?.get(d.id)?.unallocated ?? 0), 0)
+      : 0;
   const state = lifecycle([q]);
   if (state) return state;
   if (devices.length === 0) return { state: 'empty', reason: NO_SOURCES };
@@ -246,6 +258,7 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
       spark: lastHour(all(hour), mode, hourFrom, ctx.period.now),
       min: ex.min,
       max: ex.max,
+      ...(unalloc > 0 ? { unallocated: unalloc } : {}),
     },
   };
 }
@@ -300,6 +313,9 @@ function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
       {data.value !== null && <CoverageNote coverage={data.coverage} className="gx-note" />}
       {data.value !== null && data.incomplete && (
         <p className="gx-note">Some of today&rsquo;s minutes are missing</p>
+      )}
+      {data.unallocated !== undefined && (
+        <p className="gx-note">{unallocatedNote(data.unallocated, 'kWh')}</p>
       )}
     </div>
   );

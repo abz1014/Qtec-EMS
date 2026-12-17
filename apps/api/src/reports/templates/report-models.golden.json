@@ -132,7 +132,7 @@
     },
     "subTables": [],
     "notes": [
-      "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+      "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use."
     ]
   },
   "energy_usage/ancestor-and-descendant": {
@@ -201,7 +201,7 @@
     },
     "subTables": [],
     "notes": [
-      "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+      "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use.",
       "Some selected meters are already included in a parent total and were counted once."
     ]
   },
