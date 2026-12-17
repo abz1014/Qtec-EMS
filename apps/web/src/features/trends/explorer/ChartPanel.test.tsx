@@ -181,6 +181,37 @@ describe('energy', () => {
     expect(screen.getByText(/cannot share a chart with other parameters/)).toBeTruthy();
     expect(calls.at(-1)).toBe('');
   });
+  it('energy with 10 meters keeps the 8-series cap, says so, and can still be saved', () => {
+    const many = Array.from({ length: 10 }, (_, i) => ent(`m${i + 1}`));
+    show(props({ entities: many, tags: ['e_act_del'], tagUnits: new Map([['e_act_del', 'kWh']]) }));
+    expect(screen.getByText(/Showing the first 8 of 10 series/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Save as trend/ }).hasAttribute('disabled')).toBe(
+      false,
+    );
+  });
+  it('energy with 8 meters or fewer: no cap message', () => {
+    const some = Array.from({ length: 8 }, (_, i) => ent(`m${i + 1}`));
+    show(props({ entities: some, tags: ['e_act_del'], tagUnits: new Map([['e_act_del', 'kWh']]) }));
+    expect(screen.queryByText(/Showing the first/)).toBeNull();
+  });
+  it('energy with more than 12 meters is capped too, so Save is not blocked by "Nothing is plotted yet"', () => {
+    const many = Array.from({ length: 15 }, (_, i) => ent(`m${i + 1}`));
+    show(props({ entities: many, tags: ['e_act_del'], tagUnits: new Map([['e_act_del', 'kWh']]) }));
+    expect(screen.getByText(/Showing the first 8 of 15 series/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Save as trend/ }).hasAttribute('disabled')).toBe(
+      false,
+    );
+  });
+  it('three units: Save says why, not "Nothing is plotted yet"', () => {
+    batch = {
+      data: resp([result('v_an', 'V'), result('i_a', 'A'), result('p_total', 'kW')]),
+      isLoading: false,
+      isError: false,
+    };
+    show(props({ tags: ['v_an', 'i_a', 'p_total'] }));
+    const b = screen.getByRole('button', { name: /Save as trend/ });
+    expect(b.getAttribute('title')).toMatch(/three units/);
+  });
   it('an energy counter that is not drawn yet is named', () => {
     show(props({ tags: ['e_react_del'] }));
     expect(screen.getByText(/Reactive energy delivered: not drawn in Trends yet/)).toBeTruthy();

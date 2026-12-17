@@ -23,6 +23,8 @@ export function WiringField({ deviceId, name }: { deviceId: string; name: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // SQL Server cannot store the wiring: no field, so nobody gets an error for a setting that cannot be kept.
+  if (q.data?.wiringSupported === false) return null;
   const value: Wiring = q.data?.wiring === 3 ? 3 : DEFAULT_WIRING;
 
   const change = async (next: Wiring) => {

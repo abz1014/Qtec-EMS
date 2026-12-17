@@ -45,6 +45,13 @@ describe("device settings contract", () => {
     expect(DeviceSettingsSchema.safeParse({ ...emptyDeviceSettings("m"), wiring: 5 }).success).toBe(false);
   });
 
+  it("wiringSupported is optional and boolean (false on SQL Server)", () => {
+    const base = emptyDeviceSettings("m");
+    expect(DeviceSettingsSchema.safeParse(base).success).toBe(true);
+    expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: false }).success).toBe(true);
+    expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: "no" }).success).toBe(false);
+  });
+
   it("the empty DTO is valid", () => {
     expect(DeviceSettingsSchema.safeParse(emptyDeviceSettings("mtr-1")).success).toBe(true);
   });

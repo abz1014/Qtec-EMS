@@ -43,6 +43,13 @@ describe('WiringField (Setup > Hierarchy, meter node)', () => {
     await waitFor(() => expect((sel as HTMLSelectElement).disabled).toBe(false));
     expect((sel as HTMLSelectElement).value).toBe('4');
   });
+  it('is not shown when the database cannot store the wiring (SQL Server)', async () => {
+    get.mockResolvedValue({ deviceId: 'd1', wiring: null, wiringSupported: false });
+    show();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
+    expect(screen.queryByText('Wiring')).toBeNull();
+  });
   it('shows 3-wire when it is set', async () => {
     get.mockResolvedValue({ deviceId: 'd1', wiring: 3 });
     show();

@@ -28,6 +28,7 @@ import {
   axisTitle,
   planAxes,
   planSeries,
+  MAX_SERIES,
   PLOTTED_ENERGY_TAG,
   splitEnergy,
   type EntityIn,
@@ -109,7 +110,10 @@ export function ChartPanel(p: ChartPanelProps) {
     enabled: plan.series.length > 0,
   });
   const grain = range.to - range.from > 48 * HOUR ? 'day' : 'hour';
-  const energyIds = [...new Set(p.entities.map((e) => e.deviceId))];
+  // Energy has one line per meter; it keeps the same cap as every other chart.
+  const energyEntities = energyMode ? p.entities.slice(0, MAX_SERIES) : p.entities;
+  const energyCut = energyMode ? p.entities.length - energyEntities.length : 0;
+  const energyIds = [...new Set(energyEntities.map((e) => e.deviceId))];
   const energy = useQuery({
     queryKey: ['trends-explorer-energy', energyIds.join(','), range.from, range.to, grain] as const,
     enabled: energyMode && energyTags.length > 0 && energyIds.length > 0,
@@ -135,11 +139,11 @@ export function ChartPanel(p: ChartPanelProps) {
     if (energyMode) {
       const g = energyGrid(
         energy.data,
-        p.entities.map((e) => ({ deviceIds: [e.deviceId] })),
+        energyEntities.map((e) => ({ deviceIds: [e.deviceId] })),
       );
-      p.entities.forEach((e, i) => {
+      energyEntities.forEach((e, i) => {
         rows.push({
-          name: p.entities.length > 1 ? e.name : tagLabel(PLOTTED_ENERGY_TAG),
+          name: energyEntities.length > 1 ? e.name : tagLabel(PLOTTED_ENERGY_TAG),
           color: PAL12[i % PAL12.length]!,
           unit: 'kWh',
           dp: 0,
@@ -184,7 +188,18 @@ export function ChartPanel(p: ChartPanelProps) {
       });
     });
     return { rows, notes, step: stepOf(r?.resolution) };
-  }, [energyMode, energy.data, res.data, plan, p, grain, demand, demandDef, loadDef]);
+  }, [
+    energyMode,
+    energy.data,
+    res.data,
+    plan,
+    p,
+    grain,
+    demand,
+    demandDef,
+    loadDef,
+    energyEntities,
+  ]);
 
   const axes = useMemo(() => planAxes(built.rows.map((r) => r.unit)), [built.rows]);
   const rows: ExploreSeries[] = useMemo(() => {
@@ -278,6 +293,11 @@ export function ChartPanel(p: ChartPanelProps) {
           `Showing the first ${plan.series.length} of ${plan.series.length + plan.cut} series. Untick some parameters or select fewer meters to see the rest.`,
         ]
       : []),
+    ...(energyCut > 0
+      ? [
+          `Showing the first ${energyEntities.length} of ${energyEntities.length + energyCut} series. Untick some parameters or select fewer meters to see the rest.`,
+        ]
+      : []),
     ...(plan.skippedThreeWire > 0
       ? [
           `${plan.skippedThreeWire} series left out: three-wire meters have no line-to-neutral voltage or per-phase power.`,
@@ -353,7 +373,7 @@ export function ChartPanel(p: ChartPanelProps) {
         extra={
           <SaveTrend
             doc={doc}
-            disabledReason={blocker ? 'Nothing is plotted yet.' : saveBlock}
+            disabledReason={saveBlock ?? (blocker ? 'Nothing is plotted yet.' : null)}
             editing={p.editing}
           />
         }

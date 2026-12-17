@@ -135,6 +135,17 @@ test.describe('trends v2', () => {
     await expect(canvas(page)).toBeVisible();
   });
 
+  test('energy with 10 meters keeps the same cap, says so, and Save stays available', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const ids = ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08', 'm09', 'm10'];
+    await page.goto(url(`/trends/new?n=${ids.join(',')}&t=e_act_del`));
+    await expect(page.getByText(/Showing the first 8 of 10 series/)).toBeVisible();
+    await expect(page.locator('.trends-chip')).toHaveCount(8);
+    await expect(page.getByRole('button', { name: 'Save as trend' })).toBeEnabled();
+  });
+
   test('three different units: a clear message, nothing is drawn', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(url('/trends/new?n=m02&t=p_total,i_a,freq'));

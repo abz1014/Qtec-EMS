@@ -18,6 +18,8 @@ export type DeviceSettingChanges = Partial<Record<DeviceSettingKey, number | nul
  * stored as the JSON object `{"v": n}` (the SQL Server ISJSON check rejects bare scalars).
  */
 export abstract class DeviceSettingRepository {
+  /** False where the store has no `wiring` key (SQL Server is frozen at migration 15). */
+  readonly supportsWiring: boolean = true;
   /** Stored rows of one device, ordered by key; empty when nothing was ever saved. */
   abstract list(deviceId: string): Promise<DeviceSettingRecord[]>;
   /**

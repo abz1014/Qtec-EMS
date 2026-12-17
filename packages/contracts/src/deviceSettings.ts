@@ -65,6 +65,8 @@ export const DeviceSettingsSchema = /* @__PURE__ */ z.object({
   ratedKva: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedKva).nullable(),
   /** 3 = three-wire, 4 = four-wire; null = not set (treated as four-wire). */
   wiring: WiringSchema.nullable(),
+  /** Present and false when the database cannot store the wiring (SQL Server); absent means it can. */
+  wiringSupported: /* @__PURE__ */ z.boolean().optional(),
   /** Latest change over the three values, null when none was ever saved. */
   updatedAt: /* @__PURE__ */ z.string().nullable(),
   /** Id of the user who made the newest change (not a display name), null when none was saved. */
