@@ -1,15 +1,21 @@
-import { counterKwhFactor, counterToKwh } from '@qtech-ems/contracts';
+import {
+  SITE_TIMEZONE,
+  counterKwhFactor,
+  counterToKwh,
+  productionDayAt,
+  type ProductionDay,
+} from '@qtech-ems/contracts';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
 import { APP_CONFIG } from '../db/db.service';
-import { HistoryRepository, LatestRecord } from '../history/history.repository';
+import { EnergyRecord, HistoryRepository, LatestRecord } from '../history/history.repository';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 
 /** How far back "latest" looks for a row per tag. */
 export const LATEST_LOOKBACK_DAYS = 3;
-/** The counter tag whose Asia/Karachi-day energy is shown as today_kwh. */
+/** The counter tag whose production-day energy is shown as today_kwh (the day runs from the site's day start, F-1). */
 export const TODAY_ENERGY_TAG = 'e_act_del';
-const KARACHI_OFFSET_MS = 5 * 3_600_000; // Asia/Karachi is UTC+5 with no DST
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 export interface LatestValueDto {
   key: string;
@@ -42,12 +48,6 @@ export interface OverviewDto {
   devices: OverviewDeviceDto[];
 }
 
-/** Start of the Asia/Karachi calendar day containing `now` (as a UTC instant). */
-export function karachiDayStart(now: Date): Date {
-  const local = now.getTime() + KARACHI_OFFSET_MS;
-  return new Date(Math.floor(local / DAY_MS) * DAY_MS - KARACHI_OFFSET_MS);
-}
-
 const toValue = (r: LatestRecord): LatestValueDto => ({
   key: r.key,
   unit: r.unit,
@@ -63,6 +63,7 @@ export class OverviewService {
   constructor(
     private readonly repo: HistoryRepository,
     @Inject(APP_CONFIG) config: AppConfig,
+    private readonly calendar: ProductionCalendarService,
   ) {
     this.thresholdMs = (config.onlineThresholdS ?? DEFAULT_ONLINE_THRESHOLD_S) * 1000;
   }
@@ -121,7 +122,10 @@ export class OverviewService {
     };
   }
 
-  /** Energy of the active-energy-delivered counter for the current Asia/Karachi day (ems_energy). */
+  /**
+   * Energy of the active-energy-delivered counter for the running production day of the device's site (ems_energy).
+   * The day runs from the site's day start (default 06:00) to the next one, so "today" and its label say so.
+   */
   private async todayEnergy(
     deviceIds: string[],
     now: Date,
@@ -132,23 +136,43 @@ export class OverviewService {
       await this.repo.findTags(deviceIds.map((d) => [d, TODAY_ENERGY_TAG] as const))
     ).filter((t) => t.is_counter && counterKwhFactor(t.unit) !== null);
     if (tags.length === 0) return out;
-    const from = karachiDayStart(now);
-    const to = new Date(from.getTime() + DAY_MS);
-    const rows = await this.repo.energy(
-      tags.map((t) => t.id),
-      from,
-      to,
-      'day',
-    );
-    const deviceOf = new Map(tags.map((t) => [t.id, t.device_id]));
-    const unitOf = new Map(tags.map((t) => [t.id, t.unit]));
-    for (const r of rows) {
-      const dev = deviceOf.get(r.tag_id);
-      if (dev === undefined || r.energy === null) continue;
-      out.set(dev, {
-        kwh: counterToKwh(unitOf.get(r.tag_id), Number(r.energy)) ?? 0,
-        complete: r.complete,
-      });
+    const days = await this.calendar.todayByDevice(now.getTime());
+    const fallback = productionDayAt([], SITE_TIMEZONE, now.getTime());
+    // one query per distinct production day (normally one: every site on the same day start)
+    const groups = new Map<string, { day: ProductionDay; tags: typeof tags }>();
+    for (const t of tags) {
+      const day = days.get(t.device_id) ?? fallback;
+      // the hourly rollups can only cut a day that starts and ends on a whole hour; a half-hour day start needs
+      // 15-minute data (a later PR), so such a device shows no energy for today rather than a wrong figure
+      if (day.start % HOUR_MS !== 0 || day.end % HOUR_MS !== 0) continue;
+      const key = `${day.start}-${day.end}`;
+      const g = groups.get(key) ?? { day, tags: [] };
+      g.tags.push(t);
+      groups.set(key, g);
+    }
+    for (const g of groups.values()) {
+      // hour grain: a production day is not a Karachi calendar day, so the day grain would split it in two
+      const rows = await this.repo.energy(
+        g.tags.map((t) => t.id),
+        new Date(g.day.start),
+        new Date(g.day.end),
+        'hour',
+      );
+      // hours that have run for at least one whole minute (a new hour needs a minute of data before its row can be
+      // complete, so it does not flag the day incomplete in its first minute): each needs a complete row
+      const elapsed = Math.min(now.getTime(), g.day.end) - g.day.start;
+      const hours = elapsed < 60_000 ? 0 : Math.floor((elapsed - 60_000) / HOUR_MS) + 1;
+      const byTag = new Map<number, EnergyRecord[]>();
+      for (const r of rows) byTag.set(r.tag_id, [...(byTag.get(r.tag_id) ?? []), r]);
+      for (const t of g.tags) {
+        const mine = (byTag.get(t.id) ?? []).filter((r) => r.energy !== null);
+        if (mine.length === 0) continue;
+        const raw = mine.reduce((a, r) => a + Number(r.energy), 0);
+        out.set(t.device_id, {
+          kwh: counterToKwh(t.unit, raw) ?? 0,
+          complete: mine.length >= hours && mine.every((r) => r.complete),
+        });
+      }
     }
     return out;
   }

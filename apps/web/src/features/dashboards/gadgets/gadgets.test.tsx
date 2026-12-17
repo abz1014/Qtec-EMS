@@ -582,7 +582,7 @@ describe('Device status gadget', () => {
     await screen.findAllByRole('row');
     const [, csv] = await exportCsv();
     const lines = csv.trim().split('\r\n');
-    expect(lines[0]).toBe('Device,Status,Last seen,Today (kWh),Data health 24 h (%)');
+    expect(lines[0]).toBe('Device,Status,Last seen,Today (since 06:00) (kWh),Data health 24 h (%)');
     expect(lines).toHaveLength(4);
     expect(lines[2]).toMatch(/^Feeder C,Never connected,,,$/);
   });

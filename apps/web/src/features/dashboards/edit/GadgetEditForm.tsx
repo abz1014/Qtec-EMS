@@ -25,6 +25,7 @@ import {
   v2PeriodsFor,
   type GadgetUi,
 } from './gadgetTypes';
+import { useTodayDayStart } from '@/shared/api/queries';
 import { measurementChoices, measurementLabel, measurementOptionText } from './measurements';
 import { normalizePeriodCompare } from './periodRules';
 import { balanceablePickerTree, isBalanceType } from './pickerNodes';
@@ -100,6 +101,7 @@ function Form({
   const v2 = ui === 'v2' ? v2SettingsFor(draft.type) : null;
   // v2 renderers fix their own measurement, so only the v1 form offers it
   const choices = ui === 'v1' ? measurementChoices(draft.type) : null;
+  const dayStart = useTodayDayStart();
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
   const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
@@ -282,11 +284,11 @@ function Form({
               <Select value={measurement} onChange={(e) => patch({ measurement: e.target.value })}>
                 {choices.map((c) => (
                   <option key={c.key} value={c.key}>
-                    {measurementOptionText(c)}
+                    {measurementOptionText(c, dayStart)}
                   </option>
                 ))}
                 {!choices.some((c) => c.key === measurement) && (
-                  <option value={measurement}>{measurementLabel(measurement)}</option>
+                  <option value={measurement}>{measurementLabel(measurement, dayStart)}</option>
                 )}
               </Select>
             </Field>

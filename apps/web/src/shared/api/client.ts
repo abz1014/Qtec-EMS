@@ -24,6 +24,7 @@ import type {
   NodeEnergy,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
+  ProductionCalendarResponse,
   SiteSettings,
   SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -300,6 +301,12 @@ export const api = {
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
+  productionCalendar: (siteId: string, signal?: AbortSignal) =>
+    request<ProductionCalendarResponse>(
+      `/settings/site/${enc(siteId)}/production-calendar`,
+      undefined,
+      { signal },
+    ),
   alarmsActive: (siteId?: string, signal?: AbortSignal) =>
     request<AlarmsActiveResponse>('/alarms/active', { siteId }, { signal }),
   /** Server-side AD-B3 counts (active or returned-to-normal unacknowledged; shelved and suppressed excluded). */
