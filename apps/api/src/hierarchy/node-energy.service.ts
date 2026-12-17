@@ -11,6 +11,7 @@ import {
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
   planNodeEnergy,
+  retiredIdsForWindow,
   type EnergyBucket,
   type MeterCoverage,
   type NodeCoverageIds,
@@ -166,6 +167,12 @@ export class NodeEnergyService {
 
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
+    // retirement date of a retired meter that falls inside the window (its energy stops there)
+    const cutAt = (id: string): { countedUntil?: string } => {
+      const d = all.find((x) => x.id === id);
+      const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
+      return at && at < q.to ? { countedUntil: at.toISOString() } : {};
+    };
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -182,12 +189,18 @@ export class NodeEnergyService {
         series: list,
         total,
         complete,
+        ...cutAt(u.deviceId),
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
 
-    // Retired (disabled) meters are never counted, past periods included (owner decision 2026-12-04).
-    const retired = new Set(all.filter((d) => !d.enabled).map((d) => d.id));
+    // A retired (disabled) meter counts only for time before its retirement date (OD-05, C-4); with no known date,
+    // or when it was retired before the window, it is not counted. The energy read itself stops at the date.
+    const retired = retiredIdsForWindow(
+      all.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+      q.from,
+      q.to,
+    );
     const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
     const missingNodeIds = new Set(

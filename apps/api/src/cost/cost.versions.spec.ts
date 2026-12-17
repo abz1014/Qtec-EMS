@@ -87,6 +87,31 @@ describe('tariff versions: golden numbers', () => {
     expect(alone.totals.total).toBe(61400);
   });
 
+  it('7. owner answer 147: the month peak sits in the first part and both parts use that same kW', () => {
+    // B starts on 11 November: 10 days on A, 20 days on B. The month's one peak (400 kW) falls on 5 November,
+    // inside the first part; the second part must charge with the same 400 kW, not a separate maximum.
+    const peaks = new Map([[day(1), 400]]);
+    const r = run(
+      [
+        { from: -Infinity, tariff: A },
+        { from: day(11), tariff: B },
+      ],
+      A,
+      day(1),
+      day(31),
+      'month',
+      peaks,
+    );
+    // 400 x 100 x 10/30 + 400 x 200 x 20/30 = 13333.33 + 53333.33
+    expect(r.totals.mdi).toBe(66666.67);
+    // the same peak on each rate set alone, pro-rated by days, gives the two parts
+    const aOnly = run(undefined, A, day(1), day(31), 'month', peaks).totals.mdi!;
+    const bOnly = run(undefined, B, day(1), day(31), 'month', peaks).totals.mdi!;
+    expect(aOnly).toBe(40000);
+    expect(bOnly).toBe(80000);
+    expect(r.totals.mdi).toBeCloseTo((aOnly * 10) / 30 + (bOnly * 20) / 30, 2);
+  });
+
   it('2. a version that starts in the middle of a day (B from 10 November 12:00)', () => {
     const r = run(
       [

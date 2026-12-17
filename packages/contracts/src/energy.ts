@@ -68,6 +68,11 @@ export interface NodeEnergyDevice {
   total: number | null;
   /** False when any bucket is partial, has a gap or a counter reset. */
   complete: boolean;
+  /**
+   * A retired meter whose retirement date cut its energy inside the window (OD-05, C-4): ISO instant. Buckets from
+   * here on are out of scope for this meter, not missing.
+   */
+  countedUntil?: string;
 }
 
 export interface NodeEnergyNode {

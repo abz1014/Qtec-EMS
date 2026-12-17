@@ -48,6 +48,8 @@ export const PERMISSIONS = {
   "alarms.shelve": "operator",
   /** Edit device settings (rated current, nominal voltage). */
   "devices.settings.write": "engineer",
+  /** Set or clear the retirement date of a retired meter (it decides which past totals count the meter). */
+  "devices.retirement.write": "admin",
   /** Change security settings (password policy, idle timeout, retention). */
   "security.manage": "admin",
   /** Preview, run and download own reports. */

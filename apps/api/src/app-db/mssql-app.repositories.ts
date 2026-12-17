@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { NotImplementedException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyIcon,
@@ -460,7 +461,18 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
       'SELECT id, name, enabled FROM dbo.device WHERE site_id = @p1 ORDER BY id',
       [siteId],
     );
-    return rows.map((r) => ({ id: r.id, name: r.name, enabled: Boolean(r.enabled) }));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      enabled: Boolean(r.enabled),
+      // retiredAt stays undefined: SQL Server is frozen at 15 (OD-09), it keeps no retirement dates
+    }));
+  }
+
+  async setDeviceRetirement(): Promise<never> {
+    throw new NotImplementedException(
+      'retirement dates are not available on SQL Server (frozen at version 15); use PostgreSQL',
+    );
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {

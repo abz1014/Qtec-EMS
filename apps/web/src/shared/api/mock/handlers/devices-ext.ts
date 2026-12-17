@@ -62,6 +62,13 @@ function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettin
  * `devices.settings.write`, the real API answers 403).
  */
 export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
+  const r = /^\/devices\/([^/]+)\/retirement$/.exec(path);
+  if (r && method === 'PUT') {
+    const id = decodeURIComponent(r[1]!);
+    if (!engine.getDevice(id)) return notFound(`device "${id}" not found`);
+    const at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
+    return json({ deviceId: id, retiredAt: at });
+  }
   const m = /^\/devices\/([^/]+)\/settings$/.exec(path);
   if (!m) return undefined;
   const id = decodeURIComponent(m[1]!);

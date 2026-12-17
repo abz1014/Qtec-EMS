@@ -128,10 +128,23 @@ export class HierarchyService {
       siteId,
       revision: state.revision,
       nodes: state.nodes,
-      unassigned: devices.filter((d) => d.enabled && !placed.has(d.id)),
+      unassigned: devices
+        .filter((d) => d.enabled && !placed.has(d.id))
+        .map((d) => ({ id: d.id, name: d.name, enabled: d.enabled })),
       retired: devices
         .filter((d) => !d.enabled && placed.has(d.id))
-        .map((d) => ({ ...d, nodeId: placed.get(d.id)! })),
+        .map(({ retiredAt, ...d }) => ({
+          ...d,
+          // OD-05: the date a retired meter stops counting; null = no known date (never counted)
+          // absent (undefined) when the database engine keeps no dates (SQL Server): the web hides the date form
+          retiredAt:
+            retiredAt === undefined
+              ? undefined
+              : retiredAt
+                ? new Date(retiredAt).toISOString()
+                : null,
+          nodeId: placed.get(d.id)!,
+        })),
     };
   }
 

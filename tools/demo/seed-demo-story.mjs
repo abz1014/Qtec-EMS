@@ -104,7 +104,9 @@ const INCOMER_TAGS = [
 ];
 const COUNTER = ['e_act_del', 'Wh'];
 
-const KNOWN_SCHEMA_VERSION = 16;
+const KNOWN_SCHEMA_VERSION = 16; // oldest schema this script needs; newer is fine
+/** --end may be at most this many days from now (past or future): the refresh window follows --end and retention could drop other sites' summaries. Owner may change it. */
+const MAX_END_OFFSET_DAYS = 30;
 const ADVISORY_LOCK_KEY = 7_340_116; // one copy of this script per database
 const MARKER_KEY = 'demo_story_marker'; // app.site_setting row the script sets on the site it creates
 
@@ -486,6 +488,9 @@ async function main() {
 
   const endMs = args.end ? Date.parse(args.end) : Math.floor(Date.now() / MIN) * MIN;
   if (!Number.isFinite(endMs)) fail('--end is not a valid time');
+  if (Math.abs(endMs - Date.now()) > MAX_END_OFFSET_DAYS * DAY) {
+    fail(`--end is more than ${MAX_END_OFFSET_DAYS} days from now (past or future). Use a time inside that range. Nothing was written.`);
+  }
   const end = Math.floor(endMs / MIN) * MIN;
   const start = localMidnight(end - args.days * DAY);
   const total = (end - start) / MIN;
@@ -500,7 +505,7 @@ async function main() {
       fail('the database schema is not at version 16 or newer (run db/scripts/apply-migrations.ps1 up first)');
     }
     if (Number(v.rows[0].version) > KNOWN_SCHEMA_VERSION) {
-      console.warn(`WARNING: the database schema is version ${v.rows[0].version}, newer than version ${KNOWN_SCHEMA_VERSION} this script was written for. Check the result by hand.`);
+      console.log(`Note: the database schema is version ${v.rows[0].version}; this script needs version ${KNOWN_SCHEMA_VERSION} or newer and was written against ${KNOWN_SCHEMA_VERSION}. Newer migrations are expected.`);
     }
     // One copy at a time: a second copy would wipe and rewrite rows the first one is still writing.
     const lock = await db.query('SELECT pg_try_advisory_lock($1) AS ok', [ADVISORY_LOCK_KEY]);
