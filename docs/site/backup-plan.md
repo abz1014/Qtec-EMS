@@ -23,9 +23,9 @@ Not in the database backup (copy these by hand at commissioning and after each c
 |---|---|
 | Backup time | `[FILL IN: default 02:00]` |
 | Account that runs the task | `[FILL IN]` |
+| Folder for the local copy | `[FILL IN]` |
 
 The task runs as SYSTEM by default. SYSTEM usually cannot write to a NAS share, so for a network second copy use `-RunAs <account>` (`db/scripts/install-nightly-backup.ps1`); Windows asks for that account's password, and the script never sees it. Which service account sites should use is an open question for the owner.
-| Folder for the local copy | `[FILL IN]` |
 
 ## 3. Where the copies go
 
