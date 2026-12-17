@@ -121,6 +121,25 @@ describe('routes', () => {
     expect(parseExplorerUrl('/trends/energy-meter', '').preset).toBe('energy-meter');
     expect(parseExplorerUrl('/trends/new', '').preset).toBeNull();
   });
+  it('Energy by Meter: 24 hours is written to the link (its default is 7 days) and survives a reload', () => {
+    const st = (range: 'last_24h' | 'last_7d') => ({
+      sel: [],
+      preset: 'energy-meter',
+      tags: null,
+      range,
+      win: null,
+      mark: null,
+      band: null,
+      showRetired: false,
+      doc: null,
+    });
+    const day = buildExplorerSearch(st('last_24h'), new URLSearchParams(), 'energy-meter');
+    expect(day.get('r')).toBe('last_24h');
+    expect(parseExplorerUrl('/trends/energy-meter', day.toString()).range).toBe('last_24h');
+    const week = buildExplorerSearch(st('last_7d'), new URLSearchParams(), 'energy-meter');
+    expect(week.has('r')).toBe(false);
+    expect(parseExplorerUrl('/trends/energy-meter', week.toString()).range).toBe('last_7d');
+  });
   it('Energy by Meter opens on 7 days; a named range wins', () => {
     expect(parseExplorerUrl('/trends/energy-meter', '').range).toBe('last_7d');
     expect(parseExplorerUrl('/trends/energy-meter', 'r=today').range).toBe('today');

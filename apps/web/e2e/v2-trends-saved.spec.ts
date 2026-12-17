@@ -262,7 +262,15 @@ test.describe('saved trends', () => {
     };
     await seedTrend(page, 'seed-node-only', 'Node only', doc);
     await page.goto(url('/trends/new?doc=seed-node-only'));
-    await expect(page.locator('.trends-warn')).toContainText('cannot be edited here');
+    await expect(page.locator('.trends-warn')).toContainText(
+      'can only be viewed in the trend viewer',
+    );
+    await expect(page.locator('.trends-warn')).not.toContainText('Use Save as trend');
+    await expect(
+      page
+        .locator('.trends-warn')
+        .getByRole('link', { name: 'Open the saved trend in the viewer' }),
+    ).toHaveAttribute('href', /\/trends\/my\/seed-node-only/);
     await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save as trend' })).toBeEnabled();
     // The viewer says what it does not draw, and offers no builder link.

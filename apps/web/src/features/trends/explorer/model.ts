@@ -196,6 +196,10 @@ export function presetTags(p: Preset, have: ReadonlySet<string>): string[] {
 /** The most series one chart draws; more are cut with a message (the batch API itself allows 12). */
 export const MAX_SERIES = 8;
 
+/** The meters a chart can draw: one series each at least, so no more than MAX_SERIES of them (selection order). */
+export const drawnMeterIds = (deviceIds: readonly string[]): string[] =>
+  [...new Set(deviceIds)].slice(0, MAX_SERIES);
+
 export interface EntityIn {
   key: string;
   name: string;

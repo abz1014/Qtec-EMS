@@ -16,7 +16,14 @@ import {
   siteRoot,
 } from './entities';
 import { MeterTree } from './MeterTree';
-import { paramGroups, presetsFor, presetTags, type EntityIn, type Preset } from './model';
+import {
+  drawnMeterIds,
+  paramGroups,
+  presetsFor,
+  presetTags,
+  type EntityIn,
+  type Preset,
+} from './model';
 import { ParamPicker } from './ParamPicker';
 import {
   buildExplorerSearch,
@@ -72,9 +79,12 @@ export function Explorer() {
 
   // ---- tags of the selected meters, wiring and health
   const scoped = useScopedTags(deviceIds);
-  const wiring = useWiring(deviceIds);
+  // A chart draws at most MAX_SERIES series and a meter gives at least one, so only the first MAX_SERIES meters can be
+  // drawn: no wiring request goes out for the others.
+  const drawnIds = useMemo(() => drawnMeterIds(deviceIds), [deviceIds]);
+  const wiring = useWiring(drawnIds);
   const health = useMeterHealth();
-  const allThreeWire = deviceIds.length > 0 && deviceIds.every((d) => wiring.get(d) === 3);
+  const allThreeWire = drawnIds.length > 0 && drawnIds.every((d) => wiring.get(d) === 3);
   const groups = useMemo(
     () =>
       paramGroups(
@@ -166,7 +176,15 @@ export function Explorer() {
       legacyMeters: [],
     });
   };
-  const choosePreset = (id: string) => commit({ preset: id, tags: null });
+  // Energy by Meter opens on its own default (a week) when it is picked; every other preset keeps the range.
+  const choosePreset = (id: string) =>
+    commit({
+      preset: id,
+      tags: null,
+      ...(id === 'energy-meter' && preset?.id !== 'energy-meter'
+        ? { range: 'last_7d' as const, win: null }
+        : {}),
+    });
   const toggleTag = (key: string, on: boolean) =>
     commit(
       { tags: on ? [...tags.filter((k) => k !== key), key] : tags.filter((k) => k !== key) },
@@ -192,7 +210,7 @@ export function Explorer() {
     ...(item.isError && state.doc ? ['The saved trend could not be loaded.'] : []),
     ...(stored && parsed?.success && !docState
       ? [
-          'This trend uses settings the explorer cannot show whole, so it cannot be edited here. Use Save as trend to keep a copy.',
+          `"${stored.name}" can only be viewed in the trend viewer: it uses settings this page cannot show or edit. The chart below is a new, unsaved trend.`,
         ]
       : []),
   ];
@@ -285,6 +303,14 @@ export function Explorer() {
               <ChartPanel
                 entities={chartEntities}
                 notes={notes}
+                viewerLink={
+                  stored && parsed?.success && !docState
+                    ? {
+                        to: `/trends/my/${encodeURIComponent(stored.id)}`,
+                        text: 'Open the saved trend in the viewer',
+                      }
+                    : null
+                }
                 pending={h.isPending}
                 preset={activePreset ?? preset}
                 tags={tags}

@@ -97,10 +97,7 @@ export function parseExplorerUrl(
   if (asRange && (RANGE_IDS as readonly string[]).includes(asRange)) {
     range = asRange as TrendPeriodId;
     if (range === 'window' && !win) range = 'last_24h';
-  } else
-    range = win
-      ? 'window'
-      : (legacy.period ?? (preset === 'energy-meter' ? 'last_7d' : 'last_24h'));
+  } else range = win ? 'window' : (legacy.period ?? defaultRange(preset));
 
   return {
     sel: list(q.get('n')),
@@ -116,6 +113,10 @@ export function parseExplorerUrl(
     notes,
   };
 }
+
+/** The range a link without `r` shows: Energy by Meter is a week, everything else a day. */
+const defaultRange = (preset: string | null): TrendPeriodId =>
+  preset === 'energy-meter' ? 'last_7d' : 'last_24h';
 
 /** Keys the explorer owns in the query string (the old-link keys are dropped on the first change). */
 const OWNED = [
@@ -153,7 +154,7 @@ export function buildExplorerSearch(
   if (s.sel.length) out.set('n', s.sel.join(','));
   if (s.preset && s.preset !== routePreset) out.set('p', s.preset);
   if (s.tags) out.set('t', s.tags.join(','));
-  if (s.range !== 'last_24h') out.set('r', s.range);
+  if (s.range !== defaultRange(s.preset)) out.set('r', s.range);
   if (s.range === 'window' && s.win) {
     out.set('from', String(Math.round(s.win.from)));
     out.set('to', String(Math.round(s.win.to)));

@@ -623,7 +623,10 @@ export function SetupTab({
     ['Rated current', set(settings?.ratedCurrentA, 'A')],
     ['Nominal voltage', set(settings?.nominalVoltageV, 'V')],
     ['Rated apparent power', set(settings?.ratedKva, 'kVA')],
-    ['Wiring', settings?.wiring === 3 ? '3-wire' : '4-wire'],
+    // SQL Server cannot store the wiring: no row, instead of a "4-wire" that was never set
+    ...(settings?.wiringSupported === false
+      ? []
+      : [['Wiring', settings?.wiring === 3 ? '3-wire' : '4-wire'] as [string, string]]),
     ['THD', state === 'none' ? NOT_MEASURED : 'Reported by the meter'],
   ];
   return (

@@ -184,7 +184,7 @@ describe('energy', () => {
   it('energy with 10 meters keeps the 8-series cap, says so, and can still be saved', () => {
     const many = Array.from({ length: 10 }, (_, i) => ent(`m${i + 1}`));
     show(props({ entities: many, tags: ['e_act_del'], tagUnits: new Map([['e_act_del', 'kWh']]) }));
-    expect(screen.getByText(/Showing the first 8 of 10 series/)).toBeTruthy();
+    expect(screen.getByText(/Showing the first 8 of 10 meters/)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Save as trend/ }).hasAttribute('disabled')).toBe(
       false,
     );
@@ -197,7 +197,7 @@ describe('energy', () => {
   it('energy with more than 12 meters is capped too, so Save is not blocked by "Nothing is plotted yet"', () => {
     const many = Array.from({ length: 15 }, (_, i) => ent(`m${i + 1}`));
     show(props({ entities: many, tags: ['e_act_del'], tagUnits: new Map([['e_act_del', 'kWh']]) }));
-    expect(screen.getByText(/Showing the first 8 of 15 series/)).toBeTruthy();
+    expect(screen.getByText(/Showing the first 8 of 15 meters/)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Save as trend/ }).hasAttribute('disabled')).toBe(
       false,
     );
@@ -215,6 +215,29 @@ describe('energy', () => {
   it('an energy counter that is not drawn yet is named', () => {
     show(props({ tags: ['e_react_del'] }));
     expect(screen.getByText(/Reactive energy delivered: not drawn in Trends yet/)).toBeTruthy();
+  });
+});
+
+describe('re-rendering', () => {
+  it('a parent render with the same inputs does not build a new chart option', () => {
+    const entities = [ent('m1')];
+    const tagUnits = new Map([['p_total', 'kW']]);
+    const tags = ['p_total'];
+    const wiring = new Map();
+    const mk = () => props({ entities, tagUnits, tags, wiring });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (p: ChartPanelProps) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChartPanel {...p} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const r = render(tree(mk()));
+    const first = options.at(-1);
+    expect(first).toBeTruthy();
+    r.rerender(tree(mk()));
+    expect(options.at(-1)).toBe(first);
   });
 });
 

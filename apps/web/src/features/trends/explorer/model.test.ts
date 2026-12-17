@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   axisTitle,
   groupOf,
+  drawnMeterIds,
   MAX_SERIES,
   METER_PRESETS,
   paramGroups,
@@ -20,6 +21,14 @@ const ent = (id: string, kind: 'device' | 'node' = 'device'): EntityIn => ({
   kind,
   id,
   deviceId: id,
+});
+
+describe('drawnMeterIds', () => {
+  it('keeps the first 8 distinct meters, in order', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `d${i + 1}`);
+    expect(drawnMeterIds([...ids, 'd1'])).toEqual(ids.slice(0, 8));
+    expect(drawnMeterIds(['a', 'a', 'b'])).toEqual(['a', 'b']);
+  });
 });
 
 describe('groupOf', () => {

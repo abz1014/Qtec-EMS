@@ -141,9 +141,21 @@ test.describe('trends v2', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     const ids = ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08', 'm09', 'm10'];
     await page.goto(url(`/trends/new?n=${ids.join(',')}&t=e_act_del`));
-    await expect(page.getByText(/Showing the first 8 of 10 series/)).toBeVisible();
+    await expect(page.getByText(/Showing the first 8 of 10 meters/)).toBeVisible();
     await expect(page.locator('.trends-chip')).toHaveCount(8);
     await expect(page.getByRole('button', { name: 'Save as trend' })).toBeEnabled();
+  });
+
+  test('Energy by Meter: Last 24 Hours sticks, also after a reload', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(url('/trends/energy-meter'));
+    const period = page.getByRole('combobox', { name: 'Period' });
+    await expect(period).toHaveValue('last_7d');
+    await period.selectOption('last_24h');
+    await expect(period).toHaveValue('last_24h');
+    await expect(page).toHaveURL(/r=last_24h/);
+    await page.reload();
+    await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_24h');
   });
 
   test('three different units: a clear message, nothing is drawn', async ({ page }) => {

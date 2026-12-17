@@ -236,7 +236,7 @@ export function SourcesTree({
               {item.label}
             </span>
             {st && (
-              <span id={`${uid}-${item.key}-status`} className="q-tree-health">
+              <span id={`${uid}-${item.key}-status`} className="q-tree-health" title={st.label}>
                 <i className={`q-tree-dot ${st.tone}`} aria-hidden="true" />
                 <span className="sr-only">{st.label}</span>
               </span>

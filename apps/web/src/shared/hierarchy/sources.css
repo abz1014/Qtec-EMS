@@ -129,16 +129,20 @@
   flex: none;
 }
 .q-tree-dot {
-  width: 9px;
-  height: 9px;
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
   border-radius: 50%;
   display: inline-block;
 }
 .q-tree-dot.online {
   background: #2e9e48;
 }
+/* Stale is half filled (left half), so it differs from the solid online dot and the empty offline ring by shape too. */
 .q-tree-dot.stale {
-  background: #a87000;
+  background: linear-gradient(90deg, #a87000 50%, transparent 50%);
+  border: 2px solid #a87000;
+  box-sizing: border-box;
 }
 .q-tree-dot.offline {
   background: transparent;

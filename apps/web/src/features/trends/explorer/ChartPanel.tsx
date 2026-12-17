@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { tagLabel, type Wiring } from '@qtech-ems/contracts';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
@@ -48,6 +49,8 @@ export interface ChartPanelProps {
   entities: EntityIn[];
   /** Why a selected node is not plotted. */
   notes: string[];
+  /** A link shown with the notes (a saved trend this page cannot show whole opens in the viewer). */
+  viewerLink?: { to: string; text: string } | null;
   /** The hierarchy is still loading: nothing can be said about the selection yet. */
   pending: boolean;
   preset: Preset | undefined;
@@ -133,6 +136,8 @@ export function ChartPanel(p: ChartPanelProps) {
 
   // ---- series
   const C = useMemo(() => readPresetColors(), []);
+  // Only these two props feed the series; the props object itself is new on every render and must not be a dependency.
+  const { tagUnits, preset } = p;
   const built = useMemo(() => {
     const notes: string[] = [];
     const rows: Array<ExploreSeries & { tag: string; entity: EntityIn }> = [];
@@ -168,13 +173,13 @@ export function ChartPanel(p: ChartPanelProps) {
         return;
       }
       const peak = demand && s.tag === 'p_total';
-      const unit = got.unit ?? p.tagUnits.get(s.tag) ?? '';
-      const siteLoad = s.entity.kind === 'node' && p.preset && s.tag === 'p_total';
+      const unit = got.unit ?? tagUnits.get(s.tag) ?? '';
+      const siteLoad = s.entity.kind === 'node' && preset && s.tag === 'p_total';
       rows.push({
         name:
           peak && demandDef
             ? demandDef.series[0]!.name
-            : siteLoad && p.preset?.id === 'site-load' && loadDef
+            : siteLoad && preset?.id === 'site-load' && loadDef
               ? loadDef.series[0]!.name
               : s.name,
         color: PAL12[rows.length % PAL12.length]!,
@@ -193,7 +198,8 @@ export function ChartPanel(p: ChartPanelProps) {
     energy.data,
     res.data,
     plan,
-    p,
+    tagUnits,
+    preset,
     grain,
     demand,
     demandDef,
@@ -295,7 +301,7 @@ export function ChartPanel(p: ChartPanelProps) {
       : []),
     ...(energyCut > 0
       ? [
-          `Showing the first ${energyEntities.length} of ${energyEntities.length + energyCut} series. Untick some parameters or select fewer meters to see the rest.`,
+          `Showing the first ${energyEntities.length} of ${energyEntities.length + energyCut} meters (a chart draws at most ${MAX_SERIES} lines). Select fewer meters to see the rest.`,
         ]
       : []),
     ...(plan.skippedThreeWire > 0
@@ -378,11 +384,16 @@ export function ChartPanel(p: ChartPanelProps) {
           />
         }
       />
-      {notes.length > 0 && (
+      {(notes.length > 0 || p.viewerLink) && (
         <div className="trends-warn" role="status">
           {notes.map((n) => (
             <p key={n}>{n}</p>
           ))}
+          {p.viewerLink && (
+            <p>
+              <Link to={p.viewerLink.to}>{p.viewerLink.text}</Link>
+            </p>
+          )}
         </div>
       )}
       {blocker ? (

@@ -136,3 +136,21 @@ describe('SourcesPicker tree keyboard (WAI-ARIA tree)', () => {
     expect(item('Meter Two')).toHaveAttribute('aria-selected', 'false');
   });
 });
+
+describe('SourcesPicker health dots', () => {
+  it('each dot has a visible tooltip with the state text', () => {
+    render(
+      <SourcesPickerView
+        hierarchy={testHierarchy()}
+        value={[]}
+        onChange={() => {}}
+        status={(it) =>
+          it.kind === 'meter' ? { tone: 'stale', label: 'Stale: no reading for 5 min' } : null
+        }
+      />,
+    );
+    const dots = document.querySelectorAll('.q-tree-health[title]');
+    expect(dots.length).toBeGreaterThan(0);
+    expect(dots[0]!.getAttribute('title')).toBe('Stale: no reading for 5 min');
+  });
+});
