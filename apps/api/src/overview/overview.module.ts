@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { OverviewController } from './overview.controller';
+import { ProductionCalendarModule } from '../production-calendar/production-calendar.module';
 import { OverviewService } from './overview.service';
 
-@Module({ controllers: [OverviewController], providers: [OverviewService] })
+@Module({
+  imports: [ProductionCalendarModule],
+  controllers: [OverviewController],
+  providers: [OverviewService],
+})
 export class OverviewModule {}

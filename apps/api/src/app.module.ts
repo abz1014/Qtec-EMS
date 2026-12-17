@@ -17,6 +17,7 @@ import { LibraryModule } from './library/library.module';
 import { LiveModule } from './live/live.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { OverviewModule } from './overview/overview.module';
+import { ProductionCalendarModule } from './production-calendar/production-calendar.module';
 import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
 import { TopologyModule } from './topology/topology.module';
@@ -37,6 +38,7 @@ export class AppModule {
         HierarchyModule,
         SettingsModule,
         OverviewModule,
+        ProductionCalendarModule,
         LibraryModule,
         LiveModule,
         AlarmsModule,

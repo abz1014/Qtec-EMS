@@ -15,6 +15,7 @@ import { overviewHandler } from './overview';
 import { balanceHandler } from './balance';
 import { securityHandler } from './security';
 import { settingsHandler } from './settings';
+import { productionCalendarHandler } from './productionCalendar';
 import { costHandler } from './cost';
 import { reportsHandler } from './reports';
 import { kpiHandler } from './kpi';
@@ -61,6 +62,7 @@ export const mockHandlers: readonly MockHandler[] = [
   libraryHandler,
   balanceHandler,
   settingsHandler,
+  productionCalendarHandler,
   securityHandler,
   sitesHandler,
   trendsHandler,

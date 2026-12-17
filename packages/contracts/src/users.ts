@@ -118,6 +118,9 @@ export const AUDIT_ACTIONS = [
   "tariff_version_create",
   "tariff_version_update",
   "tariff_version_delete",
+  "production_calendar_create",
+  "production_calendar_update",
+  "production_calendar_delete",
   "weather_location_update",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -184,6 +187,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   tariff_version_create: "Tariff version added",
   tariff_version_update: "Tariff version changed",
   tariff_version_delete: "Tariff version deleted",
+  production_calendar_create: "Production calendar rule added",
+  production_calendar_update: "Production calendar rule changed",
+  production_calendar_delete: "Production calendar rule deleted",
   weather_location_update: "Weather location updated",
 };
 
@@ -236,7 +242,11 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
   {
     id: "hierarchy",
     label: "Hierarchy and devices",
-    actions: ["hierarchy.save", "device_settings_update", "device_retirement_update"],
+    actions: [
+      "hierarchy.save",
+      "device_settings_update",
+      "device_retirement_update",
+    ],
   },
   {
     id: "library",
@@ -264,6 +274,9 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
       "tariff_version_create",
       "tariff_version_update",
       "tariff_version_delete",
+      "production_calendar_create",
+      "production_calendar_update",
+      "production_calendar_delete",
       "weather_location_update",
       "audit_purge",
     ],

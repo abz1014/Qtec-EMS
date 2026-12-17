@@ -78,8 +78,8 @@ paths:
         `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
         seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
-        counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the current Asia/Karachi day, computed
-        with ems_energy; null when the device has no such tag or no energy interval yet.
+        counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the running production day of the device's site (the day start of its production calendar, default 06:00, in the site time zone; F-1), computed
+        from the hourly rollups of ems_energy; null also when the production day does not start on a whole hour; null when the device has no such tag or no energy interval yet.
         `today_complete` is that bucket's `complete` flag (false when today_kwh is null).
       responses:
         '200':

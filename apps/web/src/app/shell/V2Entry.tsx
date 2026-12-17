@@ -30,6 +30,10 @@ const SetupHomeEntry = lazyPage(
 );
 const AuditEntry = lazyPage(() => import('@/features/setup/v2/AuditEntry'), 'AuditEntry');
 const TariffEntry = lazyPage(() => import('@/features/setup/v2/TariffEntry'), 'TariffEntry');
+const ProductionDayEntry = lazyPage(
+  () => import('@/features/setup/v2/ProductionDayEntry'),
+  'ProductionDayEntry',
+);
 const WeatherEntry = lazyPage(() => import('@/features/setup/v2/WeatherEntry'), 'WeatherEntry');
 
 const HierarchyEntry = lazyPage(
@@ -70,6 +74,7 @@ export function entryForPath(pathname: string): Entry | null {
   if (/^\/setup\/audit\/?$/.test(pathname)) return AuditEntry;
   if (/^\/setup\/tariff\/?$/.test(pathname)) return TariffEntry;
   if (/^\/setup\/weather\/?$/.test(pathname)) return WeatherEntry;
+  if (/^\/setup\/production-day\/?$/.test(pathname)) return ProductionDayEntry;
   const r = parseV2Route(pathname);
   if (!r) return null;
   switch (r.tab) {

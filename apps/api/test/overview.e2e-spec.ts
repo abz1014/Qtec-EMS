@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
-import { karachiDayStart } from '../src/overview/overview.service';
+import { SITE_TIMEZONE, productionDayAt, startOfSiteDay } from '@qtech-ems/contracts';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -12,7 +12,7 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
  * The wall clock of this suite is one fixed instant (`anchor`): JS `Date` is frozen to it and every
  * seeded timestamp is derived from it, so the DB's now() never enters the assertions. By default the
  * anchor is the real current time; OVERVIEW_TEST_NOW_PKT=HH:MM[:SS] pins it to that PKT time of
- * the current Karachi day (to prove the spec at any time of day, e.g. 00:00:30 or 23:59:30).
+ * the current Karachi calendar day (to prove the spec at any time of day, e.g. 00:00:30 or 23:59:30).
  */
 function resolveAnchor(): Date {
   const real = new Date();
@@ -21,7 +21,7 @@ function resolveAnchor(): Date {
   const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(pin);
   if (!m) throw new Error(`OVERVIEW_TEST_NOW_PKT must be HH:MM[:SS], got "${pin}"`);
   return new Date(
-    karachiDayStart(real).getTime() + ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000,
+    startOfSiteDay(real.getTime()) + ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000,
   );
 }
 
@@ -61,10 +61,11 @@ describe('overview / latest / static web e2e', () => {
            JOIN tag t ON t.device_id = x.dev AND t.key = 'p_total'`,
         [anchor.toISOString()],
       );
-      // Counter: k readings at dayStart + 1..k minutes (+1000 Wh each), all inside the current Karachi
+      // Counter: k readings at dayStart + 1..k minutes (+1000 Wh each), all inside the current production
       // day and at least 2 minutes before the anchor, plus one reading at dayStart - 1 min (yesterday, so
       // its interval belongs to yesterday and the device always has a latest e_act_del, even at k = 0).
-      const dayStart = karachiDayStart(anchor);
+      // the production day (06:00 to 06:00 site time, F-1): the default calendar of the fixture site
+      const dayStart = new Date(productionDayAt([], SITE_TIMEZONE, anchor.getTime()).start);
       const minutesSinceDayStart = Math.floor((anchor.getTime() - dayStart.getTime()) / 60_000);
       const k = Math.max(0, Math.min(60, minutesSinceDayStart - 2));
       await c.query(

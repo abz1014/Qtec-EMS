@@ -163,7 +163,15 @@ describe('tileModels', () => {
   };
   it('unset values read Not set and link to the pages', () => {
     const t = tileModels(base);
-    expect(t.map((x) => x.id)).toEqual(['supply', 'tariff', 'weather', 'audit', 'security', 'kpi']);
+    expect(t.map((x) => x.id)).toEqual([
+      'supply',
+      'tariff',
+      'production',
+      'weather',
+      'audit',
+      'security',
+      'kpi',
+    ]);
     expect(t.find((x) => x.id === 'tariff')).toMatchObject({
       value: 'Not set',
       state: 'not_set',

@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { checkRuleForm, formShifts, shiftsText, toRuleForm } from './shiftForm';
+
+const base = { effectiveFrom: null, dayStart: '06:00', shifts: [] as never[] };
+const DEFAULT = {
+  ...base,
+  shifts: [
+    { name: 'A', start: '06:00', lengthMinutes: 480 },
+    { name: 'B', start: '14:00', lengthMinutes: 480 },
+    { name: 'C', start: '22:00', lengthMinutes: 480 },
+  ],
+};
+
+describe('shift form', () => {
+  it('starts each shift where the one above ends, across midnight', () => {
+    const f = toRuleForm(DEFAULT, '2026-12-20');
+    expect(formShifts(f).map((s) => s.start)).toEqual(['06:00', '14:00', '22:00']);
+    const g = {
+      ...f,
+      dayStart: '07:00',
+      shifts: [
+        { name: 'Day', hours: '12' },
+        { name: 'Night', hours: '12' },
+      ],
+    };
+    expect(formShifts(g)).toEqual([
+      { name: 'Day', start: '07:00', lengthMinutes: 720 },
+      { name: 'Night', start: '19:00', lengthMinutes: 720 },
+    ]);
+    expect(checkRuleForm({ ...g, from: '' }, '2026-12-18').ok).toBe(false); // no date yet
+    expect(checkRuleForm({ ...g, from: '2026-12-20' }, '2026-12-18')).toMatchObject({
+      ok: true,
+      totalMinutes: 1440,
+    });
+  });
+
+  it('says what is wrong in plain words', () => {
+    const f = {
+      ...toRuleForm(DEFAULT, '2026-12-17'),
+      shifts: [
+        { name: 'A', hours: '8' },
+        { name: 'A', hours: '9' },
+      ],
+    };
+    const c = checkRuleForm(f, '2026-12-18');
+    expect(c.ok).toBe(false);
+    const text = c.problems.join(' ');
+    expect(text).toMatch(/2026-12-18 or later/);
+    expect(text).toMatch(/used twice/);
+    expect(text).toMatch(/24 hours/);
+    expect(
+      checkRuleForm({ ...f, shifts: [{ name: '', hours: 'x' }] }, '2026-12-18').problems.join(' '),
+    ).toMatch(/length/);
+  });
+
+  it('accepts a half-hour day start and quarter-hour lengths, and prints the shifts', () => {
+    const f = { from: '2026-12-20', dayStart: '06:30', shifts: [{ name: 'All', hours: '24' }] };
+    expect(checkRuleForm(f, '2026-12-18').ok).toBe(true);
+    expect(shiftsText(DEFAULT.shifts)).toBe('A 06:00-14:00, B 14:00-22:00, C 22:00-06:00');
+  });
+});
