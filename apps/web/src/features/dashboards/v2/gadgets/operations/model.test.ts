@@ -441,8 +441,25 @@ describe('data health and communication events', () => {
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
   });
   it('keeps the no-data flag on a meter with nothing received for 15 minutes', () => {
-    const rows = healthRows([{ id: 'a', pct: null, noData: true }], new Map([['a', 'A']]));
-    expect(rows).toEqual([{ id: 'a', name: 'A', pct: null, noData: true }]);
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    const rows = healthRows(
+      [
+        { id: 'a', pct: null, noData: nd },
+        { id: 'w', pct: 40, noData: nd },
+        { id: 'c', pct: null },
+      ],
+      new Map([
+        ['a', 'A'],
+        ['w', 'W'],
+        ['c', 'C'],
+      ]),
+    );
+    // a working meter that stopped keeps its percentage and its flag; no-data rows come before collecting ones
+    expect(rows).toEqual([
+      { id: 'w', name: 'W', pct: 40, noData: nd },
+      { id: 'a', name: 'A', pct: null, noData: nd },
+      { id: 'c', name: 'C', pct: null },
+    ]);
   });
   it('lists a meter still collecting data (pct null) after the scored ones, not hidden', () => {
     const rows = healthRows(

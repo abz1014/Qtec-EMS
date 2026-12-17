@@ -38,6 +38,21 @@ describe('DataHealthLive (top bar pill)', () => {
     );
     expect(document.body.textContent?.toLowerCase()).not.toContain('communication lost');
   });
+  it('a working site that stopped: the lowered percentage is kept in the API, the top bar says no data', () => {
+    health.data = {
+      pct: 42,
+      noData: {
+        since: '2026-12-17T09:05:00Z',
+        cause: 'collector_not_connected',
+        message: 'Collector not connected (PC/network)',
+      },
+    };
+    render(<DataHealthLive />);
+    expect(screen.getByText('No data received since 14:05')).toBeInTheDocument();
+    expect(screen.getByRole('status').textContent).toBe(
+      'Data health: no data, Collector not connected (PC/network)',
+    );
+  });
   it('a measured value shows the percentage; the region says only good / reduced / low', () => {
     health.data = { pct: 92.4 };
     const { rerender } = render(<DataHealthLive />);

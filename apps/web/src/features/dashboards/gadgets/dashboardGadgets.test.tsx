@@ -256,12 +256,40 @@ describe('buildFleetHealth', () => {
       buildFleetHealth(
         devs,
         ov,
-        { pct: null, noData: nd, devices: [{ id: 'b', pct: null, noData: true }] },
+        { pct: null, noData: nd, devices: [{ id: 'b', pct: null, noData: nd }] },
         null,
         3,
         now,
       ),
     ).toMatchObject({ healthPct: null, healthCollecting: false, healthNoData: nd });
+    // a working site that stopped: the lowered percentage stays, and the node view agrees with the site view
+    const stopped = {
+      pct: 60,
+      noData: nd,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 60, noData: nd },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, stopped, null, 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    expect(buildFleetHealth(devs, ov, stopped, ['a'], 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    // only one of the two stopped: the site is not "no data", the node holding the stopped meter is
+    const one = {
+      pct: 80,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 100 },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, one, null, 3, now).healthNoData).toBeNull();
+    expect(buildFleetHealth(devs, ov, one, ['a'], 3, now).healthNoData).toEqual(nd);
+    expect(buildFleetHealth(devs, ov, one, ['b'], 3, now).healthNoData).toBeNull();
     const only = { pct: null, collecting: true, devices: [{ id: 'b', pct: null }] };
     expect(buildFleetHealth(devs, ov, only, ['b'], 3, now)).toMatchObject({
       healthPct: null,

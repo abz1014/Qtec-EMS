@@ -102,10 +102,18 @@ export interface AnalogTagCount {
 
 /** The collector's sign of life (collector_heartbeat, migration 0022; plan item F-17). */
 export interface CollectorStatusRecord {
-  /** The collector's first ever start. */
-  first_started_at: Date;
-  /** Seconds since its last beat, by the database clock (so no two machines' clocks are compared). */
-  beat_age_s: number;
+  /** The database clock now: every time compared in the data-health rule is a database time. */
+  db_now: Date;
+  /** The collector's first ever start; null when it has never written a heartbeat. */
+  first_started_at: Date | null;
+  /** Seconds since its last beat, by the database clock; null when it has never written a heartbeat. */
+  beat_age_s: number | null;
+}
+
+/** The last minute with a good reading per device (analog tags only). */
+export interface LastGoodRecord {
+  device_id: string;
+  last_bucket: Date;
 }
 
 /**
@@ -189,11 +197,19 @@ export abstract class HistoryRepository {
    */
   abstract firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]>;
   /**
-   * The collector's heartbeat row, or null when the collector has never written one (no collector yet, or a
-   * collector older than migration 0022).
+   * Last minute with a good analog reading (n_good > 0) per device, before `before`. Devices with none are absent.
+   *
+   * T-SQL equivalent (not built): per tag `SELECT TOP 1 bucket FROM sample_1m WHERE tag_id = t.id AND n_good > 0
+   * AND bucket < @before ORDER BY bucket DESC` (CROSS APPLY), then MAX per device.
+   */
+  abstract lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]>;
+  /**
+   * The database clock and the collector's heartbeat (first_started_at and beat_age_s are null when the collector
+   * has never written one: no collector yet, or one older than migration 0022).
    *
    * T-SQL equivalent (not built: SQL Server is frozen at version 15):
-   *   SELECT first_started_at, DATEDIFF(second, beat_at, SYSUTCDATETIME()) AS beat_age_s FROM collector_heartbeat;
+   *   SELECT SYSUTCDATETIME() AS db_now, h.first_started_at, DATEDIFF(second, h.beat_at, SYSUTCDATETIME()) AS beat_age_s
+   *     FROM (SELECT 1 AS one) x LEFT JOIN collector_heartbeat h ON 1 = 1;
    */
-  abstract collectorStatus(): Promise<CollectorStatusRecord | null>;
+  abstract collectorStatus(): Promise<CollectorStatusRecord>;
 }

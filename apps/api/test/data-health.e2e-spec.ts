@@ -25,6 +25,8 @@ describe('data health e2e', () => {
          VALUES ('dh-a', 's1', 'A', 'generic', 30, 'tcp1', true),
                 ('dh-b', 's2', 'B', 'generic', 31, 'tcp1', true)`,
       );
+      // devices set up before migration 0022: enabled_at not known
+      await c.query(`UPDATE device SET enabled_at = NULL`);
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
            ('dh-a', 'p', 'W', false), ('dh-a', 'q', 'VAR', false), ('dh-a', 'e', 'Wh', true),
@@ -197,6 +199,7 @@ describe('data health: window starts at the first reading (e2e)', () => {
           `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'p', 'W', false)`,
           [`dev-${id}`],
         );
+        await c.query(`UPDATE device SET enabled_at = NULL WHERE id = $1`, [`dev-${id}`]);
       }
       // minutes [fromMin, toMin] after 2025-03-10T00:00Z; goodFrom..goodTo are good, others comm-fail rows.
       const rows = (id: string, fromMin: number, toMin: number, goodTo = toMin) =>
@@ -291,6 +294,22 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     );
     // the trigger stamped enabled_at = now; this meter was set up long ago
     await c.query(`UPDATE device SET enabled_at = now() - interval '1 day' WHERE id = 'dev-g1'`);
+    // g2: a working site (long history) whose only meter stopped 40 minutes ago
+    await c.query(`INSERT INTO site (id, name) VALUES ('g2', 'g2')`);
+    await c.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('dev-g2', 'g2', 'g2', 'generic', 51, 'tcp1', true)`,
+    );
+    await c.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('dev-g2', 'p', 'W', false)`,
+    );
+    await c.query(`UPDATE device SET enabled_at = now() - interval '5 days' WHERE id = 'dev-g2'`);
+    await c.query(
+      `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+       SELECT date_trunc('minute', now()) - i * INTERVAL '1 minute', t.id, 1, 1, 1, 6, 6, 0
+         FROM generate_series(40, 3000) AS i
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'dev-g2') t`,
+    );
     app = await createApp(
       { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
@@ -316,9 +335,9 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   };
   // each call uses a new window end, so the 60 s cache never serves an old answer
   let n = 0;
-  const live = async () => {
+  const live = async (site = 'g1') => {
     const to = Date.now() - 61_000 - 1000 * ++n;
-    const url = `/data-health?siteId=g1&from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
+    const url = `/data-health?siteId=${site}&from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
     const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
     return res.json();
   };
@@ -339,7 +358,11 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     });
     expect(Date.parse(b.noData.since)).toBeLessThan(Date.now() - 19 * 60_000);
     expect(b.collecting).toBeUndefined();
-    expect(b.devices[0]).toMatchObject({ id: 'dev-g1', pct: null, noData: true });
+    expect(b.devices[0]).toMatchObject({
+      id: 'dev-g1',
+      pct: null,
+      noData: { cause: 'no_meter_replies' },
+    });
   });
 
   it('20 minutes, last beat 10 minutes ago: collector not connected', async () => {
@@ -358,5 +381,20 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     expect(await checks.dataHealth('g1', ['dev-g1'], Date.now())).toEqual([
       { deviceId: 'dev-g1', pct: 0 },
     ]);
+  });
+
+  it('a working site that stopped 40 minutes ago: the lowered percentage, "no data since" its last reading, and the cause', async () => {
+    await heartbeat(5000, 3);
+    const b = await live('g2');
+    expect(b.pct).toBeGreaterThan(0);
+    expect(b.pct).toBeLessThan(60);
+    expect(b.collecting).toBeUndefined();
+    expect(b.noData).toMatchObject({ cause: 'no_meter_replies' });
+    const ageMin = (Date.now() - Date.parse(b.noData.since)) / 60_000;
+    expect(ageMin).toBeGreaterThan(38);
+    expect(ageMin).toBeLessThan(42);
+    expect(b.devices[0]).toMatchObject({ id: 'dev-g2', noData: { since: b.noData.since } });
+    await heartbeat(5000, 600);
+    expect((await live('g2')).noData).toMatchObject({ cause: 'collector_not_connected' });
   });
 });

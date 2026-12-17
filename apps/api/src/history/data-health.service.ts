@@ -20,8 +20,17 @@ export interface DeviceHealthDto {
   lastGood: string | null;
   /** True when this meter has too little history to judge; it is left out of the totals. */
   collecting?: true;
-  /** True when nothing has been received from it for over 15 minutes (see DataHealthDto.noData). */
-  noData?: true;
+  /**
+   * Set when nothing has been received from this meter for over 15 minutes. A working meter keeps its pct (the
+   * outage lowers it); a meter on a site that has never reported has pct null.
+   */
+  noData?: NoDataDto;
+}
+
+export interface NoDataDto {
+  since: string;
+  cause: NoDataCause;
+  message: string;
 }
 
 export interface DataHealthDto {
@@ -33,11 +42,12 @@ export interface DataHealthDto {
   /** True when pct is null only because the system has not been collecting long enough to judge (new install). */
   collecting?: true;
   /**
-   * Set when pct is null because nothing has been received for over 15 minutes (owner answer 4, F-17): since when,
-   * and the cause (`collector_not_connected` = no recent collector heartbeat; `no_meter_replies` = collector
-   * running). `message` is the cause in words. This is a setup/connection state, never "communication lost".
+   * Set when every meter in scope has received nothing for over 15 minutes (owner answers 4 and "yes show it", F-17):
+   * since when, and the cause (`collector_not_connected` = no recent collector heartbeat; `no_meter_replies` =
+   * collector running). pct is null when no meter ever reported, otherwise it is the real (lowered) percentage.
+   * This is a setup/connection state, never "communication lost".
    */
-  noData?: { since: string; cause: NoDataCause; message: string };
+  noData?: NoDataDto;
   /** Why pct is null, when it is. */
   reason?: string;
 }
@@ -113,28 +123,32 @@ export class DataHealthService {
       to,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
+    const ids = counts.map((c) => c.device_id);
     const firsts = new Map(
-      (
-        await this.repo.firstAnalogSamples(
-          counts.map((c) => c.device_id),
-          to,
-        )
-      ).map((f) => [f.device_id, f.first_bucket]),
+      (await this.repo.firstAnalogSamples(ids, to)).map((f) => [f.device_id, f.first_bucket]),
+    );
+    const lasts = new Map(
+      (await this.repo.lastGoodAnalogSamples(ids, to)).map((f) => [f.device_id, f.last_bucket]),
     );
     const collector = await this.repo.collectorStatus();
     const windows = healthWindows({
       from: q.from,
       to,
-      now: this.now(),
+      // the database clock: enabled_at, the collector's first start and the buckets are database times
+      now: collector.db_now.getTime(),
       devices: counts.map((c) => ({
         id: c.device_id,
         enabledAt: c.enabled_at,
         first: firsts.get(c.device_id),
+        lastGood: lasts.get(c.device_id),
         goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
       })),
-      collector: collector
-        ? { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s }
-        : null,
+      collector: { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s },
+    });
+    const noDataDto = (n: { since: Date; cause: NoDataCause }): NoDataDto => ({
+      since: n.since.toISOString(),
+      cause: n.cause,
+      message: NO_DATA_CAUSE_TEXT[n.cause],
     });
 
     // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
@@ -166,20 +180,22 @@ export class DataHealthService {
       // A retired meter is judged over the part of the window before its date (OD-05); a live meter only over
       // the time the system has been collecting from it.
       const w = isRetired
-        ? { minutes: c.mins, collecting: false, noData: false }
+        ? { minutes: c.mins, collecting: false, noData: null }
         : windows.byDevice.get(c.id)!;
       const e = c.tags * w.minutes;
-      if (!w.collecting && !w.noData) {
+      // On a site that has never reported there is nothing to score; a working meter that stopped stays scored.
+      const unscored = w.collecting || (w.noData !== null && windows.siteNeverReported);
+      if (!unscored) {
         good += g;
         expected += e;
         anyMeasured = true;
       }
       return {
         id: c.id,
-        pct: w.collecting || w.noData ? null : e > 0 ? round2((100 * g) / e) : 0,
+        pct: unscored ? null : e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
-        ...(w.noData ? { noData: true as const } : {}),
+        ...(w.noData ? { noData: noDataDto(w.noData) } : {}),
       };
     });
     const out: DataHealthDto = {
@@ -188,15 +204,9 @@ export class DataHealthService {
       expectedSlots: expected,
       devices,
     };
-    if (out.pct === null && counts.length > 0 && !anyMeasured) {
-      if (windows.noData) {
-        out.noData = {
-          since: windows.noData.since.toISOString(),
-          cause: windows.noData.cause,
-          message: NO_DATA_CAUSE_TEXT[windows.noData.cause],
-        };
-      } else out.collecting = true;
-    }
+    // A retired meter that is still measured does not hide "no data" for the live meters in scope.
+    if (windows.noData) out.noData = noDataDto(windows.noData);
+    else if (out.pct === null && counts.length > 0 && !anyMeasured) out.collecting = true;
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
     }

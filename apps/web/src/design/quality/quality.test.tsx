@@ -126,7 +126,12 @@ describe('DataHealthPill / NoDataHatch', () => {
       ),
     ).toBe('No data received since 17 Dec, 14:05');
     expect(noDataText({ since: 'bad', message: '' })).toBe('No data received');
-    expect(dataHealthText(0.5, { noData: nd })).toBe('50%');
+    // a working site that stopped has a lowered percentage, but "no data" is what the user must see
+    expect(dataHealthText(0.5, { noData: nd })).toBe('No data received since 14:05');
+    expect(dataHealthStateWord(0.5, { noData: nd })).toBe(
+      'no data, Collector not connected (PC/network)',
+    );
+    expect(dataHealthText(0.5, {})).toBe('50%');
     expect(dataHealthStateWord(0.99)).toBe('good');
     expect(dataHealthStateWord(0.9)).toBe('reduced');
     expect(dataHealthStateWord(0.5)).toBe('low');

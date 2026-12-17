@@ -6,6 +6,7 @@ import {
   DataHealthRecord,
   CollectorStatusRecord,
   FirstSampleRecord,
+  LastGoodRecord,
   DeviceRecord,
   EnergyRecord,
   EventRecord,
@@ -238,12 +239,37 @@ export class PgHistoryRepository extends HistoryRepository {
     return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
   }
 
-  async collectorStatus(): Promise<CollectorStatusRecord | null> {
-    const rows = await this.db.query<{ first_started_at: Date; beat_age_s: string }>(
-      `SELECT first_started_at, extract(epoch FROM (now() - beat_at)) AS beat_age_s
-         FROM collector_heartbeat LIMIT 1`,
+  async lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]> {
+    if (deviceIds.length === 0) return [];
+    const rows = await this.db.query<{ device_id: string; last_bucket: Date }>(
+      `SELECT t.device_id, MAX(f.last_bucket) AS last_bucket
+         FROM tag t
+        CROSS JOIN LATERAL (SELECT s.bucket AS last_bucket
+                              FROM sample_1m s
+                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz
+                             ORDER BY s.bucket DESC LIMIT 1) f
+        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[])
+        GROUP BY t.device_id`,
+      [deviceIds, before.toISOString()],
     );
-    const r = rows[0];
-    return r ? { first_started_at: r.first_started_at, beat_age_s: Number(r.beat_age_s) } : null;
+    return rows.map((r) => ({ device_id: r.device_id, last_bucket: r.last_bucket }));
+  }
+
+  async collectorStatus(): Promise<CollectorStatusRecord> {
+    const rows = await this.db.query<{
+      db_now: Date;
+      first_started_at: Date | null;
+      beat_age_s: string | null;
+    }>(
+      `SELECT now() AS db_now, h.first_started_at,
+              extract(epoch FROM (now() - h.beat_at)) AS beat_age_s
+         FROM (SELECT 1) x LEFT JOIN collector_heartbeat h ON true`,
+    );
+    const r = rows[0]!;
+    return {
+      db_now: r.db_now,
+      first_started_at: r.first_started_at,
+      beat_age_s: r.beat_age_s === null ? null : Number(r.beat_age_s),
+    };
   }
 }

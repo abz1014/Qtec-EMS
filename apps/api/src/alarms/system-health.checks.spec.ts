@@ -39,6 +39,7 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
         })),
       ),
       collectorStatus: jest.fn().mockResolvedValue({
+        db_now: new Date(now),
         first_started_at: new Date(now - (opts.collectorAgo ?? 2) * 60_000),
         beat_age_s: 5,
       }),
@@ -112,5 +113,39 @@ describe('SystemHealthChecks.dataHealth (hour window clipped to the first readin
     expect(inGrace).toEqual([{ deviceId: 'new', pct: null }]);
     const late = await mk(16).checks.dataHealth('s', ['new'], now);
     expect(late).toEqual([{ deviceId: 'new', pct: 0 }]);
+  });
+
+  it('a meter switched off and on again is judged from its enabled_at, not over its off-time (M1)', async () => {
+    const { checks } = make({
+      devices: ['m1'],
+      good: 28,
+      tags: 1,
+      firsts: { m1: at(-5000) },
+      collectorAgo: 5000,
+      enabledAgo: { m1: 30 },
+    });
+    expect(await checks.dataHealth('s', ['m1'], now)).toEqual([{ deviceId: 'm1', pct: 93.33 }]);
+  });
+
+  it('a new meter that never reports is judged from its enabled_at (not the whole hour)', async () => {
+    const mk = make({
+      devices: ['old', 'new'],
+      tags: 1,
+      good: 0,
+      firsts: { old: at(-5000) },
+      collectorAgo: 5000,
+      enabledAgo: { new: 30 },
+    });
+    // 0 good of 30 expected minutes = 0 %; either way 0, so check the window through a meter with partial data
+    expect(await mk.checks.dataHealth('s', ['new'], now)).toEqual([{ deviceId: 'new', pct: 0 }]);
+    const part = make({
+      devices: ['m1'],
+      tags: 1,
+      good: 15,
+      firsts: { m1: at(-5000) },
+      collectorAgo: 5000,
+      enabledAgo: { m1: 30 },
+    });
+    expect(await part.checks.dataHealth('s', ['m1'], now)).toEqual([{ deviceId: 'm1', pct: 50 }]);
   });
 });

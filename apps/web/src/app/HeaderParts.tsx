@@ -105,13 +105,12 @@ export function MobileStatusChip({
         .join(' ')
     : '';
   const offlineText = count === null ? '— offline' : count > 0 ? `${count} offline` : 'All online';
-  const pctText =
-    pct === null || pct === undefined
+  const pctText = health?.noData
+    ? noDataText(health.noData)
+    : pct === null || pct === undefined
       ? health?.collecting
         ? 'Collecting data'
-        : health?.noData
-          ? noDataText(health.noData)
-          : '—'
+        : '—'
       : `${Math.round(pct)} %`;
   const spoken = `${alarmText ? `${alarmText} · ` : ''}${offlineText} · ${pctText}, show status details`;
   return (

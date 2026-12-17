@@ -42,16 +42,15 @@ export class SystemHealthChecks {
     const windows = healthWindows({
       from,
       to,
-      now,
+      // the database clock (see healthWindows)
+      now: collector.db_now.getTime(),
       devices: deviceIds.map((id) => ({
         id,
         enabledAt: enabledAt.get(id),
         first: first.get(id),
         goodSlots: good.get(id) ?? 0,
       })),
-      collector: collector
-        ? { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s }
-        : null,
+      collector: { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s },
     });
     return deviceIds.map((deviceId) => {
       const tags = tagCount.get(deviceId) ?? 0;

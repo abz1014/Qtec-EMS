@@ -37,9 +37,9 @@ export function buildFleetHealth(
   health:
     | {
         pct: number | null;
-        devices: Array<{ id: string; pct: number | null; noData?: boolean }>;
+        devices: Array<{ id: string; pct: number | null; noData?: NoDataState }>;
         collecting?: boolean;
-        noData?: NoDataState & { cause?: string };
+        noData?: NoDataState;
       }
     | undefined,
   deviceIds: string[] | null,
@@ -57,11 +57,23 @@ export function buildFleetHealth(
       : scoped.length
         ? scoped.reduce((a, d) => a + d.pct, 0) / scoped.length
         : null;
-  const healthNoData =
-    healthPct !== null
-      ? null
-      : deviceIds === null || (inScope.length > 0 && inScope.every((d) => d.noData))
-        ? (health?.noData ?? null)
+  // The same rule as the API: every meter in scope has no data -> the scope has; "since" is the earliest start when
+  // nobody ever reported (no percentage), else the latest last reading.
+  const healthNoData: NoDataState | null =
+    deviceIds === null
+      ? (health?.noData ?? null)
+      : inScope.length > 0 && inScope.every((d) => d.noData)
+        ? inScope
+            .map((d) => d.noData!)
+            .reduce((a, b) =>
+              (
+                scoped.length === 0
+                  ? Date.parse(b.since) < Date.parse(a.since)
+                  : Date.parse(b.since) > Date.parse(a.since)
+              )
+                ? b
+                : a,
+            )
         : null;
   const healthCollecting =
     healthPct === null &&

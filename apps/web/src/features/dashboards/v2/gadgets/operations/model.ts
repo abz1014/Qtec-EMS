@@ -499,8 +499,8 @@ export interface HealthRow {
   name: string;
   /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
   pct: number | null;
-  /** True when pct is null because nothing has been received for over 15 minutes (not "collecting"). */
-  noData?: true;
+  /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
+  noData?: { since: string; message: string };
 }
 
 /**
@@ -508,7 +508,11 @@ export interface HealthRow {
  * active meters is complete). Retired or unknown meters (no name) are never listed.
  */
 export function healthRows(
-  devices: readonly { id: string; pct: number | null; noData?: boolean }[],
+  devices: readonly {
+    id: string;
+    pct: number | null;
+    noData?: { since: string; message: string };
+  }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
   const rows = devices
@@ -517,15 +521,15 @@ export function healthRows(
       id: d.id,
       name: names.get(d.id)!,
       pct: d.pct,
-      ...(d.noData ? { noData: true as const } : {}),
+      ...(d.noData ? { noData: { since: d.noData.since, message: d.noData.message } } : {}),
     }));
   const scored = rows
     .filter((r) => r.pct !== null)
     .sort((a, b) => (a.pct as number) - (b.pct as number));
-  const collecting = rows
+  const unscored = rows
     .filter((r) => r.pct === null)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return [...scored, ...collecting];
+    .sort((a, b) => Number(!!b.noData) - Number(!!a.noData) || a.name.localeCompare(b.name));
+  return [...scored, ...unscored];
 }
 
 export const healthColour = (pct: number): 'ok' | 'warn' | 'bad' =>

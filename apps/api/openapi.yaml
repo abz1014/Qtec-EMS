@@ -1105,7 +1105,7 @@ components:
           {
             type: number,
             nullable: true,
-            description: 'null when there are no expected slots, while the system has under 10 minutes of history to judge (see collecting), or when nothing has been received for over 15 minutes (see noData)',
+            description: 'null when there are no expected slots, while the system has under 10 minutes of history to judge (see collecting), or when no meter has ever reported (see noData)',
           }
         collecting:
           {
@@ -1113,23 +1113,9 @@ components:
             description: 'present (true) when pct is null only because too little history exists (new install); show "Collecting data"',
           }
         noData:
-          type: object
-          description: 'present when pct is null because nothing has been received for over 15 minutes (F-17); show "No data received since <time>". Never worded as "communication lost".'
-          required: [since, cause, message]
-          properties:
-            since:
-              {
-                type: string,
-                format: date-time,
-                description: "the collector's first start, or the meter's enabled_at if later",
-              }
-            cause:
-              type: string
-              enum: [collector_not_connected, no_meter_replies]
-              description: 'collector_not_connected = no collector heartbeat in the last 60 s; no_meter_replies = collector heartbeat present but no readings'
-            message:
-              type: string
-              description: 'the cause in words: "Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
+          allOf:
+            - $ref: '#/components/schemas/DataHealthNoData'
+          description: 'present when every meter in scope has received nothing for over 15 minutes (F-17): show "No data received since <time>" with the cause. pct is null when no meter ever reported, otherwise it is the real (lowered) percentage. Never worded as "communication lost".'
         goodSlots: { type: integer }
         expectedSlots: { type: integer }
         devices:
@@ -1152,10 +1138,21 @@ components:
                   description: 'true when this meter has under 10 minutes of history; it is left out of the totals',
                 }
               noData:
-                {
-                  type: boolean,
-                  description: 'true when nothing has been received from this meter for over 15 minutes; pct is null',
-                }
+                allOf:
+                  - $ref: '#/components/schemas/DataHealthNoData'
+                description: 'present when nothing has been received from this meter for over 15 minutes. A working meter that stopped keeps its pct (the outage lowers it; since = its last good reading); a meter on a site that never reported has pct null (since = the collector first start, or its enabled_at if later). Same rule as the site and node totals.'
+    DataHealthNoData:
+      type: object
+      required: [since, cause, message]
+      properties:
+        since: { type: string, format: date-time }
+        cause:
+          type: string
+          enum: [collector_not_connected, no_meter_replies]
+          description: 'collector_not_connected = no collector heartbeat in the last 60 s; no_meter_replies = the collector is beating but no readings arrive'
+        message:
+          type: string
+          description: '"Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

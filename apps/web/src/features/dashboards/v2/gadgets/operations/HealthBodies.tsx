@@ -49,11 +49,13 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           headers: ['Meter', 'Data health %'],
           rows: rows.map((r) => [
             r.name,
-            r.pct === null
-              ? r.noData
-                ? 'No data received'
-                : 'Collecting data'
-              : +r.pct.toFixed(2),
+            r.noData
+              ? r.pct === null
+                ? noDataText(r.noData)
+                : `${+r.pct.toFixed(2)} (${noDataText(r.noData)})`
+              : r.pct === null
+                ? 'Collecting data'
+                : +r.pct.toFixed(2),
           ]),
           filename: 'data-health',
         }
@@ -77,7 +79,8 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
       />
     );
   const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
-  const collecting = rows.filter((r) => r.pct === null);
+  const collecting = rows.filter((r) => r.pct === null && !r.noData);
+  const noDataRows = rows.filter((r) => r.noData);
   const online = rows.filter((r) => live.data?.devices.find((d) => d.id === r.id)?.online).length;
   const C = readPresetColors();
   const tone = { ok: C.brand, warn: C.med, bad: C.hi } as const;
@@ -86,11 +89,11 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
       <div className="op-total">
         Site health{' '}
         <b>
-          {q.data.pct === null
-            ? q.data.noData
-              ? noDataText(q.data.noData)
-              : 'Collecting data'
-            : `${fmtNumber(q.data.pct, 0)} %`}
+          {q.data.noData
+            ? noDataText(q.data.noData)
+            : q.data.pct === null
+              ? 'Collecting data'
+              : `${fmtNumber(q.data.pct, 0)} %`}
         </b>
         {q.data.noData && <small>{q.data.noData.message}</small>}
         <small>
@@ -109,11 +112,20 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           }}
         />
       </div>
+      {noDataRows.length > 0 && (
+        <ul className="op-hl-collecting" aria-label="Meters with no data">
+          {noDataRows.map((r) => (
+            <li key={r.id}>
+              <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {collecting.length > 0 && (
         <ul className="op-hl-collecting" aria-label="Meters still collecting data">
           {collecting.map((r) => (
             <li key={r.id}>
-              <span>{r.name}</span> <span>{r.noData ? 'No data received' : 'Collecting data'}</span>
+              <span>{r.name}</span> <span>Collecting data</span>
             </li>
           ))}
         </ul>

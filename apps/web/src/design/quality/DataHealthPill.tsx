@@ -47,7 +47,8 @@ export function dataHealthText(
 ): string {
   const s: DataHealthState = typeof state === 'boolean' ? { collecting: state } : state;
   const unmeasured = ratio === null || ratio === undefined;
-  if (unmeasured && s.noData) return noDataText(s.noData);
+  // "No data" wins over a percentage: a working site that stopped has a (lowered) percentage but nothing new for 15 min.
+  if (s.noData) return noDataText(s.noData);
   if (unmeasured && s.collecting) return 'Collecting data';
   const tone = dataHealthTone(ratio);
   return tone === 'nd' ? 'unknown' : `${Math.round((ratio as number) * 100)}%`;
@@ -63,7 +64,7 @@ export function dataHealthStateWord(
   state: DataHealthState = {},
 ): string {
   const unmeasured = ratio === null || ratio === undefined;
-  if (unmeasured && state.noData) return `no data, ${state.noData.message}`;
+  if (state.noData) return `no data, ${state.noData.message}`;
   if (unmeasured && state.collecting) return 'collecting data';
   const tone = dataHealthTone(ratio);
   return { nd: 'unknown', ok: 'good', warn: 'reduced', bad: 'low' }[tone];
@@ -71,11 +72,9 @@ export function dataHealthStateWord(
 
 export function DataHealthPill({ ratio, collecting, noData }: DataHealthPillProps) {
   const tone = dataHealthTone(ratio);
-  const unmeasured = ratio === null || ratio === undefined;
-  const title =
-    unmeasured && noData
-      ? `${noData.message}. Share of expected readings that arrived with good quality`
-      : 'Share of expected readings that arrived with good quality';
+  const title = noData
+    ? `${noData.message}. Share of expected readings that arrived with good quality`
+    : 'Share of expected readings that arrived with good quality';
   return (
     <Pill tone={tone} shape title={title}>
       Data health <b>{dataHealthText(ratio, { collecting, noData })}</b>

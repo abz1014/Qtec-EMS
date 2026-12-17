@@ -117,13 +117,12 @@ export function ShellV2() {
     setCollapsed(c);
     writeCollapsed(c);
   };
-  const healthText =
-    pct === null || pct === undefined
+  const healthText = health?.noData
+    ? noDataText(health.noData)
+    : pct === null || pct === undefined
       ? health?.collecting
         ? 'Collecting data'
-        : health?.noData
-          ? noDataText(health.noData)
-          : '—'
+        : '—'
       : `${Math.round(pct)}%`;
   // Spoken only when the state changes (collecting / no data / good / reduced / low), not on every percentage.
   const healthWord = dataHealthStateWord(pct === null || pct === undefined ? null : pct / 100, {
