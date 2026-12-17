@@ -198,7 +198,22 @@ BEGIN
          1, b.status,
          b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
-   CROSS JOIN LATERAL generate_series(0, b.span_minutes - 1) AS g(k)
+   -- A gap that is already stored (its first and its last minute are there, written from the same two readings) is
+   -- spread again only from the start of this run's rows on: the minutes before it are not owned by this run and are
+   -- already right. Otherwise a run whose window starts inside the gap would write every minute of a gap of days again
+   -- (every 5 minutes, until two hours of new readings exist). One look-up of two rows per gap by tag and minute.
+   CROSS JOIN LATERAL (
+     SELECT EXISTS (SELECT 1 FROM energy_1m e
+                     WHERE e.tag_id = b.tag_id AND e.bucket = b.bucket AND e.status = 1 AND e.span_minutes = 1
+                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time)
+        AND EXISTS (SELECT 1 FROM energy_1m e
+                     WHERE e.tag_id = b.tag_id AND e.bucket = b.bucket + (b.span_minutes - 1) * INTERVAL '1 minute'
+                       AND e.status = 1 AND e.span_minutes = 1
+                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time) AS stored) st
+   CROSS JOIN LATERAL generate_series(
+     CASE WHEN st.stored AND b.bucket < v_from
+          THEN least(b.span_minutes, (extract(epoch FROM (v_from - b.bucket)) / 60)::integer) ELSE 0 END,
+     b.span_minutes - 1) AS g(k)
    WHERE v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
      AND b.delta > 0 AND b.cur_time - b.prev_time <= INTERVAL '7 days';
 
@@ -261,7 +276,15 @@ BEGIN
   ON CONFLICT (tag_id, bucket) DO UPDATE SET
     delta = EXCLUDED.delta, span_minutes = EXCLUDED.span_minutes, status = EXCLUDED.status,
     prev_value = EXCLUDED.prev_value, cur_value = EXCLUDED.cur_value,
-    prev_time = EXCLUDED.prev_time, cur_time = EXCLUDED.cur_time;
+    prev_time = EXCLUDED.prev_time, cur_time = EXCLUDED.cur_time
+  -- A row that is already as it should be is not written again. After an outage the reading before the gap stays the
+  -- seed of every run for as long as the window reaches back past it (two hours of new readings), so a spread gap of
+  -- days would otherwise be rewritten, minute by minute, by every 5-minute run. The result is the same rows; only the
+  -- number of rows written (the value returned) is smaller.
+  WHERE (energy_1m.delta, energy_1m.span_minutes, energy_1m.status, energy_1m.prev_value, energy_1m.cur_value,
+         energy_1m.prev_time, energy_1m.cur_time)
+        IS DISTINCT FROM (EXCLUDED.delta, EXCLUDED.span_minutes, EXCLUDED.status, EXCLUDED.prev_value,
+                          EXCLUDED.cur_value, EXCLUDED.prev_time, EXCLUDED.cur_time);
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
 END $$;

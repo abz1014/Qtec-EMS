@@ -140,3 +140,28 @@ func TestDownFileQuiescesJobs(t *testing.T) {
 		t.Fatal("down file lacks the pause-jobs marker or the calculation lock")
 	}
 }
+
+// A run whose window starts inside a gap that is already stored leaves the rows as they are (same rows, only the part
+// the window owns is written again), and writes far fewer rows than the gap holds.
+func TestRunFromInsideStoredGapChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	tag, b := e.gapOf(3*24*time.Hour, 4_320_000) // 3 days: 4,320 minutes
+	want := e.dump()
+	for _, from := range []time.Duration{24 * time.Hour, 70 * time.Hour, 71*time.Hour + 59*time.Minute} {
+		var n int
+		e.one(&n, `SELECT ems_compute_energy($1, $2)`, b.Add(from), b.Add(3*24*time.Hour+time.Hour))
+		if got := e.dump(); got != want {
+			t.Fatalf("window from +%v changed the rows", from)
+		}
+		own := int((3*24*time.Hour+time.Hour-from)/time.Minute) + 2 // the window's own minutes, never all 4,320 of the gap
+		if n > own {
+			t.Fatalf("window from +%v wrote %d rows", from, n)
+		}
+	}
+	var rows int
+	e.one(&rows, `SELECT count(*)::int FROM energy_1m WHERE tag_id = $1 AND span_minutes = 1 AND status = 1`, tag)
+	if rows != 3*1440 {
+		t.Fatalf("spread rows %d", rows)
+	}
+}
