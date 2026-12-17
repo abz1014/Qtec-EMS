@@ -14,4 +14,4 @@ Anything marked **Proposed (awaiting owner/engineer confirmation)** is a suggest
 | [alarm-watch-plan.md](alarm-watch-plan.md) | One-page template: who watches alarms, which hours, escalation |
 | [backup-plan.md](backup-plan.md) | What is backed up, when, where the copies go, restore drill, retention |
 
-Related: [../runbooks/README.md](../runbooks/README.md) (fix-it pages), [../backup-restore.md](../backup-restore.md) (backup tool details), docs/ops/install.md (D-1) (installation, pull request #303).
+Related: [../runbooks/README.md](../runbooks/README.md) (fix-it pages), [../backup-restore.md](../backup-restore.md) (backup tool details), [../ops/install.md](../ops/install.md) (D-1, installation).

@@ -4,7 +4,7 @@ Status: **Proposed (awaiting owner/engineer confirmation)** (engineering questio
 
 ## Rules
 
-1. **Meters per line: no more than 10** at 19,200 baud with 2-second polling (proposed). The estimate is 10 to 14 meters. One dead meter makes the line slower: the collector waits 1 second on it each cycle, so the safe number is lower if you expect meters to be switched off or broken. Stay at 10 or fewer.
+1. **Meters per line: no more than 10** at 19,200 baud with 2-second polling (proposed). The estimate is 10 to 14 meters. One dead meter makes the line slower: before a meter is marked offline, a failing read costs up to 3 seconds per cycle (1 second timeout plus 2 retries), and afterwards it is probed every cycle unless `offline_probe_interval` is set (for example `30s`, see `edge/collector/config/site.rtu.example.yaml`), so a longer value keeps the other meters at full speed, so the safe number is lower if you expect meters to be switched off or broken. Stay at 10 or fewer.
 2. **One gateway (or one COM port) per line.** All meters of that line are listed as devices of one connection in the collector configuration, each with its own `unit_id` (1 to 247, different for every meter on the line).
 3. **Never two EMS entries on the same COM port or the same gateway.** Two entries make two masters on one bus: they collide and both get errors.
    - What the code does today: a direct serial line (`modbus_rtu`) listed twice is refused when the collector starts or the configuration is validated, with a message. A gateway reached over the network (`modbus_tcp` or `modbus_rtu_over_tcp`) listed twice is not checked by the code that was read for this page. It is **to be confirmed**; until then, check by eye.

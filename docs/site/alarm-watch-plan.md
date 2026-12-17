@@ -39,9 +39,9 @@ The colours: red = high, amber = medium, blue = low (top bar counters).
 
 | Alarm | First action |
 |---|---|
-| Communication loss on one meter | docs/runbooks/one-meter-offline.md |
-| Communication loss on all meters, or "Live data source unavailable" | docs/runbooks/all-meters-offline.md |
-| Database problem | docs/runbooks/database-down.md |
+| Meter communication lost (one meter) | [../runbooks/one-meter-offline.md](../runbooks/one-meter-offline.md) |
+| Meter communication lost (all meters), or Live data source unavailable | [../runbooks/all-meters-offline.md](../runbooks/all-meters-offline.md) |
+| Collector stopped | [../runbooks/collector-wont-start.md](../runbooks/collector-wont-start.md) |
 | Any other alarm | `[FILL IN: site instruction]` |
 
 ## 5. Escalation

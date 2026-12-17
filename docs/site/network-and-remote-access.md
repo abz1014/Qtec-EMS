@@ -25,13 +25,14 @@ Read from the code and example configuration (API `apps/api/src/config.ts`, coll
 |---|---|---|---|
 | API | `127.0.0.1:3000` by default (`API_HOST`, `API_PORT`) | Browser to API | Yes by default. The API refuses to start on a non-loopback address unless `API_ALLOW_REMOTE=1` is set, and then it also needs login on (`AUTH=on`) and TLS (its own certificate, or `TLS_OFFLOAD=1` behind a TLS proxy). |
 | Collector health and live feed | `127.0.0.1:9108` (`health.listen`) | API to collector | Yes. The collector refuses a non-loopback address here. |
-| Database (PostgreSQL / TimescaleDB) | `localhost:5432` in the examples | Collector and API to database | Yes, on the same PC. Do not open it to the network. If the database is ever moved off the PC, see docs/ops/collector-db-tls.md. |
+| Replicator health (optional SQL Server copy only) | `127.0.0.1:9109` (`health.listen` in `emsdb.example.yaml`) | Local | Yes. The file says it must be loopback. |
+| Database (PostgreSQL / TimescaleDB) | `localhost:5432` in the examples | Collector and API to database | Yes, on the same PC. Do not open it to the network. If the database is ever moved off the PC, see [../ops/collector-db-tls.md](../ops/collector-db-tls.md). |
 | Meter or gateway, Modbus TCP | meter side, port 502 in the examples | EMS PC to meters, outbound only | Meter network only. Never routed to the office network or the internet. |
 | RS-485 line | A COM port on the EMS PC, or a gateway on the meter network | EMS PC to meters | Meter network only. |
 | SQL Server copy (optional replicator) | `localhost`, named instance or port 1433 in `emsdb.example.yaml` | Local | Only if that option is used; same PC. |
-| Weather (only if switched on) | Outbound HTTPS (443) to the Open-Meteo web service | EMS PC to internet | Optional. Needs internet; leave off on an isolated network. |
+| Weather | Outbound HTTPS (443) to `api.open-meteo.com`, about every 15 minutes | EMS PC to internet | **On by default** (`apps/api/src/config.ts`), and the installer does not write `WEATHER_ENABLED`. On an isolated network add `WEATHER_ENABLED=0` to `C:\ProgramData\QtecEMS\config\api.env` and run `Restart-Service QtechEmsApi`; the weather tile then shows offline. Whether the installer should write this for isolated networks is an open question for the owner. |
 
-How the web pages reach the users' browsers on the final install (which port, which address, TLS) is **to be confirmed** against the D-1 installer, docs/ops/install.md (D-1). Until then: opening the API to other PCs is a choice that needs the owner (it changes the security setup), so do not set `API_ALLOW_REMOTE` on your own.
+How users reach the web pages: the API service also serves the web app, at `http://127.0.0.1:3000/` on the EMS PC only (`-ApiPort` of the installer changes the port); see [../ops/install.md](../ops/install.md) (D-1). Opening it to other PCs needs `API_HOST`, `API_ALLOW_REMOTE=1` and TLS (or a TLS proxy), and the installer does not set this up. Whether to open it beyond this PC is a choice that needs the owner (it changes the security setup), so do not set `API_ALLOW_REMOTE` on your own.
 
 ## 3. Firewall checklist for the EMS PC
 
@@ -39,7 +40,7 @@ Tick when done at the site.
 
 - [ ] Windows Firewall is on for all profiles.
 - [ ] No inbound rule from the internet. Nothing is port-forwarded to the EMS PC.
-- [ ] Ports 3000, 9108 and 5432 are not open to the office or meter network (they listen on this PC only).
+- [ ] Ports 3000, 9108, 9109 and 5432 are not open to the office or meter network (they listen on this PC only).
 - [ ] Inbound from the office network only what the client's IT has approved: `[FILL IN: e.g. none / HTTPS port for the web pages]`.
 - [ ] Routing between the two network cards is off.
 - [ ] Meters cannot reach the office network or the internet (check on the switch or router).

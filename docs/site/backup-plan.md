@@ -11,7 +11,7 @@ The backup tool (`db/scripts/backup.ps1`, or `backup.sh` on Linux) saves the who
 - all meter readings, energy and rollups;
 - the application data: users, hierarchy, tariff and other settings, report templates and runs, alarms, audit log.
 
-Not in the database backup (copy these by hand at commissioning and after each change): the collector configuration `site.yaml` and the meter templates, the database password file, the API settings and TLS certificate files. `[FILL IN: folder where these are copied]`. Never copy passwords into the public repository.
+Not in the database backup (copy these by hand at commissioning and after each change): the files in `C:\ProgramData\QtecEMS\config` (`api.env`, `site.yaml`), the database password file in `C:\ProgramData\QtecEMS\secrets` (`db-password.txt`), the meter templates in `C:\ProgramData\QtecEMS\templates`, and any TLS certificate files. The backup scripts are in `C:\ProgramData\QtecEMS\db\scripts` (see [../ops/install.md](../ops/install.md)). Keep the copies of the password file and `api.env` in a restricted place. `[FILL IN: folder where these are copied]`. Never copy passwords into the public repository.
 
 ## 2. Schedule
 
@@ -23,6 +23,8 @@ Not in the database backup (copy these by hand at commissioning and after each c
 |---|---|
 | Backup time | `[FILL IN: default 02:00]` |
 | Account that runs the task | `[FILL IN]` |
+
+The task runs as SYSTEM by default. SYSTEM usually cannot write to a NAS share, so for a network second copy use `-RunAs <account>` (`db/scripts/install-nightly-backup.ps1`); Windows asks for that account's password, and the script never sees it. Which service account sites should use is an open question for the owner.
 | Folder for the local copy | `[FILL IN]` |
 
 ## 3. Where the copies go
