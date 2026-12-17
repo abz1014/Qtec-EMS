@@ -22,10 +22,17 @@ type beater interface {
 // logged (once per run of failures) and never affects polling or buffering.
 func (a *App) runHeartbeat(ctx context.Context, b beater, every time.Duration) {
 	failing := false
-	beat := func(started bool) {
+	// The first beat of this run carries "started"; if it cannot be stored it is repeated until it is, so a database
+	// that was down at start still gets this run's start time.
+	pendingStart := true
+	beat := func() {
+		started := pendingStart
 		bctx, cancel := context.WithTimeout(ctx, heartbeatTimeout)
 		defer cancel()
 		err := b.Beat(bctx, a.opts.Version, started)
+		if err == nil {
+			pendingStart = false
+		}
 		switch {
 		case err != nil && ctx.Err() == nil && !failing:
 			failing = true
@@ -35,7 +42,7 @@ func (a *App) runHeartbeat(ctx context.Context, b beater, every time.Duration) {
 			a.log.Info("collector heartbeat stored again")
 		}
 	}
-	beat(true)
+	beat()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -43,7 +50,7 @@ func (a *App) runHeartbeat(ctx context.Context, b beater, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			beat(false)
+			beat()
 		}
 	}
 }

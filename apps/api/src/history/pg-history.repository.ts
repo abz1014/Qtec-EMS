@@ -23,6 +23,14 @@ const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id,
 const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
+/**
+ * How far back (days) the search for a meter's last good reading looks. null = no limit, which scans a tag's whole
+ * history when the meter never had a good reading (266 ms compressed, 3.6 s uncompressed on the reviewer's probe).
+ * TODO: owner answer pending. The horizon, and the wording when nothing is found inside it, are the owner's choice;
+ * do not pick a value here until it is given.
+ */
+export const LAST_GOOD_LOOKBACK_DAYS: number | null = null;
+
 @Injectable()
 export class PgHistoryRepository extends HistoryRepository {
   constructor(private readonly db: DbService) {
@@ -209,6 +217,8 @@ export class PgHistoryRepository extends HistoryRepository {
   ): Promise<DataHealthRecord[]> {
     if (deviceIds.length === 0) return [];
     // T-SQL equivalent is documented on HistoryRepository.dataHealth (add the per-device start as a join).
+    // `s.bucket >= $4` (the fixed window start) is redundant with the per-meter start (every start is >= from) but is
+    // what lets the planner exclude whole chunks at plan time; without it a long history is scanned.
     const fromMs = from.getTime();
     const fromAt = deviceIds.map(
       (id) => new Date(Math.max(fromMs, starts?.get(id)?.getTime() ?? fromMs)),
@@ -225,9 +235,9 @@ export class PgHistoryRepository extends HistoryRepository {
          JOIN tag t ON t.id = s.tag_id
          JOIN unnest($1::text[], $3::timestamptz[]) AS w(device_id, from_at) ON w.device_id = t.device_id
         WHERE NOT t.is_counter
-          AND s.bucket >= w.from_at AND s.bucket < $2::timestamptz
+          AND s.bucket >= $4::timestamptz AND s.bucket >= w.from_at AND s.bucket < $2::timestamptz
         GROUP BY t.device_id`,
-      [deviceIds, to.toISOString(), fromAt.map((d) => d.toISOString())],
+      [deviceIds, to.toISOString(), fromAt.map((d) => d.toISOString()), from.toISOString()],
     );
     return rows.map((r) => ({
       device_id: r.device_id,
@@ -254,16 +264,22 @@ export class PgHistoryRepository extends HistoryRepository {
 
   async lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]> {
     if (deviceIds.length === 0) return [];
+    const params: unknown[] = [deviceIds, before.toISOString()];
+    let lower = '';
+    if (LAST_GOOD_LOOKBACK_DAYS !== null) {
+      params.push(new Date(before.getTime() - LAST_GOOD_LOOKBACK_DAYS * 86_400_000).toISOString());
+      lower = 'AND s.bucket >= $3::timestamptz';
+    }
     const rows = await this.db.query<{ device_id: string; last_bucket: Date }>(
       `SELECT t.device_id, MAX(f.last_bucket) AS last_bucket
          FROM tag t
         CROSS JOIN LATERAL (SELECT s.bucket AS last_bucket
                               FROM sample_1m s
-                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz
+                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz ${lower}
                              ORDER BY s.bucket DESC LIMIT 1) f
         WHERE NOT t.is_counter AND t.device_id = ANY($1::text[])
         GROUP BY t.device_id`,
-      [deviceIds, before.toISOString()],
+      params,
     );
     return rows.map((r) => ({ device_id: r.device_id, last_bucket: r.last_bucket }));
   }

@@ -196,6 +196,16 @@ describe('data health starts at the first reading', () => {
     expect(r.byDevice.get('a')).toEqual(C());
     expect(r.noData).toBeNull();
   });
+  it('enabled_at after the window end: nothing to measure yet (collecting)', () => {
+    const d = {
+      id: 'a',
+      first: at(-500),
+      lastGood: at(-200),
+      goodSlots: 0,
+      enabledAt: new Date(NOW + MIN * 600),
+    };
+    expect(run([old, d]).byDevice.get('a')).toMatchObject({ collecting: true, noData: null });
+  });
   it('under 10 minutes of history -> collecting; 10 or more -> measured over that time only', () => {
     expect(one({ id: 'a', first: at(55), lastGood: at(59), goodSlots: 5 })).toEqual(C());
     expect(one({ id: 'a', first: at(50), lastGood: at(59), goodSlots: 10 })).toEqual(M(10));
@@ -415,6 +425,26 @@ describe('data health starts at the first reading', () => {
     const r = await make({ a: at(-4000) }, { a: 50 }, null, { a: at(50) }).summary({ from, to });
     expect(r).toMatchObject({ pct: 83.33, goodSlots: 50, expectedSlots: 60 });
     expect(r.noData).toBeUndefined();
+  });
+
+  it('a meter enabled after the window end has nothing expected: pct null, never 0 %', async () => {
+    const svc = make(
+      { a: at(-4000) },
+      {},
+      { first: new Date(NOW - 5000 * MIN), age: 5 },
+      { a: at(-200) },
+    );
+    const repo = svc.mocks as unknown as Record<string, jest.Mock>;
+    repo.analogTagCounts = jest
+      .fn()
+      .mockResolvedValue([
+        { device_id: 'a', tags: 1, enabled_at: new Date(to.getTime() + 24 * 3_600_000) },
+      ]);
+    const r = await svc.summary({ from, to });
+    expect(r.devices[0]).toMatchObject({ id: 'a', pct: null });
+    expect(r).toMatchObject({ pct: null, expectedSlots: 0 });
+    // the per-meter start reached the query, so older history is not counted for it
+    expect((repo.dataHealth as jest.Mock).mock.calls[0]![3]).toBeInstanceOf(Map);
   });
 
   it('a retired meter that is still measured does not hide "no data" for the live meters (L2)', async () => {

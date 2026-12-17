@@ -197,7 +197,8 @@ export class DataHealthService {
       }
       return {
         id: c.id,
-        pct: unscored ? null : e > 0 ? round2(Math.min(100, (100 * g) / e)) : 0,
+        // nothing was expected (it did not exist yet in this window): no percentage, never 0 %
+        pct: unscored || e <= 0 ? null : round2(Math.min(100, (100 * g) / e)),
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
         ...(w.noData ? { noData: noDataDto(w.noData) } : {}),
