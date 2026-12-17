@@ -115,6 +115,9 @@ export const AUDIT_ACTIONS = [
   "kpi_denominator_update",
   /** Tariff or weather location changed in Setup (system settings). */
   "tariff_update",
+  "tariff_version_create",
+  "tariff_version_update",
+  "tariff_version_delete",
   "weather_location_update",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -178,6 +181,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   report_purge: "Report history purged",
   kpi_denominator_update: "KPI inputs updated",
   tariff_update: "Tariff updated",
+  tariff_version_create: "Tariff version added",
+  tariff_version_update: "Tariff version changed",
+  tariff_version_delete: "Tariff version deleted",
   weather_location_update: "Weather location updated",
 };
 
@@ -255,6 +261,9 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
       "security_settings_update",
       "kpi_denominator_update",
       "tariff_update",
+      "tariff_version_create",
+      "tariff_version_update",
+      "tariff_version_delete",
       "weather_location_update",
       "audit_purge",
     ],

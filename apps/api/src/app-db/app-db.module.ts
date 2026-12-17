@@ -40,6 +40,11 @@ import { MssqlReportRunRepository } from './mssql-reports.repositories';
 import { PgKpiRepository } from './pg-kpi.repositories';
 import { PgReportRunRepository } from './pg-reports.repositories';
 import { ReportRunRepository } from './reports.repositories';
+import { PgTariffVersionRepository } from './pg-tariff-version.repositories';
+import {
+  TariffVersionRepository,
+  UnsupportedTariffVersionRepository,
+} from './tariff-version.repositories';
 
 /** The repository set of the configured engine (config.dbEngine, default postgres). */
 export const APP_REPOSITORIES = Symbol('APP_REPOSITORIES');
@@ -174,6 +179,15 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
         c.dbEngine === 'mssql' && ms ? new MssqlKpiRepository(ms) : new PgKpiRepository(pg),
     },
     {
+      // PostgreSQL only (C-3): SQL Server is frozen, so there the version endpoints answer 501
+      provide: TariffVersionRepository,
+      inject: [APP_CONFIG, AppDbService],
+      useFactory: (c: AppConfig, pg: AppDbService) =>
+        c.dbEngine === 'mssql'
+          ? new UnsupportedTariffVersionRepository()
+          : new PgTariffVersionRepository(pg),
+    },
+    {
       provide: SecurityRepository,
       inject: [APP_CONFIG, AppDbService, MssqlAppDb],
       useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
@@ -198,6 +212,7 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
     DeviceSettingRepository,
     AlarmPurgeRepository,
     SecurityRepository,
+    TariffVersionRepository,
     ReportRunRepository,
     KpiRepository,
   ],

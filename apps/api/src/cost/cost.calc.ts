@@ -4,6 +4,7 @@ import {
   isTariffConfigured,
   siteMidnight,
   siteParts,
+  tariffAt,
   startOfSiteDay,
   startOfSiteHour,
   startOfSiteMonth,
@@ -13,6 +14,7 @@ import {
   type CostComponents,
   type CostResponse,
   type TariffDoc,
+  type TariffSlice,
 } from '@qtech-ems/contracts';
 
 export const HOUR_MS = 3_600_000;
@@ -30,7 +32,13 @@ export interface CostHour {
 export type MonthPeaks = Map<number, number | null>;
 
 export interface CostCalcInput {
+  /** The tariff in force for the whole period. Ignored when `versions` is given. */
   tariff: TariffDoc;
+  /**
+   * Tariff versions sorted by start (C-3, OD-06): each hour is priced with the version in force at that hour.
+   * Omitted = one version for all time (`tariff`), which is the same arithmetic as before versions existed.
+   */
+  versions?: readonly TariffSlice[];
   from: number;
   to: number;
   grain: 'day' | 'month' | 'total';
@@ -82,7 +90,13 @@ const sumOrNull = (parts: (number | null)[]): number | null => {
  * are not set give a null component and a warning, never 0.
  */
 export function computeCost(i: CostCalcInput): CostResponse {
-  const { tariff: t } = i;
+  const slices: readonly TariffSlice[] =
+    i.versions && i.versions.length > 0 ? i.versions : [{ from: -Infinity, tariff: i.tariff }];
+  /** Versions that price some part of [from, to). */
+  const used = slices.filter(
+    (v, k) => v.from < i.to && (k + 1 >= slices.length || slices[k + 1]!.from > i.from),
+  );
+  const configuredUsed = used.filter((v) => isTariffConfigured(v.tariff));
   const warnings = [...(i.warnings ?? [])];
   const base = {
     currency: TARIFF_CURRENCY,
@@ -96,7 +110,7 @@ export function computeCost(i: CostCalcInput): CostResponse {
     fixed: null,
     total: null,
   };
-  if (!isTariffConfigured(t)) {
+  if (configuredUsed.length === 0) {
     return {
       configured: false,
       ...base,
@@ -109,8 +123,12 @@ export function computeCost(i: CostCalcInput): CostResponse {
     };
   }
 
-  if (t.mdiRatePerKw === null) warnings.push('MDI rate is not set; MDI charge left out');
-  if (t.fixedChargePerMonth === null) warnings.push('Fixed charge is not set; left out');
+  if (used.some((v) => v.tariff.mdiRatePerKw === null))
+    warnings.push('MDI rate is not set; MDI charge left out');
+  if (used.some((v) => v.tariff.fixedChargePerMonth === null))
+    warnings.push('Fixed charge is not set; left out');
+  if (used.length > configuredUsed.length)
+    warnings.push('A tariff version in this period has no energy rates; its hours are left out');
   if (!i.hasEnergy) warnings.push('No energy data for the selected meters in this period');
 
   const hourKwh = new Map(i.hours.map((h) => [h.t, h.kwh]));
@@ -118,15 +136,34 @@ export function computeCost(i: CostCalcInput): CostResponse {
   const energyIn = (s: number, e: number) => {
     let peak = 0;
     let off = 0;
+    // kWh per version first, then times that version's rate (one version: the same product as before versions)
+    const perVersion = new Map<TariffSlice, { peak: number; off: number }>();
     let seen = false;
     for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < e; h += HOUR_MS) {
       const k = hourKwh.get(h);
       if (k === undefined) continue;
+      const slice = tariffAt(slices, h);
+      const t = slice.tariff;
+      const acc = perVersion.get(slice) ?? { peak: 0, off: 0 };
+      perVersion.set(slice, acc);
+      // an hour under a version without energy rates is left out (warned above)
+      if (!isTariffConfigured(t)) continue;
       seen = true;
-      if (isPeakHour(t, siteParts(h).h)) peak += k;
-      else off += k;
+      if (isPeakHour(t, siteParts(h).h)) {
+        peak += k;
+        acc.peak += k;
+      } else {
+        off += k;
+        acc.off += k;
+      }
     }
-    return { peak, off, seen };
+    let offCost = 0;
+    let peakCost = 0;
+    for (const [v, a] of perVersion) {
+      offCost += a.off * (v.tariff.offPeakRatePerKwh ?? 0);
+      peakCost += a.peak * (v.tariff.peakRatePerKwh ?? 0);
+    }
+    return { peak, off, seen, offCost, peakCost };
   };
   /** Site hours of [s, e) and how many of them have an energy reading. */
   const hoursIn = (s: number, e: number) => {
@@ -144,22 +181,40 @@ export function computeCost(i: CostCalcInput): CostResponse {
     return { expected, reported, any };
   };
 
+  /** The month segment cut at every version start inside it; `frac` stays relative to the whole month. */
+  const splitAtVersions = (m: MonthSegment): MonthSegment[] => {
+    const monthLen = (m.e - m.s) / m.frac;
+    const cuts = slices.map((v) => v.from).filter((f) => f > m.s && f < m.e);
+    if (cuts.length === 0) return [m];
+    const edges = [m.s, ...cuts, m.e];
+    return edges.slice(0, -1).map((a, k) => ({
+      s: a,
+      e: edges[k + 1]!,
+      monthStart: m.monthStart,
+      frac: (edges[k + 1]! - a) / monthLen,
+    }));
+  };
   let missingPeak = false;
   const window = (s: number, e: number): CostComponents => {
-    const { peak, off, seen } = energyIn(s, e);
+    const { seen, offCost, peakCost: peakAmount } = energyIn(s, e);
     // A window in which no meter delivered any hour has no energy cost: null (a dash), never 0.
     const hasData = i.hasEnergy && seen;
-    const offpeak = hasData ? off * (t.offPeakRatePerKwh as number) : null;
-    const peakCost = !hasData ? null : t.peakRatePerKwh === null ? 0 : peak * t.peakRatePerKwh;
+    const offpeak = hasData ? offCost : null;
+    const peakCost = !hasData ? null : peakAmount;
     let mdi: number | null = null;
     let fixed: number | null = null;
-    for (const seg of monthSegments(s, e)) {
-      if (t.mdiRatePerKw !== null) {
-        const kw = i.peaks.get(seg.monthStart) ?? null;
-        if (kw === null) missingPeak = true;
-        else mdi = (mdi ?? 0) + kw * t.mdiRatePerKw * seg.frac;
+    for (const month of monthSegments(s, e)) {
+      // a month that straddles a version start is split there; each part uses the rates of its version and
+      // carries its share of the month (one version = one part = the same arithmetic as before versions)
+      for (const seg of splitAtVersions(month)) {
+        const t = tariffAt(slices, seg.s).tariff;
+        if (t.mdiRatePerKw !== null) {
+          const kw = i.peaks.get(seg.monthStart) ?? null;
+          if (kw === null) missingPeak = true;
+          else mdi = (mdi ?? 0) + kw * t.mdiRatePerKw * seg.frac;
+        }
+        if (t.fixedChargePerMonth !== null) fixed = (fixed ?? 0) + t.fixedChargePerMonth * seg.frac;
       }
-      if (t.fixedChargePerMonth !== null) fixed = (fixed ?? 0) + t.fixedChargePerMonth * seg.frac;
     }
     const r = {
       offpeak: offpeak === null ? null : round2(offpeak),

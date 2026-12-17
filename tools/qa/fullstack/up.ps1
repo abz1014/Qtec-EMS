@@ -268,9 +268,10 @@ ALTER ROLE $($script:RoUser) SET default_transaction_read_only = on;
     if ($cur -ne $db) { throw "connected to '$cur', expected '$db'; refusing to seed" }
     $null = Invoke-Psql -Db $db -Extra @('-c', @"
 DELETE FROM app.system_setting WHERE key = 'tariff_doc';
+DO `$`$ BEGIN IF to_regclass('app.tariff_version') IS NOT NULL THEN DELETE FROM app.tariff_version; END IF; END `$`$;
 UPDATE app.library_item SET deleted_at = now() WHERE scope = 'private' AND kind IN ('alarm_view', 'trend') AND deleted_at IS NULL;
 "@)
-    Write-Step 'tariff_doc removed, private alarm_view/trend items soft-deleted'
+    Write-Step 'tariff_doc and tariff versions removed, private alarm_view/trend items soft-deleted'
     $dbUrl = "postgres://$($script:PgUser)@$($script:PgHost):$($script:PgPort)/${db}?sslmode=disable"   # no password: libpq reads PGPASSWORD
     $env:DATABASE_URL = $dbUrl
     $apiDir = Join-Path $StackDir 'apps\api'
