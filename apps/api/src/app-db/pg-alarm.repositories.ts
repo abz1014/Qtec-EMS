@@ -715,7 +715,8 @@ export class PgIncidentRepository implements IncidentRepository {
     const id = i.id ?? randomUUID();
     await this.db.execute(
       `INSERT INTO incident (id, site_id, signature, category, title, started_at, max_priority, alarm_count, device_count)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0)
+       ON CONFLICT (id) DO NOTHING`, // a retry after a timeout finds the row it already wrote
       [id, i.siteId, i.signature, i.category, i.title, i.startedAt, i.maxPriority],
     );
     return (await this.getRecord(id)) as IncidentRecord;
