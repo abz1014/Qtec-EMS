@@ -56,6 +56,12 @@ export interface EnergyRecord {
   complete: boolean;
 }
 
+/** Energy of gaps over 7 days (in the tag's counter unit), by the end reading of the gap (C-2, owner answer 172). */
+export interface UnallocatedRecord {
+  tag_id: number;
+  energy: string;
+}
+
 export interface EventRecord {
   id: string;
   /** UTC with microsecond precision, so (time, id) cursors are exact. */
@@ -136,6 +142,13 @@ export abstract class HistoryRepository {
     maxPoints: TrendQuery['maxPoints'],
   ): Promise<TrendRecord[]>;
   abstract energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]>;
+  /**
+   * Energy of gaps longer than 7 days whose end reading lies in [from, to), per tag: in no energy bucket (migration
+   * 0021, C-2). Engines without the table return nothing.
+   */
+  unallocated(_tagIds: number[], _from: Date, _to: Date): Promise<UnallocatedRecord[]> {
+    return Promise.resolve([]);
+  }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.
    * Restricted to one device when deviceId is given. Tags without a recent row are absent.

@@ -1,5 +1,11 @@
 import {
+  GAP_MDI_NOTE,
+  GAP_OVER_24H_WARNING,
+  GAP_WARNING_MINUTES,
   buildCoverage,
+  estimatedEnergyNote,
+  formatGapDuration,
+  unallocatedNote,
   hasMissing,
   makeNodeLayout,
   type HierarchyKind,
@@ -226,6 +232,14 @@ export function EnergyPage() {
   const rootNode = tree?.root;
   const grandTotal = allSelected && rootNode ? rootNode.total : (model?.total ?? null);
   const unmetered = allSelected && rootNode ? rootNode.unmeteredTotal : null;
+  // gaps over 7 days are in no bucket and not in the total: shown as their own line (owner answer 172)
+  const unallocated =
+    allSelected && rootNode
+      ? (rootNode.unallocated ?? 0)
+      : selected.reduce(
+          (a, m) => a + (node.data?.devices.find((d) => d.deviceId === m.id)?.unallocated ?? 0),
+          0,
+        );
   // B-2: which meters have no data. All meters shown: what the API says (with the reason). A chosen subset: the
   // chosen meters that have no data (the reason is borrowed from the API's list by meter when it has one).
   const nodeDevice = new Map((node.data?.nodes ?? []).map((n) => [n.nodeId, n.deviceId] as const));
@@ -494,6 +508,11 @@ export function EnergyPage() {
                   }
                 />
                 <CoverageNote coverage={totalCoverage} className="mt-1 text-[11px] text-muted" />
+                {unallocated > 0 && (
+                  <div className="mt-1 text-[11px] text-muted">
+                    {unallocatedNote(unallocated, info.unit)}
+                  </div>
+                )}
                 {model.partialBuckets > 0 && (
                   <div className="mt-1 text-[11px] text-muted">
                     Includes {model.partialBuckets} partial{' '}
@@ -539,6 +558,13 @@ export function EnergyPage() {
                 {model.flaggedBuckets} {model.flaggedBuckets === 1 ? 'period has' : 'periods have'}{' '}
                 a communication gap or a meter counter reset. Resets are flagged and excluded, so
                 they never show as a spike.
+                {model.gapMinutes > 0 && (
+                  <>
+                    {' '}
+                    {estimatedEnergyNote(model.gapMinutes)}. {GAP_MDI_NOTE}.
+                    {model.longestGapMinutes > GAP_WARNING_MINUTES && <> {GAP_OVER_24H_WARNING}.</>}
+                  </>
+                )}
               </p>
             )}
             <p className="mt-1 text-xs text-muted">
@@ -575,7 +601,7 @@ export function EnergyPage() {
                     const pk = fmtEnergy(m.peak?.value ?? null, info.unit);
                     const issues: string[] = [];
                     if (m.partialBuckets) issues.push(`${m.partialBuckets} partial`);
-                    if (m.gapBuckets) issues.push(`${m.gapBuckets} gap`);
+                    if (m.gapMinutes) issues.push(`${formatGapDuration(m.gapMinutes)} estimated`);
                     if (m.resetBuckets) issues.push(`${m.resetBuckets} reset`);
                     return (
                       <tr key={m.id} className="border-t border-[var(--hairline-soft)]">

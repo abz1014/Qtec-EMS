@@ -4,6 +4,8 @@ import {
   hasMissing,
   startOfSiteDay,
   toSiteIso,
+  unallocatedNote,
+  unallocatedOfEnergy,
   type Energy,
   type MeterCoverage,
 } from '@qtech-ems/contracts';
@@ -82,6 +84,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id) })),
     );
     const coverage: MeterCoverage | null = hasMissing(cov) ? cov : null;
+    const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day));
     const ey = proratedTotal(sumOf(yesterday.data, day - DAY), day - DAY, now - DAY);
     // live power: the meters that report are added up; the ones that do not are named in a note (OD-11)
@@ -118,7 +121,18 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       (demand.data?.series ?? []).filter((s) => !s.error).map((s) => s.points),
       day,
     );
-    return { hours, kwh, coverage, liveCoverage, ey, kw, pf, peak, pfAvg: pfOfEnergy(kwh, kvarh) };
+    return {
+      hours,
+      kwh,
+      unalloc,
+      coverage,
+      liveCoverage,
+      ey,
+      kw,
+      pf,
+      peak,
+      pfAvg: pfOfEnergy(kwh, kvarh),
+    };
   }, [today.data, yesterday.data, react.data, demand.data, live.data, ids, day, now, names]);
 
   const mdi = settings.data?.contractMdiKw ?? null;
@@ -132,6 +146,9 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           rows: [
             ['Live demand', model.kw === null ? null : +model.kw.toFixed(1), 'kW'],
             ['Energy today', model.kwh === null ? null : Math.round(model.kwh), 'kWh'],
+            ...(model.unalloc > 0
+              ? [['Unallocated energy (gaps over 7 days)', Math.round(model.unalloc), 'kWh']]
+              : []),
             ['Peak today', model.peak ? Math.round(model.peak.v) : null, 'kW'],
             ['Peak time', model.peak ? clock(model.peak.at) : null, ''],
             ['Contract MDI', mdi ?? null, 'kW'],
@@ -181,6 +198,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           {delta === null
             ? 'No yesterday figure to compare'
             : `${delta >= 0 ? '+' : ''}${fmtNumber(delta, 1)} % vs yesterday at the same time`}
+          {model.unalloc > 0 && <div>{unallocatedNote(model.unalloc, 'kWh')}</div>}
         </div>
       </div>
       <div className="op-tile">

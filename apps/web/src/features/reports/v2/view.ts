@@ -1,4 +1,4 @@
-import type { EnergyUsageReportDoc, ReportModel } from '@qtech-ems/contracts';
+import { unallocatedNote, type EnergyUsageReportDoc, type ReportModel } from '@qtech-ems/contracts';
 import { siteDate } from '@/design/gadget/periodText';
 import { sitePartsOf } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
@@ -151,9 +151,15 @@ export function energyView(
     null,
   );
   const unitWord = grain;
+  const unalloc = doc.sources.reduce((a, s) => a + (s.unallocated ?? 0), 0);
   const factor = factorKgPerKwh ?? doc.emissionFactorKgPerKwh ?? null;
   const kpis: ReportKpi[] = [
-    { l: 'Total energy', v: kwhText(total), u: 'kWh' },
+    {
+      l: 'Total energy',
+      v: kwhText(total),
+      u: 'kWh',
+      ...(unalloc > 0 ? { n: unallocatedNote(unalloc, 'kWh') } : {}),
+    },
     {
       l: `Average per ${unitWord}`,
       v: kwhText(total !== null && bins.length ? total / bins.length : total === null ? null : 0),
