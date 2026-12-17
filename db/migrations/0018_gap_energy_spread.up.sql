@@ -14,12 +14,20 @@
 -- they sum status 0,1,3 energy and count status 1 rows, so n_gap is now the number of estimated minutes and an hour
 -- or day with n_gap > 0 contains estimated energy ("labelled estimated": status 1 IS the estimated mark).
 --
--- NOT decided by OD-03, so today's behaviour is kept (and listed for the owner):
---   * a gap whose counter wrapped (status 3 rollover) or went backwards (status 2 reset) is not spread;
---   * there is no maximum gap length;
+-- Owner answers of 2026-12-17 (172, 178, 173, 203):
+--   * gap length = last good reading to the next good reading (times, not slots):
+--       up to and including 24 h ....... spread evenly;
+--       over 24 h, up to and including 7 days ... spread (the screens and reports add a visible warning);
+--       over 7 days ........ NOT spread: the energy goes into no minute, hour or day bucket. It is stored in table
+--                            energy_unallocated (option "b": a separate table, so every existing bucket sum and rollup is
+--                            untouched) and only the period-total readers (ems_energy_unallocated) see it.
+--   * a gap in which the counter did not move (difference 0) is a measured zero (plant off): one status 0 row per
+--     minute, not estimated, whatever its length;
+--   * a gap whose counter wrapped (status 3 rollover) or went backwards (status 2 reset) is not spread and keeps
+--     today's behaviour (reset: no energy; no review queue here, plan item C-1 owns that);
 --   * history is not rewritten: only intervals whose end reading is at or after ems_gap_spread_setting.effective_from
 --     (set to the time of this migration) are spread. The daily 8-day job therefore leaves older gaps as they are.
---     Moving effective_from back and re-running ems_compute_energy over a range recomputes that range.
+--     Recalculating the current and previous billing period needs billing periods (plan item F-4) and is not built.
 --   * enabled = false gives exactly today's single-row behaviour from the next run. Rows that were already spread are
 --     collapsed back into the single row whenever a run covers the gap, including a run whose window starts inside the
 --     gap: every run deletes the rows that lie strictly inside the span of a row it writes (see "stale spread rows").
@@ -31,6 +39,32 @@ CREATE TABLE ems_gap_spread_setting (
 INSERT INTO ems_gap_spread_setting DEFAULT VALUES;
 COMMENT ON TABLE ems_gap_spread_setting IS
 'One row. enabled = false: gaps stay one row in the slot of the last good reading (the behaviour before 0018). effective_from: only gaps whose end reading is at or after it are spread; older history is left as it is until the owner decides to recompute it (C-2, OD-03).';
+
+-- Gaps over 7 days (172). One row per gap, keyed by the last good reading before it. The energy is the counter after
+-- minus the counter before and is in no energy_1m row, so no energy_1h / energy_1d bucket contains it.
+CREATE TABLE energy_unallocated (
+  tag_id       integer NOT NULL REFERENCES tag(id),
+  prev_time    timestamptz NOT NULL,
+  cur_time     timestamptz NOT NULL,
+  prev_value   numeric(20,0),
+  cur_value    numeric(20,0),
+  delta        numeric(20,0) NOT NULL CHECK (delta > 0),
+  span_minutes integer NOT NULL,
+  PRIMARY KEY (tag_id, prev_time)
+);
+CREATE INDEX energy_unallocated_cur_idx ON energy_unallocated (tag_id, cur_time);
+COMMENT ON TABLE energy_unallocated IS
+'Energy of gaps longer than 7 days (counter after minus counter before), kept out of every minute, hour and day bucket (C-2, owner answer 172). Read only by ems_energy_unallocated for the period totals; a gap counts in the period that holds its end reading.';
+
+-- Unallocated energy per tag whose gap ends inside [p_from, p_to). A gap appears in exactly one of consecutive periods.
+CREATE FUNCTION ems_energy_unallocated(p_tag_ids integer[], p_from timestamptz, p_to timestamptz)
+RETURNS TABLE (tag_id integer, energy numeric)
+LANGUAGE sql STABLE AS $$
+  SELECT u.tag_id, sum(u.delta)
+    FROM energy_unallocated u
+   WHERE u.tag_id = ANY (p_tag_ids) AND u.cur_time >= p_from AND u.cur_time < p_to
+   GROUP BY u.tag_id
+$$;
 
 CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)
 RETURNS integer
@@ -119,15 +153,19 @@ BEGIN
   -- every interval that is not a plain gap (and every gap when spreading is off or the gap ends before effective_from)
   SELECT b.bucket, b.tag_id, b.delta, b.span_minutes, b.status, b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
-   WHERE NOT (v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff)
+   WHERE NOT (v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
+              AND (b.delta = 0 OR b.cur_time - b.prev_time <= INTERVAL '7 days'))
   UNION ALL
-  -- a plain gap: one row per gap minute, whole units that add up to the counter difference
+  -- a plain gap of up to 7 days (or of any length with no energy): one row per gap minute, whole units that add up to
+  -- the counter difference. A difference of 0 is a measured zero (status 0), not an estimate.
   SELECT b.bucket + g.k * INTERVAL '1 minute', b.tag_id,
          div((g.k + 1) * b.delta, b.span_minutes) - div(g.k * b.delta, b.span_minutes),
-         1, b.status, b.prev_value, b.cur_value, b.prev_time, b.cur_time
+         1, CASE WHEN b.delta = 0 THEN 0 ELSE b.status END::smallint,
+         b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
    CROSS JOIN LATERAL generate_series(0, b.span_minutes - 1) AS g(k)
-   WHERE v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff;
+   WHERE v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
+     AND (b.delta = 0 OR b.cur_time - b.prev_time <= INTERVAL '7 days');
 
   -- drop every interval owned by this run (see header), for all tags
   DELETE FROM energy_1m e
@@ -142,11 +180,30 @@ BEGIN
   -- DELETE ... USING _ems_calc has no constant bounds, would decompress every compressed energy_1m row, and would hit
   -- timescaledb.max_tuples_decompressed_per_dml_transaction in every run. No row is multi-minute in a normal run, so
   -- nothing is deleted then.
-  FOR v_r IN SELECT c.tag_id AS tag_id, c.bucket AS b0, c.bucket + c.span_minutes * INTERVAL '1 minute' AS b1
+  -- gaps over 7 days (_ems_calc holds them as single rows at this point): kept in energy_unallocated, in no bucket
+  DELETE FROM energy_unallocated u
+   WHERE (u.prev_time >= v_from AND u.cur_time < p_to)
+      OR EXISTS (SELECT 1 FROM _ems_calc c WHERE c.tag_id = u.tag_id AND c.prev_time = u.prev_time);
+  INSERT INTO energy_unallocated (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes)
+  SELECT c.tag_id, c.prev_time, c.cur_time, c.prev_value, c.cur_value, c.delta, c.span_minutes
+    FROM _ems_calc c
+   WHERE v_on AND c.status = 1 AND c.span_minutes > 1 AND c.cur_time >= v_eff
+     AND c.delta > 0 AND c.cur_time - c.prev_time > INTERVAL '7 days';
+
+  FOR v_r IN SELECT c.tag_id AS tag_id, c.bucket AS b0, c.bucket + c.span_minutes * INTERVAL '1 minute' AS b1,
+                    (v_on AND c.status = 1 AND c.cur_time >= v_eff AND c.delta > 0
+                     AND c.cur_time - c.prev_time > INTERVAL '7 days') AS unalloc
                FROM _ems_calc c WHERE c.span_minutes > 1 LOOP
-    DELETE FROM energy_1m e
-     WHERE e.tag_id = v_r.tag_id AND e.bucket > v_r.b0 AND e.bucket < v_r.b1;
+    -- an unallocated gap has no row at all (the first minute included); the others keep their first row
+    IF v_r.unalloc THEN
+      DELETE FROM energy_1m e WHERE e.tag_id = v_r.tag_id AND e.bucket >= v_r.b0 AND e.bucket < v_r.b1;
+    ELSE
+      DELETE FROM energy_1m e WHERE e.tag_id = v_r.tag_id AND e.bucket > v_r.b0 AND e.bucket < v_r.b1;
+    END IF;
   END LOOP;
+  DELETE FROM _ems_calc c
+   WHERE v_on AND c.status = 1 AND c.span_minutes > 1 AND c.cur_time >= v_eff
+     AND c.delta > 0 AND c.cur_time - c.prev_time > INTERVAL '7 days';
 
   INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status,
                          prev_value, cur_value, prev_time, cur_time)

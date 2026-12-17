@@ -539,6 +539,15 @@ export function EnergyPage() {
                 {model.flaggedBuckets} {model.flaggedBuckets === 1 ? 'period has' : 'periods have'}{' '}
                 a communication gap or a meter counter reset. Resets are flagged and excluded, so
                 they never show as a spike.
+                {model.gapMinutes > 0 && (
+                  <>
+                    {' '}
+                    {estimatedEnergyNote(model.gapMinutes)}.
+                    {model.longestGapMinutes > GAP_WARNING_MINUTES && (
+                      <> {GAP_OVER_24H_WARNING}.</>
+                    )}
+                  </>
+                )}
               </p>
             )}
             <p className="mt-1 text-xs text-muted">
@@ -575,7 +584,7 @@ export function EnergyPage() {
                     const pk = fmtEnergy(m.peak?.value ?? null, info.unit);
                     const issues: string[] = [];
                     if (m.partialBuckets) issues.push(`${m.partialBuckets} partial`);
-                    if (m.gapBuckets) issues.push(`${m.gapBuckets} gap`);
+                    if (m.gapMinutes) issues.push(`${formatGapDuration(m.gapMinutes)} estimated`);
                     if (m.resetBuckets) issues.push(`${m.resetBuckets} reset`);
                     return (
                       <tr key={m.id} className="border-t border-[var(--hairline-soft)]">

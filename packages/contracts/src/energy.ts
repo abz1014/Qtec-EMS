@@ -146,3 +146,65 @@ export function counterToK(unit: string | null | undefined, value: number): numb
 export function counterToKwh(unit: string | null | undefined, value: number): number | null {
   return counterKwhFactor(unit) === null ? null : counterToK(unit, value);
 }
+
+/* ---------- estimated gap energy (C-2, OD-03, owner answer 171) ---------- */
+
+/** Longer than this, a gap gets a visible warning next to the "estimated energy" note. */
+export const GAP_WARNING_MINUTES = 24 * 60;
+
+/** Minutes as "3 h 10 min", "10 min" or "2 h" (never days: a gap of 26 hours reads "26 h"). */
+export function formatGapDuration(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (h === 0) return `${r} min`;
+  return r === 0 ? `${h} h` : `${h} h ${r} min`;
+}
+
+/** The note that replaces "energy during the gap is not estimated". */
+export function estimatedEnergyNote(minutes: number): string {
+  return `Includes ${formatGapDuration(minutes)} of estimated energy (from meter counter)`;
+}
+
+/** The extra sentence next to the note when a gap is longer than 24 hours. */
+export const GAP_OVER_24H_WARNING =
+  "Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use";
+
+/**
+ * Estimated minutes of a series of consecutive buckets (`gapMinutes` = the `nGap` of the bucket, which counts
+ * estimated minutes since migration 0018) and the longest run of consecutive buckets with estimated minutes. A run
+ * goes on across a bucket only when the bucket before it is fully estimated (or is the first of the run), so two
+ * separate gaps in neighbouring buckets are not joined. `inLong[i]` is true when bucket i belongs to a run over
+ * GAP_WARNING_MINUTES. At coarse grains (day, month) the run length is an approximation of the gap length.
+ */
+export function gapStats(buckets: readonly { gapMinutes: number; expectedMinutes: number }[]): {
+  total: number;
+  longest: number;
+  inLong: boolean[];
+} {
+  const inLong: boolean[] = buckets.map(() => false);
+  let total = 0;
+  let longest = 0;
+  let run: number[] = [];
+  const close = () => {
+    const sum = run.reduce((a, i) => a + buckets[i]!.gapMinutes, 0);
+    if (sum > longest) longest = sum;
+    if (sum > GAP_WARNING_MINUTES) for (const i of run) inLong[i] = true;
+    run = [];
+  };
+  buckets.forEach((b, i) => {
+    if (b.gapMinutes <= 0) {
+      close();
+      return;
+    }
+    total += b.gapMinutes;
+    if (run.length > 0) {
+      const prev = buckets[run[run.length - 1]!]!;
+      const prevFull = prev.gapMinutes >= prev.expectedMinutes;
+      if (!prevFull && run.length > 1) close();
+    }
+    run.push(i);
+  });
+  close();
+  return { total, longest, inLong };
+}

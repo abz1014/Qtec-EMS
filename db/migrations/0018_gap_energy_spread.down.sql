@@ -27,6 +27,15 @@ BEGIN
   END LOOP;
 END $$;
 
+-- gaps over 7 days go back to the single row at the minute of the last good reading (the behaviour before 0018)
+INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status, prev_value, cur_value, prev_time, cur_time)
+SELECT time_bucket('1 minute', u.prev_time), u.tag_id, u.delta, u.span_minutes, 1, u.prev_value, u.cur_value, u.prev_time, u.cur_time
+  FROM energy_unallocated u
+ON CONFLICT (tag_id, bucket) DO NOTHING;
+DROP FUNCTION ems_energy_unallocated(integer[], timestamptz, timestamptz);
+DROP TABLE energy_unallocated;
+-- Measured zero rows of gaps with no energy (status 0, span 1) stay: they carry no energy and the old function
+-- writes the single row when it next runs over the range.
 DROP TABLE ems_gap_spread_setting;
 
 CREATE OR REPLACE FUNCTION ems_compute_energy(p_from timestamptz, p_to timestamptz)

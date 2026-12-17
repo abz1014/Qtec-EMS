@@ -29,6 +29,10 @@ export const ReportSourceSchema = /* @__PURE__ */ z.object({
   complete: /* @__PURE__ */ z.boolean(),
   partialBuckets: /* @__PURE__ */ z.number().int().min(0),
   gapBuckets: /* @__PURE__ */ z.number().int().min(0),
+  /** Estimated (gap) minutes in the period: per period the most any meter of the source had; absent when none. */
+  gapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
+  /** Longest run of periods with estimated minutes, in minutes; absent when none. */
+  longestGapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
   resetBuckets: /* @__PURE__ */ z.number().int().min(0),
   missingBuckets: /* @__PURE__ */ z.number().int().min(0),
 });
