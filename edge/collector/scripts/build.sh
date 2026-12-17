@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Cross-builds the collector (windows/amd64, linux/amd64, linux/arm64) and the
-# emssim simulator (windows/amd64) into dist/.
+# emssim simulator and the apihost API service wrapper (windows/amd64) into dist/.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -13,7 +13,7 @@ version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 ldflags="-s -w -X main.version=${version}"
 mkdir -p dist
 export CGO_ENABLED=0
-for target in collector:windows/amd64 collector:linux/amd64 collector:linux/arm64 emssim:windows/amd64; do
+for target in collector:windows/amd64 collector:linux/amd64 collector:linux/arm64 emssim:windows/amd64 apihost:windows/amd64; do
   cmd=${target%%:*}
   plat=${target#*:}
   os=${plat%/*}

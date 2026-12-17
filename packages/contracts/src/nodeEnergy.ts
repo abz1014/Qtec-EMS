@@ -20,7 +20,18 @@ export interface NodeAmount {
   total: number | null;
   complete: boolean;
   childrenTotal: number | null;
+  /** null when the node has no Total meter, or when the Total or any child meter has no data (never inflated). */
   unmeteredTotal: number | null;
+  /** The meter nodes the total is made of, and which of them have no data (retired ones are never listed). */
+  coverage: NodeCoverageIds;
+  /** The meter nodes behind the "unmetered" figure (Total meter and every child); null without a Total meter. */
+  unmeteredCoverage: NodeCoverageIds | null;
+}
+
+/** Meter NODE ids: `expected` are the live ones a total is made of, `missing` those among them without data. */
+export interface NodeCoverageIds {
+  expected: string[];
+  missing: string[];
 }
 
 /**
@@ -243,8 +254,23 @@ export function planNodeEnergy(
   };
   const measuredSum = (leaves: readonly NodeLike[]) => {
     const measured = leaves.map(visit).filter((o) => o.basis !== "unmeasured");
-    return { ...sum(measured), count: measured.length };
+    return {
+      ...sum(measured),
+      count: measured.length,
+      coverage: union(measured.map((m) => m.coverage)),
+    };
   };
+  const union = (list: readonly NodeCoverageIds[]): NodeCoverageIds => ({
+    expected: [...new Set(list.flatMap((c) => c.expected))],
+    missing: [...new Set(list.flatMap((c) => c.missing))],
+  });
+  const NONE: NodeCoverageIds = { expected: [], missing: [] };
+  /** The remainder is only valid when nothing behind it is missing. */
+  const remainder = (
+    t: number | null,
+    c: number | null,
+    cov: NodeCoverageIds,
+  ): number | null => (cov.missing.length > 0 || t === null || c === null ? null : t - c);
 
   function visit(n: NodeLike): NodeAmount {
     const done = out.get(n.id);
@@ -252,12 +278,18 @@ export function planNodeEnergy(
     let res: NodeAmount;
     if (n.kind === "meter") {
       const a = n.deviceId ? amountOf(n.deviceId) : undefined;
+      const retiredHere = n.deviceId !== null && !!opts.retired?.has(n.deviceId);
+      const has = (a?.total ?? null) !== null;
       res = {
         basis: "meter",
         total: a?.total ?? null,
         complete: a?.complete ?? false,
         childrenTotal: null,
         unmeteredTotal: null,
+        coverage: retiredHere
+          ? NONE
+          : { expected: [n.id], missing: has ? [] : [n.id] },
+        unmeteredCoverage: null,
       };
     } else if (isDiagram(n)) {
       res = {
@@ -266,6 +298,8 @@ export function planNodeEnergy(
         complete: false,
         childrenTotal: null,
         unmeteredTotal: null,
+        coverage: NONE,
+        unmeteredCoverage: null,
       };
     } else {
       const { ownTotal, flat, parts } = layoutOf(n.id);
@@ -278,19 +312,29 @@ export function planNodeEnergy(
           total: t.total,
           complete: t.complete,
           childrenTotal: children.total,
-          unmeteredTotal:
-            t.total !== null && children.total !== null
-              ? t.total - children.total
-              : null,
+          unmeteredTotal: remainder(
+            t.total,
+            children.total,
+            union([t.coverage, children.coverage]),
+          ),
+          coverage: t.coverage,
+          unmeteredCoverage: union([t.coverage, children.coverage]),
         };
       } else if (anyInc) {
         // one measure per supply/transformer branch: its incomer, or the sum of what is metered below it
         const shares: { total: number | null; complete: boolean }[] = [];
+        const shareCov: NodeCoverageIds[] = [];
         for (const p of parts) {
-          if (p.inc) shares.push(visit(p.inc));
-          else {
+          if (p.inc) {
+            const v = visit(p.inc);
+            shares.push(v);
+            shareCov.push(v.coverage);
+          } else {
             const m = measuredSum(p.leaves);
-            if (m.count > 0) shares.push(m);
+            if (m.count > 0) {
+              shares.push(m);
+              shareCov.push(m.coverage);
+            }
           }
         }
         const total = sum(shares);
@@ -300,10 +344,13 @@ export function planNodeEnergy(
           total: total.total,
           complete: total.complete,
           childrenTotal: children.total,
-          unmeteredTotal:
-            total.total !== null && children.total !== null
-              ? total.total - children.total
-              : null,
+          unmeteredTotal: remainder(
+            total.total,
+            children.total,
+            union([...shareCov, children.coverage]),
+          ),
+          coverage: union(shareCov),
+          unmeteredCoverage: union([...shareCov, children.coverage]),
         };
       } else {
         const children = measuredSum(parts.flatMap((p) => p.leaves));
@@ -313,6 +360,8 @@ export function planNodeEnergy(
           complete: children.count > 0 && children.complete,
           childrenTotal: null,
           unmeteredTotal: null,
+          coverage: children.coverage,
+          unmeteredCoverage: null,
         };
       }
     }

@@ -7,6 +7,8 @@ import type { AlarmV2Dto } from '@qtech-ems/contracts';
 import {
   AlarmEngineService,
   DEFAULT_QUEUE_LIMITS,
+  HEARTBEAT_KEY,
+  PENDING_KEY,
   MAX_EXTREME_HISTORY,
   QUEUE_HARD_CAP,
   QUEUE_STEP_CAP,
@@ -18,6 +20,7 @@ import { synthesizeLegacyDoc } from '../app-db/alarm.repositories';
 import { planW5Demand } from './w5-demand-retire';
 import { ScopeResolver } from './scope-resolver';
 import { systemRuleUuid } from './engine-map';
+import type { BucketRow } from './engine/catchup';
 
 /** Small queue limits for the ceiling tests (production: 100k jobs, 400k steps, 16 extremes). */
 const CAP = 20;
@@ -68,10 +71,12 @@ interface Fixture {
   published: { event: string; data: any }[];
   log: string[];
   instances: Record<string, jest.Mock>;
+  pendingValue: () => Record<string, unknown> | undefined;
   incidents: Record<string, jest.Mock>;
   hierarchyRepo: { getCurrent: jest.Mock; listSiteDevices: jest.Mock };
   saved: () => void;
   feed: (device: string, tag: string, v: number) => void;
+  device: (id: string, online: boolean) => void;
   provider: () => any;
   setRules: (r: unknown[]) => void;
   now: { t: number };
@@ -101,6 +106,24 @@ async function make(
     retired?: string[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
+    /** Catch-up (D-3): the stored sign of life of the previous run, and the 1-minute history of the gap. */
+    heartbeat?: number;
+    /** A catch-up window an earlier run left unfinished (`alarm_catchup_pending`). */
+    pending?: Record<string, unknown>;
+    /** Settings reads / the pending-window write fail (a database blip). */
+    failSettingsGet?: boolean;
+    failPendingPut?: boolean;
+    /** Alarm transitions the engine finds after the sign of life: `instances.history`. */
+    transitions?: (filter: { from?: Date; to?: Date }) => { time: Date }[];
+    history?: (from: number, to: number) => BucketRow[];
+    /** Rows `instances.list` returns (catch-up looks up the newest alarm activity and the rows stored in its window). */
+    listRows?: (filter: { startedFrom?: Date }) => unknown[];
+    /** Calls of the notifier hook: [priority, alarm id]. */
+    notified?: [string, string][];
+    /** Every `settings.put` call: [key, value]. */
+    puts?: [string, unknown][];
+    /** Every alarm the notifier hook received. */
+    notifiedDto?: AlarmV2Dto[];
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -135,9 +158,19 @@ async function make(
   ]) {
     mk(n, () => null);
   }
+  instances['history'] = jest.fn(async (q: { from?: Date; to?: Date }) => ({
+    items: (opts.transitions ? opts.transitions(q) : []).sort(
+      (a, b) => b.time.getTime() - a.time.getTime(),
+    ),
+    next: null,
+  }));
+  let pendingValue: Record<string, unknown> | undefined = opts.pending;
   instances['listActive'] = jest.fn(async () => opts.activeRows ?? []);
   instances['occurrenceCounts'] = jest.fn(async () => new Map());
-  instances['list'] = jest.fn(async () => ({ items: [], next: null }));
+  instances['list'] = jest.fn(async (_site: string, f: unknown) => ({
+    items: opts.listRows ? opts.listRows(f as { startedFrom?: Date }) : [],
+    next: null,
+  }));
   const incidents: Record<string, jest.Mock> = {
     listOpen: jest.fn(async () => opts.openIncidents ?? []),
     close: jest.fn(async (id: unknown) => uuidArg(id)),
@@ -189,12 +222,26 @@ async function make(
     instances as never,
     incidents as never,
     {
-      get: jest.fn(async (_site: string, key: string) =>
-        key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
+      get: jest.fn(async (_site: string, key: string) => {
+        if (opts.failSettingsGet && (key === HEARTBEAT_KEY || key === PENDING_KEY))
+          throw new Error('database blip');
+        return key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
-          : { v: 1 },
-      ),
-      put: jest.fn(),
+          : key === PENDING_KEY
+            ? pendingValue && Array.isArray(pendingValue['windows'])
+              ? { value: pendingValue }
+              : null
+            : key === HEARTBEAT_KEY
+              ? opts.heartbeat === undefined
+                ? null
+                : { value: { v: opts.heartbeat } }
+              : { v: 1 };
+      }),
+      put: jest.fn(async (_site: string, key: string, value: unknown) => {
+        if (key === PENDING_KEY && opts.failPendingPut) throw new Error('database blip');
+        opts.puts?.push([key, value]);
+        if (key === PENDING_KEY) pendingValue = value as Record<string, unknown>;
+      }),
     } as never,
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
@@ -208,6 +255,21 @@ async function make(
     } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
+    {
+      onPickup: (a: AlarmV2Dto) => {
+        log.push('notify');
+        opts.notified?.push([a.priority, a.id]);
+        opts.notifiedDto?.push(a);
+      },
+      onIncidentOpen: () => undefined,
+    } as never,
+    opts.history
+      ? ({
+          buckets: jest.fn(async (_pairs: unknown, from: Date, to: Date) =>
+            opts.history!(from.getTime(), to.getTime()),
+          ),
+        } as never)
+      : undefined,
   );
   host.now = () => now.t;
   host.retryBaseMs = 10;
@@ -222,7 +284,9 @@ async function make(
     instances,
     incidents,
     hierarchyRepo,
+    pendingValue: () => pendingValue,
     saved: () => savedListeners.forEach((l) => l()),
+    device: (id: string, online: boolean) => relayListener.onDevice(id, online),
     feed: (device, tag, v) =>
       relayListener.onValue(device, tag, { v, q: 0, t: new Date(now.t).toISOString() }),
     provider: () => provider(),
@@ -2081,5 +2145,1138 @@ describe('the converted W5 demand rule in the engine host (B2.6w)', () => {
       .filter((x) => x.ruleType === 'demand_mdi' && x.state.startsWith('active'));
     expect(active).toHaveLength(1);
     expect(active[0]!.ruleId).toBe(TARGET_ID);
+  });
+});
+
+describe('AlarmEngineService catch-up after a stop (D-3)', () => {
+  const M = 60_000;
+  const OPEN_ID = '22222222-2222-4222-8222-222222222222';
+  /** One minute of `v_an` on `m1` per entry of `byMinute` (key = minutes before the start, 10 = oldest). */
+  const history =
+    (byMinute: Record<number, number | null>, deviceId = 'm1') =>
+    (from: number, to: number): BucketRow[] =>
+      Object.entries(byMinute)
+        .map(([ago, avg]) => ({
+          bucketMs: T0 - Number(ago) * M,
+          deviceId,
+          tagKey: 'v_an',
+          avg,
+          quality: 0,
+        }))
+        .filter((r) => r.bucketMs >= from && r.bucketMs < to);
+  const openRow = (over: Record<string, unknown> = {}) => ({
+    id: OPEN_ID,
+    siteId: 's1',
+    ruleId: RULE_ID,
+    ruleRevision: 3,
+    kind: 'threshold',
+    level: 'hi',
+    category: 'power_quality',
+    deviceId: 'm1',
+    tagKey: 'v_an',
+    priority: 'high',
+    state: 'active',
+    ackState: 'active_unacked',
+    startedAt: new Date(T0 - 20 * M),
+    lastPickupAt: new Date(T0 - 20 * M),
+    lastPickupKey: new Date(T0 - 20 * M).toISOString(),
+    clearedAt: null,
+    lastValue: 130,
+    setpoint: 100,
+    unit: 'V',
+    direction: 'high',
+    detail: {},
+    extremeValue: 140,
+    extremeAt: new Date(T0 - 20 * M),
+    extremePhase: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    incidentId: null,
+    chattering: false,
+    revision: 5,
+    ...over,
+  });
+  const ROC_ID = '44444444-4444-4444-8444-444444444444';
+  const KEY = `${RULE_ID}|m1|hi`;
+  const userPickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.map((c) => c[0]).filter((i) => i.ruleId === RULE_ID);
+
+  it('does nothing without a stored sign of life (first start or upgrade)', async () => {
+    const f = await make({ history: history({ 5: 150, 4: 150 }) });
+    expect(f.host.lastCatchUp).toBeUndefined();
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+  });
+
+  it('raises a breach of the gap at its real start time, marks it, notifies once, and does not pick it up again', async () => {
+    const notified: [string, string][] = [];
+    // stopped 10 minutes ago; the value was over the setpoint from 4 minutes ago and still is
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 160, 2: 155, 1: 150 }),
+      notified,
+    });
+    expect(f.host.lastCatchUp).toMatchObject({ rules: 1, raised: 1, cleared: 0 });
+    await f.host.flush();
+    const pickups = userPickups(f);
+    expect(pickups).toHaveLength(1);
+    expect(pickups[0]!.at).toEqual(new Date(T0 - 4 * M));
+    expect(pickups[0]!.detail).toMatchObject({
+      ruleName: 'High volts',
+      foundOnCatchUp: true,
+      catchUpWindow: {
+        from: new Date(T0 - 10 * M).toISOString(),
+        to: new Date(T0).toISOString(),
+      },
+    });
+    expect(f.host.engine.snapshot(KEY)?.extremeValue).toBe(160);
+    expect(notified).toEqual([['high', pickups[0]!.id]]);
+    // the live engine continues the same occurrence: a live reading above the setpoint is not a second pick-up
+    await step(f, 'm1', 'v_an', 170);
+    await step(f, 'm1', 'v_an', 170);
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(notified).toHaveLength(1);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({
+      state: 'active_unacked',
+      occurrences: 1,
+    });
+    // and a later live pick-up is an ordinary one: no mark
+    await step(f, 'm1', 'v_an', 80);
+    await step(f, 'm1', 'v_an', 160);
+    await f.host.flush();
+    const later = userPickups(f);
+    expect(later).toHaveLength(2);
+    expect(later[1]!.detail).not.toHaveProperty('foundOnCatchUp');
+  });
+
+  it('a breach that ended during the gap is stored raised and cleared, with both real times, and not announced', async () => {
+    const notified: [string, string][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 8: 90, 7: 150, 6: 152, 5: 90, 4: 90, 3: 90 }),
+      notified,
+    });
+    expect(f.host.lastCatchUp).toMatchObject({ raised: 1, cleared: 1 });
+    await f.host.flush();
+    const [p] = userPickups(f);
+    expect(p!.at).toEqual(new Date(T0 - 7 * M));
+    const drop = f.instances['dropout']!.mock.calls.find((c) => c[0] === p!.id)!;
+    expect(drop[1]).toEqual(new Date(T0 - 5 * M));
+    expect(f.host.engine.snapshot(KEY)?.state).toBe('rtn_unacked');
+    expect(notified).toEqual([]);
+  });
+
+  it('an alarm open before the stop is continued: no second row, no second notification', async () => {
+    const notified: [string, string][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 9: 150, 8: 160, 7: 150, 3: 150 }),
+      activeRows: [openRow()],
+      notified,
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(notified).toEqual([]);
+    expect(f.host.liveOf(OPEN_ID)).toMatchObject({ occurrences: 1 });
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({
+      state: 'active_unacked',
+      startedAt: T0 - 20 * M,
+    });
+  });
+
+  it('clears an alarm that was open before the stop when it came back during the gap', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 9: 150, 8: 90, 7: 90, 3: 90 }),
+      activeRows: [openRow()],
+    });
+    await f.host.flush();
+    const drop = f.instances['dropout']!.mock.calls.find((c) => c[0] === OPEN_ID)!;
+    expect(drop[1]).toEqual(new Date(T0 - 8 * M));
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)?.state).toBe('rtn_unacked');
+  });
+
+  it('respects the cap: only the newest part of a long outage is replayed', async () => {
+    const reads: [number, number][] = [];
+    const f = await make({
+      heartbeat: T0 - 3 * 24 * 60 * M,
+      history: (from, to) => {
+        reads.push([from, to]);
+        return [];
+      },
+    });
+    const w = f.host.lastCatchUp!.window;
+    expect(w.toMs - w.fromMs).toBe(24 * 60 * M);
+    expect(w.truncated).toBe(true);
+    expect(Math.min(...reads.map((r) => r[0]))).toBe(T0 - 24 * 60 * M);
+    expect(Math.max(...reads.map((r) => r[1]))).toBe(T0);
+  });
+
+  it('lists what it cannot replay and skips it', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({}),
+      rules: [
+        ruleRec(),
+        {
+          ...ruleRec({ id: ROC_ID, kind: 'rate_of_change', name: 'ROC' }),
+          doc: {
+            schemaVersion: 1,
+            id: ROC_ID,
+            type: 'rate_of_change',
+            name: 'ROC',
+            enabled: true,
+            priority: 'high',
+            scope: { kind: 'all' },
+            delayOnS: 0,
+            delayOffS: 0,
+            tagKey: 'v_an',
+            delta: 5,
+            windowS: 60,
+            direction: 'both',
+          },
+        },
+      ],
+    });
+    expect(f.host.lastCatchUp!.skipped).toMatchObject({
+      rate_of_change: 1,
+      system: expect.any(Number),
+    });
+    expect(f.host.lastCatchUp!.rules).toBe(1);
+  });
+
+  it('a failed history read does not stop the engine from starting', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: () => {
+        throw new Error('db down');
+      },
+      noWait: true,
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await step(f, 'm1', 'v_an', 150);
+    expect(userFrames(f).map((x) => x.transition)).toEqual(['pickup']);
+  });
+
+  it('holds live readings while the replay runs, then applies them', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 5: 90 }),
+    });
+    expect(f.host.lastCatchUp).toBeDefined();
+    await step(f, 'm1', 'v_an', 150);
+    expect(userFrames(f).map((x) => x.transition)).toEqual(['pickup']);
+    // an ordinary live pick-up: not marked
+    await f.host.flush();
+    expect(userPickups(f)[0]!.detail).not.toHaveProperty('foundOnCatchUp');
+  });
+
+  it('an acknowledge and a shelve during the replay survive the hand-off (review A, item 1)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the history callback reads it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        if (fx && from < to && !fx.host.engine.snapshot(KEY)?.shelvedUntil) {
+          fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, 'seen', T0);
+          void fx.host.applyShelve(OPEN_ID, { by: 'Operator', actorId: null }, 30, 'noisy');
+        }
+        return history({ 9: 150, 3: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await f.host.flush();
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_acked' });
+    expect(f.host.engine.snapshot(KEY)?.shelvedUntil).toBeGreaterThan(T0);
+  });
+
+  it('a history read that fails half way and is retried gives no duplicate row (review A, item 2)', async () => {
+    let calls = 0;
+    const f = await make({
+      heartbeat: T0 - 3 * 60 * M,
+      noWait: true,
+      history: (from, to) => {
+        calls += 1;
+        // the second hour of the first attempt fails: the first hour has been read and replayed already
+        if (calls === 2) throw new Error('db blip');
+        return history({ 170: 150 })(from, to);
+      },
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await f.host.flush();
+    expect(calls).toBeGreaterThan(3);
+    expect(userPickups(f)).toHaveLength(1);
+    expect(userPickups(f)[0]!.at).toEqual(new Date(T0 - 170 * M));
+  });
+
+  const storedRow = (over: Record<string, unknown> = {}) => {
+    const startedAt = (over['startedAt'] as Date | undefined) ?? new Date(T0 - 4 * M);
+    return openRow({
+      state: 'cleared',
+      ackState: 'normal',
+      startedAt,
+      clearedAt: new Date(startedAt.getTime() + 30_000),
+      detail: { foundOnCatchUp: true },
+      ...over,
+    });
+  };
+
+  it('a pick-up an earlier catch-up already stored (same start) is not stored again, nor its incident', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [storedRow({ incidentId: '0f0f0f0f-0000-4000-8000-000000000001' })]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.lastCatchUp).toMatchObject({ raised: 0 });
+    expect(f.incidents['create']).not.toHaveBeenCalled();
+    expect(f.incidents['attach']).not.toHaveBeenCalled();
+  });
+
+  it('a stored row whose link to its incident was lost in a kill is linked on the repeat run, without a second row (H1)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      // the killed run stored the row (found on catch-up) and the incident opened, but the link never ran
+      listRows: (filter) => (filter.startedFrom ? [storedRow({ id: OPEN_ID })] : []),
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.incidents['attach']).toHaveBeenCalledWith(
+      expect.any(String),
+      OPEN_ID,
+      expect.anything(),
+    );
+    // the incident is opened by a call that is a no-op when it exists; its id is the same on every run
+    const incId = f.incidents['attach']!.mock.calls[0][0];
+    const g = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      listRows: (filter) => (filter.startedFrom ? [storedRow({ id: OPEN_ID })] : []),
+    });
+    await g.host.flush();
+    expect(g.incidents['attach']!.mock.calls[0][0]).toBe(incId);
+  });
+
+  it('an interrupted run with three members: all end up on one incident, ended when the replay says (review round 12)', async () => {
+    const hist = (from: number, to: number): BucketRow[] =>
+      ['m1', 'm2', 'm3'].flatMap((d) =>
+        history({ 6: 90, 5: 90, 4: 150, 3: 150, 2: 90, 1: 90 }, d)(from, to),
+      );
+    const devices = ['m1', 'm2', 'm3'];
+    const ids = {
+      m1: '11111111-1111-4111-8111-111111111111',
+      m2: '22222222-2222-4222-8222-222222222222',
+    };
+    // a clean run: what the incident is called and when it ends
+    const a = await make({ heartbeat: T0 - 10 * M, devices, history: hist });
+    await a.host.flush();
+    const incId = a.incidents['create']!.mock.calls[0][0].id as string;
+    const endOf = (f: typeof a) =>
+      f.incidents['close']!.mock.calls.filter((c) => c[0] === incId).map((c) =>
+        (c[1] as Date).getTime(),
+      );
+    expect(endOf(a).length).toBeGreaterThan(0);
+    // the killed run: m1 stored and linked, m2 stored without its link, m3 not stored; the incident was left open
+    // (the start-up defers closing an incident an interrupted catch-up opened)
+    const row = (d: 'm1' | 'm2', over: Record<string, unknown> = {}) =>
+      storedRow({
+        id: ids[d],
+        deviceId: d,
+        startedAt: new Date(T0 - 4 * M),
+        clearedAt: null,
+        state: 'active',
+        ackState: 'active_unacked',
+        ...over,
+      });
+    const b = await make({
+      heartbeat: T0 - 10 * M,
+      devices,
+      history: hist,
+      openIncidents: [{ id: incId }],
+      listRows: (filter) =>
+        filter.startedFrom ? [row('m1', { incidentId: incId }), row('m2')] : [],
+    });
+    await b.host.flush();
+    const attached = b.incidents['attach']!.mock.calls.map((c) => [c[0], c[1]]);
+    // m2 (stored, unlinked) and m3 (new row) both join the one incident; m1 already is on it
+    expect(attached.every(([inc]) => inc === incId)).toBe(true);
+    expect(attached.map(([, al]) => al)).toContain(ids.m2);
+    expect(attached).toHaveLength(2);
+    expect(userPickups(b)).toHaveLength(1);
+    // the end comes from the replay, once, not from the restart (no close at the start-up time)
+    expect(endOf(b)).toEqual(endOf(a));
+    expect(b.incidents['close']!.mock.calls.every((c) => c[0] === incId)).toBe(true);
+  });
+
+  it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {
+    const f = await make({
+      heartbeat: T0 - 12 * M,
+      history: history({ 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+      // live row from 11 minutes ago, cleared before the stop; no catch-up mark
+      listRows: (filter) =>
+        filter.startedFrom ? [storedRow({ startedAt: new Date(T0 - 11 * M), detail: {} })] : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+  });
+
+  it('after a kill in the middle of the apply, every occurrence is present exactly once (review round 3, item 5)', async () => {
+    const part = (device: string, byMinute: Record<number, number | null>) =>
+      history(byMinute, device);
+    const all = (from: number, to: number): BucketRow[] =>
+      ['m1', 'm2', 'm3'].flatMap((d, i) =>
+        part(d, { [20 - i]: 90, [10 - i]: 150, [5 - i]: 90 })(from, to),
+      );
+    const f = await make({
+      heartbeat: T0 - 25 * M,
+      devices: ['m1', 'm2', 'm3'],
+      history: all,
+      // m1 and m2 were stored by the killed run; m3's row never was
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [
+              storedRow({ deviceId: 'm1', startedAt: new Date(T0 - 10 * M) }),
+              storedRow({ deviceId: 'm2', startedAt: new Date(T0 - 9 * M) }),
+            ]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => [p.deviceId, p.at])).toEqual([['m3', new Date(T0 - 8 * M)]]);
+  });
+
+  it('a stop during phase 1 ends the start without hand-off or stop time; the next start replays the gap (review round 3, item 1)', async () => {
+    const puts: [string, unknown][] = [];
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      puts,
+      history: (from, to) => {
+        void fx?.host.onModuleDestroy();
+        return history({ 4: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(f.host.engine.snapshot(KEY)).toBeUndefined();
+    // restart on the same data: the gap is replayed
+    const g = await make({ heartbeat: T0 - 10 * M, history: history({ 4: 150 }) });
+    await g.host.flush();
+    expect(userPickups(g)).toHaveLength(1);
+  });
+
+  it('a stop during phase 2 keeps the stop time; the restart replays only what was not stored (review round 3, item 1)', async () => {
+    const puts: [string, unknown][] = [];
+    const two = history({ 11: 90, 9: 150, 8: 150, 6: 90, 5: 90, 4: 150, 3: 150, 2: 90 });
+    const f = await make({
+      heartbeat: T0 - 12 * M,
+      noWait: true,
+      puts,
+      history: two,
+    });
+    f.instances['pickup']!.mockImplementationOnce(async (i: { id: string }) => {
+      void f.host.onModuleDestroy();
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    const g = await make({
+      heartbeat: T0 - 12 * M,
+      history: two,
+      listRows: (filter) =>
+        filter.startedFrom ? [storedRow({ startedAt: new Date(T0 - 9 * M) })] : [],
+    });
+    await g.host.flush();
+    expect(userPickups(g).map((p) => p.at)).toEqual([new Date(T0 - 4 * M)]);
+  });
+
+  it('an alarm open at the stop, cleared by an interrupted catch-up, is not raised again by the repeat run (G2)', async () => {
+    // the first run stored the row 13:30..13:47 style: it began before the window and its clear was written;
+    // the breach in the history goes on, so a repeat run restoring from the DB sees a new pick-up at the window start
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 10: 150, 9: 150, 8: 150, 7: 150, 6: 90, 5: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [
+              storedRow({
+                startedAt: new Date(T0 - 30 * M),
+                clearedAt: new Date(T0 - 6 * M),
+                detail: {},
+              }),
+            ]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(0);
+    // a breach after the clear is a new occurrence
+    const g = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 10: 150, 9: 150, 6: 90, 5: 90, 4: 150, 3: 150, 2: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [
+              storedRow({
+                startedAt: new Date(T0 - 30 * M),
+                clearedAt: new Date(T0 - 6 * M),
+                detail: {},
+              }),
+            ]
+          : [],
+    });
+    await g.host.flush();
+    expect(userPickups(g).map((p) => p.at)).toEqual([new Date(T0 - 4 * M)]);
+  });
+
+  const windowsOf = (f: Fixture) =>
+    ((f.pendingValue()?.['windows'] as { from: number; to: number }[] | undefined) ?? []).map(
+      (w) => [w.from, w.to],
+    );
+
+  it('one dead letter keeps the window on record, the heartbeat keeps advancing, the next start replays only that window (review round 4, A)', async () => {
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      puts,
+      history: history({ 4: 150, 3: 150 }),
+    });
+    f.instances['pickup']!.mockImplementation(async () => {
+      throw new Error('disk full');
+    });
+    await f.host.ready;
+    expect(f.host.deadLettered()).toBeGreaterThan(0);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
+    // next start: the heartbeat moved on; only the window on record and the new gap are read
+    const calls: [number, number][] = [];
+    const g = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 10 * M, to: T0 - 5 * M }] },
+      history: (from, to) => {
+        calls.push([from, to]);
+        return history({})(from, to);
+      },
+    });
+    await g.host.flush();
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [from, to] of calls)
+      expect((from >= T0 - 10 * M && to <= T0 - 5 * M) || (from >= T0 - 1 * M && to <= T0)).toBe(
+        true,
+      );
+    expect(windowsOf(g)).toEqual([]);
+  });
+
+  it('a window on record keeps its start; a merged window is cut to the cap (review round 5, 3)', async () => {
+    const calls: [number, number][] = [];
+    const h = (from: number, to: number) => {
+      calls.push([from, to]);
+      return history({})(from, to);
+    };
+    await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 30 * 60 * M, to: T0 - 6 * 60 * M, truncated: true }] },
+      history: h,
+    });
+    expect(Math.min(...calls.map((c) => c[0]))).toBe(T0 - 30 * 60 * M);
+    calls.length = 0;
+    await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 40 * 60 * M, to: T0 - 6 * 60 * M }] },
+      history: h,
+    });
+    expect(Math.min(...calls.map((c) => c[0]))).toBe(T0 - 30 * 60 * M);
+  });
+
+  it('a failing window stays on record with the later gap; the heartbeat moves on (review round 5, 2)', async () => {
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 30 * M, to: T0 - 20 * M }] },
+      noWait: true,
+      puts,
+      history: (from, to) => {
+        if (from < T0 - 15 * M) throw new Error('history down');
+        return history({})(from, to);
+      },
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    // the later gap was replayed; only the failing window stays on record
+    expect(windowsOf(f)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
+  });
+
+  it('the sign of life does not move when the gap cannot be put on record (review round 5, 2)', async () => {
+    const puts: [string, unknown][] = [];
+    const a = await make({
+      heartbeat: T0 - 10 * M,
+      puts,
+      failPendingPut: true,
+      history: history({}),
+    });
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(a.host.lastCatchUp).toBeUndefined();
+    const b = await make({
+      heartbeat: T0 - 10 * M,
+      puts,
+      failSettingsGet: true,
+      history: history({}),
+    });
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY)).toEqual([]);
+    expect(b.host.lastCatchUp).toBeUndefined();
+  });
+
+  it('a stuck window does not hold the later gap; it stays on record over two starts (review round 6, 1)', async () => {
+    const bad = (from: number, to: number) => {
+      if (from < T0 - 15 * M) throw new Error('history down');
+      return history({ 3: 150, 2: 150 })(from, to);
+    };
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 30 * M, to: T0 - 20 * M }] },
+      noWait: true,
+      history: bad,
+    });
+    f.host.catchUpRetryMs = 0;
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+    expect(windowsOf(f)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
+    // a second start: the same window is still there, a new gap is replayed again
+    const g = await make({
+      heartbeat: T0 - 5 * M,
+      pending: f.pendingValue(),
+      noWait: true,
+      history: bad,
+    });
+    g.host.catchUpRetryMs = 0;
+    await g.host.ready;
+    await g.host.flush();
+    expect(userPickups(g)).toHaveLength(1);
+    expect(windowsOf(g)).toEqual([[T0 - 30 * M, T0 - 20 * M]]);
+  });
+
+  it('rows closed by the restore of a first start attempt never count as spans on the retry (review round 6, 3)', async () => {
+    const opts = {
+      heartbeat: T0 - 10 * M,
+      failSettingsGet: true,
+      history: history({ 10: 150, 9: 150, 8: 150, 7: 90 }),
+      listRows: (filter: { startedFrom?: Date }) =>
+        filter.startedFrom
+          ? [storedRow({ startedAt: new Date(T0 - 30 * M), clearedAt: new Date(T0), detail: {} })]
+          : [],
+    };
+    const f = await make(opts);
+    // the first attempt failed (settings unreadable); the retry comes later, with the clock moved on
+    opts.failSettingsGet = false;
+    f.now.t = T0 + 31_000;
+    f.host.ready = (f.host as any).start();
+    await f.host.ready;
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 10 * M)]);
+  });
+
+  it('an old window on record is replayed from nothing; the live row and the live engine are untouched (review round 7, 1)', async () => {
+    const liveRow = () => openRow({ startedAt: new Date(T0 - 30 * M) });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [liveRow()],
+      // normal in the old window; the live alarm goes on in the new gap
+      history: (from, to) =>
+        from < T0 - 100 * M
+          ? history({})(from, to)
+          : history({
+              10: 150,
+              9: 150,
+              8: 150,
+              7: 150,
+              6: 150,
+              5: 150,
+              4: 150,
+              3: 150,
+              2: 150,
+              1: 150,
+            })(from, to),
+    });
+    await f.host.flush();
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect(f.host.engine.snapshot(KEY)?.startedAt).toBe(T0 - 30 * M);
+    expect(windowsOf(f)).toEqual([]);
+  });
+
+  it('a repeat run after a stop in the apply: the catch-up row left open keeps its start and stays active (review round 9)', async () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const row = () =>
+      openRow({
+        id: C,
+        startedAt: new Date(T0 - 4 * M),
+        lastPickupAt: new Date(T0 - 4 * M),
+        detail: { foundOnCatchUp: true },
+      });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+      activeRows: [row()],
+      listRows: (filter) => (filter.startedFrom ? [row()] : []),
+      history: history({
+        10: 90,
+        9: 90,
+        8: 90,
+        7: 90,
+        6: 90,
+        5: 90,
+        4: 150,
+        3: 150,
+        2: 150,
+        1: 150,
+      }),
+    });
+    await f.host.flush();
+    expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === C)).toEqual([]);
+    expect(userPickups(f)).toHaveLength(0);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect(f.host.engine.snapshot(KEY)?.startedAt).toBe(T0 - 4 * M);
+  });
+
+  describe('a repeat run over a catch-up row the interrupted run left open (review round 10)', () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const run = async (hist: Record<number, number>) => {
+      const row = () =>
+        openRow({
+          id: C,
+          startedAt: new Date(T0 - 4 * M),
+          lastPickupAt: new Date(T0 - 4 * M),
+          detail: { foundOnCatchUp: true },
+        });
+      const f = await make({
+        heartbeat: T0 - 10 * M,
+        pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+        activeRows: [row()],
+        listRows: (filter) => (filter.startedFrom ? [row()] : []),
+        history: history(hist),
+      });
+      await f.host.flush();
+      return f;
+    };
+    const base = { 10: 90, 9: 90, 8: 90, 7: 90, 6: 90, 5: 90, 4: 150, 3: 150 };
+    const drops = (f: Fixture) =>
+      f.instances['dropout']!.mock.calls.map((c) => [c[0] as string, (c[1] as Date).getTime()]);
+
+    it('it clears later in the window: the clear is written on that row at its time, nothing stays open', async () => {
+      const f = await run({ ...base, 2: 90, 1: 90 });
+      expect(drops(f)).toEqual([[C, T0 - 2 * M]]);
+      expect(userPickups(f)).toHaveLength(0);
+      expect(f.host.engine.snapshot(KEY)?.state ?? 'normal').not.toMatch(/^active/);
+    });
+
+    it('it clears and comes back: that row is cleared, a new row starts at the return, the engine is on the new row', async () => {
+      const f = await run({ ...base, 2: 90, 1: 150 });
+      expect(drops(f)).toEqual([[C, T0 - 2 * M]]);
+      const picks = userPickups(f);
+      expect(picks.map((p) => p.at)).toEqual([new Date(T0 - 1 * M)]);
+      expect(picks[0]!.id).not.toBe(C);
+      expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+      expect((f.host as any).meta.get(KEY).id).toBe(picks[0]!.id);
+    });
+  });
+
+  it('an old window never adopts an open stored row the live engine tracks: DB and engine agree, an ack reaches it (review round 11)', async () => {
+    const C = '33333333-3333-4333-8333-333333333333';
+    const byMin: Record<number, number> = {};
+    for (let a = 300; a > 240; a--) byMin[a] = a > 280 ? 90 : a > 260 ? 150 : 90;
+    for (let a = 10; a >= 1; a--) byMin[a] = 150;
+    const row = () =>
+      openRow({
+        id: C,
+        startedAt: new Date(T0 - 280 * M),
+        lastPickupAt: new Date(T0 - 280 * M),
+        detail: { foundOnCatchUp: true },
+      });
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [row()],
+      listRows: (filter) => (filter.startedFrom ? [row()] : []),
+      history: history(byMin),
+    });
+    await f.host.flush();
+    // the row stays open in the database and in the engine; the old window wrote nothing for it
+    expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === C)).toEqual([]);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    expect((f.host as any).idToKey.get(C)).toBe(KEY);
+    expect((f.host as any).meta.get(KEY).id).toBe(C);
+    // an acknowledge by id reaches the engine
+    f.host.applyAck(C, { by: 'Operator', actorId: null }, 'seen', f.now.t);
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_acked' });
+  });
+
+  it('a restart in the same minute as a recorded window end, or a clock gone back, still treats it as old (review round 8, 1)', async () => {
+    const liveRow = () =>
+      openRow({ startedAt: new Date(T0 - 20_000), lastPickupAt: new Date(T0 - 20_000) });
+    for (const [hb, nowT] of [
+      [T0 + 30_000, T0 + 45_000],
+      [T0 + 30_000, T0 - 90_000],
+    ]) {
+      const f = await make({
+        heartbeat: hb,
+        pending: { windows: [{ from: T0 - 10 * M, to: T0 }] },
+        activeRows: [liveRow()],
+        noWait: true,
+        history: history({ 9: 90, 8: 90, 3: 90, 1: 90 }),
+      });
+      f.now.t = nowT;
+      await f.host.ready;
+      await f.host.flush();
+      expect(f.instances['dropout']!.mock.calls.filter((c) => c[0] === OPEN_ID)).toEqual([]);
+      expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked' });
+    }
+  });
+
+  it('an older window publishes no incident frame and leaves no meta behind, also when it fails (review round 8, 2, 3)', async () => {
+    const old = history({ 280: 150, 279: 150, 278: 90 });
+    const f = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    await f.host.flush();
+    expect(f.published.filter((p) => p.event === 'incident')).toEqual([]);
+    expect([...(f.host as any).meta.keys()].filter((k: string) => k.includes('#old'))).toEqual([]);
+    // an old window that fails after its rows were queued
+    const g = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      noWait: true,
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    g.instances['pickup']!.mockImplementation(async () => {
+      throw new Error('disk full');
+    });
+    await g.host.ready;
+    await g.host.flush();
+    expect(g.host.deadLettered()).toBeGreaterThan(0);
+    expect([...(g.host as any).meta.keys()].filter((k: string) => k.includes('#old'))).toEqual([]);
+    expect([...(g.host as any).idToKey.values()].filter((k: string) => k.includes('#old'))).toEqual(
+      [],
+    );
+  });
+
+  it('an old window stores its own occurrence under keys of its own, and skips one that is open now (review round 7, 1)', async () => {
+    const old = history({ 280: 150, 279: 150, 278: 90 });
+    const a = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({})(from, to)),
+    });
+    await a.host.flush();
+    expect(userPickups(a).map((p) => p.at)).toEqual([new Date(T0 - 280 * M)]);
+    expect(a.host.engine.snapshot(KEY)).toBeUndefined();
+    // the same occurrence while the alarm is open now: not merged into the live row
+    const b = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [{ from: T0 - 300 * M, to: T0 - 240 * M }] },
+      activeRows: [openRow({ startedAt: new Date(T0 - 30 * M) })],
+      history: (from, to) => (from < T0 - 100 * M ? old(from, to) : history({ 1: 150 })(from, to)),
+    });
+    await b.host.flush();
+    expect(userPickups(b)).toHaveLength(0);
+    expect(b.instances['dropout']).not.toHaveBeenCalled();
+  });
+
+  it('an alarm open at the stop that clears in the gap and breaches again is raised again (G3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      history: history({ 10: 150, 9: 150, 8: 90, 7: 90, 6: 150, 5: 150, 4: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom ? [openRow({ startedAt: new Date(T0 - 30 * M) })] : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 6 * M)]);
+  });
+
+  it('the same when the restore had closed the row (cleared at the start time) (G3)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 10: 150, 9: 150, 8: 90, 7: 90, 6: 150, 5: 150, 4: 90 }),
+      listRows: (filter) =>
+        filter.startedFrom
+          ? [storedRow({ startedAt: new Date(T0 - 30 * M), clearedAt: new Date(T0), detail: {} })]
+          : [],
+    });
+    await f.host.flush();
+    expect(userPickups(f).map((p) => p.at)).toEqual([new Date(T0 - 10 * M), new Date(T0 - 6 * M)]);
+  });
+
+  it('writes that cannot keep up hand over what was applied; a live breach then opens a fresh row (review round 5, 4)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: history({ 9: 150, 8: 90, 7: 90, 6: 150, 5: 90, 4: 90 }),
+    });
+    f.host.catchUpDrainMs = 50;
+    f.host.catchUpRetryMs = 0;
+    let n = 0;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string }) => {
+      n += 1;
+      if (n === 1) await new Promise((r) => setTimeout(r, 300));
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    const first = userPickups(f)[0].id;
+    await new Promise((r) => setTimeout(r, 400));
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm1', 'v_an', 150);
+    await f.host.flush();
+    const ids = userPickups(f).map((p) => p.id);
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    expect(ids[ids.length - 1]).not.toBe(first);
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
+  });
+
+  it('the stop time includes alarm activity just after the last sign of life, and no later (review round 4, B)', async () => {
+    const hb = T0 - 10 * M - 10_000;
+    const within = (at: number) => (q: { from?: Date; to?: Date }) =>
+      q.from && q.to && at >= q.from.getTime() && at <= q.to.getTime()
+        ? [{ time: new Date(at) }]
+        : [];
+    const a = await make({
+      heartbeat: hb,
+      history: history({}),
+      transitions: within(hb + 15_000),
+    });
+    expect(a.host.lastCatchUp?.window.fromMs).toBe(T0 - 9 * M);
+    const b = await make({
+      heartbeat: hb,
+      history: history({}),
+      transitions: within(hb + 90_000),
+    });
+    expect(b.host.lastCatchUp?.window.fromMs).toBe(T0 - 10 * M);
+  });
+
+  it('a database that is down does not hold the start: it hands over and keeps the window pending (review round 4, C)', async () => {
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      puts,
+      history: history({ 4: 150, 3: 150 }),
+    });
+    f.host.catchUpDrainMs = 50;
+    f.instances['pickup']!.mockImplementation(() => new Promise(() => undefined));
+    await f.host.ready;
+    expect(puts.filter(([k]) => k === HEARTBEAT_KEY).length).toBeGreaterThan(0);
+    expect(windowsOf(f)).toEqual([[T0 - 10 * M, T0]]);
+  });
+
+  it('an announcement a stopped run did not send goes out at the next start, then the window is cleared (review round 4, E)', async () => {
+    const notified: [string, string][] = [];
+    const f = await make({
+      heartbeat: T0 - 1 * M,
+      pending: { windows: [], notify: [OPEN_ID] },
+      activeRows: [openRow()],
+      history: history({}),
+      notified,
+    });
+    await f.host.flush();
+    expect(notified.map((n) => n[1])).toContain(OPEN_ID);
+    expect(windowsOf(f)).toEqual([]);
+    expect(f.pendingValue()?.['notify']).toBeUndefined();
+  });
+
+  it('the found alarm is announced after its rows are stored (review round 3, item 9)', async () => {
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 4: 150, 3: 150 }),
+      notified: [],
+      noWait: true,
+    });
+    f.instances['pickup']!.mockImplementationOnce(async (i: { id: string }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      f.log.push('stored');
+      return { kind: 'opened', alarm: { id: i.id } };
+    });
+    await f.host.ready;
+    expect(f.log.indexOf('stored')).toBeGreaterThan(-1);
+    expect(f.log.indexOf('stored')).toBeLessThan(f.log.indexOf('notify'));
+  });
+
+  it('an operator action during the replay is not marked as found on catch-up, and a found row keeps the mark in later frames (review round 3, items 4, 6)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        if (fx) fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, 'seen', T0);
+        return history({ 9: 150, 8: 90, 7: 90, 4: 150, 3: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    const frames = f.published.filter((p) => p.event === 'alarm').map((p) => p.data);
+    const ack = frames.find((x: any) => x.transition === 'ack' && x.alarm.id === OPEN_ID);
+    expect(ack).toBeDefined();
+    expect(ack.alarm.detail).not.toHaveProperty('foundOnCatchUp');
+    const found = frames.find((x: any) => x.transition === 'pickup' && x.alarm.ruleId === RULE_ID);
+    expect(found.alarm.detail).toMatchObject({ foundOnCatchUp: true });
+    // a later live frame of the found row (an acknowledge) still says so
+    fx.host.applyAck(found.alarm.id, { by: 'Operator', actorId: null }, null, T0);
+    const later = f.published
+      .filter((p) => p.event === 'alarm')
+      .map((p) => p.data)
+      .filter((x: any) => x.alarm.id === found.alarm.id && x.transition === 'ack');
+    expect(later[0].alarm.detail).toMatchObject({ foundOnCatchUp: true });
+  });
+
+  it('an acknowledge of the old row does not touch a newer occurrence the replay found (review round 3, item 6)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    let n = 0;
+    const f = await make({
+      heartbeat: T0 - 3 * 60 * M,
+      activeRows: [openRow()],
+      noWait: true,
+      history: (from, to) => {
+        n += 1;
+        // the third read: the replay has long left the old occurrence and raised a new one
+        if (fx && n === 3) fx.host.applyAck(OPEN_ID, { by: 'Operator', actorId: null }, null, T0);
+        return history({ 179: 150, 175: 90, 170: 90, 160: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    expect(f.host.engine.snapshot(KEY)).toMatchObject({ state: 'active_unacked', episode: 2 });
+  });
+
+  it('readings arriving during the replay are kept as the latest per tag only (review round 3, smaller)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the callbacks read it later
+    let fx: Fixture | undefined;
+    let size = -1;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (fx && size < 0) {
+          for (let i = 0; i < 50; i++) fx.feed('m1', 'v_an', 100 + i);
+          size = (fx.host as any).pendingLatest.size;
+        }
+        return history({})(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    expect(size).toBe(1);
+  });
+
+  it('a chattering rule over hours cannot overflow the write queue and lose rows (review A, item 4)', async () => {
+    const byMinute: Record<number, number> = {};
+    for (let a = 1; a <= 240; a++) byMinute[a] = a % 2 === 0 ? 150 : 90;
+    const f = await make({
+      heartbeat: T0 - 241 * M,
+      history: history(byMinute),
+      noWait: true,
+    });
+    Object.assign(f.host.limits, { hardCap: 20, stepCap: 60 });
+    await f.host.ready;
+    await f.host.flush();
+    expect(f.host.writeStats().dropped).toBe(0);
+    expect(userPickups(f)).toHaveLength(120);
+  });
+
+  it('a rule rebuild asked for during the replay waits for the hand-off (review A, item 5)', async () => {
+    // eslint-disable-next-line prefer-const -- assigned after `make` returns; the history callback reads it later
+    let fx: Fixture | undefined;
+    let during: Promise<void> | undefined;
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (fx && !during) {
+          fx.saved();
+          during = fx.host.requestRebuild();
+        }
+        return history({ 4: 150 })(from, to);
+      },
+    });
+    fx = f;
+    await f.host.ready;
+    await during;
+    await f.host.requestRebuild();
+    await f.host.flush();
+    expect(userPickups(f)).toHaveLength(1);
+  });
+
+  it('two occurrences of the same rule in one gap are two rows with their own times (review F1)', async () => {
+    const f = await make({
+      heartbeat: T0 - 12 * M,
+      // over the limit 9..7 minutes ago and again 4..3 minutes ago
+      history: history({
+        11: 90,
+        9: 150,
+        8: 150,
+        7: 150,
+        6: 90,
+        5: 90,
+        4: 150,
+        3: 150,
+        2: 90,
+        1: 90,
+      }),
+    });
+    await f.host.flush();
+    const [p1, p2] = userPickups(f);
+    expect(userPickups(f)).toHaveLength(2);
+    expect(p1!.at).toEqual(new Date(T0 - 9 * M));
+    expect(p2!.at).toEqual(new Date(T0 - 4 * M));
+    expect(p1!.id).not.toBe(p2!.id);
+    const drops = f.instances['dropout']!.mock.calls.filter((c) => [p1!.id, p2!.id].includes(c[0]));
+    expect(drops.map((c) => [c[0], c[1]])).toEqual([
+      [p1!.id, new Date(T0 - 6 * M)],
+      [p2!.id, new Date(T0 - 2 * M)],
+    ]);
+  });
+
+  it('the notifier sees the found-on-catch-up mark (review F4)', async () => {
+    const notifiedDto: AlarmV2Dto[] = [];
+    const f = await make({
+      heartbeat: T0 - 10 * M,
+      history: history({ 4: 150, 3: 150 }),
+      notifiedDto,
+    });
+    expect(notifiedDto).toHaveLength(1);
+    expect(notifiedDto[0]!.detail).toMatchObject({ foundOnCatchUp: true });
+    expect(f.published.filter((p) => p.event === 'alarm').map((p) => p.data.alarm.detail)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ foundOnCatchUp: true })]),
+    );
   });
 });

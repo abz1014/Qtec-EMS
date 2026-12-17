@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import {
+  buildCoverage,
+  coverageNote,
   CostQuerySchema,
   isTariffConfigured,
+  retiredForWindow,
   TariffDocSchema,
   type CostResponse,
   type TariffDoc,
@@ -62,6 +65,14 @@ export function costBucketState(
 /** Demand keys in order of preference (meter demand register, its peak register, instantaneous power). */
 export const COST_DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
 const MAX_NODES = 50;
+/** Warnings that would contradict "not counted after the retirement date" (no energy or demand is expected then). */
+/** The coverage note (OD-11) would say "0 of 1 meter" for a meter that is out of scope. */
+const PARTIAL_PREFIX = 'The total is partial:';
+const AFTER_DATE_QUIET = new Set([
+  'No energy data for the selected meters in this period',
+  'Energy data is incomplete for part of the period',
+  'No demand reading for part of the period; MDI charge incomplete',
+]);
 /** 13 months. */
 export const COST_MAX_SPAN_MS = 400 * 86_400_000;
 const COST_CONCURRENCY = 4;
@@ -173,28 +184,57 @@ export class CostService {
       const missing = q.nodeIds.find((id) => !state.nodes.some((n) => n.id === id));
       if (missing) throw new NotFoundException(`node "${missing}" not found`);
     }
-    const sel = resolveCostDevices(state.nodes, state.retired, q.nodeIds);
+    // OD-05 (C-4): a retired meter counts for time before its retirement date; only one that counts for no part of
+    // the window is treated as retired here. The energy read stops at the date (history repository).
+    const retiredNow = state.retired.filter((r) => retiredForWindow(r, q.from, q.to));
+    const sel = resolveCostDevices(state.nodes, retiredNow, q.nodeIds);
     if (sel.droppedIds.length > 0) {
       warnings.push(
         `Nodes ${sel.droppedIds.join(', ')} are already measured by another selected node or total meter and were not added again`,
       );
     }
-    warnings.push(...sel.warnings);
+    // Every selected meter was retired before this period starts (a dated retirement): its own view is out of scope
+    // for the whole period, so it is reported as not counted, with no "no data" or "incomplete" warnings.
+    const afterDate =
+      sel.deviceIds.length > 0 &&
+      sel.deviceIds.every((d) => {
+        const at = state.retired.find((r) => r.id === d)?.retiredAt;
+        return !!at && Date.parse(at) <= q.from.getTime();
+      });
+    warnings.push(
+      ...(afterDate
+        ? sel.warnings.map((w) =>
+            w.replace(
+              /^(meter .+) is retired; showing its own cost$/,
+              '$1 is retired and was not counted',
+            ),
+          )
+        : sel.warnings),
+    );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
       warnings,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
+    // B-2: name the meters that have no energy at all, next to the total (the cost itself is unchanged)
+    const cov = buildCoverage(
+      sel.deviceIds.map((id) => ({
+        name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+        hasData: withData.has(id),
+      })),
+    );
+    const covNote = coverageNote(cov);
+    if (covNote) warnings.push(`The total is partial: ${covNote}.`);
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks =
       tariff.mdiRatePerKw === null
         ? new Map()
         : await this.monthPeaks(sel.deviceIds, from, to, warnings);
-    return computeCost({
+    const cost = computeCost({
       tariff,
       from,
       to,
@@ -205,6 +245,14 @@ export class CostService {
       warnings,
       meterCount: sel.deviceIds.length,
     });
+    return afterDate
+      ? {
+          ...cost,
+          warnings: cost.warnings.filter(
+            (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
+          ),
+        }
+      : cost;
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
@@ -236,6 +284,7 @@ export class CostService {
     let hasEnergy = false;
     let incomplete = false;
     const failed = new Set<string>();
+    const withData = new Set<string>();
     results.forEach((r) => {
       if (typeof r === 'string') {
         if (!failed.has(r)) warnings.push(r);
@@ -246,6 +295,7 @@ export class CostService {
       for (const b of r.devices[0]?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
+        if (b.energy !== null && r.devices[0]) withData.add(r.devices[0].deviceId);
         if (b.energy === null) {
           incomplete = true;
           continue;
@@ -261,7 +311,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete };
+    return { hours, hasEnergy, incomplete, withData };
   }
 
   /**

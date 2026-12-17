@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -89,6 +90,9 @@ func (c *Config) validate() error {
 	default:
 		ve.add("database.sslmode", "invalid value %q", db.SSLMode)
 	}
+	if db.SSLRootCert != "" && db.SSLMode != "verify-ca" && db.SSLMode != "verify-full" {
+		ve.add("database.sslrootcert", "only used with sslmode verify-ca or verify-full (sslmode is %q)", db.SSLMode)
+	}
 	if db.BatchSize < 1 {
 		ve.add("database.batch_size", "must be >= 1 (got %d)", db.BatchSize)
 	}
@@ -155,6 +159,7 @@ func (c *Config) validate() error {
 	}
 	connSeen := map[string]bool{}
 	connType := map[string]string{}
+	portSeen := map[string]string{}
 	for i, cn := range c.Connections {
 		f := func(s string) string { return fmt.Sprintf("connections[%d].%s", i, s) }
 		if !idRE.MatchString(cn.ID) {
@@ -207,6 +212,19 @@ func (c *Config) validate() error {
 		}
 		if cn.InterRequestDelay < 0 {
 			ve.add(f("inter_request_delay"), "must be >= 0 (got %s)", cn.InterRequestDelay)
+		}
+		if cn.OfflineProbeInterval < 0 {
+			ve.add(f("offline_probe_interval"), "must be >= 0 (got %s)", cn.OfflineProbeInterval)
+		}
+		if cn.Type == TypeModbusRTU && cn.SerialPort != "" {
+			k := serialPortKey(cn.SerialPort)
+			if other, dup := portSeen[k]; dup {
+				ve.add(f("serial_port"), "connection %q opens serial port \"%s\", which connection %q already opens; "+
+					"one serial line must be ONE connection (list all its meters as devices of that connection, each with its own unit_id)",
+					cn.ID, cn.SerialPort, other)
+			} else {
+				portSeen[k] = cn.ID
+			}
 		}
 	}
 
@@ -411,4 +429,16 @@ func (t *Template) validate() error {
 		}
 	}
 	return ve.err()
+}
+
+// serialPortKey normalises a serial port name so that two spellings of the
+// same port compare equal: COM names are case-insensitive and may carry the
+// \\.\ device prefix; Linux device paths are cleaned but stay case-sensitive.
+func serialPortKey(p string) string {
+	p = strings.TrimSpace(p)
+	q := strings.TrimPrefix(p, `\\.\`)
+	if u := strings.ToUpper(q); strings.HasPrefix(u, "COM") {
+		return u
+	}
+	return path.Clean(q)
 }

@@ -107,6 +107,7 @@ export const AUDIT_ACTIONS = [
   "alarm_unshelve",
   "alarm_purge",
   "device_settings_update",
+  "device_retirement_update",
   "security_settings_update",
   "audit_purge",
   "report_run",
@@ -171,6 +172,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   audit_export: "Audit log exported",
   audit_purge: "Audit log purged",
   device_settings_update: "Device settings updated",
+  device_retirement_update: "Meter retirement date updated",
   security_settings_update: "Security settings updated",
   report_run: "Report run",
   report_purge: "Report history purged",
@@ -228,7 +230,7 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
   {
     id: "hierarchy",
     label: "Hierarchy and devices",
-    actions: ["hierarchy.save", "device_settings_update"],
+    actions: ["hierarchy.save", "device_settings_update", "device_retirement_update"],
   },
   {
     id: "library",

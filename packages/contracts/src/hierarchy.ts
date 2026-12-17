@@ -109,6 +109,8 @@ export interface HierarchyDeviceRef {
   id: string;
   name: string;
   enabled: boolean;
+  /** Retirement date (ISO) of a retired meter; null/absent = no known date, so never counted (C-4, OD-05). */
+  retiredAt?: string | null;
 }
 
 /** A device that still has a meter node but was disabled by collector sync (removed from YAML). */
@@ -124,7 +126,7 @@ export interface HierarchyResponse {
   nodes: HierarchyNode[];
   /** Enabled devices of the site not placed in the tree (the virtual "Unassigned" folder). */
   unassigned: HierarchyDeviceRef[];
-  /** Placed devices that are disabled ("Retired" badge); never counted in any total, past periods included (owner 2026-12-04). */
+  /** Placed devices that are disabled ("Retired" badge); counted only for time before their `retiredAt`, never when it is unknown (OD-05, replacing the 2026-12-04 rule). */
   retired: HierarchyRetiredDevice[];
 }
 

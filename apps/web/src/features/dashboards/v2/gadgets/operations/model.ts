@@ -1,5 +1,6 @@
 /** Pure data mapping of the operations gadgets. Missing data stays null and is never drawn or summed as 0. */
 import {
+  hasMissing,
   QUANTITY_KEYS,
   SITE_OFFSET_MS,
   phaseUnbalancePct,
@@ -9,6 +10,7 @@ import {
   type AlarmDto,
   type BalanceBucket,
   type EnergyBalance,
+  type MeterCoverage,
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
@@ -399,6 +401,8 @@ export interface BalanceModel {
   childrenKwh: number | null;
   lossKwh: number | null;
   lossPctTotal: number | null;
+  /** Meters behind the figures and which have no data (B-2); the loss is a dash when any is missing. */
+  coverage: MeterCoverage | null;
 }
 
 const dayLabelOf = (ts: number) => {
@@ -423,6 +427,7 @@ export function buildBalance(b: EnergyBalance): BalanceModel {
     childrenKwh: s.childrenKwh,
     lossKwh: s.residualKwh,
     lossPctTotal: s.residualPct,
+    coverage: b.coverage ?? null,
   };
 }
 
@@ -436,6 +441,8 @@ export interface AreaRow {
   areaKwh: number | null;
   diffKwh: number | null;
   share: number | null;
+  /** Meters behind this area's figures and which have no data (B-2). */
+  coverage: MeterCoverage | null;
 }
 
 /** One row of "Balance by Area" from the area's own balance (total meter against the meters below it). */
@@ -455,6 +462,7 @@ export function areaRow(
       areaKwh: ownKwh,
       diffKwh: ownKwh === null ? null : 0,
       share: ownKwh !== null && incomerKwh ? (100 * ownKwh) / incomerKwh : null,
+      coverage: null,
     };
   const meters = new Set(bal.children.flatMap((c) => c.deviceIds)).size;
   // An area without a total meter is the sum of what is metered below it: its energy equals that sum.
@@ -464,8 +472,14 @@ export function areaRow(
   );
   const sum = bal.incomer ? bal.summary.childrenKwh : below;
   const area = bal.incomer ? bal.summary.incomerKwh : below;
-  const diff =
-    area !== null && sum !== null ? (Math.abs(area - sum) < 0.005 ? 0 : area - sum) : null;
+  // a meter without data counts as nothing, so the difference would be inflated: a dash then (B-2)
+  const diff = hasMissing(bal.coverage)
+    ? null
+    : area !== null && sum !== null
+      ? Math.abs(area - sum) < 0.005
+        ? 0
+        : area - sum
+      : null;
   return {
     id: child.nodeId,
     name: child.name,
@@ -474,6 +488,7 @@ export function areaRow(
     areaKwh: area,
     diffKwh: diff,
     share: area !== null && incomerKwh ? (100 * area) / incomerKwh : null,
+    coverage: bal.coverage ?? null,
   };
 }
 

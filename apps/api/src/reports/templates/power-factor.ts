@@ -19,6 +19,7 @@ import {
   rangeText,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -99,7 +100,11 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       const threshold = pfThreshold(params.options);
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const site = snapshotForWindow(
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+        win.from,
+        win.to,
+      );
       const scope = resolveScope(site, params.sources);
       const query = (tagKey: string) =>
         abortable(signal, () =>

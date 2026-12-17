@@ -58,8 +58,16 @@ export function hourKwh(unit: number, hourStart: number): number {
   return sum * (1.03 + 0.02 * rnd(hourStart / HOUR + 99));
 }
 
+/** Demo/e2e switch (`__qtecMock.setNoData`): these meters recorded no energy at all, so every total shows them as missing. */
+const noData = new Set<number>();
+export function setNoDataUnit(unit: number, on: boolean): void {
+  if (on) noData.add(unit);
+  else noData.delete(unit);
+}
+
 /** When the unit's meter last reported (offline meters stop early). */
 export function lastSeenMs(unit: number, now: number): number {
+  if (noData.has(unit)) return 0;
   return unit === WORKSHOP_UNIT ? lastOccurrence(WORKSHOP_LOST_HOUR, now) : now;
 }
 

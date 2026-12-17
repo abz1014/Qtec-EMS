@@ -44,6 +44,12 @@ connections:
     timeout: 1s
     retries: 2
     inter_request_delay: 20ms
+    # offline_probe_interval: 30s   # optional. How often a silent meter is probed.
+    #   Default (unset) = every polling.fast cycle. On a shared RS-485 line each
+    #   probe holds the line for one timeout, so a longer value keeps the other
+    #   meters at full speed while one is dead.
+    # One serial port = ONE connection. Two connections on the same serial_port
+    # are refused at start-up.
 
 devices:
   - {id: mtr-10, name: Meter 10, connection: rs485-1, unit_id: 10, template: schneider_pm5500}

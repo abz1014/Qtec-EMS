@@ -14,7 +14,7 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-03 | Light theme only; dark mode and toggle removed (DEV-002) | owner preference | owner |
 | 2026-12-03 | Brand colour is white plus Q-Tech green, not orange | brand | owner |
 | 2026-12-03 | Old dashboard and diagram UI rejected; the PME-style mockup is the binding visual spec ("port, don't redesign") | Owner rejected the old look | owner |
-| 2026-12-03 | Meter selection rule: an empty selection means the site total; never sum an ancestor with its descendant (the ancestor wins); retired meters are never counted | correct totals | owner |
+| 2026-12-03 | Meter selection rule: an empty selection means the site total; never sum an ancestor with its descendant (the ancestor wins); retired meters are never counted | correct totals | owner (the "retired meters are never counted" part is replaced by OD-05, 2026-12-14) |
 | 2026-12-03 | Tariff and cost built now (PKR time-of-use, MDI on the monthly peak, fixed charge), reversing the earlier non-goal | Needed for the demo | owner |
 | 2026-12-03 | Weather and supply temperature come from Open-Meteo (DEV-008, DEV-011) | Real data instead of placeholders | owner |
 | 2026-12-03 | Extra Phase B pages shown as library items and Setup tiles; System Health merged into Status Table and Communications (DEV-014); kiosk mode `?kiosk=1` (DEV-016) | Keep to the mockup layout | owner |
@@ -30,7 +30,7 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-07 | Wave 3 defaults accepted, including DEV-013 (extra Setup tiles), DEV-032 and DEV-033 (Incidents, My views, My trends folders), DEV-035 (System Health panel), DEV-036 (THD title), DEV-037 (phones hide clock and wordmark) | Keep Wave 3 moving | owner |
 | 2026-12-07 | One-line diagram, Trends, Reports and What's New contrast and wording fixes approved (DEV-022 to DEV-029) | Accessibility; real data instead of demo text | owner |
 | 2026-12-07 | Priority badges use dark letters, contrast at least 4.5:1 (DEV-031) | readability | owner |
-| 2026-12-08 | A retired meter that is the only selected source shows its own history with a note; retired meters are never counted in multi-source sums; an empty selection means the site total; never sum a meter and its parent | correct totals | owner |
+| 2026-12-08 | A retired meter that is the only selected source shows its own history with a note; retired meters are never counted in multi-source sums; an empty selection means the site total; never sum a meter and its parent | correct totals | owner (the "retired meters are never counted in multi-source sums" part is replaced by OD-05, 2026-12-14) |
 | 2026-12-08 | A sole retired meter also shows its own cost, with a warning | Consistent with the history rule | owner |
 | 2026-12-08 | Communication-loss alarm raises after 30 s and clears after 10 s; not lowered to 15 s | Avoid flapping | owner |
 | 2026-12-08 | Communications page icons, line styles and tags (DEV-038); Trends Save / Save as and Live/Paused (DEV-039) approved | Usability | owner |

@@ -94,6 +94,27 @@ describe('OneLine', () => {
     expect(screen.getByTestId('dg-supply-sup').textContent).toContain('Utility 11 kV');
   });
 
+  it('a long utility or incomer name wraps, is cut with an ellipsis and keeps its full name on a title (B-5, G24)', () => {
+    const long = 'Lahore Grid Station Feeder Number Eleven';
+    const h = twoBranch(1, 1);
+    const named = {
+      ...h,
+      nodes: h.nodes.map((n) =>
+        n.id === 'sup' || n.id === 'inc1' ? { ...n, name: `${long} ${n.id}` } : n,
+      ),
+    };
+    setup({ model: layoutOneLine(named), live: new Map() });
+    const supply = screen.getByTestId('dg-supply-sup');
+    const label = supply.querySelector('title')!.parentElement!;
+    const lines = [...label.querySelectorAll('text')].map((t) => t.textContent ?? '');
+    expect(lines.length).toBeGreaterThan(1);
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(14);
+    expect(lines.at(-1)).toMatch(/…$/);
+    expect(supply.querySelector('title')?.textContent).toBe(`${long} sup`);
+    // a short name is left alone and needs no extra title
+    expect(screen.getByTestId('dg-transformer-x1').querySelector('title')).toBeNull();
+  });
+
   it('draws two transformers as two branches', () => {
     setup({ model: layoutOneLine(twoBranch(2, 2)), live: new Map() });
     expect(screen.getByTestId('dg-transformer-x1')).toBeTruthy();

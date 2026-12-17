@@ -1,7 +1,7 @@
 import { measurementLabel } from '../edit/measurements';
 import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
-import { startOfSiteDay, toSiteIso } from '@qtech-ems/contracts';
+import { buildCoverage, startOfSiteDay, toSiteIso, type MeterCoverage } from '@qtech-ems/contracts';
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
@@ -10,6 +10,7 @@ import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
+import { CoverageNote } from '@/shared/ui';
 import { meterStateOf } from '@/shared/live/meterState';
 import { combinePoints, type CombineMode } from '../detail/model';
 import { NO_SOURCES, lifecycle } from './data';
@@ -31,6 +32,8 @@ export interface KpiData {
   /** Sources with a displayable value / sources asked. */
   reporting: number;
   total: number;
+  /** Which of those sources have no value, with the reason (B-2); null when none is missing. */
+  coverage: MeterCoverage | null;
   staleMinutes: number | null;
   /** Today's energy is still being completed (a source has missing minutes). */
   incomplete: boolean;
@@ -86,6 +89,17 @@ export function buildKpi(
   );
   const unit = rs.find((r) => r.unit)?.unit ?? null;
   const incomplete = rs.some((r) => !r.complete);
+  const isOk = (r: Reading) =>
+    (r.quality === 0 || r.quality === 1) && r.value !== null && Number.isFinite(r.value);
+  const cov = buildCoverage(
+    devices.map((d, i) => ({
+      name: d.name,
+      hasData: isOk(rs[i]!),
+      // a meter that has stopped answering is "communication lost"; one that answers but has no value, "no data"
+      reason: d.online ? ('no_data' as const) : ('communication_lost' as const),
+    })),
+  );
+  const coverage = cov.missing.length > 0 ? cov : null;
   if (ok.length === 0) {
     const codes = rs.map((r) => r.quality);
     const quality = REASON_PRIORITY.find((c) => codes.includes(c)) ?? 2;
@@ -95,6 +109,7 @@ export function buildKpi(
       unit,
       reporting: 0,
       total: rs.length,
+      coverage,
       staleMinutes: null,
       incomplete,
       spark: null,
@@ -114,6 +129,7 @@ export function buildKpi(
     unit,
     reporting: ok.length,
     total: rs.length,
+    coverage,
     staleMinutes: stale.length ? Math.max(0, (now - oldest) / 60_000) : null,
     incomplete,
     spark: null,
@@ -278,11 +294,7 @@ function View({ data, ctx }: { data: KpiData; ctx: GadgetContext<Options> }) {
           {ctx.groups[0]!.label} · {describeSource(ctx.groups[0]!)}
         </p>
       )}
-      {data.value !== null && data.reporting < data.total && (
-        <p className="gx-note">
-          {data.reporting} of {data.total} sources reporting
-        </p>
-      )}
+      {data.value !== null && <CoverageNote coverage={data.coverage} className="gx-note" />}
       {data.value !== null && data.incomplete && (
         <p className="gx-note">Some of today&rsquo;s minutes are missing</p>
       )}

@@ -30,10 +30,12 @@ describe('DataHealthService', () => {
       { device_id: 'a', first_bucket: new Date('2025-03-01T00:00:00Z') },
       { device_id: 'b', first_bucket: new Date('2025-03-01T00:00:00Z') },
     ]);
+    const listDevices = jest.fn().mockResolvedValue([]);
     const repo = {
       analogTagCounts,
       dataHealth,
       firstAnalogSamples,
+      listDevices,
     } as unknown as HistoryRepository;
     const subtreeDevices = jest.fn().mockResolvedValue({ siteId: 's1', deviceIds: ['a'] });
     const svc = new DataHealthService(repo, { subtreeDevices } as unknown as HierarchyService);
@@ -141,6 +143,7 @@ describe('data health starts at the first reading', () => {
   const make = (firsts: Record<string, Date>, good: Record<string, number>) => {
     const repo = {
       analogTagCounts: jest.fn().mockResolvedValue([{ device_id: 'a', tags: 1 }]),
+      listDevices: jest.fn().mockResolvedValue([]),
       dataHealth: jest.fn().mockResolvedValue(
         Object.entries(good).map(([device_id, g]) => ({
           device_id,

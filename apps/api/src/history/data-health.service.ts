@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { retirementShare } from '@qtech-ems/contracts';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
@@ -49,6 +50,11 @@ export class DataHealthService {
   /** Overridable clock for tests. */
   now(): number {
     return Date.now();
+  }
+
+  /** Forgets every cached answer (a retirement date changed, so a window's scope changed). */
+  clearCache(): void {
+    this.cache.clear();
   }
 
   async summary(q: DataHealthQuery): Promise<DataHealthDto> {
@@ -104,13 +110,37 @@ export class DataHealthService {
     );
     const siteFirst = earliest(firsts.values());
 
+    // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
+    const retired = await this.retiredInScope(q, subtree);
+    const retiredRows = new Map(
+      await Promise.all(
+        retired.map(async (r) => {
+          const [row] = await this.repo.dataHealth([r.id], q.from, new Date(r.until));
+          return [r.id, row] as const;
+        }),
+      ),
+    );
+    const all = [
+      ...counts.map((c) => ({ id: c.device_id, tags: c.tags, mins: 0 })),
+      ...retired.map((r) => ({
+        id: r.id,
+        tags: r.tags,
+        mins: minutesInRange(q.from, new Date(r.until)),
+      })),
+    ];
+    const retiredIds = new Set(retired.map((r) => r.id));
     let good = 0;
     let expected = 0;
     let anyMeasured = false;
-    const devices: DeviceHealthDto[] = counts.map((c) => {
-      const row = byDevice.get(c.device_id);
+    const devices: DeviceHealthDto[] = all.map((c) => {
+      const isRetired = retiredIds.has(c.id);
+      const row = isRetired ? retiredRows.get(c.id) : byDevice.get(c.id);
       const g = row?.good_slots ?? 0;
-      const w = deviceWindow(q.from, to, firsts.get(c.device_id), siteFirst);
+      // A retired meter is judged over the part of the window before its date (OD-05); a live meter only over
+      // the time the system has been collecting from it.
+      const w = isRetired
+        ? { minutes: c.mins, collecting: false }
+        : deviceWindow(q.from, to, firsts.get(c.id), siteFirst);
       const e = c.tags * w.minutes;
       if (!w.collecting) {
         good += g;
@@ -118,7 +148,7 @@ export class DataHealthService {
         anyMeasured = true;
       }
       return {
-        id: c.device_id,
+        id: c.id,
         pct: w.collecting ? null : e > 0 ? round2((100 * g) / e) : 0,
         lastGood: row?.last_good ? row.last_good.toISOString() : null,
         ...(w.collecting ? { collecting: true as const } : {}),
@@ -133,6 +163,39 @@ export class DataHealthService {
     if (out.pct === null && counts.length > 0 && !anyMeasured) out.collecting = true;
     if (out.pct === null && q.nodeId !== undefined) {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
+    }
+    return out;
+  }
+
+  /**
+   * Retired meters with a known retirement date after the window start: they count for the part of the window before
+   * the date (`until` = the earlier of the date and the window end). Placed meters only (the hierarchy lists them);
+   * a node query keeps those below the node.
+   */
+  private async retiredInScope(
+    q: DataHealthQuery,
+    subtree: Set<string> | null,
+  ): Promise<{ id: string; tags: number; until: string }[]> {
+    // Cheap exit: no retired meter has a date after the window start (the usual case).
+    const dated = (await this.repo.listDevices()).filter(
+      (d) => !d.enabled && d.retired_at && d.retired_at.getTime() > q.from.getTime(),
+    );
+    if (dated.length === 0) return [];
+    const sites =
+      q.siteId !== undefined ? [q.siteId] : (await this.hierarchy.listSites()).map((s) => s.id);
+    const found = new Map<string, string>();
+    for (const site of sites) {
+      for (const r of (await this.hierarchy.get(site)).retired) {
+        if (subtree && !subtree.has(r.id)) continue;
+        const share = retirementShare(r, q.from, q.to);
+        if (!share.counts) continue;
+        found.set(r.id, (share.until ?? q.to).toISOString());
+      }
+    }
+    const out: { id: string; tags: number; until: string }[] = [];
+    for (const [id, until] of found) {
+      const tags = (await this.repo.listTags(id)).filter((t) => !t.is_counter).length;
+      if (tags > 0) out.push({ id, tags, until });
     }
     return out;
   }
