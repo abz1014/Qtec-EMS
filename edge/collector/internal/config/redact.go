@@ -46,6 +46,7 @@ func (d Database) LogValue() slog.Value {
 		slog.String("password_env", d.PasswordEnv),
 		slog.String("password_file", d.PasswordFile),
 		slog.String("sslmode", d.SSLMode),
+		slog.String("sslrootcert", d.SSLRootCert),
 	)
 }
 

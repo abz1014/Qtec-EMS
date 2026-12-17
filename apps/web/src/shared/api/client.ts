@@ -252,6 +252,17 @@ export const api = {
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
     }),
+  /** Set (ISO instant) or clear (null) the retirement date of a retired meter (C-4, OD-05; admin). */
+  putDeviceRetirement: (deviceId: string, retiredAt: string | null) =>
+    request<{ deviceId: string; retiredAt: string | null }>(
+      `/devices/${enc(deviceId)}/retirement`,
+      undefined,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ retiredAt }),
+        headers: { 'Content-Type': 'application/json' },
+      },
+    ),
   /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
   energyBalance: (
     nodeId: string,

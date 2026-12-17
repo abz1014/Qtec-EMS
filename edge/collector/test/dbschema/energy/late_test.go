@@ -10,7 +10,7 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
-// Tests for db/migrations/0017 (plan item C-9, gap DB-H6): readings that arrive later than the
+// Tests for db/migrations/0020 (plan item C-9, gap DB-H6): readings that arrive later than the
 // 8-day job window are turned into energy and the rollups are refreshed.
 
 // lateWindow is 3 days that start 20 days ago at local midnight. Minute m (0 .. 4320) has the value
@@ -211,29 +211,58 @@ func TestLateMigrationDownUp(t *testing.T) {
 	defer func() { _ = conn.Close(context.Background()) }()
 	count := func() (n int) {
 		if err := conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ems_note_late%')
-		  + (SELECT count(*) FROM pg_proc WHERE proname IN ('ems_late_data_job','ems_recompute_energy_range','ems_refresh_late_cagg','ems_note_late_counter','ems_note_late_sample'))
-		  + (SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name='ems_late_data_job')
-		  + (SELECT count(*) FROM pg_class WHERE relname='ems_late_range')`).Scan(&n); err != nil {
+		  + (SELECT count(*) FROM pg_proc WHERE proname IN ('ems_late_data_job','ems_recompute_energy_range','ems_refresh_late_cagg',
+		      'ems_note_late_counter','ems_note_late_sample','ems_compute_energy_tag','ems_energy_sum','ems_late_after','ems_late_keep','ems_policy_interval'))
+		  + (SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name='ems_late_data_job')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	const objects = 2 + 5 + 1 + 1
-	if n := count(); n != objects {
-		t.Fatalf("after up: %d objects, want %d", n, objects)
+	tables := func() (n int) {
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname IN ('ems_late_range','ems_recount_log') AND relkind = 'r'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
-	pgtest.DownFrom(ctx, t, conn, 17)
+	const objects = 2 + 10 + 1
+	if n := count(); n != objects || tables() != 2 {
+		t.Fatalf("after up: %d objects, %d tables", n, tables())
+	}
+	// a waiting note and a log row, then a rollback
+	for _, q := range []string{
+		`INSERT INTO site(id,name) VALUES ('s','S')`,
+		`INSERT INTO device(id,site_id,name,template,unit_id,connection) VALUES ('d','s','D','t',1,'c')`,
+		`INSERT INTO tag(device_id,key,is_counter) VALUES ('d','e',true)`,
+		`INSERT INTO counter_reading(time,tag_id,value,quality) SELECT now() - interval '30 days', id, 5, 0 FROM tag`,
+		`INSERT INTO ems_recount_log(tag_id,t_from,t_to) SELECT id, now(), now() FROM tag`,
+	} {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	pgtest.DownFrom(ctx, t, conn, 20)
 	if n := count(); n != 0 {
 		t.Fatalf("after down: %d objects left", n)
 	}
-	pgtest.UpFrom(ctx, t, conn, 17)
-	if n := count(); n != objects {
-		t.Fatalf("after up again: %d objects, want %d", n, objects)
+	// the queue and the log survive the rollback, with their rows
+	var notes, logs int
+	if err := conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM ems_late_range), (SELECT count(*) FROM ems_recount_log)`).Scan(&notes, &logs); err != nil {
+		t.Fatal(err)
+	}
+	if notes != 1 || logs != 1 {
+		t.Fatalf("after down: %d notes, %d log rows, want 1 and 1", notes, logs)
+	}
+	pgtest.UpFrom(ctx, t, conn, 20)
+	if n := count(); n != objects || tables() != 2 {
+		t.Fatalf("after up again: %d objects, %d tables", n, tables())
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ems_late_range`).Scan(&notes); err != nil || notes != 1 {
+		t.Fatalf("note lost across down and up: %d %v", notes, err)
 	}
 }
 
-// A compressed day with many meters touches more rows than the default per-transaction
-// decompression limit (100000). The job must still finish and give the reference result.
+// 200 meters on compressed days: the recount deletes only the late meter's rows (constant tag and time limits),
+// so the TimescaleDB limit of 100000 decompressed tuples is not reached.
 func TestLateJobManyMetersCompressed(t *testing.T) {
 	e := newEnv(t)
 	d0 := lateStart()
@@ -247,10 +276,10 @@ func TestLateJobManyMetersCompressed(t *testing.T) {
 	e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
 	        SELECT $1::timestamptz + m * interval '1 minute', t.id, 1000 + 5*m, 0
 	          FROM tag t, generate_series(0, 1500) m WHERE t.key LIKE 'x%'`, d0)
-	e.job()
+	e.exec(`CALL ems_late_data_job(0, '{"max_days": 100000}')`) // no run cap here: 200 meters x 2 days > 100
 	e.compressAll()
 	e.exec(lateInsert, d0, a, 600, 839)
-	e.job()
+	e.exec(`CALL ems_late_data_job(0, '{"max_days": 100000}')`)
 	for name, q := range map[string]string{"energy_1m": q1m, "energy_1h": q1h, "energy_1d": q1d} {
 		if got, want := e.md5Rows(q, a), e.md5Rows(q, ref); got != want || got == "" {
 			t.Fatalf("%s: late tag %s != reference %s", name, got, want)
@@ -300,7 +329,9 @@ func TestLateAnalogBeyondRetentionLeavesRollup(t *testing.T) {
 	e := newEnv(t)
 	var tag int
 	e.one(&tag, `INSERT INTO tag(device_id,key,is_counter) VALUES ('d1','p',false) RETURNING id`)
-	day := lateStart().AddDate(0, 0, 20-800) // about 800 days ago
+	// the late row is just inside the 730-day retention; its local day is partly older than the cut
+	late := time.Now().In(karachi).AddDate(0, 0, -730).Add(10 * time.Minute).Truncate(time.Minute)
+	day := time.Date(late.Year(), late.Month(), late.Day(), 0, 0, 0, 0, karachi)
 	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality)
 	        SELECT $1::timestamptz + m * interval '1 minute', $2, 10, 10, 10, 1, 1, 0 FROM generate_series(0, 59) m`, day, tag)
 	e.job()
@@ -313,15 +344,19 @@ func TestLateAnalogBeyondRetentionLeavesRollup(t *testing.T) {
 	}
 	// retention drops most of the day, then a late row arrives
 	e.exec(`DELETE FROM sample_1m WHERE tag_id = $1 AND bucket >= $2::timestamptz + interval '1 minute'`, tag, day)
-	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality) VALUES ($1, $2, 10, 10, 10, 1, 1, 0)`, day.Add(100*time.Minute), tag)
+	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality) VALUES ($1, $2, 10, 10, 10, 1, 1, 0)`, late, tag)
+	var noted int
+	e.one(&noted, `SELECT count(*) FROM ems_late_range`)
+	if noted != 1 {
+		t.Fatalf("setup: late row noted %d times", noted)
+	}
 	e.job()
 	e.one(&minutes, q, tag, day.AddDate(0, 0, -1), day.AddDate(0, 0, 2))
 	if minutes != 60 {
 		t.Fatalf("rollup shrank to %d minutes", minutes)
 	}
-	var left int
-	e.one(&left, `SELECT count(*) FROM ems_late_range`)
-	if left != 0 {
-		t.Fatalf("%d notes left", left)
+	e.one(&noted, `SELECT count(*) FROM ems_late_range`)
+	if noted != 0 {
+		t.Fatalf("%d notes left", noted)
 	}
 }

@@ -1,4 +1,10 @@
-import { makeNodeLayout, type HierarchyKind } from '@qtech-ems/contracts';
+import {
+  buildCoverage,
+  hasMissing,
+  makeNodeLayout,
+  type HierarchyKind,
+  type MeterCoverage,
+} from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
@@ -18,6 +24,7 @@ import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/des
 import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import {
   METRICS,
   PRESETS,
@@ -219,6 +226,33 @@ export function EnergyPage() {
   const rootNode = tree?.root;
   const grandTotal = allSelected && rootNode ? rootNode.total : (model?.total ?? null);
   const unmetered = allSelected && rootNode ? rootNode.unmeteredTotal : null;
+  // B-2: which meters have no data. All meters shown: what the API says (with the reason). A chosen subset: the
+  // chosen meters that have no data (the reason is borrowed from the API's list by meter when it has one).
+  const nodeDevice = new Map((node.data?.nodes ?? []).map((n) => [n.nodeId, n.deviceId] as const));
+  const reasonByDevice = new Map(
+    (node.data?.nodes ?? []).flatMap((n) =>
+      [...(n.coverage?.missing ?? []), ...(n.unmeteredCoverage?.missing ?? [])].flatMap((m) => {
+        const d = m.id ? nodeDevice.get(m.id) : null;
+        return d && m.reason ? [[d, m.reason] as const] : [];
+      }),
+    ),
+  );
+  const selectionCoverage: MeterCoverage | null = model
+    ? buildCoverage(
+        model.meters.map((m) => ({
+          id: m.id,
+          name: m.name,
+          hasData: m.total !== null,
+          reason: reasonByDevice.get(m.id) ?? null,
+        })),
+      )
+    : null;
+  const totalCoverage = allSelected && rootNode ? (rootNode.coverage ?? null) : selectionCoverage;
+  // the Metered total is the sum of the plain meters shown, so its note is about those meters
+  const meteredCoverage = selectionCoverage;
+  // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
+  const showUnmetered =
+    unmetered !== null || (allSelected && !!rootNode && hasMissing(rootNode.unmeteredCoverage));
   const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
   const total = fmtEnergy(grandTotal, info.unit);
   const metered = fmtEnergy(model?.total ?? null, info.unit);
@@ -459,6 +493,7 @@ export function EnergyPage() {
                         : undefined
                   }
                 />
+                <CoverageNote coverage={totalCoverage} className="mt-1 text-[11px] text-muted" />
                 {model.partialBuckets > 0 && (
                   <div className="mt-1 text-[11px] text-muted">
                     Includes {model.partialBuckets} partial{' '}
@@ -605,6 +640,10 @@ export function EnergyPage() {
                   <tr className="border-t border-[var(--hairline)] font-semibold">
                     <th scope="row" className="py-2.5 pr-3 text-left">
                       Metered total
+                      <CoverageNote
+                        coverage={meteredCoverage}
+                        className="mt-0.5 text-[11px] font-normal text-muted"
+                      />
                     </th>
                     <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                       {model.total === null ? (
@@ -622,14 +661,26 @@ export function EnergyPage() {
                     <td />
                     <td />
                   </tr>
-                  {unmetered !== null && (
+                  {showUnmetered && (
                     <tr className="border-t border-[var(--hairline-soft)]">
                       <th scope="row" className="py-2.5 pr-3 text-left font-medium">
                         Unmetered / loss
+                        {unmetered === null && (
+                          <CoverageNote
+                            coverage={rootNode?.unmeteredCoverage}
+                            className="mt-0.5 text-[11px] font-normal text-muted"
+                          />
+                        )}
                       </th>
                       <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
-                        {unmeteredFmt.text}{' '}
-                        <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
+                        {unmetered === null ? (
+                          <MissingDash />
+                        ) : (
+                          <>
+                            {unmeteredFmt.text}{' '}
+                            <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
+                          </>
+                        )}
                       </td>
                       <td className="q-val py-2.5 pr-3 text-right text-muted">
                         {unmeteredPct === null ? '—' : `${fmtNumber(unmeteredPct, 1)}% of total`}

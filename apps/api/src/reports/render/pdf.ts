@@ -45,10 +45,10 @@ const R = 'Inter';
 const B = 'Inter-SemiBold';
 const ROW_H = 15;
 /**
- * Rows between yields. Drawing a row costs about 0.2 ms, so 40 rows keep each synchronous stretch near 10 ms
- * (the shared 500-row default measured about 100 ms and pushed the event-loop lag p99 over the budget).
+ * Rows between yields. Drawing a row costs 0.3 to 2.5 ms (wide, long-text rows are the slow ones), so 10 rows keep each
+ * synchronous stretch near 25 ms at worst (the shared 500-row default pushed the event-loop lag far over the budget).
  */
-const PDF_YIELD_ROWS = 40;
+const PDF_YIELD_ROWS = 10;
 
 function shareText(pct: number | null | undefined): string {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return '-';
@@ -71,17 +71,36 @@ function oneLine(
   align: 'left' | 'right' | 'center' = 'left',
 ): void {
   let s = text.replace(/\s+/g, ' ');
-  if (doc.widthOfString(s) > width) {
-    let lo = 0;
-    let hi = s.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (doc.widthOfString(s.slice(0, mid) + '...') <= width) lo = mid;
-      else hi = mid - 1;
+  // A text of N characters is never wider than N x 1.1 em (the widest Inter glyph), so a short one is not measured.
+  const em = (doc as unknown as { _fontSize: number })._fontSize;
+  const mayOverflow = s.length * em * 1.1 > width;
+  // Each text is shaped once here. Drawing with a width and an align would make pdfkit measure it again (to wrap it
+  // and to align it), so the x of a right or centred text is worked out here and it is drawn as plain left text.
+  let w: number | undefined;
+  if (mayOverflow) {
+    w = doc.widthOfString(s);
+    if (w > width) {
+      let lo = 0;
+      let hi = s.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (doc.widthOfString(s.slice(0, mid) + '...') <= width) lo = mid;
+        else hi = mid - 1;
+      }
+      s = s.slice(0, lo) + '...';
+      w = undefined;
     }
-    s = s.slice(0, lo) + '...';
   }
-  doc.text(s, x, y, { width: width + 1, align, lineBreak: false });
+  let dx = 0;
+  if (align !== 'left') {
+    // pdfkit puts a right text at (line width - width of the text without trailing spaces), a centred one at half that.
+    const textW =
+      w !== undefined && !/\s$/.test(s)
+        ? w
+        : doc.widthOfString(align === 'right' ? s.replace(/\s+$/, '') : s);
+    dx = align === 'right' ? width + 1 - textW : (width + 1) / 2 - textW / 2;
+  }
+  doc.text(s, x + dx, y, { lineBreak: false });
 }
 
 interface Table {
@@ -91,25 +110,61 @@ interface Table {
   shareCol?: number;
 }
 
+/** Rows to measure for column `i`: at most about 70, whatever the row count. One cheap pass, no text formatting. */
+function sampleRows(all: Cell[][], i: number): number[] {
+  const n = all.length;
+  const pick = new Set<number>();
+  for (let r = 0; r < Math.min(n, 40); r++) pick.add(r);
+  for (let r = Math.max(0, n - 10); r < n; r++) pick.add(r);
+  const K = 6;
+  const big: [number, number][] = []; // [abs, row], the K largest numbers
+  const small: [number, number][] = []; // the K smallest non-zero numbers (the most decimals)
+  const long: [number, number][] = []; // the K longest texts
+  const keep = (list: [number, number][], v: number, r: number, wantLarge: boolean): void => {
+    if (list.length < K) list.push([v, r]);
+    else {
+      let k = 0;
+      for (let j = 1; j < K; j++)
+        if (wantLarge ? list[j]![0] < list[k]![0] : list[j]![0] > list[k]![0]) k = j;
+      if (wantLarge ? v > list[k]![0] : v < list[k]![0]) list[k] = [v, r];
+    }
+  };
+  for (let r = 0; r < n; r++) {
+    const c = all[r]![i];
+    if (typeof c === 'number' && Number.isFinite(c)) {
+      keep(big, Math.abs(c), r, true);
+      if (c !== 0) keep(small, Math.abs(c), r, false);
+    } else if (typeof c === 'string') keep(long, c.length, r, true);
+  }
+  for (const l of [big, small, long]) for (const [, r] of l) pick.add(r);
+  return [...pick];
+}
+
 /** Column widths that sum to `total`: by the widest of the header and a sample of rows, clamped, then scaled. */
-function columnWidths(doc: PDFDocument, t: Table, total: number): number[] {
-  const want = t.headers.map((h, i) => {
+async function columnWidths(
+  doc: PDFDocument,
+  t: Table,
+  total: number,
+  yieldToLoop: () => Promise<void>,
+): Promise<number[]> {
+  const want: number[] = [];
+  for (let i = 0; i < t.headers.length; i++) {
+    const h = t.headers[i] as string;
+    await yieldToLoop(); // measuring a text takes about 0.3 ms: one column at a time keeps each stretch short
     doc.font(B).fontSize(8);
     let w = doc.widthOfString(h);
     doc.font(R).fontSize(8);
-    // Number columns are measured in full (a big number may sit in any row, or in the total row); text columns
-    // by a sample, since their width is clamped anyway.
+    // Measuring is bounded (10 000 rows would block the event loop for seconds): the first and last rows, the
+    // total row, and the cells that can be the widest: the biggest and smallest numbers, the longest texts.
     const all = t.totalRow ? [...t.rows, t.totalRow] : t.rows;
-    const isNum = all.some((r) => typeof r[i] === 'number');
-    const count = isNum ? all.length : Math.min(all.length, 120);
-    for (let r = 0; r < count; r++) {
+    for (const r of sampleRows(all, i)) {
       const c = all[r]?.[i];
       const text =
         i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c);
       w = Math.max(w, doc.widthOfString(text));
     }
-    return Math.min(Math.max(w + 10, 36), 260);
-  });
+    want.push(Math.min(Math.max(w + 10, 36), 260));
+  }
   const sum = want.reduce((a, b) => a + b, 0);
   return want.map((w) => (w / sum) * total);
 }
@@ -257,6 +312,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       ? chart.values.length > 0
       : chart.series.length > 0 && chart.categories.length > 0;
   if (hasSeries) {
+    await yieldToLoop();
     const ch = chart.kind === 'hbar' ? Math.min(60 + chart.categories.length * 20, 250) : 190;
     ensure(ch + 6);
     // The space is kept even on failure: a half-drawn chart may have marked part of the box.
@@ -268,7 +324,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   throwIfAborted(opts.signal);
 
   const drawTable = async (t: Table, title?: string): Promise<void> => {
-    const widths = columnWidths(doc, t, contentW);
+    const widths = await columnWidths(doc, t, contentW, yieldToLoop);
     // A column is right-aligned when any of its cells is a finite number (not just the first rows).
     const numeric = t.headers.map((_, i) =>
       [...t.rows, t.totalRow ?? []].some((r) => typeof r[i] === 'number' && Number.isFinite(r[i])),
@@ -348,13 +404,16 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   for (const sub of model.subTables) await drawTable(sub, sub.title);
 
   if (notes.length) {
-    ensure(40);
+    // Heading and the first note stay together; they only move to a new page when they do not fit.
+    doc.font(R).fontSize(8.5);
+    // The 4 pt padding after a note is not needed to place it, so it is left out of this check.
+    ensure(16 + doc.heightOfString(notes[0] as string, { width: contentW - 12 }));
     doc.font(B).fontSize(11).fillColor(INK).text('Notes', left, y, { lineBreak: false });
     y += 16;
     for (const n of notes) {
       doc.font(R).fontSize(8.5).fillColor(INK);
       const h = doc.heightOfString(n, { width: contentW - 12 });
-      ensure(h + 4);
+      ensure(h);
       doc.text('-', left, y, { lineBreak: false });
       doc.text(n, left + 12, y, { width: contentW - 12 });
       y += h + 4;
@@ -386,6 +445,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         { width: contentW, align: 'center', lineBreak: false },
       );
     page.margins.bottom = saved;
+    if ((i + 1) % 100 === 0) await yieldToLoop(); // a 10 000-row report has about 300 pages
   }
   doc.flushPages();
   doc.end();

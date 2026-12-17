@@ -10,16 +10,60 @@
 import { randomBytes } from 'node:crypto';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
+import type { ReportModel } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
+import { renderPdf } from '../src/reports/render/pdf';
+import { renderXlsx } from '../src/reports/render/xlsx';
+import { mockupModel } from '../src/reports/report.fixtures';
 import { createFixture } from './db-fixture';
 
 const N = 50;
 const sources = Array.from({ length: N }, (_, i) => ({ kind: 'device', id: `perf-${i + 1}` }));
 
+/**
+ * B-4: a 10 000-row PDF and XLSX (6 number columns) render in this process. The event loop must never be blocked
+ * longer than MAX_BLOCK_MS (the renderers yield every few hundred rows; before the column-width sampling fix one
+ * PDF blocked the API for 7 to 69 s). Budget: 200 ms for the longest gap between two 1 ms timer ticks.
+ */
+const MAX_BLOCK_MS = 200;
+async function renderBlockBudget(): Promise<void> {
+  const rows = Array.from({ length: 10_000 }, (_, r) => [
+    `Meter ${r} feeder incomer`,
+    ...Array.from({ length: 6 }, (_, c) => (r * 7 + c) * 1.2345),
+  ]);
+  const model: ReportModel = mockupModel({
+    table: {
+      headers: ['Meter', ...Array.from({ length: 6 }, (_, c) => `Value ${c} (kWh)`)],
+      rows,
+      totalRow: ['Total', 1, 2, 3, 4, 5, 6],
+    },
+  });
+  for (const [name, render] of [
+    ['pdf', () => renderPdf(model)],
+    ['xlsx', () => renderXlsx(model)],
+  ] as const) {
+    let last = performance.now();
+    let maxGap = 0;
+    const tick = setInterval(() => {
+      const n = performance.now();
+      maxGap = Math.max(maxGap, n - last);
+      last = n;
+    }, 1);
+    const t0 = performance.now();
+    const bytes = await render();
+    clearInterval(tick);
+    console.log(
+      `${name} 10k rows: ${(performance.now() - t0).toFixed(0)} ms, ${(bytes.length / 1024).toFixed(0)} KiB, longest event-loop block ${maxGap.toFixed(0)} ms (budget ${MAX_BLOCK_MS})`,
+    );
+    if (maxGap > MAX_BLOCK_MS) throw new Error(`${name} blocked the event loop for ${maxGap} ms`);
+  }
+}
+
 async function main(): Promise<void> {
+  await renderBlockBudget();
   const fixture = await createFixture(process.env.DATABASE_URL!);
   try {
     const c = new Client({ connectionString: fixture.dsn });

@@ -29,11 +29,38 @@ export const CHART_PALETTE = [
   '#6B7280',
 ];
 
-const num = (n: number): string =>
-  n.toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) < 10 && n % 1 ? 2 : 0 });
+/** Fewest decimals (0 to 8) that show every tick exactly, so tiny values are never all labelled "0". */
+export function tickDecimals(ticks: readonly number[]): number {
+  for (let d = 0; d <= 8; d++)
+    if (
+      ticks.every(
+        (t) => Math.abs(Math.round(t * 10 ** d) / 10 ** d - t) < 1e-9 * Math.max(1, Math.abs(t)),
+      )
+    )
+      return d;
+  return 8;
+}
+
+const numAt =
+  (decimals: number) =>
+  (n: number): string =>
+    n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+
+/** The axis name: the unit is shown once (not "kWh (kWh)" when the name already is or holds the unit). */
+export function axisName(yName: string, unit?: string): string {
+  if (!unit) return yName;
+  const esc = unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const has = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, 'u');
+  return has.test(yName) ? yName : `${yName} (${unit})`;
+}
+
+interface Decimals {
+  x?: number;
+  y?: number;
+}
 
 /** The ECharts option for a model chart. Exported for tests. */
-export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
+export function chartOption(chart: ReportChart, dec: Decimals = {}): echarts.EChartsCoreOption {
   const base = {
     animation: false,
     backgroundColor: '#FFFFFF',
@@ -48,7 +75,7 @@ export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
         type: 'value',
         name: chart.unit,
         nameTextStyle: { color: AXIS_TEXT, align: 'right' },
-        axisLabel: { formatter: (v: number) => num(v), color: AXIS_TEXT, fontSize: 10 },
+        axisLabel: { formatter: numAt(dec.x ?? 0), color: AXIS_TEXT, fontSize: 10 },
         splitLine: { lineStyle: { color: GRID } },
       },
       yAxis: {
@@ -78,13 +105,13 @@ export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
     };
   }
   const showLegend = chart.legend ?? chart.series.length > 1;
-  const yName = chart.unit ? `${chart.yName} (${chart.unit})` : chart.yName;
+  const yName = axisName(chart.yName, chart.unit);
   return {
     ...base,
     legend: showLegend
       ? { top: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 10 } }
       : undefined,
-    grid: { left: 8, right: 16, top: showLegend ? 40 : 28, bottom: 8, containLabel: true },
+    grid: { left: 30, right: 30, top: showLegend ? 40 : 28, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category',
       data: chart.categories,
@@ -96,7 +123,7 @@ export function chartOption(chart: ReportChart): echarts.EChartsCoreOption {
       type: 'value',
       name: yName,
       nameTextStyle: { color: AXIS_TEXT, align: 'left' },
-      axisLabel: { formatter: (v: number) => num(v), color: AXIS_TEXT, fontSize: 10 },
+      axisLabel: { formatter: numAt(dec.y ?? 0), color: AXIS_TEXT, fontSize: 10 },
       splitLine: { lineStyle: { color: GRID } },
     },
     series: chart.series.map((s, i) => ({
@@ -134,6 +161,32 @@ export function chartSvg(chart: ReportChart, width: number, height: number): str
   const inst = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width, height });
   try {
     inst.setOption(chartOption(chart));
+    // Decimals come from the ticks ECharts chose, so a 0.0005 step is labelled 0.0005 and not 0.
+    const ticksOf = (axis: 'xAxis' | 'yAxis'): number[] => {
+      try {
+        const m = (
+          inst as unknown as {
+            getModel(): {
+              getComponent(
+                n: string,
+                i: number,
+              ): { axis: { scale: { getTicks(): { value: number }[] } } };
+            };
+          }
+        ).getModel();
+        return m
+          .getComponent(axis, 0)
+          .axis.scale.getTicks()
+          .map((t) => t.value);
+      } catch {
+        return [];
+      }
+    };
+    const dec: Decimals =
+      chart.kind === 'hbar'
+        ? { x: tickDecimals(ticksOf('xAxis')) }
+        : { y: tickDecimals(ticksOf('yAxis')) };
+    inst.setOption(chartOption(chart, dec), true);
     return inst.renderToSVGString();
   } finally {
     inst.dispose();

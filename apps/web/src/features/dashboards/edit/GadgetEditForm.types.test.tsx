@@ -108,6 +108,29 @@ describe('GadgetEditForm in v2', () => {
     expect(saved.periods).toBeUndefined();
   });
 
+  it('Apply on Energy usage keeps the stored comparison until Period or Compare is changed (B-5, G24)', () => {
+    const g = { ...gadget('period_compare'), period: 'this_week_over_last' as const };
+    const untouched = open(g);
+    // the locked control shows the rule, but nothing is rewritten by opening and applying
+    expect((screen.getByLabelText('Compare') as HTMLSelectElement).value).toBe('previous');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((untouched.mock.calls[0]![0] as GadgetDoc).compare).toBe('none');
+    cleanup();
+    // a Period the user picks applies the rule on Apply, as before
+    const changed = open(g);
+    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'last_12m_over_prev' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((changed.mock.calls[0]![0] as GadgetDoc).compare).toBe('previous');
+  });
+
+  it('a Compare chosen in the form takes effect on Apply only', () => {
+    const onSave = open({ ...gadget('kpi'), period: 'last_7d' });
+    fireEvent.change(screen.getByLabelText('Compare'), { target: { value: 'previous' } });
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect((onSave.mock.calls[0]![0] as GadgetDoc).compare).toBe('previous');
+  });
+
   it('the v2 Width edits the cell, up to the dashboard columns', () => {
     const onSave = open(gadget('kpi'), 'v2', undefined, 5);
     expect(values('Width')).toEqual(['1', '2', '3', '4', '5']);

@@ -5,6 +5,7 @@ import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
 import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import { usePicks } from './usePicks';
 import { usePlantEnergy } from './usePlantEnergy';
 import './plant.css';
@@ -38,7 +39,12 @@ export function SankeyBody(props: V2GadgetProps) {
       else color.set(n.name, mixHex(color.get(n.from ?? '') ?? C.brand, 0.3));
     }
     return {
-      nodes: flow.nodes.map((n) => ({ name: n.name, itemStyle: { color: color.get(n.name) } })),
+      nodes: flow.nodes.map((n) => ({
+        name: n.name,
+        itemStyle: { color: color.get(n.name) },
+        // a meter without data takes the loss leg away: the incomer still shows its own metered value (no loss drawn)
+        ...(n.depth === 0 && flow.coverage && flow.inc !== null ? { value: flow.inc } : {}),
+      })),
       links: flow.links.map((l) =>
         l.target === flow.nodes.find((n) => n.loss)?.name
           ? { ...l, lineStyle: { color: C.hi, opacity: 0.45 } }
@@ -83,7 +89,7 @@ export function SankeyBody(props: V2GadgetProps) {
       />
     );
   return (
-    <div className="pl-sk">
+    <div className={flow.coverage ? 'pl-sk pl-sk-partial' : 'pl-sk'}>
       {flow.links.length > 0 && (
         <div className="pl-sk-chart">
           <div className="pl-fill" data-fidelity="chart">
@@ -97,11 +103,22 @@ export function SankeyBody(props: V2GadgetProps) {
           </div>
         </div>
       )}
-      <div className="pl-note">
+      <div
+        className="pl-note"
+        {...(flow.coverage
+          ? { tabIndex: 0, role: 'region', 'aria-label': 'Energy flow notes' }
+          : {})}
+      >
         {flow.devices.length > 0 && (
           <div>Meters: {flow.devices.map((d) => `${d.label} ${num(d.kwh)} kWh`).join('; ')}.</div>
         )}
         {flow.skipped.length > 0 && <div>No readings: {flow.skipped.join(', ')}.</div>}
+        <CoverageNote coverage={flow.coverage} className="pl-cov" />
+        {flow.coverage && flow.inc !== null && (
+          <div>
+            {flow.rootName} {num(flow.inc)} kWh; unmetered / losses <MissingDash />.
+          </div>
+        )}
         {flow.inc !== null && flow.loss !== null ? (
           <>
             <b>

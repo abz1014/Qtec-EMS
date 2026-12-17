@@ -78,7 +78,7 @@ paths:
         `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
         seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
-        counter tag `e_act_del` (Wh divided by 1000) for the current Asia/Karachi day, computed
+        counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the current Asia/Karachi day, computed
         with ems_energy; null when the device has no such tag or no energy interval yet.
         `today_complete` is that bucket's `complete` flag (false when today_kwh is null).
       responses:
@@ -671,7 +671,8 @@ paths:
       description: |
         `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
-        `retired` = placed devices that are disabled. Types: `HierarchyResponse` in
+        `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
+        totals, OD-05; null = no known date, never counted). Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -864,8 +865,13 @@ paths:
         buckets, counter-reset and gap handling as /energy) and its `total` in kWh (`unit`).
         `nodes` is hierarchy-aware: a meter flagged Total under a node is that node's amount (a
         reference, never added to its siblings); `unmeteredTotal` is that Total minus the sum of the
-        other children (the Energy balance residual). A node without a Total meter is the sum of its
-        measured children. With `deviceId` the call is device-only and `nodes` is empty. Type:
+        other children (the Energy balance residual); it is null when the Total or any child has no
+        data, never an inflated number. `coverage` / `unmeteredCoverage` say how many of the meters behind
+        the total or the remainder have data and name the missing ones with the reason
+        (`communication_lost`, `no_data`); a retired meter counts only for time before its retirement date (never listed after it). A node without a
+        Total meter is the sum of its measured children. With `deviceId` the call is device-only and
+        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
+        hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -894,8 +900,12 @@ paths:
         meter itself; a child without a total meter counts as the sum of what is metered below it).
         Computed from the counter tag `tagKey` (default `e_act_del`, Wh or kWh) with the same buckets
         as /energy. `residualPct` is (incomer - children) / incomer * 100. `quality` is `good`,
-        `partial` (a contributor missing or incomplete) or `missing` (no residual). Retired
-        (disabled) devices are never counted, past periods included (owner decision 2026-12-04). Type: `EnergyBalance` in `@qtech-ems/contracts`.
+        `partial` (a contributor missing or incomplete) or `missing` (no residual). A bucket with a
+        measured child that has no data keeps its own bucket residual; when any meter behind the balance has
+        no data in the period, `coverage` names it and the summary residual is null (never an inflated one) while
+        the summary incomer and children are the sums of the meters with data. Retired
+        (disabled) devices count only for time before their retirement date, and never when they have none (OD-05,
+        replacing the 2026-12-04 rule). Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
@@ -1153,7 +1163,7 @@ components:
                       description: decimal string in the tag unit (no precision loss)
                     energyKwh:
                       type: number
-                      description: energy / 1000, present only when the unit is Wh
+                      description: energy converted to kWh from the tag unit (Wh / 1000, kWh as is, MWh x 1000); present only for those three units
                     nOk: { type: integer }
                     nGap: { type: integer }
                     nReset: { type: integer }

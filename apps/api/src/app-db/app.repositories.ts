@@ -161,11 +161,17 @@ export abstract class AuditRepository {
   abstract purge(cutoff: Date, batchSize?: number): Promise<number>;
 }
 
+/** Result of `setDeviceRetirement`: `previous` is the date that was stored before (null = none). */
+export type DeviceRetirementResult =
+  { status: 'ok'; previous: Date | null } | { status: 'not_found' } | { status: 'not_retired' };
+
 /** A device of a site, as seen by the hierarchy (read from the collector-owned `device` table). */
 export interface SiteDevice {
   id: string;
   name: string;
   enabled: boolean;
+  /** When a retired device was retired; null = no known date; absent = this database engine keeps no dates (C-4, OD-05). */
+  retiredAt?: Date | null;
 }
 
 export interface HierarchyState {
@@ -201,6 +207,17 @@ export abstract class HierarchyRepository {
   abstract listSites(): Promise<SiteSummary[]>;
   /** All devices of the site (enabled and disabled), ordered by id. */
   abstract listSiteDevices(siteId: string): Promise<SiteDevice[]>;
+  /**
+   * Sets (`retiredAt` a Date) or clears (null) the retirement date of a RETIRED (disabled) device. `not_found`: no
+   * such device; `not_retired`: the device is enabled (the date belongs to a retired meter only); `ok` carries the
+   * date it replaced (null = none). PostgreSQL only
+   * (SQL Server is frozen at 15, OD-09).
+   */
+  abstract setDeviceRetirement(
+    deviceId: string,
+    retiredAt: Date | null,
+    setBy: string | null,
+  ): Promise<DeviceRetirementResult>;
   abstract getCurrent(siteId: string): Promise<HierarchyState>;
   /**
    * Atomically replaces the site's node rows and appends a revision, but only when

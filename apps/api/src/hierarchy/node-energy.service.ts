@@ -1,18 +1,32 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import {
+  coverageFromIds,
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
+  counterToKwh,
   planNodeEnergy,
+  retiredIdsForWindow,
   type EnergyBucket,
+  type MeterCoverage,
+  type NodeCoverageIds,
   type NodeEnergy,
   type NodeEnergyDevice,
   type NodeEnergyNode,
   type NodeEnergyUnit,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
+import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
@@ -49,10 +63,15 @@ const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp
 
 @Injectable()
 export class NodeEnergyService {
+  private readonly thresholdMs: number;
+
   constructor(
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
-  ) {}
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.thresholdMs = onlineThresholdMs(config);
+  }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
     const warnings: string[] = [];
@@ -139,7 +158,8 @@ export class NodeEnergyService {
         expectedMinutes: Number(r.expected_minutes),
         complete: r.complete,
       };
-      if (tag.unit === 'Wh' && r.energy !== null) b.energyKwh = Number(r.energy) / 1000;
+      const k = r.energy === null ? null : counterToKwh(tag.unit, Number(r.energy));
+      if (k !== null) b.energyKwh = k;
       const list = series.get(u.deviceId) ?? [];
       list.push(b);
       series.set(u.deviceId, list);
@@ -147,6 +167,12 @@ export class NodeEnergyService {
 
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
+    // retirement date of a retired meter that falls inside the window (its energy stops there)
+    const cutAt = (id: string): { countedUntil?: string } => {
+      const d = all.find((x) => x.id === id);
+      const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
+      return at && at < q.to ? { countedUntil: at.toISOString() } : {};
+    };
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -163,13 +189,41 @@ export class NodeEnergyService {
         series: list,
         total,
         complete,
+        ...cutAt(u.deviceId),
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
 
-    // Retired (disabled) meters are never counted, past periods included (owner decision 2026-12-04).
-    const retired = new Set(all.filter((d) => !d.enabled).map((d) => d.id));
+    // A retired (disabled) meter counts only for time before its retirement date (OD-05, C-4); with no known date,
+    // or when it was retired before the window, it is not counted. The energy read itself stops at the date.
+    const retired = retiredIdsForWindow(
+      all.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+      q.from,
+      q.to,
+    );
     const plan = planNodeEnergy(nodes, (d) => amounts.get(d), { retired });
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const missingNodeIds = new Set(
+      [...plan.values()].flatMap((a) => [
+        ...a.coverage.missing,
+        ...(a.unmeteredCoverage?.missing ?? []),
+      ]),
+    );
+    const reasons = await missingReasons(
+      this.history,
+      [...missingNodeIds].map((id) => nodeById.get(id)?.deviceId).filter((d): d is string => !!d),
+      new Date(),
+      this.thresholdMs,
+    );
+    const coverageOf = (ids: NodeCoverageIds | null): MeterCoverage | null =>
+      coverageFromIds(
+        ids,
+        (id) => nodeById.get(id)?.name ?? id,
+        (id) => {
+          const d = nodeById.get(id)?.deviceId;
+          return d ? (reasons.get(d) ?? null) : null;
+        },
+      );
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;
       return {
@@ -188,6 +242,8 @@ export class NodeEnergyService {
           a.unmeteredTotal !== null && a.total !== null && a.total > 0
             ? round((a.unmeteredTotal / a.total) * 100, 2)
             : null,
+        coverage: coverageOf(a.coverage),
+        unmeteredCoverage: coverageOf(a.unmeteredCoverage),
       };
     });
     const placed = new Set(nodes.map((n) => n.deviceId).filter(Boolean));

@@ -40,6 +40,7 @@ import {
   SessionRepository,
   SettingRecord,
   SettingsRepository,
+  DeviceRetirementResult,
   SiteDevice,
   UserRecord,
   UserRepository,
@@ -459,9 +460,29 @@ export class PgHierarchyRepository implements HierarchyRepository {
 
   async listSiteDevices(siteId: string): Promise<SiteDevice[]> {
     return this.db.query<SiteDevice>(
-      'SELECT id, name, enabled FROM public.device WHERE site_id = $1 ORDER BY id',
+      `SELECT d.id, d.name, d.enabled, r.retired_at AS "retiredAt"
+         FROM public.device d LEFT JOIN app.device_retirement r ON r.device_id = d.id
+        WHERE d.site_id = $1 ORDER BY d.id`,
       [siteId],
     );
+  }
+
+  async setDeviceRetirement(
+    deviceId: string,
+    retiredAt: Date | null,
+    setBy: string | null,
+  ): Promise<DeviceRetirementResult> {
+    // One call that locks the device row (FOR UPDATE, inside a SECURITY DEFINER function: the API role may only read
+    // `device`), so a meter switched back on at the same moment is never given a date: the write waits for it, reads
+    // the row again and answers not_retired.
+    const rows = await this.db.query<{ status: string; previous: Date | null }>(
+      'SELECT status, previous FROM app.device_retirement_set($1, $2::timestamptz, $3)',
+      [deviceId, retiredAt === null ? null : retiredAt.toISOString(), setBy],
+    );
+    const r = rows[0];
+    if (!r || r.status === 'not_found') return { status: 'not_found' };
+    if (r.status === 'not_retired') return { status: 'not_retired' };
+    return { status: 'ok', previous: r.previous ?? null };
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {
