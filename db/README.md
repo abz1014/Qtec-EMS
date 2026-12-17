@@ -37,19 +37,27 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0015 | `0015_app_reports` | `app.report_run` (server-made report runs and, for a done run, the file bytes up to 20 MiB; `requested_by` is the user id, FK `ON DELETE CASCADE`, so a deleted user's runs and files go too) and `app.kpi_denominator` (user-entered KPI denominators per site, id and period; `entered_by` is a plain label, no FK); SQL Server `0015_app_reports`; `down` drops only these two tables (loses the runs, files and denominators). The API purges runs after 90 days, 50 rows per delete |
 | 0016 | `0016_counter_unit_kwh` | PostgreSQL only (SQL Server frozen at 15): function `ems_counter_to_kwh(unit, value)` (Wh / 1000, kWh as is, MWh x 1000, else NULL) and `energy_daily_v` recreated with the same columns so `energy_kwh` covers Wh, kWh and MWh (plan item C-8, DB-M6); `down` restores the 0004 view and drops the function; no data is touched |
 | 0017 | `0017_device_retirement` | `app.device_retirement(device_id, retired_at, set_by, set_at)`: the date a retired meter (`device.enabled = false`) was retired (C-4, OD-05); a retired meter counts in totals only before it, and a retired meter with no row is never counted. A trigger on `device` removes the row when the collector sync turns the device back on. PostgreSQL only (SQL Server frozen at 15, OD-09); `down` drops the trigger, the two functions and the table (loses the entered dates) |
+| 0020 | `0020_late_data_recompute` | late data (C-9, DB-H6): a trigger notes late counter rows (older than the compression window minus a day, capped at 7 days; newer than the `sample_1m` retention; good quality only) and late `sample_1m` rows in `ems_late_range`; job `ems_late_data_job` (every 15 min, at most 100 meter-days per run) recounts only the late meter with `ems_compute_energy_tag` (the unchanged calculation for one tag), refreshes its `energy_1h`/`energy_1d` (and `sample_1h`/`sample_1d`) and logs the energy change in `ems_recount_log`; also refreshes old rollup ranges that changed (reading after more than 35 days offline); admin command `ems_recompute_energy_range(from, to [, tag])`; PostgreSQL only (SQL Server is frozen at 0015); the queue and the log are their own tables and survive `down` |
 
 **Migration numbering.** `0010_hierarchy_diagram` (PG) / `0011_hierarchy_diagram` (SQL Server) took the next numbers, so the later Plan B migrations shift by one: B3.2 took PG 0011 / MSSQL 0012 (`0011_app_device_setting` / `0012_app_device_setting`), B2.6w took PG 0013 / MSSQL 0013 (`0013_w5_demand_backup`), so B4.4 is PG 0014 / MSSQL 0014 and B5.2 is PG 0015 / MSSQL 0015 (check the numbers on main before taking one) (PG 0012 is `0012_energy_grain_clip`). Do not reuse the old numbers.
 
 Design reasons and known limitations: [../docs/phase3-design.md](../docs/phase3-design.md). Roles used by other components: the collector needs write access to
 `sample`, `sample_1m`, `counter_reading`, `event` and the config tables; the API (`apps/api`) should use a read-only role with `SELECT` on the history tables and `EXECUTE` on `ems_trend` and `ems_energy`.
 
-Manual energy recompute outside the job windows (late data older than 8 days):
+Late data (C-9): readings that arrive later than the compression window are noted by a trigger and counted by `ems_late_data_job` (every 15 minutes); nothing needs to be done by hand. Only the late meter is recounted (area and site totals, balance, cost and MDI are read from the meter's rollups, so they follow). `SELECT count(*) FROM ems_late_range` shows what is waiting (0 means nothing); `SELECT * FROM ems_recount_log ORDER BY id DESC` shows every recount (meter, period, energy before and after, kWh change). A run counts at most 100 meter-days (job config `{"max_days": n}`); a longer range is re-queued with `resume_from` and continues on the next run.
+
+To recount a range by hand (for example after a fixed meter clock), call the admin command outside a transaction block; it recounts in pieces of one day and refreshes the hourly and daily rollups for that range:
 
 ```sql
-SELECT ems_compute_energy('2026-11-01+05', '2026-11-08+05');
-CALL refresh_continuous_aggregate('energy_1h', '2026-11-01+05', '2026-11-08+05');
-CALL refresh_continuous_aggregate('energy_1d', '2026-11-01+05', '2026-11-08+05');
+CALL ems_recompute_energy_range('2026-11-01+05', '2026-11-08+05', 42);   -- meter (tag id) 42 only, logged
+CALL ems_recompute_energy_range('2026-11-01+05', '2026-11-08+05');       -- every meter, with today's settings, not logged
 ```
+
+Warning: the form without a tag recounts every meter in one statement per day. On compressed days it can hit the TimescaleDB limit of 100000 decompressed tuples per statement ("tuple decompression limit exceeded") at roughly 70 or more one-minute meters. Use the per-meter form (the job does) or recount in short ranges.
+
+The range start is used as given: a late reading in the same minute as a stored one replaces that minute's value, so the interval that starts in the previous minute changes; start the range at the last reading before that minute (the job does this by itself). The range end is used as given too: the interval that runs from the last reading inside it to the next reading after it is not rebuilt, so end the range after the next reading when you need it.
+
+Rollback and the queue: `ems_late_range` and `ems_recount_log` are their own tables and the `down` file leaves them in place, so late readings that are still waiting survive a rollback and are counted after the next `up`. Late readings that arrive while 0020 is not applied are never noted (recount them by hand with the command above). There is one shared body of the energy calculation: `ems_compute_energy_tag(tag, from, to)` (tag NULL = every meter), and the two-argument `ems_compute_energy` just calls it with NULL. There is no guard and no second copy; a later change to the calculation replaces that one body, and `TestComputeEnergyTagEqualsAllTags` checks that both entry points give the same rows. `down` puts the 0006 body back into `ems_compute_energy`.
 
 ## Decision (T26): golang-migrate format and state, applied by our scripts
 
