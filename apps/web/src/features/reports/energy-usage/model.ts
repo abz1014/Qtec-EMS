@@ -238,7 +238,8 @@ export function qualityNotes(
     if (onlyPartial > 0) bits.push(`${plural(onlyPartial, unit)} only partly reported`);
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
-    for (const line of estimatedEnergyLines({ ...s, unit: doc.unit })) out.push(`${s.label}: ${line}`);
+    for (const line of estimatedEnergyLines({ ...s, unit: doc.unit }))
+      out.push(`${s.label}: ${line}`);
     if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
       out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
   });

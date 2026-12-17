@@ -562,9 +562,7 @@ export function EnergyPage() {
                   <>
                     {' '}
                     {estimatedEnergyNote(model.gapMinutes)}. {GAP_MDI_NOTE}.
-                    {model.longestGapMinutes > GAP_WARNING_MINUTES && (
-                      <> {GAP_OVER_24H_WARNING}.</>
-                    )}
+                    {model.longestGapMinutes > GAP_WARNING_MINUTES && <> {GAP_OVER_24H_WARNING}.</>}
                   </>
                 )}
               </p>
