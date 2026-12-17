@@ -48,4 +48,19 @@ describe('mock production calendar (same checks as the API)', () => {
     expect(ask('DELETE', `${URL_}/mock-base`).status).toBe(409);
     expect(ask('DELETE', `${URL_}/mock-1`).status).toBe(204);
   });
+
+  it('refuses to delete or move later a rule that would move time that already ran; a rename is fine', async () => {
+    expect(ask('POST', URL_, one('2026-12-20', '23:00')).status).toBe(201);
+    // 07:00 on 20 Dec site time: production day 19 Dec; 06:30 would move from day 19 to day 20
+    vi.setSystemTime(new Date('2026-12-20T02:00:00Z'));
+    const del = ask('DELETE', `${URL_}/mock-1`);
+    expect(del.status).toBe(400);
+    expect((await del.json()).message).toMatch(/already run/);
+    expect(ask('PUT', `${URL_}/mock-1`, one('2026-12-22', '23:00')).status).toBe(400);
+    const rename = {
+      ...one('2026-12-20', '23:00'),
+      shifts: [{ name: 'Day', start: '23:00', lengthMinutes: 1440 }],
+    };
+    expect(ask('PUT', `${URL_}/mock-1`, rename).status).toBe(200);
+  });
 });

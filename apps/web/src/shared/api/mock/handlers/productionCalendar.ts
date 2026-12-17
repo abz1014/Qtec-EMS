@@ -1,6 +1,6 @@
 import {
   CalendarRuleInputSchema,
-  calendarChangeProblem,
+  calendarEditProblem,
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
   SITE_TIMEZONE,
@@ -63,8 +63,9 @@ const READ_ONLY_STARTED = 'This rule has already started, so it is read-only';
 
 /**
  * GET/POST/PUT/DELETE /settings/site/:id/production-calendar (F-1) for the demo site; kept for the session. Same
- * checks, order and messages as the API: 400 for the shape, the date and the time (`calendarChangeProblem`), 404,
- * then 409 for a first or started rule and for a start date that is taken.
+ * checks, order and messages as the API. A change: 400 for the shape, 400 for the date, then for a PUT or DELETE 404
+ * and 409 (first or started rule), then 400 for the time check (`calendarEditProblem`), then 409 for a start date
+ * that is taken.
  */
 export const productionCalendarHandler: MockHandler = ({ path, method, body }) => {
   const m = /^\/settings\/site\/[^/]+\/production-calendar(?:\/([^/]+))?$/.exec(path);
@@ -83,6 +84,8 @@ export const productionCalendarHandler: MockHandler = ({ path, method, body }) =
     const r = rules.find((x) => x.id === id);
     const refused = mutable(r);
     if (refused) return refused;
+    const problem = calendarEditProblem(rules, { oldFrom: r!.effectiveFrom }, SITE_TIMEZONE, now);
+    if (problem) return bad(problem);
     rules = rules.filter((x) => x.id !== id);
     return new Response(null, { status: 204 });
   }
@@ -97,18 +100,26 @@ export const productionCalendarHandler: MockHandler = ({ path, method, body }) =
     const input = parsed.data;
     const dateProblem = calendarDateProblem(input.effectiveFrom);
     if (dateProblem) return bad(dateProblem);
-    const before: CalendarRule[] = rules.filter((r) => r.id !== id);
+    const old = method === 'PUT' ? rules.find((x) => x.id === id) : undefined;
     if (method === 'PUT') {
-      const refused = mutable(rules.find((x) => x.id === id));
+      const refused = mutable(old);
       if (refused) return refused;
     }
-    const after: CalendarRule[] = [
-      ...before.filter((r) => r.effectiveFrom !== input.effectiveFrom),
-      { effectiveFrom: input.effectiveFrom, dayStart: input.dayStart, shifts: input.shifts },
-    ];
-    const problem = calendarChangeProblem(before, after, SITE_TIMEZONE, input.effectiveFrom, now);
+    const problem = calendarEditProblem(
+      rules,
+      {
+        oldFrom: old?.effectiveFrom,
+        next: {
+          effectiveFrom: input.effectiveFrom,
+          dayStart: input.dayStart,
+          shifts: input.shifts,
+        },
+      },
+      SITE_TIMEZONE,
+      now,
+    );
     if (problem) return bad(problem);
-    if (before.some((r) => r.effectiveFrom === input.effectiveFrom))
+    if (rules.some((r) => r.id !== id && r.effectiveFrom === input.effectiveFrom))
       return bad('Another rule of this site already starts on that date.', 409);
     rules =
       method === 'POST'

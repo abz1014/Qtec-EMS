@@ -5,6 +5,7 @@ import {
   addLabelDays,
   averagePerProductionDay,
   MAX_DAYS_BETWEEN,
+  calendarEditProblem,
   calendarRuleProblems,
   changeTouchesPast,
   needsSubHourData,
@@ -374,4 +375,18 @@ describe("range limit and past-safe changes", () => {
     const moved = [DEFAULT_CALENDAR_RULE, rule("2026-12-19", "07:00", [["A", "07:00", 1440]])];
     expect(changeTouchesPast(DEFAULT, moved, KHI, "2026-12-19", k("2026-12-19T06:30"))).toBe(k("2026-12-19T06:00"));
   });
+
+describe("calendarEditProblem", () => {
+  const r = (from: string, start: string) => rule(from, start, [["A", start, 1440]]);
+  const stored = [DEFAULT_CALENDAR_RULE, r("2026-12-20", "23:00")];
+  const now = k("2026-12-20T07:00"); // production day 19 Dec
+  it("refuses a delete or a later move of a rule whose first day already runs under the new cut", () => {
+    expect(calendarEditProblem(stored, { oldFrom: "2026-12-20" }, KHI, now)).toMatch(/already run/);
+    expect(calendarEditProblem(stored, { oldFrom: "2026-12-20", next: r("2026-12-22", "23:00") }, KHI, now)).toMatch(/already run/);
+  });
+  it("lets a rename (same date and start) through and an add from a later day", () => {
+    expect(calendarEditProblem(stored, { oldFrom: "2026-12-20", next: r("2026-12-20", "23:00") }, KHI, now)).toBeNull();
+    expect(calendarEditProblem(stored, { next: r("2026-12-25", "07:00") }, KHI, now)).toBeNull();
+  });
+});
 });

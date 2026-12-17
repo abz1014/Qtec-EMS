@@ -547,3 +547,28 @@ export function calendarChangeProblem(
   }
   return null;
 }
+
+/**
+ * The one check for adding, changing, moving or deleting a rule, used by the API, the web form and the mock.
+ * `before` is the whole stored calendar. `oldFrom` is the start date of the rule being changed or deleted (undefined
+ * for an add); `next` is the rule as it will be (undefined for a delete). The first production day the change can
+ * touch has the label `min(oldFrom, next.effectiveFrom)`: it must be after today under the stored calendar, and must
+ * start later than now under the stored and the changed calendar. So deleting a rule, or moving its date later, is
+ * checked from the day it used to start. Returns plain words, or null when the change is safe.
+ */
+export function calendarEditProblem(
+  before: readonly CalendarRule[],
+  edit: { oldFrom?: string | null; next?: CalendarRule },
+  tz: string,
+  now: number,
+): string | null {
+  const next = edit.next;
+  const after: CalendarRule[] = [
+    ...before.filter((r) => r.effectiveFrom !== edit.oldFrom && r.effectiveFrom !== next?.effectiveFrom),
+    ...(next ? [next] : []),
+  ];
+  const dates = [edit.oldFrom, next?.effectiveFrom].filter((d): d is string => !!d);
+  if (dates.length === 0) return null;
+  const label = dates.reduce((a, b) => (a < b ? a : b));
+  return calendarChangeProblem(before, after, tz, label, now);
+}

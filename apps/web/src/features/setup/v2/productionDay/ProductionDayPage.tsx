@@ -203,9 +203,10 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
   const minFrom = addLabelDays(cal.today.label, 1);
   const editing: CalendarRuleRecord | null =
     typeof mode === 'object' && mode ? (cal.rules.find((r) => r.id === mode.id) ?? null) : null;
-  /** The calendar a change is checked against: the rules without the one being edited. */
-  const ctxFor = (skipId?: string) => ({
-    rules: cal.rules.filter((r) => r.id !== skipId),
+  /** The calendar a change is checked against: the whole stored calendar and the rule being edited. */
+  const ctxFor = (oldFrom?: string | null) => ({
+    rules: cal.rules,
+    oldFrom,
     timeZone: cal.timeZone,
     now: Date.now(),
   });
@@ -347,7 +348,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           key={editing.id}
           initial={toRuleForm(editing, editing.effectiveFrom ?? '')}
           minFrom={minFrom}
-          ctx={ctxFor(editing.id)}
+          ctx={ctxFor(editing.effectiveFrom)}
           submitLabel="Save change"
           onSave={(f) =>
             edit.mutateAsync({ id: editing.id, ...toInput(f) }).then(() => {

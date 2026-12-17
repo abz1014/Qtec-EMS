@@ -78,4 +78,23 @@ describe('shift form', () => {
       checkRuleForm({ ...f, shifts: [{ name: '', hours: '24' }] }, '2026-12-19').shifts[0],
     ).toMatch(/name/);
   });
+
+  it('checks a delete-like move from the old date, and lets a rename through', () => {
+    const rule = (from: string | null, dayStart: string) => ({
+      effectiveFrom: from,
+      dayStart,
+      shifts: [{ name: 'A', start: dayStart, lengthMinutes: 1440 }],
+    });
+    const rules = [DEFAULT_CALENDAR_RULE, rule('2026-12-20', '23:00')];
+    const ctx = {
+      rules,
+      oldFrom: '2026-12-20',
+      timeZone: 'Asia/Karachi',
+      now: Date.parse('2026-12-20T02:00:00Z'),
+    };
+    const moved = { from: '2026-12-22', dayStart: '23:00', shifts: [{ name: 'A', hours: '24' }] };
+    expect(checkRuleForm(moved, '2026-12-20', ctx).from).toMatch(/already run/);
+    const same = { ...moved, from: '2026-12-20', shifts: [{ name: 'Night', hours: '24' }] };
+    expect(checkRuleForm(same, '2026-12-20', ctx).ok).toBe(true);
+  });
 });

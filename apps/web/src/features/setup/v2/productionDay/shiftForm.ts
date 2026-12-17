@@ -1,7 +1,7 @@
 import {
   CALENDAR_STEP_MINUTES,
   PRODUCTION_DAY_MINUTES,
-  calendarChangeProblem,
+  calendarEditProblem,
   calendarDateProblem,
   calendarRuleProblems,
   minutesToTime,
@@ -48,7 +48,10 @@ export function formShifts(f: RuleForm): ShiftDef[] {
 
 /** The calendar a change is checked against: the rules without the one being changed, the zone and "now". */
 export interface ChangeContext {
+  /** The whole stored calendar. */
   rules: readonly CalendarRule[];
+  /** Start date of the rule being edited (undefined when adding). */
+  oldFrom?: string | null;
   timeZone: string;
   now: number;
 }
@@ -98,11 +101,12 @@ export function checkRuleForm(f: RuleForm, minFrom: string, ctx?: ChangeContext)
   else if (f.from < minFrom) {
     from = `The change must start on ${minFrom} or later, after today's production day.`;
   } else if (ctx && rowsOk && !dayStart && general.length === 0) {
-    const after: CalendarRule[] = [
-      ...ctx.rules.filter((r) => r.effectiveFrom !== f.from),
-      { effectiveFrom: f.from, dayStart: f.dayStart, shifts },
-    ];
-    const p = calendarChangeProblem(ctx.rules, after, ctx.timeZone, f.from, ctx.now);
+    const p = calendarEditProblem(
+      ctx.rules,
+      { oldFrom: ctx.oldFrom, next: { effectiveFrom: f.from, dayStart: f.dayStart, shifts } },
+      ctx.timeZone,
+      ctx.now,
+    );
     if (p) from = stripPath(p);
   }
   const problems = [

@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   CalendarRuleInputSchema,
-  calendarChangeProblem,
+  calendarEditProblem,
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
   SITE_TIMEZONE,
@@ -198,24 +198,24 @@ export class ProductionCalendarService {
   }
 
   /**
-   * A rule may only start after today's production day, and must not move time that has already run: the production
-   * day it starts must begin after now under the old and under the new calendar (`calendarChangeProblem`).
-   * `skipId` leaves the rule being changed out of the old calendar.
+   * Adding, changing, moving or deleting a rule must not move time that has already run (`calendarEditProblem`),
+   * checked against the whole stored calendar. `old` is the rule being changed or deleted.
    */
   private async needFuture(
     siteId: string,
-    input: { effectiveFrom: string; dayStart: string; shifts: ShiftDef[] },
+    next: { effectiveFrom: string; dayStart: string; shifts: ShiftDef[] } | undefined,
     now: number,
-    skipId?: string,
+    old?: CalendarRuleRow,
   ) {
     const timeZone = (await this.calendarOf(siteId, now)).timeZone;
-    const rows = (await this.repo.list(siteId)).filter((r) => r.id !== skipId);
+    const rows = await this.repo.list(siteId);
     const before: CalendarRule[] = rows.length > 0 ? rows.map(toRule) : [DEFAULT_CALENDAR_RULE];
-    const after = [
-      ...before.filter((r) => r.effectiveFrom !== input.effectiveFrom),
-      { effectiveFrom: input.effectiveFrom, dayStart: input.dayStart, shifts: input.shifts },
-    ];
-    const problem = calendarChangeProblem(before, after, timeZone, input.effectiveFrom, now);
+    const problem = calendarEditProblem(
+      before,
+      { oldFrom: old?.effectiveFrom, next },
+      timeZone,
+      now,
+    );
     if (problem) throw new BadRequestException(problem);
   }
 
@@ -300,7 +300,7 @@ export class ProductionCalendarService {
     this.needWritable();
     const input = this.parse(body);
     const before = await this.mutable(siteId, id, now);
-    await this.needFuture(siteId, input, now, id);
+    await this.needFuture(siteId, input, now, before);
     try {
       const ok = await this.repo.update(
         siteId,
@@ -332,6 +332,7 @@ export class ProductionCalendarService {
     await this.zoneOf(siteId);
     this.needWritable();
     const before = await this.mutable(siteId, id, now);
+    await this.needFuture(siteId, undefined, now, before);
     await this.repo.remove(siteId, id);
     this.forget();
     await this.record(req, 'production_calendar_delete', siteId, id, {
