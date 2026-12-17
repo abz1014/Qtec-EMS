@@ -387,6 +387,17 @@ describe('status table', () => {
   it('derives state: alarm beats online, offline beats everything', () => {
     expect(rows.map((r) => r.state)).toEqual(['alarm', 'online', 'offline']);
   });
+  it('a meter still collecting data (health pct null) has no data-quality value, not 0 %', () => {
+    const r = buildStatus({
+      ...base,
+      health: [
+        { id: 'm1', pct: null },
+        { id: 'm3', pct: 70 },
+      ],
+    });
+    expect(r[0]!.dq).toBeNull();
+    expect(r[2]!.dq).toBe(70);
+  });
   it('shows live values only while the meter answers and drops readings of bad quality', () => {
     expect(rows[0]).toMatchObject({
       kW: 12.34,

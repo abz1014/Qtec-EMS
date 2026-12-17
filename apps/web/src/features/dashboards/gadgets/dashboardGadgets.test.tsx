@@ -242,6 +242,63 @@ describe('buildFleetHealth', () => {
     expect(buildFleetHealth(devs, ov, health, ['zzz'], 3, now).healthPct).toBeNull();
     expect(buildFleetHealth(devs, ov, undefined, null, 3, now).healthPct).toBeNull();
   });
+  it('meters still collecting are left out of the scoped mean (not counted as 0 %)', () => {
+    const health = {
+      pct: 90,
+      devices: [
+        { id: 'a', pct: 90 },
+        { id: 'b', pct: null },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    expect(
+      buildFleetHealth(
+        devs,
+        ov,
+        { pct: null, noData: nd, devices: [{ id: 'b', pct: null, noData: nd }] },
+        null,
+        3,
+        now,
+      ),
+    ).toMatchObject({ healthPct: null, healthCollecting: false, healthNoData: nd });
+    // a working site that stopped: the lowered percentage stays, and the node view agrees with the site view
+    const stopped = {
+      pct: 60,
+      noData: nd,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 60, noData: nd },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, stopped, null, 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    expect(buildFleetHealth(devs, ov, stopped, ['a'], 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    // only one of the two stopped: the site is not "no data", the node holding the stopped meter is
+    const one = {
+      pct: 80,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 100 },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, one, null, 3, now).healthNoData).toBeNull();
+    expect(buildFleetHealth(devs, ov, one, ['a'], 3, now).healthNoData).toEqual(nd);
+    expect(buildFleetHealth(devs, ov, one, ['b'], 3, now).healthNoData).toBeNull();
+    const only = { pct: null, collecting: true, devices: [{ id: 'b', pct: null }] };
+    expect(buildFleetHealth(devs, ov, only, ['b'], 3, now)).toMatchObject({
+      healthPct: null,
+      healthCollecting: true,
+    });
+    expect(buildFleetHealth(devs, ov, only, null, 3, now)).toMatchObject({
+      healthCollecting: true,
+    });
+  });
   it('limits the offline list and says how many are hidden', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
       id: `x${i}`,

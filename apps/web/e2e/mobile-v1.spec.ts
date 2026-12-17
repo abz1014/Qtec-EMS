@@ -62,6 +62,6 @@ test('phone header is one compact bar; full status lives in the menu sheet', asy
   await chip.tap();
   const sheet = page.locator('#mobile-nav');
   await expect(sheet.getByText('Offline meters')).toBeVisible();
-  await expect(sheet.getByText('Data health')).toBeVisible();
+  await expect(sheet.getByText(/^Data health(?!:)/)).toBeVisible();
   await expect(sheet.getByText('PKT')).toBeVisible();
 });
