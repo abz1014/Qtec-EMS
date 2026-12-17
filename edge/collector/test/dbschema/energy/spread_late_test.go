@@ -165,3 +165,31 @@ func TestRunFromInsideStoredGapChangesNothing(t *testing.T) {
 		t.Fatalf("spread rows %d", rows)
 	}
 }
+
+// The end reading of a stored gap is edited (same timestamp, new value): a run that starts inside the gap must not keep
+// the old spread of the minutes before its window; the result equals a run from scratch.
+func TestRunInsideGapAfterEndReadingEdited(t *testing.T) {
+	setup := func() (*env, int, time.Time) {
+		e := newEnv(t)
+		e.spreadOn()
+		tag, b := e.gapOf(3*24*time.Hour, 4_320_000)
+		return e, tag, b
+	}
+	e, tag, b := setup()
+	e.exec(`UPDATE counter_reading SET value = value + 777 WHERE tag_id = $1 AND time = $2`, tag, b.Add(10*time.Second+3*24*time.Hour))
+	e.compute(b.Add(50*time.Hour), b.Add(3*24*time.Hour+time.Hour))
+	got := e.dump()
+	var sum string
+	e.one(&sum, `SELECT sum(delta)::text FROM energy_1m WHERE tag_id = $1`, tag)
+
+	f, ftag, fb := setup()
+	f.exec(`UPDATE counter_reading SET value = value + 777 WHERE tag_id = $1 AND time = $2`, ftag, fb.Add(10*time.Second+3*24*time.Hour))
+	f.exec(`DELETE FROM energy_1m`)
+	f.compute(fb, fb.Add(3*24*time.Hour+time.Hour))
+	if want := f.dump(); got != want {
+		t.Fatalf("rows differ from a run from scratch")
+	}
+	if sum != "4320777" {
+		t.Fatalf("energy %s, want 4320777", sum)
+	}
+}

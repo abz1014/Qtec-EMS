@@ -198,18 +198,20 @@ BEGIN
          1, b.status,
          b.prev_value, b.cur_value, b.prev_time, b.cur_time
     FROM base b
-   -- A gap that is already stored (its first and its last minute are there, written from the same two readings) is
+   -- A gap that is already stored (its first and its last minute are there, written from the same two readings, with the same values) is
    -- spread again only from the start of this run's rows on: the minutes before it are not owned by this run and are
    -- already right. Otherwise a run whose window starts inside the gap would write every minute of a gap of days again
    -- (every 5 minutes, until two hours of new readings exist). One look-up of two rows per gap by tag and minute.
    CROSS JOIN LATERAL (
      SELECT EXISTS (SELECT 1 FROM energy_1m e
                      WHERE e.tag_id = b.tag_id AND e.bucket = b.bucket AND e.status = 1 AND e.span_minutes = 1
-                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time)
+                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time
+                       AND e.prev_value = b.prev_value AND e.cur_value = b.cur_value)
         AND EXISTS (SELECT 1 FROM energy_1m e
                      WHERE e.tag_id = b.tag_id AND e.bucket = b.bucket + (b.span_minutes - 1) * INTERVAL '1 minute'
                        AND e.status = 1 AND e.span_minutes = 1
-                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time) AS stored) st
+                       AND e.prev_time = b.prev_time AND e.cur_time = b.cur_time
+                       AND e.prev_value = b.prev_value AND e.cur_value = b.cur_value) AS stored) st
    CROSS JOIN LATERAL generate_series(
      CASE WHEN st.stored AND b.bucket < v_from
           THEN least(b.span_minutes, (extract(epoch FROM (v_from - b.bucket)) / 60)::integer) ELSE 0 END,
