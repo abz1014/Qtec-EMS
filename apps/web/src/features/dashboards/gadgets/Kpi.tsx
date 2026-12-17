@@ -11,7 +11,7 @@ import {
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import { useTodayDayStart, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
@@ -43,6 +43,8 @@ export interface KpiData {
   staleMinutes: number | null;
   /** Today's energy is still being completed (a source has missing minutes). */
   incomplete: boolean;
+  /** Day start of the site ("06:00"): the energy today figure runs from it. */
+  dayStart?: string;
   /** The last 60 minutes of the measurement, combined over the sources; null when there is no trend. */
   spark: { points: Point[]; from: number; to: number } | null;
   /** Lowest and highest value so far today (the live value included); null when unknown. */
@@ -194,6 +196,7 @@ export function lastHour(trends: Trend[], mode: CombineMode, from: number, to: n
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const q = useLiveOverview(30_000);
   const today = useTodayEnergy();
+  const dayStart = useTodayDayStart();
   const devices = withTodayEnergy(q.data?.devices ?? [], today).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
   );
@@ -242,7 +245,7 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const state = lifecycle([q]);
   if (state) return state;
   if (devices.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  const data = buildKpi(devices, ctx.measurement, ctx.options, ctx.period.now);
+  const data = { ...buildKpi(devices, ctx.measurement, ctx.options, ctx.period.now), dayStart };
   const all = (rs: typeof dayQ) =>
     rs.length > 0 && rs.every((r) => r.data) ? rs.map((r) => r.data!) : [];
   const mode = ctx.options.aggregate;
@@ -348,7 +351,7 @@ export const kpiGadget = defineGadget<KpiData, Options>({
     header: ['Measurement', 'Value', 'Unit', 'Quality', 'Sources reporting', 'Sources'],
     rows: [
       [
-        measurementLabel(ctx.measurement),
+        measurementLabel(ctx.measurement, data.dayStart),
         data.value,
         data.unit,
         data.quality === 0 ? 'good' : data.quality === 1 ? 'stale' : 'no value',

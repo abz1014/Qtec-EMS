@@ -1,0 +1,78 @@
+# Paths of the production calendar (F-1), merged with ../openapi.yaml by src/openapi.spec.ts.
+paths:
+  /settings/site/{siteId}/production-calendar:
+    get:
+      summary: Production day and shifts of a site (F-1)
+      description: |
+        `ProductionCalendarResponse` (`@qtech-ems/contracts`): the site's time zone, the rules oldest first and the
+        production day running now. A rule is the day start (`HH:MM`, site time) and the shifts (name, start, length
+        in minutes) from a production-day label (`effectiveFrom`, a date; null on the first rule = from the
+        beginning). A rule stays in force until the next starts. The production day is labelled by the date it
+        starts, runs from the day start to the next one (default 06:00, shifts A 06-14, B 14-22, C 22-06) and its
+        shifts are cut in the site time zone. `state` is `past`, `current` or `future`; only `future` rules can be
+        changed. A site with no stored rule (and every site on SQL Server, `editable: false`) gets the default.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: ProductionCalendarResponse }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Add a calendar rule from a date (admin)
+      description: |
+        Body `{ effectiveFrom, dayStart, shifts }`. `effectiveFrom` (`YYYY-MM-DD`) must be after today's production
+        day, so a day that has started is never rewritten. The shifts must start at the day start, follow each other
+        without a gap and add up to exactly 24 hours; start and length are multiples of 15 minutes; names are unique.
+        409 when another rule starts on the same date. Audited as `production_calendar_create`. 501 on SQL Server.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: CalendarRuleRecord }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+  /settings/site/{siteId}/production-calendar/{id}:
+    put:
+      summary: Change a future calendar rule (admin)
+      description: |
+        Same body as POST. Only a rule that has not started can be changed (409 otherwise; the first rule is never
+        changeable). Audited as `production_calendar_update` with the old and new values.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: CalendarRuleRecord }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a future calendar rule (admin)
+      description: |
+        Only a rule that has not started can be deleted (409 otherwise; the first rule never). Audited as
+        `production_calendar_delete`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }

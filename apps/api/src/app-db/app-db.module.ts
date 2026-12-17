@@ -40,6 +40,11 @@ import { MssqlReportRunRepository } from './mssql-reports.repositories';
 import { PgKpiRepository } from './pg-kpi.repositories';
 import { PgReportRunRepository } from './pg-reports.repositories';
 import { ReportRunRepository } from './reports.repositories';
+import { PgProductionCalendarRepository } from './pg-production-calendar.repositories';
+import {
+  ProductionCalendarRepository,
+  UnsupportedProductionCalendarRepository,
+} from './production-calendar.repositories';
 import { PgTariffVersionRepository } from './pg-tariff-version.repositories';
 import {
   TariffVersionRepository,
@@ -188,6 +193,15 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
           : new PgTariffVersionRepository(pg),
     },
     {
+      // PostgreSQL only (F-1): SQL Server is frozen, so there the built-in default calendar is used
+      provide: ProductionCalendarRepository,
+      inject: [APP_CONFIG, AppDbService],
+      useFactory: (c: AppConfig, pg: AppDbService) =>
+        c.dbEngine === 'mssql'
+          ? new UnsupportedProductionCalendarRepository()
+          : new PgProductionCalendarRepository(pg),
+    },
+    {
       provide: SecurityRepository,
       inject: [APP_CONFIG, AppDbService, MssqlAppDb],
       useFactory: (c: AppConfig, pg: AppDbService, ms: MssqlAppDb | null) =>
@@ -213,6 +227,7 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
     AlarmPurgeRepository,
     SecurityRepository,
     TariffVersionRepository,
+    ProductionCalendarRepository,
     ReportRunRepository,
     KpiRepository,
   ],

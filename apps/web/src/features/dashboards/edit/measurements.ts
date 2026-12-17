@@ -53,14 +53,15 @@ export function measurementChoices(type: GadgetType): MeasurementChoice[] | null
 }
 
 /** Friendly name for any tag key, never the raw key. */
-export function measurementLabel(key: string): string {
+export function measurementLabel(key: string, dayStart?: string): string {
   const hit = [...ENERGY, ...QUANTITIES].find((c) => c.key === key);
   if (hit) return hit.label;
-  if (key === 'today_kwh') return 'Energy today';
+  if (key === 'today_kwh') return dayStart ? `Energy today (since ${dayStart})` : 'Energy today';
   return TAG_LABELS[key] ?? 'Custom measurement';
 }
 
 /** "Active energy delivered (kWh)". */
-export function measurementOptionText(c: MeasurementChoice): string {
-  return c.unit ? `${c.label} (${c.unit})` : c.label;
+export function measurementOptionText(c: MeasurementChoice, dayStart?: string): string {
+  const label = c.key === 'today_kwh' ? measurementLabel(c.key, dayStart) : c.label;
+  return c.unit ? `${label} (${c.unit})` : label;
 }
