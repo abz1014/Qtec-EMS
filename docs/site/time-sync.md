@@ -17,7 +17,7 @@ Status: **Proposed (awaiting owner/engineer confirmation)** (register line "Time
 - The site time zone is set in the collector configuration (`site.timezone`, example value `Asia/Karachi`).
 - **Clock watch:** every 5 seconds the collector compares how far the wall clock moved with how far the PC's steady timer moved. If they differ by more than 2 seconds, it writes the warning `system clock jump detected` to the collector log and records a `clock_jump` event (with the size of the jump in milliseconds) in the database.
 - What the EMS does **after** a jump: the readings keep the stamps of the PC clock as it was. The design note says the event exists so a later phase can discount the affected window. In the code read for this page, nothing uses the event to correct energy or demand, and no alarm is raised for it. So: the jump is recorded and logged, nothing is corrected automatically. **To be confirmed** by the owner/engineer: whether a jump should raise an alarm or flag the affected energy.
-- Treat any `clock_jump` entry as a reason to look at the numbers of that period (see docs/runbooks/numbers-look-wrong.md, step 6).
+- Treat any `clock_jump` entry as a reason to look at the numbers of that period (see [../runbooks/numbers-look-wrong.md](../runbooks/numbers-look-wrong.md), step 6).
 
 ## 3. Where the EMS PC gets its time
 

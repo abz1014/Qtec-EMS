@@ -1,6 +1,6 @@
 # RS-485 line planning
 
-Status: **Proposed (awaiting owner/engineer confirmation)** (engineering question Q10). The numbers are estimates until they are measured on real meters (hardware test, docs/ops/hardware-validation.md).
+Status: **Proposed (awaiting owner/engineer confirmation)** (engineering question Q10). The numbers are estimates until they are measured on real meters (hardware test, [../ops/hardware-validation.md](../ops/hardware-validation.md)).
 
 ## Rules
 
