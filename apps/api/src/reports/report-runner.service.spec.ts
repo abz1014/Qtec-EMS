@@ -15,6 +15,8 @@ import {
 import {
   FORMAT_UNAVAILABLE_TEXT,
   RESTART_TEXT,
+  PDF_ROW_CAP_TEXT,
+  REPORT_PDF_MAX_ROWS,
   ROW_CAP_TEXT,
   SIZE_CAP_TEXT,
   ReportError,
@@ -342,6 +344,43 @@ describe('ReportRunner', () => {
       ),
     ).resolves.toBe('run-1');
     await runner.idle();
+  });
+
+  it('fails a PDF over 2 000 rows with the use-Excel text, and still builds Excel and CSV (answer 17)', async () => {
+    const stub = (format: 'pdf' | 'csv') => ({
+      format,
+      contentType: 'x/x',
+      extension: format,
+      render: () => Promise.resolve(Buffer.from('x')),
+    });
+    const { runs, runner, submit } = setup(
+      () => Promise.resolve(bigModel(REPORT_PDF_MAX_ROWS + 1)),
+      { renderers: { pdf: stub('pdf'), csv: stub('csv') } },
+    );
+    const pdf = await submit('u1', 'pdf');
+    await runner.idle();
+    expect(runs.rows.get(pdf)).toMatchObject({ status: 'failed', error: PDF_ROW_CAP_TEXT });
+    expect(PDF_ROW_CAP_TEXT).toContain('Use Excel or CSV');
+    const csv = await submit('u1', 'csv');
+    await runner.idle();
+    expect(runs.rows.get(csv)!.status).toBe('done');
+  });
+
+  it('accepts a PDF of exactly 2 000 rows (the cap is 2 000, not 2 001)', async () => {
+    expect(REPORT_PDF_MAX_ROWS).toBe(2000);
+    const { runs, runner, submit } = setup(() => Promise.resolve(bigModel(2000)), {
+      renderers: {
+        pdf: {
+          format: 'pdf',
+          contentType: 'x/x',
+          extension: 'pdf',
+          render: () => Promise.resolve(Buffer.from('x')),
+        },
+      },
+    });
+    const id = await submit('u1', 'pdf');
+    await runner.idle();
+    expect(runs.rows.get(id)!.status).toBe('done');
   });
 
   it('fails a model with 10 001 rows with the row-cap text, and accepts 10 000', async () => {

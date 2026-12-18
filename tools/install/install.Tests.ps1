@@ -672,3 +672,444 @@ Describe 'uninstall: the install root is verified before anything is run or dele
     Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# F-14 (answers 155, 156, 164, 192, 193, 206, 208): nothing here installs, starts or stops anything; only temp folders.
+Describe 'F-14 random password for the application login (answer 155)' {
+    It 'makes a long password of letters and digits only' {
+        $p = New-RandomPassword
+        $p.Length | Should Be 32
+        $p | Should Match '^[A-Za-z0-9]+$'
+        (New-RandomPassword 64).Length | Should Be 64
+        { New-RandomPassword 8 } | Should Throw
+    }
+    It 'never repeats and uses many different characters' {
+        $set = @{}
+        1..50 | ForEach-Object { $set[(New-RandomPassword)] = 1 }
+        $set.Count | Should Be 50
+        (@((New-RandomPassword 128).ToCharArray() | Select-Object -Unique)).Count | Should BeGreaterThan 20
+    }
+    It 'leaves out characters that look alike' {
+        ((1..20 | ForEach-Object { New-RandomPassword 128 }) -join '') -cmatch '[0O1lI]' | Should Be $false
+    }
+    It 'install.ps1 never prints, logs or passes on a command line any password variable' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1')
+        foreach ($line in $t) {
+            if ($line -match '^\s*#') { continue }
+            if ($line -match '(Write-(Host|Info|Warn|Output)|Write-Verbose|Out-File|Add-Content|Set-Content)' -and $line -match '\$(dbPw|filePw|storedPw|adminPw)\b') { throw "password variable in an output line: $line" }
+        }
+    }
+}
+
+Describe 'F-14 what happens to the password of an existing login (answer 192)' {
+    function plan($role, $stored, $file, $same, $works, $reset) {
+        Get-DbPasswordPlan -RoleExists $role -HaveStored $stored -FileGiven $file -FileSameAsStored $same -FileWorksForLogin $works -Reset $reset
+    }
+    It 'a new login gets the file password, else the stored one, else a random one' {
+        $p = plan $false $false $true $false $false $false; $p.Action | Should Be 'Create'; $p.Source | Should Be 'file'
+        $p = plan $false $true $false $false $false $false;  $p.Action | Should Be 'Create'; $p.Source | Should Be 'stored'
+        $p = plan $false $false $false $false $false $false; $p.Action | Should Be 'Create'; $p.Source | Should Be 'generated'
+    }
+    It 'an existing login with a stored password keeps it' {
+        (plan $true $true $false $false $false $false).Action | Should Be 'Keep'
+        (plan $true $true $true $true $false $false).Action | Should Be 'Keep'
+    }
+    It 'refuses a different password from the file, without the flag' {
+        $p = plan $true $true $true $false $false $false
+        $p.Action | Should Be 'Refuse'
+        $p.Reason | Should Match 'change the password'
+    }
+    It 'refuses when the login exists and no password is stored, without the flag' {
+        (plan $true $false $false $false $false $false).Action | Should Be 'Refuse'
+        (plan $true $false $true $false $false $false).Action | Should Be 'Refuse'
+    }
+    It 'stores a file password that already works for the login, and changes nothing in the database' {
+        $p = plan $true $false $true $false $true $false
+        $p.Action | Should Be 'Store'; $p.Source | Should Be 'file'
+    }
+    It 'changes the password only with the flag: from the file, else a random one' {
+        $p = plan $true $true $false $false $false $true; $p.Action | Should Be 'Alter'; $p.Source | Should Be 'generated'
+        $p = plan $true $true $true $false $false $true;  $p.Action | Should Be 'Alter'; $p.Source | Should Be 'file'
+        $p = plan $true $false $false $false $false $true; $p.Action | Should Be 'Alter'
+    }
+    It 'the flag does nothing for a login that does not exist yet' {
+        (plan $false $false $false $false $false $true).Action | Should Be 'Create'
+    }
+    It 'every Refuse says what to do and no case alters without the flag' {
+        foreach ($role in $true, $false) { foreach ($st in $true, $false) { foreach ($f in $true, $false) { foreach ($same in $true, $false) { foreach ($w in $true, $false) {
+            $p = plan $role $st $f $same $w $false
+            if ($p.Action -eq 'Alter') { throw "altered without the flag: $role $st $f $same $w" }
+            if ($p.Action -eq 'Refuse' -and -not $p.Reason) { throw 'refusal without a reason' }
+        } } } } }
+    }
+    It 'install.ps1 has the -ResetDbPassword switch and refuses before it stops anything' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $t | Should Match '\[switch\]\$ResetDbPassword'
+        $t.IndexOf('Resolve-DbPassword') | Should BeLessThan $t.IndexOf('$hasData = ')
+        $t.IndexOf('Resolve-DbPassword') | Should BeLessThan $t.IndexOf('Stop-EmsServices   # never migrate')
+        $t.IndexOf('Save-DbPassword') | Should BeGreaterThan $t.IndexOf('$hasData = ')
+    }
+}
+
+Describe 'F-14 a different version is not installed over an existing one (answer 164)' {
+    $base = Join-Path $env:TEMP ("f14-ver-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $root = Join-Path $base 'root'; $rel = Join-Path $base 'rel'
+    $null = New-Item -ItemType Directory -Force -Path $root, $rel
+    It 'allows a first install and a repair of the same version' {
+        Get-VersionConflict $root 'v1.0.0' | Should BeNullOrEmpty
+        '{"version":"v1.0.0"}' | Set-Content -LiteralPath (Join-Path $root 'VERSION.json')
+        Get-VersionConflict $root 'v1.0.0' | Should BeNullOrEmpty
+    }
+    It 'refuses another version and points to upgrade.ps1' {
+        $m = Get-VersionConflict $root 'v1.1.0'
+        $m | Should Match 'upgrade\.ps1'
+        $m | Should Match 'v1\.0\.0'
+        $m | Should Match 'v1\.1\.0'
+    }
+    It 'install.ps1 stops on it before any change (preview run, scratch folders only)' {
+        '{"version":"v1.1.0","built":"x"}' | Set-Content -LiteralPath (Join-Path $rel 'VERSION.json')
+        $out = & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'install.ps1') -ReleaseDir $rel -InstallRoot $root -DbName x -WhatIf 2>&1 | Out-String
+        $out | Should Match 'use upgrade\.ps1'
+        $out | Should Not Match '=== Folders ==='
+        @(Get-ChildItem -LiteralPath $root).Name -join ',' | Should Be 'VERSION.json'
+    }
+    It 'a damaged VERSION.json is not a conflict (install.ps1 repairs it)' {
+        'not json' | Set-Content -LiteralPath (Join-Path $root 'VERSION.json')
+        Get-VersionConflict $root 'v2' | Should BeNullOrEmpty
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 bundled Node.js (answer 156)' {
+    It 'accepts Node 22 and newer, refuses older and nonsense' {
+        Get-NodeVersionProblem 'v22.11.0' | Should BeNullOrEmpty
+        Get-NodeVersionProblem 'v24.0.1' | Should BeNullOrEmpty
+        Get-NodeVersionProblem 'v20.18.0' | Should Match 'Node.js 22 or newer'
+        Get-NodeVersionProblem 'hello' | Should Match 'not a Node.js version'
+        Get-NodeVersionProblem '' | Should Match 'not a Node.js version'
+    }
+    It 'finds the bundled node.exe only when the release has it' {
+        $rel = Join-Path $env:TEMP ("f14-node-{0}" -f [guid]::NewGuid())
+        try {
+            $null = New-Item -ItemType Directory -Force -Path $rel
+            Get-BundledNode $rel | Should BeNullOrEmpty
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path $rel 'node')
+            Set-Content -LiteralPath (Join-Path $rel 'node\node.exe') -Value 'x'
+            Get-BundledNode $rel | Should Be (Join-Path $rel 'node\node.exe')
+        } finally { Remove-Item -LiteralPath $rel -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'the install folder plan has a locked node folder, and an upgrade replaces it' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw
+        $t | Should Match "D = 'node'; M = 'Program'; K = 'Program'"
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw) | Should Match "\`$replaceDirs \+= 'node'"
+    }
+    It 'build-release.ps1 copies node.exe, checks .nvmrc and records the exact version' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
+        $t | Should Match "'node\.exe'\)"
+        $t | Should Match '\.nvmrc'
+        $t | Should Match 'bundledNode = \$nodeVersion'
+    }
+}
+
+Describe 'F-14 the health check reports the release version (answer 193)' {
+    $pkg = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\apps\api\package.json') -Raw
+    It 'changes only the version field of the real package.json' {
+        $new = Set-PackageJsonVersion $pkg 'v1.2.3-4-gabc1234'
+        $new | Should Match '"version": "v1\.2\.3-4-gabc1234"'
+        $new.Replace('v1.2.3-4-gabc1234', '0.1.0') | Should Be $pkg   # nothing else moved (the repo file has 0.1.0)
+        (($new | ConvertFrom-Json).version) | Should Be 'v1.2.3-4-gabc1234'
+    }
+    It 'refuses a version with odd characters, and a file without a version' {
+        { Set-PackageJsonVersion $pkg 'v1"; calc' } | Should Throw
+        { Set-PackageJsonVersion $pkg '' } | Should Throw
+        { Set-PackageJsonVersion '{ "name": "x" }' '1.0.0' } | Should Throw
+    }
+    It 'build-release.ps1 writes the git-describe version into the deployed package.json' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
+        $t | Should Match 'git describe --tags'
+        $t | Should Match 'Set-PackageJsonVersion'
+    }
+}
+
+Describe 'F-14 weather is off by default (answer 206)' {
+    It 'install.ps1 writes WEATHER_ENABLED=0 into a new api.env, and -ApiSettings can override it' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $t | Should Match "WEATHER_ENABLED = '0'"
+        $t.IndexOf("WEATHER_ENABLED = '0'") | Should BeLessThan $t.IndexOf('foreach ($k in $ApiSettings.Keys)')
+        $s = [ordered]@{ WEATHER_ENABLED = '0' }; $s['WEATHER_ENABLED'] = '1'
+        (ConvertTo-EnvFileText $s) | Should Match 'WEATHER_ENABLED=1'
+    }
+    It 'the API reads 0 as off' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\apps\api\src\config.ts') -Raw) | Should Match "\(0\|off\|false\|no\)"
+    }
+}
+
+Describe 'F-14 the temporary site-check copy has a private access list (answer 208)' {
+    It 'is created empty, with no inherited entries and nobody but SYSTEM, Administrators and this account' {
+        $f = Join-Path $env:TEMP ("f14-priv-{0}.yaml" -f [guid]::NewGuid())
+        try {
+            New-PrivateTempFile $f
+            (Get-Item -LiteralPath $f).Length | Should Be 0
+            Test-AclPrivate $f | Should Be $true
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $sids = @((Get-Acl -LiteralPath $f).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Select-Object -Unique)
+            foreach ($s in $sids) { @($script:SidSystem, $script:SidAdmins, $me) -contains $s | Should Be $true }
+            [IO.File]::WriteAllText($f, 'x')    # this account can still write it
+            { New-PrivateTempFile $f } | Should Throw   # never reuses an existing file
+        } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    It 'Test-CollectorConfig makes the copy through it' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw) | Should Match 'New-PrivateTempFile \$tmp'
+    }
+}
+
+Describe 'F-14 password steps with fake psql and fake store calls (answers 155, 192)' {
+    $dir = Join-Path $env:TEMP ("f14-pw-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    $stored = Join-Path $dir 'stored.txt'; $given = Join-Path $dir 'given.txt'
+    function put($f, $v) { [IO.File]::WriteAllText($f, "$v`n") }
+    $okProbe = { param($pw) $script:probed = $pw }
+    $badProbe = { param($pw) throw 'password authentication failed' }
+    function resolve($role, $state, $file, $reset, $preview, $probe) {
+        Resolve-DbPassword -RoleExists $role -SecretState $state -SecretFile $stored -DbPasswordFile $file -DbUser 'ems' -Reset $reset -Preview $preview -Probe $probe
+    }
+    It 'a new login with nothing given gets a real random password, not the preview placeholder' {
+        $r = resolve $false 'absent' '' $false $false $okProbe
+        $r.Plan.Action | Should Be 'Create'; $r.Plan.Source | Should Be 'generated'
+        $r.Password.Length | Should Be 32
+        $r.Password | Should Not Be 'whatif-placeholder'
+        (resolve $false 'absent' '' $false $false $okProbe).Password | Should Not Be $r.Password
+    }
+    It 'a preview never makes a random password' {
+        (resolve $false 'absent' '' $false $true $okProbe).Password | Should Be 'whatif-placeholder'
+    }
+    It 'a given file password is used as it is for a new login' {
+        put $given 'My-Own-Pw-1'
+        (resolve $false 'absent' $given $false $false $okProbe).Password | Should Be 'My-Own-Pw-1'
+    }
+    It 'the stored password is kept when the file holds the same one, and compared with case' {
+        put $stored 'AbCd1234'; put $given 'AbCd1234'
+        $r = resolve $true 'present' $given $false $false $badProbe
+        $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'AbCd1234'
+        put $given 'abcd1234'
+        { resolve $true 'present' $given $false $false $badProbe } | Should Throw 'refusing to change'
+        put $given 'Other-1234'
+        { resolve $true 'present' $given $false $false $badProbe } | Should Throw 'ResetDbPassword'
+    }
+    It 'a stored password with no file is kept and returned for the migrations' {
+        put $stored 'StoredPw99'
+        $r = resolve $true 'present' '' $false $false $badProbe
+        $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'StoredPw99'
+    }
+    It 'nothing stored and a file that logs in: stored as it is (the check receives the file password)' {
+        put $given 'Current-Pw-7'; $script:probed = $null
+        $r = resolve $true 'absent' $given $false $false $okProbe
+        $r.Plan.Action | Should Be 'Store'; $r.Password | Should Be 'Current-Pw-7'
+        $script:probed | Should Be 'Current-Pw-7'
+    }
+    It 'nothing stored and a file that does not log in: refused, and the message says it could not be verified' {
+        put $given 'Wrong-Pw-7'
+        { resolve $true 'absent' $given $false $false $badProbe } | Should Throw 'could not be verified'
+    }
+    It 'the flag changes an existing login without asking the database first' {
+        put $given 'New-Pw-5'; $script:probed = $null
+        $r = resolve $true 'present' $given $true $false $badProbe
+        $r.Plan.Action | Should Be 'Alter'; $r.Password | Should Be 'New-Pw-5'
+        $script:probed | Should BeNullOrEmpty
+        $g = resolve $true 'present' '' $true $false $badProbe
+        $g.Plan.Action | Should Be 'Alter'; $g.Password.Length | Should Be 32
+    }
+    It 'an unreadable stored file in a preview is assumed to hold a password (no false refusal)' {
+        (resolve $true 'denied' '' $false $true $badProbe).Plan.Action | Should Be 'Keep'
+    }
+    function run($resolved) {
+        $script:calls = @()
+        Save-DbPassword $resolved -StoreSecret { param($p) $script:calls += "store:$p" } -CreateRole { param($p) $script:calls += "create:$p" } `
+            -AlterRole { param($p) $script:calls += "alter:$p" } -Note { $script:calls += 'note' }
+        return ($script:calls -join ',')
+    }
+    It 'a new login: the password is stored BEFORE the login is created' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'generated' }; Password = 'P1' }) | Should Be 'store:P1,create:P1'
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'file' }; Password = 'P2' }) | Should Be 'store:P2,create:P2'
+    }
+    It 'a new login with an already stored password is not stored again' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'stored' }; Password = 'P3' }) | Should Be 'create:P3'
+    }
+    It 'an existing login: the database is changed first, the file second' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Alter'; Source = 'generated' }; Password = 'P4' }) | Should Be 'alter:P4,store:P4'
+    }
+    It 'a working file password is stored and the database is not touched' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Store'; Source = 'file' }; Password = 'P5' }) | Should Be 'note,store:P5'
+    }
+    It 'Keep stores and changes nothing' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Keep'; Source = 'stored' }; Password = 'P6' }) | Should Be 'note'
+    }
+    It 'the whole chain from the fakes: random password is made, stored first, and is the one the login gets' {
+        $r = resolve $false 'absent' '' $false $false $okProbe
+        $c = run $r
+        $c | Should Be ("store:$($r.Password),create:$($r.Password)")
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 the private temp file does not inherit (answer 208)' {
+    It 'a file made in a folder that grants Users read has no Users entry' {
+        $d = Join-Path $env:TEMP ("f14-inh-{0}" -f [guid]::NewGuid())
+        $null = New-Item -ItemType Directory -Force -Path $d
+        try {
+            $null = & icacls.exe $d /grant "*$($script:SidUsers):(OI)(CI)R" "*S-1-1-0:(OI)(CI)R" /C /Q
+            $plain = Join-Path $d 'plain.txt'; Set-Content -LiteralPath $plain -Value x
+            (@((Get-Acl -LiteralPath $plain).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }) -contains $script:SidUsers) | Should Be $true   # the scratch folder really hands it down
+            $f = Join-Path $d 'private.yaml'
+            New-PrivateTempFile $f
+            $acl = Get-Acl -LiteralPath $f
+            $acl.AreAccessRulesProtected | Should Be $true
+            $sids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
+            ($sids -contains $script:SidUsers) | Should Be $false
+            ($sids -contains 'S-1-1-0') | Should Be $false
+            @($acl.Access | Where-Object { $_.IsInherited }).Count | Should Be 0
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'F-14 install.ps1 calls Save-DbPassword with all four scriptblocks (review: a stray character broke the call)' {
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$tokens, [ref]$errs)
+    It 'install.ps1 has no parse errors' { @($errs).Count | Should Be 0 }
+    It 'the call passes the resolved plan and a splatted table whose four entries are scriptblocks' {
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Save-DbPassword' }, $true))
+        $calls.Count | Should Be 1
+        $el = @($calls[0].CommandElements)
+        $el.Count | Should Be 3                       # name, $resolved, @saveArgs: nothing else may be parsed in as an argument
+        $el[2].Splatted | Should Be $true
+        $tbl = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$saveArgs' }, $true))[0].Right.Expression
+        $keys = @($tbl.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+        ($keys | Sort-Object) -join ',' | Should Be 'AlterRole,CreateRole,Note,StoreSecret'
+        foreach ($kv in $tbl.KeyValuePairs) { $kv.Item2.PipelineElements[0].Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] | Should Be $true }
+    }
+    It 'every parameter of Save-DbPassword that install.ps1 splats exists on the function' {
+        $fn = @($ast.FindAll({ param($n) $false }, $true))
+        $lib = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'lib.ps1'), [ref]$null, [ref]$null)
+        $f = @($lib.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-DbPassword' }, $true))[0]
+        $names = @($f.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        foreach ($k in 'StoreSecret', 'CreateRole', 'AlterRole', 'Note') { $names -contains $k | Should Be $true }
+    }
+    It 'no script under tools or db ends a line with a backtick and a backslash' {
+        $root = Join-Path $PSScriptRoot '..\..'
+        foreach ($d in 'tools', 'db') {
+            foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root $d) -Recurse -Filter *.ps1) {
+                if ($f.FullName -like '*install.Tests.ps1') { continue }
+                $i = 0
+                foreach ($line in (Get-Content -LiteralPath $f.FullName)) { $i++; if ($line -match '`\\\s*$') { throw "$($f.FullName):$i ends in a backtick and a backslash" } }
+            }
+        }
+    }
+}
+
+Describe 'F-14 the real bodies of the install.ps1 password calls, run with stubs (review B)' {
+    $tokens = $null; $errs = $null
+    $iast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$tokens, [ref]$errs)
+    $tbl = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$saveArgs' }, $true))[0].Right.Expression
+    $body = @{}
+    foreach ($kv in $tbl.KeyValuePairs) { $body[$kv.Item1.Value] = [scriptblock]::Create($kv.Item2.PipelineElements[0].Expression.ScriptBlock.Extent.Text.Trim('{', '}')) }
+    function Invoke-PsqlSql { param([string]$Psql, [string]$HostName, [int]$Port, [string]$User, [string]$Db, [string]$Password, [string]$Sql, [string[]]$Hide = @())
+        $script:psqlCalls += [pscustomobject]@{ User = $User; Db = $Db; Password = $Password; Sql = $Sql; Hide = $Hide } }
+    function Write-Utf8NoBom([string]$Path, [string]$Text) { $script:writes += [pscustomobject]@{ Path = $Path; Text = $Text } }
+    function Set-InstallAcl { param($Path, $Mode) }
+    function Set-AdminOwner { param($Path) }
+    function runBody($name) {
+        $script:psqlCalls = @(); $script:writes = @()
+        $secretFile = 'X:\fake\secrets\db-password.txt'; $dbPw = 'DB-PASSWORD-1'; $adminPw = 'ADMIN-PASSWORD-2'; $DbUser = 'ems'; $AdminUser = 'postgres'; $uq = '"ems"'
+        $q = @{ Psql = 'psql'; HostName = '127.0.0.1'; Port = 5432 }
+        & $body[$name] | Out-Null
+    }
+    It 'the table has exactly the four bodies' { ($body.Keys | Sort-Object) -join ',' | Should Be 'AlterRole,CreateRole,Note,StoreSecret' }
+    It 'StoreSecret writes the application password (not the administrator password) to the secret file, and touches no database' {
+        runBody 'StoreSecret'
+        $script:psqlCalls.Count | Should Be 0
+        $script:writes.Count | Should Be 1
+        $script:writes[0].Path | Should Be 'X:\fake\secrets\db-password.txt'
+        $script:writes[0].Text | Should Be "DB-PASSWORD-1`n"
+    }
+    It 'CreateRole creates the login with the application password, hides it, runs as the administrator, and writes no file' {
+        runBody 'CreateRole'
+        $script:writes.Count | Should Be 0
+        $script:psqlCalls.Count | Should Be 1
+        $c = $script:psqlCalls[0]
+        $c.Sql | Should Match 'CREATE ROLE "ems" LOGIN PASSWORD ''DB-PASSWORD-1'''
+        $c.Sql | Should Not Match 'ALTER ROLE'
+        $c.Sql | Should Not Match 'ADMIN-PASSWORD'
+        ($c.Hide -contains 'DB-PASSWORD-1') | Should Be $true
+        $c.Password | Should Be 'ADMIN-PASSWORD-2'
+        $c.User | Should Be 'postgres'
+        $c.Sql | Should Match 'log_statement'
+    }
+    It 'AlterRole alters the login with the application password, hides it, and writes no file' {
+        runBody 'AlterRole'
+        $script:writes.Count | Should Be 0
+        $script:psqlCalls.Count | Should Be 1
+        $c = $script:psqlCalls[0]
+        $c.Sql | Should Match 'ALTER ROLE "ems" PASSWORD ''DB-PASSWORD-1'''
+        $c.Sql | Should Not Match 'CREATE ROLE'
+        ($c.Hide -contains 'DB-PASSWORD-1') | Should Be $true
+        $c.Sql | Should Match 'log_statement'
+    }
+    It 'Note touches neither the database nor the file' {
+        runBody 'Note'
+        $script:psqlCalls.Count | Should Be 0; $script:writes.Count | Should Be 0
+    }
+    It 'the call passes $resolved and splats $saveArgs, and nothing else' {
+        $call = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Save-DbPassword' }, $true))[0]
+        $el = @($call.CommandElements)
+        $el[1].VariablePath.UserPath | Should Be 'resolved'
+        $el[2].Splatted | Should Be $true
+        $el[2].VariablePath.UserPath | Should Be 'saveArgs'
+    }
+    It 'no Stop-EmsServices runs before Resolve-DbPassword (a refusal must leave the services alone)' {
+        $res = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Resolve-DbPassword' }, $true))[0]
+        $stops = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Stop-EmsServices' }, $true))
+        $stops.Count | Should BeGreaterThan 0
+        foreach ($st in $stops) {
+            $inLayoutCallback = $false
+            for ($p = $st.Parent; $p; $p = $p.Parent) {
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'Initialize-InstallLayout') { $inLayoutCallback = $true }
+            }
+            if ($inLayoutCallback) { continue }   # the quarantine callback only runs when something suspicious is moved aside
+            $st.Extent.StartOffset | Should BeGreaterThan $res.Extent.StartOffset
+        }
+    }
+}
+
+Describe 'F-14 a failed store after -ResetDbPassword says what to do (review B, L-3)' {
+    It 'tells the user to run again with -ResetDbPassword, and keeps the order: database first, file second' {
+        $script:order = @()
+        $r = [pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Alter'; Source = 'generated' }; Password = 'P' }
+        $m = ''
+        try { Save-DbPassword $r -StoreSecret { $script:order += 'store'; throw 'disk full' } -CreateRole { $script:order += 'create' } -AlterRole { $script:order += 'alter' } -Note { } }
+        catch { $m = $_.Exception.Message }
+        $script:order -join ',' | Should Be 'alter,store'
+        $m | Should Match 'WAS changed'
+        $m | Should Match '-ResetDbPassword'
+        $m | Should Match 'disk full'
+        $m | Should Not Match 'P\b.*P\b.*P\b'
+    }
+    It 'a failed store for a NEW login passes the original error through (nothing was changed in the database)' {
+        $r = [pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'generated' }; Password = 'P' }
+        $script:order = @()
+        { Save-DbPassword $r -StoreSecret { $script:order += 'store'; throw 'disk full' } -CreateRole { $script:order += 'create' } -AlterRole { } -Note { } } | Should Throw 'disk full'
+        $script:order -join ',' | Should Be 'store'
+    }
+}
+
+Describe 'F-14 uninstall removes the node folder and VERSION.json with the program files (review B, L-1, L-2)' {
+    $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Raw
+    It 'lists node among the program folders' { $t | Should Match "'bin', 'api', 'web', 'db', 'node', 'previous'" }
+    It 'deletes VERSION.json only inside the -RemoveProgramFiles block' {
+        $i = $t.IndexOf('if ($RemoveProgramFiles) {'); $j = $t.IndexOf("Write-Head 'Data'")
+        $v = $t.IndexOf('$vf = Join-Path $Root ''VERSION.json''')
+        $v | Should BeGreaterThan $i
+        $v | Should BeLessThan $j
+    }
+    It 'the help text says what stays without the switch' { $t | Should Match 'Without this switch VERSION.json stays' }
+}

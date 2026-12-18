@@ -5,7 +5,9 @@
 .DESCRIPTION
   By default only the two Windows services (QtechEmsApi, QtechEmsCollector) are stopped and removed.
   Every file, the config, the secrets, the buffer, the logs and the database stay.
-    -RemoveProgramFiles  also deletes bin, api, web, db, previous (program files; the config and data stay).
+    -RemoveProgramFiles  also deletes bin, api, web, db, node (the bundled Node.js), previous and VERSION.json (program
+                         files; the config and data stay). Without this switch VERSION.json stays, so install.ps1 of a
+                         different version refuses until you remove the program files or use upgrade.ps1.
     -RemoveData          also deletes config, secrets, data, templates and logs of the install root.
                          Needs -ConfirmRemoveData with the install root path typed again.
   The database is never dropped by this script, and the nightly backup task (install-nightly-backup.ps1)
@@ -60,10 +62,13 @@ foreach ($n in @($script:CollectorService, $script:ApiService)) {
 $script:RefusedFolders = @()    # folders not deleted because a link is in the way, or they could not be checked (a delete could go through a link)
 if ($RemoveProgramFiles) {
     Write-Head 'Program files'
-    foreach ($d in 'bin', 'api', 'web', 'db', 'previous') {
+    foreach ($d in 'bin', 'api', 'web', 'db', 'node', 'previous') {
         $p = Join-Path $Root $d
         Remove-InstallFolder $p
     }
+    # the version record goes with the program files: left behind it would make install.ps1 refuse a fresh install of another version
+    $vf = Join-Path $Root 'VERSION.json'
+    if (Test-Path -LiteralPath $vf) { Invoke-Act "delete $vf" { Remove-Item -LiteralPath $vf -Force } }
 }
 if ($RemoveData) {
     Write-Head 'Data'

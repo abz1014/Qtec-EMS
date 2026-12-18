@@ -305,6 +305,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
+    // The 2 000-row PDF cap (answer 17) is checked on the built model only: the estimate counts buckets x sources,
+    // but most templates build one row per bucket, so an estimate would refuse reports that fit.
     await this.sweep(); // single-flight: never a second sweep after a successful one
     await this.reconcile(REPORT_RECONCILE_MIN_GAP_MS); // frees runs a database blip left queued or running
     const siteId = await this.hierarchy.resolveSite(params.siteId);

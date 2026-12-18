@@ -321,6 +321,42 @@ describe.each(reportsEngines)('reports service lifecycle: $name', ({ setup }) =>
     expect(await c.count('report_run')).toBe(before);
   });
 
+  it('a PDF of 12 sources hourly over 7 days, or 6 sources daily over 366 days, is queued (answer 17)', async () => {
+    const src = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ kind: 'device', id: `dev-${i}` }));
+    const a = await svc.submit(
+      users.alice,
+      {
+        params: {
+          ...fixtureParams(),
+          sources: src(12),
+          rollup: 'hour',
+          from: '2026-12-01T00:00:00+05:00',
+          to: '2026-12-08T00:00:00+05:00',
+        },
+        format: 'pdf',
+      },
+      null,
+    );
+    const b = await svc.submit(
+      users.alice,
+      {
+        params: {
+          ...fixtureParams(),
+          sources: src(6),
+          rollup: 'day',
+          from: '2025-12-01T00:00:00+05:00',
+          to: '2026-12-02T00:00:00+05:00',
+        },
+        format: 'pdf',
+      },
+      null,
+    );
+    expect(a.format).toBe('pdf');
+    expect(b.format).toBe('pdf');
+    await svc.idle();
+  });
+
   it('pdf and xlsx runs are stored, audited and served like csv (B-4)', async () => {
     const types = {
       pdf: ['application/pdf', '%PDF-'],
