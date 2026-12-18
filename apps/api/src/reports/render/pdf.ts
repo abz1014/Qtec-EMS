@@ -160,7 +160,7 @@ async function columnWidths(
     for (const r of sampleRows(all, i)) {
       const c = all[r]?.[i];
       const text =
-        i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c);
+        i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c, h);
       w = Math.max(w, doc.widthOfString(text));
     }
     want.push(Math.min(Math.max(w + 10, 36), 260));
@@ -372,7 +372,9 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         const w = widths[i] as number;
         const c = cells[i];
         const text =
-          i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c);
+          i === t.shareCol && (typeof c === 'number' || c === null)
+            ? shareText(c)
+            : cellText(c, t.headers[i]);
         doc
           .font(bold ? B : R)
           .fontSize(8)

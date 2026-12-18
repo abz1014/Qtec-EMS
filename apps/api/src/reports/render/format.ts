@@ -31,11 +31,46 @@ function numberFormat(dp: number): Intl.NumberFormat {
   return f;
 }
 
-/** Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none. */
-export function cellText(c: Cell | undefined): string {
+/**
+ * Fixed decimals for a column whose header names a unit (owner answer 12, 2026-12-17): kW, kVA, kVAR, V, A and %
+ * one decimal, Hz two, power factor three, PKR none. The unit is the first word inside the last brackets of the
+ * header ("Peak demand (kW, sum of meter peaks)" is kW). Any other column (kWh, kvarh, tCO2e, text) returns null
+ * and keeps the old rule (none for a whole number, three below 10, one above); the answer gives kWh as "0-1",
+ * which does not pick one.
+ */
+const UNIT_DECIMALS: Record<string, number> = {
+  kw: 1,
+  kva: 1,
+  kvar: 1,
+  v: 1,
+  a: 1,
+  '%': 1,
+  hz: 2,
+  pkr: 0,
+  rs: 0,
+  usd: 0,
+};
+
+export function headerDecimals(header: string | undefined): number | null {
+  if (!header) return null;
+  if (/^power factor$/i.test(header.trim())) return 3;
+  const m = /\(([^()]*)\)\s*$/.exec(header);
+  if (!m) return null;
+  const unit = (m[1] ?? '').split(',')[0]!.trim().toLowerCase();
+  return UNIT_DECIMALS[unit] ?? null;
+}
+
+/** A rounded text that is only zeros never keeps its minus sign ("-0", "-0.0": owner answer 122). */
+const dropMinusZero = (t: string): string => (/^-0(\.0+)?$/.test(t) ? t.slice(1) : t);
+
+/**
+ * Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none.
+ * A column with a known unit (`headerDecimals`) uses that many decimals for every cell; "-0" prints as "0".
+ */
+export function cellText(c: Cell | undefined, header?: string): string {
   if (c === null || c === undefined) return '-';
   if (typeof c === 'string') return c;
   if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
-  const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
-  return numberFormat(dp).format(c);
+  const dp = headerDecimals(header) ?? (c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0);
+  return dropMinusZero(numberFormat(dp).format(c));
 }

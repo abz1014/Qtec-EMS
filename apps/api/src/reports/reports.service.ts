@@ -40,6 +40,8 @@ import { REPORT_FILE_NAME, REPORT_CONTENT_TYPES } from './report-files';
 import { ReportPortsService } from './report-ports.service';
 import {
   FORMAT_UNAVAILABLE_TEXT,
+  PDF_ROW_CAP_TEXT,
+  REPORT_PDF_MAX_ROWS,
   ReportError,
   ReportRateLimitError,
   modelRowCount,
@@ -303,8 +305,11 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (!RENDERERS[format]) throw new UnprocessableEntityException(FORMAT_UNAVAILABLE_TEXT);
     if (!UUID.test(user.id)) throw new ForbiddenException(NEEDS_USER_TEXT);
     const now = Date.now();
-    if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
+    const estimatedRows = estimateReportRows(params, { now });
+    if (estimatedRows > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
+    if (format === 'pdf' && estimatedRows > REPORT_PDF_MAX_ROWS)
+      throw new UnprocessableEntityException(PDF_ROW_CAP_TEXT);
     await this.sweep(); // single-flight: never a second sweep after a successful one
     await this.reconcile(REPORT_RECONCILE_MIN_GAP_MS); // frees runs a database blip left queued or running
     const siteId = await this.hierarchy.resolveSite(params.siteId);

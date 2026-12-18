@@ -11,6 +11,8 @@ import { reportFileName, reportPeriodStart } from './report-files';
 import {
   FORMAT_UNAVAILABLE_TEXT,
   RESTART_TEXT,
+  PDF_ROW_CAP_TEXT,
+  REPORT_PDF_MAX_ROWS,
   ROW_CAP_TEXT,
   SIZE_CAP_TEXT,
   ReportError,
@@ -302,6 +304,8 @@ export class ReportRunner {
     const model = await template.build(this.deps.ports, params, signal, requester);
     throwIfAborted(signal);
     if (modelRowCount(model) > REPORT_MAX_RUN_ROWS) throw new ReportError(ROW_CAP_TEXT);
+    if (format === 'pdf' && modelRowCount(model) > REPORT_PDF_MAX_ROWS)
+      throw new ReportError(PDF_ROW_CAP_TEXT);
     const checked = ReportModelSchema.safeParse(model);
     if (!checked.success) {
       this.log.error(`report run ${job.id} built an invalid model: ${checked.error.message}`);

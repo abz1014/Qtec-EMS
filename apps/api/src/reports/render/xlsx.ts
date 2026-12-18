@@ -1,6 +1,6 @@
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
-import { pktText } from './format';
+import { headerDecimals, pktText } from './format';
 import {
   YIELD_EVERY_ROWS,
   throwIfAborted,
@@ -26,7 +26,10 @@ const GREEN_LIGHT = 'FFE6F1E7';
  * one above. A column whose header says (PKR) shows no decimals; a share column or (%) shows one.
  */
 export function numberFormat(header: string, isShare: boolean, v: number): string {
-  if (isShare || /%/.test(header)) return '#,##0.0';
+  if (isShare) return '#,##0.0';
+  const dp = headerDecimals(header); // fixed decimals for a known unit (owner answer 12)
+  if (dp !== null) return dp === 0 ? '#,##0' : `#,##0.${'0'.repeat(dp)}`;
+  if (/%/.test(header)) return '#,##0.0';
   if (/\((PKR|Rs|USD)\)/i.test(header)) return '#,##0';
   if (Number.isInteger(v)) return '#,##0';
   return Math.abs(v) < 10 ? '#,##0.000' : '#,##0.0';
@@ -95,7 +98,7 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
     return cell;
   };
   const num = (c: Cell | undefined): string | number | null =>
-    typeof c === 'number' ? (Number.isFinite(c) ? c : null) : (c ?? null);
+    typeof c === 'number' ? (Number.isFinite(c) ? (Object.is(c, -0) ? 0 : c) : null) : (c ?? null);
 
   add((r) => (put(r, 1, model.title).font = { bold: true, size: 14 }));
   if (model.subtitle)
