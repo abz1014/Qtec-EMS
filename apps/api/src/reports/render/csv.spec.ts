@@ -57,3 +57,13 @@ describe('CSV renderer', () => {
     ).rejects.toThrow('stopped');
   });
 });
+
+describe('CSV numbers (owner answer 14)', () => {
+  it('writes up to 4 decimals with no display rounding, no trailing zeros and no "-0"', async () => {
+    const m = mockupModel();
+    m.table.headers = ['a', 'b', 'c', 'd', 'e'];
+    m.table.rows = [[33.333333, 1234.5, -0.00001, 0.1 + 0.2, 12]];
+    delete m.table.totalRow;
+    expect((await renderCsv(m)).toString('utf8')).toBe('﻿a,b,c,d,e\r\n33.3333,1234.5,0,0.3,12\r\n');
+  });
+});

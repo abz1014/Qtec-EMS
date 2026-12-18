@@ -136,9 +136,12 @@ try {
     Write-Head 'Replace'
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $prevDir = Join-Path $Root "previous\$stamp"
-    Invoke-Act "move the old bin, api, web and db folders to $prevDir" {
+    # a release with a bundled Node.js (answer 156) replaces node\ too (the old copy goes to previous\ with the rest)
+    $replaceDirs = @('bin', 'api', 'web', 'db')
+    if ((Get-BundledNode $ReleaseDir) -and (Test-Path -LiteralPath (Join-Path $Root 'node'))) { $replaceDirs += 'node' }
+    Invoke-Act "move the old $($replaceDirs -join ', ') folders to $prevDir" {
         New-LockedFolder -Path $prevDir -Mode Program
-        foreach ($d in 'bin', 'api', 'web', 'db') {
+        foreach ($d in $replaceDirs) {
             Move-Item -LiteralPath (Join-Path $Root $d) -Destination (Join-Path $prevDir $d)
             $script:moved += $d
             # the new empty folder is locked before anything is copied into it
@@ -147,6 +150,12 @@ try {
     }
     Invoke-Act 'install the new program files' {
         Install-ReleaseFiles $ReleaseDir $Root
+    }
+    if (Get-BundledNode $ReleaseDir) {
+        $img = Get-ServiceImagePath $script:ApiService
+        if ($img -and -not $img.ToLower().Contains((Join-Path $Root 'node\node.exe').ToLower())) {
+            Write-Warn "this release bundles Node.js, but $($script:ApiService) is registered with another node.exe. It keeps using that one. Run install.ps1 of this release to switch it to the bundled copy."
+        }
     }
     Set-Result 'Replace' "$($old.version) -> $($new.version)"
 
