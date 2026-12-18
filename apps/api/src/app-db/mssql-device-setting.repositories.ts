@@ -29,6 +29,7 @@ const isUniqueViolation = (err: unknown): boolean => {
 
 /** SQL Server device settings; value is nvarchar(max) guarded by ISJSON. Same shape as the PG repository. */
 export class MssqlDeviceSettingRepository extends DeviceSettingRepository {
+  override readonly supportsWiring = false;
   constructor(private readonly db: MssqlAppDb) {
     super();
   }

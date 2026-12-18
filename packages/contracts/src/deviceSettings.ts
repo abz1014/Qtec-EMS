@@ -12,6 +12,7 @@ export const DEVICE_SETTING_KEYS = [
   "rated_current_a",
   "nominal_voltage_v",
   "rated_kva",
+  "wiring",
 ] as const;
 export type DeviceSettingKey = (typeof DEVICE_SETTING_KEYS)[number];
 
@@ -20,6 +21,7 @@ export const DEVICE_SETTING_FIELDS = {
   rated_current_a: "ratedCurrentA",
   nominal_voltage_v: "nominalVoltageV",
   rated_kva: "ratedKva",
+  wiring: "wiring",
 } as const satisfies Record<DeviceSettingKey, string>;
 
 /** Upper bounds guard against typos (a 100 MVA ceiling, 1 MV, 1 MA). */
@@ -28,6 +30,16 @@ export const DEVICE_SETTING_MAX = {
   nominalVoltageV: 1_000_000,
   ratedKva: 100_000,
 } as const;
+
+/**
+ * Wiring of the meter (Trends T-1, owner 2026-12-17): 3 = three-wire (no neutral), 4 = four-wire. Stored like the
+ * other settings as `{"v": 3}` or `{"v": 4}`. Not set = four-wire. A three-wire meter has no line-to-neutral
+ * voltage and no per-phase power, so Trends hides them.
+ */
+export const WIRING_VALUES = [3, 4] as const;
+export type Wiring = (typeof WIRING_VALUES)[number];
+export const DEFAULT_WIRING: Wiring = 4;
+const WiringSchema = /* @__PURE__ */ z.union([/* @__PURE__ */ z.literal(3), /* @__PURE__ */ z.literal(4)]);
 
 const positive = (max: number) =>
   /* @__PURE__ */ z.number().finite().positive().max(max);
@@ -51,7 +63,11 @@ export const DeviceSettingsSchema = /* @__PURE__ */ z.object({
   nominalVoltageV: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.nominalVoltageV).nullable(),
   /** Rated apparent power in kVA, null = not set. */
   ratedKva: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedKva).nullable(),
-  /** Latest change over the three values, null when none was ever saved. */
+  /** 3 = three-wire, 4 = four-wire; null = not set (treated as four-wire). */
+  wiring: WiringSchema.nullable(),
+  /** Present and false when the database cannot store the wiring (SQL Server); absent means it can. */
+  wiringSupported: /* @__PURE__ */ z.boolean().optional(),
+  /** Latest change over the settings (the three nameplate values and the wiring), null when none was ever saved. */
   updatedAt: /* @__PURE__ */ z.string().nullable(),
   /** Id of the user who made the newest change (not a display name), null when none was saved. */
   updatedBy: /* @__PURE__ */ z.string().nullable(),
@@ -67,6 +83,7 @@ export const DeviceSettingsUpdateSchema = /* @__PURE__ */ z
     ratedCurrentA: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedCurrentA).nullable().optional(),
     nominalVoltageV: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.nominalVoltageV).nullable().optional(),
     ratedKva: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedKva).nullable().optional(),
+    wiring: WiringSchema.nullable().optional(),
   })
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "at least one setting is required");
@@ -79,6 +96,7 @@ export function emptyDeviceSettings(deviceId: string): DeviceSettings {
     ratedCurrentA: null,
     nominalVoltageV: null,
     ratedKva: null,
+    wiring: null,
     updatedAt: null,
     updatedBy: null,
   };

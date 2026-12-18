@@ -42,15 +42,16 @@ export function resetMockDeviceSettings(): void {
   storage()?.removeItem(KEY);
 }
 
-const FIELDS = ['ratedCurrentA', 'nominalVoltageV', 'ratedKva'] as const;
+const NUMBER_FIELDS = ['ratedCurrentA', 'nominalVoltageV', 'ratedKva'] as const;
 
 /** Merge rule of the real API: omitted keys stay, null clears, a number sets. */
 function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettings {
   const next: DeviceSettings = { ...prev };
-  for (const f of FIELDS) {
+  for (const f of NUMBER_FIELDS) {
     const v = update[f];
     if (v !== undefined) next[f] = v;
   }
+  if (update.wiring !== undefined) next.wiring = update.wiring;
   next.updatedAt = new Date().toISOString();
   next.updatedBy = 'mock';
   return next;

@@ -62,13 +62,27 @@ paths:
             application/json:
               schema: &DeviceSettings
                 type: object
-                required: [deviceId, ratedCurrentA, nominalVoltageV, ratedKva, updatedAt, updatedBy]
+                required:
+                  [deviceId, ratedCurrentA, nominalVoltageV, ratedKva, wiring, updatedAt, updatedBy]
                 properties:
                   deviceId: { type: string }
                   ratedCurrentA:
                     { type: number, nullable: true, description: Rated current per phase, A }
                   nominalVoltageV: { type: number, nullable: true, description: Nominal voltage, V }
                   ratedKva: { type: number, nullable: true, description: Rated apparent power, kVA }
+                  wiring:
+                    {
+                      type: integer,
+                      enum: [3, 4],
+                      nullable: true,
+                      description: 3 = three-wire,
+                      4 = four-wire; null = not set (four-wire),
+                    }
+                  wiringSupported:
+                    {
+                      type: boolean,
+                      description: Present and false when the database cannot store the wiring (SQL Server),
+                    }
                   updatedAt: { type: string, format: date-time, nullable: true }
                   updatedBy: { type: string, nullable: true }
         '400': { $ref: '#/components/responses/Error' }
@@ -77,7 +91,7 @@ paths:
       summary: Change device settings (engineer)
       description: |
         Omitted keys stay as they are, `null` clears one, a positive number sets it (max 1 000 000 A,
-        1 000 000 V, 100 000 kVA). At least one key is required and unknown keys are rejected with 400.
+        1 000 000 V, 100 000 kVA); `wiring` is 3 or 4 (on SQL Server a number for `wiring` is refused with 400; `null` is ignored). At least one key is required and unknown keys are rejected with 400.
         Audited as `device_settings_update` (the audit detail lists only the changed keys and their new values).
       parameters:
         - $ref: '#/components/parameters/DeviceId'
@@ -95,6 +109,7 @@ paths:
                 nominalVoltageV:
                   { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
                 ratedKva: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
+                wiring: { type: integer, enum: [3, 4], nullable: true }
       responses:
         '200':
           description: the settings after the change

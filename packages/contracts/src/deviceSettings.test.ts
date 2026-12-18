@@ -34,6 +34,24 @@ describe("device settings contract", () => {
     }
   });
 
+  it("wiring accepts 3, 4 and null; rejects other numbers and strings", () => {
+    for (const ok of [3, 4, null]) {
+      expect(DeviceSettingsUpdateSchema.safeParse({ wiring: ok }).success).toBe(true);
+    }
+    for (const bad of [0, 2, 5, "3", 3.5]) {
+      expect(DeviceSettingsUpdateSchema.safeParse({ wiring: bad }).success).toBe(false);
+    }
+    expect(DeviceSettingsSchema.safeParse({ ...emptyDeviceSettings("m"), wiring: 3 }).success).toBe(true);
+    expect(DeviceSettingsSchema.safeParse({ ...emptyDeviceSettings("m"), wiring: 5 }).success).toBe(false);
+  });
+
+  it("wiringSupported is optional and boolean (false on SQL Server)", () => {
+    const base = emptyDeviceSettings("m");
+    expect(DeviceSettingsSchema.safeParse(base).success).toBe(true);
+    expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: false }).success).toBe(true);
+    expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: "no" }).success).toBe(false);
+  });
+
   it("the empty DTO is valid", () => {
     expect(DeviceSettingsSchema.safeParse(emptyDeviceSettings("mtr-1")).success).toBe(true);
   });

@@ -34,7 +34,7 @@ vi.mock('./hooks', () => ({
   useSampleWindow: () => [],
 }));
 
-import { DEMAND_RESET_RULE, EnergyDemandTab, VoltsAmpsTab, type TabProps } from './tabs';
+import { DEMAND_RESET_RULE, EnergyDemandTab, SetupTab, VoltsAmpsTab, type TabProps } from './tabs';
 
 const rd = (o: Record<string, [number, string | null]>): Readings =>
   Object.fromEntries(
@@ -64,6 +64,7 @@ const settings = (ratedCurrentA: number | null) => ({
   ratedCurrentA,
   nominalVoltageV: null,
   ratedKva: null,
+  wiring: null,
   updatedAt: null,
   updatedBy: null,
 });
@@ -173,5 +174,20 @@ describe('Energy & Demand', () => {
     wrap(<EnergyDemandTab {...base()} />);
     expect(fetchNextPage).not.toHaveBeenCalled();
     expect(screen.queryByText('No reset recorded')).toBeNull();
+  });
+});
+
+describe('Setup tab: wiring', () => {
+  const setup = (settings: unknown) =>
+    wrap(<SetupTab {...base({ settings: settings as never })} area="Area" device={undefined} />);
+  it('shows 4-wire for a meter without a stored value', () => {
+    setup(settings(null));
+    expect(screen.getByText('Wiring')).toBeTruthy();
+    expect(screen.getByText('4-wire')).toBeTruthy();
+  });
+  it('shows no Wiring row on SQL Server', () => {
+    setup({ ...settings(null), wiringSupported: false });
+    expect(screen.queryByText('Wiring')).toBeNull();
+    expect(screen.getByText('Rated current')).toBeTruthy();
   });
 });

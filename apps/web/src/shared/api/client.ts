@@ -12,6 +12,8 @@ import type {
   AlarmCountsDto,
   AlarmsActiveResponse,
   CreateLibraryItemRequest,
+  DeviceSettings,
+  DeviceSettingsUpdate,
   HierarchyDoc,
   HierarchyResponse,
   LibraryItem,
@@ -281,6 +283,16 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
       },
     ),
+  /** Per-device settings (nameplate values and wiring). */
+  deviceSettings: (deviceId: string, signal?: AbortSignal) =>
+    request<DeviceSettings>(`/devices/${enc(deviceId)}/settings`, undefined, { signal }),
+  /** Change one or more device settings (engineer); omitted keys stay, null clears. */
+  putDeviceSettings: (deviceId: string, body: DeviceSettingsUpdate) =>
+    request<DeviceSettings>(`/devices/${enc(deviceId)}/settings`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
   /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
   energyBalance: (
     nodeId: string,

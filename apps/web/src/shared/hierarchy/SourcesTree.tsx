@@ -16,6 +16,11 @@ export interface SourcesTreeProps {
   forceExpanded?: boolean;
   /** Called when ArrowUp is pressed on the first item, so focus can move to the search box. */
   onLeaveTop?: () => void;
+  /**
+   * A health dot after the label (the Trends meter tree). The dot is a coloured circle plus the text in `label`,
+   * which is read as part of the row's name, so the state never relies on colour alone.
+   */
+  status?: (item: TreeItem) => { tone: 'online' | 'stale' | 'offline'; label: string } | null;
 }
 
 interface Flat {
@@ -48,6 +53,7 @@ export function SourcesTree({
   multiple = true,
   forceExpanded = false,
   onLeaveTop,
+  status,
 }: SourcesTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpanded(items));
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -160,6 +166,8 @@ export function SourcesTree({
       const hasKids = item.children.length > 0;
       const open = hasKids && isOpen(item.key);
       const sel = item.selId !== null ? selectedSet.has(item.selId) : undefined;
+      const st = status?.(item) ?? null;
+      const unselectable = item.retired === true && item.selId === null;
       const meters =
         item.kind === 'group'
           ? item.children.length
@@ -181,6 +189,7 @@ export function SourcesTree({
               `${uid}-${item.key}`,
               item.isTotal && `${uid}-${item.key}-total`,
               item.retired && `${uid}-${item.key}-retired`,
+              st && `${uid}-${item.key}-status`,
             ]
               .filter(Boolean)
               .join(' ')}
@@ -191,7 +200,8 @@ export function SourcesTree({
             aria-expanded={hasKids ? open : undefined}
             aria-selected={multiple || item.selId !== null ? sel : undefined}
             tabIndex={item.key === tabKey ? 0 : -1}
-            className={`q-tree-item q-tree-row k-${item.kind}${sel ? ' sel' : ''}`}
+            aria-disabled={unselectable || undefined}
+            className={`q-tree-item q-tree-row k-${item.kind}${sel ? ' sel' : ''}${unselectable ? ' q-tree-retired' : ''}`}
             style={{ paddingInlineStart: 8 + (level - 1) * 16 }}
             onFocus={(e) => {
               if (e.target === e.currentTarget) setFocusKey(item.key);
@@ -225,6 +235,12 @@ export function SourcesTree({
             <span id={`${uid}-${item.key}`} className="q-tree-label">
               {item.label}
             </span>
+            {st && (
+              <span id={`${uid}-${item.key}-status`} className="q-tree-health" title={st.label}>
+                <i className={`q-tree-dot ${st.tone}`} aria-hidden="true" />
+                <span className="sr-only">{st.label}</span>
+              </span>
+            )}
             {/* Whitespace text nodes keep the row's text "Name Total" (flex layout ignores them). */}
             {item.isTotal && ' '}
             {item.isTotal && (

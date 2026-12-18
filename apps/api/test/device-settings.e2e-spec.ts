@@ -75,6 +75,7 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       ratedCurrentA: null,
       nominalVoltageV: null,
       ratedKva: null,
+      wiring: null,
       updatedAt: null,
       updatedBy: null,
     });
@@ -96,6 +97,39 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
     for (const role of ['viewer', 'operator', 'engineer', 'admin']) {
       expect((await call('GET', '/devices/mtr-10/settings', role)).statusCode).toBe(200);
     }
+  });
+
+  it('wiring: set to 3, read back, stored as {"v": 3}, cleared with null; 5 is a 400', async () => {
+    const a = await call('PUT', '/devices/mtr-10/settings', 'engineer', { wiring: 3 });
+    expect(a.statusCode).toBe(200);
+    expect(a.json()).toMatchObject({ wiring: 3 });
+    expect((await call('GET', '/devices/mtr-10/settings', 'viewer')).json()).toMatchObject({
+      wiring: 3,
+    });
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      expect(
+        (
+          await c.query(
+            `SELECT value FROM app.device_setting WHERE device_id = 'mtr-10' AND key = 'wiring'`,
+          )
+        ).rows,
+      ).toEqual([{ value: { v: 3 } }]);
+      // the database refuses any other wiring value
+      await expect(
+        c.query(
+          `INSERT INTO app.device_setting (device_id, key, value) VALUES ('mtr-10', 'wiring', '{"v": 5}')`,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await c.end();
+    }
+    expect(
+      (await call('PUT', '/devices/mtr-10/settings', 'engineer', { wiring: 5 })).statusCode,
+    ).toBe(400);
+    const d = await call('PUT', '/devices/mtr-10/settings', 'engineer', { wiring: null });
+    expect(d.json()).toMatchObject({ wiring: null });
   });
 
   it('PUT merges, clears with null and stores {"v": n}', async () => {

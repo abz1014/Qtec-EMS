@@ -31,6 +31,7 @@ import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
 import { RetiredDate } from './RetiredDate';
+import { WiringField } from './WiringField';
 import {
   addNode,
   byId,
@@ -827,6 +828,9 @@ export function HierarchyEditor({
                       <span id="hed-total-hint" className="q-hed-sub">
                         {totalReason ?? 'At most one meter per parent can be its total.'}
                       </span>
+                      {sel.deviceId && (
+                        <WiringField key={sel.deviceId} deviceId={sel.deviceId} name={sel.name} />
+                      )}
                     </>
                   )}
                 </div>

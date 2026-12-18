@@ -22,6 +22,7 @@ describe('mock device settings handler', () => {
       ratedCurrentA: null,
       nominalVoltageV: null,
       ratedKva: null,
+      wiring: null,
       updatedAt: null,
       updatedBy: null,
     });

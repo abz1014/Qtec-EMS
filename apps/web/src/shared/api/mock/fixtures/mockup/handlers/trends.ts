@@ -96,6 +96,7 @@ const TAGS: Record<string, TagDef> = {
   freq: analog('Hz', (h) => h.hz),
 };
 TAGS['p_dmd_present'] = TAGS['p_total']!;
+TAGS['p_dmd_peak'] = TAGS['p_total']!;
 const PHASES: Record<string, readonly string[]> = {
   '~v_unbalance': ['v_an', 'v_bn', 'v_cn'],
   '~i_unbalance': ['i_a', 'i_b', 'i_c'],
