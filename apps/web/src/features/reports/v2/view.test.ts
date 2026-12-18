@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CALENDAR_RULE,
   type EnergyUsageReportDoc,
   type HierarchyResponse,
   type NodeEnergy,
@@ -37,7 +36,7 @@ async function build(selection: string[], factor: number | null = 0.4) {
     preset: '30d',
     range,
     rollup: 'day',
-    cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+    average: { unit: 'day', dataUnits: 30, periodUnits: 30, estimatedMinutes: 0 },
     includeQuality: true,
     emissionFactorKgPerKwh: factor,
   });
@@ -321,7 +320,9 @@ describe('Energy Usage average (B-1, owner answers 2 and 2a to 2c)', () => {
       doc(360, { unit: 'day', dataUnits: 1.5, periodUnits: 30, estimatedMinutes: 190 }),
     );
     expect(k.v).toBe('240');
-    expect(k.n).toBe('data for 1.5 of 30 production days (includes 3 h 10 min estimated)');
+    expect(k.n).toBe(
+      'data for 1.5 of 30 production days. Includes 3 h 10 min of estimated energy (from meter counter)',
+    );
   });
 
   it('no data: a dash and the plain reason, never 0', () => {

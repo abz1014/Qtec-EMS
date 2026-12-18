@@ -22,6 +22,7 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "GET /devices/:id/tags/:key/trend": "data.read",
   "GET /energy": "data.read",
   "GET /energy/nodes": "data.read",
+  "GET /energy/average": "data.read",
   "GET /events": "data.read",
   "GET /data-health": "data.read",
   "GET /sites": "data.read",

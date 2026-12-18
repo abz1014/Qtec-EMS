@@ -230,7 +230,40 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     expect(kpi(m, 'Total energy').value).toBe('36');
     expect(kpi(m, 'Average')).toMatchObject({
       value: '86',
-      note: 'data for 0.4 of 3 production days (includes 2 h 1 min estimated)',
+      note: 'data for 0.4 of 3 production days. Includes 2 h 1 min of estimated energy (from meter counter)',
     });
+  });
+
+  it('GET /energy/average gives the basis the report used, and counts to the time of the report', async () => {
+    const get = async (qs: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/energy/average?siteId=s1&${qs}`,
+        headers: { cookie: `${SESSION_COOKIE}=${token}` },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json() as Record<string, unknown>;
+    };
+    const win = 'from=2026-11-19T00:00:00%2B05:00&to=2026-11-22T00:00:00%2B05:00&unit=day';
+    // the two halves of one day on two meters: a union of hours, 1 of 3 days (the same as the report above)
+    const b = await get(`${win}&deviceId=d-h1&deviceId=d-h2`);
+    expect(b).toMatchObject({ unit: 'day', periodUnits: 3, estimatedMinutes: 0 });
+    expect(b.dataUnits as number).toBeCloseTo(1438 / 1440, 5);
+    expect(b.running).toBeUndefined();
+    // a comma list is the same list; a meter without a kWh counter is left out, not an error
+    expect(await get(`${win}&deviceId=d-h1,d-h2,nope`)).toEqual(b);
+    // a period that is still running counts to `now` and says so (answer 2b): 20 Nov 18:00, shift B
+    const run = await get(
+      'from=2026-11-19T00:00:00%2B05:00&to=2026-11-22T00:00:00%2B05:00&unit=day&deviceId=d-h1&now=2026-11-20T18:00:00%2B05:00',
+    );
+    expect(run.running).toEqual({ asOf: '20 Nov, 18:00', shift: 'B' });
+    expect(run.periodUnits as number).toBeCloseTo(0.25 + 1 + 0.5, 5);
+    // missing meters
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/energy/average?${win}`,
+      headers: { cookie: `${SESSION_COOKIE}=${token}` },
+    });
+    expect(res.statusCode).toBe(400);
   });
 });

@@ -19,6 +19,9 @@ const BASE: Stored = { id: 'mock-base', ...DEFAULT_CALENDAR_RULE };
 let rules: Stored[] = [BASE];
 let seq = 0;
 
+/** The rules and zone the mock site is cut with (the average's production days). */
+export const mockCalendarCut = () => ({ rules: rules as CalendarRule[], timeZone: SITE_TIMEZONE });
+
 /** Test hook: back to the default rule only. */
 export function resetMockProductionCalendar(): void {
   rules = [BASE];

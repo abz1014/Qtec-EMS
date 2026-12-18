@@ -2435,7 +2435,7 @@
               "label": "Average per production day",
               "value": "1,647",
               "unit": "kWh",
-              "note": "data for 3 of 30 production days (includes 3 h 10 min estimated)"
+              "note": "data for 3 of 30 production days. Includes 3 h 10 min of estimated energy (from meter counter)"
             },
             {
               "label": "Highest day",
@@ -6889,6 +6889,138 @@
         ],
         "warnings": []
       }
+    },
+    {
+      "name": "running period: the day in progress counts to the time of the report",
+      "sources": [],
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "site",
+              "label": "Site total (Main incomer)",
+              "mode": "total",
+              "meterCount": 1,
+              "total": 3000,
+              "complete": true,
+              "partialBuckets": 0,
+              "gapBuckets": 0,
+              "resetBuckets": 0,
+              "missingBuckets": 0
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-12-01T00:00:00+05:00",
+              "values": [
+                1000
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-02T00:00:00+05:00",
+              "values": [
+                1100
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-12-03T00:00:00+05:00",
+              "values": [
+                900
+              ],
+              "flags": 0
+            }
+          ],
+          "notes": [],
+          "average": {
+            "unit": "day",
+            "dataUnits": 2.75,
+            "periodUnits": 2.75,
+            "estimatedMinutes": 0,
+            "running": {
+              "asOf": "3 Dec, 18:00",
+              "shift": "B"
+            }
+          }
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "3,000",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per production day",
+              "value": "1,091",
+              "unit": "kWh",
+              "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
+            },
+            {
+              "label": "Highest day",
+              "value": "1,100",
+              "unit": "kWh",
+              "note": "02 Dec"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "1.4",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Dec",
+              1000,
+              33.333333333333336
+            ],
+            [
+              "02 Dec",
+              1100,
+              36.666666666666664
+            ],
+            [
+              "03 Dec",
+              900,
+              30
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            3000,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [],
+          "chart": {
+            "categories": [
+              "01 Dec",
+              "02 Dec",
+              "03 Dec"
+            ],
+            "data": [
+              1000,
+              1100,
+              900
+            ]
+          }
+        }
+      },
+      "now": 1796302800000
     }
   ]
 }

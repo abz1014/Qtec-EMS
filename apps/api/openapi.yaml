@@ -892,6 +892,39 @@ paths:
         '200': { description: NodeEnergy }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /energy/average:
+    get:
+      summary: The time with data an Energy Usage average divides by (B-1)
+      description: |
+        The selected meters' hour-grain energy (`tagKey`, default `e_act_del`) over [from, to) counted as hours,
+        production days or production months with data, computed on the server so a long period never sends its hour
+        rows to the browser. An hour counts once for the largest covered minutes of any selected meter; estimated
+        (gap) minutes count as data and are returned in `estimatedMinutes`. A period still running is counted to
+        `now` (default: the time of the call) and says so in `running`. Meters without a kWh counter are left out.
+        Type: `AverageBasis` in `@qtech-ems/contracts` (the one calculation the report and the Energy page share).
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - name: tagKey
+          in: query
+          schema: { type: string, default: e_act_del }
+        - name: deviceId
+          in: query
+          required: true
+          description: The meters (repeat or comma list).
+          schema: { type: string }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: unit
+          in: query
+          required: true
+          schema: { type: string, enum: [hour, day, month] }
+        - name: now
+          in: query
+          description: The time the report is made; defaults to the time of the call.
+          schema: { type: string, format: date-time }
+      responses:
+        '200': { description: AverageBasis }
+        '400': { $ref: '#/components/responses/Error' }
   /nodes/{id}/energy-balance:
     get:
       summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)

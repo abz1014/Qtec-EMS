@@ -7,7 +7,9 @@ import {
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
 import * as history from '../history';
+import { averageResponse } from './energyAverageMock';
 import { mockHierarchy } from './hierarchy';
+import { mockCalendarCut } from './productionCalendar';
 import { json, type MockHandler } from './types';
 
 const bad = (message: string) => json({ statusCode: 400, error: 'Bad Request', message }, 400);
@@ -16,6 +18,26 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /** GET /energy: raw bucket series (kept for API parity; the web reads /energy/nodes). */
 export const energyHandler: MockHandler = ({ path, url }) => {
   if (path === '/energy/nodes') return nodeEnergy(url.searchParams);
+  if (path === '/energy/average') {
+    return averageResponse(
+      url.searchParams,
+      (id, tagKey, from, to) => {
+        const e = history.energy(
+          new URLSearchParams({
+            grain: 'hour',
+            tagKey,
+            deviceId: id,
+            from: new Date(from).toISOString(),
+            to: new Date(to).toISOString(),
+          }),
+        );
+        const t = 'error' in e ? undefined : e.tags[0];
+        return t ? { unit: t.unit, series: t.series } : null;
+      },
+      mockCalendarCut(),
+      Date.now(),
+    );
+  }
   if (path !== '/energy') return undefined;
   const r = history.energy(url.searchParams);
   return 'error' in r ? bad(r.error) : json(r);

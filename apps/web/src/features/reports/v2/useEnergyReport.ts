@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { CostResponse, EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
-import { useHourlyEnergy } from '@/features/energy/useHourlyEnergy';
+import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import {
   buildEnergyUsageReport,
   REPORT_TAG,
@@ -137,11 +137,11 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     return hier.index.root ? [hier.index.root.id] : [];
   }, [run, hier.index]);
 
-  // Day and month reports read the selected meters' hour-grain energy too (an hour report already has it): the
-  // time with data is counted per hour (energyAverage.ts), the same way the Energy page does.
+  // The time with data the average divides by is counted on the server (`GET /energy/average`, energyAverage.ts), up
+  // to the time the report was made; the same calculation as the Energy page and the report files.
   const cut = useCalendarCut();
-  const hourlyIds = useMemo(() => {
-    if (!run || run.rollup === 'hour' || !hier.index || !selection || !q.data) return [];
+  const averageIds = useMemo(() => {
+    if (!run || !hier.index || !selection || !q.data) return [];
     const have = new Set(
       q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
     );
@@ -150,13 +150,15 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     }).flatMap((s) => s.deviceIds);
     return [...new Set(ids)].filter((id) => have.has(id)).sort();
   }, [run, hier.index, hier.data, selection, q.data]);
-  const hourly = useHourlyEnergy({
-    deviceIds: hourlyIds,
+  const avg = useEnergyAverage({
+    deviceIds: averageIds,
     tagKey: REPORT_TAG,
     from: run?.from ?? 0,
     to: run?.to ?? 0,
+    unit: run?.rollup ?? 'day',
     now: run?.now ?? 0,
-    enabled: !!run && hourlyIds.length > 0,
+    enabled: !!run,
+    refetchMs: false,
   });
 
   const ready =
@@ -167,7 +169,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     !!hier.data &&
     !settings.isPending &&
     cut.settled &&
-    !hourly.pending;
+    !avg.pending;
 
   const cost = useReportCost(
     ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
@@ -178,8 +180,16 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     const sources = resolveSources(selection, hier.index, { unassigned: hier.data?.unassigned });
     const built = buildEnergyUsageReport({
       data: q.data,
-      ...(hourly.devices ? { hourly: hourly.devices } : {}),
-      cut: { rules: cut.rules, timeZone: cut.timeZone },
+      average:
+        avg.basis ??
+        averageBasis({
+          unit: run.rollup,
+          meters: [],
+          from: run.from,
+          to: run.to,
+          now: run.now,
+          cut: { rules: cut.rules, timeZone: cut.timeZone },
+        }),
       sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
@@ -205,7 +215,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     ready,
     run,
     q.data,
-    hourly.devices,
+    avg.basis,
     cut.rules,
     cut.timeZone,
     hier.index,

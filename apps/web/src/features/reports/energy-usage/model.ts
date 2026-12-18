@@ -3,10 +3,9 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
-  averageBasis,
   estimatedEnergyLines,
   gapStatsOfMeters,
-  type CalendarCut,
+  type AverageBasis,
   type EnergyUsageReportDoc,
   type NodeEnergy,
   type ReportSource,
@@ -17,7 +16,6 @@ import {
   buildEnergyModel,
   customRange,
   hourGrainAllowed,
-  hoursOfMeter,
   presetRange,
   sitePartsOf,
   siteMidnight,
@@ -72,10 +70,8 @@ export const rollupAllowed = (range: Range | null, g: EnergyGrain) =>
 
 export interface BuildInput {
   data: NodeEnergy;
-  /** Hour-grain energy of the selected meters (day and month reports); the data hours come from it. */
-  hourly?: NodeEnergy['devices'];
-  /** The site's production calendar: how the days and months of the average are cut. */
-  cut: CalendarCut;
+  /** The time with data the average divides by (`GET /energy/average`, one calculation in `energyAverage.ts`). */
+  average: AverageBasis;
   sources: readonly ResolvedSource[];
   siteId: string | null;
   siteName: string;
@@ -113,17 +109,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  // The time with data the average divides by: the hour-grain energy of the selected meters, one calculation for
-  // the screen, the files and the Energy page (energyAverage.ts).
-  const hourSource = rollup === 'hour' ? data.devices : (i.hourly ?? []);
-  const average = averageBasis({
-    unit: rollup,
-    meters: deviceIds.map((id) => hoursOfMeter(hourSource, id, REPORT_TAG)),
-    from: range.from,
-    to: range.to,
-    now: i.now,
-    cut: i.cut,
-  });
+  const average = i.average;
   const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {

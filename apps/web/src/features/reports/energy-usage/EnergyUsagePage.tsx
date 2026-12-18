@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { averageBasis } from '@qtech-ems/contracts';
 import { Button, EmptyState, Field, Panel, Segmented, Skeleton, TextInput } from '@/design';
 import { useAuth } from '@/app/auth';
 import { toDateInput, toSiteIso } from '@/features/energy/model';
-import { useHourlyEnergy } from '@/features/energy/useHourlyEnergy';
+import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { SourcesPicker, resolveSources, useHierarchy } from '@/shared/hierarchy';
@@ -76,8 +77,8 @@ export function EnergyUsagePage() {
       : null,
   );
   const settings = useSiteSettings(siteId);
-  // Day and month reports also read the hour-grain energy of the chosen meters: the average counts its data hours
-  // (energyAverage.ts), the same way the other report page and the Energy page do.
+  // The time with data the average divides by is counted on the server (`GET /energy/average`, energyAverage.ts), up
+  // to the time the report was made; the same calculation as the other report page and the Energy page.
   const cut = useCalendarCut();
   const sources = useMemo(
     () =>
@@ -86,20 +87,22 @@ export function EnergyUsagePage() {
         : [],
     [snap, hier.index, hier.data],
   );
-  const hourlyIds = useMemo(() => {
-    if (!snap || snap.rollup === 'hour' || !q.data) return [];
+  const averageIds = useMemo(() => {
+    if (!snap || !q.data) return [];
     const have = new Set(
       q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
     );
-    return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id));
+    return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id)).sort();
   }, [snap, q.data, sources]);
-  const hourly = useHourlyEnergy({
-    deviceIds: hourlyIds,
+  const avg = useEnergyAverage({
+    deviceIds: averageIds,
     tagKey: REPORT_TAG,
     from: snap?.from ?? 0,
     to: snap?.to ?? 0,
+    unit: snap?.rollup ?? 'day',
     now: snap?.now ?? 0,
-    enabled: !!snap && hourlyIds.length > 0,
+    enabled: !!snap,
+    refetchMs: false,
   });
   const ready =
     !!snap &&
@@ -109,14 +112,22 @@ export function EnergyUsagePage() {
     !!hier.data &&
     !settings.isPending &&
     cut.settled &&
-    !hourly.pending;
+    !avg.pending;
 
   const doc = useMemo(() => {
     if (!ready || !snap || !q.data || !hier.index) return null;
     return buildEnergyUsageReport({
       data: q.data,
-      ...(hourly.devices ? { hourly: hourly.devices } : {}),
-      cut: { rules: cut.rules, timeZone: cut.timeZone },
+      average:
+        avg.basis ??
+        averageBasis({
+          unit: snap.rollup,
+          meters: [],
+          from: snap.from,
+          to: snap.to,
+          now: snap.now,
+          cut: { rules: cut.rules, timeZone: cut.timeZone },
+        }),
       sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
@@ -128,19 +139,7 @@ export function EnergyUsagePage() {
       includeQuality: snap.includeQuality,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
-  }, [
-    ready,
-    snap,
-    q.data,
-    hourly.devices,
-    cut,
-    sources,
-    hier.index,
-    siteId,
-    site,
-    me,
-    settings.data,
-  ]);
+  }, [ready, snap, q.data, avg.basis, cut, sources, hier.index, siteId, site, me, settings.data]);
 
   // Save each generated run once.
   const create = useCreateLibraryItem();

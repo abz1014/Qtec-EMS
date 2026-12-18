@@ -13,12 +13,10 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
-  averageBasis,
-  meterHoursOf,
   savedAverageFigure,
   siteParts,
   toSiteIso,
-  type CalendarCut,
+  type AverageBasis,
   type EnergyBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
@@ -97,10 +95,8 @@ export interface EnergyUsageInput {
   site: { id: string | null; name: string };
   scope: Scope;
   data: NodeEnergy;
-  /** Hour-grain energy of the selected meters (day and month reports); the data hours come from it. */
-  hourly?: NodeEnergyDevice[];
-  /** The site's production calendar: how the days and months of the average are cut. */
-  cut: CalendarCut;
+  /** The time with data the average divides by (`ports.energyAverage`, one calculation in `energyAverage.ts`). */
+  average: AverageBasis;
   from: number;
   to: number;
   rollup: ReportRollup;
@@ -193,17 +189,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  // The time with data the average divides by: the hour-grain energy of the selected meters, one calculation for
-  // the screen, the files and the Energy page (energyAverage.ts).
-  const hourSource = rollup === 'hour' ? data.devices : (i.hourly ?? []);
-  const average = averageBasis({
-    unit: rollup,
-    meters: deviceIds.map((id) => meterHoursOf(hourSource, id, ENERGY_TAG, bucketValue)),
-    from: i.from,
-    to: i.to,
-    now: i.now,
-    cut: i.cut,
-  });
+  const average = i.average;
   const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {
@@ -522,47 +508,6 @@ async function costTile(
   }
 }
 
-/** The energy service allows 62 days at hour grain: longer periods are read in windows of 60 days. */
-const HOURLY_WINDOW_MS = 60 * DAY;
-
-/**
- * The selected meters' hour-grain energy over the period (the report's data hours, `energyAverage.ts`), one
- * meter at a time and in windows of 60 days. A meter without a kWh counter has no series.
- */
-async function hourlyEnergy(
-  ports: ReportDataPorts,
-  siteId: string,
-  deviceIds: string[],
-  from: number,
-  to: number,
-  signal: AbortSignal,
-): Promise<NodeEnergyDevice[]> {
-  const out: NodeEnergyDevice[] = [];
-  for (const deviceId of deviceIds) {
-    const series: NodeEnergyDevice['series'] = [];
-    let first: NodeEnergyDevice | null = null;
-    for (let a = from; a < to; a += HOURLY_WINDOW_MS) {
-      const r = await abortable(signal, () =>
-        ports.deviceEnergy(
-          {
-            siteId,
-            deviceId,
-            from: new Date(a),
-            to: new Date(Math.min(to, a + HOURLY_WINDOW_MS)),
-            grain: 'hour',
-          },
-          signal,
-        ),
-      );
-      if (!r.device) continue;
-      first ??= r.device;
-      series.push(...r.device.series);
-    }
-    if (first) out.push({ ...first, series });
-  }
-  return out;
-}
-
 export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
   return {
     id: 'energy_usage',
@@ -599,26 +544,24 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         costTile(ports, scope, win.from, win.to, signal),
       ]);
       throwIfAborted(signal);
-      const [cut, hourly] = await Promise.all([
-        abortable(signal, () => ports.productionCalendar(site.siteId, signal)),
-        // an hour report already holds the hours; day and month reports read them (up to the time of the report)
-        win.grain === 'hour'
-          ? Promise.resolve(undefined)
-          : hourlyEnergy(
-              ports,
-              site.siteId,
-              [...new Set(scope.sources.flatMap((s) => s.deviceIds))],
-              win.from,
-              Math.min(win.to, now),
-              signal,
-            ),
-      ]);
+      const average = await abortable(signal, () =>
+        ports.energyAverage(
+          {
+            siteId: site.siteId,
+            deviceIds: [...new Set(scope.sources.flatMap((s) => s.deviceIds))],
+            from: win.from,
+            to: win.to,
+            unit: win.grain,
+            now,
+          },
+          signal,
+        ),
+      );
       const input: EnergyUsageInput = {
         site: { id: site.siteId, name: site.siteName },
         scope,
         data,
-        ...(hourly ? { hourly } : {}),
-        cut,
+        average,
         from: win.from,
         to: win.to,
         rollup: win.grain,

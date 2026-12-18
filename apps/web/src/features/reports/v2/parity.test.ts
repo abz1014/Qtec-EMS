@@ -3,9 +3,12 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
   type HierarchyResponse,
   type NodeEnergy,
 } from '@qtech-ems/contracts';
+import { bucketKwh } from '@/features/energy/model';
 import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
 import { indexHierarchy, pruneNested, resolveSources, selectionOverlaps } from '@/shared/hierarchy';
 import { energyView, type CostTile } from './view';
@@ -108,8 +111,21 @@ function webResult(g: Golden, c: GoldenCase) {
   const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
   const doc = buildEnergyUsageReport({
     data: c.energy ?? g.energy,
-    hourly: (c.hourly ?? hourlyOf(c.energy ?? g.energy)).devices,
-    cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+    average: averageBasis({
+      unit: period.rollup,
+      meters: [...new Set(sources.flatMap((s) => s.deviceIds))].map((id) =>
+        meterHoursOf(
+          (c.hourly ?? hourlyOf(c.energy ?? g.energy)).devices,
+          id,
+          'e_act_del',
+          bucketKwh,
+        ),
+      ),
+      from: Date.parse(period.from),
+      to: Date.parse(period.to),
+      now: c.now ?? g.now,
+      cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+    }),
     sources,
     siteId: g.site.id,
     siteName: g.site.name,
@@ -181,6 +197,7 @@ describe('Energy Usage parity with the server template (golden)', () => {
       'average per day: no data',
       'average per day: two meters, an hour counts when one has data',
       'average per day: two meters cover different halves of one day (union of hours)',
+      'running period: the day in progress counts to the time of the report',
     ]);
   });
 

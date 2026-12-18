@@ -1,0 +1,104 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  averageBasis,
+  type AverageBasis,
+  type AverageUnit,
+  type HourCell,
+} from '@qtech-ems/contracts';
+import { HierarchyRepository } from '../app-db/app.repositories';
+import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
+import { NodeEnergyService } from './node-energy.service';
+
+const UNITS: readonly AverageUnit[] = ['hour', 'day', 'month'];
+const MAX_DEVICES = 500;
+
+export const AVERAGE_TAG = 'e_act_del';
+
+export interface EnergyAverageQuery {
+  siteId?: string;
+  tagKey?: string;
+  deviceIds: string[];
+  from: Date;
+  to: Date;
+  unit: AverageUnit;
+  /** The time the report is made (default: now); the running period is counted to it. */
+  now?: Date;
+}
+
+export function parseEnergyAverageQuery(q: Record<string, unknown>): EnergyAverageQuery {
+  const r = new QueryReader(q);
+  const siteId = r.id('siteId', false);
+  const tagKey = r.id('tagKey', false);
+  const deviceIds = r.idList('deviceId', MAX_DEVICES, true);
+  const from = r.instant('from', true);
+  const to = r.instant('to', true);
+  const unit = r.oneOf('unit', UNITS, true);
+  const now = r.instant('now', false);
+  r.range(from, to, FIVE_YEARS_MS, '5 years');
+  r.done();
+  return {
+    siteId,
+    ...(tagKey ? { tagKey } : {}),
+    deviceIds,
+    from: from!,
+    to: to!,
+    unit: unit!,
+    ...(now ? { now } : {}),
+  };
+}
+
+/**
+ * B-1: the time with data an average divides by (`averageBasis` in the contracts; owner answers 2 and 2a to 2c),
+ * counted where the data is, so a long period never sends its hour rows to the browser or even to this process: the
+ * database reduces the selected meters' hour-grain energy to one row per hour (the best meter's covered minutes, the
+ * union rule of `dataMinutesByHour`), and the contracts count the production days or months from those hours.
+ */
+@Injectable()
+export class EnergyAverageService {
+  constructor(
+    private readonly energy: NodeEnergyService,
+    private readonly calendar: ProductionCalendarService,
+    private readonly hierarchy: HierarchyRepository,
+  ) {}
+
+  async average(q: EnergyAverageQuery, at?: number): Promise<AverageBasis> {
+    const now = at ?? q.now?.getTime() ?? Date.now();
+    const siteId = q.siteId ?? (await this.soleSite());
+    const cut = await this.calendar.calendarOf(siteId);
+    const from = q.from.getTime();
+    const to = q.to.getTime();
+    // the running period counts to the time of the call; nothing later has data
+    const end = Math.min(to, now);
+    const hours =
+      end > from && q.deviceIds.length > 0
+        ? await this.energy.dataHours({
+            tagKey: q.tagKey ?? AVERAGE_TAG,
+            deviceIds: q.deviceIds,
+            from: q.from,
+            to: new Date(end),
+          })
+        : [];
+    // the hours of the best meter of each hour are one "meter": counting them is the union of the meters' hours
+    const cells = new Map<number, HourCell>(
+      hours.map((h) => [
+        h.ts.getTime(),
+        { value: 1, minutes: h.minutes, estimatedMinutes: h.estimated },
+      ]),
+    );
+    return averageBasis({
+      unit: q.unit,
+      meters: [cells],
+      from,
+      to,
+      now,
+      cut: { rules: cut.rules, timeZone: cut.timeZone },
+    });
+  }
+
+  private async soleSite(): Promise<string> {
+    const ids = await this.hierarchy.listSiteIds();
+    if (ids.length !== 1) throw new BadRequestException('siteId is required');
+    return ids[0]!;
+  }
+}

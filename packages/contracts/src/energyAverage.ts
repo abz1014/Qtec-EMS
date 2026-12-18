@@ -22,9 +22,11 @@ import {
   productionDaysBetween,
   productionMonthAt,
   productionMonthByLabel,
+  shiftAt,
+  zonedParts,
   type CalendarRule,
 } from "./productionCalendar";
-import { formatGapDuration, type EnergyBucket } from "./energy";
+import { estimatedEnergyNote, type EnergyBucket } from "./energy";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -87,6 +89,33 @@ export interface AverageBasis {
   periodUnits: number;
   /** Estimated minutes inside the minutes with data. */
   estimatedMinutes: number;
+  /**
+   * Set when the period was still running when the report was made (answer 2b): the time it was counted to, as text
+   * in the site's zone ("17 Dec, 21:00"), and the shift in progress then (null when there is none).
+   */
+  running?: { asOf: string; shift: string | null } | undefined;
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/** "17 Dec, 21:00" in the zone. */
+export function asOfText(ms: number, tz: string): string {
+  const p = zonedParts(ms, tz);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${p.d} ${MONTHS[p.m - 1]}, ${two(p.h)}:${two(p.min)}`;
 }
 
 /** "Average per production day". */
@@ -95,6 +124,7 @@ export const averageLabel = (unit: AverageUnit): string =>
 
 /** One decimal, whole numbers without ".0". */
 export const unitsText = (d: number): string => {
+  if (d > 0 && d < 0.05) return "<0.1";
   const r = Number(d.toFixed(1));
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 };
@@ -184,6 +214,28 @@ export function averageBasis(i: {
   now: number;
   cut: CalendarCut;
 }): AverageBasis {
+  const basis = basisOf(i);
+  if (i.to > i.now && i.now > i.from) {
+    const { shift } = shiftAt(i.cut.rules, i.cut.timeZone, i.now);
+    return {
+      ...basis,
+      running: {
+        asOf: asOfText(i.now, i.cut.timeZone),
+        shift: shift.name || null,
+      },
+    };
+  }
+  return basis;
+}
+
+function basisOf(i: {
+  unit: AverageUnit;
+  meters: readonly MeterHours[];
+  from: number;
+  to: number;
+  now: number;
+  cut: CalendarCut;
+}): AverageBasis {
   const end = Math.min(i.to, i.now);
   if (!(end > i.from))
     return { unit: i.unit, dataUnits: 0, periodUnits: 0, estimatedMinutes: 0 };
@@ -249,14 +301,19 @@ export function averageFigure(
     return { label, value: null, note: "no data in this period" };
   const [one, many] = WORD[basis.unit];
   const p = unitsText(basis.periodUnits);
+  // a running period (answer 2b): "to date (as of 17 Dec, 21:00; shift B in progress)"
+  const run = basis.running
+    ? `, to date (as of ${basis.running.asOf}${basis.running.shift ? `; shift ${basis.running.shift} in progress` : ""})`
+    : "";
+  // the estimated time in the owner's wording (answer 171), as its own sentence
   const est =
     basis.estimatedMinutes > 0
-      ? ` (includes ${formatGapDuration(basis.estimatedMinutes)} estimated)`
+      ? `. ${estimatedEnergyNote(basis.estimatedMinutes)}`
       : "";
   return {
     value: total / basis.dataUnits,
     label,
-    note: `data for ${unitsText(basis.dataUnits)} of ${p} ${p === "1" ? one : many}${est}`,
+    note: `data for ${unitsText(basis.dataUnits)} of ${p} ${p === "1" ? one : many}${run}${est}`,
   };
 }
 

@@ -8,7 +8,6 @@ import {
   energyCsv,
   fmtEnergy,
   hourGrainAllowed,
-  hoursOfMeter,
   presetRange,
   toSiteIso,
 } from './model';
@@ -117,27 +116,6 @@ describe('bucketKwh', () => {
   it('leaves an unknown or missing unit null instead of guessing', () => {
     expect(bucketKwh(bucket(0, '2500'), 'GWh')).toBeNull();
     expect(bucketKwh(bucket(0, '2500'), null)).toBeNull();
-  });
-});
-
-describe('hoursOfMeter', () => {
-  it('reads one meter and tag as hour cells in kWh with the minutes and the estimated minutes', () => {
-    const devices = [
-      {
-        deviceId: 'a',
-        tagKey: 'e_act_del',
-        unit: 'Wh',
-        series: [bucket(t0, '2500', { minutes: 60, nGap: 15 })],
-        total: 2.5,
-        complete: false,
-      },
-    ];
-    expect(hoursOfMeter(devices, 'a', 'e_act_del').get(t0)).toEqual({
-      value: 2.5,
-      minutes: 60,
-      estimatedMinutes: 15,
-    });
-    expect(hoursOfMeter(devices, 'b', 'e_act_del').size).toBe(0);
   });
 });
 

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
-  type CalendarCut,
+  type AverageBasis,
   type CostResponse,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -19,7 +19,7 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { DataHealthService } from '../history/data-health.service';
 import { StatsService } from '../history/stats.service';
-import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
+import { EnergyAverageService } from '../hierarchy/energy-average.service';
 import { SettingsService } from '../settings/settings.service';
 import { TopologyService } from '../topology/topology.service';
 import {
@@ -70,7 +70,7 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly health: DataHealthService,
     private readonly topology: TopologyService,
     private readonly alarms: AlarmInstanceRepository,
-    private readonly calendar: ProductionCalendarService,
+    private readonly average: EnergyAverageService,
   ) {}
 
   now(): number {
@@ -130,11 +130,23 @@ export class ReportPortsService implements ReportDataPorts {
     });
   }
 
-  productionCalendar(siteId: string, signal: AbortSignal): Promise<CalendarCut> {
-    return withQuerySignal(signal, async () => {
-      const c = await this.calendar.calendarOf(siteId);
-      return { rules: c.rules, timeZone: c.timeZone };
-    });
+  energyAverage(
+    q: Parameters<ReportDataPorts['energyAverage']>[0],
+    signal: AbortSignal,
+  ): Promise<AverageBasis> {
+    return withQuerySignal(signal, () =>
+      this.average.average(
+        {
+          siteId: q.siteId,
+          deviceIds: q.deviceIds,
+          tagKey: COST_ENERGY_TAG,
+          from: new Date(q.from),
+          to: new Date(q.to),
+          unit: q.unit,
+        },
+        q.now,
+      ),
+    );
   }
 
   stats(

@@ -140,7 +140,7 @@ describe("average per production day", () => {
     expect(b.dataUnits).toBe(1);
     expect(b.estimatedMinutes).toBe(190);
     expect(averageFigure(240, b).note).toBe(
-      "data for 1 of 30 production days (includes 3 h 10 min estimated)",
+      "data for 1 of 30 production days. Includes 3 h 10 min of estimated energy (from meter counter)",
     );
   });
 
@@ -163,7 +163,7 @@ describe("average per production day", () => {
     expect(b.periodUnits).toBe(9.5);
     expect(b.dataUnits).toBe(9.5);
     expect(averageFigure(95, b).note).toBe(
-      "data for 9.5 of 9.5 production days",
+      "data for 9.5 of 9.5 production days, to date (as of 10 Nov, 18:00; shift B in progress)",
     );
   });
 
@@ -172,7 +172,9 @@ describe("average per production day", () => {
     const b = basis([meter(days(1, 2, 3))], { now });
     expect(b.dataUnits).toBe(1);
     expect(b.periodUnits).toBe(1);
-    expect(averageFigure(10, b).note).toBe("data for 1 of 1 production day");
+    expect(averageFigure(10, b).note).toBe(
+      "data for 1 of 1 production day, to date (as of 2 Nov, 06:00; shift A in progress)",
+    );
   });
 
   it("nothing has started: no period and no data", () => {
@@ -255,7 +257,9 @@ describe("average per hour and per month", () => {
     const f = averageFigure(100, b);
     expect(f.label).toBe("Average per hour");
     expect(f.value).toBe(25);
-    expect(f.note).toBe("data for 4 of 6 hours");
+    expect(f.note).toBe(
+      "data for 4 of 6 hours, to date (as of 5 Nov, 12:00; shift A in progress)",
+    );
   });
 
   it("hour: a partial hour counts its minutes", () => {
@@ -317,6 +321,39 @@ describe("helpers", () => {
     expect(unitsText(20.5)).toBe("20.5");
     expect(unitsText(30)).toBe("30");
     expect(unitsText(20.04)).toBe("20");
+    // one minute of data is not "0" (a tiny but real figure)
+    expect(unitsText(1 / 1440)).toBe("<0.1");
+    expect(unitsText(0)).toBe("0");
+  });
+
+  it("one minute of data in a 30-day period reads '<0.1 of 30' and the running period is named only while running", () => {
+    const b = basis([meter([["2026-11-03T08:00", "2026-11-03T08:01"]])], {
+      now: k("2026-12-01T06:00"),
+    });
+    expect(b.running).toBeUndefined();
+    expect(averageFigure(0.1, b).note).toBe(
+      "data for <0.1 of 30 production days",
+    );
+  });
+
+  it("a running period without a shift in progress names only the time", () => {
+    const now = k("2026-11-10T18:00");
+    const cut = {
+      rules: [{ ...DEFAULT_CALENDAR_RULE, shifts: [] }],
+      timeZone: "Asia/Karachi",
+    };
+    const b = averageBasis({
+      unit: "day",
+      meters: [],
+      from: k("2026-11-01T06:00"),
+      to: k("2026-12-01T06:00"),
+      now,
+      cut,
+    });
+    expect(b.running).toEqual({ asOf: "10 Nov, 18:00", shift: null });
+    expect(averageFigure(1, { ...b, dataUnits: 1 }).note).toBe(
+      "data for 1 of 9.5 production days, to date (as of 10 Nov, 18:00)",
+    );
   });
 
   it("meterHoursOf reads value, minutes and estimated minutes of one device and tag", () => {

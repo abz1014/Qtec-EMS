@@ -2,7 +2,6 @@ import {
   GAP_MDI_NOTE,
   GAP_OVER_24H_WARNING,
   GAP_WARNING_MINUTES,
-  averageBasis,
   averageFigure,
   buildCoverage,
   estimatedEnergyNote,
@@ -29,7 +28,7 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { toEnergy, useCalendarCut, useDevices, useNodeEnergy } from '@/shared/api/queries';
+import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -43,7 +42,6 @@ import {
   energyCsv,
   fmtEnergy,
   hourGrainAllowed,
-  hoursOfMeter,
   metricInfo,
   presetRange,
   toDateInput,
@@ -52,7 +50,7 @@ import {
   type PresetKey,
   type Range,
 } from './model';
-import { useHourlyEnergy } from './useHourlyEnergy';
+import { useEnergyAverage } from './useEnergyAverage';
 
 const GRAINS: { value: EnergyGrain; label: string }[] = [
   { value: 'hour', label: 'Hour' },
@@ -297,33 +295,23 @@ export function EnergyPage() {
   // Average: the one calculation of the Energy Usage report (energyAverage.ts), over the meter whose total is shown:
   // the Total meter when every meter is selected, otherwise the chosen meters. Hours with data come from hour-grain
   // energy, read here for the day and month grains.
-  const cut = useCalendarCut();
   const avgMeterIds = useMemo(
     () => (allSelected && totalMeterId ? [totalMeterId] : selected.map((m) => m.id)),
     [allSelected, totalMeterId, selected],
   );
-  const hourly = useHourlyEnergy({
+  const avgData = useEnergyAverage({
     deviceIds: avgMeterIds,
     tagKey: metric,
     from: range?.from ?? 0,
     to: range?.to ?? 0,
-    now: Date.now(),
-    enabled: !!range && effGrain !== 'hour',
-    refetchMs: preset === 'custom' || preset === 'yesterday' ? false : 60_000,
+    unit: effGrain,
+    enabled: !!range,
+    // an open period is read again every minute (energyRefetchMs); a custom or closed one never changes
   });
-  const average = useMemo(() => {
-    const hours = effGrain === 'hour' ? node.data?.devices : hourly.devices;
-    if (!range || !hours || !cut.settled) return null;
-    const basis = averageBasis({
-      unit: effGrain,
-      meters: avgMeterIds.map((id) => hoursOfMeter(hours, id, metric)),
-      from: range.from,
-      to: range.to,
-      now: Date.now(),
-      cut: { rules: cut.rules, timeZone: cut.timeZone },
-    });
-    return averageFigure(grandTotal, basis);
-  }, [effGrain, node.data, hourly.devices, range, cut, avgMeterIds, metric, grandTotal]);
+  const average = useMemo(
+    () => (avgData.basis ? averageFigure(grandTotal, avgData.basis) : null),
+    [avgData.basis, grandTotal],
+  );
   const avg = fmtEnergy(average?.value ?? null, info.unit);
   const peak = fmtEnergy(peakInfo?.value ?? null, info.unit);
   const ranking = useMemo(

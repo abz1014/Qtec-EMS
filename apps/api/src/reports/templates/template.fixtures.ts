@@ -5,6 +5,8 @@
  */
 import {
   DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
   planNodeEnergy,
   type CostResponse,
   type DeviceAmount,
@@ -23,6 +25,7 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
+import { bucketValue } from './energy-usage';
 
 const OFFSET = 5 * 3_600_000;
 const DAY = 86_400_000;
@@ -345,8 +348,21 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
         warnings: [],
       });
     },
-    productionCalendar: () =>
-      Promise.resolve({ rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' }),
+    energyAverage: (q, signal) => {
+      rec('energyAverage', signal);
+      const all =
+        o.hourlyAnswer ?? hourlyOf(o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH));
+      return Promise.resolve(
+        averageBasis({
+          unit: q.unit,
+          meters: q.deviceIds.map((id) => meterHoursOf(all.devices, id, 'e_act_del', bucketValue)),
+          from: q.from,
+          to: q.to,
+          now: q.now,
+          cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+        }),
+      );
+    },
     availability: unexpected('availability'),
     liveStatus: unexpected('liveStatus'),
     alarmPage: unexpected('alarmPage'),

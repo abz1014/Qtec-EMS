@@ -85,6 +85,13 @@ export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
       dataUnits: /* @__PURE__ */ z.number().finite().min(0),
       periodUnits: /* @__PURE__ */ z.number().finite().min(0),
       estimatedMinutes: /* @__PURE__ */ z.number().finite().min(0),
+      /** Set when the period was still running when the report was made (answer 2b). */
+      running: /* @__PURE__ */ z
+        .object({
+          asOf: /* @__PURE__ */ z.string().max(40),
+          shift: /* @__PURE__ */ z.string().max(40).nullable(),
+        })
+        .optional(),
     })
     .optional(),
   /** Energy cost of the period (tariff engine), when the run computed it; absent in older documents. */

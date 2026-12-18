@@ -20,7 +20,7 @@
         "label": "Average per production day",
         "value": "1,091",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -88,7 +88,7 @@
         "label": "Average per production day",
         "value": "465",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -158,7 +158,7 @@
         "label": "Average per production day",
         "value": "465",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -229,7 +229,7 @@
         "label": "Average per production day",
         "value": "491",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -306,7 +306,7 @@
         "label": "Average per production day",
         "value": "44",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -374,7 +374,7 @@
         "label": "Average per production day",
         "value": "164",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -451,7 +451,7 @@
         "label": "Average per production day",
         "value": "11",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -519,7 +519,7 @@
         "label": "Average per production day",
         "value": "338",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -596,7 +596,7 @@
         "label": "Average per production day",
         "value": "44",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -738,7 +738,7 @@
         "label": "Average per production day",
         "value": "327",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -815,7 +815,7 @@
         "label": "Average per production day",
         "value": "1,091",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -947,7 +947,7 @@
         "label": "Average per production day",
         "value": "327",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -1024,7 +1024,7 @@
         "label": "Average per production day",
         "value": "1,091",
         "unit": "kWh",
-        "note": "data for 2.8 of 2.8 production days"
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -1090,9 +1090,9 @@
       },
       {
         "label": "Average per hour",
-        "value": "3,000",
+        "value": "125",
         "unit": "kWh",
-        "note": "data for 1 of 24 hours"
+        "note": "data for 24 of 24 hours"
       },
       {
         "label": "Highest hour",

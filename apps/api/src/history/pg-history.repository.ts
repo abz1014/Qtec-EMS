@@ -8,6 +8,7 @@ import {
   FirstSampleRecord,
   LastGoodRecord,
   DeviceRecord,
+  DataHourRecord,
   EnergyRecord,
   UnallocatedRecord,
   EventRecord,
@@ -106,6 +107,43 @@ export class PgHistoryRepository extends HistoryRepository {
       ),
     );
     return parts.flat();
+  }
+
+  async dataHours(tagIds: number[], from: Date, to: Date): Promise<DataHourRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    const parts = await Promise.all(
+      [...groups].map(([end, ids]) =>
+        this.db.query<{ ts: Date; minutes: number; estimated: number }>(
+          // one row per hour: the tag with the most covered minutes (inside the window), the fewest estimated on a tie
+          `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
+             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
+            CROSS JOIN LATERAL (
+              SELECT least(x.minutes, greatest(0, extract(epoch FROM (
+                       least(x.ts + INTERVAL '1 hour', $4::timestamptz) - greatest(x.ts, $2::timestamptz))) / 60)) AS minutes
+            ) c
+            WHERE x.energy IS NOT NULL AND c.minutes > 0
+            ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
+          [ids, from.toISOString(), end, to.toISOString()],
+        ),
+      ),
+    );
+    const best = new Map<number, DataHourRecord>();
+    for (const r of parts.flat()) {
+      const k = r.ts.getTime();
+      const had = best.get(k);
+      if (
+        !had ||
+        r.minutes > had.minutes ||
+        (r.minutes === had.minutes && r.estimated < had.estimated)
+      )
+        best.set(k, { ts: r.ts, minutes: Number(r.minutes), estimated: Number(r.estimated) });
+    }
+    return [...best.values()].sort((a, b) => a.ts.getTime() - b.ts.getTime());
   }
 
   /** Gaps over 7 days (energy_unallocated): read with the same retirement cut as `energy`. A database that is not

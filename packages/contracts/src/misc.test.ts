@@ -317,7 +317,7 @@ describe("permissions and route registry", () => {
     expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
   });
   it("keeps the existing route set, with every access rule a known value", () => {
-    expect(Object.keys(CORE_ROUTES)).toHaveLength(45);
+    expect(Object.keys(CORE_ROUTES)).toHaveLength(46);
     for (const a of Object.values(ROUTE_ACCESS))
       expect(a === "public" || a === "authenticated" || a in PERMISSIONS).toBe(
         true,

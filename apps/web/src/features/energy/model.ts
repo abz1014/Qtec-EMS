@@ -5,8 +5,6 @@ import {
   NODE_ENERGY_COUNTER_UNITS,
   estimatedEnergyNote,
   gapStats,
-  meterHoursOf,
-  type NodeEnergyDevice,
 } from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket, EnergyGrain } from '@/shared/api/types';
 import { fmtKwh, type Formatted } from '@/shared/lib/format';
@@ -267,13 +265,6 @@ export function bucketKwh(b: EnergyBucket, unit: string | null): number | null {
   if (typeof b.energyKwh === 'number' && Number.isFinite(b.energyKwh)) return b.energyKwh;
   return null;
 }
-
-/** One meter's hour-grain energy as the cells the average counts (`meterHoursOf` of the contracts, in kWh). */
-export const hoursOfMeter = (
-  devices: readonly NodeEnergyDevice[],
-  deviceId: string,
-  tagKey: string,
-) => meterHoursOf(devices, deviceId, tagKey, bucketKwh);
 
 const emptyCell = (): Cell => ({
   value: null,

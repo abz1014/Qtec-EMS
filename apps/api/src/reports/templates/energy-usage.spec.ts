@@ -2,13 +2,21 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
   ReportModelSchema,
   type HierarchyResponse,
   type NodeEnergy,
   type ReportParams,
 } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
-import { buildEnergyDoc, energyModelOf, energyUsageTemplate, type CostTile } from './energy-usage';
+import {
+  bucketValue,
+  buildEnergyDoc,
+  energyModelOf,
+  energyUsageTemplate,
+  type CostTile,
+} from './energy-usage';
 import { reportWindow, resolveScope } from './report-scope';
 import {
   DAY1,
@@ -65,6 +73,26 @@ const golden = JSON.parse(
 
 const CUT = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
 
+/** The average basis of a scope from its hour-grain energy: what `ports.energyAverage` answers. */
+const basisOf = (
+  scope: ReturnType<typeof resolveScope>,
+  hourly: NodeEnergy['devices'],
+  unit: 'hour' | 'day' | 'month',
+  from: number,
+  to: number,
+  now: number,
+) =>
+  averageBasis({
+    unit,
+    meters: [...new Set(scope.sources.flatMap((x) => x.deviceIds))].map((id) =>
+      meterHoursOf(hourly, id, 'e_act_del', bucketValue),
+    ),
+    from,
+    to,
+    now,
+    cut: CUT,
+  });
+
 const GOLDEN_PARAMS = (c: Case): ReportParams =>
   params({
     sources: c.sources,
@@ -117,8 +145,14 @@ describe('Energy Usage template: parity with the page (golden)', () => {
         site: golden.site,
         scope,
         data: c.energy ?? golden.energy,
-        hourly: (c.hourly ?? hourlyOf(c.energy ?? golden.energy)).devices,
-        cut: CUT,
+        average: basisOf(
+          scope,
+          (c.hourly ?? hourlyOf(c.energy ?? golden.energy)).devices,
+          (c.period ?? golden.period).rollup,
+          Date.parse((c.period ?? golden.period).from),
+          Date.parse((c.period ?? golden.period).to),
+          c.now ?? golden.now,
+        ),
         from: Date.parse((c.period ?? golden.period).from),
         to: Date.parse((c.period ?? golden.period).to),
         rollup: (c.period ?? golden.period).rollup,
@@ -376,7 +410,7 @@ describe('Energy Usage template: average (B-1, owner answers 2 and 2a)', () => {
     );
     expect(avg(m)).toMatchObject({
       value: '1,647',
-      note: 'data for 3 of 30 production days (includes 3 h 10 min estimated)',
+      note: 'data for 3 of 30 production days. Includes 3 h 10 min of estimated energy (from meter counter)',
     });
   });
 
@@ -386,8 +420,14 @@ describe('Energy Usage template: average (B-1, owner answers 2 and 2a)', () => {
       site: golden.site,
       scope,
       data: c.energy!,
-      hourly: hourlyOf(c.energy!).devices,
-      cut: CUT,
+      average: basisOf(
+        scope,
+        hourlyOf(c.energy!).devices,
+        'day',
+        Date.parse(c.period!.from),
+        Date.parse(c.period!.to),
+        c.now!,
+      ),
       from: Date.parse(c.period!.from),
       to: Date.parse(c.period!.to),
       rollup: 'day',
@@ -428,8 +468,14 @@ describe('Energy Usage template: average (B-1, owner answers 2 and 2a)', () => {
       site: golden.site,
       scope,
       data: c.energy!,
-      hourly: hourlyOf(c.energy!).devices,
-      cut: CUT,
+      average: basisOf(
+        scope,
+        hourlyOf(c.energy!).devices,
+        'day',
+        Date.parse(c.period!.from),
+        Date.parse(c.period!.to),
+        c.now!,
+      ),
       from: Date.parse(c.period!.from),
       to: Date.parse(c.period!.to),
       rollup: 'day',

@@ -275,33 +275,55 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   }
   y += 4;
 
-  // KPI tiles.
+  // KPI tiles. A note that fits two lines of its tile is wrapped inside it; a longer one (the average's "to date" and
+  // "estimated energy" words) is printed in full, under the tiles, so no word of it is cut.
   if (model.kpis.length) {
     const perRow = Math.min(model.kpis.length, 6);
     const gap = 8;
     const tw = (contentW - gap * (perRow - 1)) / perRow;
-    const th = 46;
-    model.kpis.forEach((k, i) => {
-      if (i % perRow === 0 && i > 0) y += th + gap;
+    const NOTE_LINE = 8.5;
+    const fits = (note: string): number => {
+      doc.font(R).fontSize(7);
+      const h = doc.heightOfString(note, { width: tw - 14 });
+      return h <= NOTE_LINE * 2 + 1 ? Math.max(1, Math.round(h / NOTE_LINE)) : 0;
+    };
+    const longNotes: string[] = [];
+    for (let r = 0; r < model.kpis.length; r += perRow) {
+      const row = model.kpis.slice(r, r + perRow);
+      const lines = row.map((k) => (k.note ? fits(k.note) : 0));
+      const th = 46 + Math.max(0, Math.max(...lines) - 1) * NOTE_LINE;
       ensure(th);
-      const x = left + (i % perRow) * (tw + gap);
-      doc.rect(x, y, tw, th).fillColor(TILE_BG).fill();
-      doc.rect(x, y, 3, th).fillColor(GREEN).fill();
+      row.forEach((k, i) => {
+        const x = left + i * (tw + gap);
+        doc.rect(x, y, tw, th).fillColor(TILE_BG).fill();
+        doc.rect(x, y, 3, th).fillColor(GREEN).fill();
+        doc.font(R).fontSize(7.5).fillColor(MUTED);
+        oneLine(doc, k.label, x + 9, y + 5, tw - 14);
+        doc.font(B).fontSize(14).fillColor(INK);
+        oneLine(doc, k.value, x + 9, y + 16, tw - 14);
+        const vw = doc.widthOfString(k.value);
+        if (k.unit && vw < tw - 40) {
+          doc.font(R).fontSize(8).fillColor(MUTED);
+          oneLine(doc, k.unit, x + 9 + vw + 3, y + 22, tw - 14 - vw - 3);
+        }
+        if (k.note && lines[i]! > 0) {
+          doc.font(R).fontSize(7).fillColor(MUTED);
+          doc.text(k.note, x + 9, y + 35, { width: tw - 14, height: NOTE_LINE * lines[i]! });
+        } else if (k.note) {
+          longNotes.push(`${k.label}: ${k.note}`);
+        }
+      });
+      y += th + (r + perRow < model.kpis.length ? gap : 0);
+    }
+    y += 6;
+    for (const n of longNotes) {
       doc.font(R).fontSize(7.5).fillColor(MUTED);
-      oneLine(doc, k.label, x + 9, y + 5, tw - 14);
-      doc.font(B).fontSize(14).fillColor(INK);
-      oneLine(doc, k.value, x + 9, y + 16, tw - 14);
-      const vw = doc.widthOfString(k.value);
-      if (k.unit && vw < tw - 40) {
-        doc.font(R).fontSize(8).fillColor(MUTED);
-        oneLine(doc, k.unit, x + 9 + vw + 3, y + 22, tw - 14 - vw - 3);
-      }
-      if (k.note) {
-        doc.font(R).fontSize(7).fillColor(MUTED);
-        oneLine(doc, k.note, x + 9, y + 35, tw - 14);
-      }
-    });
-    y += th + 12;
+      const h = doc.heightOfString(n, { width: contentW });
+      ensure(h + 2);
+      doc.text(n, left, y, { width: contentW, height: h + 1 });
+      y += h + 2;
+    }
+    y += 6;
   }
 
   // Chart. Optional: a failure drops it with a note and the file is still made.
