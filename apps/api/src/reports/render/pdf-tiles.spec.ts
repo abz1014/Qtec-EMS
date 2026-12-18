@@ -40,3 +40,34 @@ describe('PDF key figures with a long note (B-1)', () => {
     expect(text).toContain('data for 3 of 30 production days');
   });
 });
+
+describe('PDF table decimals per unit (owner answer 12)', () => {
+  it('prints every cell of a unit column with the same decimals, and "-0" as "0"', async () => {
+    const model = mockupModel();
+    model.table.headers = ['Period', 'Peak demand (kW)', 'Power factor', '% of contract'];
+    model.table.rows = [
+      ['d1', 120, 0.8912, 88],
+      ['d2', 120.456, 0.9, -0.01],
+    ];
+    delete model.table.totalRow;
+    const text = pdfText(await renderPdf(model, { compress: false })).pages.join(' ');
+    expect(text).toContain('120.0');
+    expect(text).toContain('120.5');
+    expect(text).toContain('0.891');
+    expect(text).toContain('0.900');
+    expect(text).toContain('88.0');
+    expect(text).not.toContain('-0.0');
+  });
+});
+
+describe('PDF share column (owner answer 122)', () => {
+  it('prints no minus sign for a negative share that rounds to zero', async () => {
+    const model = mockupModel();
+    model.table.headers = ['Period', 'Energy (kWh)', 'Share of total (%)'];
+    model.table.rows = [['d1', 5, -0.04]];
+    model.table.shareCol = 2;
+    delete model.table.totalRow;
+    const text = pdfText(await renderPdf(model, { compress: false })).pages.join(' ');
+    expect(text).not.toContain('-0.0');
+  });
+});

@@ -100,6 +100,10 @@ export const modelRowCount = (m: ReportModel): number => m.table.rows.length;
 
 export const ROW_CAP_TEXT =
   'This report has more than 10 000 rows. Choose a shorter period, a coarser rollup or fewer sources.';
+/** A PDF is for reading: about 2 000 rows at most (owner answer 17); Excel and CSV keep the shared 10 000. */
+export const REPORT_PDF_MAX_ROWS = 2000;
+export const PDF_ROW_CAP_TEXT =
+  'This report has too many rows for a PDF (more than 2 000). Use Excel or CSV for the full data, or choose a shorter period or a coarser rollup.';
 export const SIZE_CAP_TEXT =
   'The file is larger than 20 MB. Choose a shorter period or fewer sources.';
 export const FORMAT_UNAVAILABLE_TEXT = 'This format is not available';
