@@ -17,6 +17,9 @@ import (
 // MaxRequestRegisters is the Modbus protocol limit for one read request.
 const MaxRequestRegisters = 125
 
+// MaxDumpRegisters is the most registers one dump may read (owner answer 127).
+const MaxDumpRegisters = 2000
+
 // DumpRequest describes the raw register range to read.
 type DumpRequest struct {
 	FC         driver.FunctionCode
@@ -74,6 +77,9 @@ func Dump(ctx context.Context, q *Requester, tpl *config.Template, req DumpReque
 	}
 	if req.Addressing != config.OneBased && req.Addressing != config.ZeroBased {
 		return nil, fmt.Errorf("addressing must be %s or %s", config.OneBased, config.ZeroBased)
+	}
+	if req.Count > MaxDumpRegisters {
+		return nil, fmt.Errorf("a dump reads at most %d registers (asked for %d); dump in several parts", MaxDumpRegisters, req.Count)
 	}
 	first, err := WireAddr(req.Addressing, req.Start)
 	if err != nil {
