@@ -184,6 +184,10 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "collector dump: a dump reads at most %d registers (asked for %d); dump in several parts\n", commission.MaxDumpRegisters, f.count)
 		return 1
 	}
+	if err := checkDistinctOutputs(f.out, f.csvPath, f.jsonPath); err != nil {
+		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
+		return 1
+	}
 	if name == "commission" && f.samples < 1 {
 		_, _ = fmt.Fprintf(stderr, "collector commission: -samples must be at least 1\n")
 		return 1
@@ -463,6 +467,30 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 func fail(stderr io.Writer, cmd string, err error) int {
 	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)
 	return 1
+}
+
+// checkDistinctOutputs refuses one path for two outputs: the second write would
+// overwrite the first.
+func checkDistinctOutputs(paths ...string) error {
+	seen := map[string]string{}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return err
+		}
+		key := filepath.Clean(abs)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if prev, ok := seen[key]; ok {
+			return fmt.Errorf("%s and %s are the same file; use a different name for each output", prev, p)
+		}
+		seen[key] = p
+	}
+	return nil
 }
 
 // checkWritable makes sure path can be written ("" = no file). An existing

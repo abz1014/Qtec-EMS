@@ -386,3 +386,45 @@ func TestServiceStatusErrorWarnsAndContinues(t *testing.T) {
 	assert.Contains(t, errs, "could not check whether")
 	assert.Contains(t, errs, "access denied")
 }
+
+func TestOutputsMustDiffer(t *testing.T) {
+	b := newBench(t)
+	same := filepath.Join(b.dir, "same.out")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", same, "-json", same)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "are the same file")
+	code, _, errs = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", "-csv", same, "-json", same)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "are the same file")
+	_, err := os.Stat(same)
+	assert.True(t, os.IsNotExist(err))
+}
+
+// A run that fails AFTER the output files passed the check (an unknown block)
+// must not leave the empty files the check had to create, so the retry works.
+func TestRunFailingAfterFileCheckLeavesNothing(t *testing.T) {
+	b := newBench(t)
+	csvOut := filepath.Join(b.dir, "late.csv")
+	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-block", "nosuchblock", "-csv", csvOut)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "no block")
+	_, err := os.Stat(csvOut)
+	assert.True(t, os.IsNotExist(err), "the check must not leave the file behind")
+	code, _, errs = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-block", "demand", "-csv", csvOut)
+	assert.Equal(t, 0, code, errs)
+}
+
+func TestCheckWritableCleansUpAndKeepsExisting(t *testing.T) {
+	dir := t.TempDir()
+	fresh := filepath.Join(dir, "new.txt")
+	require.NoError(t, checkWritable(fresh, false))
+	_, err := os.Stat(fresh)
+	assert.True(t, os.IsNotExist(err), "a file created by the check is removed again")
+	old := filepath.Join(dir, "old.txt")
+	require.NoError(t, os.WriteFile(old, []byte("keep"), 0o600))
+	require.NoError(t, checkWritable(old, true))
+	got, _ := os.ReadFile(old)
+	assert.Equal(t, "keep", string(got), "an existing file is not truncated")
+	assert.Error(t, checkWritable(old, false))
+	assert.Error(t, checkWritable(filepath.Join(dir, "no-such-dir", "x"), false))
+}
