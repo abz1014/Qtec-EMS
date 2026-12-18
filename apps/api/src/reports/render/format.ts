@@ -51,26 +51,53 @@ const UNIT_DECIMALS: Record<string, number> = {
   usd: 0,
 };
 
+/** Decimals for a bare unit text ("Hz", "kW", ...), or null. */
+export const unitDecimals = (unit: string): number | null =>
+  UNIT_DECIMALS[unit.trim().toLowerCase()] ?? null;
+
 export function headerDecimals(header: string | undefined): number | null {
   if (!header) return null;
   if (/^power factor$/i.test(header.trim())) return 3;
   const m = /\(([^()]*)\)\s*$/.exec(header);
   if (!m) return /%/.test(header) ? 1 : null; // "% of contract" like "(%)"
-  const unit = (m[1] ?? '').split(',')[0]!.trim().toLowerCase();
-  return UNIT_DECIMALS[unit] ?? null;
+  return unitDecimals((m[1] ?? '').split(',')[0]!);
 }
 
 /** A rounded text that is only zeros never keeps its minus sign ("-0", "-0.0": owner answer 122). */
-const dropMinusZero = (t: string): string => (/^-0(\.0+)?$/.test(t) ? t.slice(1) : t);
+export const dropMinusZero = (t: string): string => (/^-0(\.0+)?$/.test(t) ? t.slice(1) : t);
+
+/**
+ * Decimals of one cell. A column "Value" followed by a column "Unit" (the commissioning report) mixes units, so the
+ * decimals come from the row's own Unit cell; a row with no unit whose first cell says "power factor" or "PF" gets
+ * three. Any other column uses the header (`headerDecimals`).
+ */
+export function decimalsFor(
+  headers: readonly string[],
+  row: readonly Cell[],
+  i: number,
+): number | null {
+  const byHeader = headerDecimals(headers[i]);
+  if (byHeader !== null) return byHeader;
+  if (headers[i] !== 'Value' || headers[i + 1] !== 'Unit') return null;
+  const unit = row[i + 1];
+  const byUnit = typeof unit === 'string' ? unitDecimals(unit) : null;
+  if (byUnit !== null) return byUnit;
+  const label = row[0];
+  return typeof label === 'string' && /power factor|\bpf\b/i.test(label) ? 3 : null;
+}
+
+/** Text of a number with `dp` decimals (null: the old rule: none for whole numbers, three below 10, one above). */
+export function cellTextDp(c: Cell | undefined, dp: number | null): string {
+  if (c === null || c === undefined) return '-';
+  if (typeof c === 'string') return c;
+  if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
+  const d = dp ?? (c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0);
+  return dropMinusZero(numberFormat(d).format(c));
+}
 
 /**
  * Same rules as the web table (`cellText`): thousands separators, 3 or 1 decimals for fractions, "-" for none.
  * A column with a known unit (`headerDecimals`) uses that many decimals for every cell; "-0" prints as "0".
  */
-export function cellText(c: Cell | undefined, header?: string): string {
-  if (c === null || c === undefined) return '-';
-  if (typeof c === 'string') return c;
-  if (!Number.isFinite(c)) return '-'; // never "NaN" or "Infinity" on a page
-  const dp = headerDecimals(header) ?? (c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0);
-  return dropMinusZero(numberFormat(dp).format(c));
-}
+export const cellText = (c: Cell | undefined, header?: string): string =>
+  cellTextDp(c, headerDecimals(header));

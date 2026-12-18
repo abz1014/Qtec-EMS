@@ -13,7 +13,7 @@ type Cell = string | number | null;
 /** CSV is for analysis: up to 4 decimals, no display rounding, no trailing zeros, never "-0" (owner answer 14). */
 export const csvNumber = (n: number): string => {
   const r = Math.round(n * 1e4) / 1e4;
-  return String(Object.is(r, -0) ? 0 : r);
+  return String(r); // String(-0) is already "0"
 };
 
 /**

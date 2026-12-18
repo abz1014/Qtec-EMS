@@ -7,7 +7,7 @@ import {
   type ReportModel,
   type ReportRenderer,
 } from '../report.model';
-import { cellText, pktText } from './format';
+import { cellText, cellTextDp, decimalsFor, dropMinusZero, pktText } from './format';
 import { drawChart } from './pdf-chart';
 
 export { cellText, pktText };
@@ -54,7 +54,9 @@ function shareText(pct: number | null | undefined): string {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return '-';
   if (pct > 0 && pct < 0.05) return '<0.1';
   if (pct < 100 && pct >= 99.95) return '>99.9';
-  return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return dropMinusZero(
+    pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  );
 }
 
 /**
@@ -160,7 +162,9 @@ async function columnWidths(
     for (const r of sampleRows(all, i)) {
       const c = all[r]?.[i];
       const text =
-        i === t.shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c, h);
+        i === t.shareCol && (typeof c === 'number' || c === null)
+          ? shareText(c)
+          : cellTextDp(c, decimalsFor(t.headers, all[r] ?? [], i));
       w = Math.max(w, doc.widthOfString(text));
     }
     want.push(Math.min(Math.max(w + 10, 36), 260));

@@ -59,3 +59,15 @@ describe('PDF table decimals per unit (owner answer 12)', () => {
     expect(text).not.toContain('-0.0');
   });
 });
+
+describe('PDF share column (owner answer 122)', () => {
+  it('prints no minus sign for a negative share that rounds to zero', async () => {
+    const model = mockupModel();
+    model.table.headers = ['Period', 'Energy (kWh)', 'Share of total (%)'];
+    model.table.rows = [['d1', 5, -0.04]];
+    model.table.shareCol = 2;
+    delete model.table.totalRow;
+    const text = pdfText(await renderPdf(model, { compress: false })).pages.join(' ');
+    expect(text).not.toContain('-0.0');
+  });
+});
