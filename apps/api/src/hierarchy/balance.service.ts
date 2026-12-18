@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type {
   MeterCoverage,
+  MissingReason,
   BalanceBucket,
   BalanceQuality,
   BalanceSource,
@@ -15,6 +16,7 @@ import type {
 } from '@qtech-ems/contracts';
 import {
   buildCoverage,
+  COVERAGE_MISSING_BELOW,
   counterKwhFactor,
   DEFAULT_BALANCE_TAG,
   HIERARCHY_NODE_ID_RE,
@@ -26,7 +28,8 @@ import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
-import { missingReasons, onlineThresholdMs } from './coverage-reasons';
+import { measuredFrom, missingReasons, onlineThresholdMs } from './coverage-reasons';
+import { coverageShare } from './node-energy.service';
 import { HierarchyService } from './hierarchy.service';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -129,17 +132,27 @@ export class BalanceService {
     ];
     const tags = await this.history.findTags(deviceIds.map((d) => [d, q.tagKey] as const));
     const usable = new Map<string, { id: number; factor: number }>();
+    // meters left out by their setup: "setup incomplete", never "communication lost" (owner answer 22)
+    const setup = new Map<string, MissingReason>();
     for (const d of deviceIds) {
       const t = tags.find((x) => x.device_id === d);
-      if (!t) warnings.push(`device "${d}" has no tag "${q.tagKey}"`);
-      else if (!t.is_counter) warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
-      else if (counterKwhFactor(t.unit) !== null)
+      if (!t) {
+        warnings.push(`device "${d}" has no tag "${q.tagKey}"`);
+        setup.set(d, 'setup_no_tag');
+      } else if (!t.is_counter) {
+        warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
+        setup.set(d, 'setup_not_counter');
+      } else if (counterKwhFactor(t.unit) !== null)
         usable.set(d, { id: t.id, factor: counterKwhFactor(t.unit)! });
-      else warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+      else {
+        warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+        setup.set(d, 'setup_unit');
+      }
     }
 
     // device -> bucket -> value
     const perDevice = new Map<string, Map<string, Cell>>();
+    const minutesOf = new Map<string, { ts: Date; minutes: number; expectedMinutes: number }[]>();
     const bucketSet = new Set<string>();
     if (usable.size > 0) {
       const rows = await this.history.energy(
@@ -160,6 +173,13 @@ export class BalanceService {
           r.energy === null ? null : { kwh: Number(r.energy) * dev.factor, complete: r.complete },
         );
         perDevice.set(dev.d, m);
+        const mins = minutesOf.get(dev.d) ?? [];
+        mins.push({
+          ts: r.ts,
+          minutes: Number(r.minutes),
+          expectedMinutes: Number(r.expected_minutes),
+        });
+        minutesOf.set(dev.d, mins);
       }
     }
 
@@ -217,8 +237,34 @@ export class BalanceService {
           meters.set(d, s.deviceIds.length === 1 ? s.name : (deviceName.get(d) ?? d));
       }
     }
-    const lacking = [...meters.keys()].filter((d) => !hasData(d));
-    const reasons = await missingReasons(this.history, lacking, new Date(), this.thresholdMs);
+    // share of the period with data, per meter (estimated gap minutes count as covered, owner answer 19); a meter
+    // retired inside the window is judged up to its retirement date (owner answer D4)
+    const dated = new Map<string, number>(
+      allDevices
+        .filter((d) => !d.enabled && d.retired_at && new Date(d.retired_at) < q.to)
+        .map((d) => [d.id, new Date(d.retired_at!).getTime()] as const),
+    );
+    const starts = await measuredFrom(this.history, [...meters.keys()], q.to);
+    const shareOf = new Map<string, number>();
+    for (const d of meters.keys()) {
+      const sh = !hasData(d)
+        ? null
+        : coverageShare(minutesOf.get(d) ?? [], {
+            from: q.from.getTime(),
+            to: q.to.getTime(),
+            now: Date.now(),
+            start: starts.get(d) ?? null,
+            until: dated.get(d) ?? null,
+          });
+      if (sh !== null) shareOf.set(d, sh);
+    }
+    const lacking = [...meters.keys()].filter(
+      (d) => !hasData(d) || (shareOf.get(d) ?? 1) < COVERAGE_MISSING_BELOW,
+    );
+    const reasons = await missingReasons(this.history, lacking, new Date(), this.thresholdMs, {
+      tagKey: q.tagKey,
+      setup,
+    });
     const coverage: MeterCoverage | null =
       meters.size === 0
         ? null
@@ -227,11 +273,17 @@ export class BalanceService {
               id: d,
               name,
               hasData: hasData(d),
-              reason: reasons.get(d) ?? null,
+              // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
+              reason:
+                hasData(d) && reasons.get(d) !== 'communication_lost'
+                  ? null
+                  : (reasons.get(d) ?? null),
+              ...(shareOf.has(d) ? { pct: shareOf.get(d)! } : {}),
             })),
           );
     const summary = summarize(series);
-    if (coverage && coverage.missing.length > 0) {
+    // owner answers 18 and 134: the loss figure needs every meter of the balance at 95% of the period or more
+    if (coverage && (coverage.missing.length > 0 || (coverage.low?.length ?? 0) > 0)) {
       // OD-11 at the period level (like the node-energy planner): the sums of the meters with data over the whole
       // period, and the remainder as a dash; the buckets themselves keep their own residual and quality
       const total = (f: (b: BalanceBucket) => number | null) => {

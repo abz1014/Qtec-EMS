@@ -1,8 +1,10 @@
+import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
   type AverageBasis,
   type CostResponse,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
 } from '@qtech-ems/contracts';
@@ -113,7 +115,7 @@ export class ReportPortsService implements ReportDataPorts {
   deviceEnergy(
     q: Parameters<ReportDataPorts['deviceEnergy']>[0],
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }> {
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }> {
     return withQuerySignal(signal, async () => {
       try {
         const r = await this.energy.nodeEnergy({
@@ -124,11 +126,21 @@ export class ReportPortsService implements ReportDataPorts {
           grain: q.grain,
           deviceIds: [q.deviceId],
         });
-        return { device: r.devices[0] ?? null, warnings: r.warnings };
+        const reason = r.devices[0] ? undefined : setupReasonOfWarnings(r.warnings);
+        return {
+          device: r.devices[0] ?? null,
+          warnings: r.warnings,
+          ...(reason ? { reason } : {}),
+        };
       } catch (e) {
-        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it).
+        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it): its setup is
+        // incomplete, never "communication lost" (owner answer 22)
         if (e instanceof NotFoundException || e instanceof BadRequestException)
-          return { device: null, warnings: [`Meter "${q.deviceId}": ${e.message}`] };
+          return {
+            device: null,
+            warnings: [`Meter "${q.deviceId}": ${e.message}`],
+            ...(setupReasonOfError(e.message) ? { reason: setupReasonOfError(e.message)! } : {}),
+          };
         throw e;
       }
     });

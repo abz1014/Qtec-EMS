@@ -1,5 +1,6 @@
 import {
   buildCoverage,
+  isIncomplete,
   DEFAULT_BALANCE_TAG,
   planBalance,
   type BalanceBucket,
@@ -109,7 +110,8 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
             reason: engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data',
           })),
         );
-  const partial = !!coverage && coverage.missing.length > 0;
+  // the one rule (F-10): a missing OR partly covered meter blocks the remainder, as the API does
+  const partial = isIncomplete(coverage);
   // like the API: when any meter has no data in the period, the sums are those of the meters with data over the
   // whole period and the remainder is a dash; the buckets keep their own residual
   const incSum = partial ? all((b) => b.incomerKwh) : sum((b) => b.incomerKwh);

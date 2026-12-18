@@ -1,5 +1,5 @@
 import type { HierarchyKind } from "./hierarchy";
-import type { MeterCoverage } from "./coverage";
+import type { MeterCoverage, MissingReason } from "./coverage";
 export type EnergyGrain = "hour" | "day" | "month";
 
 export interface EnergyBucket {
@@ -26,6 +26,10 @@ export interface Energy {
     series: EnergyBucket[];
     /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
     unallocatedKwh?: number;
+    /** From /energy/nodes (F-10): share of the period with data, from the meter's data-health start (0..1). */
+    coverage?: number;
+    /** From /energy/nodes (F-10): why the meter has no or too little data. */
+    reason?: MissingReason;
   }[];
 }
 
@@ -80,6 +84,10 @@ export interface NodeEnergyDevice {
    * not in `total` (C-2, owner answer 172). Absent when there is none.
    */
   unallocated?: number;
+  /** Share of the period with data, 0..1 (estimated gap minutes count as covered); absent when not measured (F-10). */
+  coverage?: number;
+  /** Why the meter has no or too little data, when it is under 90% of the period and the cause is known (F-10). */
+  reason?: MissingReason;
 }
 
 export interface NodeEnergyNode {
