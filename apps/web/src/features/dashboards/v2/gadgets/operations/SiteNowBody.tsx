@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import {
   buildCoverage,
-  coverageShare,
   isIncomplete,
   startOfSiteDay,
   toSiteIso,
@@ -81,15 +80,17 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         24,
       ),
     );
-    // the share of today each meter has data for (owner answers 18, 19): the same helper the API uses
-    const share = (id: string) =>
-      coverageShare(today.data?.tags.find((t) => t.deviceId === id)?.series ?? [], {
-        from: day,
-        to: day + DAY,
-        now,
-      });
+    // the share of today each meter has data for (owner answers 18, 19) and the reason, both from the API: it
+    // measures a meter from its data-health start (enabled / first reading), so a meter enabled mid-day is not flagged
+    const tagOf = (id: string) => today.data?.tags.find((t) => t.deviceId === id);
     const cov = buildCoverage(
-      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id), pct: share(id) })),
+      mine.map((id) => ({
+        id,
+        name: names.get(id) ?? id,
+        hasData: has(id),
+        pct: tagOf(id)?.coverage ?? null,
+        reason: tagOf(id)?.reason ?? null,
+      })),
     );
     const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);

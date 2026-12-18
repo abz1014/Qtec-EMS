@@ -342,6 +342,22 @@ describe('EnergyPage', () => {
     expect(row).not.toHaveTextContent(/\d kWh/);
   });
 
+  it('F-10: the share the API gives for a feeder (93%) is named in the Metered total note', async () => {
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(treeDevices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r: ReturnType<typeof treeResponse> = treeResponse(u);
+      r.devices = r.devices.map((d) =>
+        d.deviceId === 'c' ? { ...d, coverage: 0.93 } : d,
+      ) as typeof r.devices;
+      return json(r);
+    });
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    const metered = within(table).getByRole('row', { name: /Metered total/ });
+    expect(metered).toHaveTextContent('incomplete data (HVAC Plant: 93% of period)');
+  });
+
   it('keeps at least one meter selected', async () => {
     setup();
     await screen.findAllByTestId('chart');

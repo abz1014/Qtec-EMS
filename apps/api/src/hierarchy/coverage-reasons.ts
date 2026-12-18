@@ -114,3 +114,15 @@ export async function measuredFrom(
   }
   return out;
 }
+
+/** Why a one-meter energy call threw: only a missing energy tag or a tag that is not a counter are setup reasons (owner answer 22). */
+export function setupReasonOfError(message: string): MissingReason | null {
+  if (/tag ".*" not found on device/.test(message)) return 'setup_no_tag';
+  if (/not a counter/.test(message)) return 'setup_not_counter';
+  return null;
+}
+
+/** Why a one-meter energy call came back with no device: the tag's unit is not supported (answer 22). */
+export function setupReasonOfWarnings(warnings: readonly string[]): MissingReason | null {
+  return warnings.some((w) => /unsupported unit/.test(w)) ? 'setup_unit' : null;
+}

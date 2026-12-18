@@ -142,7 +142,7 @@ describe('F-10: Site now notes', () => {
     ).toBeInTheDocument();
   });
 
-  it('a meter with energy for only part of today is named with its share, floored (answers 18, 19)', async () => {
+  it('a meter with energy for only part of today is named with the share the API gives, floored (answers 18, 19)', async () => {
     stubApi({
       '/sites': () => [{ id: 's1', name: 'Site' }],
       '/hierarchy': () => hier,
@@ -155,12 +155,37 @@ describe('F-10: Site now notes', () => {
         return {
           ...r,
           devices: r.devices.map((d) =>
-            d.deviceId === 'b' ? { ...d, series: d.series.map((b) => ({ ...b, minutes: 40 })) } : d,
+            d.deviceId === 'b'
+              ? { ...d, coverage: 2 / 3, series: d.series.map((b) => ({ ...b, minutes: 40 })) }
+              : d,
           ),
         };
       },
     });
     renderIt(['a', 'b']);
     expect(await screen.findByText(/Feeder B: 66% of period/)).toBeInTheDocument();
+  });
+
+  it('a meter enabled mid-day is not flagged for the hours before it started: the API share (from its start) is used', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({
+        generated_at: '',
+        devices: ['a', 'b'].map((id) => ({ id, online: true, values: { p_total: { value: 10 } } })),
+      }),
+      '/energy/nodes': (u) => {
+        // Feeder B only has energy from 5 hours after midnight; the API measures it from then: share 1
+        const r = energyResponse(u, (t, id) =>
+          id === 'b' && t - DAY_START < 5 * 3_600_000 ? null : 1000,
+        );
+        return { ...r, devices: r.devices.map((d) => ({ ...d, coverage: 1 })) };
+      },
+    });
+    renderIt(['a', 'b']);
+    await screen.findByText('24');
+    expect(screen.queryByTestId('coverage-note')).toBeNull();
   });
 });

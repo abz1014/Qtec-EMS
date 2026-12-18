@@ -621,4 +621,41 @@ describe('B-2: energy_balance with a meter that has no data', () => {
     expect(screen.getByText('60 kWh')).toBeInTheDocument();
     expect(document.body.textContent).toMatch(/not available: incomplete data/);
   });
+  it('F-10: a meter at 93% (low only) also gives the dash and the "incomplete data" note, with the sums shown', async () => {
+    const h = testHierarchy();
+    stubApi({
+      '/hierarchy': () => h,
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [{ nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] }],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'partial',
+        },
+        coverage: {
+          expected: 2,
+          withData: 2,
+          missing: [],
+          low: [{ id: 'a', name: 'A', reason: null, pct: 0.93 }],
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(await screen.findByText('incomplete data (A: 93% of period)')).toBeVisible();
+    expect(screen.getByText('100 kWh')).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/not available: incomplete data/);
+  });
 });

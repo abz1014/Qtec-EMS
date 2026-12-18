@@ -309,6 +309,25 @@ describe('NodeEnergyService', () => {
     expect(without.devices.find((d) => d.deviceId === 'd-y')!.coverage).toBe(0.5);
   });
 
+  it('F-10: a device-only call gives a reason only for a meter with no data, or one that is offline now (answers 10, 44)', async () => {
+    const dq = { ...q, deviceIds: ['d-y'] };
+    const online = [{ device_id: 'd-y', key: 'e_act_del', quality: 0, time: new Date() }];
+    const part = rec(5, 10_000, { minutes: '30' });
+    // some data (50%), online now: the share says it, no reason
+    const a = await make([part], [], online).nodeEnergy(dq);
+    expect(a.devices[0]!.coverage).toBe(0.5);
+    expect(a.devices[0]!.reason).toBeUndefined();
+    // some data, offline now: communication lost
+    const b = await make([part]).nodeEnergy(dq);
+    expect(b.devices[0]!.reason).toBe('communication_lost');
+    // no data at all, online with the tag recorded: no data in period
+    const c = await make([], [], online).nodeEnergy(dq);
+    expect(c.devices[0]!.reason).toBe('no_data');
+    // enough data: no look-up result is shown
+    const d = await make([rec(5, 10_000)], [], online).nodeEnergy(dq);
+    expect(d.devices[0]!.reason).toBeUndefined();
+  });
+
   it('B-2: a retired meter is neither counted nor listed as missing; full data has no missing list', async () => {
     const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000)];
     const r = await make(rows, ['d-y']).nodeEnergy(q);

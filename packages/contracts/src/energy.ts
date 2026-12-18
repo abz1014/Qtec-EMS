@@ -26,6 +26,10 @@ export interface Energy {
     series: EnergyBucket[];
     /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
     unallocatedKwh?: number;
+    /** From /energy/nodes (F-10): share of the period with data, from the meter's data-health start (0..1). */
+    coverage?: number;
+    /** From /energy/nodes (F-10): why the meter has no or too little data. */
+    reason?: MissingReason;
   }[];
 }
 

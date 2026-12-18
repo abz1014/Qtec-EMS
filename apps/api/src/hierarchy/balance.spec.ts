@@ -82,8 +82,12 @@ describe('BalanceService numbers', () => {
     disabled: string[] = [],
     latestRows: unknown[] = [],
     retiredAt: Record<string, Date> = {},
+    startsAt: Record<string, Date> = {},
   ) => {
     const hist = {
+      analogTagCounts: async () =>
+        Object.entries(startsAt).map(([device_id, enabled_at]) => ({ device_id, enabled_at })),
+      firstAnalogSamples: async () => [],
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs
           .filter(([d]) => tagIds[d] !== undefined)
@@ -279,6 +283,38 @@ describe('BalanceService numbers', () => {
     }).balance('plant', q);
     expect(r.coverage?.missing ?? []).toEqual([]);
     expect(r.coverage?.low ?? []).toEqual([]);
+  });
+
+  it('F-10: a meter whose retirement date is after the window is judged like any other (same as node-energy)', async () => {
+    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
+    const rows = [
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      half(4, 25_000),
+      rec(5, T0, 10_000),
+    ];
+    const r = await make(rows, () => 'Wh', ['d-y'], [], {
+      'd-y': new Date(T1.getTime() + 3_600_000),
+    }).balance('plant', q);
+    expect(r.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+  });
+
+  it('F-10: a meter enabled 30 minutes into the hour is measured from then, so its 30 minutes are not flagged (same start as data health)', async () => {
+    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
+    const rows = [
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      half(4, 25_000),
+      rec(5, T0, 10_000),
+    ];
+    const late = new Date(T0.getTime() + 30 * 60_000);
+    const r = await make(rows, () => 'Wh', [], [], {}, { 'd-y': late }).balance('plant', q);
+    expect(r.coverage?.missing ?? []).toEqual([]);
+    expect(r.coverage?.low ?? []).toEqual([]);
+    const without = await make(rows).balance('plant', q);
+    expect(without.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
   });
 
   it('F-10: a meter left out by its setup says so, never communication lost (answer 22)', async () => {

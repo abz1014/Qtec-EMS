@@ -83,4 +83,23 @@ describe('measuredFrom (F-10, same start as data health #286)', () => {
     expect((await measuredFrom(bad, ['d-a'], new Date())).size).toBe(0);
     expect((await measuredFrom(bad, [], new Date())).size).toBe(0);
   });
+
+  it('the enabled_at list is kept for 30 seconds: not asked again inside it, asked again after it', async () => {
+    const calls = { n: 0 };
+    const h = hist(calls);
+    const now = Date.parse('2026-12-16T10:00:00Z');
+    await measuredFrom(h, ['d-a'], at('2026-12-16T00:00:00Z'), now);
+    await measuredFrom(h, ['d-b'], at('2026-12-16T00:00:00Z'), now + 29_000);
+    expect(calls.n).toBe(1); // never refreshed would be wrong the other way: see below
+    await measuredFrom(h, ['d-a'], at('2026-12-16T00:00:00Z'), now + 31_000);
+    expect(calls.n).toBe(2);
+  });
+  it('a different repository has its own list', async () => {
+    const c1 = { n: 0 };
+    const c2 = { n: 0 };
+    const now = Date.now();
+    await measuredFrom(hist(c1), ['d-a'], new Date(), now);
+    await measuredFrom(hist(c2), ['d-a'], new Date(), now);
+    expect([c1.n, c2.n]).toEqual([1, 1]);
+  });
 });

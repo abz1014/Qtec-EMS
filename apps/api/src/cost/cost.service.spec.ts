@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { UnsupportedTariffVersionRepository } from '../app-db/tariff-version.repositories';
 import { TariffVersionsService } from './tariff-versions.service';
 import {
@@ -151,11 +152,16 @@ describe('CostService: B-2 partial total', () => {
   });
   /** `over`: what the energy service says about a meter (its reason, its minutes), by device id. */
   const calls: { reasons: string[][] } = { reasons: [] };
+  let starts: Record<string, number> = {};
   const make = (
-    over: Record<string, { reason?: string; minutes?: number }> = {},
+    over: Record<
+      string,
+      { reason?: string; minutes?: number; throws?: string; warns?: string }
+    > = {},
     withData: string[] = ['d-a'],
   ) => {
     calls.reasons = [];
+    starts = {};
     const nodes = [
       node('s', null, 'site', 'Site', null),
       node('a', 's', 'meter', 'Feeder A', 'd-a'),
@@ -177,27 +183,39 @@ describe('CostService: B-2 partial total', () => {
       get: async () => ({ nodes, retired: [] }),
     };
     const energy = {
-      nodeEnergy: async (q: { deviceIds: string[] }) => ({
-        warnings: [],
-        devices: [
-          {
-            deviceId: q.deviceIds[0],
-            series: [
-              {
-                ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
-                ...(over[q.deviceIds[0]!]?.minutes !== undefined
-                  ? { minutes: over[q.deviceIds[0]!]!.minutes }
-                  : {}),
-              },
-            ],
-          },
-        ],
-      }),
+      nodeEnergy: async (q: { deviceIds: string[] }) => {
+        const o = over[q.deviceIds[0]!];
+        // what the real service says for a meter left out by its setup (device-only call)
+        if (o?.throws) throw new NotFoundException(o.throws);
+        if (o?.warns) return { warnings: [o.warns], devices: [] };
+        return {
+          warnings: [],
+          devices: [
+            {
+              deviceId: q.deviceIds[0],
+              series: [
+                {
+                  ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
+                  ...(over[q.deviceIds[0]!]?.minutes !== undefined
+                    ? { minutes: over[q.deviceIds[0]!]!.minutes }
+                    : {}),
+                },
+              ],
+            },
+          ],
+        };
+      },
       // one look-up for the whole period, however many 62-day chunks it took
-      startsFor: async () => new Map<string, number>(),
-      reasonsFor: async (ids: string[]) => {
+      startsFor: async () => new Map<string, number>(Object.entries(starts)),
+      reasonsFor: async (ids: string[], opts: { setup?: Map<string, string> } = {}) => {
         calls.reasons.push([...ids]);
-        return new Map(ids.flatMap((id) => (over[id]?.reason ? [[id, over[id]!.reason]] : [])));
+        // as `missingReasons`: a setup reason wins; otherwise only what the test says
+        return new Map(
+          ids.flatMap((id) => {
+            const r = opts.setup?.get(id) ?? over[id]?.reason;
+            return r ? [[id, r] as const] : [];
+          }),
+        );
       },
     };
     // SQL Server engine: the single stored tariff is the one version, as before versions existed
@@ -236,6 +254,44 @@ describe('CostService: B-2 partial total', () => {
     expect(setup.warnings).toContain(
       'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: no energy tag).',
     );
+  });
+  it('F-10: a meter left out by its setup is labelled from the failure, never "comm lost" (answer 22)', async () => {
+    const tag = await make({ 'd-c': { throws: 'tag "e_act_del" not found on device "d-c"' } }).cost(
+      q as never,
+    );
+    expect(tag.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: no energy tag).',
+    );
+    const ctr = await make({
+      'd-c': { throws: 'energy is only available for counter tags; not a counter: d-c/e_act_del' },
+    }).cost(q as never);
+    expect(ctr.warnings.join(' ')).toContain(
+      'Feeder C: setup incomplete: energy tag is not a counter',
+    );
+    const unit = await make({
+      'd-c': { warns: 'tag "e_act_del" of device "d-c" has unsupported unit "kJ"' },
+    }).cost(q as never);
+    expect(unit.warnings.join(' ')).toContain('Feeder C: setup incomplete: unit not supported');
+  });
+  it('F-10: a meter whose data starts half way through the hour is measured from its start, so it is not flagged (data health start)', async () => {
+    const svc = make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']);
+    starts = { 'd-c': T0 + 1_800_000 };
+    const r = await svc.cost(q as never);
+    expect(r.warnings.join(' ')).not.toContain('The total is partial');
+  });
+  it('F-10: a meter retired inside the window gets no share and is not flagged (answer 18)', async () => {
+    const svc = make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']);
+    const h = (svc as unknown as { hierarchy: { get: () => Promise<unknown> } }).hierarchy;
+    h.get = async () => ({
+      nodes: [
+        node('s', null, 'site', 'Site', null),
+        node('a', 's', 'meter', 'Feeder A', 'd-a'),
+        node('c', 's', 'meter', 'Feeder C', 'd-c'),
+      ],
+      retired: [{ id: 'd-c', retiredAt: new Date(T0 + 1_800_000).toISOString() }],
+    });
+    const r = await svc.cost(q as never);
+    expect(r.warnings.join(' ')).not.toContain('Feeder C: 50% of period');
   });
   it('F-10: a feeder with data for under 90% of the period flags the cost as partial (owner answer 200)', async () => {
     const r = await make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']).cost(q as never);

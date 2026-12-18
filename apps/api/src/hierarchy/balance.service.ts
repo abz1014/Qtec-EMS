@@ -239,7 +239,11 @@ export class BalanceService {
     }
     // share of the period with data, per meter (estimated gap minutes count as covered, owner answer 19); a meter
     // retired inside the window is judged only up to its date, which this share does not know: left out
-    const dated = new Set(allDevices.filter((d) => !d.enabled && d.retired_at).map((d) => d.id));
+    const dated = new Set(
+      allDevices
+        .filter((d) => !d.enabled && d.retired_at && new Date(d.retired_at) < q.to)
+        .map((d) => d.id),
+    );
     const starts = await measuredFrom(this.history, [...meters.keys()], q.to);
     const shareOf = new Map<string, number>();
     for (const d of meters.keys()) {

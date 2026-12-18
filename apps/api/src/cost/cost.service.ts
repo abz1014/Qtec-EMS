@@ -10,6 +10,7 @@ import {
   TariffDocSchema,
   unallocatedNote,
   type CostResponse,
+  type MissingReason,
   type TariffDoc,
 } from '@qtech-ems/contracts';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
@@ -17,6 +18,7 @@ import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
@@ -239,7 +241,7 @@ export class CostService {
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete, withData, shares } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData, shares, setup } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
@@ -254,20 +256,24 @@ export class CostService {
     const shareOf = new Map<string, number>();
     for (const id of sel.deviceIds) {
       // whole hours only, as the cost counts them (see `energyIn`)
-      const pct = withData.has(id)
-        ? coverageShare(shares.get(id) ?? [], {
-            from: Math.ceil(from / HOUR_MS) * HOUR_MS,
-            to: Math.floor(to / HOUR_MS) * HOUR_MS,
-            now: Date.now(),
-            start: starts.get(id) ?? null,
-          })
-        : null;
+      // a meter retired inside the window is judged only up to its date, which the share does not know: left out
+      const retiredAt = state.retired.find((r) => r.id === id)?.retiredAt;
+      const cut = !!retiredAt && Date.parse(retiredAt) < q.to.getTime();
+      const pct =
+        withData.has(id) && !cut
+          ? coverageShare(shares.get(id) ?? [], {
+              from: Math.ceil(from / HOUR_MS) * HOUR_MS,
+              to: Math.floor(to / HOUR_MS) * HOUR_MS,
+              now: Date.now(),
+              start: starts.get(id) ?? null,
+            })
+          : null;
       if (pct !== null) shareOf.set(id, pct);
     }
     const lacking = sel.deviceIds.filter(
       (id) => !withData.has(id) || (shareOf.get(id) ?? 1) < COVERAGE_MISSING_BELOW,
     );
-    const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG });
+    const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG, setup });
     const cov = buildCoverage(
       sel.deviceIds.map((id) => {
         const r = reasons.get(id) ?? null;
@@ -316,6 +322,7 @@ export class CostService {
         tasks.push({ deviceId, s, e });
       }
     }
+    const setup = new Map<string, MissingReason>();
     const results = await mapLimit(tasks, COST_CONCURRENCY, async (t) => {
       try {
         return await this.energy.nodeEnergy({
@@ -328,6 +335,9 @@ export class CostService {
         });
       } catch (err) {
         if (err instanceof NotFoundException || err instanceof BadRequestException) {
+          // a setup failure says so (owner answer 22), taken from the message as the report ports do
+          const why = setupReasonOfError(err.message);
+          if (why) setup.set(t.deviceId, why);
           return `Meter "${t.deviceId}": ${err.message}`;
         }
         throw err;
@@ -341,13 +351,17 @@ export class CostService {
     const withData = new Set<string>();
     const shares = new Map<string, { ts: string; minutes: number; expectedMinutes: number }[]>();
     let unallocated = 0;
-    results.forEach((r) => {
+    results.forEach((r, idx) => {
       if (typeof r === 'string') {
         if (!failed.has(r)) warnings.push(r);
         failed.add(r);
         return;
       }
       for (const w of r.warnings) warnings.push(w);
+      if (!r.devices[0]) {
+        const why = setupReasonOfWarnings(r.warnings);
+        if (why) setup.set(tasks[idx]!.deviceId, why);
+      }
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
@@ -378,7 +392,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete, withData, shares };
+    return { hours, hasEnergy, incomplete, withData, shares, setup };
   }
 
   /**

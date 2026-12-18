@@ -1,4 +1,4 @@
-import { setupReasonOfError, setupReasonOfWarnings } from './report-ports.service';
+import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 
 describe('one-meter energy: the setup reason (F-10, owner answer 22)', () => {
   it('a missing energy tag and a tag that is not a counter are setup reasons', () => {

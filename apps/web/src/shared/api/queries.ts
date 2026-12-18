@@ -115,6 +115,9 @@ export function toEnergy(d: NodeEnergy): Energy {
       tagKey: x.tagKey,
       unit: x.unit,
       series: x.series,
+      // the API's share of the period and reason (F-10): screens read these, they never work out their own
+      ...(x.coverage !== undefined ? { coverage: x.coverage } : {}),
+      ...(x.reason !== undefined ? { reason: x.reason } : {}),
       // kWh only: an unallocated amount of a kvarh or kVAh counter is not a kWh figure
       ...((x.unallocated ?? 0) > 0 &&
       x.unit !== null &&
