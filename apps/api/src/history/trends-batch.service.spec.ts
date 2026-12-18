@@ -6,6 +6,7 @@ import { TrendService } from './trend.service';
 import {
   TRENDS_BATCH_CONCURRENCY,
   TrendsBatchService,
+  isAdditiveUnit,
   mapLimit,
   parseTrendsBatchQuery,
   unbalancePoints,
@@ -308,6 +309,22 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     const r = await svc.batch(q('node:site:p_total'));
     expect(r.series[0]).not.toHaveProperty('note');
     expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
+  });
+
+  it("reactive power reported as 'kVAR' (PM5500 spelling) is summed across incomers", async () => {
+    const { svc } = build(
+      { 'd-i1/q_total': [10, 20], 'd-i2/q_total': [1, 2] },
+      { nodes: twoTransformers, devices: [dev('d-i1'), dev('d-i2')] },
+      { 'd-i1/q_total': 'kVAR', 'd-i2/q_total': 'kVAR' },
+    );
+    const r = await svc.batch(q('node:site:q_total'));
+    expect(r.series[0]).toMatchObject({ deviceId: null, unit: 'kVAR', note: 'sum of 2 meters' });
+    expect(r.series[0]!.points.map((p) => p.avg)).toEqual([11, 22]);
+  });
+
+  it('unit matching ignores case, and a non-additive unit is still not summed', () => {
+    expect(['kVAR', 'kvar', 'KVAR', 'kW', 'KW', 'kVA', 'A'].every(isAdditiveUnit)).toBe(true);
+    expect(['V', 'Hz', '%', 'kWh', 'VARh', ''].some(isAdditiveUnit)).toBe(false);
   });
 
   it('reads many incomers with at most TRENDS_BATCH_CONCURRENCY queries in flight', async () => {
