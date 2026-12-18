@@ -252,16 +252,17 @@ export class NodeEnergyService {
         ? round(vals.reduce((a, b) => a + Number(b.energy) * u.factor, 0))
         : null;
       const complete = list.length > 0 && list.every((b) => b.complete);
-      // a meter retired inside the window is judged only up to its date, which this share does not know: left out
-      const cut = cutAt(u.deviceId).countedUntil !== undefined;
+      // a meter retired inside the window is judged up to its retirement date (owner answer D4)
+      const until = cutAt(u.deviceId).countedUntil;
       const share =
-        total === null || cut
+        total === null
           ? null
           : coverageShare(list, {
               from: q.from.getTime(),
               to: q.to.getTime(),
               now: Date.now(),
               start: starts.get(u.deviceId) ?? null,
+              until: until ? Date.parse(until) : null,
             });
       if (share !== null) shareOf.set(u.deviceId, share);
       amounts.set(u.deviceId, { total, complete, ...(share !== null ? { coverage: share } : {}) });

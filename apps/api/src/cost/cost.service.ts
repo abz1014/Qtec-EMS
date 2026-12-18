@@ -256,18 +256,19 @@ export class CostService {
     const shareOf = new Map<string, number>();
     for (const id of sel.deviceIds) {
       // whole hours only, as the cost counts them (see `energyIn`)
-      // a meter retired inside the window is judged only up to its date, which the share does not know: left out
+      // a meter retired inside the window is judged up to its retirement date (owner answer D4)
       const retiredAt = state.retired.find((r) => r.id === id)?.retiredAt;
-      const cut = !!retiredAt && Date.parse(retiredAt) < q.to.getTime();
-      const pct =
-        withData.has(id) && !cut
-          ? coverageShare(shares.get(id) ?? [], {
-              from: Math.ceil(from / HOUR_MS) * HOUR_MS,
-              to: Math.floor(to / HOUR_MS) * HOUR_MS,
-              now: Date.now(),
-              start: starts.get(id) ?? null,
-            })
-          : null;
+      const until =
+        retiredAt && Date.parse(retiredAt) < q.to.getTime() ? Date.parse(retiredAt) : null;
+      const pct = withData.has(id)
+        ? coverageShare(shares.get(id) ?? [], {
+            from: Math.ceil(from / HOUR_MS) * HOUR_MS,
+            to: Math.floor(to / HOUR_MS) * HOUR_MS,
+            now: Date.now(),
+            start: starts.get(id) ?? null,
+            until,
+          })
+        : null;
       if (pct !== null) shareOf.set(id, pct);
     }
     const lacking = sel.deviceIds.filter(

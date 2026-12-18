@@ -279,19 +279,22 @@ describe('CostService: B-2 partial total', () => {
     const r = await svc.cost(q as never);
     expect(r.warnings.join(' ')).not.toContain('The total is partial');
   });
-  it('F-10: a meter retired inside the window gets no share and is not flagged (answer 18)', async () => {
-    const svc = make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']);
-    const h = (svc as unknown as { hierarchy: { get: () => Promise<unknown> } }).hierarchy;
-    h.get = async () => ({
-      nodes: [
-        node('s', null, 'site', 'Site', null),
-        node('a', 's', 'meter', 'Feeder A', 'd-a'),
-        node('c', 's', 'meter', 'Feeder C', 'd-c'),
-      ],
-      retired: [{ id: 'd-c', retiredAt: new Date(T0 + 1_800_000).toISOString() }],
-    });
-    const r = await svc.cost(q as never);
-    expect(r.warnings.join(' ')).not.toContain('Feeder C: 50% of period');
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    const run = async (minutes: number) => {
+      const svc = make({ 'd-c': { minutes } }, ['d-a', 'd-c']);
+      const h = (svc as unknown as { hierarchy: { get: () => Promise<unknown> } }).hierarchy;
+      h.get = async () => ({
+        nodes: [
+          node('s', null, 'site', 'Site', null),
+          node('a', 's', 'meter', 'Feeder A', 'd-a'),
+          node('c', 's', 'meter', 'Feeder C', 'd-c'),
+        ],
+        retired: [{ id: 'd-c', retiredAt: new Date(T0 + 1_800_000).toISOString() }],
+      });
+      return (await svc.cost(q as never)).warnings.join(' ');
+    };
+    expect(await run(60)).not.toContain('The total is partial');
+    expect(await run(30)).toContain('Feeder C: 50% of period');
   });
   it('F-10: a feeder with data for under 90% of the period flags the cost as partial (owner answer 200)', async () => {
     const r = await make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']).cost(q as never);

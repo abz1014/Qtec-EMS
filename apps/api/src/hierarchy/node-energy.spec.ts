@@ -288,14 +288,37 @@ describe('NodeEnergyService', () => {
     expect(gone.nodes.find((x) => x.nodeId === 'plant')!.unmeteredTotal).toBeNull();
   });
 
-  it('F-10: a meter retired inside the window is judged only up to its date, so it has no share and is not flagged (answer 18)', async () => {
-    const half = rec(5, 10_000, { minutes: '30' });
-    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), half];
-    const r = await make(rows, ['d-y'], [], [], {
-      'd-y': new Date(T0.getTime() + 30 * 60_000),
-    }).nodeEnergy({ ...q, deviceIds: ['d-y'] });
-    const dv = r.devices.find((d) => d.deviceId === 'd-y')!;
-    expect(dv.coverage).toBeUndefined();
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    const retiredAt = { 'd-y': new Date(T0.getTime() + 30 * 60_000) };
+    const run = async (minutes: string) => {
+      const rows = [
+        rec(1, 100_000),
+        rec(2, 40_000),
+        rec(3, 30_000),
+        rec(4, 20_000),
+        rec(5, 10_000, { minutes }),
+      ];
+      const r = await make(rows, ['d-y'], [], [], retiredAt).nodeEnergy({
+        ...q,
+        deviceIds: ['d-y'],
+      });
+      return r.devices.find((d) => d.deviceId === 'd-y')!;
+    };
+    // full data up to the retirement hour: not flagged
+    expect((await run('60')).coverage).toBe(1);
+    // a gap before the retirement is real missing data
+    expect((await run('30')).coverage).toBe(0.5);
+  });
+
+  it('F-10: a meter retired two hours into a four-hour window is judged for those two hours only (answer D4)', async () => {
+    const at = (h: number, wh = 10_000) =>
+      rec(5, wh, { ts: new Date(T0.getTime() + h * 3_600_000) });
+    const long = { ...q, to: new Date(T0.getTime() + 4 * 3_600_000), deviceIds: ['d-y'] };
+    const retiredAt = { 'd-y': new Date(T0.getTime() + 2 * 3_600_000) };
+    const ok = await make([at(0), at(1)], ['d-y'], [], [], retiredAt).nodeEnergy(long);
+    expect(ok.devices[0]!.coverage).toBe(1);
+    const gap = await make([at(0)], ['d-y'], [], [], retiredAt).nodeEnergy(long);
+    expect(gap.devices[0]!.coverage).toBe(0.5);
   });
 
   it('F-10: a meter is measured from the later of its enabled_at and first reading, as data health does (#286)', async () => {

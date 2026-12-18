@@ -6,6 +6,8 @@ import {
   coverageNote,
   coverageNoteFull,
   coverageShare,
+  ENERGY_JOB_INTERVAL_MIN,
+  ENERGY_SETTLE_MIN,
   coverageState,
   isIncomplete,
   remainderOf,
@@ -311,5 +313,32 @@ describe("coverageShare", () => {
   it("does not judge the hour in progress; a period not yet judged is null", () => {
     expect(coverageShare([hour(0), hour(1), hour(2, 20)], w(4, 2))).toBe(1);
     expect(coverageShare([], w(4, 0))).toBeNull();
+  });
+
+  it("the hour that just ended is not judged for its first 10 minutes (answer D2): 07:03 no, 07:11 yes", () => {
+    // 06:00-07:00 is the only hour of the period; its bucket is short (the job has not caught up)
+    const at = (hhmm: string) => Date.parse(`2025-03-11T${hhmm}:00Z`);
+    const win = (now: number) => ({ from: at("06:00"), to: at("07:00"), now });
+    const short = [{ ts: new Date(at("06:00")), minutes: 52, expectedMinutes: 60 }];
+    expect(coverageShare(short, win(at("07:03")))).toBeNull();
+    expect(coverageShare(short, win(at("07:09")))).toBeNull();
+    expect(coverageShare(short, win(at("07:11")))).toBeCloseTo(52 / 60);
+  });
+
+  it("a retired meter is judged up to the end of the hour that holds its retirement date (answer D4)", () => {
+    const w = { from: t0, to: t0 + 4 * H, now: t0 + 100 * H + 20 * 60_000, until: t0 + 2 * H };
+    // data for the first two hours only, retired at the end of them: complete
+    expect(coverageShare([hour(0), hour(1)], w)).toBe(1);
+    // a gap before the retirement is real missing data
+    expect(coverageShare([hour(0)], w)).toBe(0.5);
+    // retired 30 minutes into hour 1: that hour counts in full
+    expect(coverageShare([hour(0), hour(1, 30)], { ...w, until: t0 + 1.5 * H })).toBe(0.75);
+  });
+});
+
+describe("the settle time follows the energy job", () => {
+  it("is two runs of the job (10 minutes today)", () => {
+    expect(ENERGY_SETTLE_MIN).toBe(2 * ENERGY_JOB_INTERVAL_MIN);
+    expect(ENERGY_SETTLE_MIN).toBe(10);
   });
 });

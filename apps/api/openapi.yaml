@@ -876,9 +876,9 @@ paths:
 
         Each device also carries `coverage` (0..1, F-10): the share of the period it has data for, counted over
         all the minutes of the period (estimated gap minutes count as covered), from the later of the meter's
-        enabled date and its first reading (the same start as data health); the hour still in progress is not
-        judged. It is absent when the meter has no data, was retired inside the window, or the period is not yet
-        judged. `reason` (same values as above) says why a device-only call found no or too little data for a meter:
+        enabled date and its first reading (the same start as data health); the hour in progress, and the hour that just
+        ended for its first 10 minutes, are not judged. A meter retired inside the window is judged up to its
+        retirement date. It is absent when the meter has no data or the period is not yet judged. `reason` (same values as above) says why a device-only call found no or too little data for a meter:
         it is set only when the meter has no data, or is offline now; a meter with some data online shows its
         `coverage` instead.
       parameters:

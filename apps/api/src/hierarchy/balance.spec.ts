@@ -268,21 +268,25 @@ describe('BalanceService numbers', () => {
     expect(gone.summary.residualKwh).toBeNull();
   });
 
-  it('F-10: a meter retired inside the window is judged only up to its date: it is not flagged for the time after it (answer 18)', async () => {
-    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
-    const rows = [
-      rec(1, T0, 100_000),
-      rec(2, T0, 40_000),
-      rec(3, T0, 25_000),
-      half(4, 25_000),
-      rec(5, T0, 10_000),
-    ];
-    // retired 30 minutes into the hour: its 30 minutes are all it could have
-    const r = await make(rows, () => 'Wh', ['d-y'], [], {
-      'd-y': new Date(T0.getTime() + 30 * 60_000),
-    }).balance('plant', q);
-    expect(r.coverage?.missing ?? []).toEqual([]);
-    expect(r.coverage?.low ?? []).toEqual([]);
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    const run = async (minutes: string) => {
+      const rows = [
+        rec(1, T0, 100_000),
+        rec(2, T0, 40_000),
+        rec(3, T0, 25_000),
+        { ...rec(4, T0, 25_000), minutes },
+        rec(5, T0, 10_000),
+      ];
+      return make(rows, () => 'Wh', ['d-y'], [], {
+        'd-y': new Date(T0.getTime() + 30 * 60_000),
+      }).balance('plant', q);
+    };
+    const full = await run('60');
+    expect(full.coverage?.missing ?? []).toEqual([]);
+    expect(full.coverage?.low ?? []).toEqual([]);
+    // a gap before the retirement is real missing data
+    const gap = await run('30');
+    expect(gap.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
   });
 
   it('F-10: a meter whose retirement date is after the window is judged like any other (same as node-energy)', async () => {
