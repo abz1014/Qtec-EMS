@@ -804,6 +804,7 @@ describe('AlarmEngineService', () => {
           tagKey: null,
           detail: { ruleName: 'Line or gateway down', source: 'gw1' },
         });
+      const lineRow2 = (startedAt: number) => ({ ...lineRow(), startedAt: new Date(startedAt) });
       const ev = (id: string, t: number, kind: string, detail: unknown) => ({
         id,
         time: new Date(t).toISOString(),
@@ -970,6 +971,52 @@ describe('AlarmEngineService', () => {
           });
           expect(picked(f)).toEqual(['newer']);
         });
+      });
+      it('S3b: start reports a few seconds apart do not drop a line that reported its own start', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 3 * 86_400_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 2 * 86_400_000, 'line_restored', {
+              connection: 'gw1',
+              start: true,
+            }),
+            ev(
+              'aaaaaaaa-0000-4000-8000-000000000033',
+              T0 - 2 * 86_400_000 + 5_000,
+              'line_restored',
+              {
+                connection: 'gw2',
+                start: true,
+              },
+            ),
+          ],
+        });
+        expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+      });
+      it('S4: the look-back reaches back to the oldest open line alarm, past a week', async () => {
+        const D = 86_400_000;
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow2(T0 - 10 * D)],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000034', T0 - 9 * D)],
+        });
+        const call = (f.host as any).history.eventsSince.mock.calls.find(
+          (c: unknown[][]) => (c[2] as string[]).length === 2,
+        );
+        expect(Date.parse(call[0] as string)).toBeLessThanOrEqual(T0 - 10 * D);
+        expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+      });
+      it('S5: the event poll also reconciles line alarms when there is no new event', async () => {
+        const f = await make({ devices: ['m1', 'm2'] });
+        const spy = jest.spyOn(f.host.engine, 'reconcileLines');
+        await f.host.pollEvents(f.now.t + 6000);
+        expect(spy).toHaveBeenCalled();
       });
       it('a stored line alarm no event explains, or whose meters are gone, is ended', async () => {
         const noEvent = await make({ devices: ['m1', 'm2'], activeRows: [lineRow()] });

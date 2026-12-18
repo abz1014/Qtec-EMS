@@ -181,3 +181,35 @@ func TestStartReportsLineNotDown(t *testing.T) {
 	time.Sleep(3 * cycFast)
 	assert.Empty(t, h2.sink.events(model.EventLineRestored, ""))
 }
+
+// While a meter's first block is failing (not yet offline) its other blocks are not tried: no
+// extra timeouts on a silent meter (kills the "skip only when offline" mutant).
+func TestFailingMeterSkipsItsOtherBlocks(t *testing.T) {
+	conn := fiveMeterLine(t, "t-skip")
+	lr := newLineReader(2*time.Millisecond, cycTimeout)
+	lr.setDead(14, true)
+	h := startWorker(t, conn, lr, cycCfg())
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventCommFail, "mtr-14")) == 1 },
+		5*time.Second, 5*time.Millisecond)
+	for _, a := range lr.addrsOf(14) {
+		assert.Equal(t, uint16(2999), a, "only the first block of a failing or offline meter is tried")
+	}
+	assert.GreaterOrEqual(t, len(lr.addrsOf(14)), DefaultOfflineAfterCycles)
+}
+
+// A cycle is a read of the first block only: a meter that answers it but times out on its other
+// blocks never goes offline (kills the "count a failure of any block" mutant).
+func TestOnlyFirstBlockFailureCountsAsFailedCycle(t *testing.T) {
+	conn := fiveMeterLine(t, "t-first")
+	lr := newLineReader(2*time.Millisecond, cycTimeout)
+	lr.setSlowBad(14, true)
+	h := startWorker(t, conn, lr, cycCfg())
+	time.Sleep(8 * cycFast)
+	assert.Empty(t, h.sink.events(model.EventCommFail, "mtr-14"))
+	assert.True(t, h.cache.DeviceOnline("mtr-14"))
+	seen := map[uint16]bool{}
+	for _, a := range lr.addrsOf(14) {
+		seen[a] = true
+	}
+	assert.Len(t, seen, 5, "the first block and all four slow blocks were tried: a slow-block failure does not make the meter 'failing'")
+}

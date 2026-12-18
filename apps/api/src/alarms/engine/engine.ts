@@ -95,6 +95,12 @@ const SYS_LINE_DOWN = 'sys.line_down';
  * until a meter answers or the collector confirms with `line_down`. If neither happens within this time the line is
  * taken as up. Placeholder (3 cycles of the 60 s slow block); the owner sets the real value.
  */
+/**
+ * A collector start reports every multi-meter connection it has, within seconds. A down line a later start leaves out
+ * (no start report of its own within this window of it) no longer exists: renamed or removed. Assumes ONE collector per
+ * database (like the heartbeat row of migration 0022): with two, the other collector's start would end this one's lines.
+ */
+export const LINE_START_BURST_MS = 60_000;
 export const LINE_START_GRACE_MS = 3 * 60_000;
 const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'upstream_down',
@@ -177,6 +183,9 @@ export class AlarmEngineCore {
   private lines = new Map<string, string[]>();
   /** Lines whose collector restarted (`line_restored` with `start`): state unknown since this time, see `LINE_START_GRACE_MS`. */
   private lineUnknown = new Map<string, number>();
+  /** When each down line went down, and every collector start report seen (connection, time). */
+  private lineDownAt = new Map<string, number>();
+  private lineStarts: { c: string; t: number }[] = [];
   /** Meters of the lines that are down: their communication-lost alarms are folded into the line alarm (suppressed). */
   private lineDevs = new Set<string>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
@@ -383,6 +392,17 @@ export class AlarmEngineCore {
     const out = emptyOutput();
     for (const [conn, since] of [...this.lineUnknown])
       if (now - since >= LINE_START_GRACE_MS) this.setLine(conn, null, now, out);
+    this.lineStarts = this.lineStarts.filter((o) => now - o.t < 24 * 3600_000);
+    for (const [conn, downAt] of [...this.lineDownAt]) {
+      const left = this.lineStarts.some(
+        (o) =>
+          o.c !== conn &&
+          o.t > downAt &&
+          now - o.t >= LINE_START_BURST_MS && // the burst of start reports is complete
+          !this.lineStarts.some((m) => m.c === conn && Math.abs(m.t - o.t) <= LINE_START_BURST_MS),
+      );
+      if (left) this.setLine(conn, null, now, out);
+    }
     const todo = new Set<Unit>(this.timeUnits);
     for (const u of this.attention) todo.add(u);
     for (const u of todo) this.evalUnit(u, now, out);
@@ -442,6 +462,7 @@ export class AlarmEngineCore {
         const started = (d as { start?: unknown } | null | undefined)?.start === true;
         if (typeof conn === 'string' && conn !== '' && e.kind === 'line_restored' && started) {
           // the collector restarted: unknown, not restored. An open line alarm stays until it is confirmed or times out
+          this.lineStarts.push({ c: conn, t: e.time });
           if (this.lines.has(conn)) this.lineUnknown.set(conn, e.time);
         } else if (typeof conn === 'string' && conn !== '') {
           const devices = Array.isArray(d?.devices)
@@ -571,7 +592,9 @@ export class AlarmEngineCore {
       !u.live ||
       !u.rule.enabled ||
       this.disabledDevices.has(u.deviceId) ||
-      (u.rule.type === 'comm_loss' && this.lineDevs.has(u.deviceId))
+      // a silent meter also starves its data-health check (< 90 % of samples): one line alarm instead of N
+      ((u.rule.type === 'comm_loss' || u.rule.type === 'data_health') &&
+        this.lineDevs.has(u.deviceId))
     );
   }
 
@@ -893,10 +916,12 @@ export class AlarmEngineCore {
         if (c !== conn && ds.length > 0 && ds.every((x) => devices.includes(x)))
           this.setLine(c, null, now, out);
       this.lines.set(conn, devices);
+      this.lineDownAt.set(conn, now);
       this.lineUnknown.delete(conn);
     } else {
       this.lines.delete(conn);
       this.lineUnknown.delete(conn);
+      this.lineDownAt.delete(conn);
     }
     this.setSystemState('line_down', conn, devices !== null, now, out);
     const next = new Set([...this.lines.values()].flat());
@@ -906,7 +931,11 @@ export class AlarmEngineCore {
     this.reindexAndReconcile(now, out);
     // meters that left the set were not evaluated while folded: evaluate them now (still offline = normal alarm)
     for (const u of this.units.values())
-      if (u.rule.type === 'comm_loss' && before.has(u.deviceId) && !next.has(u.deviceId))
+      if (
+        (u.rule.type === 'comm_loss' || u.rule.type === 'data_health') &&
+        before.has(u.deviceId) &&
+        !next.has(u.deviceId)
+      )
         this.evalUnit(u, now, out);
   }
 

@@ -665,6 +665,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (!tail || recs.length < 500) break;
       cursor = { time: tail.time, id: tail.id };
     }
+    // (One collector per database is assumed: see LINE_START_BURST_MS.)
     // A down line is not an outage to raise again when it no longer exists: all its meters are gone (connection
     // removed), a LATER list of another connection holds all of its meters (renamed), or a later collector start
     // reported other connections but not this one (a start reports every multi-meter connection it has). An open

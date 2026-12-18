@@ -764,6 +764,104 @@ describe('built-in system rules, events and data health', () => {
       e.tick(T0 + 60 * S);
       expect(e.snapshot('sys.comm_lost|m1|on')?.state ?? 'normal').toBe('normal');
     });
+    it('data-health alarms of the meters of a down line are folded too (answer 99)', () => {
+      const e = engineWith(sys());
+      // m1 already has a data-health alarm when the line goes down: it is suppressed, with the audit entry
+      expect(transitions(e.dataHealth([{ deviceId: 'm1', pct: 50 }], T0))).toEqual(['pickup']);
+      const o = e.events([{ id: 1, time: T0 + S, kind: 'line_down', detail }], T0 + S);
+      expect(transitions(o)).toEqual(['pickup', 'suppress']);
+      expect(e.snapshot('sys.data_health|m1|on')?.suppressed).toBe(true);
+      // m2's health falls while the line is down: no alarm
+      e.dataHealth([{ deviceId: 'm2', pct: 10 }], T0 + 400 * S);
+      expect(e.snapshot('sys.data_health|m2|on')?.state ?? 'normal').toBe('normal');
+      // the line is back: they count again (m2's last known health is re-evaluated)
+      const r = e.events(
+        [{ id: 2, time: T0 + 500 * S, kind: 'line_restored', detail: { connection: 'gw1' } }],
+        T0 + 500 * S,
+      );
+      // m1's alarm counts again, and m2, whose health is still bad, gets its own
+      expect(transitions(r)).toEqual(['dropout', 'unsuppress', 'pickup']);
+      expect(e.snapshot('sys.data_health|m1|on')?.suppressed).toBe(false);
+      expect(e.snapshot('sys.data_health|m2|on')?.state).toBe('active_unacked');
+    });
+    it('PROBE1: a restart whose start reports leave a line out ends it and unfolds its meters', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.deviceStatus('m2', false, T0);
+      e.events(
+        [
+          {
+            id: 1,
+            time: T0,
+            kind: 'line_down',
+            detail: { connection: 'X', devices: ['m1', 'm2'] },
+          },
+        ],
+        T0,
+      );
+      const start = (id: number, t: number, c: string) =>
+        e.events(
+          [{ id, time: t, kind: 'line_restored', detail: { connection: c, start: true } }],
+          t,
+        );
+      start(2, T0 + 10 * S, 'Y');
+      start(3, T0 + 12 * S, 'Z');
+      // the burst may still be coming: nothing yet
+      expect(transitions(e.tick(T0 + 30 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|X|on')?.state).toBe('active_unacked');
+      // the burst is over and X sent no start report: X no longer exists
+      expect(transitions(e.tick(T0 + 75 * S))).toEqual(['dropout']);
+      e.tick(T0 + 76 * S);
+      e.tick(T0 + 95 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state).toBe('active_unacked');
+    });
+    it('a line that did send its own start report within the window is kept', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + 10 * S,
+            kind: 'line_restored',
+            detail: { connection: 'Y', start: true },
+          },
+        ],
+        T0 + 10 * S,
+      );
+      e.events(
+        [
+          {
+            id: 3,
+            time: T0 + 40 * S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 40 * S,
+      );
+      expect(transitions(e.tick(T0 + 120 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+    it('live grace is measured from the start report, not from when it was processed (A3b)', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // the event poll only sees the start report 170 s after it was written
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 170 * S,
+      );
+      expect(transitions(e.tick(T0 + 170 * S))).toEqual([]);
+      expect(transitions(e.tick(T0 + 182 * S))).toEqual(['dropout']);
+    });
     it('applyLine up ends an open alarm and raises nothing when there is none', () => {
       const e = engineWith(sys());
       e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
