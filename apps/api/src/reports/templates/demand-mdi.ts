@@ -15,7 +15,7 @@ import {
   dateTimeLabel,
   numText,
   rangeText,
-  reportWindow,
+  reportWindowFor,
   resolveScope,
   snapshotForWindow,
   rollupLabel,
@@ -66,7 +66,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       requester?: ReportRequester,
     ): Promise<ReportModel> {
       const now = ports.now();
-      const win = reportWindow(params, now);
+      const win = await reportWindowFor(ports, params, now, signal);
       const site = snapshotForWindow(
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win.from,

@@ -1,6 +1,11 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import {
+  averageBasis,
+  type CostResponse,
+  type EnergyUsageReportDoc,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import {
@@ -34,6 +39,8 @@ export interface RunParams {
   from: number;
   /** Exclusive. */
   to: number;
+  /** The site calendar when the period is cut on the production day (F-1c), else null: days and months are cut on it. */
+  cut?: PeriodCut | null;
   rollup: EnergyGrain;
   generatedBy: string;
 }
@@ -129,6 +136,8 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
           from: toSiteIso(run.from),
           to: toSiteIso(run.to),
           grain: run.rollup,
+          cut: run.cut ?? null,
+          productionMonths: true,
         }
       : null,
   );
@@ -199,7 +208,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       generatedBy: run.generatedBy,
       now: run.now,
       preset: run.preset as ReportPreset,
-      range: { from: run.from, to: run.to },
+      range: { from: run.from, to: run.to, ...(run.cut ? { cut: run.cut, cutMonths: true } : {}) },
       rollup: run.rollup,
       includeQuality: true,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,

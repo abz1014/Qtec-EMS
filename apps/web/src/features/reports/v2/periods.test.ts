@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE, type PeriodCut } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import {
   clampToToday,
@@ -63,5 +64,63 @@ describe('report periods (PKT, Monday weeks)', () => {
     expect(effectiveRollup(week, 'hour')).toBe('hour');
     expect(effectiveRollup(long, 'hour')).toBe('day');
     expect(effectiveRollup(long, 'month')).toBe('month');
+  });
+});
+
+describe('report periods on the production day (F-1c)', () => {
+  const cut: PeriodCut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  const at = (iso: string, h = 6) => Date.parse(`${iso}T${String(h).padStart(2, '0')}:00:00+05:00`);
+
+  it('Today, Yesterday, This week and This month start at the day start and carry the calendar', () => {
+    expect(reportRange('today', NOW, undefined, cut)).toEqual({
+      from: at('2026-12-03'),
+      to: at('2026-12-04'),
+      cut,
+    });
+    expect(reportRange('yesterday', NOW, undefined, cut)!.from).toBe(at('2026-12-02'));
+    // the week starts on Monday at the day start
+    expect(reportRange('this_week', NOW, undefined, cut)!.from).toBe(at('2026-11-30'));
+    expect(reportRange('this_month', NOW, undefined, cut)!.from).toBe(at('2026-12-01'));
+    expect(reportRange('last_month', NOW, undefined, cut)).toEqual({
+      from: at('2026-11-01'),
+      to: at('2026-12-01'),
+      cut,
+    });
+  });
+
+  it('Last 7 and 30 days, This year and a custom range stay on midnights', () => {
+    expect(reportRange('last_7d', NOW, undefined, cut)).toEqual(reportRange('last_7d', NOW));
+    expect(reportRange('last_30d', NOW, undefined, cut)!.cut).toBeUndefined();
+    expect(reportRange('this_year', NOW, undefined, cut)!.from).toBe(site('2026-01-01'));
+    expect(reportRange('custom', NOW, { from: '2026-11-30', to: '2026-12-03' }, cut)).toEqual({
+      from: site('2026-11-30'),
+      to: site('2026-12-04'),
+    });
+  });
+
+  it('the Demand report keeps midnight', () => {
+    expect(reportRange('this_week', NOW, undefined, cut, 'demand_mdi')).toEqual({
+      from: site('2026-11-30'),
+      to: site('2026-12-07'),
+    });
+  });
+
+  it('a running period stops at the end of the running production day', () => {
+    const c = clampToToday(reportRange('this_week', NOW, undefined, cut)!, NOW);
+    expect(c.to).toBe(at('2026-12-04'));
+    expect(c.cut).toBe(cut);
+    expect(rangeText(c.from, c.to)).toBe('30 Nov 2026 06:00 to 04 Dec 2026 06:00');
+    // before the day start the running day is the one that began yesterday
+    const early = Date.parse('2026-12-04T03:00:00+05:00');
+    expect(clampToToday(reportRange('today', early, undefined, cut)!, early).to).toBe(
+      at('2026-12-04'),
+    );
+  });
+
+  it('without a calendar it is the midnight period of old', () => {
+    expect(reportRange('this_week', NOW)).toEqual({
+      from: site('2026-11-30'),
+      to: site('2026-12-07'),
+    });
   });
 });

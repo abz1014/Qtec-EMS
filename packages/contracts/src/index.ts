@@ -28,6 +28,7 @@ export * from "./gadgets";
 export * from "./kpi";
 export * from "./metrics";
 export * from "./reports";
+export * from "./reportPeriod";
 export * from "./commissioning";
 export * from "./security";
 export * from "./system-settings";

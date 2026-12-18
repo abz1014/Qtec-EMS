@@ -1,11 +1,15 @@
 import {
-  resolvePeriod,
+  productionDayAt,
+  reportRangeText,
+  reportRawRange,
   siteParts,
   startOfSiteDay,
   startOfSiteWeek,
+  type PeriodCut,
   type PeriodPreset,
+  type ReportTemplateId,
 } from '@qtech-ems/contracts';
-import { GADGET_PERIOD_LABELS, siteDate } from '@/design/gadget/periodText';
+import { GADGET_PERIOD_LABELS } from '@/design/gadget/periodText';
 import { customRange } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
 
@@ -15,6 +19,7 @@ const DAY = 86_400_000;
 export const REPORT_PRESETS = [
   'today',
   'yesterday',
+  'this_week',
   'last_7d',
   'last_30d',
   'this_month',
@@ -38,36 +43,62 @@ export interface ReportRange {
   from: number;
   /** Exclusive. */
   to: number;
+  /**
+   * Set when the range is cut on the production day (F-1c): its day buckets are production days and its month
+   * buckets production months. Absent for a range between site midnights.
+   */
+  cut?: PeriodCut;
 }
 
-/** Site-time range of a preset or of two inclusive site dates; null when the custom dates are invalid. */
+/**
+ * Site-time range of a preset or of two inclusive site dates; null when the custom dates are invalid. With the site's
+ * calendar (`cut`), Today, Yesterday, This month and Last month start at the production-day start (F-1c); Last 7 and
+ * 30 days, This year and a custom range stay on site midnights, and so does the Demand report (`template`).
+ */
 export function reportRange(
   preset: ReportPresetId,
   now: number,
   custom?: { from: string; to: string },
+  cut?: PeriodCut | null,
+  template?: ReportTemplateId,
 ): ReportRange | null {
   if (preset === 'custom') return custom ? customRange(custom.from, custom.to) : null;
-  const c = resolvePeriod(preset, now).current;
-  return { from: c.from, to: c.to };
+  const r = reportRawRange({ period: preset, template: template ?? 'energy_usage' }, now, cut);
+  return r.production ? { from: r.from, to: r.to, cut: r.production } : { from: r.from, to: r.to };
 }
 
-/** Where a still-running period stops for display and the "period so far" (the end of today). */
-export const clampToToday = (r: ReportRange, now: number): ReportRange => ({
-  from: r.from,
-  to: Math.max(r.from + DAY, Math.min(r.to, startOfSiteDay(now) + DAY)),
-});
+/**
+ * Where a still-running period stops for display and the "period so far" (the end of today; on the production day
+ * the end of the running production day). The same rule as the server's `reportPeriodWindow`.
+ */
+export function clampToToday(r: ReportRange, now: number): ReportRange {
+  if (r.cut) {
+    const { rules, timeZone } = r.cut;
+    return {
+      from: r.from,
+      to: Math.max(
+        productionDayAt(rules, timeZone, r.from).end,
+        Math.min(r.to, productionDayAt(rules, timeZone, now).end),
+      ),
+      cut: r.cut,
+    };
+  }
+  return {
+    from: r.from,
+    to: Math.max(r.from + DAY, Math.min(r.to, startOfSiteDay(now) + DAY)),
+  };
+}
 
 /** Rollup is hourly only up to a week; a longer span falls back to daily (the mockup tells the user). */
 export function effectiveRollup(range: ReportRange, rollup: EnergyGrain): EnergyGrain {
   return rollup === 'hour' && range.to - range.from > MAX_HOURLY_DAYS * DAY ? 'day' : rollup;
 }
 
-/** "03 Dec 2026" or "04 Nov 2026 to 03 Dec 2026" for the period of a range (end is exclusive). */
-export function rangeText(from: number, to: number): string {
-  const a = from;
-  const b = to - DAY;
-  return a >= b ? siteDate(a) : `${siteDate(a)} to ${siteDate(b)}`;
-}
+/**
+ * "03 Dec 2026" or "04 Nov 2026 to 03 Dec 2026" for the period of a range (end is exclusive); a range cut on the
+ * production day shows its times: "01 Dec 2026 06:00 to 08 Dec 2026 06:00".
+ */
+export const rangeText = reportRangeText;
 
 /** Monday-based ISO week number (1-53) of the site date of `ms`. */
 export function isoWeek(ms: number): { year: number; week: number } {
