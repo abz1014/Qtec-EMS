@@ -674,6 +674,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               at,
               from: prev.from ?? prev.at,
             });
+          else if (prev)
+            last.set(conn, prev); // still up: the outage it ended stays known (data gap)
           else last.set(conn, { kind: 'up', devices: [], at });
         } else if (prev && prev.kind !== 'up')
           // the line came back: keep the outage (its meters and start) for the data-gap record
@@ -709,7 +711,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.handle(
         this.engine.applyLine(
           conn,
-          st.kind === 'up' ? { kind: 'up' } : { kind: st.kind, devices: st.devices },
+          st.kind === 'up'
+            ? { kind: 'up' }
+            : {
+                kind: st.kind,
+                devices: st.devices,
+                ...(st.from !== undefined ? { from: st.from } : {}),
+              },
           st.at,
           now,
         ),

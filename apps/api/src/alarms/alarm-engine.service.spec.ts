@@ -1088,6 +1088,71 @@ describe('AlarmEngineService', () => {
           .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
         expect(m1?.suppressed).toBe(true);
       });
+      it('P3: a collector start report after the outage ended does not wipe the data gap', async () => {
+        const healthRow = row({
+          id: '99999999-9999-4999-8999-999999999994',
+          kind: 'data_health',
+          ruleId: systemRuleUuid('sys.data_health'),
+          deviceId: 'm1',
+          level: '',
+          category: 'system_health',
+          priority: 'medium',
+          tagKey: null,
+          direction: 'low',
+          suppressed: true,
+          detail: { ruleName: 'Data health below 90 % (1 h)' },
+        });
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [healthRow],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
+              connection: 'gw1',
+              devices: ['m1', 'm2'],
+            }),
+            up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
+              connection: 'gw1',
+              start: true,
+            }),
+          ],
+        });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+          expect.any(String),
+          false,
+          expect.any(Date),
+        );
+      });
+      it('M12: the rebuilt gap starts at the first line_down of the outage, across a collector restart', async () => {
+        const f = await make({ devices: ['m1', 'm2'], lineEvents: [] });
+        const spy = jest.spyOn(f.host.engine, 'applyGap');
+        (
+          f.host as unknown as { history: { eventsSince: jest.Mock } }
+        ).history.eventsSince.mockResolvedValue([
+          down('aaaaaaaa-0000-4000-8000-000000000041', T0 - 20 * 60_000),
+          ev('aaaaaaaa-0000-4000-8000-000000000042', T0 - 15 * 60_000, 'line_restored', {
+            connection: 'gw1',
+            start: true,
+          }),
+          ev('aaaaaaaa-0000-4000-8000-000000000043', T0 - 14 * 60_000, 'line_down', {
+            connection: 'gw1',
+            devices: ['m1', 'm2'],
+          }),
+          up('aaaaaaaa-0000-4000-8000-000000000044', T0 - 8 * 60_000),
+        ]);
+        await (f.host as unknown as { reconcileLines(n: number): Promise<void> }).reconcileLines(
+          T0,
+        );
+        expect(spy).toHaveBeenCalledWith(
+          'gw1',
+          ['m1', 'm2'],
+          T0 - 20 * 60_000,
+          T0 - 8 * 60_000,
+          T0,
+        );
+      });
       it('G3: an outage that ended more than an hour before the start folds nothing', async () => {
         const f = await make({
           devices: ['m1', 'm2'],

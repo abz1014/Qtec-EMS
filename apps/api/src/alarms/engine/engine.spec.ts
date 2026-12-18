@@ -1047,6 +1047,82 @@ describe('F-12a: the data gap after a line outage is one record (owner answer G3
     expect(transitions(e3.reindexSuppression(T0 + 13 * MIN))).toContain('unsuppress');
   });
 
+  it('a stored open gap record whose 65 minutes ran out while the API was down ends at the start', () => {
+    const e = outage();
+    const stored = e.snapshots();
+    const e2 = mk();
+    e2.restore(stored, T0 + 100 * MIN);
+    // the rebuild skips an expired gap, so nothing holds the stored record
+    expect(transitions(e2.applyGap('gw1', onLine, T0, T0 + 12 * MIN, T0 + 100 * MIN))).toEqual([]);
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('active_unacked');
+    e2.reconcileLines(new Set(ids), T0 + 100 * MIN);
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+  });
+
+  it('a new outage during a gap does not flicker the meters', () => {
+    const e = outage();
+    const o = e.events([{ ...lineDown, id: 3, time: T0 + 20 * MIN }], T0 + 20 * MIN);
+    // no per-meter pick-up, no unsuppress: the meters go from the gap fold back into the line fold
+    expect(transitions(o).filter((k) => k === 'pickup')).toEqual(['pickup']); // the line alarm only
+    expect(transitions(o)).not.toContain('unsuppress');
+    expect(transitions(o)).not.toContain('suppress');
+    expect(visibleHealth(e)).toEqual(['m11', 'm12']);
+  });
+
+  it('the minutes are counted from the first line_down of an outage a collector restart interrupted (M12)', () => {
+    const e = mk();
+    e.events([lineDown], T0);
+    e.events(
+      [
+        {
+          id: 5,
+          time: T0 + 5 * MIN,
+          kind: 'line_restored',
+          detail: { connection: 'gw1', start: true },
+        },
+      ],
+      T0 + 5 * MIN,
+    );
+    e.events([{ ...lineDown, id: 6, time: T0 + 6 * MIN }], T0 + 6 * MIN);
+    e.dataHealth(low(ids), T0 + 7 * MIN);
+    e.events([lineUp(T0 + 12 * MIN)], T0 + 12 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 10 meters, 12 min',
+    );
+  });
+
+  it('a disabled data-gap rule does not hide the meters data-health alarms', () => {
+    const rules = buildSystemRules({
+      siteId: 's1',
+      allDeviceIds: ids,
+      overrides: [{ ruleId: SYSTEM_RULE_IDS.lineGap, enabled: false }],
+    });
+    const e = engineWith(rules);
+    e.events([lineDown], T0);
+    e.dataHealth(low(ids), T0 + 6 * MIN);
+    e.events([lineUp(T0 + 12 * MIN)], T0 + 12 * MIN);
+    expect(visibleHealth(e)).toEqual([...ids].sort());
+    expect(e.snapshot('sys.line_gap|gw1|on')).toBeUndefined();
+  });
+
+  it('M10: the stored record text follows the count (an update is stored)', () => {
+    const e = outage();
+    const o = e.dataHealth(
+      [...low(onLine.slice(0, 7), 95), ...low(onLine.slice(7))],
+      T0 + 17 * MIN,
+    );
+    const names = upserts(o)
+      .filter((u) => u.instance.ruleId === 'sys.line_gap')
+      .map((u) => u.instance.ruleName);
+    expect(names).toContain('Data gap after line outage: 3 meters, 12 min');
+  });
+
+  it('M16: when the gap runs out, a meter that is still low shows at once', () => {
+    const e = outage();
+    e.tick(T0 + 12 * MIN + 66 * MIN);
+    expect(visibleHealth(e)).toEqual([...ids].sort());
+  });
+
   it('a meter coming online ends the line the same way and leaves the record', () => {
     const e = mk();
     e.events([lineDown], T0);
