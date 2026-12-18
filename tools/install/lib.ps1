@@ -111,7 +111,7 @@ function Get-DbPasswordPlan {
     }
     if ($FileGiven -and $FileWorksForLogin) { return [pscustomobject]@{ Action = 'Store'; Source = 'file'; Reason = '' } }
     if ($FileGiven) {
-        return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the database login exists, no password is stored, and the password in -DbPasswordFile does not work for it' }
+        return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the database login exists, no password is stored, and the password in -DbPasswordFile could not be verified: the login did not accept it, or pg_hba.conf does not let it connect to the database used for the check' }
     }
     return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the database login exists and no password for it is stored in secrets\db-password.txt' }
 }
@@ -264,6 +264,53 @@ function Get-ReleaseInfo([string]$Dir) {
     return (Get-Content -LiteralPath $vf -Raw | ConvertFrom-Json)
 }
 
+# Works out the password of the application login: reads the stored and the given password, decides (Get-DbPasswordPlan),
+# throws the refusal (answer 192), and returns @{ Plan; Password }. Never prints. Password is $null only for -Preview cases
+# where nothing is known; a preview uses 'whatif-placeholder' instead of making a random one.
+#   $SecretState : 'present' | 'absent' | 'denied' (Get-PathState of secrets\db-password.txt)
+#   $Probe       : scriptblock { param($Password) } that logs in as the application login and throws when it cannot
+function Resolve-DbPassword {
+    param(
+        [bool]$RoleExists, [string]$SecretState, [string]$SecretFile, [string]$DbPasswordFile,
+        [string]$DbUser, [bool]$Reset, [bool]$Preview, [scriptblock]$Probe
+    )
+    $haveStored = ($SecretState -eq 'present') -or ($SecretState -eq 'denied')
+    $storedPw = if ($SecretState -eq 'present') { Read-SecretValue $SecretFile '' } else { $null }
+    $filePw = if ($DbPasswordFile) { Read-SecretValue $DbPasswordFile '' } else { $null }
+    $same = [bool]($DbPasswordFile -and (($null -eq $storedPw) -or ($filePw -ceq $storedPw)))
+    $works = $false
+    if ($RoleExists -and $DbPasswordFile -and -not $haveStored -and -not $Reset) {
+        try { & $Probe $filePw; $works = $true } catch { $works = $false }
+    }
+    $plan = Get-DbPasswordPlan -RoleExists $RoleExists -HaveStored $haveStored -FileGiven ([bool]$DbPasswordFile) `
+        -FileSameAsStored $same -FileWorksForLogin $works -Reset $Reset
+    if ($plan.Action -eq 'Refuse') {
+        throw "refusing to change the database login '$DbUser': $($plan.Reason). Other tools may use this login, so the database and the services were not changed. To set a new password anyway, run again with -ResetDbPassword (the new password is stored in secrets\db-password.txt, and every other tool that uses '$DbUser' must be given it)."
+    }
+    $pw = switch ($plan.Source) {
+        'file'      { $filePw }
+        'stored'    { if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+        'generated' { if ($Preview) { 'whatif-placeholder' } else { New-RandomPassword } }
+        default     { $null }
+    }
+    if ($null -eq $pw -and $plan.Action -eq 'Keep') { $pw = if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+    return [pscustomobject]@{ Plan = $plan; Password = $pw }
+}
+
+# Carries out the plan in a safe order. A NEW password is stored BEFORE the login is created (a failure later leaves a stored
+# password and no login, which the next run repairs); for an existing login the database is changed first and the file second.
+# The three actions are scriptblocks so a test can record the order. Each gets the password as its argument.
+function Save-DbPassword {
+    param($Resolved, [scriptblock]$StoreSecret, [scriptblock]$CreateRole, [scriptblock]$AlterRole, [scriptblock]$Note)
+    $plan = $Resolved.Plan; $pw = $Resolved.Password
+    $mustStore = ($plan.Action -in @('Create', 'Alter', 'Store')) -and ($plan.Source -ne 'stored')
+    if ($mustStore -and $plan.Action -eq 'Create') { & $StoreSecret $pw }
+    if ($plan.Action -eq 'Create') { & $CreateRole $pw }
+    elseif ($plan.Action -eq 'Alter') { & $AlterRole $pw }
+    elseif ($Note) { & $Note }
+    if ($mustStore -and $plan.Action -ne 'Create') { & $StoreSecret $pw }
+}
+
 # Answer 164: a different version is never installed over an existing one with install.ps1 (upgrade.ps1 takes a backup).
 # Returns $null when it is fine (nothing installed, or the same version: a repair), else the text of the refusal.
 function Get-VersionConflict([string]$Root, [string]$ReleaseVersion) {
@@ -386,6 +433,7 @@ function New-PrivateTempFile([string]$Path) {
     }
     $fs = New-Object IO.FileStream($Path, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::FullControl, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $sec)
     $fs.Dispose()
+    (New-Object IO.FileInfo($Path)).SetAccessControl($sec)   # set again with the explicit "no inheritance" flag, whatever the create call did
 }
 
 # Runs collector.exe validate on a site.yaml BEFORE anything changes. The file points templates_dir at the install

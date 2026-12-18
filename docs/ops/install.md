@@ -91,10 +91,10 @@ Open PowerShell **as Administrator** in the release folder.
 
    ```powershell
    .\install\install.ps1 -DbName <database-name> -CollectorConfig C:\secure\site.yaml `
-       -AdminPasswordFile C:\secure\pgadmin.txt -DbPasswordFile C:\secure\emsapp.txt
+       -AdminPasswordFile C:\secure\pgadmin.txt
    ```
 
-   Leave out `-AdminPasswordFile` to be asked for the administrator password. Leave out `-DbPasswordFile` to get a random password for the application login. If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
+   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it is not checked for strength.) If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
 
    What it does, in order: refuses when another version is installed (see "One version per install") → checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, decides what happens to the application login's password (and refuses before anything is stopped when it would change one silently), creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
 
@@ -116,7 +116,7 @@ The installer never changes the password of a database login that already exists
 |---|---|
 | Login does not exist | Created with the file password (`-DbPasswordFile`), else the stored one, else a random one. |
 | Login exists, password stored | Kept. A different password in `-DbPasswordFile` is refused. |
-| Login exists, nothing stored, `-DbPasswordFile` holds its current password | Stored as it is (the installer checks that it logs in); the database is not changed. |
+| Login exists, nothing stored, `-DbPasswordFile` holds its current password | Stored as it is (the installer checks that it logs in to the site database, or to `postgres` when that does not exist yet; if `pg_hba.conf` blocks the check the message says it could not be verified); the database is not changed. |
 | Login exists, nothing stored, no working password | Refused. |
 | `-ResetDbPassword` | A new password (from `-DbPasswordFile`, else random) is set on the existing login and stored. Every other tool that uses the login must get the new password. |
 
@@ -142,7 +142,7 @@ sc.exe qfailure QtechEmsApi                          # restart after 10 s
 
 ### Running it again (repair)
 
-The same command can be run again at any time. It keeps what is right and fixes what differs: missing folders, permissions (`-RepairAcl` for all), changed program files, a service registered with another command line, a stopped service. `config\api.env` and the stored password are kept unless you pass a new `-DbPasswordFile`; to regenerate `api.env`, delete it and run again. If the collector config changed, pass `-CollectorConfig` again.
+The same command can be run again at any time. It keeps what is right and fixes what differs: missing folders, permissions (`-RepairAcl` for all), changed program files, a service registered with another command line, a stopped service. `config\api.env` and the stored password are kept (a different password in `-DbPasswordFile` is refused unless you also pass `-ResetDbPassword`); to regenerate `api.env`, delete it and run again. If the collector config changed, pass `-CollectorConfig` again.
 
 ### API settings
 

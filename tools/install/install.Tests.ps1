@@ -745,8 +745,9 @@ Describe 'F-14 what happens to the password of an existing login (answer 192)' {
     It 'install.ps1 has the -ResetDbPassword switch and refuses before it stops anything' {
         $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
         $t | Should Match '\[switch\]\$ResetDbPassword'
-        $t.IndexOf("Action -eq 'Refuse'") | Should BeLessThan $t.IndexOf('$hasData = ')
-        $t.IndexOf("Action -eq 'Refuse'") | Should BeLessThan $t.IndexOf('Stop-EmsServices   # never migrate')
+        $t.IndexOf('Resolve-DbPassword') | Should BeLessThan $t.IndexOf('$hasData = ')
+        $t.IndexOf('Resolve-DbPassword') | Should BeLessThan $t.IndexOf('Stop-EmsServices   # never migrate')
+        $t.IndexOf('Save-DbPassword') | Should BeGreaterThan $t.IndexOf('$hasData = ')
     }
 }
 
@@ -860,5 +861,114 @@ Describe 'F-14 the temporary site-check copy has a private access list (answer 2
     }
     It 'Test-CollectorConfig makes the copy through it' {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw) | Should Match 'New-PrivateTempFile \$tmp'
+    }
+}
+
+Describe 'F-14 password steps with fake psql and fake store calls (answers 155, 192)' {
+    $dir = Join-Path $env:TEMP ("f14-pw-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    $stored = Join-Path $dir 'stored.txt'; $given = Join-Path $dir 'given.txt'
+    function put($f, $v) { [IO.File]::WriteAllText($f, "$v`n") }
+    $okProbe = { param($pw) $script:probed = $pw }
+    $badProbe = { param($pw) throw 'password authentication failed' }
+    function resolve($role, $state, $file, $reset, $preview, $probe) {
+        Resolve-DbPassword -RoleExists $role -SecretState $state -SecretFile $stored -DbPasswordFile $file -DbUser 'ems' -Reset $reset -Preview $preview -Probe $probe
+    }
+    It 'a new login with nothing given gets a real random password, not the preview placeholder' {
+        $r = resolve $false 'absent' '' $false $false $okProbe
+        $r.Plan.Action | Should Be 'Create'; $r.Plan.Source | Should Be 'generated'
+        $r.Password.Length | Should Be 32
+        $r.Password | Should Not Be 'whatif-placeholder'
+        (resolve $false 'absent' '' $false $false $okProbe).Password | Should Not Be $r.Password
+    }
+    It 'a preview never makes a random password' {
+        (resolve $false 'absent' '' $false $true $okProbe).Password | Should Be 'whatif-placeholder'
+    }
+    It 'a given file password is used as it is for a new login' {
+        put $given 'My-Own-Pw-1'
+        (resolve $false 'absent' $given $false $false $okProbe).Password | Should Be 'My-Own-Pw-1'
+    }
+    It 'the stored password is kept when the file holds the same one, and compared with case' {
+        put $stored 'AbCd1234'; put $given 'AbCd1234'
+        $r = resolve $true 'present' $given $false $false $badProbe
+        $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'AbCd1234'
+        put $given 'abcd1234'
+        { resolve $true 'present' $given $false $false $badProbe } | Should Throw 'refusing to change'
+        put $given 'Other-1234'
+        { resolve $true 'present' $given $false $false $badProbe } | Should Throw 'ResetDbPassword'
+    }
+    It 'a stored password with no file is kept and returned for the migrations' {
+        put $stored 'StoredPw99'
+        $r = resolve $true 'present' '' $false $false $badProbe
+        $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'StoredPw99'
+    }
+    It 'nothing stored and a file that logs in: stored as it is (the check receives the file password)' {
+        put $given 'Current-Pw-7'; $script:probed = $null
+        $r = resolve $true 'absent' $given $false $false $okProbe
+        $r.Plan.Action | Should Be 'Store'; $r.Password | Should Be 'Current-Pw-7'
+        $script:probed | Should Be 'Current-Pw-7'
+    }
+    It 'nothing stored and a file that does not log in: refused, and the message says it could not be verified' {
+        put $given 'Wrong-Pw-7'
+        { resolve $true 'absent' $given $false $false $badProbe } | Should Throw 'could not be verified'
+    }
+    It 'the flag changes an existing login without asking the database first' {
+        put $given 'New-Pw-5'; $script:probed = $null
+        $r = resolve $true 'present' $given $true $false $badProbe
+        $r.Plan.Action | Should Be 'Alter'; $r.Password | Should Be 'New-Pw-5'
+        $script:probed | Should BeNullOrEmpty
+        $g = resolve $true 'present' '' $true $false $badProbe
+        $g.Plan.Action | Should Be 'Alter'; $g.Password.Length | Should Be 32
+    }
+    It 'an unreadable stored file in a preview is assumed to hold a password (no false refusal)' {
+        (resolve $true 'denied' '' $false $true $badProbe).Plan.Action | Should Be 'Keep'
+    }
+    function run($resolved) {
+        $script:calls = @()
+        Save-DbPassword $resolved -StoreSecret { param($p) $script:calls += "store:$p" } -CreateRole { param($p) $script:calls += "create:$p" } `
+            -AlterRole { param($p) $script:calls += "alter:$p" } -Note { $script:calls += 'note' }
+        return ($script:calls -join ',')
+    }
+    It 'a new login: the password is stored BEFORE the login is created' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'generated' }; Password = 'P1' }) | Should Be 'store:P1,create:P1'
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'file' }; Password = 'P2' }) | Should Be 'store:P2,create:P2'
+    }
+    It 'a new login with an already stored password is not stored again' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'stored' }; Password = 'P3' }) | Should Be 'create:P3'
+    }
+    It 'an existing login: the database is changed first, the file second' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Alter'; Source = 'generated' }; Password = 'P4' }) | Should Be 'alter:P4,store:P4'
+    }
+    It 'a working file password is stored and the database is not touched' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Store'; Source = 'file' }; Password = 'P5' }) | Should Be 'note,store:P5'
+    }
+    It 'Keep stores and changes nothing' {
+        run ([pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Keep'; Source = 'stored' }; Password = 'P6' }) | Should Be 'note'
+    }
+    It 'the whole chain from the fakes: random password is made, stored first, and is the one the login gets' {
+        $r = resolve $false 'absent' '' $false $false $okProbe
+        $c = run $r
+        $c | Should Be ("store:$($r.Password),create:$($r.Password)")
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 the private temp file does not inherit (answer 208)' {
+    It 'a file made in a folder that grants Users read has no Users entry' {
+        $d = Join-Path $env:TEMP ("f14-inh-{0}" -f [guid]::NewGuid())
+        $null = New-Item -ItemType Directory -Force -Path $d
+        try {
+            $null = & icacls.exe $d /grant "*$($script:SidUsers):(OI)(CI)R" "*S-1-1-0:(OI)(CI)R" /C /Q
+            $plain = Join-Path $d 'plain.txt'; Set-Content -LiteralPath $plain -Value x
+            (@((Get-Acl -LiteralPath $plain).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }) -contains $script:SidUsers) | Should Be $true   # the scratch folder really hands it down
+            $f = Join-Path $d 'private.yaml'
+            New-PrivateTempFile $f
+            $acl = Get-Acl -LiteralPath $f
+            $acl.AreAccessRulesProtected | Should Be $true
+            $sids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
+            ($sids -contains $script:SidUsers) | Should Be $false
+            ($sids -contains 'S-1-1-0') | Should Be $false
+            @($acl.Access | Where-Object { $_.IsInherited }).Count | Should Be 0
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }

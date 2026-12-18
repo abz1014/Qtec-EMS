@@ -88,7 +88,7 @@
 .EXAMPLE
   .\install.ps1 -DbName ems_site -WhatIf
 .EXAMPLE
-  .\install.ps1 -DbName ems_site -AdminPasswordFile C:\secure\pgadmin.txt -DbPasswordFile C:\secure\emsapp.txt `
+  .\install.ps1 -DbName ems_site -AdminPasswordFile C:\secure\pgadmin.txt `
       -CollectorConfig C:\secure\site.yaml
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -224,27 +224,13 @@ try {
             if (-not $WhatIfPreference) { throw "cannot look at ${secretFile}: this account has no access. Run in an elevated (Administrator) PowerShell." }
             Write-Warn "cannot look at ${secretFile}: a preview needs an elevated PowerShell to see whether a password is stored; assuming one is stored"
         }
-        $haveStored = ($secState -eq 'present') -or ($secState -eq 'denied')
-        $storedPw = if ($secState -eq 'present') { Read-SecretValue $secretFile '' } else { $null }
-        $filePw = if ($DbPasswordFile) { Read-SecretValue $DbPasswordFile '' } else { $null }
-        $sameAsStored = ($DbPasswordFile -and ($null -eq $storedPw -or $filePw -ceq $storedPw))
-        $fileWorks = $false
-        if ($roleExists -and $DbPasswordFile -and -not $haveStored -and -not $ResetDbPassword) {
-            # the login exists and nothing is stored: the file may hold its CURRENT password. Try it (a plain login, no change).
-            try { $null = Invoke-PsqlSql @q -User $DbUser -Db 'postgres' -Password $filePw -Sql 'SELECT 1;'; $fileWorks = $true } catch { $fileWorks = $false }
-        }
-        $pwPlan = Get-DbPasswordPlan -RoleExists $roleExists -HaveStored $haveStored -FileGiven ([bool]$DbPasswordFile) `
-            -FileSameAsStored ([bool]$sameAsStored) -FileWorksForLogin $fileWorks -Reset ([bool]$ResetDbPassword)
-        if ($pwPlan.Action -eq 'Refuse') {
-            throw "refusing to change the database login '$DbUser': $($pwPlan.Reason). Other tools may use this login, so the database and the services were not changed. To set a new password anyway, run again with -ResetDbPassword (the new password is stored in secrets\db-password.txt, and every other tool that uses '$DbUser' must be given it)."
-        }
-        $dbPw = switch ($pwPlan.Source) {
-            'file'      { $filePw }
-            'stored'    { if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
-            'generated' { if ($WhatIfPreference) { 'whatif-placeholder' } else { New-RandomPassword } }
-            default     { $null }   # Keep: the stored password is not needed here
-        }
-        if ($null -eq $dbPw -and $pwPlan.Action -eq 'Keep') { $dbPw = if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+        # the login check uses the site database when it exists (pg_hba may let the login in there only), else postgres
+        $dbExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_database WHERE datname=$(ConvertTo-SqlLiteral $DbName);") -eq '1'
+        $probeDb = if ($dbExists) { $DbName } else { 'postgres' }
+        $resolved = Resolve-DbPassword -RoleExists $roleExists -SecretState $secState -SecretFile $secretFile -DbPasswordFile $DbPasswordFile `
+            -DbUser $DbUser -Reset ([bool]$ResetDbPassword) -Preview ([bool]$WhatIfPreference) `
+            -Probe { param($pw) $null = Invoke-PsqlSql @q -User $DbUser -Db $probeDb -Password $pw -Sql 'SELECT 1;' }
+        $pwPlan = $resolved.Plan; $dbPw = $resolved.Password
         Write-Info ("application login $DbUser : " + $(switch ($pwPlan.Action) {
             'Create' { "will be created, password $(if ($pwPlan.Source -eq 'generated') { 'random (made now, stored in secrets\db-password.txt, never shown)' } elseif ($pwPlan.Source -eq 'file') { 'from -DbPasswordFile' } else { 'the stored one' })" }
             'Keep'   { 'exists, the stored password is kept' }
@@ -253,7 +239,6 @@ try {
         }))
 
         # An existing database with data: stop the services and take the D-2 backup BEFORE anything changes.
-        $dbExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_database WHERE datname=$(ConvertTo-SqlLiteral $DbName);") -eq '1'
         $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
         if ($hasData) {
             Write-Info "database $DbName already holds data"
@@ -273,26 +258,26 @@ try {
         # Store a NEW password (a random one, or from the file) BEFORE the login is created: if a later step fails, the next run
         # finds the stored password and the login does not exist yet, so nothing is lost. For an existing login the database
         # is changed first and the file second (one short statement), so the stored password is never one the login lacks.
-        $mustStore = ($pwPlan.Action -in @('Create', 'Alter', 'Store')) -and ($pwPlan.Source -ne 'stored')
-        $storeSecret = {
-            Invoke-Act 'write secrets\db-password.txt (private ACL)' {
-                Write-Utf8NoBom $secretFile ($dbPw + "`n")
-                Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
-            }
-        }
-        if ($mustStore -and $pwPlan.Action -eq 'Create') { & $storeSecret }
-        if ($pwPlan.Action -eq 'Create') {
-            Invoke-Act "create login role $DbUser" {
-                $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
-                    -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
-            }
-        } elseif ($pwPlan.Action -eq 'Alter') {
-            Invoke-Act "set the NEW password of login role $DbUser (-ResetDbPassword)" {
-                $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
-                    -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
-            }
-        } else { Write-Info "login role $DbUser exists" }
-        if ($mustStore -and $pwPlan.Action -ne 'Create') { & $storeSecret }
+        Save-DbPassword $resolved `\
+            -StoreSecret {
+                Invoke-Act 'write secrets\db-password.txt (private ACL)' {
+                    Write-Utf8NoBom $secretFile ($dbPw + "`n")
+                    Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
+                }
+            } `\
+            -CreateRole {
+                Invoke-Act "create login role $DbUser" {
+                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `\
+                        -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
+                }
+            } `\
+            -AlterRole {
+                Invoke-Act "set the NEW password of login role $DbUser (-ResetDbPassword)" {
+                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `\
+                        -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
+                }
+            } `\
+            -Note { Write-Info "login role $DbUser exists" }
 
         # the NOLOGIN group role of the API (migration 0007 creates it if missing; docs/db-contract.md: deployment grants it to the API login)
         Invoke-Act 'ensure group role ems_app_rw exists and is granted to the login role' {
