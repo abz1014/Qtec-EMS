@@ -19,6 +19,17 @@ const DAY_MS = 86_400_000;
  */
 export const MAX_METER_DAYS = 300 * 366;
 
+/** The request is bigger than the cap: the same plain words everywhere (screen, PDF, Excel); `details.code` tells the web. */
+export const TOO_BIG_CODE = 'too_big';
+export const TOO_BIG_MESSAGE =
+  'This selection is too big for one report. Choose a shorter period or fewer areas.';
+
+export class EnergyAverageTooBigException extends BadRequestException {
+  constructor() {
+    super({ message: TOO_BIG_MESSAGE, details: { code: TOO_BIG_CODE } });
+  }
+}
+
 export const AVERAGE_TAG = 'e_act_del';
 
 export interface EnergyAverageQuery {
@@ -110,10 +121,7 @@ export class EnergyAverageService {
     if (stray !== undefined)
       throw new BadRequestException(`meter "${stray}" does not belong to site "${siteId}"`);
     const days = Math.ceil((q.to.getTime() - q.from.getTime()) / DAY_MS);
-    if (q.deviceIds.length * days > MAX_METER_DAYS)
-      throw new BadRequestException(
-        `too much for one request: ${q.deviceIds.length} meters over ${days} days is more than ${MAX_METER_DAYS.toLocaleString('en-US')} meter-days (for example 300 meters for a year); narrow the period or the meters`,
-      );
+    if (q.deviceIds.length * days > MAX_METER_DAYS) throw new EnergyAverageTooBigException();
   }
 
   private async soleSite(): Promise<string> {

@@ -19,7 +19,11 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { DataHealthService } from '../history/data-health.service';
 import { StatsService } from '../history/stats.service';
-import { EnergyAverageService } from '../hierarchy/energy-average.service';
+import {
+  EnergyAverageService,
+  EnergyAverageTooBigException,
+} from '../hierarchy/energy-average.service';
+import { ReportError } from './report.model';
 import { SettingsService } from '../settings/settings.service';
 import { TopologyService } from '../topology/topology.service';
 import {
@@ -134,19 +138,25 @@ export class ReportPortsService implements ReportDataPorts {
     q: Parameters<ReportDataPorts['energyAverage']>[0],
     signal: AbortSignal,
   ): Promise<AverageBasis> {
-    return withQuerySignal(signal, () =>
-      this.average.average(
-        {
-          siteId: q.siteId,
-          deviceIds: q.deviceIds,
-          tagKey: COST_ENERGY_TAG,
-          from: new Date(q.from),
-          to: new Date(q.to),
-          unit: q.unit,
-        },
-        q.now,
-      ),
-    );
+    return withQuerySignal(signal, async () => {
+      try {
+        return await this.average.average(
+          {
+            siteId: q.siteId,
+            deviceIds: q.deviceIds,
+            tagKey: COST_ENERGY_TAG,
+            from: new Date(q.from),
+            to: new Date(q.to),
+            unit: q.unit,
+          },
+          q.now,
+        );
+      } catch (e) {
+        // too big for one report: the plain words, a 422 like the other report refusals
+        if (e instanceof EnergyAverageTooBigException) throw new ReportError(e.message, 422);
+        throw e;
+      }
+    });
   }
 
   stats(

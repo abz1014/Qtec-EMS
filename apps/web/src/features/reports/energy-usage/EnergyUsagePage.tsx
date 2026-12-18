@@ -307,16 +307,22 @@ export function EnergyUsagePage() {
           <EmptyState
             as="h2"
             title="The report could not be generated"
-            description="The energy service did not answer. Try again in a moment."
+            description={
+              avg.tooBig && !q.isError
+                ? avg.tooBig
+                : 'The energy service did not answer. Try again in a moment.'
+            }
             action={
-              <Button
-                onClick={() => {
-                  if (q.isError) void q.refetch();
-                  avg.retry();
-                }}
-              >
-                Try again
-              </Button>
+              avg.tooBig && !q.isError ? undefined : (
+                <Button
+                  onClick={() => {
+                    if (q.isError) void q.refetch();
+                    avg.retry();
+                  }}
+                >
+                  Try again
+                </Button>
+              )
             }
           />
         </Panel>

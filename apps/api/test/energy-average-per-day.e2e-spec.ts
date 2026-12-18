@@ -319,7 +319,8 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       `siteId=s1&unit=day&from=2021-01-01T00:00:00%2B05:00&to=2026-01-01T00:00:00%2B05:00&deviceId=${many}`,
     );
     expect(big.statusCode).toBe(400);
-    expect(big.body).toContain('meter-days');
+    expect(big.body).toContain('too big for one report');
+    expect(JSON.parse(big.body).details).toEqual({ code: 'too_big' });
   });
 
   /** The hours of the best meter, by the plain way: every hour row of the window (no day shortcut). */

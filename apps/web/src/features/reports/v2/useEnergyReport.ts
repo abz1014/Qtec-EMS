@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
@@ -101,7 +101,7 @@ export function costQuery(
 
 export type EnergyReportState =
   | { state: 'loading' }
-  | { state: 'error'; retry: () => void }
+  | { state: 'error'; retry: () => void; tooBig: string | null }
   | {
       state: 'ready';
       doc: EnergyUsageReportDoc;
@@ -237,20 +237,19 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   const failed = !!run && (q.isError || avg.isError) && !doc;
   const refetch = q.refetch;
   const retryAverage = avg.retry;
+  const nodesFailed = q.isError;
+  // Stable while nothing changes, so the object below (and the view and charts built from it) is too.
+  const retry = useCallback(() => {
+    if (nodesFailed) void refetch();
+    retryAverage();
+  }, [nodesFailed, refetch, retryAverage]);
+  const tooBig = avg.tooBig;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
   return useMemo((): EnergyReportState => {
-    if (failed) {
-      return {
-        state: 'error',
-        retry: () => {
-          if (q.isError) void refetch();
-          retryAverage();
-        },
-      };
-    }
+    if (failed) return { state: 'error', retry, tooBig };
     if (!run || !doc) return { state: 'loading' };
     return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, refetch, retryAverage, q.isError]);
+  }, [run, doc, factor, cost, overlap, failed, retry, tooBig]);
 }
 
 /**

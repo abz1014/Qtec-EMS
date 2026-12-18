@@ -141,4 +141,43 @@ describe('Energy Usage report: the average call (B-1)', () => {
       before,
     );
   });
+
+  it('keeps one object while ready, however often it re-renders (the view and charts are not rebuilt)', async () => {
+    stub(() => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }));
+    const { result, rerender } = render(client());
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const first = result.current;
+    rerender();
+    rerender();
+    expect(result.current).toBe(first);
+  });
+
+  it('a request that is too big says so in plain words and offers no retry', async () => {
+    const calls = stub(() =>
+      json(
+        {
+          statusCode: 400,
+          error: 'Bad Request',
+          message:
+            'This selection is too big for one report. Choose a shorter period or fewer areas.',
+          details: { code: 'too_big' },
+        },
+        400,
+      ),
+    );
+    const { result } = render(client());
+    await waitFor(() => expect(result.current.state).toBe('error'));
+    const r = result.current;
+    if (r.state !== 'error') throw new Error('expected error');
+    expect(r.tooBig).toContain('too big for one report');
+    expect(r.tooBig).toContain('shorter period or fewer areas');
+    expect(calls.filter((u) => u.pathname.endsWith('/energy/average')).length).toBe(1);
+  });
+
+  it('any other failure has no too-big text (so the screen offers Try again)', async () => {
+    stub(() => json({ message: 'boom' }, 500));
+    const { result } = render(client());
+    await waitFor(() => expect(result.current.state).toBe('error'));
+    expect(result.current.state === 'error' && result.current.tooBig).toBe(null);
+  });
 });

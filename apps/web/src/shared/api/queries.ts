@@ -196,6 +196,9 @@ export function useProductionCalendar() {
   });
 }
 
+/** One array for every render, so what is built from the rules stays the same object. */
+const DEFAULT_RULES: CalendarRule[] = [DEFAULT_CALENDAR_RULE];
+
 /**
  * What the production day is cut with: the site's rules and zone once loaded, the built-in default (06:00, A/B/C,
  * Asia/Karachi) while loading or when the calendar cannot be read. `settled` is false only while it is loading.
@@ -203,7 +206,7 @@ export function useProductionCalendar() {
 export function useCalendarCut(): { rules: CalendarRule[]; timeZone: string; settled: boolean } {
   const q = useProductionCalendar();
   return {
-    rules: q.data?.rules ?? [DEFAULT_CALENDAR_RULE],
+    rules: q.data?.rules ?? DEFAULT_RULES,
     timeZone: q.data?.timeZone ?? SITE_TIMEZONE,
     settled: !q.isLoading,
   };

@@ -1,9 +1,19 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { AverageBasis, AverageUnit } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
-import { api } from '@/shared/api/client';
+import { api, ApiError } from '@/shared/api/client';
 import { energyRefetchMs } from '@/shared/api/queries';
+
+/**
+ * The server's refusal of a request that is too big for one report (more meters x days than the cap): the plain
+ * words it sends, or null for any other failure. Trying again cannot help, so the screens do not offer it.
+ */
+export function tooBigText(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.status !== 400) return null;
+  const d = e.body?.details as { code?: unknown } | undefined;
+  return d?.code === 'too_big' ? e.message : null;
+}
 
 /**
  * The time with data an Energy Usage average divides by (B-1), counted on the server where the hour data is (one
@@ -27,6 +37,8 @@ export function useEnergyAverage(p: {
   pending: boolean;
   /** The call failed (after its retries): nothing to show but the error. */
   isError: boolean;
+  /** Set when the request is too big for one report (no retry can help): the words to show. */
+  tooBig: string | null;
   retry: () => void;
 } {
   const ids = useMemo(() => [...new Set(p.deviceIds)].sort(), [p.deviceIds]);
@@ -58,13 +70,18 @@ export function useEnergyAverage(p: {
         signal,
       ),
     enabled: on,
+    // a refusal for size is final: no second try
+    retry: (n, e) => tooBigText(e) === null && n < 1,
     placeholderData: keepPreviousData,
     refetchInterval: energyRefetchMs(to, p.refetchMs),
   });
+  const refetch = q.refetch;
+  const retry = useCallback(() => void refetch(), [refetch]);
   return {
     basis: on ? q.data : undefined,
     pending: on && q.data === undefined && !q.isError,
     isError: on && q.isError && q.data === undefined,
-    retry: () => void q.refetch(),
+    tooBig: on && q.data === undefined ? tooBigText(q.error) : null,
+    retry,
   };
 }
