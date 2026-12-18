@@ -1,10 +1,10 @@
 # Installing and upgrading Q-Tech EMS on a Windows PC
 
-Plan item D-1 (gap G4). First part: this page and the scripts in `tools/install/`. Status of each part is in the last section.
+Plan item D-1 (gap G4), extended by plan item F-14 (part 1: random database password, no silent password change, bundled Node.js, release version, weather off, one version per install). Scripts: `tools/install/`. Status of each part is in the last section.
 
 The installer puts the whole system on one Windows PC: the database objects, the **API service** (it also serves the web app), the **collector service**, the config files and their permissions. It repairs when run again, it upgrades with a backup and a way back for the program files, and it removes the services without touching data.
 
-It does **not** install PostgreSQL, TimescaleDB or Node.js. They must be there first (it checks).
+It does **not** install PostgreSQL or TimescaleDB. They must be there first (it checks). Node.js comes inside the release (see "Bundled Node.js").
 
 ## What ends up where
 
@@ -14,6 +14,7 @@ Default install root `C:\ProgramData\QtecEMS` (the same folder `tools/dev-admin-
 |---|---|---|
 | `bin` | `collector.exe`, `apihost.exe`, `ems-cli.ps1` | everyone (read, run) |
 | `api` | the API (`dist`, production `node_modules`) | everyone (read) |
+| `node` | the bundled Node.js (`node.exe`) the API service runs on | everyone (read, run) |
 | `web` | the built web app (the API serves it) | everyone (read) |
 | `db` | `migrations` and `scripts` (backup, restore, apply-migrations) | everyone (read) |
 | `templates` | meter templates | everyone (read) |
@@ -57,10 +58,10 @@ Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program
 
 On the site PC:
 
-1. Windows 10/11 or Server with PowerShell 5.1 or newer, and an Administrator account.
+1. Windows 10/11 or Server with Windows PowerShell 5.1 (the one built into Windows; the folder-permission code is written and tested for it only, not for PowerShell 7), and an Administrator account.
 2. PostgreSQL 15 or newer (the repo targets 17) with TimescaleDB installed and `timescaledb` in `shared_preload_libraries` (see `tools/dev-admin-setup.ps1`, step TimescaleDB, for how the dev PC was set up). The PostgreSQL client tools (`psql`) must be present.
-3. Node.js 22 or newer for all users.
-4. The password of the PostgreSQL administrator (`postgres`), and a password you choose for the application login. Put each in a one-line text file in a private folder, or type them when asked (the typing is hidden). Delete the files afterwards.
+3. Node.js is **not** needed on the site PC when the release bundles it (`node\node.exe`, the default of `build-release.ps1`). A release without it needs Node.js 22 or newer for all users, or `-NodePath`.
+4. The password of the PostgreSQL administrator (`postgres`): in a one-line text file in a private folder, or typed when asked (hidden). Delete the file afterwards. The password of the application login is **made by the installer** (see "Database password"); you do not choose or type one.
 5. A release folder. On a build PC with git, Go, Node.js 22 and pnpm:
 
    ```powershell
@@ -69,6 +70,8 @@ On the site PC:
    ```
 
    The same `Set-ExecutionPolicy -Scope Process Bypass` line may be needed in the Administrator PowerShell on the site PC before `install.ps1`. It changes nothing outside that window.
+
+   The build PC needs a stand-alone `node.exe` of the major version in `.nvmrc` (the one on PATH, or `-NodeExe <path>`): it is copied into the release and its exact version is written to `VERSION.json` (`bundledNode`). The release version is taken from the git tag (`git describe --tags`), so **tag the release first**; the same text is written into the API's `package.json`, so `/api/v1/health` shows it.
 
    Copy that folder to the site PC (USB or share). It contains `VERSION.json` and `SHA256SUMS`; the installer refuses a folder that is incomplete or changed.
 6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
@@ -88,12 +91,12 @@ Open PowerShell **as Administrator** in the release folder.
 
    ```powershell
    .\install\install.ps1 -DbName <database-name> -CollectorConfig C:\secure\site.yaml `
-       -AdminPasswordFile C:\secure\pgadmin.txt -DbPasswordFile C:\secure\emsapp.txt
+       -AdminPasswordFile C:\secure\pgadmin.txt
    ```
 
-   Leave out the two `-...PasswordFile` options to be asked. If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
+   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it is not checked for strength.) If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
 
-   What it does, in order: checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
+   What it does, in order: refuses when another version is installed (see "One version per install") → checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, decides what happens to the application login's password (and refuses before anything is stopped when it would change one silently), creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
 
 3. Create the first administrator (asks for the password, hidden):
 
@@ -102,6 +105,30 @@ Open PowerShell **as Administrator** in the release folder.
    ```
 
 4. Open `http://127.0.0.1:3000/` on that PC and sign in.
+
+### Database password
+
+The installer makes a strong random password (32 letters and digits, from the operating system's random number generator) for the application login (`ems`). It is written once to `secrets\db-password.txt` (SYSTEM and Administrators only) and is **never** shown, logged, put on a command line or written into the repo. Both services read it from that file. If you need it for another tool, read the file as Administrator.
+
+The installer never changes the password of a database login that already exists unless you pass `-ResetDbPassword`, because other tools may use that login:
+
+| Situation | Result |
+|---|---|
+| Login does not exist | Created with the file password (`-DbPasswordFile`), else the stored one, else a random one. |
+| Login exists, password stored | Kept. A different password in `-DbPasswordFile` is refused. |
+| Login exists, nothing stored, `-DbPasswordFile` holds its current password | Stored as it is (the installer checks that it logs in to the site database, or to `postgres` when that does not exist yet; if `pg_hba.conf` blocks the check the message says it could not be verified); the database is not changed. |
+| Login exists, nothing stored, no working password | Refused. |
+| `-ResetDbPassword` | A new password (from `-DbPasswordFile`, else random) is set on the existing login and stored. Every other tool that uses the login must get the new password. |
+
+A refusal happens before any service is stopped or any backup is taken, and changes nothing in the database.
+
+### One version per install
+
+`install.ps1` refuses to put a different version over an existing one (it compares `VERSION.json`) and points to `upgrade.ps1`, which takes a backup first. Running `install.ps1` again with the **same** version is a repair, as before.
+
+### Bundled Node.js
+
+A release made by `build-release.ps1` contains `node\node.exe`. `install.ps1` copies it to `<install root>\node` and registers the API service with that copy; nothing needs to be installed on the PC. `-NodePath` overrides this. `upgrade.ps1` replaces the `node` folder together with `bin`, `api`, `web` and `db` (the old one goes to `previous\<time>`, so the way back works for it too). If the API service is still registered with another `node.exe` (an install made before the release bundled Node.js), the upgrade says so and keeps it; run `install.ps1` of that release to switch.
 
 ### Check it by hand
 
@@ -115,15 +142,15 @@ sc.exe qfailure QtechEmsApi                          # restart after 10 s
 
 ### Running it again (repair)
 
-The same command can be run again at any time. It keeps what is right and fixes what differs: missing folders, permissions (`-RepairAcl` for all), changed program files, a service registered with another command line, a stopped service. `config\api.env` and the stored password are kept unless you pass a new `-DbPasswordFile`; to regenerate `api.env`, delete it and run again. If the collector config changed, pass `-CollectorConfig` again.
+The same command can be run again at any time. It keeps what is right and fixes what differs: missing folders, permissions (`-RepairAcl` for all), changed program files, a service registered with another command line, a stopped service. `config\api.env` and the stored password are kept (a different password in `-DbPasswordFile` is refused unless you also pass `-ResetDbPassword`); to regenerate `api.env`, delete it and run again. If the collector config changed, pass `-CollectorConfig` again.
 
 ### API settings
 
-`config\api.env` is plain `KEY=VALUE` lines. The installer writes `DATABASE_URL` (no password), `API_PORT` and `WEB_DIST`. Everything else is the API default: it listens on `127.0.0.1` only, sign-in required. To change something, edit the file as Administrator and restart: `Restart-Service QtechEmsApi`. The keys are in `apps/api/src/config.ts` (for example `API_HOST`, `API_ALLOW_REMOTE`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `TLS_OFFLOAD`, `TRUST_PROXY`, `LIVE_URL`). Opening the web app from other PCs needs `API_HOST`, `API_ALLOW_REMOTE=1` and TLS (or a TLS proxy): the installer does not do this for you.
+`config\api.env` is plain `KEY=VALUE` lines. The installer writes `DATABASE_URL` (no password), `API_PORT`, `WEB_DIST` and `WEATHER_ENABLED=0` (weather is off by default because plant PCs usually have no internet; turn it on with `-ApiSettings @{ WEATHER_ENABLED = '1' }` on a first install, or edit the file: an existing `api.env` is never rewritten). Everything else is the API default: it listens on `127.0.0.1` only, sign-in required. To change something, edit the file as Administrator and restart: `Restart-Service QtechEmsApi`. The keys are in `apps/api/src/config.ts` (for example `API_HOST`, `API_ALLOW_REMOTE`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `TLS_OFFLOAD`, `TRUST_PROXY`, `LIVE_URL`). Opening the web app from other PCs needs `API_HOST`, `API_ALLOW_REMOTE=1` and TLS (or a TLS proxy): the installer does not do this for you.
 
 ### Nightly backup
 
-The installer does not schedule the backup. After the install, run the D-2 task installer once (see [../backup-restore.md](../backup-restore.md)):
+The installer does not schedule the backup yet (F-14 part 2, see the last section). After the install, run the D-2 task installer once (see [../backup-restore.md](../backup-restore.md)):
 
 ```powershell
 C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db-user>@127.0.0.1:5432/<database-name> `
@@ -148,7 +175,7 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
 ```powershell
 .\install\uninstall.ps1 -WhatIf
 .\install\uninstall.ps1                       # removes only the two services; every file and the database stay
-.\install\uninstall.ps1 -RemoveProgramFiles   # also bin, api, web, db, previous
+.\install\uninstall.ps1 -RemoveProgramFiles   # also bin, api, web, db, node, previous and VERSION.json
 .\install\uninstall.ps1 -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS   # also config, secrets, buffer, templates, logs
 ```
 
@@ -158,7 +185,9 @@ The database and the nightly backup task are never removed by the script. To rem
 
 | Message | Meaning and fix |
 |---|---|
-| `node.exe (Node.js 22 or newer) not found` | Install Node.js 22 LTS for all users, or pass `-NodePath`. |
+| `node.exe (Node.js 22 or newer) not found` | The release has no bundled Node.js: use a release made by the current `build-release.ps1`, install Node.js 22 LTS for all users, or pass `-NodePath`. |
+| `install.ps1 does not put a different version over an existing one` | Another version is installed. Use `upgrade.ps1` (it takes a backup). |
+| `refusing to change the database login` | The login exists and the password would change or is not known. Read the message; `-ResetDbPassword` sets a new one on purpose. |
 | `TimescaleDB extension is not installed` / `not in shared_preload_libraries` | Install or enable TimescaleDB for your PostgreSQL version; the installer does not do it. |
 | `TCP port ... is already used` | Another program uses the API port; pass another `-ApiPort`. |
 | `release folder is incomplete or changed` | The copy is damaged. Copy the release again. |
@@ -166,6 +195,12 @@ The database and the nightly backup task are never removed by the script. To rem
 | API does not become healthy | `Get-Content ...\logs\api.log -Tail 50`, and the Windows Event Log (source `QtechEmsApi`). The health answer is 503 when the database is down. See [../runbooks/database-down.md](../runbooks/database-down.md). |
 | Collector problems | [../runbooks/collector-wont-start.md](../runbooks/collector-wont-start.md). |
 
-## What this first part does not do
+## What is not done yet
 
-See the pull request for the list of what waits for the owner and what is left for the next part. In short: no IIS, no TLS certificate or remote access set-up, no custom service account, no installing of PostgreSQL, TimescaleDB or Node.js, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service. Open questions for the owner (one login or separate logins for migrations, API and collector; default retention numbers; install refusing a different release) are listed in the pull request.
+Left for later parts of F-14 (see the pull request for why each waits):
+
+- HTTPS on the LAN (answers 160, 189): needs a reverse proxy, a new dependency the owner must confirm first.
+- Registering the services for the Windows pre-shutdown notice (answer 166): the service library in use cannot do it; needs a change of the service code.
+- Scheduling the nightly backup from the installer, under a dedicated low-privilege account, with the NAS folder `\\nas\qtec-ems\<site>\<server>\` (answers 158, 207, 6, 188): how that account reads the database password is not settled.
+
+Also not done: no IIS, no custom service account, no installing of PostgreSQL or TimescaleDB, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service on a clean PC.

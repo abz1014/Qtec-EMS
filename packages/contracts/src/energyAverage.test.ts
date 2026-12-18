@@ -21,7 +21,7 @@ const k = (s: string) => Date.parse(`${s}:00+05:00`);
 const DEFAULT: CalendarCut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: KHI };
 
 /** A meter that has data (full hours) in the given [from, to) Karachi ranges. */
-const meter = (ranges: [string, string][]): MeterHours => {
+const meter = (ranges: [string, string][]): Map<number, HourCell> => {
   const m = new Map<number, HourCell>();
   for (const [a, b] of ranges)
     for (let h = k(a); h < k(b); h += HOUR) m.set(h, { value: 1, minutes: 60 });

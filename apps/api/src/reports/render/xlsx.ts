@@ -1,6 +1,6 @@
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
-import { pktText } from './format';
+import { decimalsFor, headerDecimals, pktText } from './format';
 import {
   YIELD_EVERY_ROWS,
   throwIfAborted,
@@ -25,8 +25,16 @@ const GREEN_LIGHT = 'FFE6F1E7';
  * Number format of one cell, like the web table's `cellText`: no decimals for a whole number, three below 10,
  * one above. A column whose header says (PKR) shows no decimals; a share column or (%) shows one.
  */
-export function numberFormat(header: string, isShare: boolean, v: number): string {
-  if (isShare || /%/.test(header)) return '#,##0.0';
+export function numberFormat(
+  header: string,
+  isShare: boolean,
+  v: number,
+  rowDp: number | null = null,
+): string {
+  if (isShare) return '#,##0.0';
+  const dp = rowDp ?? headerDecimals(header); // fixed decimals for a known unit (owner answer 12)
+  if (dp !== null) return dp === 0 ? '#,##0' : `#,##0.${'0'.repeat(dp)}`;
+  if (/%/.test(header)) return '#,##0.0';
   if (/\((PKR|Rs|USD)\)/i.test(header)) return '#,##0';
   if (Number.isInteger(v)) return '#,##0';
   return Math.abs(v) < 10 ? '#,##0.000' : '#,##0.0';
@@ -144,7 +152,12 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
           if (val === null) return; // empty cell, never 0
           const c = put(r, i + 1, val);
           if (typeof val === 'number')
-            c.numFmt = numberFormat(t.headers[i] ?? '', i === t.shareCol, val);
+            c.numFmt = numberFormat(
+              t.headers[i] ?? '',
+              i === t.shareCol,
+              val,
+              decimalsFor(t.headers, cells, i),
+            );
           if (bold) {
             c.font = { bold: true };
             c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN_LIGHT } };
