@@ -4,9 +4,10 @@ import {
   safeParseDashboardDoc,
   type DashboardDoc,
   type GadgetDoc,
+  type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
-import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { GadgetCard, GadgetGrid, PeriodCutContext, usePeriodCutContext } from '@/design/gadget';
 import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
@@ -34,8 +35,9 @@ export function fillSubtitle(
   period: PeriodPreset | null,
   rangeText: string,
   now: number,
+  cut?: PeriodCut | null,
 ): string {
-  const r = period ? resolvePeriod(period, now) : null;
+  const r = period ? resolvePeriod(period, now, 'none', cut ?? undefined) : null;
   return subtitle
     .replaceAll('{range}', rangeText)
     .replaceAll('{start}', r ? hhmm(r.current.from) : '')
@@ -89,6 +91,7 @@ function GadgetCell({
   onEdit?: (g: GadgetDoc) => void;
   editDisabledReason?: string;
 }) {
+  const calendar = usePeriodCutContext();
   const initial = g.period ?? g.periods?.[0] ?? null;
   const [period, setPeriod] = useState<PeriodPreset | null>(initial);
   // A saved change of the document's default period (after an edit) resets the view choice.
@@ -97,54 +100,59 @@ function GadgetCell({
   // A gadget with a period but no picker still shows its range line (the mockup does); weather has none.
   const showRange = g.type !== 'weather';
   const def = getV2Gadget(g.type);
+  // only the cards that read production days show them: the cost and demand gadgets stay on midnight dates
+  const cut = def?.midnightPeriods ? null : calendar;
   // Preview badge of the cost gadgets while the tariff is unset (a document badge wins).
   const tariffBadge = useTariffPreviewBadge(!!def?.previewWhenTariffUnset && !g.badge);
   const badge = g.badge ?? tariffBadge;
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
   return (
-    <GadgetCard
-      title={g.title}
-      {...(badge ? { badge } : {})}
-      // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
-      {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
-      {...(sub
-        ? {
-            subtitle: (range: string) =>
-              fillSubtitle(
-                sub,
-                period,
-                // a gadget without a period list has no card period: the range comes from its doc period
-                range || (period ? periodRangeText(period, now ?? Date.now()) : ''),
-                now ?? Date.now(),
-              ),
-          }
-        : {})}
-      periods={g.periods ?? []}
-      {...((hasPeriods || showRange) && period ? { period } : {})}
-      {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
-      {...(g.trendId ? { trendId: g.trendId } : {})}
-      {...(now != null ? { now } : {})}
-      {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
-      {...(editDisabledReason ? { editDisabledReason } : {})}
-      {...(def?.toCsv
-        ? {
-            toCsv: (p: PeriodPreset | null) =>
-              def.toCsv!({ doc: g, period: p, sources: sources() }),
-          }
-        : {})}
-      {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
-    >
-      {(p, info) => (
-        <Body
-          g={g}
-          period={p}
-          maximized={info.maximized}
-          hierarchy={hierarchy}
-          hierarchyState={hierarchyState}
-        />
-      )}
-    </GadgetCard>
+    <PeriodCutContext.Provider value={cut}>
+      <GadgetCard
+        title={g.title}
+        {...(badge ? { badge } : {})}
+        // a doc subtitle that already names the time zone must not get " (Pakistan Time)" appended again
+        {...(sub?.includes('Pakistan Time') ? { subtitleTz: false } : {})}
+        {...(sub
+          ? {
+              subtitle: (range: string) =>
+                fillSubtitle(
+                  sub,
+                  period,
+                  // a gadget without a period list has no card period: the range comes from its doc period
+                  range || (period ? periodRangeText(period, now ?? Date.now(), cut) : ''),
+                  now ?? Date.now(),
+                  cut,
+                ),
+            }
+          : {})}
+        periods={g.periods ?? []}
+        {...((hasPeriods || showRange) && period ? { period } : {})}
+        {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
+        {...(g.trendId ? { trendId: g.trendId } : {})}
+        {...(now != null ? { now } : {})}
+        {...(onEdit ? { onEdit: () => onEdit(g) } : {})}
+        {...(editDisabledReason ? { editDisabledReason } : {})}
+        {...(def?.toCsv
+          ? {
+              toCsv: (p: PeriodPreset | null) =>
+                def.toCsv!({ doc: g, period: p, sources: sources() }),
+            }
+          : {})}
+        {...(def?.detail ? { detail: def.detail({ doc: g, period, sources: sources() }) } : {})}
+      >
+        {(p, info) => (
+          <Body
+            g={g}
+            period={p}
+            maximized={info.maximized}
+            hierarchy={hierarchy}
+            hierarchyState={hierarchyState}
+          />
+        )}
+      </GadgetCard>
+    </PeriodCutContext.Provider>
   );
 }
 

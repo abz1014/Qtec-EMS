@@ -48,13 +48,15 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
       const series: EnergyBucket[] = [];
       const lastSeen = lastSeenMs(dev.unit_id, now);
       for (let t = floorTo(from, grain); t < to && t <= now; t = nextOf(t, grain)) {
-        const end = nextOf(t, grain);
-        const expected = (end - t) / 60_000;
+        // like the database: a bucket only holds the part of its day or month that lies inside the asked window
+        const lo = Math.max(t, from);
+        const end = Math.min(nextOf(t, grain), to);
+        const expected = (end - lo) / 60_000;
         if (t > lastSeen) continue;
-        const minutes = Math.round((Math.min(end, lastSeen, now) - t) / 60_000);
+        const minutes = Math.max(0, Math.round((Math.min(end, lastSeen, now) - lo) / 60_000));
         const react = key === 'e_react_del';
         const wh = Math.round(
-          energyWh(dev.unit_id, t, end, now, react ? reactiveRatio : undefined) *
+          energyWh(dev.unit_id, lo, end, now, react ? reactiveRatio : undefined) *
             (react ? 1 : scale),
         );
         const seed = Math.floor(t / HOUR) + dev.unit_id * 1000;

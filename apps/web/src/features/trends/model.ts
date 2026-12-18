@@ -1,3 +1,4 @@
+import { resolvePeriod, type PeriodCut } from '@qtech-ems/contracts';
 import type { Trend, TrendPoint } from '@/shared/api/types';
 import { startOfSiteDay, toSiteIso } from '@/features/energy/model';
 import type { QuantityKey } from './link';
@@ -119,9 +120,18 @@ export interface TimeRange {
 }
 
 /** Range of a preset window at `now` (epoch ms). `custom` has its own range. */
-export function windowRange(key: Exclude<WindowKey, 'custom'>, now: number): TimeRange {
+export function windowRange(
+  key: Exclude<WindowKey, 'custom'>,
+  now: number,
+  cut?: PeriodCut,
+): TimeRange {
   const dur = ROLLING[key];
   if (dur) return { from: now - dur, to: now };
+  // today and yesterday are cut on the production day of the site (F-1b)
+  if (cut && (key === 'today' || key === 'yesterday')) {
+    const r = resolvePeriod(key, now, 'none', cut).current;
+    return key === 'today' ? { from: r.from, to: now } : { from: r.from, to: r.to };
+  }
   const today = startOfSiteDay(now);
   return key === 'today' ? { from: today, to: now } : { from: today - DAY, to: today };
 }

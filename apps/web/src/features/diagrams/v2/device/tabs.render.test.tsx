@@ -18,6 +18,8 @@ vi.mock('@/design/charts/presets', () => ({ PresetChart: () => <div data-testid=
 vi.mock('@/shared/hierarchy', () => ({ useHierarchy: () => ({ data: { siteId: 's' } }) }));
 vi.mock('@/shared/api/queries', () => ({
   useAlarmHistory: () => h.history,
+  usePeriodCut: () => ({ rules: [], timeZone: 'Asia/Karachi' }),
+  useTodayLabel: () => 'Today (since 06:00)',
   useSiteSettings: () => ({ data: h.mdi === null ? undefined : { contractMdiKw: h.mdi } }),
 }));
 vi.mock('./hooks', () => ({

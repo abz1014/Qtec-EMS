@@ -7,6 +7,7 @@ export function register(): void {
   registerV2Gadget({
     type: 'demand_mdi',
     Body: DemandMdiBody,
+    midnightPeriods: true,
   });
   registerV2Gadget({
     type: 'energy_pf_combo',

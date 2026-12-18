@@ -77,7 +77,7 @@ function useBucketStats(
 
 /** Peak demand per day or month with its time and the contract MDI as a limit line (mockup `bar` / `groupedBar`). */
 export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
-  const period = useResolvedPeriod(doc, preset, 'last_30d');
+  const period = useResolvedPeriod(doc, preset, 'last_30d', false);
   const now = period.now;
   const { query: devicesQ, devices } = useSourceDevices({
     deviceIds: sources.deviceIds,

@@ -3,6 +3,7 @@ import {
   resolvePeriod,
   toSiteIsoMs,
   type HierarchyResponse,
+  type PeriodCut,
   type PeriodPreset,
   type TrendDoc,
 } from '@qtech-ems/contracts';
@@ -36,13 +37,14 @@ export function savedRange(
   period: TrendDoc['period'],
   now: number,
   win: { from: number; to: number } | null,
+  cut?: PeriodCut,
 ): TrendRange {
   if (BUILDER_PERIODS.includes(period as TrendPeriodId) && (period !== 'window' || win))
-    return trendRange(period as TrendPeriodId, now, win);
+    return trendRange(period as TrendPeriodId, now, win, cut);
   const preset: PeriodPreset = (PERIOD_PRESETS as readonly string[]).includes(period)
     ? (period as PeriodPreset)
     : 'last_24h';
-  const p = resolvePeriod(preset, now).current;
+  const p = resolvePeriod(preset, now, 'none', cut).current;
   const to = Math.min(p.to, hourCeil(now));
   const live = now >= p.from && now < p.to;
   return { id: 'window', from: p.from, to, live, shownTo: live ? now : to };

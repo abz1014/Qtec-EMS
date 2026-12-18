@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
-import { useAlarmListPoll } from '@/shared/api/queries';
+import { useAlarmListPoll, usePeriodCut } from '@/shared/api/queries';
 import { refreshQueries, useAlarmStore } from '@/shared/alarms';
 import { useActiveSite } from '@/shared/site';
 import { useTopology } from '@/features/diagrams/v2/comms/api';
@@ -25,7 +25,9 @@ export function useAlarmList(
   const poll = useAlarmListPoll();
   const sseUp = useAlarmStore((s) => s.sseUp);
   const refetchInterval = listRefetchInterval(page.id, sseUp, poll);
-  const q = buildListQuery(page, toolbar, now);
+  // only the history page has calendar periods (this week, this month)
+  const cut = usePeriodCut(page.id === 'history');
+  const q = buildListQuery(page, toolbar, now, undefined, cut);
   // `from` moves every render; round it to the minute so the key (and the cache) is stable.
   const key = { ...q, ...(q.from ? { from: String(q.from).slice(0, 16) } : {}) };
   return useInfiniteQuery({
@@ -33,7 +35,8 @@ export function useAlarmList(
     initialPageParam: undefined as string | undefined,
     // No abort signal on purpose: leaving the page (Save view opens the stored view on its own route) would abort
     // the request in flight and show as a failed request. It finishes into the cache instead (X3Q-P3-04).
-    queryFn: ({ pageParam }) => alarmsV2Api.list(buildListQuery(page, toolbar, now, pageParam)),
+    queryFn: ({ pageParam }) =>
+      alarmsV2Api.list(buildListQuery(page, toolbar, now, pageParam, cut)),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval,
     enabled,

@@ -120,7 +120,7 @@ export function DayCostView({
   fallback,
   stacked,
 }: ViewProps & { stacked: boolean }) {
-  const period = useResolvedPeriod(doc, preset, fallback);
+  const period = useResolvedPeriod(doc, preset, fallback, false);
   const { target, ids, failed } = useCostTarget(doc, sources);
   const grain = period.grain === 'month' ? 'month' : 'day';
   const q = useCost({
@@ -221,7 +221,7 @@ export function DayCostView({
 
 /** The four components of the period total as a pie (mockup `pie`). Also the Plant Summary breakdown. */
 export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps) {
-  const period = useResolvedPeriod(doc, preset, fallback);
+  const period = useResolvedPeriod(doc, preset, fallback, false);
   const { target, ids, failed } = useCostTarget(doc, sources);
   const q = useCost({
     nodeIds: ids,
@@ -281,7 +281,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
  * charge, and the unmetered remainder (mockup `areaCosts`). One `GET /cost` per area.
  */
 export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
-  const period = useResolvedPeriod(doc, preset, fallback);
+  const period = useResolvedPeriod(doc, preset, fallback, false);
   const { h, target, ids, failed } = useCostTarget(doc, sources);
   const areas = useMemo(() => (h.data ? areaNodes(h.data, ids) : []), [h.data, ids]);
   const ready = target.state === 'ready';

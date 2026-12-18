@@ -1,4 +1,4 @@
-import { bucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import {
   NO_SOURCES,
@@ -28,9 +28,7 @@ export function useRankingDetail(d: DetailCtx): DetailResult {
     { from: toSiteIso(period.current.from), to: toSiteIso(period.current.to) },
     period.grain,
   );
-  const prevBuckets = period.previous
-    ? bucketStarts(period.previous.from, period.previous.to, period.grain)
-    : null;
+  const prevBuckets = period.previous ? periodBucketStarts(period, period.previous) : null;
   const prevEnergy = useGadgetEnergy(
     ids,
     ctx.measurement,

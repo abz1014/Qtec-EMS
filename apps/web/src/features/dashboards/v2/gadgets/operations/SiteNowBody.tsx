@@ -1,8 +1,12 @@
 import { useMemo } from 'react';
 import {
+  addLabelDays,
   buildCoverage,
   isIncomplete,
-  startOfSiteDay,
+  periodNeedsSubHourData,
+  productionDayAt,
+  productionDayByLabel,
+  todayLabel,
   toSiteIso,
   unallocatedNote,
   unallocatedOfEnergy,
@@ -12,12 +16,12 @@ import {
 import { CoverageNote } from '@/shared/ui';
 import { NO_SOURCES, useGadgetEnergy } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
-import { useSiteSettings } from '@/shared/api/queries';
+import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
-import { DAY, dayHours, mdiGauge, peakDemand, pfOfEnergy, proratedTotal } from './model';
+import { dayHours, mdiGauge, peakDemand, pfOfEnergy, proratedTotal } from './model';
 import {
   OpsState,
   foldState,
@@ -28,6 +32,8 @@ import {
   useTrendBatch,
 } from './shared';
 import './operations.css';
+
+const HOUR = 3_600_000;
 
 const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString('en-GB', {
@@ -48,23 +54,41 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
   const live = useLiveOverview(5_000);
   const { names } = useDeviceNames();
 
-  const day = startOfSiteDay(now);
-  const iso = (from: number) => ({ from: toSiteIso(from), to: toSiteIso(from + DAY) });
-  const today = useGadgetEnergy(ids, 'e_act_del', iso(day), 'hour');
-  const yesterday = useGadgetEnergy(ids, 'e_act_del', iso(day - DAY), 'hour');
-  const react = useGadgetEnergy(ids, 'e_react_del', iso(day), 'hour');
+  // F-1b: "today" is the production day of the site (06:00 to 06:00 by default); yesterday is the previous
+  // production day, compared up to the same time since its start (owner answers 1, 78)
+  const { rules, timeZone, settled } = useCalendarCut();
+  const cut = useMemo(() => ({ rules, timeZone }), [rules, timeZone]);
+  const today0 = productionDayAt(cut.rules, cut.timeZone, now);
+  const prev0 = productionDayByLabel(cut.rules, cut.timeZone, addLabelDays(today0.label, -1));
+  const day = today0.start;
+  const prevStart = prev0.start;
+  const dayLen = Math.round((today0.end - today0.start) / HOUR);
+  const prevLen = Math.round((prev0.end - prev0.start) / HOUR);
+  // a day that does not start on a whole hour cannot be built from the hourly rollups: no figure (F-1a rule)
+  // (and nothing is asked until the calendar is known, so a site with another day start never sees 06:00 figures)
+  const noFigure = !settled || periodNeedsSubHourData(cut, prev0.start, today0.end);
+  const since = todayLabel(today0.dayStart).replace('Today ', '');
+  const iso = (from: number, to: number) => ({ from: toSiteIso(from), to: toSiteIso(to) });
+  const today = useGadgetEnergy(ids, 'e_act_del', noFigure ? null : iso(day, today0.end), 'hour');
+  const yesterday = useGadgetEnergy(
+    ids,
+    'e_act_del',
+    noFigure ? null : iso(prevStart, prev0.end),
+    'hour',
+  );
+  const react = useGadgetEnergy(ids, 'e_react_del', noFigure ? null : iso(day, today0.end), 'hour');
   const demand = useTrendBatch(
     ids.map((deviceId) => ({ deviceId, tagKey: 'p_total' })),
-    ids.length ? { from: day, to: Math.min(now, day + DAY) } : null,
+    ids.length ? { from: day, to: Math.min(now, today0.end) } : null,
     { maxPoints: 1500, refetchMs: 60_000 },
   );
 
   const model = useMemo(() => {
-    const hours = dayHours(day);
-    const sumOf = (e: Energy | undefined, start: number) =>
+    const hours = dayHours(day, dayLen);
+    const sumOf = (e: Energy | undefined, start: number, n: number) =>
       sumBuckets(
-        ids.map((id) => alignEnergy(e, id, dayHours(start))),
-        24,
+        ids.map((id) => alignEnergy(e, id, dayHours(start, n))),
+        n,
       );
     // OD-11: only the meters that have energy today are added up (the same method as yesterday and kvarh);
     // the ones without are named in a note
@@ -77,7 +101,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     const kwh = totalOf(
       sumBuckets(
         withEnergy.map((id) => alignEnergy(today.data, id, hours)),
-        24,
+        dayLen,
       ),
     );
     // the share of today each meter has data for (owner answers 18, 19) and the reason, both from the API: it
@@ -94,8 +118,13 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     );
     const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);
-    const kvarh = totalOf(sumOf(react.data, day));
-    const ey = proratedTotal(sumOf(yesterday.data, day - DAY), day - DAY, now - DAY);
+    const kvarh = totalOf(sumOf(react.data, day, dayLen));
+    // yesterday up to the same time since the day start
+    const ey = proratedTotal(
+      sumOf(yesterday.data, prevStart, prevLen),
+      prevStart,
+      prevStart + (now - day),
+    );
     // live power: the meters that report are added up; the ones that do not are named in a note (OD-11)
     const reading = (id: string, key: string) => {
       const d = live.data?.devices.find((x) => x.id === id);
@@ -130,6 +159,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     const peak = peakDemand(
       (demand.data?.series ?? []).filter((s) => !s.error).map((s) => s.points),
       day,
+      dayLen,
     );
     return {
       hours,
@@ -143,7 +173,20 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       peak,
       pfAvg: pfOfEnergy(kwh, kvarh),
     };
-  }, [today.data, yesterday.data, react.data, demand.data, live.data, ids, day, now, names]);
+  }, [
+    today.data,
+    yesterday.data,
+    react.data,
+    demand.data,
+    live.data,
+    ids,
+    day,
+    dayLen,
+    prevStart,
+    prevLen,
+    now,
+    names,
+  ]);
 
   const mdi = settings.data?.contractMdiKw ?? null;
   const peakPct = model.peak && mdi ? (100 * model.peak.v) / mdi : null;
@@ -155,7 +198,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           headers: ['Measure', 'Value', 'Unit'],
           rows: [
             ['Live demand', model.kw === null ? null : +model.kw.toFixed(1), 'kW'],
-            ['Energy today', model.kwh === null ? null : Math.round(model.kwh), 'kWh'],
+            [`Energy today ${since}`, model.kwh === null ? null : Math.round(model.kwh), 'kWh'],
             ...(model.unalloc > 0
               ? [['Unallocated energy (gaps over 7 days)', Math.round(model.unalloc), 'kWh']]
               : []),
@@ -169,7 +212,9 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       : null,
   );
 
-  const state = foldState([settings, today]);
+  const state = settled
+    ? foldState(noFigure ? [settings] : [settings, today])
+    : { kind: 'loading' as const };
   if (hier.query.isError)
     return (
       <OpsState
@@ -199,7 +244,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         </div>
       </div>
       <div className="op-tile">
-        <div className="op-tl">Energy today</div>
+        <div className="op-tl">Energy today {since}</div>
         <div className="op-tv">
           {fmtNumber(model.kwh, 0)} <small>kWh</small>
         </div>
@@ -207,7 +252,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           <CoverageNote coverage={model.coverage} className="op-cov" />
           {delta === null
             ? 'No yesterday figure to compare'
-            : `${delta >= 0 ? '+' : ''}${fmtNumber(delta, 1)} % vs yesterday at the same time`}
+            : `${delta >= 0 ? '+' : ''}${fmtNumber(delta, 1)} % vs yesterday ${since} at the same time`}
           {model.unalloc > 0 && <div>{unallocatedNote(model.unalloc, 'kWh')}</div>}
         </div>
       </div>

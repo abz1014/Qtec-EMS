@@ -4,6 +4,7 @@ import {
   startOfSiteDay,
   type AlarmListQuery,
   type AlarmView,
+  type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { fmtNumber } from '@/shared/lib/format';
@@ -338,7 +339,7 @@ export const ALL_AVAILABLE_FROM = '1970-01-01T00:00:00.000Z';
  * Start of a history period in epoch ms (null = all). The rolling ones count back from `now` like the
  * mockup; the calendar ones use `periods.ts` (weeks start Monday, site time).
  */
-export function historyFrom(id: HistoryPeriodId, now: number): number | null {
+export function historyFrom(id: HistoryPeriodId, now: number, cut?: PeriodCut): number | null {
   switch (id) {
     case 'last_24h':
       return now - DAY;
@@ -348,7 +349,8 @@ export function historyFrom(id: HistoryPeriodId, now: number): number | null {
       return now - 30 * DAY;
     case 'this_week':
     case 'this_month':
-      return resolvePeriod(id satisfies PeriodPreset, now).current.from;
+      // this week and this month are cut on the production day of the site (F-1b)
+      return resolvePeriod(id satisfies PeriodPreset, now, 'none', cut).current.from;
     case 'all':
       return null;
   }
@@ -386,6 +388,7 @@ export function buildListQuery(
   t: ToolbarState,
   now: number,
   cursor?: string,
+  cut?: PeriodCut,
 ): Partial<Record<keyof AlarmListQuery, string | number>> {
   const q: Partial<Record<keyof AlarmListQuery, string | number>> = {
     view: page.apiView ?? 'recent',
@@ -399,7 +402,7 @@ export function buildListQuery(
   if (t.deviceIds.length) q.deviceId = t.deviceIds.join(',');
   if (t.shelvedOnly) q.shelved = 'only';
   if (page.id === 'history') {
-    const from = historyFrom(t.period, now);
+    const from = historyFrom(t.period, now, cut);
     q.from = from === null ? ALL_AVAILABLE_FROM : new Date(from).toISOString();
   }
   if (page.id === 'priority') q.from = new Date(now - 30 * DAY).toISOString();

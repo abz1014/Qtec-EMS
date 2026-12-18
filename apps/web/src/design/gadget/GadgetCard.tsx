@@ -6,6 +6,7 @@ import { downloadCsv, toCsv as csvText } from '@/features/dashboards/gadgets/csv
 import { GadgetIcon } from './icons';
 import { MaximizeOverlay, type GadgetCsv } from './MaximizeOverlay';
 import { PeriodSelect } from './PeriodSelect';
+import { usePeriodCutContext } from './periodCut';
 import { periodSubtitle } from './periodText';
 import { GadgetCsvContext } from './useGadgetCsv';
 
@@ -80,7 +81,8 @@ export function GadgetCard(props: GadgetCardProps) {
     [onPeriodChange],
   );
 
-  const range = period ? periodSubtitle(period, now ?? Date.now(), subtitleTz) : '';
+  const cut = usePeriodCutContext();
+  const range = period ? periodSubtitle(period, now ?? Date.now(), subtitleTz, cut) : '';
   const sub =
     typeof subtitle === 'function'
       ? subtitle(range)

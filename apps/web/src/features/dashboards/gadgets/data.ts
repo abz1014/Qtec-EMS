@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import { useDevices, useEnergy } from '@/shared/api/queries';
+import { startsProductionDay } from '@qtech-ems/contracts';
+import { useDevices, usePeriodCut } from '@/shared/api/queries';
+import { useEnergy } from '@/shared/api/energyQueries';
 import type { Device } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import type { GadgetContext, GadgetResult } from './types';
@@ -46,12 +48,18 @@ export function useGadgetEnergy(
   range: { from: string; to: string } | null,
   grain: 'hour' | 'day' | 'month',
 ) {
+  const cut = usePeriodCut();
+  // The range comes from a period preset. A day-grain range that starts on a production day start is cut on the
+  // production day (F-1b), so its day buckets are production days; any other range keeps midnight days.
+  // The hour grain and the guard for a half-hour day start use the same rule, so every grain is passed the cut.
+  const production = range !== null && startsProductionDay(cut, Date.parse(range.from));
   return useEnergy({
     deviceIds: range ? ids : [],
     tagKey,
     from: range?.from ?? '',
     to: range?.to ?? '',
     grain,
+    cut: production ? cut : null,
   });
 }
 

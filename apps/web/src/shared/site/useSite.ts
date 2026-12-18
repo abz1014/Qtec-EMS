@@ -29,10 +29,11 @@ function choose(id: string) {
 export const sitesKey = ['sites'] as const;
 
 /** GET /sites, cached for the session. */
-export function useSites() {
+export function useSites(enabled = true) {
   return useQuery({
     queryKey: sitesKey,
     queryFn: ({ signal }) => api.sites(signal),
+    enabled,
     staleTime: 5 * 60_000,
   });
 }
@@ -41,8 +42,8 @@ export function useSites() {
  * The site the user is working on. Falls back to the first listed site when the remembered one is
  * gone. `siteId` is undefined until the list has loaded.
  */
-export function useActiveSite() {
-  const sites = useSites();
+export function useActiveSite(enabled = true) {
+  const sites = useSites(enabled);
   const stored = useSyncExternalStore(
     subscribe,
     () => chosen,
