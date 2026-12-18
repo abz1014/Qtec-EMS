@@ -258,26 +258,27 @@ try {
         # Store a NEW password (a random one, or from the file) BEFORE the login is created: if a later step fails, the next run
         # finds the stored password and the login does not exist yet, so nothing is lost. For an existing login the database
         # is changed first and the file second (one short statement), so the stored password is never one the login lacks.
-        Save-DbPassword $resolved `\
-            -StoreSecret {
+        # one hashtable, splatted: no line continuations to get wrong
+        $saveArgs = @{
+            StoreSecret = {
                 Invoke-Act 'write secrets\db-password.txt (private ACL)' {
                     Write-Utf8NoBom $secretFile ($dbPw + "`n")
                     Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
                 }
-            } `\
-            -CreateRole {
+            }
+            CreateRole = {
                 Invoke-Act "create login role $DbUser" {
-                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `\
-                        -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
+                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
                 }
-            } `\
-            -AlterRole {
+            }
+            AlterRole = {
                 Invoke-Act "set the NEW password of login role $DbUser (-ResetDbPassword)" {
-                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `\
-                        -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
+                    $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
                 }
-            } `\
-            -Note { Write-Info "login role $DbUser exists" }
+            }
+            Note = { Write-Info "login role $DbUser exists" }
+        }
+        Save-DbPassword $resolved @saveArgs
 
         # the NOLOGIN group role of the API (migration 0007 creates it if missing; docs/db-contract.md: deployment grants it to the API login)
         Invoke-Act 'ensure group role ems_app_rw exists and is granted to the login role' {

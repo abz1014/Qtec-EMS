@@ -972,3 +972,37 @@ Describe 'F-14 the private temp file does not inherit (answer 208)' {
         } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'F-14 install.ps1 calls Save-DbPassword with all four scriptblocks (review: a stray character broke the call)' {
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$tokens, [ref]$errs)
+    It 'install.ps1 has no parse errors' { @($errs).Count | Should Be 0 }
+    It 'the call passes the resolved plan and a splatted table whose four entries are scriptblocks' {
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Save-DbPassword' }, $true))
+        $calls.Count | Should Be 1
+        $el = @($calls[0].CommandElements)
+        $el.Count | Should Be 3                       # name, $resolved, @saveArgs: nothing else may be parsed in as an argument
+        $el[2].Splatted | Should Be $true
+        $tbl = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$saveArgs' }, $true))[0].Right.Expression
+        $keys = @($tbl.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+        ($keys | Sort-Object) -join ',' | Should Be 'AlterRole,CreateRole,Note,StoreSecret'
+        foreach ($kv in $tbl.KeyValuePairs) { $kv.Item2.PipelineElements[0].Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst] | Should Be $true }
+    }
+    It 'every parameter of Save-DbPassword that install.ps1 splats exists on the function' {
+        $fn = @($ast.FindAll({ param($n) $false }, $true))
+        $lib = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'lib.ps1'), [ref]$null, [ref]$null)
+        $f = @($lib.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-DbPassword' }, $true))[0]
+        $names = @($f.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        foreach ($k in 'StoreSecret', 'CreateRole', 'AlterRole', 'Note') { $names -contains $k | Should Be $true }
+    }
+    It 'no script under tools or db ends a line with a backtick and a backslash' {
+        $root = Join-Path $PSScriptRoot '..\..'
+        foreach ($d in 'tools', 'db') {
+            foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root $d) -Recurse -Filter *.ps1) {
+                if ($f.FullName -like '*install.Tests.ps1') { continue }
+                $i = 0
+                foreach ($line in (Get-Content -LiteralPath $f.FullName)) { $i++; if ($line -match '`\\\s*$') { throw "$($f.FullName):$i ends in a backtick and a backslash" } }
+            }
+        }
+    }
+}
