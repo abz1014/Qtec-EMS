@@ -143,7 +143,8 @@ function sampleRows(all: Cell[][], i: number): number[] {
 }
 
 /** Column widths that sum to `total`: by the widest of the header and a sample of rows, clamped, then scaled. */
-async function columnWidths(
+/** Exported for the commissioning decimals test. */
+export async function columnWidths(
   doc: PDFDocument,
   t: Table,
   total: number,
@@ -378,7 +379,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         const text =
           i === t.shareCol && (typeof c === 'number' || c === null)
             ? shareText(c)
-            : cellText(c, t.headers[i]);
+            : cellTextDp(c, decimalsFor(t.headers, cells, i));
         doc
           .font(bold ? B : R)
           .fontSize(8)

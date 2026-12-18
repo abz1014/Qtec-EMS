@@ -68,8 +68,8 @@ export const dropMinusZero = (t: string): string => (/^-0(\.0+)?$/.test(t) ? t.s
 
 /**
  * Decimals of one cell. A column "Value" followed by a column "Unit" (the commissioning report) mixes units, so the
- * decimals come from the row's own Unit cell; a row with no unit whose first cell says "power factor" or "PF" gets
- * three. Any other column uses the header (`headerDecimals`).
+ * decimals come from the row's own Unit cell; a row with no unit whose first cell (the point label, or its key when it has none) is a key starting
+ * "pf" (`pf_total`, `pf`) or says "power factor" gets three. Any other column uses the header (`headerDecimals`).
  */
 export function decimalsFor(
   headers: readonly string[],
@@ -83,7 +83,7 @@ export function decimalsFor(
   const byUnit = typeof unit === 'string' ? unitDecimals(unit) : null;
   if (byUnit !== null) return byUnit;
   const label = row[0];
-  return typeof label === 'string' && /power factor|\bpf\b/i.test(label) ? 3 : null;
+  return typeof label === 'string' && /^pf(_|$)|power factor/i.test(label) ? 3 : null;
 }
 
 /** Text of a number with `dp` decimals (null: the old rule: none for whole numbers, three below 10, one above). */
