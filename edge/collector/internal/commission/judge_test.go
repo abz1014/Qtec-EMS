@@ -219,3 +219,68 @@ func TestZeroKWIsNotNegative(t *testing.T) {
 	v = judgeOf(f, pt("p_a", "kW", 0), pt("p_b", "kW", -0.001), pt("p_c", "kW", 1))
 	assert.Equal(t, StatusFail, check(v, "Per-phase kW sign").Result)
 }
+
+func TestFrequencyBothLimits(t *testing.T) {
+	freq := func(hz float64) Status { return check(judgeOf(Facts{}, pt("freq", "Hz", hz)), "Frequency").Result }
+	for hz, want := range map[float64]Status{49.4: StatusFail, 49.5: StatusPass, 50: StatusPass, 50.5: StatusPass, 50.6: StatusFail} {
+		assert.Equal(t, want, freq(hz), "%v Hz", hz)
+	}
+	v := judgeOf(Facts{}, pt("freq", "Hz", 49.4))
+	assert.Equal(t, StatusFail, v.Points["freq"].Status)
+	assert.Equal(t, StatusFail, v.Overall)
+}
+
+func TestVoltageLLAgainstNominal(t *testing.T) {
+	ll := func(nominal *float64, v float64) *Verdict {
+		return judgeOf(Facts{NominalLL: nominal}, pt("v_ab", "V", v), pt("v_bc", "V", v), pt("v_ca", "V", v))
+	}
+	const name = "Voltage L-L against nominal"
+	assert.Equal(t, StatusNotChecked, check(ll(nil, 400), name).Result, "no nominal, no check")
+	for v, want := range map[float64]Status{359: StatusFail, 360: StatusPass, 440: StatusPass, 441: StatusFail} {
+		assert.Equal(t, want, check(ll(f64p(400), v), name).Result, "%v V", v)
+	}
+	bad := ll(f64p(400), 441)
+	assert.Equal(t, StatusFail, bad.Points["v_bc"].Status)
+	assert.Equal(t, StatusFail, bad.Overall)
+	// the L-N nominal does not judge L-L values
+	assert.Equal(t, StatusNotChecked, check(judgeOf(Facts{NominalLN: f64p(230)}, pt("v_ab", "V", 400)), name).Result)
+}
+
+func TestNegativeVoltageIsImpossible(t *testing.T) {
+	v := judgeOf(Facts{}, pt("v_an", "V", -5))
+	assert.Equal(t, StatusImpossible, v.Points["v_an"].Status)
+	assert.Contains(t, v.Points["v_an"].Detail, "negative value for a V reading")
+	assert.Equal(t, StatusFail, check(v, "No impossible values").Result)
+	assert.NotEqual(t, StatusImpossible, judgeOf(Facts{}, pt("v_an", "V", 0)).Points["v_an"].Status, "zero volts is not impossible")
+}
+
+// The pf_ prefix rule works on the key alone, without the pf4q data type.
+func TestPFKeyRuleWithoutPF4QType(t *testing.T) {
+	status := func(key string, v float64) Status { return judgeOf(Facts{}, pt(key, "", v)).Points[key].Status }
+	assert.Equal(t, StatusImpossible, status("pf_a", 1.5))
+	assert.Equal(t, StatusImpossible, status("pf_b", -1.2))
+	assert.Equal(t, StatusInfo, status("pf_c", 1))
+	assert.Equal(t, StatusInfo, status("pf_c", -1))
+	assert.Equal(t, StatusInfo, status("cos_phi", 1.5), "no pf_ key and no pf4q type: no rule applies")
+}
+
+// An identity register that cannot be read makes the overall result FAIL.
+func TestIdentityReadFailureFailsTheReport(t *testing.T) {
+	tpl := loadTemplate(t)
+	tpl.Identity = []config.IdentityTag{{Key: "serial_number", Label: "Serial number", Function: 3, Addr: 130, Type: "uint32", Scale: 1}}
+	rep, err := Commission(context.Background(), &Requester{Reader: &fake{reject: [][2]uint16{{129, 130}}}}, tpl, Facts{})
+	require.NoError(t, err)
+	require.True(t, rep.Points[0].okCount() == len(rep.Points[0].Samples), "the points themselves were read")
+	assert.False(t, rep.AllReadsOK())
+	v := Judge(rep)
+	assert.Equal(t, StatusFail, v.Overall)
+	assert.Contains(t, v.Reasons, "at least one block or point could not be read")
+	var md bytes.Buffer
+	require.NoError(t, rep.WriteMarkdown(&md))
+	assert.Contains(t, md.String(), "| Serial number | 130 | - | - |  | exception 0x02 (illegal data address) |")
+	assert.Contains(t, md.String(), "Exit code of this command is 1")
+
+	rep, err = Commission(context.Background(), &Requester{Reader: &fake{}}, tpl, Facts{})
+	require.NoError(t, err)
+	assert.True(t, rep.AllReadsOK())
+}

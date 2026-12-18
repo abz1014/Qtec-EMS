@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +111,7 @@ func TestCommissionExceptionResponse(t *testing.T) {
 	for _, dev := range devices {
 		code, out, _ := b.run("commission", "-config", b.cfg, "-device", dev)
 		assert.Equal(t, 1, code, dev)
-		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW |  |")
+		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW |  | INFO | - | 1 | exception 0x02 (illegal data address) | - | 0/1 | ")
 		assert.Contains(t, out, "Read failed (any sample): 1")
 		assert.Contains(t, out, "Block reads failed: 1 of 5 (basic: exception 0x02")
 		assert.Contains(t, out, "| basic | 3 | 3000 | 112 | exception 0x02 (illegal data address) |")
@@ -427,4 +429,46 @@ func TestCheckWritableCleansUpAndKeepsExisting(t *testing.T) {
 	assert.Equal(t, "keep", string(got), "an existing file is not truncated")
 	assert.Error(t, checkWritable(old, false))
 	assert.Error(t, checkWritable(filepath.Join(dir, "no-such-dir", "x"), false))
+}
+
+// A write that fails half way must not leave the partial file.
+func TestWriteFileRemovesPartialFileOnFailure(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "partial.md")
+	boom := fmt.Errorf("disk full")
+	err := writeFile(p, func(w io.Writer) error {
+		_, _ = w.Write([]byte("half a report"))
+		return boom
+	})
+	assert.ErrorIs(t, err, boom)
+	_, statErr := os.Stat(p)
+	assert.True(t, os.IsNotExist(statErr), "the partial file is removed")
+
+	require.NoError(t, writeFile(p, func(w io.Writer) error { _, err := w.Write([]byte("whole")); return err }))
+	got, _ := os.ReadFile(p)
+	assert.Equal(t, "whole", string(got))
+}
+
+// A bad second output path must not leave the first (-out) behind, empty.
+func TestBadOtherOutputLeavesNoEmptyOutFile(t *testing.T) {
+	b := newBench(t)
+	md := filepath.Join(b.dir, "good.md")
+	bad := filepath.Join(b.dir, "no-such-dir", "x.csv")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-csv", bad)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "cannot write output file")
+	_, err := os.Stat(md)
+	assert.True(t, os.IsNotExist(err), "no empty -out file is left")
+	assert.Zero(t, len(b.sim.Requests()), "the meter was not read")
+}
+
+func TestCheckDistinctOutputsComparesCaseOnWindowsOnly(t *testing.T) {
+	dir := t.TempDir()
+	err := checkDistinctOutputs(filepath.Join(dir, "R.csv"), filepath.Join(dir, "r.CSV"))
+	if runtime.GOOS == "windows" {
+		assert.ErrorContains(t, err, "are the same file")
+	} else {
+		assert.NoError(t, err)
+	}
+	assert.NoError(t, checkDistinctOutputs(filepath.Join(dir, "a.csv"), filepath.Join(dir, "b.csv"), ""))
+	assert.ErrorContains(t, checkDistinctOutputs(filepath.Join(dir, "a.csv"), filepath.Join(dir, ".", "a.csv")), "are the same file")
 }

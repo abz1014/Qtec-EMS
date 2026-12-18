@@ -230,7 +230,7 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
   /** Labels of the meta lines when "Site", "Sources", "Period" and "Rollup" do not fit the report (commissioning). */
   metaLabels: /* @__PURE__ */ z
     .object({
-      site: /* @__PURE__ */ z.string().max(40).optional(),
+      site: /* @__PURE__ */ z.string().max(40),
       sources: /* @__PURE__ */ z.string().max(40),
       period: /* @__PURE__ */ z.string().max(40),
       rollup: /* @__PURE__ */ z.string().max(40),

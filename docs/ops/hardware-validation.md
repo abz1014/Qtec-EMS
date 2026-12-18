@@ -129,8 +129,8 @@ Before you start:
 
 - **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
 - **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
-- Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
-- `-timeout 0` means the driver default (2 s), not "no timeout".
+- Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. To find the device id, run `collector.exe validate -config <path>`: it prints one line `device <id>: unit ...` per device. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
+- `-timeout 0` means the driver default (2 s), not "no timeout". Without `-timeout`, the timeout of the connection in the config is used (1 s when the config does not set one).
 - Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). Their folder is checked before the meter is read, so a wrong path fails at once.
 - A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
 - Exit codes: **0** = every read worked (and, for `commission`, the result is PASS). **1** = a read failed, the commissioning result is FAIL, or the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running). **2** = only when the command line cannot be parsed.
@@ -165,6 +165,8 @@ This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 b
 
 Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS or FAIL against the owner's limits and writes the report:
 
+Run `collector.exe stop` and `collector.exe start` in an **administrator terminal**; `commission` itself needs no administrator rights.
+
 ```
 collector.exe stop
 collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -client-rep "B. Name" -out mtr-10.md -json mtr-10.json
@@ -187,13 +189,13 @@ The limits (owner answer 126) are fixed in the program:
 
 A check whose input is missing is shown as NOT CHECKED, never as PASS. The overall result is FAIL when any value fails or is impossible, or when any read failed.
 
-The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). The PM5500 template does not list identity registers yet (see "Open items" in the F-13 pull request); until it does, write them from the meter screen.
+The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen. The report section "Not decided by this report" lists what stays with the engineer.
 
 If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
 
 The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
 
-What is deliberately not decided by the report: whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
+Not decided by this report (the same section name is in the report): whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
 
 ---
 

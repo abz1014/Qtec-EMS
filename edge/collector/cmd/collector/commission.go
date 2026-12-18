@@ -521,6 +521,8 @@ func checkWritable(path string, force bool) error {
 	return os.Remove(path)
 }
 
+// writeFile writes path with write. When writing or closing fails, the partial
+// file is removed so no half-written report is left behind.
 func writeFile(path string, write func(io.Writer) error) error {
 	fh, err := os.Create(path)
 	if err != nil {
@@ -528,9 +530,14 @@ func writeFile(path string, write func(io.Writer) error) error {
 	}
 	if err := write(fh); err != nil {
 		_ = fh.Close()
+		_ = os.Remove(path)
 		return err
 	}
-	return fh.Close()
+	if err := fh.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func goos() string   { return runtime.GOOS }

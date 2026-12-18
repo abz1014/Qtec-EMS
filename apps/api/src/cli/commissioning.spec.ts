@@ -63,6 +63,83 @@ describe('commissioning render', () => {
     expect(existsSync(same)).toBe(false);
   });
 
+  it('takes the flag names in any letter case', async () => {
+    const json = join(dir, 'r.json');
+    writeFileSync(json, JSON.stringify(report()));
+    const pdf = join(dir, 'case.pdf');
+    const xlsx = join(dir, 'case.xlsx');
+    expect(
+      await runCli(['commissioning', 'render', json, '--PDF', pdf, '--Xlsx', xlsx], {}, io),
+    ).toBe(0);
+    expect(existsSync(pdf)).toBe(true);
+    expect(existsSync(xlsx)).toBe(true);
+    expect(await runCli(['commissioning', 'render', json, '--PDF', pdf, '--FORCE'], {}, io)).toBe(
+      0,
+    );
+    expect(err.join('\n')).toBe('');
+  });
+
+  it('never overwrites its input, not even with --force', async () => {
+    const json = join(dir, 'r.json');
+    const text = JSON.stringify(report());
+    writeFileSync(json, text);
+    expect(await runCli(['commissioning', 'render', json, '--pdf', json, '--force'], {}, io)).toBe(
+      2,
+    );
+    expect(
+      await runCli(
+        ['commissioning', 'render', json, '--xlsx', join(dir, '.', 'r.json'), '--force'],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(err.join('\n')).toContain('is the input file');
+    expect(readFileSync(json, 'utf8')).toBe(text);
+  });
+
+  it('treats file names that differ only in letter case as one file on Windows', async () => {
+    if (process.platform !== 'win32') return;
+    const json = join(dir, 'r.json');
+    const text = JSON.stringify(report());
+    writeFileSync(json, text);
+    expect(
+      await runCli(
+        ['commissioning', 'render', json, '--pdf', join(dir, 'R.JSON'), '--force'],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(
+      await runCli(
+        [
+          'commissioning',
+          'render',
+          json,
+          '--pdf',
+          join(dir, 'a.bin'),
+          '--xlsx',
+          join(dir, 'A.BIN'),
+        ],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(readFileSync(json, 'utf8')).toBe(text);
+  });
+
+  it('leaves no partial output when the second file cannot be written', async () => {
+    const json = join(dir, 'r.json');
+    writeFileSync(json, JSON.stringify(report()));
+    const pdf = join(dir, 'first.pdf');
+    const xlsx = join(dir, 'no-such-folder', 'second.xlsx');
+    expect(
+      await runCli(['commissioning', 'render', json, '--pdf', pdf, '--xlsx', xlsx], {}, io),
+    ).toBe(1);
+    expect(existsSync(pdf)).toBe(false);
+    expect(existsSync(xlsx)).toBe(false);
+    expect(out.join('\n')).not.toContain('written');
+  });
+
   it('needs an input and an output', async () => {
     expect(await runCli(['commissioning', 'render'], {}, io)).toBe(2);
     expect(await runCli(['commissioning', 'render', 'a.json'], {}, io)).toBe(2);
