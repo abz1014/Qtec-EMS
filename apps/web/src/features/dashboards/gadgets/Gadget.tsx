@@ -11,6 +11,7 @@ import { csvFileName, downloadCsv, toCsv } from './csv';
 import { GadgetDetail } from '../detail/lazy';
 import { GadgetFrame } from './GadgetFrame';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { usePeriodCut } from '@/shared/api/queries';
 import {
   getGadgetDefinition,
   hasNodeSources,
@@ -93,14 +94,16 @@ function GadgetBody({
   resolved: ResolvedGadgetSources;
   siteId: string | null;
 }) {
+  const cut = usePeriodCut();
   const period = useMemo(
     () =>
       resolvePeriod(
         def.fixedPeriod ?? gadget.period,
         now,
         def.fixedPeriod ? 'none' : gadget.compare,
+        cut,
       ),
-    [def.fixedPeriod, gadget.period, gadget.compare, now],
+    [def.fixedPeriod, gadget.period, gadget.compare, now, cut],
   );
   const options = useMemo(() => resolveOptions(def, gadget.options), [def, gadget.options]);
   const base: Omit<GadgetContext, 'size'> = {

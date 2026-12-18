@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePeriodCut } from '@/shared/api/queries';
 import {
   resolvePeriod,
   siteParts,
@@ -24,10 +25,16 @@ export function useResolvedPeriod(
   doc: GadgetDoc,
   period: PeriodPreset | null,
   fallback: PeriodPreset,
+  /** false keeps midnight cuts (the cost gadgets: the cost service cuts its days at midnight). */
+  productionDay = true,
 ) {
   const now = useNow();
   const preset = period ?? doc.period ?? fallback;
-  return useMemo(() => resolvePeriod(preset, now), [preset, now]);
+  const cut = usePeriodCut(productionDay);
+  return useMemo(
+    () => resolvePeriod(preset, now, 'none', productionDay ? cut : undefined),
+    [preset, now, cut, productionDay],
+  );
 }
 
 /** Reports the body's table to the card (Export CSV, maximize table). `csv` must be memoised. */

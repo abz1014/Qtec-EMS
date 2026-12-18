@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePeriodCut } from '@/shared/api/queries';
 import { resolvePeriod, type GadgetDoc, type PeriodPreset } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 
@@ -20,7 +21,8 @@ export function useResolvedPeriod(
 ) {
   const now = useNow();
   const preset = period ?? doc.period ?? fallback;
-  return useMemo(() => resolvePeriod(preset, now), [preset, now]);
+  const cut = usePeriodCut();
+  return useMemo(() => resolvePeriod(preset, now, 'none', cut), [preset, now, cut]);
 }
 
 /** Loading, error and empty states of the plant bodies. */

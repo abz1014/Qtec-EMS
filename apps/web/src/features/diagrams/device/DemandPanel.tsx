@@ -4,7 +4,7 @@ import { Button, EmptyState, Panel, Pill, Segmented, Skeleton } from '@/design';
 import { EChart, buildLineOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { RotateCw } from 'lucide-react';
 import { api } from '@/shared/api/client';
-import { queryKeys, useSiteSettings } from '@/shared/api/queries';
+import { queryKeys, usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { presetRange, toSiteIso } from '@/features/energy/model';
@@ -39,9 +39,11 @@ export function DemandPanel({
   const hierarchy = useHierarchy();
   const settings = useSiteSettings(hierarchy.data?.siteId);
   const mdiKw = settings.data?.contractMdiKw ?? null;
-  const range = useMemo(() => presetRange(period, Date.now()), [period]);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
+  const range = useMemo(() => presetRange(period, Date.now(), cut), [period, cut]);
   const q = useQuery({
-    queryKey: queryKeys.trend(id, 'p_total', `demand-${period}`),
+    queryKey: queryKeys.trend(id, 'p_total', `demand-${period}-${range.from}`),
     queryFn: ({ signal }) =>
       api.trend(
         id,
@@ -114,7 +116,8 @@ export function DemandPanel({
     return base;
   }, [model, palette, reduced, mdiKw, range, period]);
 
-  const label = PERIODS.find((p) => p.value === period)!.label;
+  const periods = PERIODS.map((p) => (p.value === 'today' ? { ...p, label: todayText } : p));
+  const label = periods.find((p) => p.value === period)!.label;
   const overMdi = model?.exceeded ?? false;
 
   return (
@@ -126,7 +129,7 @@ export function DemandPanel({
           aria-label="Demand period"
           value={period}
           onChange={setPeriod}
-          options={PERIODS}
+          options={periods}
         />
       }
     >

@@ -49,7 +49,7 @@ describe('AuditPage', () => {
       'http://x',
     );
     expect(u.searchParams.getAll('action')).toContain('user_create');
-    expect(u.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
+    expect(u.searchParams.get('from')).toMatch(/T06:00:00\+05:00$/); // this week starts on the production day (F-1b)
     expect(u.searchParams.get('limit')).toBe('100');
     expect(auditCalls(calls).length).toBeGreaterThan(1);
   });

@@ -9,7 +9,8 @@ import {
   type ReportPreset,
 } from '@/features/reports/energy-usage/model';
 import { request } from '@/shared/api/client';
-import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
+import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import {
   RETIRED_PREFIX,

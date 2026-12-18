@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import {
   MAX_CUSTOM_DAYS,
   customProblem,
@@ -134,5 +135,92 @@ describe('Open in Trends link', () => {
     expect(q.get('preset')).toBe('custom');
     expect(q.get('from')).toBe('2026-11-30');
     expect(q.get('to')).toBe('2026-12-06');
+  });
+});
+
+describe('detail periods on the production day (F-1b)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  it('today, yesterday, this week and this month follow the calendar', () => {
+    const today = resolveDetailPeriod('today', NOW, 'previous', undefined, cut);
+    expect(today.current.from).toBe(Date.parse('2026-12-02T01:00:00Z'));
+    expect(today.previous!.from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+    expect(today.buckets).toHaveLength(24);
+    expect(today.inProgressIndex).toBe(10);
+    expect(today.cut).toBe(cut);
+    const week = resolveDetailPeriod('this_week', NOW, 'none', undefined, cut);
+    expect(week.current.from).toBe(Date.parse('2026-11-30T01:00:00Z')); // Monday 06:00
+    expect(week.buckets).toHaveLength(7);
+    const month = resolveDetailPeriod('this_month', NOW, 'none', undefined, cut);
+    expect(month.current.from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+    expect(month.grain).toBe('day');
+  });
+  it('between midnight and 06:00 today is the day that began yesterday', () => {
+    const early = Date.parse('2026-12-01T22:00:00Z'); // 03:00 PKT on 2 Dec
+    const p = resolveDetailPeriod('today', early, 'none', undefined, cut);
+    expect(p.current.from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+    expect(p.inProgressIndex).toBe(21);
+  });
+  it('last 24 hours, last 7 days and a custom range keep their cuts; without the calendar nothing changes', () => {
+    for (const key of ['last_24h', 'last_7d', 'last_30d'] as const)
+      expect(resolveDetailPeriod(key, NOW, 'none', undefined, cut).current).toEqual(
+        resolveDetailPeriod(key, NOW).current,
+      );
+    expect(resolveDetailPeriod('today', NOW).current.from).toBe(Date.parse('2026-12-01T19:00:00Z'));
+    expect(resolveDetailPeriod('today', NOW).cut).toBeNull();
+  });
+
+  it('the running day of a week with a 25 h day is found by the bucket starts, not by whole days from the start', () => {
+    // from 10 Dec the day starts at 07:00, so Wed 9 Dec (06:00 to 07:00 next day) is 25 h long
+    const c = {
+      rules: [
+        DEFAULT_CALENDAR_RULE,
+        {
+          effectiveFrom: '2026-12-10',
+          dayStart: '07:00',
+          shifts: [{ name: 'A', start: '07:00', lengthMinutes: 1440 }],
+        },
+      ],
+      timeZone: 'Asia/Karachi',
+    };
+    // Thu 10 Dec 06:30 is still Wednesday's production day (index 2); 72.5 h after Monday 06:00 is not "day 3"
+    const p = resolveDetailPeriod(
+      'this_week',
+      Date.parse('2026-12-10T06:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(p.inProgressIndex).toBe(2);
+    const later = resolveDetailPeriod(
+      'this_week',
+      Date.parse('2026-12-10T07:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(later.inProgressIndex).toBe(3);
+  });
+
+  it('a 25 h today has 25 hourly buckets and the last one in progress', () => {
+    const c = {
+      rules: [
+        DEFAULT_CALENDAR_RULE,
+        {
+          effectiveFrom: '2026-12-10',
+          dayStart: '07:00',
+          shifts: [{ name: 'A', start: '07:00', lengthMinutes: 1440 }],
+        },
+      ],
+      timeZone: 'Asia/Karachi',
+    };
+    const p = resolveDetailPeriod(
+      'today',
+      Date.parse('2026-12-10T06:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(p.buckets).toHaveLength(25);
+    expect(p.inProgressIndex).toBe(24);
   });
 });

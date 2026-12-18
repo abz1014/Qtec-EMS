@@ -100,8 +100,11 @@ export function energyWh(
 export const siteDayStart = (ms: number) =>
   Math.floor((ms + SITE_OFFSET) / DAY) * DAY - SITE_OFFSET;
 
-/** kWh the unit has recorded so far today. */
+/** Start of the production day (06:00 to 06:00 site time, the default calendar) containing `ms` (F-1b). */
+export const productionDayStart = (ms: number) => siteDayStart(ms - 6 * HOUR) + 6 * HOUR;
+
+/** kWh the unit has recorded so far today: the production day, as the real /overview answers (F-1a). */
 export function todayKwh(unit: number, now = Date.now()): number {
-  const from = siteDayStart(now);
+  const from = productionDayStart(now);
   return energyWh(unit, from, from + DAY, now) / 1000;
 }

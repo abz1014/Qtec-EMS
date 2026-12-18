@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { PERIOD_LABELS, SITE_TIMEZONE, type GadgetDoc } from '@qtech-ems/contracts';
 import { Button, Dialog, EmptyState, Select, Skeleton } from '@/design';
+import { usePeriodCut } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
 import { sourceUnits, useSourceDevices } from '../gadgets/data';
@@ -86,6 +87,7 @@ function Frame({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const cut = usePeriodCut();
   const spec = detailSpecFor(gadget);
   const problem = controls.key === 'custom' ? customProblem(controls.custom) : null;
   const end = Math.min(period.now, period.current.to);
@@ -100,7 +102,13 @@ function Frame({
       )}
     </>
   );
-  const prevPeriod = resolveDetailPeriod(controls.key, period.now, 'previous', controls.custom);
+  const prevPeriod = resolveDetailPeriod(
+    controls.key,
+    period.now,
+    'previous',
+    controls.custom,
+    cut,
+  );
   return (
     <Dialog open title={title} onClose={onClose} className="gd-dialog">
       <div className="gd">
@@ -214,9 +222,10 @@ function Resolved({
     : controls.compare === 'week' && !weekCompareAllowed(controls.key)
       ? 'previous'
       : controls.compare;
+  const cut = usePeriodCut();
   const period = useMemo(
-    () => resolveDetailPeriod(controls.key, now, compare, custom),
-    [controls.key, now, compare, custom],
+    () => resolveDetailPeriod(controls.key, now, compare, custom, cut),
+    [controls.key, now, compare, custom, cut],
   );
   const options = useMemo(
     () => (def ? resolveOptions(def, gadget.options) : gadget.options),
@@ -354,6 +363,7 @@ function WithHierarchy(props: {
   controls: Controls;
 }) {
   const h = useHierarchy();
+  const cut = usePeriodCut();
   const resolved = useMemo(
     () =>
       resolveGadgetSources(props.gadget.sources, h.data, {
@@ -362,7 +372,7 @@ function WithHierarchy(props: {
     [props.gadget.sources, props.gadget.type, h.data],
   );
   if (h.isPending || (h.isError && props.gadget.sources.length > 0)) {
-    const period = resolveDetailPeriod(props.controls.key, props.now);
+    const period = resolveDetailPeriod(props.controls.key, props.now, 'none', undefined, cut);
     return (
       <Frame
         gadget={props.gadget}

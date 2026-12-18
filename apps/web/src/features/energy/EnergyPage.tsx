@@ -28,7 +28,8 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
+import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -152,18 +153,30 @@ export function EnergyPage() {
   const [customTo, setCustomTo] = useState(() => dateParam('to', Date.now()));
 
   const info = metricInfo(metric);
-  // The range only moves at midnight, so a fresh `now` per preset change is enough.
+  // Today, yesterday and this month are cut on the production day of the site (F-1b); a custom range and the
+  // rolling 7 and 30 days keep their midnight cuts.
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
+  // The range only moves at the day start, so a fresh `now` per preset change is enough.
   const range: Range | null = useMemo(
     () =>
-      preset === 'custom' ? customRange(customFrom, customTo) : presetRange(preset, Date.now()),
-    [preset, customFrom, customTo],
+      preset === 'custom'
+        ? customRange(customFrom, customTo)
+        : presetRange(preset, Date.now(), cut),
+    [preset, customFrom, customTo, cut],
   );
   const hourOk = range ? hourGrainAllowed(range) : true;
   const effGrain: EnergyGrain = grain === 'hour' && !hourOk ? 'day' : grain;
 
   const node = useNodeEnergy(
     range
-      ? { tagKey: metric, from: toSiteIso(range.from), to: toSiteIso(range.to), grain: effGrain }
+      ? {
+          tagKey: metric,
+          from: toSiteIso(range.from),
+          to: toSiteIso(range.to),
+          grain: effGrain,
+          cut: range.cut ?? null,
+        }
       : null,
     { refetchMs: preset === 'custom' || preset === 'yesterday' ? false : 60_000 },
   );
@@ -404,7 +417,10 @@ export function EnergyPage() {
               aria-label="Range"
               value={preset}
               onChange={pickPreset}
-              options={PRESETS.map((p) => ({ value: p.key, label: p.label }))}
+              options={PRESETS.map((p) => ({
+                value: p.key,
+                label: p.key === 'today' ? todayText : p.label,
+              }))}
             />
           </HScroll>
           <Segmented

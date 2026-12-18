@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket } from '@/shared/api/types';
 import {
   bucketKwh,
@@ -201,5 +202,58 @@ describe('formatting and CSV', () => {
     expect(lines[1]).toBe('2026-12-02T14:00:00+05:00,2.000,1.000,3.000,false,partial reset');
     expect(lines[2]).toBe('2026-12-02T15:00:00+05:00,3.500,,3.500,false,partial');
     expect(lines).toHaveLength(3); // empty padded buckets are not exported
+  });
+});
+
+describe('presets on the production day (F-1b)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  const at = (iso: string) => Date.parse(iso);
+
+  it('without the calendar the presets cut at midnight, as before', () => {
+    const r = presetRange('today', NOW);
+    expect(toSiteIso(r.from)).toBe('2026-12-02T00:00:00+05:00');
+    expect(r.cut).toBeUndefined();
+  });
+
+  it('today starts at 06:00 and ends at 06:00 tomorrow', () => {
+    const r = presetRange('today', NOW, cut);
+    expect(toSiteIso(r.from)).toBe('2026-12-02T06:00:00+05:00');
+    expect(toSiteIso(r.to)).toBe('2026-12-03T06:00:00+05:00');
+    expect(r.cut).toBe(cut);
+  });
+
+  it('at 03:00 site time today is still the day that began yesterday at 06:00', () => {
+    const now = at('2026-12-01T22:00:00Z'); // 03:00 PKT on 2 Dec
+    const today = presetRange('today', now, cut);
+    expect(toSiteIso(today.from)).toBe('2026-12-01T06:00:00+05:00');
+    expect(toSiteIso(today.to)).toBe('2026-12-02T06:00:00+05:00');
+    const y = presetRange('yesterday', now, cut);
+    expect(toSiteIso(y.from)).toBe('2026-11-30T06:00:00+05:00');
+    expect(toSiteIso(y.to)).toBe('2026-12-01T06:00:00+05:00');
+  });
+
+  it('this month runs from the production month start to the end of the running production day', () => {
+    const r = presetRange('month', NOW, cut);
+    expect(toSiteIso(r.from)).toBe('2026-12-01T06:00:00+05:00');
+    expect(toSiteIso(r.to)).toBe('2026-12-03T06:00:00+05:00');
+    // 03:00 on the 1st: the month has not begun yet
+    const early = presetRange('month', at('2026-11-30T22:00:00Z'), cut);
+    expect(toSiteIso(early.from)).toBe('2026-11-01T06:00:00+05:00');
+    expect(toSiteIso(early.to)).toBe('2026-12-01T06:00:00+05:00');
+  });
+
+  it('the rolling 7 and 30 days keep their midnight cuts', () => {
+    expect(presetRange('7d', NOW, cut)).toEqual(presetRange('7d', NOW));
+    expect(presetRange('30d', NOW, cut)).toEqual(presetRange('30d', NOW));
+  });
+
+  it('day buckets of a production-day range start at the day start', () => {
+    const r = presetRange('month', NOW, cut);
+    expect(bucketStarts(r, 'day').map(toSiteIso)).toEqual([
+      '2026-12-01T06:00:00+05:00',
+      '2026-12-02T06:00:00+05:00',
+    ]);
+    // hours are unchanged
+    expect(bucketStarts(presetRange('today', NOW, cut), 'hour')).toHaveLength(24);
   });
 });
