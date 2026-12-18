@@ -928,6 +928,26 @@ paths:
       responses:
         '200': { description: AverageBasis }
         '400': { $ref: '#/components/responses/Error' }
+  /demand:
+    get:
+      summary: The one demand figure of a range, calculated from the kWh counters (F-2)
+      description: |
+        Interval demand = the energy of a finished interval of the utility incomers (summed minute by minute) divided by the
+        interval length. The interval (15 or 30 minutes) and the method (fixed blocks aligned to the clock, or sliding)
+        are site settings; the default is 30-minute fixed blocks. Only incomers under a supply marked utility count (a
+        generator or solar supply never does); import only (`e_act_del`). Only complete intervals count: a minute with an
+        estimated, reset or missing reading makes its interval not measured, and `intervals.skipped` and `text` say so
+        ("Max demand 512 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
+        `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand interval, method and
+        clock. [from, to) is at most 32 days. Type: `DemandResult` in `@qtech-ems/contracts`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200': { description: DemandResult }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /nodes/{id}/energy-balance:
     get:
       summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)
@@ -963,9 +983,10 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
   /settings/site/{id}:
     get:
-      summary: Site settings (contract MDI, emission factor)
+      summary: Site settings (contract MDI, emission factor, demand interval and method)
       description: |
-        `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0). Any
+        `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0); `demandIntervalMin` (15 or 30,
+        default 30) and `demandMethod` (`fixed` or `sliding`, default `fixed`) always have a value (F-2). Any
         authenticated user may read. Type: `SiteSettings` in `@qtech-ems/contracts`.
       parameters:
         - name: id
@@ -978,7 +999,7 @@ paths:
     put:
       summary: Change site settings (engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?}`: each a positive number, or null to clear;
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}`: the first two a positive number, or null to clear;
         omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
       parameters:

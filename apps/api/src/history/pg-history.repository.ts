@@ -9,6 +9,7 @@ import {
   LastGoodRecord,
   DeviceRecord,
   DataHourRecord,
+  DemandMinuteRecord,
   EnergyRecord,
   UnallocatedRecord,
   EventRecord,
@@ -233,6 +234,31 @@ export class PgHistoryRepository extends HistoryRepository {
       if (code === '42883' || code === '42P01') return [];
       throw e;
     }
+  }
+
+  async demandMinutes(
+    tagIds: number[],
+    kwhFactors: number[],
+    from: Date,
+    to: Date,
+  ): Promise<DemandMinuteRecord[]> {
+    if (tagIds.length === 0) return [];
+    // status 0 only: an estimated (gap), reset or rollover minute is never used for demand. A measured-zero stretch is
+    // one status 0 row of span_minutes; it is spread over its minutes (delta is 0 there). The look-back of 31 days
+    // only bounds the chunks read for such a stretch that began before the window.
+    const rows = await this.db.query<{ ts: Date; kwh: number; n_ok: number }>(
+      `SELECT g.minute AS ts, sum(e.delta::float8 * f.factor / e.span_minutes)::float8 AS kwh, count(*)::int AS n_ok
+         FROM unnest($1::integer[], $2::float8[]) AS f(tag_id, factor)
+         JOIN energy_1m e ON e.tag_id = f.tag_id
+        CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+        WHERE e.status = 0
+          AND e.bucket >= $3::timestamptz - INTERVAL '31 days' AND e.bucket < $4::timestamptz
+          AND g.minute >= $3::timestamptz AND g.minute < $4::timestamptz
+        GROUP BY g.minute
+        ORDER BY g.minute`,
+      [tagIds, kwhFactors, from.toISOString(), to.toISOString()],
+    );
+    return rows.map((r) => ({ ts: r.ts, kwh: Number(r.kwh), n_ok: Number(r.n_ok) }));
   }
 
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end

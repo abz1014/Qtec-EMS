@@ -1,5 +1,10 @@
 import { PageHead } from '@/features/setup/v2/PageHead';
 import {
+  DEFAULT_DEMAND_SETUP,
+  DEMAND_INTERVALS,
+  DEMAND_METHODS,
+  type DemandIntervalMin,
+  type DemandMethod,
   EMISSION_FACTOR_MAX,
   MDI_MAX_KW,
   type SiteSettings,
@@ -35,11 +40,23 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const reason = useDisabledReason('settings.write');
   const [mdi, setMdi] = useState(show(data.contractMdiKw));
   const [ef, setEf] = useState(show(data.emissionFactorKgPerKwh));
+  const [interval, setInterval] = useState<DemandIntervalMin>(
+    data.demandIntervalMin ?? DEFAULT_DEMAND_SETUP.intervalMin,
+  );
+  const [method, setMethod] = useState<DemandMethod>(
+    data.demandMethod ?? DEFAULT_DEMAND_SETUP.method,
+  );
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const pm = parse(mdi, MDI_MAX_KW);
   const pe = parse(ef, EMISSION_FACTOR_MAX);
-  const dirty = pm.value !== data.contractMdiKw || pe.value !== data.emissionFactorKgPerKwh;
+  const intervalChanged = interval !== (data.demandIntervalMin ?? DEFAULT_DEMAND_SETUP.intervalMin);
+  const methodChanged = method !== (data.demandMethod ?? DEFAULT_DEMAND_SETUP.method);
+  const dirty =
+    pm.value !== data.contractMdiKw ||
+    pe.value !== data.emissionFactorKgPerKwh ||
+    intervalChanged ||
+    methodChanged;
   const invalid = !!pm.error || !!pe.error;
 
   const m = useMutation({
@@ -54,7 +71,12 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     e.preventDefault();
     setMsg(null);
     if (reason || invalid || !dirty) return;
-    m.mutate({ contractMdiKw: pm.value, emissionFactorKgPerKwh: pe.value });
+    m.mutate({
+      contractMdiKw: pm.value,
+      emissionFactorKgPerKwh: pe.value,
+      ...(intervalChanged ? { demandIntervalMin: interval } : {}),
+      ...(methodChanged ? { demandMethod: method } : {}),
+    });
   };
   const saveReason =
     reason ?? (invalid ? 'Fix the highlighted fields first' : !dirty ? 'No changes to save' : null);
@@ -91,6 +113,40 @@ function SettingsForm({ data }: { data: SiteSettings }) {
           onChange={(e) => setEf(e.target.value)}
           placeholder="Not set"
         />
+      </Field>
+      <Field
+        label="Demand interval"
+        hint="Set it to match the utility meter's programming or the bill. The default is 30 minutes."
+      >
+        <select
+          className="q-input"
+          value={interval}
+          disabled={!!reason}
+          onChange={(e) => setInterval(Number(e.target.value) as DemandIntervalMin)}
+        >
+          {DEMAND_INTERVALS.map((i) => (
+            <option key={i} value={i}>
+              {i} minutes
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field
+        label="Demand method"
+        hint="Fixed blocks start on the clock (00:00, 00:30, ...); sliding looks at the last interval every minute."
+      >
+        <select
+          className="q-input"
+          value={method}
+          disabled={!!reason}
+          onChange={(e) => setMethod(e.target.value as DemandMethod)}
+        >
+          {DEMAND_METHODS.map((x) => (
+            <option key={x} value={x}>
+              {x === 'fixed' ? 'Fixed blocks' : 'Sliding'}
+            </option>
+          ))}
+        </select>
       </Field>
       {msg && (
         <p
