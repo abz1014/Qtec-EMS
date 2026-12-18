@@ -350,7 +350,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   const covText = coverageNote(model.coverage);
   const over = [
     overText,
-    covText ? `Unmetered / losses: not available, a meter is missing (${covText}).` : undefined,
+    covText ? `Unmetered / losses: not available, incomplete data (${covText}).` : undefined,
   ]
     .filter(Boolean)
     .join(' ');

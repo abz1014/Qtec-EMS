@@ -1,14 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import {
   buildCoverage,
+  COVERAGE_MISSING_BELOW,
   coverageNote,
+  coverageShare,
   CostQuerySchema,
   isTariffConfigured,
   retiredForWindow,
   TariffDocSchema,
   unallocatedNote,
   type CostResponse,
-  type MissingReason,
   type TariffDoc,
 } from '@qtech-ems/contracts';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
@@ -16,7 +17,7 @@ import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
-import { coverageShare, NodeEnergyService } from '../hierarchy/node-energy.service';
+import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
@@ -238,7 +239,7 @@ export class CostService {
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete, withData, shares, reasons } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData, shares } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
@@ -247,19 +248,35 @@ export class CostService {
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
     // total (the cost itself is unchanged): a cost built on partial data says so (owner answers 28, 200)
+    // one share and one reason per meter over the whole period (the 62-day chunks are added up first), measured from
+    // the same start as data health (#286)
+    const starts = await this.energy.startsFor(sel.deviceIds, q.to);
+    const shareOf = new Map<string, number>();
+    for (const id of sel.deviceIds) {
+      // whole hours only, as the cost counts them (see `energyIn`)
+      const pct = withData.has(id)
+        ? coverageShare(shares.get(id) ?? [], {
+            from: Math.ceil(from / HOUR_MS) * HOUR_MS,
+            to: Math.floor(to / HOUR_MS) * HOUR_MS,
+            now: Date.now(),
+            start: starts.get(id) ?? null,
+          })
+        : null;
+      if (pct !== null) shareOf.set(id, pct);
+    }
+    const lacking = sel.deviceIds.filter(
+      (id) => !withData.has(id) || (shareOf.get(id) ?? 1) < COVERAGE_MISSING_BELOW,
+    );
+    const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG });
     const cov = buildCoverage(
       sel.deviceIds.map((id) => {
-        // whole hours only, as the cost counts them (see `energyIn`)
-        const pct = coverageShare(shares.get(id) ?? [], {
-          from: Math.ceil(from / HOUR_MS) * HOUR_MS,
-          to: Math.floor(to / HOUR_MS) * HOUR_MS,
-          now: Date.now(),
-        });
+        const r = reasons.get(id) ?? null;
         return {
           name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
           hasData: withData.has(id),
-          reason: reasons.get(id) ?? null,
-          ...(pct !== null && withData.has(id) ? { pct } : {}),
+          // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
+          reason: withData.has(id) && r !== 'communication_lost' ? null : r,
+          ...(shareOf.has(id) ? { pct: shareOf.get(id)! } : {}),
         };
       }),
     );
@@ -307,6 +324,7 @@ export class CostService {
           to: new Date(t.e),
           grain: 'hour',
           deviceIds: [t.deviceId],
+          lookups: false, // the buckets of every chunk are added first, then each meter is asked about once
         });
       } catch (err) {
         if (err instanceof NotFoundException || err instanceof BadRequestException) {
@@ -322,7 +340,6 @@ export class CostService {
     const failed = new Set<string>();
     const withData = new Set<string>();
     const shares = new Map<string, { ts: string; minutes: number; expectedMinutes: number }[]>();
-    const reasons = new Map<string, MissingReason>();
     let unallocated = 0;
     results.forEach((r) => {
       if (typeof r === 'string') {
@@ -333,7 +350,6 @@ export class CostService {
       for (const w of r.warnings) warnings.push(w);
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
-      if (dv?.reason) reasons.set(dv.deviceId, dv.reason);
       for (const b of dv?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
@@ -362,7 +378,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete, withData, shares, reasons };
+    return { hours, hasEnergy, incomplete, withData, shares };
   }
 
   /**

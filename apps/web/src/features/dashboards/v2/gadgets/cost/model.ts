@@ -1,5 +1,5 @@
 import type { CostBucket, CostComponents, MeterCoverage, PeriodGrain } from '@qtech-ems/contracts';
-import { buildCoverage, hasMissing } from '@qtech-ems/contracts';
+import { buildCoverage, isIncomplete } from '@qtech-ems/contracts';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy/model';
 import { isNonMeteredKind, type HierarchyResponse } from '@qtech-ems/contracts';
 
@@ -91,7 +91,7 @@ export function areaRows(
       .filter((a) => a.metered !== false) // an area with no live meter below it is not a missing meter
       .map((a) => ({ name: a.name, hasData: a.energy !== null })),
   );
-  const coverage = hasMissing(cov) ? cov : null;
+  const coverage = isIncomplete(cov) ? cov : null;
   if (siteEnergy !== null && coverage === null) {
     const rest = siteEnergy - areas.reduce((s, a) => s + (a.energy ?? 0), 0);
     if (rest > 0.5) rows.push({ name: 'Unmetered / losses', value: rest });

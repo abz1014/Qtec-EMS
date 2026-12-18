@@ -1,4 +1,4 @@
-import { missingReasons } from './coverage-reasons';
+import { measuredFrom, missingReasons } from './coverage-reasons';
 import type { HistoryRepository } from '../history/history.repository';
 
 describe('missingReasons', () => {
@@ -47,5 +47,40 @@ describe('missingReasons', () => {
     expect(r.get('d-a')).toBe('setup_no_tag');
     expect(r.get('d-b')).toBe('communication_lost');
     expect(asked).toEqual(['d-b']);
+  });
+});
+
+describe('measuredFrom (F-10, same start as data health #286)', () => {
+  const at = (iso: string) => new Date(iso);
+  const hist = (calls: { n: number }) =>
+    ({
+      analogTagCounts: async () => {
+        calls.n += 1;
+        return [
+          { device_id: 'd-a', enabled_at: at('2026-12-10T00:00:00Z') },
+          { device_id: 'd-b', enabled_at: null },
+        ];
+      },
+      firstAnalogSamples: async () => [
+        { device_id: 'd-a', first_bucket: at('2026-12-12T00:00:00Z') },
+        { device_id: 'd-b', first_bucket: at('2026-12-11T00:00:00Z') },
+      ],
+    }) as unknown as HistoryRepository;
+
+  it('is the later of enabled_at and the first reading; a meter with neither is absent', async () => {
+    const calls = { n: 0 };
+    const m = await measuredFrom(hist(calls), ['d-a', 'd-b', 'd-c'], at('2026-12-16T00:00:00Z'));
+    expect(m.get('d-a')).toBe(at('2026-12-12T00:00:00Z').getTime());
+    expect(m.get('d-b')).toBe(at('2026-12-11T00:00:00Z').getTime());
+    expect(m.has('d-c')).toBe(false);
+  });
+  it('a failed look-up gives no start (the whole period counts), it never throws', async () => {
+    const bad = {
+      analogTagCounts: async () => {
+        throw new Error('db down');
+      },
+    } as unknown as HistoryRepository;
+    expect((await measuredFrom(bad, ['d-a'], new Date())).size).toBe(0);
+    expect((await measuredFrom(bad, [], new Date())).size).toBe(0);
   });
 });

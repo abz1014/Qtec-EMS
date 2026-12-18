@@ -98,3 +98,69 @@ describe('Site now: gaps over 7 days (owner, 2026-12-18)', () => {
     expect(await screen.findByText('Unallocated energy: 1,500 kWh')).toBeInTheDocument();
   });
 });
+
+describe('F-10: Site now notes', () => {
+  const renderIt = (ids: string[]) => {
+    const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <SiteNowBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={{ deviceIds: ids, groups: null }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('an online meter without a power value says "online, no power reading - check setup"; an offline one "comm lost" (answers 10, 45)', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B'), device('c', 'Feeder C')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({
+        generated_at: '',
+        devices: [
+          { id: 'a', online: true, values: { p_total: { value: 10 } } },
+          { id: 'b', online: true, values: {} },
+          { id: 'c', online: false, values: {} },
+        ],
+      }),
+      '/energy/nodes': (u) => energyResponse(u, () => 1000),
+    });
+    renderIt(['a', 'b', 'c']);
+    expect(
+      await screen.findByText(
+        'data from 1 of 3 meters (Feeder B: online, no power reading - check setup, Feeder C: comm lost)',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('a meter with energy for only part of today is named with its share, floored (answers 18, 19)', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': (u) => {
+        const r = energyResponse(u, () => 1000);
+        // Feeder B: 40 of every 60 minutes
+        return {
+          ...r,
+          devices: r.devices.map((d) =>
+            d.deviceId === 'b' ? { ...d, series: d.series.map((b) => ({ ...b, minutes: 40 })) } : d,
+          ),
+        };
+      },
+    });
+    renderIt(['a', 'b']);
+    expect(await screen.findByText(/Feeder B: 66% of period/)).toBeInTheDocument();
+  });
+});

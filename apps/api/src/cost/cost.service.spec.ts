@@ -150,10 +150,12 @@ describe('CostService: B-2 partial total', () => {
     isTotal: false,
   });
   /** `over`: what the energy service says about a meter (its reason, its minutes), by device id. */
+  const calls: { reasons: string[][] } = { reasons: [] };
   const make = (
     over: Record<string, { reason?: string; minutes?: number }> = {},
     withData: string[] = ['d-a'],
   ) => {
+    calls.reasons = [];
     const nodes = [
       node('s', null, 'site', 'Site', null),
       node('a', 's', 'meter', 'Feeder A', 'd-a'),
@@ -180,7 +182,6 @@ describe('CostService: B-2 partial total', () => {
         devices: [
           {
             deviceId: q.deviceIds[0],
-            ...(over[q.deviceIds[0]!]?.reason ? { reason: over[q.deviceIds[0]!]!.reason } : {}),
             series: [
               {
                 ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
@@ -192,6 +193,12 @@ describe('CostService: B-2 partial total', () => {
           },
         ],
       }),
+      // one look-up for the whole period, however many 62-day chunks it took
+      startsFor: async () => new Map<string, number>(),
+      reasonsFor: async (ids: string[]) => {
+        calls.reasons.push([...ids]);
+        return new Map(ids.flatMap((id) => (over[id]?.reason ? [[id, over[id]!.reason]] : [])));
+      },
     };
     // SQL Server engine: the single stored tariff is the one version, as before versions existed
     const versions = new TariffVersionsService(
@@ -241,6 +248,29 @@ describe('CostService: B-2 partial total', () => {
     );
     const fine = await make({ 'd-c': { minutes: 58 } }, ['d-a', 'd-c']).cost(q as never);
     expect(fine.warnings.join(' ')).not.toContain('The total is partial');
+  });
+  it("F-10: over several 62-day chunks a meter gets one share and one reason, not the last chunk's", async () => {
+    // 75 days = two chunks; d-c has energy only in the first, d-a in both
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0 + 3_600_000) };
+    const svc = make({ 'd-c': { reason: 'no_data' } }, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: (x: never) => Promise<unknown> } })
+      .energy;
+    const base = energy.nodeEnergy.bind(energy);
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date }) => {
+      const r = (await base(x as never)) as { devices: { series: { energy: string | null }[] }[] };
+      // d-c is empty in the second chunk
+      if (x.deviceIds[0] === 'd-c' && x.from.getTime() > from)
+        r.devices[0]!.series[0]!.energy = null;
+      return r;
+    };
+    const r = await svc.cost(long as never);
+    const note = r.warnings.find((w) => w.startsWith('The total is partial'))!;
+    expect(note).toContain('Feeder C');
+    expect(note).toContain('% of period');
+    expect(note).not.toContain('no data in period');
+    // asked once for the whole period, not once per meter per chunk
+    expect(calls.reasons).toHaveLength(1);
   });
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);

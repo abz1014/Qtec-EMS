@@ -213,18 +213,17 @@ const meterText = (m: MissingMeter): string => {
  * - up to 3 meters, each with its short reason: "data from 4 of 5 meters (Feeder C: comm lost)"
  * - more than 3 (owner answer 9): the first 3, then "+N more": "data from 2 of 6 meters (Feeder C: comm lost, Feeder D, Feeder E, +1 more)"
  * - only partly covered meters, none missing: "incomplete data (Feeder C: 93% of period)"
+ * Missing meters come first, then the partly covered ones; every meter of both lists counts toward "+N more".
  */
 export function coverageNote(c: MeterCoverage | null | undefined): string | null {
   if (!isIncomplete(c)) return null;
-  if (c.missing.length === 0) {
-    const parts = (c.low ?? []).slice(0, COVERAGE_NAMED_MAX).map(meterText);
-    const more = (c.low?.length ?? 0) - COVERAGE_NAMED_MAX;
-    return `incomplete data (${parts.join(", ")}${more > 0 ? `, +${more} more` : ""})`;
-  }
+  const all = [...c.missing, ...(c.low ?? [])];
+  const parts = all.slice(0, COVERAGE_NAMED_MAX).map(meterText);
+  const more = all.length - COVERAGE_NAMED_MAX;
+  const list = `${parts.join(", ")}${more > 0 ? `, +${more} more` : ""}`;
+  if (c.missing.length === 0) return `incomplete data (${list})`;
   const head = `data from ${c.withData} of ${c.expected} ${c.expected === 1 ? "meter" : "meters"}`;
-  const parts = c.missing.slice(0, COVERAGE_NAMED_MAX).map(meterText);
-  const more = c.missing.length - COVERAGE_NAMED_MAX;
-  return `${head} (${parts.join(", ")}${more > 0 ? `, +${more} more` : ""})`;
+  return `${head} (${list})`;
 }
 
 /** Every meter of the note, with its reason: what a click on "+N more" shows (owner answer 9). Null when nothing is missing. */
@@ -245,4 +244,28 @@ export function remainderOf(
 ): number | null {
   if (isIncomplete(coverage)) return null;
   return parent !== null && children !== null ? parent - children : null;
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Share of the period a meter has data for, 0..1 (owner answers 18, 19): the minutes its buckets cover (estimated gap
+ * minutes count as covered) over ALL the minutes of the period, so a day with no bucket at all counts as missing.
+ * `window.start` is when the meter starts to be measured (the later of its enabled_at and its first reading, the
+ * same start as data health, #286): earlier time is not counted. The hour still in progress is not judged, and a
+ * period that has not started, or lies inside the current hour, gives null (not judged). A bucket never counts more
+ * than its own expected minutes, so energy spread into an hour from a gap that began before it is not credited twice.
+ */
+export function coverageShare(
+  buckets: readonly { ts: string | number | Date; minutes: number; expectedMinutes: number }[],
+  window: { from: number; to: number; now: number; start?: number | null },
+): number | null {
+  const from = Math.max(window.from, window.start ?? window.from);
+  const end = Math.min(window.to, Math.floor(window.now / HOUR_MS) * HOUR_MS);
+  const expected = (end - from) / 60_000;
+  if (!(expected > 0)) return null;
+  const covered = buckets
+    .filter((b) => new Date(b.ts).getTime() < end)
+    .reduce((a, b) => a + Math.min(b.minutes, b.expectedMinutes), 0);
+  return Math.min(1, covered / expected);
 }

@@ -81,6 +81,7 @@ describe('BalanceService numbers', () => {
     unitOf: (d: string) => string = () => 'Wh',
     disabled: string[] = [],
     latestRows: unknown[] = [],
+    retiredAt: Record<string, Date> = {},
   ) => {
     const hist = {
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
@@ -96,7 +97,8 @@ describe('BalanceService numbers', () => {
       energy: async () => rows,
       unallocated: async () => [],
       latest: async () => latestRows,
-      listDevices: async () => disabled.map((id) => ({ id, name: id, enabled: false })),
+      listDevices: async () =>
+        disabled.map((id) => ({ id, name: id, enabled: false, retired_at: retiredAt[id] ?? null })),
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,
@@ -260,6 +262,23 @@ describe('BalanceService numbers', () => {
     ).balance('plant', q);
     expect(online.coverage?.missing).toMatchObject([{ id: 'd-y', reason: null, pct: 0.5 }]);
     expect(gone.summary.residualKwh).toBeNull();
+  });
+
+  it('F-10: a meter retired inside the window is judged only up to its date: it is not flagged for the time after it (answer 18)', async () => {
+    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
+    const rows = [
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      half(4, 25_000),
+      rec(5, T0, 10_000),
+    ];
+    // retired 30 minutes into the hour: its 30 minutes are all it could have
+    const r = await make(rows, () => 'Wh', ['d-y'], [], {
+      'd-y': new Date(T0.getTime() + 30 * 60_000),
+    }).balance('plant', q);
+    expect(r.coverage?.missing ?? []).toEqual([]);
+    expect(r.coverage?.low ?? []).toEqual([]);
   });
 
   it('F-10: a meter left out by its setup says so, never communication lost (answer 22)', async () => {

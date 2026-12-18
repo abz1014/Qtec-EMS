@@ -239,7 +239,7 @@ describe('Area Energy Ranking', () => {
     expect(note.textContent).toMatch(/^data from \d+ of \d+ meters? \(.+\)$/);
     expect(note.textContent).toContain('B one');
     expect(document.body.textContent).toMatch(
-      /unmetered \/ losses\s*—not available: a meter is missing/,
+      /unmetered \/ losses\s*—not available: incomplete data/,
     );
     expect(screen.queryByText(/unmetered \/ losses 500/)).toBeNull();
   });
@@ -355,7 +355,7 @@ describe('Plant Energy Flow', () => {
     const note = await screen.findByTestId('coverage-note');
     expect(note.textContent).toContain('B one');
     expect(document.body.textContent).toMatch(
-      /unmetered \/ losses\s*—not available: a meter is missing/,
+      /unmetered \/ losses\s*—not available: incomplete data/,
     );
   });
   it('draws incomer to areas to meters with the unmetered leg and the balance sentence', async () => {

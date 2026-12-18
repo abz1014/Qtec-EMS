@@ -8,6 +8,7 @@ import {
 import {
   COVERAGE_MISSING_BELOW,
   coverageFromIds,
+  coverageShare,
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
@@ -28,7 +29,12 @@ import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { DataHourRecord, HistoryRepository } from '../history/history.repository';
-import { missingReasons, onlineThresholdMs } from './coverage-reasons';
+import {
+  measuredFrom,
+  missingReasons,
+  onlineThresholdMs,
+  type MissingReasonOptions,
+} from './coverage-reasons';
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
@@ -41,6 +47,11 @@ export interface NodeEnergyQuery {
   grain: Grain;
   /** When set the call is device-only: just these devices, no nodes. */
   deviceIds: string[];
+  /**
+   * false = skip the coverage look-ups (the start of each meter, the reason it has no data): the caller adds the
+   * buckets of several calls itself and asks once (cost, F-10). Default true.
+   */
+  lookups?: boolean;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -63,26 +74,7 @@ const UNITS = NODE_ENERGY_COUNTER_UNITS;
 
 const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
 
-const HOUR_MS = 3_600_000;
-
-/**
- * Share of the period a meter has data for, 0..1 (owner answers 18, 19): the minutes its buckets cover (estimated gap
- * minutes count as covered) over ALL the minutes of the period, so a day with no bucket at all counts as missing.
- * The hour still in progress is not judged (the minute data lags a few minutes), and a period that has not started,
- * or lies inside the current hour, gives null (not judged).
- */
-export function coverageShare(
-  buckets: readonly { ts: string | number | Date; minutes: number; expectedMinutes: number }[],
-  window: { from: number; to: number; now: number },
-): number | null {
-  const end = Math.min(window.to, Math.floor(window.now / HOUR_MS) * HOUR_MS);
-  const expected = (end - window.from) / 60_000;
-  if (!(expected > 0)) return null;
-  const covered = buckets
-    .filter((b) => new Date(b.ts).getTime() < end)
-    .reduce((a, b) => a + Math.min(b.minutes, b.expectedMinutes), 0);
-  return Math.min(1, covered / expected);
-}
+export { coverageShare };
 
 @Injectable()
 export class NodeEnergyService {
@@ -112,6 +104,19 @@ export class NodeEnergyService {
     const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
     const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
     return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
+  }
+
+  /** Why these meters have no or too little data, asked once (the cost adds the buckets of several calls first). */
+  reasonsFor(
+    deviceIds: readonly string[],
+    opts: MissingReasonOptions,
+  ): ReturnType<typeof missingReasons> {
+    return missingReasons(this.history, deviceIds, new Date(), this.thresholdMs, opts);
+  }
+
+  /** When each of these meters starts to be measured (see `measuredFrom`). */
+  startsFor(deviceIds: readonly string[], to: Date): ReturnType<typeof measuredFrom> {
+    return measuredFrom(this.history, deviceIds, to);
   }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
@@ -230,6 +235,15 @@ export class NodeEnergyService {
       return at && at < q.to ? { countedUntil: at.toISOString() } : {};
     };
     const shareOf = new Map<string, number>();
+    const lookups = q.lookups !== false;
+    // each meter is measured from the later of its enabled_at and its first reading, as data health does (#286)
+    const starts = lookups
+      ? await measuredFrom(
+          this.history,
+          [...usable.values()].map((u) => u.deviceId),
+          q.to,
+        )
+      : new Map<string, number>();
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -243,7 +257,12 @@ export class NodeEnergyService {
       const share =
         total === null || cut
           ? null
-          : coverageShare(list, { from: q.from.getTime(), to: q.to.getTime(), now: Date.now() });
+          : coverageShare(list, {
+              from: q.from.getTime(),
+              to: q.to.getTime(),
+              now: Date.now(),
+              start: starts.get(u.deviceId) ?? null,
+            });
       if (share !== null) shareOf.set(u.deviceId, share);
       amounts.set(u.deviceId, { total, complete, ...(share !== null ? { coverage: share } : {}) });
       devices.push({
@@ -305,7 +324,7 @@ export class NodeEnergyService {
         },
       );
     // device-only calls (cost, reports): say why a meter with no or too little data has it
-    if (deviceOnly) {
+    if (deviceOnly && lookups) {
       const lacking = devices
         .filter((dv) => dv.total === null || (dv.coverage ?? 1) < COVERAGE_MISSING_BELOW)
         .map((dv) => dv.deviceId);

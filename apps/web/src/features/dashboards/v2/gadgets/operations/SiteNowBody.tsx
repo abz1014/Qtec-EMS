@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import {
   buildCoverage,
-  hasMissing,
+  coverageShare,
+  isIncomplete,
   startOfSiteDay,
   toSiteIso,
   unallocatedNote,
@@ -80,10 +81,17 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         24,
       ),
     );
+    // the share of today each meter has data for (owner answers 18, 19): the same helper the API uses
+    const share = (id: string) =>
+      coverageShare(today.data?.tags.find((t) => t.deviceId === id)?.series ?? [], {
+        from: day,
+        to: day + DAY,
+        now,
+      });
     const cov = buildCoverage(
-      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id) })),
+      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id), pct: share(id) })),
     );
-    const coverage: MeterCoverage | null = hasMissing(cov) ? cov : null;
+    const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day));
     const ey = proratedTotal(sumOf(yesterday.data, day - DAY), day - DAY, now - DAY);
@@ -111,7 +119,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           : ('communication_lost' as const),
       })),
     );
-    const liveCoverage: MeterCoverage | null = hasMissing(liveCov) ? liveCov : null;
+    const liveCoverage: MeterCoverage | null = isIncomplete(liveCov) ? liveCov : null;
     const pfOne =
       ids.length === 1
         ? (live.data?.devices.find((x) => x.id === ids[0])?.values['pf_total']?.value ?? null)

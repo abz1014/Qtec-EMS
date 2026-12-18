@@ -1,6 +1,6 @@
 /** Pure data mapping of the operations gadgets. Missing data stays null and is never drawn or summed as 0. */
 import {
-  hasMissing,
+  isIncomplete,
   QUANTITY_KEYS,
   SITE_OFFSET_MS,
   phaseUnbalancePct,
@@ -473,7 +473,7 @@ export function areaRow(
   const sum = bal.incomer ? bal.summary.childrenKwh : below;
   const area = bal.incomer ? bal.summary.incomerKwh : below;
   // a meter without data counts as nothing, so the difference would be inflated: a dash then (B-2)
-  const diff = hasMissing(bal.coverage)
+  const diff = isIncomplete(bal.coverage)
     ? null
     : area !== null && sum !== null
       ? Math.abs(area - sum) < 0.005

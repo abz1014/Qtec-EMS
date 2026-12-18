@@ -63,6 +63,18 @@ function alarmMessage(r: AlarmInstanceRecord, type: string): string {
  * (a preview over 10 s, a run past 60 s) the database statements that are in flight are cancelled at the server
  * (`common/query-cancel`), not only abandoned.
  */
+/** Why a one-meter energy call threw: only a missing energy tag or a tag that is not a counter are setup reasons (owner answer 22). */
+export function setupReasonOfError(message: string): MissingReason | null {
+  if (/tag ".*" not found on device/.test(message)) return 'setup_no_tag';
+  if (/not a counter/.test(message)) return 'setup_not_counter';
+  return null;
+}
+
+/** Why a one-meter energy call came back with no device: the tag's unit is not supported (answer 22). */
+export function setupReasonOfWarnings(warnings: readonly string[]): MissingReason | null {
+  return warnings.some((w) => /unsupported unit/.test(w)) ? 'setup_unit' : null;
+}
+
 @Injectable()
 export class ReportPortsService implements ReportDataPorts {
   constructor(
@@ -125,11 +137,11 @@ export class ReportPortsService implements ReportDataPorts {
           grain: q.grain,
           deviceIds: [q.deviceId],
         });
-        // the tag exists and is a counter but the unit is not supported: left out by its setup (owner answer 22)
+        const reason = r.devices[0] ? undefined : setupReasonOfWarnings(r.warnings);
         return {
           device: r.devices[0] ?? null,
           warnings: r.warnings,
-          ...(r.devices[0] ? {} : { reason: 'setup_unit' as const }),
+          ...(reason ? { reason } : {}),
         };
       } catch (e) {
         // A meter without a kWh counter is not an error (the service answers 404 or 400 for it): its setup is
@@ -138,7 +150,7 @@ export class ReportPortsService implements ReportDataPorts {
           return {
             device: null,
             warnings: [`Meter "${q.deviceId}": ${e.message}`],
-            reason: e instanceof NotFoundException ? 'setup_no_tag' : 'setup_not_counter',
+            ...(setupReasonOfError(e.message) ? { reason: setupReasonOfError(e.message)! } : {}),
           };
         throw e;
       }

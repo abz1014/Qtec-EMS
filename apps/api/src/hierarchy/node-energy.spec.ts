@@ -147,12 +147,18 @@ describe('NodeEnergyService', () => {
     disabled: string[] = [],
     latestRows: unknown[] = [],
     noTag: string[] = [],
+    retiredAt: Record<string, Date> = {},
+    startsAt: Record<string, Date> = {},
   ) => {
     const hist = {
+      analogTagCounts: async () =>
+        Object.entries(startsAt).map(([device_id, enabled_at]) => ({ device_id, enabled_at })),
+      firstAnalogSamples: async () => [],
       listDevices: async () =>
         Object.keys(ids).map((id) => ({
           id,
           name: id,
+          retired_at: retiredAt[id] ?? null,
           enabled: !disabled.includes(id),
           unit_id: ids[id],
         })),
@@ -280,6 +286,27 @@ describe('NodeEnergyService', () => {
     expect(a2.total).toBe(30); // the energy it has is still summed
     expect(a2.coverage?.missing).toMatchObject([{ id: 'y', reason: null, pct: 0.5 }]);
     expect(gone.nodes.find((x) => x.nodeId === 'plant')!.unmeteredTotal).toBeNull();
+  });
+
+  it('F-10: a meter retired inside the window is judged only up to its date, so it has no share and is not flagged (answer 18)', async () => {
+    const half = rec(5, 10_000, { minutes: '30' });
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), half];
+    const r = await make(rows, ['d-y'], [], [], {
+      'd-y': new Date(T0.getTime() + 30 * 60_000),
+    }).nodeEnergy({ ...q, deviceIds: ['d-y'] });
+    const dv = r.devices.find((d) => d.deviceId === 'd-y')!;
+    expect(dv.coverage).toBeUndefined();
+  });
+
+  it('F-10: a meter is measured from the later of its enabled_at and first reading, as data health does (#286)', async () => {
+    const half = rec(5, 10_000, { minutes: '30' });
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), half];
+    const late = new Date(T0.getTime() + 30 * 60_000);
+    const withStart = await make(rows, [], [], [], {}, { 'd-y': late }).nodeEnergy(q);
+    expect(withStart.devices.find((d) => d.deviceId === 'd-y')!.coverage).toBe(1);
+    // no known start: the whole hour counts, 30 of 60 minutes
+    const without = await make(rows).nodeEnergy(q);
+    expect(without.devices.find((d) => d.deviceId === 'd-y')!.coverage).toBe(0.5);
   });
 
   it('B-2: a retired meter is neither counted nor listed as missing; full data has no missing list', async () => {

@@ -5,6 +5,7 @@ import {
   coverageFromIds,
   coverageNote,
   coverageNoteFull,
+  coverageShare,
   coverageState,
   isIncomplete,
   remainderOf,
@@ -113,9 +114,29 @@ describe("coverage states and reasons (F-10)", () => {
     expect(c.low?.map((m) => m.id)).toEqual(["c"]);
     expect(c.withData).toBe(4);
     expect(coverageNote(c)).toBe(
-      "data from 4 of 6 meters (D: 62% of period, E: comm lost)",
+      "data from 4 of 6 meters (D: 62% of period, E: comm lost, C: 93% of period)",
     );
     expect(coverageNoteFull(c)).toEqual(["D: 62% of period", "E: comm lost", "C: 93% of period"]);
+  });
+
+  it("missing and low meters together share the 3 names and one '+N more' (nothing is hidden)", () => {
+    const c = buildCoverage([
+      { id: "a", name: "A", hasData: false },
+      { id: "b", name: "B", hasData: false },
+      { id: "c", name: "C", hasData: true, pct: 0.92 },
+      { id: "d", name: "D", hasData: true, pct: 0.93 },
+      { id: "e", name: "E", hasData: true, pct: 1 },
+    ]);
+    expect(coverageNote(c)).toBe("data from 3 of 5 meters (A, B, C: 92% of period, +1 more)");
+    expect(coverageNoteFull(c)).toEqual(["A", "B", "C: 92% of period", "D: 93% of period"]);
+  });
+
+  it("the share is floored, never rounded up to look better", () => {
+    const c = buildCoverage([{ id: "a", name: "A", hasData: true, pct: 0.8999 }]);
+    expect(coverageNote(c)).toBe("data from 0 of 1 meter (A: 89% of period)");
+    expect(coverageNote(buildCoverage([{ name: "B", hasData: true, pct: 0.949 }]))).toBe(
+      "incomplete data (B: 94% of period)",
+    );
   });
 
   it("only low meters: the note says incomplete data, and a remainder is a dash", () => {
@@ -264,5 +285,31 @@ describe("combineCoverage", () => {
     const c = combineCoverage([a, b, null]);
     expect(c?.missing.map((m) => m.id)).toEqual(["n1", "n2"]);
     expect(combineCoverage([null, undefined])).toBeNull();
+  });
+});
+
+describe("coverageShare", () => {
+  const H = 3_600_000;
+  const t0 = Date.parse("2025-03-10T19:00:00Z");
+  const hour = (k: number, minutes = 60) => ({ ts: new Date(t0 + k * H), minutes, expectedMinutes: 60 });
+  const w = (hours: number, nowHours = 100) => ({ from: t0, to: t0 + hours * H, now: t0 + nowHours * H + 20 * 60_000 });
+
+  it("counts all the minutes of the period, so an hour with no bucket is missing", () => {
+    expect(coverageShare([hour(0), hour(1)], w(4))).toBe(0.5);
+  });
+  it("a bucket never counts more than its own expected minutes (old gaps from before 0021 are under-counted, not over-counted)", () => {
+    // 90 minutes in hour 0 cannot make up for 30 in hour 1
+    expect(coverageShare([hour(0, 90), hour(1, 30)], w(2))).toBe(0.75);
+  });
+  it("starts at the later of the period start and the meter's start (enabled_at / first reading, as data health)", () => {
+    // the meter started 2 hours in: the first two hours are not missing
+    expect(coverageShare([hour(2), hour(3)], { ...w(4), start: t0 + 2 * H })).toBe(1);
+    expect(coverageShare([hour(2)], { ...w(4), start: t0 + 2 * H })).toBe(0.5);
+    // a start before the period changes nothing
+    expect(coverageShare([hour(0), hour(1)], { ...w(4), start: t0 - H })).toBe(0.5);
+  });
+  it("does not judge the hour in progress; a period not yet judged is null", () => {
+    expect(coverageShare([hour(0), hour(1), hour(2, 20)], w(4, 2))).toBe(1);
+    expect(coverageShare([], w(4, 0))).toBeNull();
   });
 });

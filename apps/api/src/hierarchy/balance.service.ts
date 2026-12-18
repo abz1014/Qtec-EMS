@@ -28,7 +28,7 @@ import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
-import { missingReasons, onlineThresholdMs } from './coverage-reasons';
+import { measuredFrom, missingReasons, onlineThresholdMs } from './coverage-reasons';
 import { coverageShare } from './node-energy.service';
 import { HierarchyService } from './hierarchy.service';
 import { AppConfig } from '../config';
@@ -240,6 +240,7 @@ export class BalanceService {
     // share of the period with data, per meter (estimated gap minutes count as covered, owner answer 19); a meter
     // retired inside the window is judged only up to its date, which this share does not know: left out
     const dated = new Set(allDevices.filter((d) => !d.enabled && d.retired_at).map((d) => d.id));
+    const starts = await measuredFrom(this.history, [...meters.keys()], q.to);
     const shareOf = new Map<string, number>();
     for (const d of meters.keys()) {
       const sh =
@@ -249,6 +250,7 @@ export class BalanceService {
               from: q.from.getTime(),
               to: q.to.getTime(),
               now: Date.now(),
+              start: starts.get(d) ?? null,
             });
       if (sh !== null) shareOf.set(d, sh);
     }

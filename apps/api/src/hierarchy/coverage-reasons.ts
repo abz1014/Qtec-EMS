@@ -67,3 +67,50 @@ export async function missingReasons(
   }
   return out;
 }
+
+const STARTS_TTL_MS = 30_000;
+const startsCache = new WeakMap<HistoryRepository, { at: number; enabled: Map<string, number> }>();
+
+/**
+ * When each meter starts to be measured: the later of its enabled_at and its first analog reading, the same start data
+ * health uses (#286, owner answer 41), so a new install or a new meter is not "missing" for the time before it
+ * collected. A meter with no known start is absent (its whole period counts). Read-only; a failed lookup returns an
+ * empty map. The enabled_at list is kept for 30 seconds (it is a whole-site query).
+ */
+export async function measuredFrom(
+  history: HistoryRepository,
+  deviceIds: readonly string[],
+  to: Date,
+  nowMs: number = Date.now(),
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (deviceIds.length === 0) return out;
+  try {
+    let hit = startsCache.get(history);
+    if (!hit || nowMs - hit.at > STARTS_TTL_MS) {
+      const counts = await history.analogTagCounts(null);
+      hit = {
+        at: nowMs,
+        enabled: new Map(
+          counts.flatMap((c) =>
+            c.enabled_at ? [[c.device_id, c.enabled_at.getTime()] as const] : [],
+          ),
+        ),
+      };
+      startsCache.set(history, hit);
+    }
+    const ids = [...new Set(deviceIds)];
+    const firsts = new Map(
+      (await history.firstAnalogSamples(ids, to)).map(
+        (f) => [f.device_id, f.first_bucket.getTime()] as const,
+      ),
+    );
+    for (const d of ids) {
+      const t = Math.max(hit.enabled.get(d) ?? 0, firsts.get(d) ?? 0);
+      if (t > 0) out.set(d, t);
+    }
+  } catch {
+    return new Map();
+  }
+  return out;
+}

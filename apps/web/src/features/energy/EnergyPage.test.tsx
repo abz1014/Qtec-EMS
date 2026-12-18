@@ -316,6 +316,32 @@ describe('EnergyPage', () => {
     expect(within(figures).queryByTestId('coverage-note')).toBeNull();
   });
 
+  it('F-10: a meter at 93% (only low, none missing) turns the remainder into a dash with "incomplete data" (answers 18, 19)', async () => {
+    const low = [{ id: 'm-c', name: 'HVAC Plant', pct: 0.93 }];
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(treeDevices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r: ReturnType<typeof treeResponse> = treeResponse(u);
+      r.nodes = r.nodes.map((n) =>
+        n.nodeId === 'site'
+          ? {
+              ...n,
+              unmeteredTotal: null,
+              unmeteredPct: null,
+              unmeteredCoverage: { expected: 3, withData: 3, missing: [], low },
+            }
+          : n,
+      ) as typeof r.nodes;
+      return json(r);
+    });
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    const row = within(table).getByRole('row', { name: /Unmetered \/ loss/ });
+    expect(row).toHaveTextContent('incomplete data (HVAC Plant: 93% of period)');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent(/\d kWh/);
+  });
+
   it('keeps at least one meter selected', async () => {
     setup();
     await screen.findAllByTestId('chart');

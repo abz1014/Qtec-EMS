@@ -46,6 +46,24 @@ describe('CoverageNote (F-10)', () => {
     expect(screen.queryByTestId('coverage-note-full')).toBeNull();
   });
 
+  it('missing and partly covered meters together: the button and "+N more" count both, the click lists the low ones too', () => {
+    render(
+      <CoverageNote
+        coverage={buildCoverage([
+          lost('A'),
+          lost('B'),
+          { name: 'C', hasData: true, pct: 0.92 },
+          { name: 'D', hasData: true, pct: 0.93 },
+        ])}
+      />,
+    );
+    const btn = screen.getByRole('button', { name: /\+1 more/ });
+    fireEvent.click(btn);
+    expect(screen.getByTestId('coverage-note-full')).toHaveTextContent(
+      'A: comm lost; B: comm lost; C: 92% of period; D: 93% of period',
+    );
+  });
+
   it('a partly covered meter is named with its share; only low meters say "incomplete data" (answers 18, 19)', () => {
     const { rerender } = render(
       <CoverageNote

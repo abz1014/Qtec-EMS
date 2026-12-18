@@ -23,7 +23,7 @@ export function CoverageNote({
   const text = coverageNote(coverage);
   if (!text) return null;
   const all = coverageNoteFull(coverage) ?? [];
-  const more = all.length > COVERAGE_NAMED_MAX;
+  const more = all.length > COVERAGE_NAMED_MAX; // the note says "+N more" for exactly these
   return (
     <p className={className} data-testid="coverage-note">
       {more ? (
