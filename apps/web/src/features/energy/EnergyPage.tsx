@@ -28,13 +28,8 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import {
-  toEnergy,
-  useDevices,
-  useNodeEnergy,
-  usePeriodCut,
-  useTodayLabel,
-} from '@/shared/api/queries';
+import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';

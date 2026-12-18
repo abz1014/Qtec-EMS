@@ -1,19 +1,11 @@
-import { useCallback, useMemo } from 'react';
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DEFAULT_CALENDAR_RULE,
   NODE_ENERGY_COUNTER_UNITS,
   SITE_TIMEZONE,
   needsSubHourData,
-  periodNeedsSubHourData,
   productionDayAt,
-  rebucketToProductionDays,
   todayLabel,
   type CalendarRule,
   type PeriodCut,
@@ -100,47 +92,6 @@ export function energyRefetchMs(
   return Number.isFinite(end) && end > now ? OPEN_ENERGY_REFETCH_MS : false;
 }
 
-export interface EnergyParams {
-  deviceIds: string[];
-  tagKey: string;
-  from: string;
-  to: string;
-  grain: EnergyGrain;
-  /**
-   * Set on a period cut on the production day (F-1b). A "day" bucket is then a production day: the hours are read and
-   * added up per production day. Ignored for other grains. A day that does not start on a whole hour has no
-   * figure (nothing is requested).
-   */
-  cut?: PeriodCut | null;
-}
-
-/** The longest span read as hours (the API refuses more: 62 days). */
-const MAX_HOUR_READ_MS = 62 * 86_400_000;
-
-/** True when a day-grain request is read as hours and added up per production day. */
-export function readsProductionDays(p: {
-  grain: EnergyGrain;
-  from: string;
-  to: string;
-  cut?: PeriodCut | null;
-}) {
-  const span = Date.parse(p.to) - Date.parse(p.from);
-  return !!p.cut && p.grain === 'day' && span > 0 && span <= MAX_HOUR_READ_MS;
-}
-
-/** A day-grain request on the production day cannot be built when a day starts on a half hour. */
-function productionDaysBlocked(p: { from: string; to: string; cut?: PeriodCut | null }) {
-  return !!p.cut && periodNeedsSubHourData(p.cut, Date.parse(p.from), Date.parse(p.to));
-}
-
-export function withProductionDays(d: NodeEnergy, cut: PeriodCut): NodeEnergy {
-  return {
-    ...d,
-    grain: 'day',
-    devices: d.devices.map((x) => ({ ...x, series: rebucketToProductionDays(x.series, cut) })),
-  };
-}
-
 /** The node-energy response as the bucket-series shape the energy models read. */
 export function toEnergy(d: NodeEnergy): Energy {
   return {
@@ -160,82 +111,6 @@ export function toEnergy(d: NodeEnergy): Energy {
         : {}),
     })),
   };
-}
-
-export interface NodeEnergyParams {
-  siteId?: string;
-  tagKey: string;
-  from: string;
-  to: string;
-  grain: EnergyGrain;
-  /** See `EnergyParams.cut`. */
-  cut?: PeriodCut | null;
-}
-
-/**
- * Energy per hierarchy node AND per device over a range: the one source every page reads (the
- * Energy page for nodes; everything else through useEnergy / useTodayEnergy). The Total meter is a
- * reference there, never added to its own children.
- */
-export function useNodeEnergy(
-  p: NodeEnergyParams | null,
-  opts: { refetchMs?: number | false } = {},
-) {
-  const days = p !== null && readsProductionDays(p);
-  const blocked = p !== null && productionDaysBlocked(p);
-  const cut = p?.cut ?? null;
-  const select = useCallback(
-    (d: NodeEnergy) => (days && cut ? withProductionDays(d, cut) : d),
-    [days, cut],
-  );
-  return useQuery({
-    queryKey: [
-      'node-energy',
-      'all',
-      p === null ? null : { ...p, cut: undefined, grain: days ? 'hour' : p.grain },
-    ] as const,
-    queryFn: ({ signal }) => {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { cut: _cut, ...rest } = p as NodeEnergyParams;
-      return api.nodeEnergy(days ? { ...rest, grain: 'hour' } : rest, signal);
-    },
-    select,
-    enabled: p !== null && !blocked,
-    placeholderData: keepPreviousData,
-    refetchInterval: p === null ? false : energyRefetchMs(p.to, opts.refetchMs),
-  });
-}
-
-/** Device-only view of the same service, as bucket series. Keeps the previous chart on screen while a new range loads. */
-export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
-  const ids = [...p.deviceIds].sort();
-  const days = readsProductionDays(p);
-  const blocked = productionDaysBlocked(p);
-  const cut = p.cut ?? null;
-  const select = useCallback(
-    (d: NodeEnergy) => toEnergy(days && cut ? withProductionDays(d, cut) : d),
-    [days, cut],
-  );
-  return useQuery({
-    queryKey: [
-      'node-energy',
-      'devices',
-      ids,
-      p.tagKey,
-      p.from,
-      p.to,
-      days ? 'hour' : p.grain,
-    ] as const,
-    queryFn: ({ signal }) =>
-      api.nodeEnergy(
-        { deviceId: ids, tagKey: p.tagKey, from: p.from, to: p.to, grain: days ? 'hour' : p.grain },
-        signal,
-      ),
-    select,
-    enabled: ids.length > 0 && !blocked,
-    placeholderData: keepPreviousData,
-    refetchInterval: energyRefetchMs(p.to, opts.refetchMs),
-  });
 }
 
 const SITE_OFFSET_MS = 5 * 3_600_000;
@@ -352,8 +227,7 @@ function useEnergyDevices(ids: string[], dayStart: number, dayEnd: number, ready
           tagKey: 'e_act_del',
           from: siteIso(dayStart),
           to: siteIso(dayEnd),
-          // hours: a day bucket is cut at midnight, a production day is not (F-1b); the total is the same sum
-          grain: 'hour',
+          grain: 'day',
         },
         signal,
       ),

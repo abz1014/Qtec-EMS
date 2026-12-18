@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { EmptyState, Panel, Segmented, Skeleton } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { useEnergy, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { useEnergy } from '@/shared/api/energyQueries';
 import { fmtNumber } from '@/shared/lib/format';
 import {
   buildEnergyModel,

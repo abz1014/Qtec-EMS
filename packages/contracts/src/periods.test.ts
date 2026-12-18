@@ -10,6 +10,7 @@ import {
   resolvePeriod,
   siteMidnight,
   siteParts,
+  startsProductionDay,
   toSiteIso,
 } from "./periods";
 
@@ -311,5 +312,68 @@ describe("presets cut on the production day (F-1b)", () => {
         expect(r.now >= r.current.from && r.now < r.current.to).toBe(true);
         expect(r.inProgressIndex).toBeGreaterThanOrEqual(0);
       }
+  });
+});
+
+describe("sub-hour and production-day guards (F-1b)", () => {
+  const rule = (
+    effectiveFrom: string | null,
+    dayStart: string,
+    shifts: { name: string; start: string; lengthMinutes: number }[],
+  ): CalendarRule => ({ effectiveFrom, dayStart, shifts });
+  const day = (start: string) => [{ name: "A", start, lengthMinutes: 1440 }];
+  const tz = "Asia/Karachi";
+
+  it("a shift that starts on a half hour blocks the whole day, a day start on the hour does not", () => {
+    const c: PeriodCut = {
+      rules: [
+        rule(null, "06:00", [
+          { name: "A", start: "06:00", lengthMinutes: 510 },
+          { name: "B", start: "14:30", lengthMinutes: 930 },
+        ]),
+      ],
+      timeZone: tz,
+    };
+    expect(periodNeedsSubHourData(c, pkt(2026, 12, 3, 6), pkt(2026, 12, 4, 6))).toBe(true);
+    const whole: PeriodCut = { rules: [rule(null, "06:00", day("06:00"))], timeZone: tz };
+    expect(periodNeedsSubHourData(whole, pkt(2026, 12, 3, 6), pkt(2026, 12, 4, 6))).toBe(false);
+  });
+
+  it("the end of a day counts: the day before a change to 06:30 needs minutes, earlier days do not", () => {
+    const c: PeriodCut = {
+      rules: [rule(null, "06:00", day("06:00")), rule("2026-12-10", "06:30", day("06:30"))],
+      timeZone: tz,
+    };
+    // 8 Dec 06:00 to 9 Dec 06:00 are whole-hour days
+    expect(periodNeedsSubHourData(c, pkt(2026, 12, 8, 6), pkt(2026, 12, 9, 6))).toBe(false);
+    // the day of 9 Dec ends at 06:30 on 10 Dec
+    expect(periodNeedsSubHourData(c, pkt(2026, 12, 9, 6), pkt(2026, 12, 10, 6))).toBe(true);
+    // and every day after
+    expect(periodNeedsSubHourData(c, pkt(2026, 12, 11, 7), pkt(2026, 12, 12, 6))).toBe(true);
+  });
+
+  it("a range that spans a change is flagged, a range wholly before it is not", () => {
+    const c: PeriodCut = {
+      rules: [rule(null, "06:00", day("06:00")), rule("2026-12-20", "06:30", day("06:30"))],
+      timeZone: tz,
+    };
+    const before = resolvePeriod("this_week", pkt(2026, 12, 9, 12), "none", c);
+    expect(before.needsSubHourData).toBe(false);
+    const across = resolvePeriod("this_month", pkt(2026, 12, 22, 12), "none", c);
+    expect(across.needsSubHourData).toBe(true);
+  });
+
+  it("startsProductionDay is true on a production day start, false in between and at site midnight", () => {
+    const c: PeriodCut = { rules: [rule(null, "06:00", day("06:00"))], timeZone: tz };
+    expect(startsProductionDay(c, pkt(2026, 12, 3, 6))).toBe(true);
+    expect(startsProductionDay(c, pkt(2026, 12, 3, 7))).toBe(false);
+    expect(startsProductionDay(c, pkt(2026, 12, 3, 0))).toBe(false);
+    expect(startsProductionDay(c, Number.NaN)).toBe(false);
+    // a site whose day starts at midnight has nothing to cut: midnight is not a production-day cut
+    const midnight: PeriodCut = { rules: [rule(null, "00:00", day("00:00"))], timeZone: tz };
+    expect(startsProductionDay(midnight, pkt(2026, 12, 3, 0))).toBe(false);
+    // a half-hour day start still starts a production day
+    const half: PeriodCut = { rules: [rule(null, "06:30", day("06:30"))], timeZone: tz };
+    expect(startsProductionDay(half, pkt(2026, 12, 3, 6, 30))).toBe(true);
   });
 });

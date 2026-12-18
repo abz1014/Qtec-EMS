@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { toSiteIso, type EnergyGrain, type ResolvedPeriod } from '@qtech-ems/contracts';
-import { toEnergy, useNodeEnergy } from '@/shared/api/queries';
+import { toEnergy } from '@/shared/api/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 
 /**
  * Active energy of the whole site (every node and device) over the period, from the one energy service

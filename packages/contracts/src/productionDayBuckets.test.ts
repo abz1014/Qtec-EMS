@@ -74,3 +74,37 @@ describe("rebucketToProductionDays", () => {
     expect(out[0]!.complete).toBe(true);
   });
 });
+
+describe("rebucketToProductionDays guards", () => {
+  it("a day with a missing hour is not complete, even when every hour present is", () => {
+    const hours = range(2, 6, 24, 1).filter((_, i) => i !== 10);
+    const out = rebucketToProductionDays(hours, cut);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.complete).toBe(false);
+    expect(out[0]!.energyKwh).toBe(23);
+  });
+
+  it("a full day of complete hours is complete", () => {
+    expect(rebucketToProductionDays(range(2, 6, 24, 1), cut)[0]!.complete).toBe(true);
+  });
+
+  it("one incomplete hour makes the day incomplete", () => {
+    const hours = range(2, 6, 24, 1);
+    hours[3] = hour(pkt(2, 9), 1, { complete: false });
+    expect(rebucketToProductionDays(hours, cut)[0]!.complete).toBe(false);
+  });
+
+  it("energyKwh is left out when an hour that has energy lacks it, never a partial sum", () => {
+    const hours = range(2, 6, 24, 1);
+    const { energyKwh: _omit, ...bare } = hours[5]!;
+    hours[5] = bare as EnergyBucket;
+    const out = rebucketToProductionDays(hours, cut)[0]!;
+    expect(out.energyKwh).toBeUndefined();
+    expect(out.energy).toBe("24");
+  });
+
+  it("a day of hours without any energy has no energy", () => {
+    const out = rebucketToProductionDays(range(2, 6, 24, 1).map((h) => ({ ...h, energy: null, energyKwh: undefined })), cut)[0]!;
+    expect(out.energy).toBeNull();
+  });
+});

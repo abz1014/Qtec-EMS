@@ -11,12 +11,12 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { api, ApiError } from '@/shared/api/client';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
+  productionRangeBlocked,
   readsProductionDays,
-  usePeriodCut,
-  useTodayLabel,
   withProductionDays,
-} from '@/shared/api/queries';
+} from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
 import { alignBatch, LIVE_MS, useLiveTrendBatch, useNow } from '../batch';
@@ -153,7 +153,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     ] as const,
     select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
       prodDays ? withProductionDays(d, cut) : d,
-    enabled: ids.length > 0 && isKwh,
+    enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(

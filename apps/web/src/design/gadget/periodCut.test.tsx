@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
-import { PeriodCutContext, periodOptionLabel, todayWithStart } from './periodCut';
+import { PeriodCutContext, todayWithStart } from './periodCut';
 import { PeriodSelect } from './PeriodSelect';
 import { periodSubtitle } from './periodText';
 
@@ -18,11 +18,9 @@ const seven = {
 };
 
 describe('period labels with the production day (F-1b)', () => {
-  it('names the day start on the Today option, and only there', () => {
-    expect(periodOptionLabel('today', cut)).toBe('Today (since 06:00)');
-    expect(periodOptionLabel('today', seven)).toBe('Today (since 07:00)');
-    expect(periodOptionLabel('yesterday', cut)).toBe('Yesterday');
-    expect(periodOptionLabel('today', null)).toBe('Today');
+  it('names the day start of the site, and nothing without a calendar', () => {
+    expect(todayWithStart(cut)).toBe('Today (since 06:00)');
+    expect(todayWithStart(seven)).toBe('Today (since 07:00)');
     expect(todayWithStart(null)).toBeNull();
   });
 

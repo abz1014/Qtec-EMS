@@ -4,7 +4,12 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CALENDAR_RULE, type EnergyBucket, type PeriodCut } from '@qtech-ems/contracts';
 import { api } from './client';
-import { useEnergy, useNodeEnergy } from './queries';
+import {
+  productionRangeBlocked,
+  readsProductionDays,
+  useEnergy,
+  useNodeEnergy,
+} from './energyQueries';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -144,5 +149,84 @@ describe('day buckets on the production day (F-1b)', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(spy).not.toHaveBeenCalled();
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+describe('readsProductionDays: the 62-day limit and the guards (F-1b)', () => {
+  const at = (days: number) => new Date(T0 + days * 86_400_000).toISOString();
+  const base = { grain: 'day' as const, from: new Date(T0).toISOString(), cut };
+
+  it('reads hours up to 62 days and not a day more', () => {
+    expect(readsProductionDays({ ...base, to: at(62) })).toBe(true);
+    expect(
+      readsProductionDays({ ...base, to: new Date(T0 + 62 * 86_400_000 + 1).toISOString() }),
+    ).toBe(false);
+    expect(readsProductionDays({ ...base, to: at(1) })).toBe(true);
+  });
+
+  it('needs a cut, the day grain and a window that is not empty', () => {
+    expect(readsProductionDays({ ...base, to: at(2), cut: null })).toBe(false);
+    expect(readsProductionDays({ ...base, to: at(2), grain: 'hour' })).toBe(false);
+    expect(readsProductionDays({ ...base, to: base.from })).toBe(false);
+    expect(readsProductionDays({ ...base, to: at(-1) })).toBe(false);
+  });
+
+  it('productionRangeBlocked: only a production-day window on a half-hour calendar', () => {
+    const half: PeriodCut = {
+      timeZone: 'Asia/Karachi',
+      rules: [
+        {
+          effectiveFrom: null,
+          dayStart: '06:30',
+          shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+        },
+      ],
+    };
+    const from = Date.parse('2026-12-01T06:30:00+05:00');
+    const to = Date.parse('2026-12-03T06:30:00+05:00');
+    expect(productionRangeBlocked(half, from, to)).toBe(true);
+    // a rolling window that starts at midnight is not a production-day window: it is not blocked
+    expect(productionRangeBlocked(half, Date.parse('2026-12-01T00:00:00+05:00'), to)).toBe(false);
+    expect(productionRangeBlocked(cut, Date.parse(FROM), Date.parse(TO))).toBe(false);
+    expect(productionRangeBlocked(null, from, to)).toBe(false);
+  });
+
+  it('the hour grain on a half-hour production day asks for nothing', async () => {
+    const half: PeriodCut = {
+      timeZone: 'Asia/Karachi',
+      rules: [
+        {
+          effectiveFrom: null,
+          dayStart: '06:30',
+          shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+        },
+      ],
+    };
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('hour'));
+    renderHook(
+      () =>
+        useEnergy({
+          deviceIds: ['m1'],
+          tagKey: 'e_act_del',
+          from: '2026-12-01T06:30:00+05:00',
+          to: '2026-12-02T06:30:00+05:00',
+          grain: 'hour',
+          cut: half,
+        }),
+      { wrapper: wrap() },
+    );
+    renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: '2026-12-01T06:30:00+05:00',
+          to: '2026-12-02T06:30:00+05:00',
+          grain: 'hour',
+          cut: half,
+        }),
+      { wrapper: wrap() },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(spy).not.toHaveBeenCalled();
   });
 });

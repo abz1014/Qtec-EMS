@@ -5,13 +5,12 @@ import { startsProductionDay, tagLabel, type Wiring } from '@qtech-ems/contracts
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { api } from '@/shared/api/client';
+import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import {
+  productionRangeBlocked,
   readsProductionDays,
-  usePeriodCut,
-  useSiteSettings,
-  useTodayLabel,
   withProductionDays,
-} from '@/shared/api/queries';
+} from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import type { MeterHealth } from '@/shared/live/meterState';
 import { LIVE_MS, useLiveTrendBatch, useNow } from '../v2/batch';
@@ -145,7 +144,11 @@ export function ChartPanel(p: ChartPanelProps) {
     ] as const,
     select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
       prodDays ? withProductionDays(d, cut) : d,
-    enabled: energyMode && energyTags.length > 0 && energyIds.length > 0,
+    enabled:
+      energyMode &&
+      energyTags.length > 0 &&
+      energyIds.length > 0 &&
+      !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: range.live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(

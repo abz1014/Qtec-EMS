@@ -17,9 +17,4 @@ export {
   periodSubtitle,
   siteDate,
 } from './periodText';
-export {
-  PeriodCutContext,
-  periodOptionLabel,
-  todayWithStart,
-  usePeriodCutContext,
-} from './periodCut';
+export { PeriodCutContext, todayWithStart, usePeriodCutContext } from './periodCut';

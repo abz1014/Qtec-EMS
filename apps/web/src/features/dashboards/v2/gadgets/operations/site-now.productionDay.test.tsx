@@ -16,7 +16,7 @@ const hier: HierarchyResponse = {
   retired: [],
 };
 
-const calendar = (dayStart: string) => ({
+const calendar = (dayStart: string, extra: unknown[] = []) => ({
   siteId: 's1',
   timeZone: 'Asia/Karachi',
   rules: [
@@ -31,6 +31,7 @@ const calendar = (dayStart: string) => ({
       updatedAt: '2026-01-01T00:00:00Z',
       updatedBy: null,
     },
+    ...extra,
   ],
   today: { label: '2026-12-02', start: '', end: '', dayStart, shift: 'A' },
   editable: true,
@@ -75,7 +76,7 @@ function energy(now: number, wh: (ts: number) => number) {
   };
 }
 
-function show(now: string, dayStart: string, wh: (ts: number) => number) {
+function show(now: string, dayStart: string, wh: (ts: number) => number, extra: unknown[] = []) {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));
   const calls = stubApi({
@@ -83,7 +84,7 @@ function show(now: string, dayStart: string, wh: (ts: number) => number) {
     '/hierarchy': () => hier,
     '/devices': () => [device('a', 'Feeder A')],
     '/settings/site/s1': () => ({ contractMdiKw: null }),
-    '/settings/site/s1/production-calendar': () => calendar(dayStart),
+    '/settings/site/s1/production-calendar': () => calendar(dayStart, extra),
     '/overview': () => ({ generated_at: '', devices: [] }),
     '/energy/nodes': energy(Date.parse(now), wh),
   });
@@ -162,5 +163,57 @@ describe('Site Now on the production day (F-1b)', () => {
     expect(await screen.findByText('Energy today (since 06:30)')).toBeInTheDocument();
     expect(await screen.findByText('No yesterday figure to compare')).toBeInTheDocument();
     expect(energyCalls(calls)).toEqual([]);
+  });
+});
+
+describe('Site Now on a 23 h and a 25 h production day (F-1b)', () => {
+  const change = (effectiveFrom: string, dayStart: string) => ({
+    id: 'r2',
+    effectiveFrom,
+    dayStart,
+    shifts: [{ name: 'A', start: dayStart, lengthMinutes: 1440 }],
+    state: 'future',
+    createdAt: '2026-01-01T00:00:00Z',
+    createdBy: null,
+    updatedAt: '2026-01-01T00:00:00Z',
+    updatedBy: null,
+  });
+
+  it('after a day start change to 07:00 yesterday is 25 h long; the same time is 23.5 h after its start', async () => {
+    // 9 Dec runs 06:00 to 07:00 on 10 Dec (25 h). Today began 10 Dec 07:00; now is 11 Dec 06:30 (23.5 h in).
+    const calls = show(
+      '2026-12-11T06:30:00+05:00',
+      '06:00',
+      (t) => (t >= Date.parse('2026-12-10T07:00:00+05:00') ? 1000 : 2000),
+      [change('2026-12-10', '07:00')],
+    );
+    expect(await screen.findByText('Energy today (since 07:00)')).toBeInTheDocument();
+    // today: 24 hours of 1 kWh; yesterday up to the same time: 23.5 h of 2 kWh = 47 kWh
+    expect(
+      await screen.findByText('-48.9 % vs yesterday (since 07:00) at the same time'),
+    ).toBeInTheDocument();
+    expect(energyCalls(calls)).toEqual([
+      ['2026-12-10T07:00:00+05:00', '2026-12-11T07:00:00+05:00'],
+      ['2026-12-09T06:00:00+05:00', '2026-12-10T07:00:00+05:00'],
+    ]);
+  });
+
+  it('after a change back to 06:00 yesterday is 23 h long and the same time stops at its end', async () => {
+    // day start 07:00 until 9 Dec, then 06:00 from 10 Dec: 9 Dec runs 07:00 to 06:00 (23 h).
+    // Today began 10 Dec 06:00; now is 11 Dec 05:30 (23.5 h in): yesterday counts whole, 23 h of 2 kWh = 46 kWh.
+    const calls = show(
+      '2026-12-11T05:30:00+05:00',
+      '07:00',
+      (t) => (t >= Date.parse('2026-12-10T06:00:00+05:00') ? 1000 : 2000),
+      [change('2026-12-10', '06:00')],
+    );
+    expect(await screen.findByText('Energy today (since 06:00)')).toBeInTheDocument();
+    expect(
+      await screen.findByText('-47.8 % vs yesterday (since 06:00) at the same time'),
+    ).toBeInTheDocument();
+    expect(energyCalls(calls)[1]).toEqual([
+      '2026-12-09T07:00:00+05:00',
+      '2026-12-10T06:00:00+05:00',
+    ]);
   });
 });

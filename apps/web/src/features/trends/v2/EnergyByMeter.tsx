@@ -5,12 +5,12 @@ import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
 import { api } from '@/shared/api/client';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
+  productionRangeBlocked,
   readsProductionDays,
-  usePeriodCut,
-  useTodayLabel,
   withProductionDays,
-} from '@/shared/api/queries';
+} from '@/shared/api/energyQueries';
 import { useNow } from './batch';
 import {
   axisLabel,
@@ -116,7 +116,7 @@ export function EnergyByMeter({
     ] as const,
     select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
       prodDays ? withProductionDays(d, cut) : d,
-    enabled: ids.length > 0,
+    enabled: ids.length > 0 && !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: range.live ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(

@@ -70,8 +70,11 @@ vi.mock('@/shared/api/queries', async (orig) => ({
   ...(await orig<typeof import('@/shared/api/queries')>()),
   useSiteSettings: () => q.settings,
   useDevices: () => q.devices,
-  useEnergy: () => q.energy,
   useAlarmHistory: () => q.history,
+}));
+vi.mock('@/shared/api/energyQueries', async (orig) => ({
+  ...(await orig<typeof import('@/shared/api/energyQueries')>()),
+  useEnergy: () => q.energy,
 }));
 vi.mock('@/design/charts/presets', () => ({
   PresetChart: ({ ariaLabel }: { ariaLabel?: string }) => <div role="img" aria-label={ariaLabel} />,

@@ -15,8 +15,10 @@ import {
   type CalendarRule,
 } from "./productionCalendar";
 
-export const SITE_TIMEZONE = "Asia/Karachi";
-export const SITE_OFFSET_MS = 5 * 3_600_000;
+import { SITE_OFFSET_MS, siteParts } from "./siteTime";
+// The site zone and `siteParts` live in a small module of their own: the web entry chunk needs them for the clock
+// and the shell, and must not carry the whole of this file with them (build budget).
+export { SITE_TIMEZONE, SITE_OFFSET_MS, siteParts } from "./siteTime";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -125,18 +127,6 @@ export const PRODUCTION_DAY_PRESETS: readonly PeriodPreset[] = [
   "this_month",
   "last_month",
 ];
-
-/** Site-local calendar parts of an instant. wd: 0 = Sunday. */
-export function siteParts(ms: number) {
-  const d = new Date(ms + SITE_OFFSET_MS);
-  return {
-    y: d.getUTCFullYear(),
-    m: d.getUTCMonth(),
-    d: d.getUTCDate(),
-    h: d.getUTCHours(),
-    wd: d.getUTCDay(),
-  };
-}
 
 /** Epoch ms of site-local midnight for a calendar date (month may overflow, as in Date.UTC). */
 export function siteMidnight(y: number, m: number, d: number): number {

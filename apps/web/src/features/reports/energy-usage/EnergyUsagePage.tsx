@@ -5,7 +5,8 @@ import { Button, EmptyState, Field, Panel, Segmented, Skeleton, TextInput } from
 import { useAuth } from '@/app/auth';
 import { toDateInput, toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
-import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
+import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { SourcesPicker, resolveSources, useHierarchy } from '@/shared/hierarchy';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
