@@ -131,11 +131,9 @@ describe('buildEnergyModel', () => {
     expect(m.meters[0]!.share).toBeCloseTo((5.5 / 6.5) * 100);
     expect(m.meters.reduce((s, x) => s + x.share!, 0)).toBeCloseTo(100);
   });
-  it('finds the peak bucket and the per-day average', () => {
+  it('finds the peak bucket', () => {
     const m = model();
     expect(m.peak).toMatchObject({ ts: t0 + H, value: 3.5 });
-    expect(m.daysWithData).toBe(1);
-    expect(m.avgPerDay).toBe(6.5);
   });
   it('flags partial, gap and reset buckets', () => {
     const m = model();
@@ -178,7 +176,6 @@ describe('buildEnergyModel', () => {
     expect(m.rows).toEqual([]);
     expect(m.total).toBeNull();
     expect(m.peak).toBeNull();
-    expect(m.avgPerDay).toBeNull();
   });
   it('ignores series for another metric', () => {
     const m = buildEnergyModel(data, meters, {

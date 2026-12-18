@@ -115,10 +115,16 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
           </button>
         </div>
         <div className="rep-error" role="alert">
-          The report could not be generated: the energy service did not answer.{' '}
-          <button type="button" className="btn-ghost" onClick={rep.retry}>
-            Try again
-          </button>
+          {rep.tooBig ? (
+            <>The report could not be generated: {rep.tooBig}</>
+          ) : (
+            <>
+              The report could not be generated: the energy service did not answer.{' '}
+              <button type="button" className="btn-ghost" onClick={rep.retry}>
+                Try again
+              </button>
+            </>
+          )}
         </div>
       </div>
     );

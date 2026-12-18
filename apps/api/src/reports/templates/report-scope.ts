@@ -9,6 +9,8 @@ import {
   startOfSiteMonth,
   toSiteIso,
   SITE_OFFSET_MS,
+  type AverageBasis,
+  type AverageUnit,
   type CostResponse,
   type EnergyGrain,
   type HierarchyDeviceRef,
@@ -144,6 +146,21 @@ export type ReportDataPorts = ScopePorts & {
     q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
     signal: AbortSignal,
   ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  /**
+   * The time with data the Energy Usage average divides by (`EnergyAverageService.average`, B-1): the selected meters'
+   * hours counted in production days, months or hours up to `now`. Epoch milliseconds in, the basis out.
+   */
+  energyAverage(
+    q: {
+      siteId: string;
+      deviceIds: string[];
+      from: number;
+      to: number;
+      unit: AverageUnit;
+      now: number;
+    },
+    signal: AbortSignal,
+  ): Promise<AverageBasis>;
   /** Stats of one device's analog tags over [from, to): the maximum with its time (`StatsService.stats`). */
   stats(
     deviceId: string,

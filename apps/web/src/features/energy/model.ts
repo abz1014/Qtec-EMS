@@ -245,8 +245,6 @@ export interface EnergyModel {
   meters: MeterTotal[];
   total: number | null;
   peak: { ts: number; value: number; label: string } | null;
-  avgPerDay: number | null;
-  daysWithData: number;
   partialBuckets: number;
   flaggedBuckets: number;
   /** Most estimated minutes any meter has in the shown period, and its longest run (24 h warning). */
@@ -432,7 +430,6 @@ export function buildEnergyModel(
       peak = { ts: r.ts, value: r.total, label: r.longLabel };
   }
 
-  const days = new Set(rows.filter((r) => r.total !== null).map((r) => startOfSiteDay(r.ts)));
   return {
     grain,
     metric,
@@ -440,8 +437,6 @@ export function buildEnergyModel(
     meters: meterTotals,
     total: grand,
     peak,
-    avgPerDay: grand !== null && days.size > 0 ? grand / days.size : null,
-    daysWithData: days.size,
     partialBuckets: rows.filter((r) => r.partial).length,
     flaggedBuckets: rows.filter((r) => r.gap || r.reset).length,
     gapMinutes: Math.max(0, ...meterTotals.map((m) => m.gapMinutes)),

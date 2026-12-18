@@ -166,6 +166,81 @@ describe('EnergyPage', () => {
     expect(table).toHaveTextContent('1 partial');
   });
 
+  /** The server's answer for the average: what `GET /energy/average` returns (counted on the server). */
+  const basisFor = (u: URL) => ({
+    unit: u.searchParams.get('unit'),
+    dataUnits: 0.5,
+    periodUnits: 15.75,
+    estimatedMinutes: 0,
+    running: { asOf: '2 Dec, 15:45', shift: 'B' },
+  });
+  const withAverage = (u: URL) =>
+    u.pathname.endsWith('/devices')
+      ? json(devices)
+      : u.pathname.endsWith('/energy/average')
+        ? json(basisFor(u))
+        : u.pathname.endsWith('/energy/nodes')
+          ? json(energyFor(u))
+          : json({}, 404);
+
+  it('B-1: the average tile is per hour at hour grain and names the hours it is based on', async () => {
+    setup(withAverage);
+    await screen.findAllByTestId('chart');
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    await waitFor(() => expect(figures).toHaveTextContent('Average per hour'));
+    expect(figures).toHaveTextContent(
+      'data for 0.5 of 15.8 hours, to date (as of 2 Dec, 15:45; shift B in progress)',
+    );
+    const call = calls.find((u) => u.pathname.endsWith('/energy/average'))!;
+    expect(call.searchParams.get('unit')).toBe('hour');
+    expect(call.searchParams.get('tagKey')).toBe('e_act_del');
+    expect(call.searchParams.getAll('deviceId').sort()).toEqual(['a', 'b']);
+  });
+
+  it('B-1: at day grain it is per production day and the server counts the hours (no hour rows are fetched)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T10:45:00Z'));
+    setup((u) => {
+      if (!u.pathname.endsWith('/energy/nodes') || u.searchParams.get('grain') !== 'day')
+        return withAverage(u);
+      // a day bucket starts at site midnight
+      const day = Date.parse('2026-12-01T19:00:00Z');
+      const r = energyFor(u);
+      return json({
+        ...r,
+        devices: r.devices.map((d) => ({ ...d, series: [bucket(day, 9000, true)] })),
+      });
+    });
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Day' }));
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    await waitFor(() => expect(figures).toHaveTextContent('Average per production day'));
+    expect(figures).toHaveTextContent(/data for [\d.]+ of [\d.]+ production days?/);
+    // the hour energy is not downloaded for it: the only hour-grain request is the page's own (first) one
+    const hourRows = calls.filter(
+      (u) => u.pathname.endsWith('/energy/nodes') && u.searchParams.get('grain') === 'hour',
+    );
+    expect(hourRows.length).toBeLessThanOrEqual(1);
+    expect(
+      calls.some(
+        (u) => u.pathname.endsWith('/energy/average') && u.searchParams.get('unit') === 'day',
+      ),
+    ).toBe(true);
+  });
+
+  it('B-1: when the average cannot be counted the tile shows a dash, not "No data"', async () => {
+    setup((u) =>
+      u.pathname.endsWith('/energy/average') ? json({ message: 'boom' }, 500) : withAverage(u),
+    );
+    await screen.findAllByTestId('chart');
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    await waitFor(() => expect(figures).toHaveTextContent('Could not be counted just now'));
+    expect(figures).not.toHaveTextContent('Average per hourNo data');
+    const tile = within(figures).getByText('Average').closest('div')!.parentElement!;
+    expect(tile).toHaveTextContent('\u2014');
+    expect(tile).not.toHaveTextContent('No data');
+  });
+
   it('refetches for the selected metric', async () => {
     setup();
     await screen.findAllByTestId('chart');

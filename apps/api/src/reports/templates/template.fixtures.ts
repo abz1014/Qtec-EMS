@@ -4,6 +4,9 @@
  * Not used at runtime.
  */
 import {
+  DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
   planNodeEnergy,
   type CostResponse,
   type DeviceAmount,
@@ -22,6 +25,7 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
+import { bucketValue } from './energy-usage';
 
 const OFFSET = 5 * 3_600_000;
 const DAY = 86_400_000;
@@ -112,27 +116,31 @@ export type DayValue = number | null | { wh: number; partial: true };
 
 export function dayBucket(dayStart: number, v: DayValue): EnergyBucket {
   const ts = new Date(dayStart).toISOString();
+  // A day still running holds only the minutes up to `NOW` (the service clips expected minutes to now).
+  const expected = Math.max(0, Math.min(1440, Math.round((NOW - dayStart) / 60_000)));
   if (v === null)
     return {
       ts,
       energy: null,
       nOk: 0,
-      nGap: 1440,
+      nGap: expected,
       nReset: 0,
       minutes: 0,
-      expectedMinutes: 1440,
+      expectedMinutes: expected,
       complete: false,
     };
   const wh = typeof v === 'number' ? v : v.wh;
   const partial = typeof v !== 'number';
+  // Since migration 0021 the minutes of a gap are spread and counted: `minutes` holds them, `nGap` names them.
+  const measured = partial ? expected - 60 : expected;
   return {
     ts,
     energy: String(wh),
-    nOk: partial ? 1380 : 1440,
+    nOk: measured,
     nGap: partial ? 60 : 0,
     nReset: 0,
-    minutes: partial ? 1380 : 1440,
-    expectedMinutes: 1440,
+    minutes: expected,
+    expectedMinutes: expected,
     complete: !partial,
   };
 }
@@ -264,6 +272,8 @@ export interface FakePortsOpts {
   now?: number;
   /** The energy answers to use as they are (the golden), instead of building them from counters. */
   activeAnswer?: NodeEnergy;
+  /** The hour-grain energy `deviceEnergy` answers from (the golden's); default: the same answer as `activeAnswer`. */
+  hourlyAnswer?: NodeEnergy;
 }
 
 export type FakePorts = ReportDataPorts & {
@@ -281,6 +291,39 @@ export function snapshotOf(h: HierarchyResponse): HierarchySnapshot {
   return hierarchySnapshot(h, 'Demo site', [...devices.values()]);
 }
 
+/**
+ * An hour-grain answer made from a day-grain one: each day's covered minutes become consecutive whole hours from its
+ * start (the energy spread evenly, the estimated minutes in the first hours). A day without energy gives no hours. Test helper for `deviceEnergy`.
+ */
+export function hourlyOf(e: NodeEnergy): NodeEnergy {
+  return {
+    ...e,
+    grain: 'hour',
+    devices: e.devices.map((d) => ({
+      ...d,
+      series: d.series.flatMap((b) => {
+        if (b.energy === null || b.minutes <= 0) return [];
+        const hours = Math.ceil(b.minutes / 60);
+        return Array.from({ length: hours }, (_v, h) => {
+          const minutes = Math.min(60, b.minutes - 60 * h);
+          // the estimated (gap) minutes of the day sit in its first hours
+          const gap = Math.max(0, Math.min(minutes, b.nGap - 60 * h));
+          return {
+            ts: new Date(Date.parse(b.ts) + h * 3_600_000).toISOString(),
+            energy: String((Number(b.energy) * minutes) / b.minutes),
+            nOk: minutes - gap,
+            nGap: gap,
+            nReset: 0,
+            minutes,
+            expectedMinutes: 60,
+            complete: gap === 0,
+          };
+        });
+      }),
+    })),
+  };
+}
+
 const unexpected = (name: string) => (): Promise<never> =>
   Promise.reject(new Error(`unexpected port call: ${name}`));
 
@@ -296,7 +339,30 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
       rec('hierarchy', signal);
       return Promise.resolve(snap);
     },
-    deviceEnergy: unexpected('deviceEnergy'),
+    deviceEnergy: (q, signal) => {
+      rec('deviceEnergy', signal);
+      const all =
+        o.hourlyAnswer ?? hourlyOf(o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH));
+      return Promise.resolve({
+        device: all.devices.find((d) => d.deviceId === q.deviceId) ?? null,
+        warnings: [],
+      });
+    },
+    energyAverage: (q, signal) => {
+      rec('energyAverage', signal);
+      const all =
+        o.hourlyAnswer ?? hourlyOf(o.activeAnswer ?? nodeEnergyOf(h, o.active ?? ACTIVE_WH));
+      return Promise.resolve(
+        averageBasis({
+          unit: q.unit,
+          meters: q.deviceIds.map((id) => meterHoursOf(all.devices, id, 'e_act_del', bucketValue)),
+          from: q.from,
+          to: q.to,
+          now: q.now,
+          cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+        }),
+      );
+    },
     availability: unexpected('availability'),
     liveStatus: unexpected('liveStatus'),
     alarmPage: unexpected('alarmPage'),

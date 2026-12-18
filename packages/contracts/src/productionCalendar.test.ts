@@ -3,7 +3,6 @@ import {
   CalendarRuleInputSchema,
   DEFAULT_CALENDAR_RULE,
   addLabelDays,
-  averagePerProductionDay,
   MAX_DAYS_BETWEEN,
   calendarEditProblem,
   calendarRuleProblems,
@@ -284,16 +283,13 @@ describe("months and averages", () => {
     );
   });
 
-  it("averages over production days with data", () => {
+  it("lists the production days that hold instants", () => {
     const labels = productionDayLabels(DEFAULT, KHI, [
       k("2026-12-17T07:00"),
       k("2026-12-18T02:00"), // still the 17th
       k("2026-12-18T09:00"),
     ]);
     expect(labels).toEqual(["2026-12-17", "2026-12-18"]);
-    expect(averagePerProductionDay(300, labels)).toBe(150);
-    expect(averagePerProductionDay(300, [])).toBeNull();
-    expect(averagePerProductionDay(null, labels)).toBeNull();
   });
 
   it("labels today with the day start", () => {

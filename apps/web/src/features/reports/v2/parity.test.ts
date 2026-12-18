@@ -1,7 +1,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
+  type HierarchyResponse,
+  type NodeEnergy,
+} from '@qtech-ems/contracts';
+import { bucketKwh } from '@/features/energy/model';
 import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
 import { indexHierarchy, pruneNested, resolveSources, selectionOverlaps } from '@/shared/hierarchy';
 import { energyView, type CostTile } from './view';
@@ -17,8 +24,14 @@ interface GoldenCase {
   sources: { kind: 'node' | 'device'; id: string }[];
   /** Overrides the golden cost tile (only unassigned meters have no cost). */
   cost?: CostTile;
+  /** Own period, clock and energy answer (the 'average per day' cases); the golden's are used when absent. */
+  period?: Golden['period'];
+  now?: number;
+  energy?: NodeEnergy;
+  /** The hour-grain answer the data hours come from (day and month cases); the day answer when absent. */
+  hourly?: NodeEnergy;
   expected: {
-    doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
+    doc: { sources: unknown[]; buckets: unknown[]; notes: string[]; average?: unknown };
     view: {
       kpis: { label: string; value: string; unit: string; note?: string }[];
       headers: string[];
@@ -49,8 +62,40 @@ const GOLDEN_PATH = resolve(
 );
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
 
+/**
+ * An hour-grain answer made from a day-grain one: each day's covered minutes become consecutive whole hours from its
+ * start (the energy spread evenly, the estimated minutes in the first hours). Same as the server spec's helper.
+ */
+function hourlyOf(e: NodeEnergy): NodeEnergy {
+  return {
+    ...e,
+    grain: 'hour',
+    devices: e.devices.map((d) => ({
+      ...d,
+      series: d.series.flatMap((b) => {
+        if (b.energy === null || b.minutes <= 0) return [];
+        return Array.from({ length: Math.ceil(b.minutes / 60) }, (_v, h) => {
+          const minutes = Math.min(60, b.minutes - 60 * h);
+          const gap = Math.max(0, Math.min(minutes, b.nGap - 60 * h));
+          return {
+            ts: new Date(Date.parse(b.ts) + h * 3_600_000).toISOString(),
+            energy: String((Number(b.energy) * minutes) / b.minutes),
+            nOk: minutes - gap,
+            nGap: gap,
+            nReset: 0,
+            minutes,
+            expectedMinutes: 60,
+            complete: gap === 0,
+          };
+        });
+      }),
+    })),
+  };
+}
+
 /** The page's own pipeline (`useEnergyReport`) for the golden's inputs. */
 function webResult(g: Golden, c: GoldenCase) {
+  const period = c.period ?? g.period;
   const idx = indexHierarchy(g.hierarchy);
   const requested = [
     ...new Set(
@@ -65,15 +110,30 @@ function webResult(g: Golden, c: GoldenCase) {
     requested.length > 0 ? pruneNested(requested, idx) : idx.root ? [idx.root.id] : [];
   const sources = resolveSources(selection, idx, { unassigned: g.hierarchy.unassigned });
   const doc = buildEnergyUsageReport({
-    data: g.energy,
+    data: c.energy ?? g.energy,
+    average: averageBasis({
+      unit: period.rollup,
+      meters: [...new Set(sources.flatMap((s) => s.deviceIds))].map((id) =>
+        meterHoursOf(
+          (c.hourly ?? hourlyOf(c.energy ?? g.energy)).devices,
+          id,
+          'e_act_del',
+          bucketKwh,
+        ),
+      ),
+      from: Date.parse(period.from),
+      to: Date.parse(period.to),
+      now: c.now ?? g.now,
+      cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
+    }),
     sources,
     siteId: g.site.id,
     siteName: g.site.name,
     generatedBy: g.generatedBy,
-    now: g.now,
-    preset: g.period.preset as 'custom',
-    range: { from: Date.parse(g.period.from), to: Date.parse(g.period.to) },
-    rollup: g.period.rollup,
+    now: c.now ?? g.now,
+    preset: period.preset as 'custom',
+    range: { from: Date.parse(period.from), to: Date.parse(period.to) },
+    rollup: period.rollup,
     includeQuality: true,
     emissionFactorKgPerKwh: g.factor,
   });
@@ -87,7 +147,7 @@ function webResult(g: Golden, c: GoldenCase) {
   }
   const view = energyView(doc, c.cost ?? g.cost, g.factor, selectionOverlaps(requested, idx));
   return {
-    doc: { sources: doc.sources, buckets: doc.buckets, notes: doc.notes },
+    doc: { sources: doc.sources, buckets: doc.buckets, notes: doc.notes, average: doc.average },
     view: {
       kpis: view.kpis.map((k) => ({
         label: k.l,
@@ -129,6 +189,15 @@ describe('Energy Usage parity with the server template (golden)', () => {
       'retired meter in a mix',
       'sole retired meter',
       'unplaced device',
+      'average per day: data on 3 of 30 days',
+      'average per day: estimated gap minutes count as data',
+      'average per day: empty first week',
+      'average per day: empty middle day',
+      'average per day: part day of 12 hours',
+      'average per day: no data',
+      'average per day: two meters, an hour counts when one has data',
+      'average per day: two meters cover different halves of one day (union of hours)',
+      'running period: the day in progress counts to the time of the report',
     ]);
   });
 

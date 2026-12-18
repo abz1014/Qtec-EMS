@@ -13,8 +13,10 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  savedAverageFigure,
   siteParts,
   toSiteIso,
+  type AverageBasis,
   type EnergyBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
@@ -92,6 +94,8 @@ export interface EnergyUsageInput {
   site: { id: string | null; name: string };
   scope: Scope;
   data: NodeEnergy;
+  /** The time with data the average divides by (`ports.energyAverage`, one calculation in `energyAverage.ts`). */
+  average: AverageBasis;
   from: number;
   to: number;
   rollup: ReportRollup;
@@ -184,6 +188,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
+  const average = i.average;
   const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {
@@ -279,6 +284,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
     ...(i.factor ? { emissionFactorKgPerKwh: i.factor } : {}),
     sources: reportSources,
     buckets,
+    average,
     notes: [],
   };
   doc.notes = i.includeQuality ? qualityNotes(doc, sources, data) : [];
@@ -359,6 +365,11 @@ export function energyModelOf(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
   );
+  // The average is the one calculation of `energyAverage.ts`; a document saved before it keeps its old figure (dash note).
+  const avg = savedAverageFigure(doc.average, total, {
+    label: `Average per ${grain}`,
+    value: total !== null && bins.length ? total / bins.length : total === null ? null : 0,
+  });
   const factor = i.factor ?? doc.emissionFactorKgPerKwh ?? null;
   const cost = i.cost;
   const kpis: ReportModel['kpis'] = [
@@ -368,13 +379,7 @@ export function energyModelOf(
       unit: 'kWh',
       ...(unalloc > 0 ? { note: unallocatedNote(unalloc, 'kWh') } : {}),
     },
-    {
-      label: `Average per ${grain}`,
-      value: numText(
-        total !== null && bins.length ? total / bins.length : total === null ? null : 0,
-      ),
-      unit: 'kWh',
-    },
+    { label: avg.label, value: numText(avg.value), unit: 'kWh', note: avg.note },
     {
       label: `Highest ${grain}`,
       value: peak ? numText(peak.v) : '-',
@@ -502,6 +507,19 @@ async function costTile(
   }
 }
 
+/**
+ * The meters the average (and its size cap) is asked for: the sources' meters that have the energy series in this
+ * report's data, sorted, once each. The screen builds the same list (`averageIds` in the web), so the figure and the
+ * cap are the same on screen, in the PDF and in the Excel file.
+ */
+export function averageMeterIds(
+  sources: readonly { deviceIds: readonly string[] }[],
+  data: { devices: readonly { deviceId: string; tagKey: string }[] },
+): string[] {
+  const have = new Set(data.devices.filter((d) => d.tagKey === ENERGY_TAG).map((d) => d.deviceId));
+  return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id)).sort();
+}
+
 export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
   return {
     id: 'energy_usage',
@@ -538,10 +556,24 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         costTile(ports, scope, win.from, win.to, signal),
       ]);
       throwIfAborted(signal);
+      const average = await abortable(signal, () =>
+        ports.energyAverage(
+          {
+            siteId: site.siteId,
+            deviceIds: averageMeterIds(scope.sources, data),
+            from: win.from,
+            to: win.to,
+            unit: win.grain,
+            now,
+          },
+          signal,
+        ),
+      );
       const input: EnergyUsageInput = {
         site: { id: site.siteId, name: site.siteName },
         scope,
         data,
+        average,
         from: win.from,
         to: win.to,
         rollup: win.grain,

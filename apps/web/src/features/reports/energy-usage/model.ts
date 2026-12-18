@@ -5,6 +5,7 @@ import {
   REPORT_SCHEMA_VERSION,
   estimatedEnergyLines,
   gapStatsOfMeters,
+  type AverageBasis,
   type EnergyUsageReportDoc,
   type NodeEnergy,
   type ReportSource,
@@ -69,6 +70,8 @@ export const rollupAllowed = (range: Range | null, g: EnergyGrain) =>
 
 export interface BuildInput {
   data: NodeEnergy;
+  /** The time with data the average divides by (`GET /energy/average`, one calculation in `energyAverage.ts`). */
+  average: AverageBasis;
   sources: readonly ResolvedSource[];
   siteId: string | null;
   siteName: string;
@@ -106,6 +109,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
+  const average = i.average;
   const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {
@@ -203,6 +207,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
     ...(i.emissionFactorKgPerKwh ? { emissionFactorKgPerKwh: i.emissionFactorKgPerKwh } : {}),
     sources: reportSources,
     buckets,
+    average,
     notes: [],
   };
   doc.notes = i.includeQuality ? qualityNotes(doc, sources, data) : [];

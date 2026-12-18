@@ -1,13 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  DEFAULT_CALENDAR_RULE,
+  averageBasis,
+  meterHoursOf,
   ReportModelSchema,
   type HierarchyResponse,
   type NodeEnergy,
   type ReportParams,
 } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
-import { buildEnergyDoc, energyUsageTemplate, type CostTile } from './energy-usage';
+import {
+  bucketValue,
+  averageMeterIds,
+  buildEnergyDoc,
+  energyModelOf,
+  energyUsageTemplate,
+  type CostTile,
+} from './energy-usage';
 import { reportWindow, resolveScope } from './report-scope';
 import {
   DAY1,
@@ -16,14 +26,21 @@ import {
   hangingPorts,
   params,
   siteIso,
+  hourlyOf,
   snapshotOf,
 } from './template.fixtures';
 
 interface Case {
   name: string;
   sources: ReportParams['sources'];
+  /** Own period, clock and energy answer (the 'average per day' cases); the golden's when absent. */
+  period?: Golden['period'];
+  now?: number;
+  energy?: NodeEnergy;
+  /** The hour-grain answer the data hours come from (day and month cases); the day answer when absent. */
+  hourly?: NodeEnergy;
   expected: {
-    doc: { sources: unknown[]; buckets: unknown[]; notes: string[] };
+    doc: { sources: unknown[]; buckets: unknown[]; notes: string[]; average?: unknown };
     view: {
       kpis: unknown[];
       headers: string[];
@@ -41,7 +58,7 @@ interface Golden {
   site: { id: string; name: string };
   hierarchy: HierarchyResponse;
   energy: NodeEnergy;
-  period: { preset: string; from: string; to: string; rollup: 'day' };
+  period: { preset: string; from: string; to: string; rollup: 'hour' | 'day' | 'month' };
   factor: number;
   cost: CostTile & { total: number };
   generatedBy: string;
@@ -55,14 +72,42 @@ const golden = JSON.parse(
   ),
 ) as Golden;
 
-const GOLDEN_PARAMS = (c: Case): ReportParams =>
-  params({ sources: c.sources, from: golden.period.from, to: golden.period.to });
+const CUT = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
 
-const goldenPorts = () =>
+/** The average basis of a scope from its hour-grain energy: what `ports.energyAverage` answers. */
+const basisOf = (
+  scope: ReturnType<typeof resolveScope>,
+  hourly: NodeEnergy['devices'],
+  unit: 'hour' | 'day' | 'month',
+  from: number,
+  to: number,
+  now: number,
+) =>
+  averageBasis({
+    unit,
+    meters: [...new Set(scope.sources.flatMap((x) => x.deviceIds))].map((id) =>
+      meterHoursOf(hourly, id, 'e_act_del', bucketValue),
+    ),
+    from,
+    to,
+    now,
+    cut: CUT,
+  });
+
+const GOLDEN_PARAMS = (c: Case): ReportParams =>
+  params({
+    sources: c.sources,
+    from: (c.period ?? golden.period).from,
+    to: (c.period ?? golden.period).to,
+    rollup: (c.period ?? golden.period).rollup,
+  });
+
+const goldenPorts = (c: Case) =>
   fakePorts({
     hierarchy: golden.hierarchy,
-    activeAnswer: golden.energy,
-    now: golden.now,
+    activeAnswer: c.energy ?? golden.energy,
+    ...(c.hourly ? { hourlyAnswer: c.hourly } : {}),
+    now: c.now ?? golden.now,
     settings: { contractMdiKw: null, emissionFactorKgPerKwh: golden.factor },
     cost: { configured: true, total: golden.cost.total },
   });
@@ -72,7 +117,7 @@ describe('Energy Usage template: parity with the page (golden)', () => {
     'the same buckets, totals, shares and notes as the page: %s',
     async (_n, c) => {
       const model = await energyUsageTemplate().build(
-        goldenPorts(),
+        goldenPorts(c),
         GOLDEN_PARAMS(c),
         new AbortController().signal,
         { id: 'u1', name: golden.generatedBy },
@@ -100,24 +145,39 @@ describe('Energy Usage template: parity with the page (golden)', () => {
       const doc = buildEnergyDoc({
         site: golden.site,
         scope,
-        data: golden.energy,
-        from: Date.parse(golden.period.from),
-        to: Date.parse(golden.period.to),
-        rollup: 'day',
+        data: c.energy ?? golden.energy,
+        average: basisOf(
+          scope,
+          (c.hourly ?? hourlyOf(c.energy ?? golden.energy)).devices,
+          (c.period ?? golden.period).rollup,
+          Date.parse((c.period ?? golden.period).from),
+          Date.parse((c.period ?? golden.period).to),
+          c.now ?? golden.now,
+        ),
+        from: Date.parse((c.period ?? golden.period).from),
+        to: Date.parse((c.period ?? golden.period).to),
+        rollup: (c.period ?? golden.period).rollup,
         buckets: reportWindow(
-          params({ from: golden.period.from, to: golden.period.to }),
-          golden.now,
+          params({
+            from: (c.period ?? golden.period).from,
+            to: (c.period ?? golden.period).to,
+            rollup: (c.period ?? golden.period).rollup,
+          }),
+          c.now ?? golden.now,
         ).buckets,
         preset: 'custom',
-        now: golden.now,
+        now: c.now ?? golden.now,
         includeQuality: true,
         factor: golden.factor,
         cost: golden.cost,
         generatedBy: golden.generatedBy,
       });
-      expect({ sources: doc.sources, buckets: doc.buckets, notes: doc.notes }).toEqual(
-        c.expected.doc,
-      );
+      expect({
+        sources: doc.sources,
+        buckets: doc.buckets,
+        notes: doc.notes,
+        average: doc.average,
+      }).toEqual(c.expected.doc);
     },
   );
 });
@@ -304,5 +364,153 @@ describe('Energy Usage template: abort', () => {
     await expect(
       energyUsageTemplate().build(fakePorts(), params(), ac.signal),
     ).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe('Energy Usage template: average (B-1, owner answers 2 and 2a)', () => {
+  // The same 30-day cases as the golden, built through the template: 4,941 kWh with data on 3 of 30 days.
+  const c = golden.cases.find((x) => x.name === 'average per day: data on 3 of 30 days')!;
+  const run = (k: Case, rollup?: 'hour' | 'day' | 'month') =>
+    energyUsageTemplate().build(
+      fakePorts({
+        hierarchy: golden.hierarchy,
+        activeAnswer: k.energy ?? golden.energy,
+        ...(k.hourly ? { hourlyAnswer: k.hourly } : {}),
+        now: k.now ?? golden.now,
+        settings: { contractMdiKw: null, emissionFactorKgPerKwh: null },
+      }),
+      params({
+        sources: k.sources,
+        from: k.period!.from,
+        to: k.period!.to,
+        rollup: rollup ?? k.period!.rollup,
+      }),
+      new AbortController().signal,
+    );
+  const avg = (m: { kpis: { label: string; value: string; note?: string | null }[] }) =>
+    m.kpis.find((k) => k.label.startsWith('Average per'))!;
+
+  it('is the total divided by the production days with data, not by the buckets up to the last one', async () => {
+    const m = await run(c);
+    // 3 days x 24 h = 3 days; 4,941 / 3 = 1,647 (the old figure was 4,941 / 20 = 247)
+    expect(avg(m)).toMatchObject({
+      label: 'Average per production day',
+      value: '1,647',
+      note: 'data for 3 of 30 production days',
+    });
+  });
+
+  it('shows a dash and the reason when there is no data', async () => {
+    const m = await run(golden.cases.find((x) => x.name === 'average per day: no data')!);
+    expect(avg(m)).toMatchObject({ value: '—', note: 'no data in this period' });
+  });
+
+  it('counts estimated (gap) minutes as data and names them', async () => {
+    const m = await run(
+      golden.cases.find((x) => x.name === 'average per day: estimated gap minutes count as data')!,
+    );
+    expect(avg(m)).toMatchObject({
+      value: '1,647',
+      note: 'data for 3 of 30 production days. Includes 3 h 10 min of estimated energy (from meter counter)',
+    });
+  });
+
+  it('puts the basis of the average in the document', () => {
+    const scope = resolveScope(snapshotOf(golden.hierarchy), c.sources);
+    const doc = buildEnergyDoc({
+      site: golden.site,
+      scope,
+      data: c.energy!,
+      average: basisOf(
+        scope,
+        hourlyOf(c.energy!).devices,
+        'day',
+        Date.parse(c.period!.from),
+        Date.parse(c.period!.to),
+        c.now!,
+      ),
+      from: Date.parse(c.period!.from),
+      to: Date.parse(c.period!.to),
+      rollup: 'day',
+      buckets: reportWindow(params({ from: c.period!.from, to: c.period!.to }), c.now!).buckets,
+      preset: 'custom',
+      now: c.now!,
+      includeQuality: false,
+      factor: null,
+      cost: { state: 'unset' },
+      generatedBy: 'Tester',
+    });
+    expect(doc.average).toEqual({
+      unit: 'day',
+      dataUnits: 3,
+      periodUnits: 30,
+      estimatedMinutes: 0,
+    });
+  });
+
+  it('an hour report is "Average per hour" and a month report "Average per month"', async () => {
+    const hour = await energyUsageTemplate().build(
+      fakePorts(),
+      params({ from: siteIso(DAY1), to: siteIso(DAY1 + 86_400_000), rollup: 'hour' }),
+      new AbortController().signal,
+    );
+    expect(avg(hour).label).toBe('Average per hour');
+    const month = await energyUsageTemplate().build(
+      fakePorts(),
+      params({ rollup: 'month' }),
+      new AbortController().signal,
+    );
+    expect(avg(month).label).toBe('Average per month');
+  });
+
+  it('a document saved before the rule keeps its figure and shows a dash for the note', () => {
+    const scope = resolveScope(snapshotOf(golden.hierarchy), c.sources);
+    const doc = buildEnergyDoc({
+      site: golden.site,
+      scope,
+      data: c.energy!,
+      average: basisOf(
+        scope,
+        hourlyOf(c.energy!).devices,
+        'day',
+        Date.parse(c.period!.from),
+        Date.parse(c.period!.to),
+        c.now!,
+      ),
+      from: Date.parse(c.period!.from),
+      to: Date.parse(c.period!.to),
+      rollup: 'day',
+      buckets: reportWindow(params({ from: c.period!.from, to: c.period!.to }), c.now!).buckets,
+      preset: 'custom',
+      now: c.now!,
+      includeQuality: false,
+      factor: null,
+      cost: { state: 'unset' },
+      generatedBy: 'Tester',
+    });
+    delete doc.average;
+    const model = energyModelOf(doc, {
+      scope,
+      now: c.now!,
+      factor: null,
+      cost: { state: 'unset' },
+      notice: null,
+    });
+    const kpi = model.kpis.find((k) => k.label.startsWith('Average per'))!;
+    // the old figure: total over the buckets up to the last one with data (4,941 / 20 = 247)
+    expect(kpi).toMatchObject({ label: 'Average per day', value: '247', note: '\u2014' });
+  });
+});
+
+describe('Energy Usage template: the meters the average is asked for (same on screen, PDF and Excel)', () => {
+  it('only meters that have the energy series, once each, sorted', () => {
+    const ids = averageMeterIds([{ deviceIds: ['b', 'a', 'c'] }, { deviceIds: ['a', 'd'] }], {
+      devices: [
+        { deviceId: 'a', tagKey: 'e_act_del' },
+        { deviceId: 'b', tagKey: 'e_act_del' },
+        { deviceId: 'c', tagKey: 'p_total' },
+      ],
+    });
+    expect(ids).toEqual(['a', 'b']);
   });
 });

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
+  type AverageBasis,
   type CostResponse,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -18,6 +19,11 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { DataHealthService } from '../history/data-health.service';
 import { StatsService } from '../history/stats.service';
+import {
+  EnergyAverageService,
+  EnergyAverageTooBigException,
+} from '../hierarchy/energy-average.service';
+import { ReportError } from './report.model';
 import { SettingsService } from '../settings/settings.service';
 import { TopologyService } from '../topology/topology.service';
 import {
@@ -68,6 +74,7 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly health: DataHealthService,
     private readonly topology: TopologyService,
     private readonly alarms: AlarmInstanceRepository,
+    private readonly average: EnergyAverageService,
   ) {}
 
   now(): number {
@@ -122,6 +129,31 @@ export class ReportPortsService implements ReportDataPorts {
         // A meter without a kWh counter is not an error (the service answers 404 or 400 for it).
         if (e instanceof NotFoundException || e instanceof BadRequestException)
           return { device: null, warnings: [`Meter "${q.deviceId}": ${e.message}`] };
+        throw e;
+      }
+    });
+  }
+
+  energyAverage(
+    q: Parameters<ReportDataPorts['energyAverage']>[0],
+    signal: AbortSignal,
+  ): Promise<AverageBasis> {
+    return withQuerySignal(signal, async () => {
+      try {
+        return await this.average.average(
+          {
+            siteId: q.siteId,
+            deviceIds: q.deviceIds,
+            tagKey: COST_ENERGY_TAG,
+            from: new Date(q.from),
+            to: new Date(q.to),
+            unit: q.unit,
+          },
+          q.now,
+        );
+      } catch (e) {
+        // too big for one report: the plain words, a 422 like the other report refusals
+        if (e instanceof EnergyAverageTooBigException) throw new ReportError(e.message, 422);
         throw e;
       }
     });

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { averageBasis } from '@qtech-ems/contracts';
 import { Button, EmptyState, Field, Panel, Segmented, Skeleton, TextInput } from '@/design';
 import { useAuth } from '@/app/auth';
 import { toDateInput, toSiteIso } from '@/features/energy/model';
-import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
+import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
+import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { SourcesPicker, resolveSources, useHierarchy } from '@/shared/hierarchy';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
@@ -39,7 +41,7 @@ interface Snapshot {
 
 /** Parameters, Generate, and the result. A generated run is saved to Saved Reports (library kind report). */
 export function EnergyUsagePage() {
-  const { siteId, site } = useActiveSite();
+  const { siteId, site, isLoading: sitesLoading } = useActiveSite();
   const { me, can } = useAuth();
   const hier = useHierarchy(siteId);
   const [selection, setSelection] = useState<string[]>([]);
@@ -75,19 +77,60 @@ export function EnergyUsagePage() {
       : null,
   );
   const settings = useSiteSettings(siteId);
+  // The time with data the average divides by is counted on the server (`GET /energy/average`, energyAverage.ts), up
+  // to the time the report was made; the same calculation as the other report page and the Energy page.
+  const cut = useCalendarCut();
+  const sources = useMemo(
+    () =>
+      snap && hier.index
+        ? resolveSources(snap.selection, hier.index, { unassigned: hier.data?.unassigned })
+        : [],
+    [snap, hier.index, hier.data],
+  );
+  const averageIds = useMemo(() => {
+    if (!snap || !q.data) return [];
+    const have = new Set(
+      q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
+    );
+    return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id)).sort();
+  }, [snap, q.data, sources]);
+  const avg = useEnergyAverage({
+    siteId,
+    deviceIds: averageIds,
+    tagKey: REPORT_TAG,
+    from: snap?.from ?? 0,
+    to: snap?.to ?? 0,
+    unit: snap?.rollup ?? 'day',
+    now: snap?.now ?? 0,
+    enabled: !!snap && !sitesLoading,
+    refetchMs: false,
+  });
   const ready =
     !!snap &&
     !!q.data &&
     !q.isPlaceholderData &&
     !q.isFetching &&
     !!hier.data &&
-    !settings.isPending;
+    !settings.isPending &&
+    cut.settled &&
+    !avg.pending &&
+    !avg.isError;
 
   const doc = useMemo(() => {
     if (!ready || !snap || !q.data || !hier.index) return null;
     return buildEnergyUsageReport({
       data: q.data,
-      sources: resolveSources(snap.selection, hier.index, { unassigned: hier.data?.unassigned }),
+      average:
+        avg.basis ??
+        averageBasis({
+          unit: snap.rollup,
+          meters: [],
+          from: snap.from,
+          to: snap.to,
+          now: snap.now,
+          cut: { rules: cut.rules, timeZone: cut.timeZone },
+        }),
+      sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
       generatedBy: me?.user.displayName ?? 'Unknown',
@@ -98,7 +141,20 @@ export function EnergyUsagePage() {
       includeQuality: snap.includeQuality,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
-  }, [ready, snap, q.data, hier.index, hier.data, siteId, site, me, settings.data]);
+  }, [
+    ready,
+    snap,
+    q.data,
+    avg.basis,
+    cut.rules,
+    cut.timeZone,
+    sources,
+    hier.index,
+    siteId,
+    site,
+    me,
+    settings.data,
+  ]);
 
   // Save each generated run once.
   const create = useCreateLibraryItem();
@@ -254,18 +310,33 @@ export function EnergyUsagePage() {
         </form>
       </Panel>
 
-      {snap && !doc && !q.isError && (
+      {snap && !doc && !q.isError && !avg.isError && (
         <div aria-busy="true" aria-label="Generating report">
           <Skeleton height={256} />
         </div>
       )}
-      {snap && q.isError && (
+      {snap && (q.isError || avg.isError) && (
         <Panel>
           <EmptyState
             as="h2"
             title="The report could not be generated"
-            description="The energy service did not answer. Try again in a moment."
-            action={<Button onClick={() => void q.refetch()}>Try again</Button>}
+            description={
+              avg.tooBig && !q.isError
+                ? avg.tooBig
+                : 'The energy service did not answer. Try again in a moment.'
+            }
+            action={
+              avg.tooBig && !q.isError ? undefined : (
+                <Button
+                  onClick={() => {
+                    if (q.isError) void q.refetch();
+                    avg.retry();
+                  }}
+                >
+                  Try again
+                </Button>
+              )
+            }
           />
         </Panel>
       )}

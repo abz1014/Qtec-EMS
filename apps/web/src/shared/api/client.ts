@@ -21,6 +21,8 @@ import type {
   LibraryListResponse,
   RenameLibraryItemRequest,
   EnergyBalance,
+  AverageBasis,
+  AverageUnit,
   NodeEnergy,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
@@ -207,6 +209,19 @@ export const api = {
     },
     signal?: AbortSignal,
   ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
+  /** The time with data an Energy Usage average divides by (B-1), counted on the server. */
+  energyAverage: (
+    q: {
+      siteId?: string;
+      deviceId: string[];
+      tagKey: string;
+      from: string;
+      to: string;
+      unit: AverageUnit;
+      now?: string;
+    },
+    signal?: AbortSignal,
+  ) => request<AverageBasis>('/energy/average', q, { signal }),
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),

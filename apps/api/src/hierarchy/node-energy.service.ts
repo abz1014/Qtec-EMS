@@ -25,7 +25,7 @@ import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
-import { HistoryRepository } from '../history/history.repository';
+import { DataHourRecord, HistoryRepository } from '../history/history.repository';
 import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
@@ -71,6 +71,24 @@ export class NodeEnergyService {
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
+  }
+
+  /**
+   * The hours of [from, to) with energy on at least one of the meters, reduced to one row per hour inside the
+   * database (B-1: the time with data an average divides by). A meter that is unknown, has no such counter, is not a
+   * counter or has an unsupported unit is left out, as in `nodeEnergy`.
+   */
+  async dataHours(q: {
+    tagKey: string;
+    deviceIds: string[];
+    from: Date;
+    to: Date;
+  }): Promise<DataHourRecord[]> {
+    const known = new Set((await this.history.listDevices()).map((d) => d.id));
+    const wanted = q.deviceIds.filter((d) => known.has(d));
+    const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
+    const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
+    return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
   }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {

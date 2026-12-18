@@ -75,6 +75,25 @@ export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
   buckets: /* @__PURE__ */ z.array(ReportBucketSchema).max(2000),
   /** Plain-language data-quality notes (empty when not requested). */
   notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
+  /**
+   * What the "average" divides by (B-1, `energyAverage.ts`): the time with data in the unit of the grain, fixed when
+   * the report was made. Absent in documents saved before it existed (their old figure stays, with a dash note).
+   */
+  average: /* @__PURE__ */ z
+    .object({
+      unit: /* @__PURE__ */ z.enum(["hour", "day", "month"]),
+      dataUnits: /* @__PURE__ */ z.number().finite().min(0),
+      periodUnits: /* @__PURE__ */ z.number().finite().min(0),
+      estimatedMinutes: /* @__PURE__ */ z.number().finite().min(0),
+      /** Set when the period was still running when the report was made (answer 2b). */
+      running: /* @__PURE__ */ z
+        .object({
+          asOf: /* @__PURE__ */ z.string().max(40),
+          shift: /* @__PURE__ */ z.string().max(40).nullable(),
+        })
+        .optional(),
+    })
+    .optional(),
   /** Energy cost of the period (tariff engine), when the run computed it; absent in older documents. */
   cost: /* @__PURE__ */ z
     .object({

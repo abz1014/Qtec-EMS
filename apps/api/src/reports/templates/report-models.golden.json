@@ -17,9 +17,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -84,9 +85,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "427",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "465",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -153,9 +155,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "427",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "465",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -223,9 +226,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "450",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "491",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -299,9 +303,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "40",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "44",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -366,9 +371,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "150",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "164",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -442,9 +448,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "10",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "11",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -509,9 +516,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "310",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "338",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -585,9 +593,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "40",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "44",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -658,9 +667,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
+        "label": "Average per production day",
         "value": "—",
-        "unit": "kWh"
+        "unit": "kWh",
+        "note": "no data in this period"
       },
       {
         "label": "Highest day",
@@ -725,9 +735,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "300",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "327",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -801,9 +812,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -868,9 +880,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
+        "label": "Average per production day",
         "value": "—",
-        "unit": "kWh"
+        "unit": "kWh",
+        "note": "no data in this period"
       },
       {
         "label": "Highest day",
@@ -931,9 +944,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "300",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "327",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -1007,9 +1021,10 @@
         "unit": "kWh"
       },
       {
-        "label": "Average per day",
-        "value": "1,000",
-        "unit": "kWh"
+        "label": "Average per production day",
+        "value": "1,091",
+        "unit": "kWh",
+        "note": "data for 2.8 of 2.8 production days, to date (as of 3 Dec, 18:00; shift B in progress)"
       },
       {
         "label": "Highest day",
@@ -1075,8 +1090,9 @@
       },
       {
         "label": "Average per hour",
-        "value": "3,000",
-        "unit": "kWh"
+        "value": "125",
+        "unit": "kWh",
+        "note": "data for 24 of 24 hours"
       },
       {
         "label": "Highest hour",

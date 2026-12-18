@@ -2,6 +2,7 @@ import {
   GAP_MDI_NOTE,
   GAP_OVER_24H_WARNING,
   GAP_WARNING_MINUTES,
+  averageFigure,
   buildCoverage,
   estimatedEnergyNote,
   formatGapDuration,
@@ -49,6 +50,8 @@ import {
   type PresetKey,
   type Range,
 } from './model';
+import { useActiveSite } from '@/shared/site';
+import { useEnergyAverage } from './useEnergyAverage';
 
 const GRAINS: { value: EnergyGrain; label: string }[] = [
   { value: 'hour', label: 'Hour' },
@@ -290,12 +293,30 @@ export function EnergyPage() {
     });
     return best ?? model.peak;
   }, [model, totalLine, allSelected]);
-  const avgPerDay =
-    model?.avgPerDay != null && model.total && grandTotal !== null
-      ? (model.avgPerDay * grandTotal) / model.total
-      : (model?.avgPerDay ?? null);
+  // Average: the one calculation of the Energy Usage report (energyAverage.ts), over the meter whose total is shown:
+  // the Total meter when every meter is selected, otherwise the chosen meters. Hours with data come from hour-grain
+  // energy, read here for the day and month grains.
+  const avgMeterIds = useMemo(
+    () => (allSelected && totalMeterId ? [totalMeterId] : selected.map((m) => m.id)),
+    [allSelected, totalMeterId, selected],
+  );
+  const { siteId, isLoading: sitesLoading } = useActiveSite();
+  const avgData = useEnergyAverage({
+    siteId,
+    deviceIds: avgMeterIds,
+    tagKey: metric,
+    from: range?.from ?? 0,
+    to: range?.to ?? 0,
+    unit: effGrain,
+    enabled: !!range && !sitesLoading,
+    // an open period is read again every minute (energyRefetchMs); a custom or closed one never changes
+  });
+  const average = useMemo(
+    () => (avgData.basis ? averageFigure(grandTotal, avgData.basis) : null),
+    [avgData.basis, grandTotal],
+  );
+  const avg = fmtEnergy(average?.value ?? null, info.unit);
   const peak = fmtEnergy(peakInfo?.value ?? null, info.unit);
-  const avg = fmtEnergy(avgPerDay, info.unit);
   const ranking = useMemo(
     () =>
       [...(model?.meters ?? [])].sort(
@@ -527,9 +548,20 @@ export function EnergyPage() {
                 note={peakInfo?.label}
               />
               <Tile
-                label="Average per day"
-                value={avgPerDay === null ? 'No data' : avg.text}
-                unit={avgPerDay === null ? undefined : avg.unit}
+                label={average?.label ?? 'Average'}
+                value={
+                  avgData.isError || avgData.pending
+                    ? '\u2014'
+                    : average?.value == null
+                      ? 'No data'
+                      : avg.text
+                }
+                unit={
+                  avgData.isError || avgData.pending || average?.value == null
+                    ? undefined
+                    : avg.unit
+                }
+                note={avgData.isError ? 'Could not be counted just now' : average?.note}
               />
               <Tile
                 label="Largest share"

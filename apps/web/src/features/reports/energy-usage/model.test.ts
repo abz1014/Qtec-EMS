@@ -15,6 +15,7 @@ import {
   type ReportPreset,
 } from './model';
 
+const AVG = { unit: 'day' as const, dataUnits: 7, periodUnits: 7, estimatedMinutes: 0 };
 const ask = async (search: string): Promise<NodeEnergy> => {
   const path = '/energy/nodes';
   const url = new URL(`http://x/api/v1${path}${search}`);
@@ -78,6 +79,7 @@ describe('Energy usage report', () => {
         preset: '7d',
         range,
         rollup: 'day',
+        average: AVG,
         includeQuality: true,
       }),
     };
@@ -127,6 +129,7 @@ describe('Energy usage report', () => {
       preset: '7d' as const,
       range,
       rollup: 'day' as const,
+      average: AVG,
       includeQuality: false,
     };
     const none = buildEnergyUsageReport(base);
@@ -154,6 +157,7 @@ describe('Energy usage report', () => {
       preset: '7d',
       range,
       rollup: 'day',
+      average: AVG,
       includeQuality: false,
     });
     expect(doc.notes).toEqual([]);
@@ -184,6 +188,7 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
       preset: '7d',
       range,
       rollup: 'day',
+      average: AVG,
       includeQuality: true,
     });
     return { data, doc };

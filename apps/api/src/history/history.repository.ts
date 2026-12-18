@@ -56,6 +56,15 @@ export interface EnergyRecord {
   complete: boolean;
 }
 
+/** One hour's data time over several tags (B-1): the largest covered minutes of any tag, and the estimated ones in it. */
+export interface DataHourRecord {
+  ts: Date;
+  /** Minutes covered, at most the part of the hour inside the window. */
+  minutes: number;
+  /** Estimated (gap) minutes among them. */
+  estimated: number;
+}
+
 /** Energy of gaps over 7 days (in the tag's counter unit), by the end reading of the gap (C-2, owner answer 172). */
 export interface UnallocatedRecord {
   tag_id: number;
@@ -142,6 +151,11 @@ export abstract class HistoryRepository {
     maxPoints: TrendQuery['maxPoints'],
   ): Promise<TrendRecord[]>;
   abstract energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]>;
+  /**
+   * The hours of [from, to) that have energy on at least one of the tags, with the data minutes of the best tag (the
+   * hour-grain `energy` rows reduced to one row per hour inside the database, B-1). Same retirement cut as `energy`.
+   */
+  abstract dataHours(tagIds: number[], from: Date, to: Date): Promise<DataHourRecord[]>;
   /**
    * Energy of gaps longer than 7 days whose end reading lies in [from, to), per tag: in no energy bucket (migration
    * 0021, C-2). Engines without the table return nothing.

@@ -1,14 +1,15 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { CostResponse, EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
+import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import {
   buildEnergyUsageReport,
   REPORT_TAG,
   type ReportPreset,
 } from '@/features/reports/energy-usage/model';
 import { request } from '@/shared/api/client';
-import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
+import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import {
   RETIRED_PREFIX,
@@ -100,7 +101,7 @@ export function costQuery(
 
 export type EnergyReportState =
   | { state: 'loading' }
-  | { state: 'error'; retry: () => void }
+  | { state: 'error'; retry: () => void; tooBig: string | null }
   | {
       state: 'ready';
       doc: EnergyUsageReportDoc;
@@ -116,7 +117,7 @@ export type EnergyReportState =
  * retired meters are never counted) and the cost tile.
  */
 export function useEnergyReport(run: RunParams | null): EnergyReportState {
-  const { siteId, site } = useActiveSite();
+  const { siteId, site, isLoading: sitesLoading } = useActiveSite();
   const hier = useHierarchy(siteId);
   const settings = useSiteSettings(siteId);
   const q = useNodeEnergy(
@@ -130,19 +131,47 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
         }
       : null,
   );
+  const selection = useMemo(() => {
+    if (!run || !hier.index) return null;
+    if (run.selection.length > 0) return pruneNested(run.selection, hier.index);
+    return hier.index.root ? [hier.index.root.id] : [];
+  }, [run, hier.index]);
+
+  // The time with data the average divides by is counted on the server (`GET /energy/average`, energyAverage.ts), up
+  // to the time the report was made; the same calculation as the Energy page and the report files.
+  const cut = useCalendarCut();
+  const averageIds = useMemo(() => {
+    if (!run || !hier.index || !selection || !q.data) return [];
+    const have = new Set(
+      q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
+    );
+    const ids = resolveSources(selection, hier.index, {
+      unassigned: hier.data?.unassigned,
+    }).flatMap((s) => s.deviceIds);
+    return [...new Set(ids)].filter((id) => have.has(id)).sort();
+  }, [run, hier.index, hier.data, selection, q.data]);
+  const avg = useEnergyAverage({
+    siteId,
+    deviceIds: averageIds,
+    tagKey: REPORT_TAG,
+    from: run?.from ?? 0,
+    to: run?.to ?? 0,
+    unit: run?.rollup ?? 'day',
+    now: run?.now ?? 0,
+    enabled: !!run && !sitesLoading,
+    refetchMs: false,
+  });
+
   const ready =
     !!run &&
     !!q.data &&
     !q.isPlaceholderData &&
     !q.isFetching &&
     !!hier.data &&
-    !settings.isPending;
-
-  const selection = useMemo(() => {
-    if (!run || !hier.index) return null;
-    if (run.selection.length > 0) return pruneNested(run.selection, hier.index);
-    return hier.index.root ? [hier.index.root.id] : [];
-  }, [run, hier.index]);
+    !settings.isPending &&
+    cut.settled &&
+    !avg.pending &&
+    !avg.isError;
 
   const cost = useReportCost(
     ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
@@ -153,6 +182,16 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     const sources = resolveSources(selection, hier.index, { unassigned: hier.data?.unassigned });
     const built = buildEnergyUsageReport({
       data: q.data,
+      average:
+        avg.basis ??
+        averageBasis({
+          unit: run.rollup,
+          meters: [],
+          from: run.from,
+          to: run.to,
+          now: run.now,
+          cut: { rules: cut.rules, timeZone: cut.timeZone },
+        }),
       sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
@@ -174,7 +213,20 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       };
     }
     return built;
-  }, [ready, run, q.data, hier.index, hier.data, selection, siteId, site, settings.data]);
+  }, [
+    ready,
+    run,
+    q.data,
+    avg.basis,
+    cut.rules,
+    cut.timeZone,
+    hier.index,
+    hier.data,
+    selection,
+    siteId,
+    site,
+    settings.data,
+  ]);
 
   const factor = settings.data?.emissionFactorKgPerKwh ?? null;
   // Checked on what was ticked, before the ancestor-wins pruning, so a selection that overlaps says so.
@@ -182,14 +234,22 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     () => !!run && !!hier.index && selectionOverlaps(run.selection, hier.index),
     [run, hier.index],
   );
-  const failed = !!run && q.isError && !doc;
+  const failed = !!run && (q.isError || avg.isError) && !doc;
   const refetch = q.refetch;
+  const retryAverage = avg.retry;
+  const nodesFailed = q.isError;
+  // Stable while nothing changes, so the object below (and the view and charts built from it) is too.
+  const retry = useCallback(() => {
+    if (nodesFailed) void refetch();
+    retryAverage();
+  }, [nodesFailed, refetch, retryAverage]);
+  const tooBig = avg.tooBig;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
   return useMemo((): EnergyReportState => {
-    if (failed) return { state: 'error', retry: () => void refetch() };
+    if (failed) return { state: 'error', retry, tooBig };
     if (!run || !doc) return { state: 'loading' };
     return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, refetch]);
+  }, [run, doc, factor, cost, overlap, failed, retry, tooBig]);
 }
 
 /**

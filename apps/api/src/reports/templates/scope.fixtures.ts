@@ -112,6 +112,7 @@ export function unusedPorts(): ReportDataPorts {
     hierarchy: unexpected('hierarchy'),
     nodeEnergy: unexpected('nodeEnergy'),
     deviceEnergy: unexpected('deviceEnergy'),
+    energyAverage: unexpected('energyAverage'),
     stats: unexpected('stats'),
     bucketPeaks: unexpected('bucketPeaks'),
     cost: unexpected('cost'),

@@ -456,18 +456,6 @@ export function todayLabel(dayStart: string): string {
   return `Today (since ${dayStart})`;
 }
 
-/**
- * Average per production day: `total` over the production days that have data. `dayLabels` are the labels of the
- * days with data (duplicates are counted once). Null when there is no day with data.
- */
-export function averagePerProductionDay(
-  total: number | null,
-  dayLabels: Iterable<string>,
-): number | null {
-  const n = new Set(dayLabels).size;
-  return total !== null && n > 0 ? total / n : null;
-}
-
 /** The labels of the production days that contain at least one of the instants. */
 export function productionDayLabels(
   rules: readonly CalendarRule[],

@@ -9,6 +9,7 @@ import {
   type NodeEnergyUnit,
 } from '@qtech-ems/contracts';
 import type { EnergyBin } from '../types';
+import { DEFAULT_MOCK_CUT, averageResponse } from '../../../handlers/energyAverageMock';
 import { json, type MockHandler } from '../../../handlers/types';
 import {
   FX_SITE_ID,
@@ -173,6 +174,24 @@ function rawEnergy(q: URLSearchParams): Response {
 /** Fixture-mode handler (owner: FX2): GET /energy/nodes and GET /energy. */
 export const energyHandler: MockHandler = ({ path, url }) => {
   if (path === '/energy/nodes') return nodeEnergy(url.searchParams);
+  if (path === '/energy/average') {
+    return averageResponse(
+      url.searchParams,
+      (id, tagKey, from, to) => {
+        const range = parseRange(
+          new URLSearchParams({
+            from: new Date(from).toISOString(),
+            to: new Date(to).toISOString(),
+          }),
+        );
+        if (!range || !data().nodes[id]) return null;
+        const d = deviceEnergy(id, tagKey, range.from, range.to, 'hour');
+        return { unit: d.unit, series: d.series };
+      },
+      DEFAULT_MOCK_CUT,
+      Date.now(),
+    );
+  }
   if (path === '/energy') return rawEnergy(url.searchParams);
   return undefined;
 };
