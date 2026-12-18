@@ -628,7 +628,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         from = Math.min(from, s.startedAt - 60_000);
     // The events only rebuild the state of each line (last word wins); alarms are raised or cleared only to match
     // that final state and the stored open rows. An outage that started and ended inside the window raises nothing.
-    type LineState = { kind: 'down' | 'unknown' | 'up'; devices: string[]; at: number };
+    type LineState = {
+      kind: 'down' | 'unknown' | 'up';
+      devices: string[];
+      at: number;
+      /** when the outage this state belongs to began (an `up` keeps the outage it ended) */
+      from?: number;
+    };
     const last = new Map<string, LineState>();
     // the newest meter list each connection reported, and its start reports, whatever its final state
     const lists = new Map<string, { devices: string[]; at: number }>();
@@ -651,15 +657,28 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const devices = Array.isArray(d?.devices)
             ? d.devices.filter((x): x is string => typeof x === 'string')
             : [];
-          last.set(conn, { kind: 'down', devices, at });
+          last.set(conn, {
+            kind: 'down',
+            devices,
+            at,
+            from: prev && prev.kind !== 'up' ? (prev.from ?? prev.at) : at,
+          });
           lists.set(conn, { devices, at });
         } else if (d?.start === true) {
           starts.set(conn, [...(starts.get(conn) ?? []), at]);
           // collector restart: unknown, keeps the devices of the outage it interrupts
           if (prev && prev.kind !== 'up')
-            last.set(conn, { kind: 'unknown', devices: prev.devices, at });
+            last.set(conn, {
+              kind: 'unknown',
+              devices: prev.devices,
+              at,
+              from: prev.from ?? prev.at,
+            });
           else last.set(conn, { kind: 'up', devices: [], at });
-        } else last.set(conn, { kind: 'up', devices: [], at });
+        } else if (prev && prev.kind !== 'up')
+          // the line came back: keep the outage (its meters and start) for the data-gap record
+          last.set(conn, { kind: 'up', devices: prev.devices, at, from: prev.from ?? prev.at });
+        else last.set(conn, { kind: 'up', devices: [], at });
       }
       const tail = recs[recs.length - 1];
       if (!tail || recs.length < 500) break;
@@ -695,6 +714,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           now,
         ),
       );
+    // an outage that ended less than an hour ago still has its data gap: folded into one record (answer G3)
+    for (const [conn, st] of last)
+      if (st.kind === 'up' && st.devices.length > 0 && st.from !== undefined)
+        this.handle(this.engine.applyGap(conn, st.devices, st.from, st.at, now));
     this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
     // a stored `suppressed` flag that no rule or line holds any more (the line ended while the API was down)
     this.handle(this.engine.reindexSuppression(now));
@@ -1032,6 +1055,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
           shelvedUntil: shelved,
           suppressed: r.suppressed,
+          ...(typeof r.detail?.['ruleName'] === 'string' ? { ruleName: r.detail['ruleName'] } : {}),
         });
         const entry = this.ruleEntries.get(engineId);
         this.setMeta(key, engineId, r.deviceId, {

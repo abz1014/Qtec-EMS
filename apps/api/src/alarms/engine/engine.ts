@@ -91,6 +91,13 @@ const CHATTER_WINDOW_MS = 60_000;
 const NO_INFO: DeviceInfo = {};
 const SYS_LINE_DOWN = 'sys.line_down';
 /**
+ * A data-health result covers the last hour (`windowMin` 60 of SystemHealthChecks) and runs every 5 min: an outage
+ * can still lower the percentage of a meter for this long after the line came back. Until then the data-health
+ * alarms of the line's meters are folded into one "Data gap after line outage" record (owner answer G3).
+ */
+const SYS_LINE_GAP = 'sys.line_gap';
+export const LINE_GAP_KEEP_MS = 65 * 60_000;
+/**
  * A collector start reports every multi-meter connection it has, within seconds. A down line a later start leaves out
  * (no start report of its own within this window of it) no longer exists: renamed or removed. Assumes ONE collector per
  * database (like the heartbeat row of migration 0022): with two, the other collector's start would end this one's lines.
@@ -109,6 +116,7 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'chattering',
   'rule_unresolved',
   'line_down',
+  'line_gap',
 ]);
 
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
@@ -188,6 +196,9 @@ export class AlarmEngineCore {
   private lineStarts: { c: string; t: number }[] = [];
   /** Meters of the lines that are down: their communication-lost alarms are folded into the line alarm (suppressed). */
   private lineDevs = new Set<string>();
+  /** Outages that ended less than LINE_GAP_KEEP_MS ago: their meters' data-health alarms are folded (G3). */
+  private gaps = new Map<string, { devs: string[]; from: number; to: number }>();
+  private gapDevs = new Set<string>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
   setDisabledDevices(ids: Iterable<string>, now: number): EngineOutput {
     this.disabledDevices = new Set(ids);
@@ -257,6 +268,7 @@ export class AlarmEngineCore {
       inst.extremeValue = s.extremeValue ?? null;
       inst.extremePhase = s.extremePhase ?? null;
       inst.extremeAt = s.extremeAt ?? null;
+      if (s.ruleName && u.rule.id === SYS_LINE_GAP) u.label = s.ruleName;
       inst.shelvedUntil = s.shelvedUntil ?? null;
       if (inst.shelvedUntil !== null) this.shelved.add(inst);
       // the stored flag is kept: the reconcile after the start (`reindexSuppression`) unsuppresses what no longer holds
@@ -323,7 +335,7 @@ export class AlarmEngineCore {
     // a meter of a down line answers again: the line is up, whatever the collector's event says or lost
     if (online)
       for (const [conn, ds] of [...this.lines])
-        if (ds.includes(deviceId)) this.setLine(conn, null, now, out);
+        if (ds.includes(deviceId)) this.setLine(conn, null, now, out, true);
     for (const u of this.idx.get(deviceId)?.get('@online') ?? []) this.evalUnit(u, now, out);
     return this.finish(out);
   }
@@ -393,6 +405,8 @@ export class AlarmEngineCore {
     const out = emptyOutput();
     for (const [conn, since] of [...this.lineUnknown])
       if (now - since >= LINE_START_GRACE_MS) this.setLine(conn, null, now, out);
+    for (const [conn, g] of [...this.gaps])
+      if (now - g.to >= LINE_GAP_KEEP_MS) this.dropGap(conn, now, out);
     this.lineStarts = this.lineStarts.filter((o) => now - o.t < 24 * 3600_000);
     for (const [conn, downAt] of [...this.lineDownAt]) {
       const left = this.lineStarts.some(
@@ -437,6 +451,7 @@ export class AlarmEngineCore {
       this.health.set(r.deviceId, r.pct);
       for (const u of this.idx.get(r.deviceId)?.get('@health') ?? []) this.evalUnit(u, now, out);
     }
+    this.refreshGaps(now, out);
     return this.finish(out);
   }
 
@@ -469,7 +484,13 @@ export class AlarmEngineCore {
           const devices = Array.isArray(d?.devices)
             ? d.devices.filter((x): x is string => typeof x === 'string')
             : [];
-          this.setLine(conn, e.kind === 'line_down' ? devices : null, e.time, out);
+          this.setLine(
+            conn,
+            e.kind === 'line_down' ? devices : null,
+            e.time,
+            out,
+            e.kind === 'line_restored',
+          );
         }
       }
     }
@@ -595,7 +616,9 @@ export class AlarmEngineCore {
       this.disabledDevices.has(u.deviceId) ||
       // a silent meter also starves its data-health check (< 90 % of samples): one line alarm instead of N
       ((u.rule.type === 'comm_loss' || u.rule.type === 'data_health') &&
-        this.lineDevs.has(u.deviceId))
+        this.lineDevs.has(u.deviceId)) ||
+      // G3: after the outage, the data gap it left is one record per line, not one alarm per meter
+      (u.rule.type === 'data_health' && this.gapDevs.has(u.deviceId))
     );
   }
 
@@ -910,8 +933,20 @@ export class AlarmEngineCore {
    * the communication-lost alarms of its meters are folded into it (suppressed: no new ones, active ones leave the
    * counts, both recorded as `suppress` / `unsuppress` transitions), and come back when the line does.
    */
-  private setLine(conn: string, devices: string[] | null, now: number, out: EngineOutput): void {
+  private setLine(
+    conn: string,
+    devices: string[] | null,
+    now: number,
+    out: EngineOutput,
+    restored = false,
+  ): void {
+    // a genuine restore leaves a data gap behind: from the outage start to now
+    const gap =
+      restored && devices === null && this.lines.has(conn)
+        ? { devs: this.lines.get(conn)!, from: this.lineDownAt.get(conn) ?? now, to: now }
+        : null;
     if (devices) {
+      this.dropGap(conn, now, out); // a new outage replaces the gap of the last one
       // a line whose meters are all in the new line is a renamed connection and is replaced (a partial overlap is not)
       for (const [c, ds] of [...this.lines])
         if (c !== conn && ds.length > 0 && ds.every((x) => devices.includes(x)))
@@ -924,10 +959,19 @@ export class AlarmEngineCore {
       this.lineUnknown.delete(conn);
       this.lineDownAt.delete(conn);
     }
+    // the gap is registered BEFORE the meters are unfolded, so their data-health alarms go straight from the line
+    // fold to the gap fold (no flicker of alarms or audit entries)
+    if (gap && gap.devs.length > 0) {
+      this.gaps.set(conn, gap);
+      this.gapDevs = new Set([...this.gaps.values()].flatMap((g) => g.devs));
+    }
     this.setSystemState('line_down', conn, devices !== null, now, out);
     const next = new Set([...this.lines.values()].flat());
     const before = this.lineDevs;
-    if (next.size === before.size && [...next].every((x) => before.has(x))) return;
+    if (next.size === before.size && [...next].every((x) => before.has(x))) {
+      if (gap) this.refreshGaps(now, out);
+      return;
+    }
     this.lineDevs = next;
     this.reindexAndReconcile(now, out);
     // meters that left the set were not evaluated while folded: evaluate them now (still offline = normal alarm)
@@ -935,9 +979,103 @@ export class AlarmEngineCore {
       if (
         (u.rule.type === 'comm_loss' || u.rule.type === 'data_health') &&
         before.has(u.deviceId) &&
-        !next.has(u.deviceId)
+        !next.has(u.deviceId) &&
+        !(u.rule.type === 'data_health' && this.gapDevs.has(u.deviceId))
       )
         this.evalUnit(u, now, out);
+    if (gap) this.refreshGaps(now, out);
+  }
+
+  /** A line outage ended: from now on the data-health alarms of its meters are folded into one record (G3). */
+  private startGap(
+    conn: string,
+    devs: readonly string[],
+    from: number,
+    to: number,
+    now: number,
+    out: EngineOutput,
+  ): void {
+    if (devs.length === 0 || now - to >= LINE_GAP_KEEP_MS) return;
+    this.gaps.set(conn, { devs: [...devs], from, to });
+    this.syncGaps(now, out);
+  }
+
+  private dropGap(conn: string, now: number, out: EngineOutput): void {
+    if (!this.gaps.delete(conn)) return;
+    this.syncGaps(now, out);
+    this.setSystemState('line_gap', conn, false, now, out);
+  }
+
+  private syncGaps(now: number, out: EngineOutput): void {
+    const next = new Set([...this.gaps.values()].flatMap((g) => g.devs));
+    const before = this.gapDevs;
+    if (next.size !== before.size || [...next].some((x) => !before.has(x))) {
+      this.gapDevs = next;
+      this.reindexAndReconcile(now, out);
+      // meters that left the set were not evaluated while folded: evaluate them now (still low = normal alarm)
+      for (const u of this.units.values())
+        if (u.rule.type === 'data_health' && before.has(u.deviceId) && !next.has(u.deviceId))
+          this.evalUnit(u, now, out);
+    }
+    this.refreshGaps(now, out);
+  }
+
+  /**
+   * The one record per line: how many of its meters have a data-health result under their limit, and how long the
+   * outage lasted. Meters with no result yet are not counted; with no result at all the record is left as it is.
+   */
+  private refreshGaps(now: number, out: EngineOutput): void {
+    const rule = this.sysRule('line_gap');
+    if (!rule) return;
+    for (const [conn, g] of this.gaps) {
+      let known = 0;
+      let n = 0;
+      for (const d of g.devs) {
+        const pct = this.health.get(d);
+        if (pct === undefined || pct === null) continue;
+        known++;
+        for (const u of this.units.values())
+          if (
+            u.deviceId === d &&
+            u.rule.type === 'data_health' &&
+            u.live &&
+            u.rule.enabled &&
+            pct < u.rule.minPct
+          ) {
+            n++;
+            break;
+          }
+      }
+      if (known === 0) continue;
+      const u = this.lazyUnit(rule, conn);
+      const min = Math.max(1, Math.round((g.to - g.from) / 60_000));
+      const label = `Data gap after line outage: ${n} ${n === 1 ? 'meter' : 'meters'}, ${min} min`;
+      const renamed =
+        n > 0 && u.label !== label
+          ? [...u.insts.values()].filter((i) => isActiveState(i.state))
+          : [];
+      if (n > 0) u.label = label;
+      u.sys = { active: n > 0, value: n };
+      this.evalUnit(u, now, out);
+      for (const inst of renamed) {
+        if (!isActiveState(inst.state)) continue;
+        out.commands.push({ kind: 'upsert', instance: this.snap(inst), transition: null });
+        out.frames.push({ type: 'alarm', transition: 'update', alarm: this.snap(inst) });
+      }
+    }
+  }
+
+  /** Start-up: an outage that ended shortly before the API started (rebuilt from the stored line events). */
+  applyGap(
+    conn: string,
+    devs: readonly string[],
+    from: number,
+    to: number,
+    now: number,
+  ): EngineOutput {
+    const out = emptyOutput();
+    this.startGap(conn, devs, from, to, now, out);
+    return this.finish(out);
   }
 
   /**

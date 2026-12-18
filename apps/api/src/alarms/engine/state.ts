@@ -103,7 +103,8 @@ export type SystemCheck =
   | 'chattering'
   | 'rule_unresolved'
   | 'demand_peak_reset'
-  | 'line_down';
+  | 'line_down'
+  | 'line_gap';
 export interface SystemRule extends RuleBase {
   type: 'system';
   check: SystemCheck;

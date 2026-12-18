@@ -1050,6 +1050,74 @@ describe('AlarmEngineService', () => {
           expect.any(Date),
         );
       });
+      it('G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded', async () => {
+        const healthRow = (id: string, dev: string) =>
+          row({
+            id,
+            kind: 'data_health',
+            ruleId: systemRuleUuid('sys.data_health'),
+            deviceId: dev,
+            level: '',
+            category: 'system_health',
+            priority: 'medium',
+            tagKey: null,
+            direction: 'low',
+            suppressed: true,
+            detail: { ruleName: 'Data health below 90 % (1 h)' },
+          });
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [
+            healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
+            healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
+          ],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
+            up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
+          ],
+        });
+        await f.host.flush();
+        // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
+        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+          expect.any(String),
+          false,
+          expect.any(Date),
+        );
+        const m1 = f.host.engine
+          .snapshots()
+          .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
+        expect(m1?.suppressed).toBe(true);
+      });
+      it('G3: an outage that ended more than an hour before the start folds nothing', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [
+            row({
+              id: '99999999-9999-4999-8999-999999999993',
+              kind: 'data_health',
+              ruleId: systemRuleUuid('sys.data_health'),
+              deviceId: 'm1',
+              level: '',
+              category: 'system_health',
+              priority: 'medium',
+              tagKey: null,
+              direction: 'low',
+              suppressed: true,
+              detail: { ruleName: 'Data health below 90 % (1 h)' },
+            }),
+          ],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000023', T0 - 3 * 3_600_000),
+            up('aaaaaaaa-0000-4000-8000-000000000024', T0 - 2 * 3_600_000),
+          ],
+        });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+          '99999999-9999-4999-8999-999999999993',
+          false,
+          expect.any(Date),
+        );
+      });
       it('S5: the event poll also reconciles line alarms when there is no new event', async () => {
         const f = await make({ devices: ['m1', 'm2'] });
         const spy = jest.spyOn(f.host.engine, 'reconcileLines');
