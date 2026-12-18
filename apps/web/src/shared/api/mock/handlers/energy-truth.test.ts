@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { siteDayStart } from '../series';
+import { productionDayStart, siteDayStart } from '../series';
 import { mockHandlers } from './index';
 
 const ask = async (path: string, search = '') => {
@@ -28,9 +28,23 @@ describe('mock energy: one truth', () => {
   const from = siteDayStart(NOW);
   const range = `from=${iso(from)}&to=${iso(from + DAY)}`;
 
-  it('Main Incomer today is identical in /overview, /energy, /energy/nodes (day and hour) and the balance', async () => {
+  it('Main Incomer today (the production day, 06:00 to 06:00) is the same in /overview and in /energy/nodes by hour', async () => {
+    const start = productionDayStart(NOW);
     const overview = await ask('/overview');
     const ov = overview.devices.find((d: { id: string }) => d.id === 'mtr-10').today_kwh;
+    const hour = await ask(
+      '/energy/nodes',
+      `?deviceId=mtr-10&tagKey=e_act_del&grain=hour&from=${iso(start)}&to=${iso(start + DAY)}`,
+    );
+    expect(ov).toBeGreaterThan(0);
+    expect(ov).toBeLessThan(
+      (await ask('/energy/nodes', `?deviceId=mtr-10&tagKey=e_act_del&grain=day&${range}`))
+        .devices[0].total,
+    );
+    expect(Math.abs(hour.devices[0].total - ov)).toBeLessThan(0.05); // sum of rounded hour buckets
+  });
+
+  it('Main Incomer calendar day is identical in /energy, /energy/nodes (day and hour) and the balance', async () => {
     const day = await ask('/energy/nodes', `?deviceId=mtr-10&tagKey=e_act_del&grain=day&${range}`);
     const hour = await ask(
       '/energy/nodes',
@@ -40,7 +54,6 @@ describe('mock energy: one truth', () => {
     const bal = await ask('/nodes/site1/energy-balance', `?tagKey=e_act_del&grain=day&${range}`);
     const d = day.devices[0].total;
     expect(d).toBeGreaterThan(0);
-    expect(Math.abs(ov - d)).toBeLessThan(0.01);
     expect(Math.abs(hour.devices[0].total - d)).toBeLessThan(0.05); // sum of rounded hour buckets
     expect(Math.abs(raw.tags[0].series[0].energyKwh - d)).toBeLessThan(0.001);
     expect(Math.abs(bal.summary.incomerKwh - d)).toBeLessThan(0.001);

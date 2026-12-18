@@ -26,14 +26,18 @@ describe('period labels with the production day (F-1b)', () => {
     expect(todayWithStart(null)).toBeNull();
   });
 
-  it('the period dropdown shows it when the app provides the calendar', () => {
+  it('the period dropdown keeps "Today" as its text and names the day start in its tooltip', () => {
     render(
       <PeriodCutContext.Provider value={cut}>
         <PeriodSelect periods={['today', 'yesterday']} value="today" onChange={() => {}} />
       </PeriodCutContext.Provider>,
     );
-    expect(screen.getByRole('option', { name: 'Today (since 06:00)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Today' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Yesterday' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Period' })).toHaveAttribute(
+      'title',
+      'Today (since 06:00)',
+    );
   });
 
   it('without a calendar the dropdown is as before', () => {
