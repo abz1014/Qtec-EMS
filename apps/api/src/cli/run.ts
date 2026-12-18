@@ -32,6 +32,7 @@ import type { AppConfig } from '../config';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { SettingsService } from '../settings/settings.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
+import { commissioningCommand } from './commissioning';
 
 export interface CliIo {
   out(line: string): void;
@@ -49,6 +50,7 @@ export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL; DB_ENGINE=mssql 
   hierarchy import <file.json> --site <siteId> [--revision <n>]
   settings set --site <siteId> [--emission-factor <kgCO2e per kWh>] [--contract-mdi <kW>]
   alarms retire-w5-demand [--revert]
+  commissioning render <report.json> [--pdf <file>] [--xlsx <file>] [--force]
 
 hierarchy import replaces the site's hierarchy with the document in the file (the file's siteId
 is overridden by --site). Without --revision it replaces whatever revision is current. The
@@ -140,6 +142,7 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     io.err('Passwords are never accepted on the command line.');
     return 2;
   }
+  if (argv[0] === 'commissioning') return commissioningCommand(argv.slice(1), io);
   const { positional, flags } = parseFlags(argv);
   const [group, action, username] = positional;
   if (group === 'hierarchy' && action === 'import') {

@@ -208,9 +208,9 @@ func TestPM5500ThdAndApparentAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := r.Connections[0].Devices[0]
-	energy, thd := block(t, d, "energy"), block(t, d, "thd")
-	if energy.WireStart != 3203 || energy.Count != 48 || thd.WireStart != 21299 || thd.Count != 40 {
-		t.Fatalf("blocks energy %+v thd %+v", energy, thd)
+	energy, thdA, thdB := block(t, d, "energy"), block(t, d, "thd_a"), block(t, d, "thd_b")
+	if energy.WireStart != 3203 || energy.Count != 48 || thdA.WireStart != 21299 || thdA.Count != 36 || thdB.WireStart != 21337 || thdB.Count != 2 {
+		t.Fatalf("blocks energy %+v thd_a %+v thd_b %+v", energy, thdA, thdB)
 	}
 	for _, b := range d.Blocks {
 		if b.Count > 125 {
@@ -231,9 +231,13 @@ func TestPM5500ThdAndApparentAddresses(t *testing.T) {
 		"thd_v_ab": 21322, "thd_v_bc": 21324, "thd_v_ca": 21326, "thd_v_ll": 21328,
 		"thd_v_an": 21330, "thd_v_bn": 21332, "thd_v_cn": 21334, "thd_v_ln": 21338,
 	} {
+		thd, base := thdA, 21300
+		if key == "thd_v_ln" {
+			thd, base = thdB, 21338
+		}
 		tg := tag(t, thd, key)
-		if int(tg.Offset) != reg-21300 || tg.Words != 2 || tg.Counter {
-			t.Errorf("%s: offset %d words %d, want offset %d words 2", key, tg.Offset, tg.Words, reg-21300)
+		if int(tg.Offset) != reg-base || tg.Words != 2 || tg.Counter {
+			t.Errorf("%s: offset %d words %d, want offset %d words 2", key, tg.Offset, tg.Words, reg-base)
 		}
 	}
 }

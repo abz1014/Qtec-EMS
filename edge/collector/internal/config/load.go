@@ -232,6 +232,7 @@ func ParseTemplate(data []byte, path string) (*Template, error) {
 			t.Tags[i].Scale = 1
 		}
 	}
+	t.defaultIdentity()
 	if err := t.validate(); err != nil {
 		return nil, err
 	}

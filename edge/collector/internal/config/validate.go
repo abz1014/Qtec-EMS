@@ -453,6 +453,7 @@ func (t *Template) validate() error {
 		}
 		byBlock[tg.Block] = append(byBlock[tg.Block], span{tg.Key, tg.Addr, tg.Addr + w})
 	}
+	t.validateIdentity(ve, seen, minAddr)
 	names := make([]string, 0, len(byBlock))
 	for n := range byBlock {
 		names = append(names, n)
