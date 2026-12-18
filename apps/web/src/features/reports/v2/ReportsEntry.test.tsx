@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsEntry } from './ReportsEntry';
@@ -29,6 +30,14 @@ describe('Reports tab template switch', () => {
         const p = new URL(String(input), 'http://x').pathname;
         if (p.endsWith('/reports/preview') && init?.method === 'POST') previews++;
         if (p.endsWith('/sites')) return json([{ id: 'showcase', name: 'Plant' }]);
+        // the site calendar the period is cut on (F-1c); the energy answer never comes, so the report stays "Generating"
+        if (p.endsWith('/production-calendar'))
+          return json({
+            siteId: 'showcase',
+            timeZone: 'Asia/Karachi',
+            rules: [DEFAULT_CALENDAR_RULE],
+          });
+        if (p.endsWith('/energy/nodes')) return new Promise<Response>(() => undefined);
         return json({}, 500);
       }),
     );

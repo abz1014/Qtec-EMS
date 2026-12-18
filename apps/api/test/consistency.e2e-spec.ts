@@ -322,6 +322,52 @@ describe('consistency e2e (API half of X3.2)', () => {
     close(area.body.table.totalRow?.[1] as number, nodeOf(nodes, 'area-a').total!, 0);
   });
 
+  it('F-1c: the Energy Usage report on the production day: days run 06:00 to 06:00 and add up to the hours of GET /energy/nodes', async () => {
+    // Tue 10 Nov 06:00 .. Thu 12 Nov 06:00 (the default calendar day start; two production days, 2880 minutes)
+    const P = { from: '2026-11-10T06:00:00+05:00', to: '2026-11-12T06:00:00+05:00', minutes: 2880 };
+    const hours = await energy(P, 'hour');
+    const preview = await call('POST', '/reports/preview', {
+      template: 'energy_usage',
+      sources: [],
+      period: 'custom',
+      from: P.from,
+      to: P.to,
+      rollup: 'day',
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.body.meta.periodText).toBe(
+      '10 Nov 2026 06:00 to 12 Nov 2026 06:00 (Pakistan Time)',
+    );
+    expect(preview.body.table.rows.map((r: unknown[]) => r[0])).toEqual(['10 Nov', '11 Nov']);
+    const total = preview.body.table.totalRow?.[1] as number;
+    close(total, nodeOf(hours, 'plant').total!, 0);
+    close(total, kwh(RATE.inc1 + RATE.inc2, P.minutes), 0);
+    // each production day is a whole day of the linear counters
+    for (const row of preview.body.table.rows as number[][])
+      close(row[1]!, kwh(RATE.inc1 + RATE.inc2, 1440), 0);
+    // one production month holds both days
+    const month = await call('POST', '/reports/preview', {
+      template: 'energy_usage',
+      sources: [],
+      period: 'custom',
+      from: P.from,
+      to: P.to,
+      rollup: 'month',
+    });
+    expect(month.status).toBe(200);
+    close(month.body.table.totalRow?.[1] as number, total, 0);
+    // a range entered between midnights is cut at midnight, as before
+    const midnight = await call('POST', '/reports/preview', {
+      template: 'energy_usage',
+      sources: [],
+      period: 'custom',
+      from: B.from,
+      to: B.to,
+      rollup: 'day',
+    });
+    expect(midnight.body.meta.periodText).toBe('10 Nov 2026 to 11 Nov 2026 (Pakistan Time)');
+  });
+
   it('9. before any tariff is stored the cost is configured false with no amounts', async () => {
     expect((await call('GET', '/cost/tariff')).body.peakRatePerKwh).toBeNull();
     const off = await cost(D1);

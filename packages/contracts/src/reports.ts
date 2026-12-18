@@ -7,7 +7,8 @@
  */
 import { z } from "zod";
 import { PeriodPresetSchema } from "./periodSchemas";
-import { bucketStarts, resolvePeriod, type PeriodGrain } from "./periods";
+import { bucketStarts, type PeriodCut, type PeriodGrain } from "./periods";
+import { reportBucketStarts, reportRawRange } from "./reportPeriod";
 
 export const REPORT_TEMPLATE_IDS = [
   "energy_usage",
@@ -117,22 +118,17 @@ export function reportRollup(
  * the bucket count. An empty source list counts as one source (the site total). A preset resolves against `now`.
  */
 export function estimateReportRows(
-  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources">,
-  opts: { now?: number; perSource?: boolean } = {},
+  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources"> & { template?: ReportTemplateId },
+  opts: { now?: number; perSource?: boolean; cut?: PeriodCut | null } = {},
 ): number {
-  let from: number;
-  let to: number;
-  if (params.period === "custom") {
-    from = Date.parse(params.from ?? "");
-    to = Date.parse(params.to ?? "");
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
-  } else {
-    const c = resolvePeriod(params.period, opts.now ?? Date.now()).current;
-    from = c.from;
-    to = c.to;
-  }
-  const grain: PeriodGrain = reportRollup(from, to, params.rollup).rollup;
-  const buckets = bucketStarts(from, to, grain).length;
+  const w = reportRawRange({ template: "energy_usage", ...params }, opts.now ?? Date.now(), opts.cut);
+  if (params.period === "custom" && (!Number.isFinite(w.from) || !Number.isFinite(w.to) || w.to <= w.from)) return 0;
+  const grain: PeriodGrain = reportRollup(w.from, w.to, params.rollup).rollup;
+  // legacy count: the buckets from `from` to the end of the period, unclamped (a guard on size, not the report itself)
+  const starts = w.production
+    ? reportBucketStarts(w.from, w.to, grain, w.production).starts
+    : bucketStarts(w.from, w.to, grain);
+  const buckets = starts.length;
   return opts.perSource === false ? buckets : buckets * Math.max(1, params.sources.length);
 }
 

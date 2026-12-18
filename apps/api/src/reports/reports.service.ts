@@ -303,7 +303,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (!RENDERERS[format]) throw new UnprocessableEntityException(FORMAT_UNAVAILABLE_TEXT);
     if (!UUID.test(user.id)) throw new ForbiddenException(NEEDS_USER_TEXT);
     const now = Date.now();
-    if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
+    const cut = await this.ports.productionCut?.(params.siteId, new AbortController().signal);
+    if (estimateReportRows(params, { now, cut }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
     // The 2 000-row PDF cap (answer 17) is checked on the built model only: the estimate counts buckets x sources,
     // but most templates build one row per bucket, so an estimate would refuse reports that fit.
