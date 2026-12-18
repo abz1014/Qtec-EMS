@@ -251,7 +251,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
 
   // Meta: two columns of "label: value".
   const meta: [string, string][] = [
-    ['Site', model.meta.siteName],
+    [model.metaLabels?.site ?? 'Site', model.meta.siteName],
     [model.metaLabels?.sources ?? 'Sources', model.meta.sourcesText],
     [model.metaLabels?.period ?? 'Period', model.meta.periodText],
     [model.metaLabels?.rollup ?? 'Rollup', model.meta.rollupText],

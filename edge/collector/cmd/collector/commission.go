@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kardianos/service"
-
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/commission"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
@@ -85,23 +83,6 @@ type probeFlags struct {
 	force                 bool
 	nominalLN, nominalLL  float64
 	feeder, engineer, rep string
-}
-
-// collectorServiceRunning reports whether the installed collector service is
-// running. It only asks for the service state. Tests replace it.
-var collectorServiceRunning = func() (bool, error) {
-	svc, err := service.New(&program{}, serviceConfig(""))
-	if err != nil {
-		return false, err
-	}
-	st, err := svc.Status()
-	if err != nil {
-		if errors.Is(err, service.ErrNotInstalled) {
-			return false, nil
-		}
-		return false, err
-	}
-	return st == service.StatusRunning, nil
 }
 
 // checkLimitFlags validates the sign-off flags and copies them into the facts.
@@ -196,6 +177,15 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	tgt, err := resolveTarget(f, set)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
+		return 1
+	}
+	// Check the values of the flags before anything else touches a file or the line.
+	if name == "dump" && f.count > commission.MaxDumpRegisters {
+		_, _ = fmt.Fprintf(stderr, "collector dump: a dump reads at most %d registers (asked for %d); dump in several parts\n", commission.MaxDumpRegisters, f.count)
+		return 1
+	}
+	if name == "commission" && f.samples < 1 {
+		_, _ = fmt.Fprintf(stderr, "collector commission: -samples must be at least 1\n")
 		return 1
 	}
 	if name == "commission" {
@@ -475,20 +465,32 @@ func fail(stderr io.Writer, cmd string, err error) int {
 	return 1
 }
 
-// checkWritable makes sure path can be created ("" = no file). An existing
-// file is refused unless force is set, and is never truncated here.
+// checkWritable makes sure path can be written ("" = no file). An existing
+// file is refused unless force is set. It never leaves a file behind: a file it
+// had to create to test the folder is removed again, so a failed run does not
+// block the retry.
 func checkWritable(path string, force bool) error {
 	if path == "" {
 		return nil
 	}
-	if _, err := os.Stat(path); err == nil && !force {
-		return fmt.Errorf("%s already exists; use -force to overwrite it", path)
+	if _, err := os.Stat(path); err == nil {
+		if !force {
+			return fmt.Errorf("%s already exists; use -force to overwrite it", path)
+		}
+		fh, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		return fh.Close()
 	}
-	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o666)
+	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
-	return fh.Close()
+	if err := fh.Close(); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func writeFile(path string, write func(io.Writer) error) error {

@@ -350,3 +350,39 @@ func TestDumpLimit(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, errs, "at most 2000")
 }
+
+// A run that fails on its arguments must not leave an empty output file that
+// blocks the retry.
+func TestFailedRunLeavesNoFileAndRetryWorks(t *testing.T) {
+	b := newBench(t)
+	csvOut := filepath.Join(b.dir, "d.csv")
+	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "1", "-count", "2001", "-csv", csvOut)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "at most 2000")
+	_, err := os.Stat(csvOut)
+	assert.True(t, os.IsNotExist(err), "no file left behind")
+	code, _, errs = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", "-csv", csvOut)
+	assert.Equal(t, 0, code, errs)
+
+	md := filepath.Join(b.dir, "c.md")
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-samples", "0", "-out", md)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "-samples must be at least 1")
+	_, err = os.Stat(md)
+	assert.True(t, os.IsNotExist(err), "no file left behind")
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md)
+	assert.Contains(t, []int{0, 1}, code, errs)
+	_, err = os.Stat(md)
+	assert.NoError(t, err)
+}
+
+// An unreadable service status is a warning, not a refusal (owner to decide).
+func TestServiceStatusErrorWarnsAndContinues(t *testing.T) {
+	b := newBench(t)
+	collectorServiceRunning = func() (bool, error) { return false, fmt.Errorf("access denied") }
+	t.Cleanup(func() { collectorServiceRunning = func() (bool, error) { return false, nil } })
+	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2")
+	assert.Equal(t, 0, code, errs)
+	assert.Contains(t, errs, "could not check whether")
+	assert.Contains(t, errs, "access denied")
+}

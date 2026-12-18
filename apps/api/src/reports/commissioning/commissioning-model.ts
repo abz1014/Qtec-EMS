@@ -61,7 +61,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
 
   const withScreen = (p: CommissioningReport['points'][number], extra: Cell[]): Cell[] => [
     p.label || p.key,
-    p.register,
+    String(p.register), // text: a register number is not a quantity (no thousands separator)
     p.value,
     p.unit,
     '',
@@ -79,7 +79,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
       periodText: `${utc(r.startedAt)} to ${utc(r.finishedAt)}`,
       rollupText: `${r.samples} read(s) per point`,
     },
-    metaLabels: { sources: 'Meter', period: 'Run', rollup: 'Samples' },
+    metaLabels: { site: 'Meter', sources: 'Connection', period: 'Run', rollup: 'Samples' },
     kpis: [
       { label: 'Result', value: r.overall.toUpperCase(), unit: '' },
       { label: 'Points failed', value: String(failed), unit: `of ${r.points.length}` },

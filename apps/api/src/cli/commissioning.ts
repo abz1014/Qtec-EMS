@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   commissioningModel,
   parseCommissioningReport,
@@ -23,9 +24,15 @@ export async function commissioningCommand(args: string[], io: CliIo): Promise<n
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string;
     if (a === '--force') force = true;
-    else if (a === '--pdf') pdf = rest[++i];
-    else if (a === '--xlsx') xlsx = rest[++i];
-    else if (!a.startsWith('--') && input === undefined) input = a;
+    else if (a === '--pdf' || a === '--xlsx') {
+      const v = rest[++i];
+      if (v === undefined || v.startsWith('--')) {
+        io.err(`${a} needs a file name\n${COMMISSIONING_USAGE}`);
+        return 2;
+      }
+      if (a === '--pdf') pdf = v;
+      else xlsx = v;
+    } else if (!a.startsWith('--') && input === undefined) input = a;
     else {
       io.err(`unexpected argument ${a}\n${COMMISSIONING_USAGE}`);
       return 2;
@@ -33,6 +40,10 @@ export async function commissioningCommand(args: string[], io: CliIo): Promise<n
   }
   if (args[0] !== 'render' || !input || (!pdf && !xlsx)) {
     io.err(COMMISSIONING_USAGE);
+    return 2;
+  }
+  if (pdf && xlsx && resolve(pdf) === resolve(xlsx)) {
+    io.err('--pdf and --xlsx are the same file');
     return 2;
   }
   for (const out of [pdf, xlsx]) {

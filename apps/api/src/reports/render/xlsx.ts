@@ -102,7 +102,7 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
     add((r) => (put(r, 1, model.subtitle).font = { color: { argb: 'FF5B6670' } }));
   add(() => undefined);
   const metaRows: [string, string][] = [
-    ['Site', model.meta.siteName],
+    [model.metaLabels?.site ?? 'Site', model.meta.siteName],
     [model.metaLabels?.sources ?? 'Sources', model.meta.sourcesText],
     [model.metaLabels?.period ?? 'Period', model.meta.periodText],
     [model.metaLabels?.rollup ?? 'Rollup', model.meta.rollupText],

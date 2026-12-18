@@ -30,7 +30,8 @@ describe('commissioning report', () => {
     ]);
     expect(m.kpis[0]).toMatchObject({ label: 'Result', value: 'FAIL' });
     expect(m.notes.some((n) => n.startsWith('Not checked: Per-phase kW sign'))).toBe(true);
-    expect(m.metaLabels?.period).toBe('Run');
+    expect(m.metaLabels).toMatchObject({ site: 'Meter', period: 'Run' });
+    expect(m.table.rows[0]?.[1]).toBe('3028');
   });
 
   it('says so when the template has no identity registers', () => {

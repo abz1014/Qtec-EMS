@@ -48,6 +48,21 @@ describe('commissioning render', () => {
     expect(err.join('\n')).toContain('not a commissioning report');
   });
 
+  it('does not take the next flag as a file name, and refuses one file for both outputs', async () => {
+    const json = join(dir, 'r.json');
+    writeFileSync(json, JSON.stringify(report()));
+    expect(
+      await runCli(['commissioning', 'render', json, '--xlsx', '--pdf', 'x.pdf'], {}, io),
+    ).toBe(2);
+    expect(err.join('\n')).toContain('--xlsx needs a file name');
+    expect(existsSync(join(process.cwd(), '--pdf'))).toBe(false);
+    const same = join(dir, 'same.bin');
+    expect(
+      await runCli(['commissioning', 'render', json, '--pdf', same, '--xlsx', same], {}, io),
+    ).toBe(2);
+    expect(existsSync(same)).toBe(false);
+  });
+
   it('needs an input and an output', async () => {
     expect(await runCli(['commissioning', 'render'], {}, io)).toBe(2);
     expect(await runCli(['commissioning', 'render', 'a.json'], {}, io)).toBe(2);

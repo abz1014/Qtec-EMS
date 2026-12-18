@@ -348,7 +348,7 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 
 	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass.\n\n| Check | Limit | Result | Detail |\n|---|---|---|---|\n")
 	for _, c := range vd.Checks {
-		p("| %s | %s | %s | %s |\n", cell(c.Name), cell(c.Limit), strings.ToUpper(string(c.Result)), cell(dash(c.Detail)))
+		p("| %s | %s | %s | %s |\n", cell(c.Name), cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
 	}
 
 	if len(r.Identity) > 0 {
@@ -383,7 +383,7 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 			value = dash(show.Decoded.Text)
 		}
 		pv := vd.Points[pt.Tag.Key]
-		result := strings.ToUpper(string(pv.Status))
+		result := resultText(pv.Status)
 		if pv.Detail != "" {
 			result += ": " + pv.Detail
 		}
@@ -460,4 +460,9 @@ func (r *Report) AllReadsOK() bool {
 		}
 	}
 	return true
+}
+
+// resultText is the word printed for a status ("NOT CHECKED", not "NOT_CHECKED").
+func resultText(s Status) string {
+	return strings.ToUpper(strings.ReplaceAll(string(s), "_", " "))
 }

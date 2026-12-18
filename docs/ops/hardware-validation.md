@@ -127,7 +127,7 @@ Two read-only commands of `collector.exe` help the engineer on site. Both send o
 
 Before you start:
 
-- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
 - **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
 - Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
 - `-timeout 0` means the driver default (2 s), not "no timeout".
@@ -148,6 +148,16 @@ collector.exe dump -config C:\path\site.yaml -device mtr-10 -block basic -csv du
 - `-start` uses the template's numbering (PM5500: one_based, wire = register - 1). `-addressing zero_based` or `one_based` overrides it and is required when no template is given.
 - A range longer than the template's `max_block` (at most 125) is split into several requests. When a request gets exception 02 (illegal data address) it is halved until the readable registers are told apart from the unreadable ones; unreadable registers show `exception 0x02 (illegal data address)` in the READ column.
 - `-csv FILE` and `-json FILE` also write the dump to a file.
+
+Example (simulator, trimmed):
+
+```
+REG   WIRE  HEX     DEC    POINT                VALUE     UNIT  READ                                   NOTE
+3030  3029  0x4364  17252  v_bn (word 1/2)      228.7329  V     ok
+3031  3030  0xBB9F  48031  v_bn (word 2/2)                      ok
+3034  3033  ----    -                                           exception 0x02 (illegal data address)
+3036  3035  0x4365  17253  v_ln_avg (word 1/2)  229.1913  V     ok
+```
 
 This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 below): read the two registers of a voltage and compare the HEX column with the table in 4.1.
 

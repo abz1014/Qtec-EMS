@@ -154,3 +154,68 @@ func TestDumpRefusesMoreThan2000(t *testing.T) {
 	_, err = Dump(context.Background(), &Requester{Reader: &fake{}}, nil, DumpRequest{FC: 3, Start: 0, Count: 2000, Addressing: config.ZeroBased})
 	require.NoError(t, err)
 }
+
+// pt builds a read point with one good sample, for tests of Judge itself
+// (the PM5500 template has no per-phase PF points).
+func pt(key, unit string, v float64, mod ...func(*PointResult)) PointResult {
+	p := PointResult{
+		Tag:     config.Tag{Key: key, Unit: unit},
+		Samples: []Sample{{Outcome: Outcome{Class: ClassOK}, Decoded: &Decoded{Quality: "good", Float: &v}}},
+	}
+	for _, m := range mod {
+		m(&p)
+	}
+	return p
+}
+
+func judgeOf(f Facts, pts ...PointResult) *Verdict {
+	return Judge(&Report{Facts: f, Points: pts})
+}
+
+func TestPFSpreadLimit(t *testing.T) {
+	pf := func(a, b, c float64) *Verdict {
+		return judgeOf(Facts{}, pt("pf_a", "", a), pt("pf_b", "", b), pt("pf_c", "", c))
+	}
+	const name = "Per-phase power factor"
+	assert.Equal(t, StatusPass, check(pf(0.95, 0.92, 0.88), name).Result, "spread 0.07")
+	assert.Equal(t, StatusFail, check(pf(0.95, 0.80, 0.88), name).Result, "spread 0.15")
+	assert.Equal(t, StatusFail, check(pf(0.95, 0.45, 0.90), name).Result, "spread 0.5: one phase very different")
+	v := pf(0.95, 0.45, 0.90)
+	assert.Equal(t, StatusFail, v.Points["pf_b"].Status)
+	assert.Equal(t, StatusFail, v.Overall)
+	assert.Equal(t, StatusNotChecked, check(judgeOf(Facts{}, pt("pf_a", "", 0.9)), name).Result)
+}
+
+func TestVoltageLimitBothEnds(t *testing.T) {
+	three := func(v float64) *Verdict {
+		return judgeOf(Facts{NominalLN: f64p(230)}, pt("v_an", "V", v), pt("v_bn", "V", v), pt("v_cn", "V", v))
+	}
+	const name = "Voltage L-N against nominal"
+	for v, want := range map[float64]Status{206.9: StatusFail, 207: StatusPass, 253: StatusPass, 253.1: StatusFail, 260: StatusFail, 299: StatusFail} {
+		assert.Equal(t, want, check(three(v), name).Result, "%v V", v)
+	}
+}
+
+func TestImpossibleRules(t *testing.T) {
+	status := func(p PointResult) Status { return judgeOf(Facts{}, p).Points[p.Tag.Key].Status }
+	pf4q := func(p *PointResult) { p.Tag.Type = "pf4q" }
+	counter := func(p *PointResult) { p.Tag.Counter = true }
+	assert.Equal(t, StatusImpossible, status(pt("thd_i_a", "%", 120)), "THD above 100")
+	assert.Equal(t, StatusImpossible, status(pt("thd_i_a", "%", -1)), "negative THD")
+	assert.Equal(t, StatusInfo, status(pt("thd_i_a", "%", 8)))
+	assert.Equal(t, StatusImpossible, status(pt("pf_total", "", 1.5, pf4q)), "PF beyond 1")
+	assert.Equal(t, StatusImpossible, status(pt("pf_total", "", -1.01, pf4q)))
+	assert.Equal(t, StatusInfo, status(pt("pf_total", "", 1, pf4q)))
+	assert.Equal(t, StatusImpossible, status(pt("e", "Wh", -1, counter)))
+	assert.Equal(t, StatusInfo, status(pt("e", "Wh", 0, counter)))
+	assert.Equal(t, StatusImpossible, status(pt("i_a", "A", -0.5)))
+	assert.Equal(t, StatusImpossible, status(pt("freq", "Hz", -1)))
+}
+
+func TestZeroKWIsNotNegative(t *testing.T) {
+	f := Facts{Feeder: FeederImporting}
+	v := judgeOf(f, pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0))
+	assert.Equal(t, StatusPass, check(v, "Per-phase kW sign").Result)
+	v = judgeOf(f, pt("p_a", "kW", 0), pt("p_b", "kW", -0.001), pt("p_c", "kW", 1))
+	assert.Equal(t, StatusFail, check(v, "Per-phase kW sign").Result)
+}
