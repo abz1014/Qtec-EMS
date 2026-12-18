@@ -660,6 +660,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (!tail || recs.length < 500) break;
       cursor = { time: tail.time, id: tail.id };
     }
+    // A down line whose meters are all gone (connection removed), or whose meters a LATER down of another connection
+    // lists (connection renamed), is not an outage to raise again: it is dropped here, and an open alarm of it is
+    // ended by the reconcile below.
+    const known = this.knownDeviceIds();
+    const live = (st: LineState): boolean => st.kind !== 'up';
+    for (const [conn, st] of [...last]) {
+      if (!live(st)) continue;
+      const gone = st.devices.length > 0 && !st.devices.some((d) => known.has(d));
+      const replaced = [...last].some(
+        ([c, o]) =>
+          c !== conn && live(o) && o.at > st.at && o.devices.some((d) => st.devices.includes(d)),
+      );
+      if (gone || replaced) last.delete(conn);
+    }
     for (const [conn, st] of last)
       this.handle(
         this.engine.applyLine(

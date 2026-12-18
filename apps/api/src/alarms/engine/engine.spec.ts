@@ -734,6 +734,23 @@ describe('built-in system rules, events and data health', () => {
       e.deviceStatus('m1', true, T0 + 5 * S);
       expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
     });
+    it('applyLine up ends an open alarm and raises nothing when there is none', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      expect(transitions(e.applyLine('gw1', { kind: 'up' }, T0 + S, T0 + S))).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      const n = engineWith(sys());
+      expect(transitions(n.applyLine('gw1', { kind: 'up' }, T0, T0))).toEqual([]);
+      expect(n.snapshot('sys.line_down|gw1|on')).toBeUndefined();
+    });
+    it('the grace period counts from the start report, not from when the API started', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // API starts 170 s later and finds a start report from 1 s after the outage began
+      e.applyLine('gw1', { kind: 'unknown', devices: ['m1', 'm2'] }, T0 + S, T0 + 170 * S);
+      expect(transitions(e.tick(T0 + 170 * S))).toEqual([]);
+      expect(transitions(e.tick(T0 + 182 * S))).toEqual(['dropout']);
+    });
     it('a start report for a line with no open alarm raises nothing', () => {
       const e = engineWith(sys());
       expect(

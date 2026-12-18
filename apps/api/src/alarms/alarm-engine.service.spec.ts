@@ -876,6 +876,36 @@ describe('AlarmEngineService', () => {
         });
         expect(linePickups(none)).toBe(0);
       });
+      it('a removed connection (its meters are gone) is not raised again at a restart (review round 3)', async () => {
+        const f = await make({
+          devices: ['m3'],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 86_400_000)],
+        });
+        expect(linePickups(f)).toBe(0);
+      });
+      it('a renamed connection is raised once, under the new name only (review round 3)', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            ev('aaaaaaaa-0000-4000-8000-000000000022', T0 - 86_400_000, 'line_down', {
+              connection: 'old',
+              devices: ['m1', 'm2'],
+            }),
+            ev('aaaaaaaa-0000-4000-8000-000000000023', T0 - 86_400_000 + 60_000, 'line_restored', {
+              connection: 'new',
+              start: true,
+            }),
+            ev('aaaaaaaa-0000-4000-8000-000000000024', T0 - 86_400_000 + 120_000, 'line_down', {
+              connection: 'new',
+              devices: ['m1', 'm2'],
+            }),
+          ],
+        });
+        const picked = f.instances['pickup']!.mock.calls.map(
+          (c) => c[0] as { ruleId: string; deviceId: string },
+        ).filter((c) => c.ruleId === systemRuleUuid('sys.line_down'));
+        expect(picked.map((c) => c.deviceId)).toEqual(['new']);
+      });
       it('a stored line alarm no event explains, or whose meters are gone, is ended', async () => {
         const noEvent = await make({ devices: ['m1', 'm2'], activeRows: [lineRow()] });
         expect(
