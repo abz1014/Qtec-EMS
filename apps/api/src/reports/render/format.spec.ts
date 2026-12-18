@@ -13,6 +13,7 @@ describe('fixed decimals per unit (owner answer 12)', () => {
     ['Power factor', 3],
     ['Cost (PKR)', 0],
     ['Share of total (%)', 1],
+    ['% of contract', 1],
   ])('%s has %d decimals', (header, dp) => {
     expect(headerDecimals(header)).toBe(dp);
   });

@@ -207,3 +207,17 @@ describe('xlsx renderer', () => {
     ).rejects.toBe(stop);
   });
 });
+
+describe('xlsx -0 (owner answer 122)', () => {
+  it('stores -0 as 0', async () => {
+    const m = mockupModel();
+    m.table.headers = ['a', 'Peak demand (kW)'];
+    m.table.rows = [['x', -0]];
+    delete m.table.totalRow;
+    const ws = (await read(await renderXlsx(m))).getWorksheet('Report')!;
+    const h = headerRow(ws, 'a');
+    const v = ws.getRow(h + 1).getCell(2).value as number;
+    expect(Object.is(v, -0)).toBe(false);
+    expect(v).toBe(0);
+  });
+});

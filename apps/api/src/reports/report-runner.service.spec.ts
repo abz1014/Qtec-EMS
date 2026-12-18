@@ -366,6 +366,23 @@ describe('ReportRunner', () => {
     expect(runs.rows.get(csv)!.status).toBe('done');
   });
 
+  it('accepts a PDF of exactly 2 000 rows (the cap is 2 000, not 2 001)', async () => {
+    expect(REPORT_PDF_MAX_ROWS).toBe(2000);
+    const { runs, runner, submit } = setup(() => Promise.resolve(bigModel(2000)), {
+      renderers: {
+        pdf: {
+          format: 'pdf',
+          contentType: 'x/x',
+          extension: 'pdf',
+          render: () => Promise.resolve(Buffer.from('x')),
+        },
+      },
+    });
+    const id = await submit('u1', 'pdf');
+    await runner.idle();
+    expect(runs.rows.get(id)!.status).toBe('done');
+  });
+
   it('fails a model with 10 001 rows with the row-cap text, and accepts 10 000', async () => {
     let rows = 10_001;
     const { runs, runner, submit } = setup(() => Promise.resolve(bigModel(rows)));

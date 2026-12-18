@@ -55,7 +55,7 @@ export function headerDecimals(header: string | undefined): number | null {
   if (!header) return null;
   if (/^power factor$/i.test(header.trim())) return 3;
   const m = /\(([^()]*)\)\s*$/.exec(header);
-  if (!m) return null;
+  if (!m) return /%/.test(header) ? 1 : null; // "% of contract" like "(%)"
   const unit = (m[1] ?? '').split(',')[0]!.trim().toLowerCase();
   return UNIT_DECIMALS[unit] ?? null;
 }
