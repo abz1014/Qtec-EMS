@@ -15,7 +15,7 @@ import {
 } from '@/design';
 import { EChart, buildLineOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { queryKeys } from '@/shared/api/queries';
+import { queryKeys, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import type { DeviceTag, Trend } from '@/shared/api/types';
 import {
   SourcesPicker,
@@ -108,12 +108,14 @@ export function PowerTrendsPage() {
     return () => clearInterval(t);
   }, [win]);
 
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range: TimeRange | null = useMemo(() => {
-    if (win !== 'custom') return windowRange(win, now);
+    if (win !== 'custom') return windowRange(win, now, cut);
     const a = fromDateTimeInput(customFrom);
     const b = fromDateTimeInput(customTo);
     return a === null || b === null ? null : { from: a, to: b };
-  }, [win, now, customFrom, customTo]);
+  }, [win, now, customFrom, customTo, cut]);
   const problem = win === 'custom' ? rangeProblem(range) : null;
   const okRange = problem ? null : range;
   const fromIso = okRange ? toSiteIso(okRange.from) : '';
@@ -293,7 +295,10 @@ export function PowerTrendsPage() {
                     setWin(k);
                     if (k !== 'custom') setEventAt(null);
                   }}
-                  options={WINDOWS.map((w) => ({ value: w.key, label: w.label }))}
+                  options={WINDOWS.map((w) => ({
+                    value: w.key,
+                    label: w.key === 'today' ? todayText : w.label,
+                  }))}
                 />
               </HScroll>
               <Field label="Quantity">

@@ -1,4 +1,4 @@
-import { bucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
 import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
 import { alignEnergy, sumBuckets } from '../../gadgets/model';
@@ -60,7 +60,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   const points: Point[] = buckets.map((t, i) => [t, pfOf(a[i] ?? null, r[i] ?? null)]);
   let compare: Point[] | null = null;
   if (prevRange && period.previous) {
-    const pb = bucketStarts(period.previous.from, period.previous.to, period.grain).slice(0, upTo);
+    const pb = periodBucketStarts(period, period.previous).slice(0, upTo);
     const pa = align(pAct.data, pb);
     const pr = align(pRea.data, pb);
     compare = pb.map((t, i): Point => [t + period.shiftMs, pfOf(pa[i] ?? null, pr[i] ?? null)]);

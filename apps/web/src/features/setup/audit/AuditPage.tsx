@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { AUDIT_ACTION_GROUPS, AUDIT_ACTION_LABELS, type AuditAction } from '@qtech-ems/contracts';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
   AUDIT_PRESETS,
   EMPTY_AUDIT_FILTERS,
@@ -41,7 +42,9 @@ export function AuditPage() {
   const [exportError, setExportError] = useState<string | null>(null);
   // The period is resolved when the filters are applied, so a page stays stable while paging.
   const [appliedAt, setAppliedAt] = useState(() => Date.now());
-  const params = useMemo(() => buildAuditQuery(applied, appliedAt), [applied, appliedAt]);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
+  const params = useMemo(() => buildAuditQuery(applied, appliedAt, cut), [applied, appliedAt, cut]);
   const q = useAudit(params);
 
   const set = <K extends keyof AuditFilters>(k: K, v: AuditFilters[K]) =>
@@ -141,7 +144,7 @@ export function AuditPage() {
                   >
                     {AUDIT_PRESETS.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.label}
+                        {p.id === 'today' ? todayText : p.label}
                       </option>
                     ))}
                   </select>

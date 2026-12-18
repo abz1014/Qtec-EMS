@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { EmptyState, Panel, Segmented, Skeleton } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { useEnergy } from '@/shared/api/queries';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { useEnergy } from '@/shared/api/energyQueries';
 import { fmtNumber } from '@/shared/lib/format';
 import {
   buildEnergyModel,
@@ -42,7 +43,9 @@ export function EnergyTab({
   const palette = useChartPalette();
   const reduced = useReducedMotion();
   const [period, setPeriod] = useState<(typeof PERIODS)[number]['value']>('today');
-  const range = useMemo(() => presetRange(period, Date.now()), [period]);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
+  const range = useMemo(() => presetRange(period, Date.now(), cut), [period, cut]);
   const grain = defaultGrain(period);
   const q = useEnergy(
     {
@@ -51,6 +54,7 @@ export function EnergyTab({
       from: toSiteIso(range.from),
       to: toSiteIso(range.to),
       grain,
+      cut: range.cut ?? null,
     },
     { refetchMs: period === 'yesterday' ? false : 60_000 },
   );
@@ -76,7 +80,8 @@ export function EnergyTab({
       }),
     [model, palette, reduced, inProgress],
   );
-  const label = PERIODS.find((p) => p.value === period)!.label;
+  const periods = PERIODS.map((p) => (p.value === 'today' ? { ...p, label: todayText } : p));
+  const label = periods.find((p) => p.value === period)!.label;
 
   return (
     <div className="mt-3 space-y-4">
@@ -84,7 +89,7 @@ export function EnergyTab({
         title="Energy used"
         aria-label="Energy used"
         actions={
-          <Segmented aria-label="Period" value={period} onChange={setPeriod} options={PERIODS} />
+          <Segmented aria-label="Period" value={period} onChange={setPeriod} options={periods} />
         }
       >
         <p className="mb-3 text-xs text-[var(--muted)]">

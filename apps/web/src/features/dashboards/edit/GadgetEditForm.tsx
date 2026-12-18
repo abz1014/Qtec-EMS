@@ -6,6 +6,7 @@ import {
   GadgetDocSchema,
   PERIOD_LABELS,
   PERIOD_PRESETS,
+  todayLabel,
   type CompareMode,
   type GadgetDoc,
   type GadgetSpan,
@@ -102,6 +103,7 @@ function Form({
   // v2 renderers fix their own measurement, so only the v1 form offers it
   const choices = ui === 'v1' ? measurementChoices(draft.type) : null;
   const dayStart = useTodayDayStart();
+  const todayText = todayLabel(dayStart);
   const defaultMeasurement = def?.defaultMeasurement ?? '';
   const measurement = draft.measurement?.trim() || defaultMeasurement;
   const patch = (p: Partial<GadgetDoc>) => setDraft((d) => ({ ...d, ...p }));
@@ -256,7 +258,7 @@ function Form({
                 >
                   {periodOptions.map((p) => (
                     <option key={p} value={p}>
-                      {PERIOD_LABELS[p]}
+                      {p === 'today' ? todayText : PERIOD_LABELS[p]}
                     </option>
                   ))}
                 </Select>

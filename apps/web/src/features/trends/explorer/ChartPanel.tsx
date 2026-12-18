@@ -1,11 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { tagLabel, type Wiring } from '@qtech-ems/contracts';
+import { startsProductionDay, tagLabel, type Wiring } from '@qtech-ems/contracts';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { api } from '@/shared/api/client';
-import { useSiteSettings } from '@/shared/api/queries';
+import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
+import {
+  productionRangeBlocked,
+  readsProductionDays,
+  withProductionDays,
+} from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import type { MeterHealth } from '@/shared/live/meterState';
 import { LIVE_MS, useLiveTrendBatch, useNow } from '../v2/batch';
@@ -17,6 +22,7 @@ import {
   PAL12,
   rangeSubtitle,
   TREND_PERIODS,
+  withTodayText,
   trendRange,
   type TrendPeriodId,
 } from '../v2/model';
@@ -89,11 +95,13 @@ export function ChartPanel(p: ChartPanelProps) {
   const ticking = p.range === 'last_24h' || p.range === 'today' || p.range === 'this_month';
   const now = useNow(ticking ? LIVE_MS : null);
   const win = p.win && p.win.to - p.win.from <= MAX_WINDOW_MS ? p.win : null;
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range = useMemo(
-    () => trendRange(p.range, now, win),
+    () => trendRange(p.range, now, win, cut),
     // The range only moves when the hour (or the period) does; `now` still feeds the subtitle text.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.range, win?.from, win?.to, Math.floor(now / HOUR)],
+    [p.range, win?.from, win?.to, Math.floor(now / HOUR), cut],
   );
 
   // ---- demand vs MDI keeps the contract MDI line of the system trend
@@ -113,13 +121,38 @@ export function ChartPanel(p: ChartPanelProps) {
     enabled: plan.series.length > 0,
   });
   const grain = range.to - range.from > 48 * HOUR ? 'day' : 'hour';
+  // a window that starts on a production day start reads its days as production days (F-1b)
+  const prodDays =
+    startsProductionDay(cut, range.from) &&
+    readsProductionDays({
+      grain,
+      from: new Date(range.from).toISOString(),
+      to: new Date(range.to).toISOString(),
+      cut,
+    });
   // Energy has one line per meter; it keeps the same cap as every other chart.
   const energyEntities = energyMode ? p.entities.slice(0, MAX_SERIES) : p.entities;
   const energyCut = energyMode ? p.entities.length - energyEntities.length : 0;
   const energyIds = [...new Set(energyEntities.map((e) => e.deviceId))];
+  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
+  const selectEnergy = useCallback(
+    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
+    [prodDays, cut],
+  );
   const energy = useQuery({
-    queryKey: ['trends-explorer-energy', energyIds.join(','), range.from, range.to, grain] as const,
-    enabled: energyMode && energyTags.length > 0 && energyIds.length > 0,
+    queryKey: [
+      'trends-explorer-energy',
+      energyIds.join(','),
+      range.from,
+      range.to,
+      prodDays ? 'hour' : grain,
+    ] as const,
+    select: selectEnergy,
+    enabled:
+      energyMode &&
+      energyTags.length > 0 &&
+      energyIds.length > 0 &&
+      !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: range.live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
@@ -128,7 +161,7 @@ export function ChartPanel(p: ChartPanelProps) {
           tagKey: PLOTTED_ENERGY_TAG,
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain,
+          grain: prodDays ? 'hour' : grain,
         },
         signal,
       ),
@@ -355,7 +388,7 @@ export function ChartPanel(p: ChartPanelProps) {
       ? ([['window', p.mark !== null || p.band ? 'Alarm window' : 'Custom window']] as const)
       : []),
     ...(p.range === 'this_month' ? ([['this_month', 'This month']] as const) : []),
-    ...TREND_PERIODS,
+    ...withTodayText(TREND_PERIODS, todayText),
   ];
   const resume = () => {
     setZoomed(false);

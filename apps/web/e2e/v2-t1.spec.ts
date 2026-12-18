@@ -46,7 +46,7 @@ test.describe('trends v2', () => {
 
     await page.getByRole('combobox', { name: 'Period' }).selectOption('yesterday');
     await expect(page.locator('.trends-live')).toHaveText('Historical');
-    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 00:00');
+    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 06:00');
 
     const dl = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export CSV' }).click();
