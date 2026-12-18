@@ -14,6 +14,7 @@ export const SYSTEM_RULE_IDS = {
   chattering: 'sys.chattering',
   ruleUnresolved: 'sys.rule_unresolved',
   demandPeakReset: 'sys.demand_peak_reset',
+  lineDown: 'sys.line_down',
 } as const;
 
 /** A stored override row: the only fields an engineer may change on a built-in rule. */
@@ -124,6 +125,12 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       }),
       type: 'system',
       check: 'demand_peak_reset',
+    },
+    {
+      // F-12a: every meter behind one gateway or serial line stopped answering (collector events line_down / line_restored).
+      ...base(SYSTEM_RULE_IDS.lineDown, 'Line or gateway down', 'high'),
+      type: 'system',
+      check: 'line_down',
     },
   ];
   return applySystemOverrides(rules, input.overrides ?? []);

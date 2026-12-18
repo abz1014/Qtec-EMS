@@ -158,7 +158,13 @@ export const DEFAULT_QUEUE_LIMITS: Readonly<QueueLimits> = {
 const EXTREME_HISTORY_FRACTION = 0.02;
 const MAX_ATTEMPTS = 6;
 const FAILING_AFTER_ATTEMPTS = 3;
-const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
+const EVENT_KINDS = [
+  'counter_reset',
+  'watchdog_restart',
+  'service_stop',
+  'line_down',
+  'line_restored',
+] as const;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /** What the host keeps per live alarm key (engine key `<rule>|<device>|<level>`). */
@@ -592,6 +598,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       time: Date.parse(r.time),
       kind: r.kind,
       deviceId: r.device_id,
+      detail: r.detail,
     }));
     this.handle(this.engine.events(events, now));
   }

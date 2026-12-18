@@ -29,6 +29,12 @@ const (
 	EventConfigError = "config_error"
 	// EventConfigChanged is emitted by store.Sync when the synced site/device/tag spec changes.
 	EventConfigChanged = "config_changed"
+	// EventLineDown is emitted once when every enabled meter behind one
+	// connection (gateway or serial line) is offline. DeviceID is nil; the
+	// detail carries the connection id and the device ids.
+	EventLineDown = "line_down"
+	// EventLineRestored is emitted once when a meter on a down line answers again.
+	EventLineRestored = "line_restored"
 	// EventWatchdogRestart is emitted when the stall watchdog restarts the collector.
 	EventWatchdogRestart = "watchdog_restart"
 )

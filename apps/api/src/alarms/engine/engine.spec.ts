@@ -557,6 +557,43 @@ describe('built-in system rules, events and data health', () => {
     });
     expect(e.snapshot('sys.collector_stopped||on')?.state).toBe('rtn_unacked');
   });
+  it('F-12a: line_down raises one alarm per connection and line_restored clears it', () => {
+    const e = engineWith(sys());
+    const down = { id: 1, time: T0, kind: 'line_down', detail: { connection: 'gw1' } };
+    expect(transitions(e.events([down], T0))).toEqual(['pickup']);
+    expect(e.snapshot('sys.line_down|gw1|on')).toMatchObject({
+      state: 'active_unacked',
+      priority: 'high',
+      deviceId: 'gw1',
+    });
+    // a second line is its own alarm; a repeated event is ignored
+    expect(
+      transitions(
+        e.events([down, { id: 2, time: T0, kind: 'line_down', detail: { connection: 'gw2' } }], T0),
+      ),
+    ).toEqual(['pickup']);
+    expect(e.snapshot('sys.line_down|gw2|on')?.state).toBe('active_unacked');
+    // the line returns: that alarm clears (return to normal, still to acknowledge); the other stays
+    const up = { id: 3, time: T0 + 5 * S, kind: 'line_restored', detail: { connection: 'gw1' } };
+    expect(transitions(e.events([up], T0 + 5 * S))).toEqual(['dropout']);
+    expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_down|gw2|on')?.state).toBe('active_unacked');
+  });
+  it('F-12a: line events without a connection id raise nothing', () => {
+    const e = engineWith(sys());
+    expect(
+      transitions(
+        e.events(
+          [
+            { id: 1, time: T0, kind: 'line_down' },
+            { id: 2, time: T0, kind: 'line_down', detail: {} },
+            { id: 3, time: T0, kind: 'line_down', detail: { connection: 5 } },
+          ],
+          T0,
+        ),
+      ),
+    ).toEqual([]);
+  });
   it('M6: a p_dmd_peak drop of more than 50 % records a demand_peak_reset info alarm', () => {
     const e = engineWith(sys());
     e.ingest([d('m1', 'p_dmd_peak', 400)], T0);

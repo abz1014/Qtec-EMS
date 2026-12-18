@@ -95,6 +95,7 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'write_failures',
   'chattering',
   'rule_unresolved',
+  'line_down',
 ]);
 
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
@@ -399,7 +400,7 @@ export class AlarmEngineCore {
     return this.finish(out);
   }
 
-  /** 30 s event poll: collector events (`counter_reset`, `watchdog_restart`, `service_stop`). */
+  /** 30 s event poll: collector events (`counter_reset`, `watchdog_restart`, `service_stop`, `line_down`, `line_restored`). */
   events(records: readonly EngineEvent[], now: number): EngineOutput {
     const out = emptyOutput();
     for (const e of records) {
@@ -415,6 +416,11 @@ export class AlarmEngineCore {
         this.eventSystem('collector_restart', e.time, out);
       } else if (e.kind === 'service_stop') {
         this.eventSystem('collector_stop', e.time, out);
+      } else if (e.kind === 'line_down' || e.kind === 'line_restored') {
+        // one alarm per connection (its id is the source); it clears when the collector reports the line restored
+        const conn = (e.detail as { connection?: unknown } | null | undefined)?.connection;
+        if (typeof conn === 'string' && conn !== '')
+          this.setSystemState('line_down', conn, e.kind === 'line_down', e.time, out);
       }
     }
     void now;

@@ -41,6 +41,9 @@ type Config struct {
 	Path string `yaml:"-"`
 	// Dir is the directory containing Path; relative paths resolve against it.
 	Dir string `yaml:"-"`
+	// Warnings are settings that are legal but probably wrong. They never stop
+	// the collector; callers print or log them.
+	Warnings []string `yaml:"-"`
 	// Templates holds the templates referenced by devices, keyed by template name.
 	Templates map[string]*Template `yaml:"-"`
 }
@@ -117,9 +120,10 @@ type Connection struct {
 	Retries           int           `yaml:"retries"`
 	InterRequestDelay time.Duration `yaml:"inter_request_delay"`
 	// OfflineProbeInterval is how often a silent device on this connection is
-	// probed. 0 (default) = every polling.fast cycle. Values below
-	// polling.fast behave like 0. Set it higher on a shared serial line so a
-	// dead meter's timeout does not slow the healthy meters.
+	// probed. Omitted = 30 s on modbus_rtu and modbus_rtu_over_tcp (an
+	// RS-485 line) and every polling.fast cycle on modbus_tcp (owner answer
+	// 94). An explicit 0 means every polling.fast cycle; values below
+	// polling.fast behave like 0. A value above 5 minutes draws a warning.
 	OfflineProbeInterval time.Duration `yaml:"offline_probe_interval"`
 
 	// Serial fields (modbus_rtu only). parity is none, even or odd.

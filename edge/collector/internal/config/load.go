@@ -35,6 +35,10 @@ const (
 	DefaultRetries           = 2
 	DefaultInterRequestDelay = 20 * time.Millisecond
 	DefaultMaxSizeMB         = 2048
+	// DefaultRS485OfflineProbeInterval is how often a silent meter on an
+	// RS-485 line (modbus_rtu, modbus_rtu_over_tcp) is probed when the
+	// connection does not set offline_probe_interval (owner answer 94).
+	DefaultRS485OfflineProbeInterval = 30 * time.Second
 )
 
 func defaultConfig() Config {
@@ -64,6 +68,7 @@ type rawDefaults struct {
 	Connections []struct {
 		Retries           *int           `yaml:"retries"`
 		InterRequestDelay *time.Duration `yaml:"inter_request_delay"`
+		OfflineProbe      *time.Duration `yaml:"offline_probe_interval"`
 	} `yaml:"connections"`
 	Devices []struct {
 		Enabled *bool `yaml:"enabled"`
@@ -120,6 +125,10 @@ func Parse(data []byte, path string) (*Config, error) {
 			if raw.Connections[i].InterRequestDelay == nil {
 				c.InterRequestDelay = DefaultInterRequestDelay
 			}
+		}
+		if i < len(raw.Connections) && raw.Connections[i].OfflineProbe == nil &&
+			(c.Type == TypeModbusRTU || c.Type == TypeModbusRTUOverTCP) {
+			c.OfflineProbeInterval = DefaultRS485OfflineProbeInterval
 		}
 		if c.Timeout == 0 {
 			c.Timeout = DefaultTimeout

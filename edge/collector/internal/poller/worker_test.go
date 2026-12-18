@@ -109,7 +109,8 @@ type harness struct {
 }
 
 func testCfg() WorkerConfig {
-	return WorkerConfig{Fast: testFast, Slow: testSlow, Retries: testRetries, Timeout: testTimeout}
+	// OfflineAfterCycles 1: these tests predate the 3-cycle rule and expect the first failure to count.
+	return WorkerConfig{Fast: testFast, Slow: testSlow, Retries: testRetries, Timeout: testTimeout, OfflineAfterCycles: 1}
 }
 
 func startWorker(t *testing.T, conn registry.Connection, rd driver.Reader, cfg WorkerConfig) *harness {
@@ -275,8 +276,10 @@ func TestSilentUnitCommFailAndRestore(t *testing.T) {
 		}
 		return false
 	}, 5*time.Second, 5*time.Millisecond)
-	// One fast cycle (4 requests) plus retries x timeout, with scheduling slack.
-	assert.Less(t, failedAt.Sub(began), testFast+time.Duration(testRetries+1)*testTimeout+500*time.Millisecond)
+	// One fast cycle (4 requests) plus retries x timeout, with scheduling slack. Only a failed first
+	// block counts as a failed cycle (F-12a), so when a slow block meets the silent meter first there is
+	// one more failed read (retries x timeout) and one more cycle before it is marked offline.
+	assert.Less(t, failedAt.Sub(began), 2*testFast+2*time.Duration(testRetries+1)*testTimeout+800*time.Millisecond)
 
 	var v11 []string
 	for _, b := range conn.Devices[1].Blocks {
