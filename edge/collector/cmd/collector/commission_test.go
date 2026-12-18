@@ -109,9 +109,9 @@ func TestCommissionExceptionResponse(t *testing.T) {
 	for _, dev := range devices {
 		code, out, _ := b.run("commission", "-config", b.cfg, "-device", dev)
 		assert.Equal(t, 1, code, dev)
-		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW | 1 | exception 0x02 (illegal data address) | - | 0/1 |")
+		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW |  |")
 		assert.Contains(t, out, "Read failed (any sample): 1")
-		assert.Contains(t, out, "Block reads failed: 1 of 4 (basic: exception 0x02")
+		assert.Contains(t, out, "Block reads failed: 1 of 5 (basic: exception 0x02")
 		assert.Contains(t, out, "| basic | 3 | 3000 | 112 | exception 0x02 (illegal data address) |")
 		assert.Contains(t, out, "exception 2,", "exceptions are counted")
 	}
@@ -138,12 +138,13 @@ func TestCommissionTimeout(t *testing.T) {
 	assert.Contains(t, out, "Stopped early after 1 communication failures")
 }
 
-func TestCommissionBadValuesAreReportedNotJudged(t *testing.T) {
+func TestCommissionBadValuesAreReportedAndJudged(t *testing.T) {
 	b := newBench(t)
 	b.sim.SetRaw(10, 3028, 0xFFC0, 0x0000) // v_an: NaN sentinel
 	b.sim.SetFloat32(10, 3110, 120)        // freq: outside the template's own range
 	code, out, _ := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp")
-	assert.Equal(t, 0, code, "all reads worked")
+	assert.Equal(t, 1, code, "all reads worked, but 120 Hz is outside the 49.5..50.5 Hz limit")
+	assert.Contains(t, out, "Result: FAIL")
 	assert.Contains(t, out, "| v_an | 3028 | FFC0 0000 |")
 	assert.Contains(t, out, "bad_value")
 	assert.Contains(t, out, "outside the template's own range [42 .. 70]")
@@ -290,4 +291,62 @@ func TestAbsentUnitStopsEarlyOnGatewayException(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, out, "Stopped early after 3 communication failures")
 	assert.Less(t, len(b.sim.Requests()), 10)
+}
+
+func TestCommissionRefusesWhileServiceRuns(t *testing.T) {
+	b := newBench(t)
+	collectorServiceRunning = func() (bool, error) { return true, nil }
+	t.Cleanup(func() { collectorServiceRunning = func() (bool, error) { return false, nil } })
+	for _, cmd := range [][]string{
+		{"commission", "-config", b.cfg, "-device", "mtr-tcp"},
+		{"dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2"},
+	} {
+		code, out, errs := b.run(cmd...)
+		assert.Equal(t, 1, code, cmd[0])
+		assert.Contains(t, errs, "service is running", cmd[0])
+		assert.Empty(t, out, "nothing is read or printed")
+	}
+}
+
+func TestOutputFilesNeedForceToOverwrite(t *testing.T) {
+	b := newBench(t)
+	out := filepath.Join(b.dir, "r.md")
+	require.NoError(t, os.WriteFile(out, []byte("old"), 0o600))
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", out)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "already exists; use -force")
+	got, _ := os.ReadFile(out)
+	assert.Equal(t, "old", string(got), "the file is untouched")
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", out, "-force")
+	assert.Contains(t, []int{0, 1}, code, errs)
+	got, _ = os.ReadFile(out)
+	assert.Contains(t, string(got), "# Commissioning report")
+}
+
+func TestCommissionJSONAndLimitFlags(t *testing.T) {
+	b := newBench(t)
+	js := filepath.Join(b.dir, "r.json")
+	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-json", js,
+		"-nominal-voltage", "230", "-feeder", "importing", "-engineer", "E", "-client-rep", "C")
+	require.Contains(t, []int{0, 1}, code, errs)
+	assert.Contains(t, out, "Result: ")
+	j, err := os.ReadFile(js)
+	require.NoError(t, err)
+	assert.Contains(t, string(j), `"nominalVoltageLN": 230`)
+	assert.Contains(t, string(j), `"feeder": "importing"`)
+	assert.Contains(t, string(j), `"clientRep": "C"`)
+
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-feeder", "exporting")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "-feeder must be")
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-nominal-voltage", "-5")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "positive number of volts")
+}
+
+func TestDumpLimit(t *testing.T) {
+	b := newBench(t)
+	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "1", "-count", "2001")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "at most 2000")
 }

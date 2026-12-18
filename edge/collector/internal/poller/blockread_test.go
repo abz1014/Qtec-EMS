@@ -328,30 +328,28 @@ func TestRTUOverTCPSilentTimesOut(t *testing.T) {
 	assert.ErrorIs(t, out.Err, driver.ErrTimeout)
 }
 
-// TestThdBlockGapSplitsOnce: a gap at 21336-21337 inside the thd block (40
-// registers) makes the whole read fail; the split recovers every THD tag and
-// raises exactly one block_split event.
-func TestThdBlockGapSplitsOnce(t *testing.T) {
+// TestThdBlocksSkipTheGap: registers 21336-21337 do not answer. The template
+// has two THD blocks around the gap (thd_a, thd_b), so no read touches it, no
+// block is split and every THD tag reads (owner decision 130, F-13).
+func TestThdBlocksSkipTheGap(t *testing.T) {
 	f := newFixture(t)
-	for _, b := range f.dev.Blocks {
-		if b.Name == "thd" {
-			f.blk = b
-		}
-	}
-	require.Equal(t, "thd", f.blk.Name)
 	f.sim.RejectRange(f.dev.UnitID, 21336, 21337)
-
-	d, out := f.br.Read(context.Background(), f.dev, f.blk, false)
-	require.NoError(t, out.Err)
-	assert.False(t, out.CommFail)
-	assert.Len(t, f.blk.Tags, 12)
-	f.allTagsValid(t, d) // all 12 THD tags decode
-	assert.Empty(t, out.ConfigErrorTags)
-	require.NotNil(t, out.SplitEvent)
-	assert.Equal(t, model.EventBlockSplit, out.SplitEvent.Kind)
-	assert.Equal(t, "thd", out.SplitEvent.Detail["block"])
-	// the cached split is reused: no second event
-	_, out2 := f.br.Read(context.Background(), f.dev, f.blk, false)
-	require.NoError(t, out2.Err)
-	assert.Nil(t, out2.SplitEvent)
+	tags := 0
+	for _, name := range []string{"thd_a", "thd_b"} {
+		f.blk = nil
+		for _, b := range f.dev.Blocks {
+			if b.Name == name {
+				f.blk = b
+			}
+		}
+		require.NotNil(t, f.blk, name)
+		d, out := f.br.Read(context.Background(), f.dev, f.blk, false)
+		require.NoError(t, out.Err, name)
+		assert.False(t, out.CommFail)
+		assert.Nil(t, out.SplitEvent, "%s must not need a split", name)
+		assert.Empty(t, out.ConfigErrorTags)
+		f.allTagsValid(t, d)
+		tags += len(f.blk.Tags)
+	}
+	assert.Equal(t, 12, tags, "all 12 THD tags are in the two blocks")
 }

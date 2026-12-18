@@ -179,6 +179,7 @@ type Template struct {
 	MaxBlock   int             `yaml:"max_block"`
 	Blocks     []Block         `yaml:"blocks"`
 	Tags       []Tag           `yaml:"tags"`
+	Identity   []IdentityTag   `yaml:"identity"` // read once by the commissioning report only
 
 	// Path is the file the template was loaded from.
 	Path string `yaml:"-"`

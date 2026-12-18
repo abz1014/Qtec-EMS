@@ -121,19 +121,19 @@ Do these on the real meter, with a steady load, comparing the EMS value with the
 
 When every tag in the template passes, the developer can clear the `verify: true` flags in that template. Clear the flag only for the tags that passed. That change is outside this checklist and needs the owner's approval like any template change.
 
-## Commissioning help: raw register dump and commissioning report (plan item D-7)
+## Commissioning help: raw register dump and commissioning report (plan items D-7, F-13)
 
-Two read-only commands of `collector.exe` help the engineer on site. Both send only Modbus function codes 3 and 4 (the same read-only driver the service uses) and never write a coil or register. They apply **no plausibility limits**: they report what the meter sent and what the template says, and the engineer judges the numbers.
+Two read-only commands of `collector.exe` help the engineer on site. Both send only Modbus function codes 3 and 4 (the same read-only driver the service uses) and never write a coil or register.
 
 Before you start:
 
-- **Stop the collector service for every `modbus_rtu` and `modbus_rtu_over_tcp` connection**, including a gateway that accepts several TCP clients: on RS-485 two masters collide, whatever the gateway allows. For `modbus_tcp` meters the service can stay on only when the meter accepts a second connection; if unsure, stop it. On Linux a serial port is not opened exclusively, so the operating system will not stop a second program from using it: stop the service yourself.
-- `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
 - **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
 - Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
 - `-timeout 0` means the driver default (2 s), not "no timeout".
-- Output files (`-out`, `-csv`, `-json`) are **overwritten** without asking if they exist. Their folder is checked before the meter is read, so a wrong path fails at once.
-- Exit codes: **0** = every read worked. **1** = a read failed, or the command could not start (config error, wrong value for a flag, unknown device, output file not writable). **2** = only when the command line cannot be parsed (for example an unknown flag). A block that needs splitting counts as a failed read: the PM5500 template's `thd` block has a gap at registers 21336-21337, so the report's "Blocks" table shows exception 02 for it and the exit code is 1 even when every point reads OK (the Summary says so). Whether that should count as a failure is an open owner question.
+- Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). Their folder is checked before the meter is read, so a wrong path fails at once.
+- A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
+- Exit codes: **0** = every read worked (and, for `commission`, the result is PASS). **1** = a read failed, the commissioning result is FAIL, or the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running). **2** = only when the command line cannot be parsed.
 
 ### Raw register dump: `collector.exe dump`
 
@@ -149,39 +149,41 @@ collector.exe dump -config C:\path\site.yaml -device mtr-10 -block basic -csv du
 - A range longer than the template's `max_block` (at most 125) is split into several requests. When a request gets exception 02 (illegal data address) it is halved until the readable registers are told apart from the unreadable ones; unreadable registers show `exception 0x02 (illegal data address)` in the READ column.
 - `-csv FILE` and `-json FILE` also write the dump to a file.
 
-Example (simulator, trimmed):
-
-```
-REG   WIRE  HEX     DEC    POINT                VALUE     UNIT  READ                                   NOTE
-3030  3029  0x4364  17252  v_bn (word 1/2)      228.7329  V     ok
-3031  3030  0xBB9F  48031  v_bn (word 2/2)                      ok
-3034  3033  ----    -                                           exception 0x02 (illegal data address)
-3036  3035  0x4365  17253  v_ln_avg (word 1/2)  229.1913  V     ok
-```
-
 This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 below): read the two registers of a voltage and compare the HEX column with the table in 4.1.
 
 ### Commissioning report: `collector.exe commission`
 
-Reads every block once (as the collector reads it) and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point, and writes a Markdown report to save or attach:
-
-```
-collector.exe commission -config C:\path\site.yaml -device mtr-10 -out mtr-10-report.md -csv mtr-10-report.csv
-```
-
-Per point the report shows: register, raw words (hex and decimal), decoded value, unit, scale, the read result (`ok`, `timeout`, `connection_error`, `bad_crc`, `exception 0x02 (illegal data address)`, `skipped`), the quality from the decoder (`good`, or `bad_value` with the reason: sentinel, NaN or Inf, or outside the template's own min/max, which is shown with the value that was read), response time, tries and the time (UTC). Notes carry the template's `verify: true` flag, counter flag, pf lead/lag and, with several samples, the value range. At the top: device, template, connection, unit id, timeout/retries/delay, requests sent, retries used, response time (min, average, max), failed reads by class. The CSV has one row per point per sample.
-
-If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`, so a missing meter does not take minutes. Timeouts, connection errors, bad CRC and gateway exceptions 0x0A/0x0B count as communication failures (as in the collector's poller); the last failure, for example "connection refused", is printed in the report and the dump. Once it has stopped, remaining samples are not waited for. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
-
-Run on site against the first PM5500 (replace the config path and device id; use the real COM port or gateway entry already in the site config):
+Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS or FAIL against the owner's limits and writes the report:
 
 ```
 collector.exe stop
-collector.exe commission -config C:\path\site.yaml -device mtr-10 -out mtr-10-report.md
+collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -client-rep "B. Name" -out mtr-10.md -json mtr-10.json
 collector.exe start
+node cli.js commissioning render mtr-10.json --pdf mtr-10.pdf --xlsx mtr-10.xlsx
 ```
 
-What is deliberately not in the report (the engineer decides): whether any value is plausible (voltage, current, frequency, power factor, energy), whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
+The second command (the API's CLI, `node dist/cli.js` in the API folder; it reads no database and talks to no meter) makes the **PDF for the client** and the **Excel file for the data** from the JSON. The Markdown (`-out`) and the CSV (`-csv`) stay for internal use.
+
+The limits (owner answer 126) are fixed in the program:
+
+| Check | Limit | Needs from the engineer |
+|---|---|---|
+| Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and/or `-nominal-voltage-ll V` (L-L); there is no default |
+| Voltage balance | each phase within 2% of the phase average | nothing |
+| Frequency | 49.5 to 50.5 Hz | nothing |
+| Per-phase kW sign | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up) | `-feeder importing`; there is no default |
+| Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other | the template must list those points |
+| Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD above 100 %, PF beyond +/-1 | nothing |
+
+A check whose input is missing is shown as NOT CHECKED, never as PASS. The overall result is FAIL when any value fails or is impossible, or when any read failed.
+
+The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). The PM5500 template does not list identity registers yet (see "Open items" in the F-13 pull request); until it does, write them from the meter screen.
+
+If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
+
+The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
+
+What is deliberately not decided by the report: whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
 
 ---
 
@@ -325,7 +327,7 @@ All float32, ABCD, percent, THD-F (fundamental based), accepted range 0 to 100. 
 | thd_v_an | 21330 -> 21329 | float32, ABCD | % | meter display: voltage THD L1-N | ALL | [ ] | Expected not available on 3-wire. |
 | thd_v_bn | 21332 -> 21331 | float32, ABCD | % | meter display: voltage THD L2-N | ALL | [ ] | Expected not available on 3-wire. |
 | thd_v_cn | 21334 -> 21333 | float32, ABCD | % | meter display: voltage THD L3-N | ALL | [ ] | Expected not available on 3-wire. |
-| thd_v_ln | 21338 -> 21337 | float32, ABCD | % | meter display: voltage THD L-N average | ALL; PQ tile voltage value (first choice) | [ ] | Expected not available on 3-wire. Registers 21336 and 21337 are a gap inside the THD block (see the template); the collector splits the read around it and logs one `block_split` event. This is normal. |
+| thd_v_ln | 21338 -> 21337 | float32, ABCD | % | meter display: voltage THD L-N average | ALL; PQ tile voltage value (first choice) | [ ] | Expected not available on 3-wire. Registers 21336 and 21337 are a gap that the meter does not answer; the template reads THD as two blocks (`thd_a`, `thd_b`) around it, so no read touches it and no `block_split` event is raised. |
 
 Row count check: 3.1 has 22 rows (21 register tags + `pf_total_lead`), 3.2 has 8, 3.3 has 2, 3.4 has 12: 22 + 8 + 2 + 12 = 44.
 

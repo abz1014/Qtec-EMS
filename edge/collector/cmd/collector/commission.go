@@ -6,12 +6,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kardianos/service"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/commission"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
@@ -23,8 +26,7 @@ const commissionUsage = `Usage:
   collector commission -device ID [flags]   commissioning report (read-only)
 
 Both commands read only (Modbus function codes 3 and 4) and never write to a meter.
-Stop the collector service first when the meter is on a serial line: a COM port
-or a single-connection gateway cannot be shared.
+Stop the collector service first: the commands refuse to run while it is running.
 
 Where the meter comes from (use one):
   -device ID        a device from the site config (connection, unit id and template come from it)
@@ -46,15 +48,26 @@ dump flags:
   -addressing one_based|zero_based   numbering of -start (default: the template's; required without a template)
   -csv FILE  -json FILE   also write the dump to a file
 
+  -force            overwrite an output file that already exists (without it the command refuses)
+
 commission flags:
   -samples N        read every point N times (default 1)
   -interval D       pause between samples (default 1s)
   -out FILE         write the Markdown report to FILE (default: print it)
   -csv FILE         also write one CSV row per point per sample
+  -json FILE        also write the report as JSON; the API CLI "commissioning render" makes the PDF and Excel files from it
+  -nominal-voltage V      nominal line-to-neutral voltage (checks v_an, v_bn, v_cn within +/-10%); no default
+  -nominal-voltage-ll V   nominal line-to-line voltage (checks v_ab, v_bc, v_ca within +/-10%); no default
+  -feeder importing       the feeder imports power, so a negative per-phase kW is a fail; no default
+  -engineer NAME  -client-rep NAME   names printed in the sign-off section
 
-Output files (-out, -csv, -json) are overwritten if they exist; they are checked before the meter is read.
-Exit code: 0 every read succeeded; 1 a read failed (a block that needs splitting counts) or the run could
-not start (bad config, bad flag value, unwritable file); 2 only when the command line cannot be parsed.
+Both commands refuse to run while the collector service is running (two masters must never share a line),
+and refuse to overwrite an existing output file unless -force is given. A dump reads at most 2000 registers
+and a single read at most 125. The commission result is pass or fail per value (limits are fixed, see the guide).
+Output files are checked before the meter is read.
+Exit code: 0 every read succeeded and the result is pass; 1 a read failed, the result is fail, or the run
+could not start (bad config, bad flag value, unwritable or existing file, collector running); 2 only when
+the command line cannot be parsed.
 `
 
 type probeFlags struct {
@@ -68,6 +81,55 @@ type probeFlags struct {
 	csvPath, jsonPath, out string
 	samples                int
 	interval               time.Duration
+
+	force                 bool
+	nominalLN, nominalLL  float64
+	feeder, engineer, rep string
+}
+
+// collectorServiceRunning reports whether the installed collector service is
+// running. It only asks for the service state. Tests replace it.
+var collectorServiceRunning = func() (bool, error) {
+	svc, err := service.New(&program{}, serviceConfig(""))
+	if err != nil {
+		return false, err
+	}
+	st, err := svc.Status()
+	if err != nil {
+		if errors.Is(err, service.ErrNotInstalled) {
+			return false, nil
+		}
+		return false, err
+	}
+	return st == service.StatusRunning, nil
+}
+
+// checkLimitFlags validates the sign-off flags and copies them into the facts.
+func checkLimitFlags(f probeFlags, set map[string]bool, t *target) error {
+	for _, n := range []string{"nominal-voltage", "nominal-voltage-ll"} {
+		if set[n] {
+			v := f.nominalLN
+			if n == "nominal-voltage-ll" {
+				v = f.nominalLL
+			}
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+				return fmt.Errorf("-%s must be a positive number of volts (got %v)", n, v)
+			}
+		}
+	}
+	if set["feeder"] && f.feeder != commission.FeederImporting {
+		return fmt.Errorf("-feeder must be %q (got %q); no other direction has a limit yet", commission.FeederImporting, f.feeder)
+	}
+	if set["nominal-voltage"] {
+		v := f.nominalLN
+		t.facts.NominalLN = &v
+	}
+	if set["nominal-voltage-ll"] {
+		v := f.nominalLL
+		t.facts.NominalLL = &v
+	}
+	t.facts.Feeder, t.facts.Engineer, t.facts.ClientRep = f.feeder, f.engineer, f.rep
+	return nil
 }
 
 func isProbeCommand(name string) bool { return name == "dump" || name == "commission" }
@@ -94,6 +156,8 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	fs.DurationVar(&f.delay, "inter-request-delay", -1, "")
 	fs.IntVar(&f.maxFail, "max-comm-failures", 3, "")
 	fs.StringVar(&f.csvPath, "csv", "", "")
+	fs.StringVar(&f.jsonPath, "json", "", "")
+	fs.BoolVar(&f.force, "force", false, "")
 	switch name {
 	case "dump":
 		fs.IntVar(&f.fc, "fc", 3, "")
@@ -101,8 +165,12 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 		fs.IntVar(&f.count, "count", 0, "")
 		fs.StringVar(&f.block, "block", "", "")
 		fs.StringVar(&f.addressing, "addressing", "", "")
-		fs.StringVar(&f.jsonPath, "json", "", "")
 	case "commission":
+		fs.Float64Var(&f.nominalLN, "nominal-voltage", 0, "")
+		fs.Float64Var(&f.nominalLL, "nominal-voltage-ll", 0, "")
+		fs.StringVar(&f.feeder, "feeder", "", "")
+		fs.StringVar(&f.engineer, "engineer", "", "")
+		fs.StringVar(&f.rep, "client-rep", "", "")
 		fs.IntVar(&f.samples, "samples", 1, "")
 		fs.DurationVar(&f.interval, "interval", time.Second, "")
 		fs.StringVar(&f.out, "out", "", "")
@@ -130,10 +198,25 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
 		return 1
 	}
+	if name == "commission" {
+		if err := checkLimitFlags(f, set, &tgt); err != nil {
+			_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
+			return 1
+		}
+	}
+	// Two masters on one line collide: refuse while the collector service runs
+	// (owner answer 129). Nothing has been sent to the meter yet.
+	if running, err := collectorServiceRunning(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "collector %s: warning: could not check whether the %s service is running (%v); make sure it is stopped\n", name, serviceName, err)
+	} else if running {
+		_, _ = fmt.Fprintf(stderr, "collector %s: the %s service is running. Stop it first (collector stop, in an administrator terminal), run this command, then start it again (collector start). Nothing was read.\n", name, serviceName)
+		return 1
+	}
 	// Check the output files before the meter is read, so a typo in a path
-	// does not waste a run on site.
+	// does not waste a run on site; an existing file is refused without -force
+	// (owner answer 128).
 	for _, p := range []string{f.out, f.csvPath, f.jsonPath} {
-		if err := checkWritable(p); err != nil {
+		if err := checkWritable(p, f.force); err != nil {
 			_, _ = fmt.Fprintf(stderr, "collector %s: cannot write output file: %v\n", name, err)
 			return 1
 		}
@@ -352,6 +435,7 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 	if f.samples < 1 {
 		return fail(stderr, "commission", errors.New("-samples must be at least 1"))
 	}
+	t.facts.Samples = f.samples
 	rep, err := commission.Commission(ctx, q, t.tpl, t.facts)
 	if err != nil {
 		return fail(stderr, "commission", err)
@@ -372,7 +456,15 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 		}
 		_, _ = fmt.Fprintf(stdout, "CSV written to %s\n", f.csvPath)
 	}
-	if rep.AllReadsOK() {
+	if f.jsonPath != "" {
+		if err := writeFile(f.jsonPath, rep.WriteJSON); err != nil {
+			return fail(stderr, "commission", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "JSON written to %s\n", f.jsonPath)
+	}
+	vd := commission.Judge(rep)
+	_, _ = fmt.Fprintf(stdout, "Result: %s\n", strings.ToUpper(string(vd.Overall)))
+	if vd.Overall == commission.StatusPass {
 		return 0
 	}
 	return 1
@@ -383,11 +475,14 @@ func fail(stderr io.Writer, cmd string, err error) int {
 	return 1
 }
 
-// checkWritable makes sure path can be created or overwritten ("" = no file).
-// It does not truncate an existing file.
-func checkWritable(path string) error {
+// checkWritable makes sure path can be created ("" = no file). An existing
+// file is refused unless force is set, and is never truncated here.
+func checkWritable(path string, force bool) error {
 	if path == "" {
 		return nil
+	}
+	if _, err := os.Stat(path); err == nil && !force {
+		return fmt.Errorf("%s already exists; use -force to overwrite it", path)
 	}
 	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o666)
 	if err != nil {

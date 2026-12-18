@@ -31,6 +31,15 @@ type Facts struct {
 	Samples         int
 	Interval        time.Duration
 	MaxCommFailures int
+
+	// Site inputs of the sign-off limits and the sign-off names (F-13). None of
+	// them has a default: a nil nominal voltage or an empty Feeder means that
+	// check is reported as not checked.
+	NominalLN *float64
+	NominalLL *float64
+	Feeder    string
+	Engineer  string
+	ClientRep string
 }
 
 // Sample is one read of one point.
@@ -42,6 +51,7 @@ type Sample struct {
 
 // PointResult is every sample of one template point.
 type PointResult struct {
+	Label   string // identity values only: the template's label
 	Tag     config.Tag
 	FC      int
 	Wire    uint16
@@ -63,6 +73,7 @@ type Report struct {
 	Finished     time.Time
 	Blocks       []BlockResult
 	Points       []PointResult
+	Identity     []PointResult // serial number, CT/PT ratios, wiring mode, when the template lists them
 	Stats        Stats
 	StoppedEarly bool
 	StopReason   string // last communication failure, when the run stopped early
@@ -88,6 +99,26 @@ func Commission(ctx context.Context, q *Requester, tpl *config.Template, f Facts
 		}
 		_, out := q.Read(ctx, fc, w, uint16(b.Count))
 		rep.Blocks = append(rep.Blocks, BlockResult{Block: b, Wire: w, Outcome: out})
+	}
+
+	for _, it := range tpl.Identity {
+		w, err := WireAddr(tpl.Addressing, it.Addr)
+		if err != nil {
+			return nil, fmt.Errorf("identity %s: %w", it.Key, err)
+		}
+		fc, err := driver.ParseFunctionCode(it.Function)
+		if err != nil {
+			return nil, fmt.Errorf("identity %s: %w", it.Key, err)
+		}
+		tag := it.AsTag()
+		words, out := q.Read(ctx, fc, w, uint16(tag.Words()))
+		sm := Sample{Outcome: out}
+		if out.OK() {
+			sm.Words = words
+			d := DecodeTag(tag, words, tpl.WordOrder)
+			sm.Decoded = &d
+		}
+		rep.Identity = append(rep.Identity, PointResult{Label: it.Label, Tag: tag, FC: it.Function, Wire: w, Samples: []Sample{sm}})
 	}
 
 	rep.Points = make([]PointResult, len(tpl.Tags))
@@ -307,13 +338,39 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		p("- Stopped early after %d communication failures in a row (the meter is not answering). Last failure: %s\n", f.MaxCommFailures, cell(r.StopReason))
 	}
 	if len(failedBlocks) > 0 || !r.AllReadsOK() {
-		p("- Exit code of this command is 1 because at least one block or point read failed. A block that needs splitting (for example the PM5500 template's thd block, which has a gap at 21336-21337) counts as a failed block read even when every point in it reads OK; the collector splits such a block while polling. Whether that should count as a failure is an owner question.\n")
+		p("- Exit code of this command is 1 because at least one block or point read failed.\n")
+	}
+	vd := Judge(r)
+	p("- Result: **%s** (%d point(s) failed or impossible, %d check(s) not run)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	for _, why := range vd.Reasons {
+		p("  - %s\n", cell(why))
+	}
+
+	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass.\n\n| Check | Limit | Result | Detail |\n|---|---|---|---|\n")
+	for _, c := range vd.Checks {
+		p("| %s | %s | %s | %s |\n", cell(c.Name), cell(c.Limit), strings.ToUpper(string(c.Result)), cell(dash(c.Detail)))
+	}
+
+	if len(r.Identity) > 0 {
+		p("\n## Meter identity (serial number, CT/PT ratios, wiring mode)\n\nRead from the meter once. Compare each with the meter's screen.\n\n| Item | Register | Raw hex | Value | Unit | Read |\n|---|---|---|---|---|---|\n")
+		for _, it := range r.Identity {
+			s := it.lastTried()
+			show := s
+			if g, ok := it.lastGood(); ok {
+				show = g
+			}
+			value := "-"
+			if show.Decoded != nil {
+				value = dash(show.Decoded.Text)
+			}
+			p("| %s | %d | %s | %s | %s | %s |\n", cell(it.Label), it.Tag.Addr, dash(hexWords(show.Words)), cell(value), cell(it.Tag.Unit), cell(s.Outcome.Code()))
+		}
 	}
 
 	p("\n## Points\n\n")
-	p("Value is decoded with the template. The template's own min/max is the only range applied; no plausibility limits are judged here.\n\n")
-	p("| Point | Register | Raw hex | Raw dec | Value | Unit | Scale | Read | Quality | Reads OK | Response ms | Tries | Time (UTC) | Notes |\n")
-	p("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	p("Value is decoded with the template. Result and limit come from the pass/fail checks above. The column Value on meter screen is for the engineer to fill in by hand.\n\n")
+	p("| Point | Register | Raw hex | Raw dec | Value | Unit | Value on meter screen | Result | Limit | Scale | Read | Quality | Reads OK | Response ms | Tries | Time (UTC) | Notes |\n")
+	p("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, pt := range r.Points {
 		s := pt.lastTried()
 		show := s
@@ -325,9 +382,14 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 			quality = show.Decoded.Quality
 			value = dash(show.Decoded.Text)
 		}
-		p("| %s | %d | %s | %s | %s | %s | %s | %s | %s | %d/%d | %s | %d | %s | %s |\n",
+		pv := vd.Points[pt.Tag.Key]
+		result := strings.ToUpper(string(pv.Status))
+		if pv.Detail != "" {
+			result += ": " + pv.Detail
+		}
+		p("| %s | %d | %s | %s | %s | %s |  | %s | %s | %s | %s | %s | %d/%d | %s | %d | %s | %s |\n",
 			cell(pt.Tag.Key), pt.Tag.Addr, dash(hexWords(show.Words)), dash(decWords(show.Words)),
-			cell(value), cell(pt.Tag.Unit), strconv.FormatFloat(ScaleOf(pt.Tag), 'g', -1, 64),
+			cell(value), cell(pt.Tag.Unit), cell(result), cell(dash(pv.Limit)), strconv.FormatFloat(ScaleOf(pt.Tag), 'g', -1, 64),
 			cell(s.Outcome.Code()), quality, pt.okCount(), len(pt.Samples), ms(s.Outcome.Elapsed), s.Outcome.Attempts,
 			s.Outcome.At.Format("15:04:05.000"), cell(strings.Join(pt.notes(), "; ")))
 	}
@@ -339,10 +401,11 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	}
 
 	p("\nA block that gets exception 02 is split by the collector while polling; the table shows the single request.\n")
-	p("\n## Not checked here (needs an engineering decision)\n\n")
-	p("- Whether any value is plausible (voltage, current, frequency, power factor, energy). No limits were applied.\n")
-	p("- Whether CT/PT ratios and wiring mode in the meter are correct.\n")
+	p("\n## Not decided by this report\n\n")
+	p("- Whether CT/PT ratios and wiring mode in the meter are correct: compare them with the meter screen and the site drawing.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
+	p("\n## Sign-off\n\n| Role | Name | Signature | Date |\n|---|---|---|---|\n")
+	p("| Engineer | %s |  |  |\n| Client representative | %s |  |  |\n", cell(f.Engineer), cell(f.ClientRep))
 	return ew.err
 }
 
@@ -391,7 +454,7 @@ func (r *Report) AllReadsOK() bool {
 			return false
 		}
 	}
-	for _, pt := range r.Points {
+	for _, pt := range append(append([]PointResult{}, r.Points...), r.Identity...) {
 		if pt.okCount() != len(pt.Samples) {
 			return false
 		}

@@ -227,6 +227,14 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
     periodText: /* @__PURE__ */ z.string().max(200),
     rollupText: /* @__PURE__ */ z.string().max(100),
   }),
+  /** Labels of the three meta lines when "Sources", "Period" and "Rollup" do not fit the report (commissioning). */
+  metaLabels: /* @__PURE__ */ z
+    .object({
+      sources: /* @__PURE__ */ z.string().max(40),
+      period: /* @__PURE__ */ z.string().max(40),
+      rollup: /* @__PURE__ */ z.string().max(40),
+    })
+    .optional(),
   kpis: /* @__PURE__ */ z
     .array(
       /* @__PURE__ */ z.object({
