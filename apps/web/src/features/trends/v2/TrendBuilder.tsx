@@ -1,11 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { TrendDocSchema } from '@qtech-ems/contracts';
+import { startsProductionDay, TrendDocSchema } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
+import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import {
+  productionRangeBlocked,
+  readsProductionDays,
+  withProductionDays,
+} from '@/shared/api/energyQueries';
 import { writeError } from '@/app/shell/library/actions';
 import {
   useCreateLibraryItem,
@@ -26,6 +32,7 @@ import {
   rangeSubtitle,
   TREND_PERIODS,
   trendRange,
+  withTodayText,
   type TrendPeriodId,
 } from './model';
 import { csvNum, isZoomed, Legend, saveCsv, type CsvData } from './parts';
@@ -157,10 +164,12 @@ export function TrendBuilder() {
   const period = shown?.period ?? 'last_24h';
   const ticking = period === 'last_24h' || period === 'today' || period === 'this_month';
   const now = useNow(ticking ? LIVE_MS : null);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range = useMemo(
-    () => trendRange(period, now, shown?.win ?? null),
+    () => trendRange(period, now, shown?.win ?? null, cut),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, shown?.win, Math.floor(now / 3_600_000)],
+    [period, shown?.win, Math.floor(now / 3_600_000), cut],
   );
   const isKwh = q.label === 'kWh';
   const res = useLiveTrendBatch(
@@ -174,9 +183,31 @@ export function TrendBuilder() {
     },
   );
   const grain = range.to - range.from > 48 * 3_600_000 ? 'day' : 'hour';
+  // a window that starts on a production day start reads its days as production days (F-1b)
+  const prodDays =
+    grain === 'day' &&
+    startsProductionDay(cut, range.from) &&
+    readsProductionDays({
+      grain,
+      from: new Date(range.from).toISOString(),
+      to: new Date(range.to).toISOString(),
+      cut,
+    });
+  // stable: an inline select is a new function on every render and re-runs the day sums each time
+  const selectEnergy = useCallback(
+    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
+    [prodDays, cut],
+  );
   const energy = useQuery({
-    queryKey: ['trends-v2-builder-energy', ids.join(','), range.from, range.to, grain] as const,
-    enabled: ids.length > 0 && isKwh,
+    queryKey: [
+      'trends-v2-builder-energy',
+      ids.join(','),
+      range.from,
+      range.to,
+      prodDays ? 'hour' : grain,
+    ] as const,
+    select: selectEnergy,
+    enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: range.live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
@@ -185,7 +216,7 @@ export function TrendBuilder() {
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain,
+          grain: prodDays ? 'hour' : grain,
         },
         signal,
       ),
@@ -357,7 +388,7 @@ export function TrendBuilder() {
             >
               {draft.win && <option value="window">Custom window</option>}
               {draft.period === 'this_month' && <option value="this_month">This month</option>}
-              {TREND_PERIODS.map(([k, label]) => (
+              {withTodayText(TREND_PERIODS, todayText).map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
                 </option>
