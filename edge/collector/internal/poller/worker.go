@@ -139,6 +139,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	defer func() { _ = w.reader.Close() }()
 
 	w.sched = newScheduler(w.conn.Devices, w.cfg.Fast, w.cfg.Slow, time.Now())
+	w.reportLineAtStart()
 	for {
 		w.hb.touch()
 		t := w.sched.peek()
@@ -298,6 +299,21 @@ func (w *Worker) lineEvent() *model.Event {
 	})
 	ev.Time = now
 	return &ev
+}
+
+// reportLineAtStart tells the API that this collector does not know the line
+// to be down: a line_down alarm the previous run left open (the collector
+// restarted, for example after a power cut, while the line came back) would
+// otherwise never get its line_restored. If the line is in fact still down,
+// line_down follows after the usual failed cycles.
+func (w *Worker) reportLineAtStart() {
+	if len(w.conn.Devices) < 2 {
+		return
+	}
+	ev := model.NewEvent(model.EventLineRestored, nil, map[string]any{
+		"connection": w.conn.Config.ID, "start": true,
+	})
+	w.sink.Enqueue(model.Batch{Events: []model.Event{ev}})
 }
 
 func (w *Worker) reschedule(t *task, at time.Time, interval time.Duration, aligned bool) {

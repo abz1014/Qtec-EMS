@@ -165,6 +165,8 @@ const EVENT_KINDS = [
   'line_down',
   'line_restored',
 ] as const;
+/** How far back the start-up reconcile reads line events. */
+const LINE_LOOKBACK_MS = 7 * 24 * 3600 * 1000;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /** What the host keeps per live alarm key (engine key `<rule>|<device>|<level>`). */
@@ -439,6 +441,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // before the restore: it stamps `now` on the rows it closes
       this.priorActivity = await this.readPriorActivity();
       await this.rebuild(true);
+      await this.reconcileLines(now);
       await this.runCatchUp(now);
       // what the repeat run did not close is closed now, as at any start
       if (!this.stopped) await this.closeDeferredIncidents(now);
@@ -591,7 +594,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       500,
     );
     const last = recs[recs.length - 1];
-    if (!last) return;
+    if (!last) {
+      this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+      return;
+    }
     this.eventCursor = { time: last.time, id: last.id };
     const events: EngineEvent[] = recs.map((r) => ({
       id: r.id,
@@ -601,6 +607,51 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       detail: r.detail,
     }));
     this.handle(this.engine.events(events, now));
+    this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+  }
+
+  private knownDeviceIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const dir of this.dirs.values()) for (const id of dir.devices.keys()) ids.add(id);
+    return ids;
+  }
+
+  /**
+   * F-12a: brings the line alarms in step with the collector after a start. The line events written while the API
+   * was down (or before the alarm was raised) are replayed in order, from a week back or from the oldest stored line
+   * alarm; a line alarm no event explains, or whose meters are gone, is ended.
+   */
+  private async reconcileLines(now: number): Promise<void> {
+    let from = now - LINE_LOOKBACK_MS;
+    for (const s of this.engine.snapshots())
+      if (s.ruleId === 'sys.line_down' && s.startedAt !== null)
+        from = Math.min(from, s.startedAt - 60_000);
+    let cursor = { time: new Date(from).toISOString(), id: NIL_UUID };
+    for (;;) {
+      const recs = await this.history.eventsSince(
+        cursor.time,
+        cursor.id,
+        ['line_down', 'line_restored'],
+        500,
+      );
+      if (recs.length === 0) break;
+      this.handle(
+        this.engine.events(
+          recs.map((r) => ({
+            id: r.id,
+            time: Date.parse(r.time),
+            kind: r.kind,
+            deviceId: r.device_id,
+            detail: r.detail,
+          })),
+          now,
+        ),
+      );
+      const last = recs[recs.length - 1]!;
+      cursor = { time: last.time, id: last.id };
+      if (recs.length < 500) break;
+    }
+    this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
   }
 
   // ------------------------------------------------------------------------------------------ rules

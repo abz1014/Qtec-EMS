@@ -24,6 +24,7 @@ type lineReader struct {
 	latency time.Duration
 	timeout time.Duration
 	dead    map[uint8]bool
+	connErr bool                  // every request fails at once with driver.ErrConnection (gateway unreachable)
 	calls   map[uint8][]time.Time // start time of every request, per unit
 	attempt map[uint8]int
 }
@@ -39,13 +40,22 @@ func (l *lineReader) setDead(unit uint8, dead bool) {
 	l.mu.Unlock()
 }
 
+func (l *lineReader) setConnErr(v bool) {
+	l.mu.Lock()
+	l.connErr = v
+	l.mu.Unlock()
+}
+
 func (l *lineReader) ReadRegisters(ctx context.Context, unit uint8, _ driver.FunctionCode, _, count uint16) ([]uint16, error) {
 	l.mu.Lock()
 	l.calls[unit] = append(l.calls[unit], time.Now())
 	l.attempt[unit]++
-	dead := l.dead[unit]
+	dead, connErr := l.dead[unit], l.connErr
 	l.mu.Unlock()
 	d, err := l.latency, error(nil)
+	if connErr {
+		return nil, driver.ErrConnection
+	}
 	if dead {
 		d, err = l.timeout, driver.ErrTimeout
 	}

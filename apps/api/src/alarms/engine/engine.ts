@@ -89,6 +89,7 @@ interface Unit {
 const EXTREME_EMIT_MS = 5000;
 const CHATTER_WINDOW_MS = 60_000;
 const NO_INFO: DeviceInfo = {};
+const SYS_LINE_DOWN = 'sys.line_down';
 const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'upstream_down',
   'engine_paused',
@@ -166,6 +167,10 @@ export class AlarmEngineCore {
     for (const [k, v] of Object.entries(info)) this.info.set(k, v);
   }
 
+  /** F-12a: connection id -> meters behind it, for every line the collector reports down. */
+  private lines = new Map<string, string[]>();
+  /** Meters of the lines that are down: their communication-lost alarms are folded into the line alarm (suppressed). */
+  private lineDevs = new Set<string>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
   setDisabledDevices(ids: Iterable<string>, now: number): EngineOutput {
     this.disabledDevices = new Set(ids);
@@ -297,6 +302,10 @@ export class AlarmEngineCore {
       dev = { online, values: new Map(), newestT: 0 };
       this.live.set(deviceId, dev);
     } else dev.online = online;
+    // a meter of a down line answers again: the line is up, whatever the collector's event says or lost
+    if (online)
+      for (const [conn, ds] of [...this.lines])
+        if (ds.includes(deviceId)) this.setLine(conn, null, now, out);
     for (const u of this.idx.get(deviceId)?.get('@online') ?? []) this.evalUnit(u, now, out);
     return this.finish(out);
   }
@@ -418,9 +427,14 @@ export class AlarmEngineCore {
         this.eventSystem('collector_stop', e.time, out);
       } else if (e.kind === 'line_down' || e.kind === 'line_restored') {
         // one alarm per connection (its id is the source); it clears when the collector reports the line restored
-        const conn = (e.detail as { connection?: unknown } | null | undefined)?.connection;
-        if (typeof conn === 'string' && conn !== '')
-          this.setSystemState('line_down', conn, e.kind === 'line_down', e.time, out);
+        const d = e.detail as { connection?: unknown; devices?: unknown } | null | undefined;
+        const conn = d?.connection;
+        if (typeof conn === 'string' && conn !== '') {
+          const devices = Array.isArray(d?.devices)
+            ? d.devices.filter((x): x is string => typeof x === 'string')
+            : [];
+          this.setLine(conn, e.kind === 'line_down' ? devices : null, e.time, out);
+        }
       }
     }
     void now;
@@ -539,7 +553,12 @@ export class AlarmEngineCore {
   }
 
   private isSuppressed(u: Unit): boolean {
-    return !u.live || !u.rule.enabled || this.disabledDevices.has(u.deviceId);
+    return (
+      !u.live ||
+      !u.rule.enabled ||
+      this.disabledDevices.has(u.deviceId) ||
+      (u.rule.type === 'comm_loss' && this.lineDevs.has(u.deviceId))
+    );
   }
 
   private reindexAndReconcile(now: number, outIn?: EngineOutput): EngineOutput {
@@ -846,6 +865,44 @@ export class AlarmEngineCore {
     };
     this.pickup(inst, c, at, out);
     this.dropout(inst, at, out);
+  }
+
+  /**
+   * F-12a: a line goes down (`devices` = its meters) or comes back (null). The line alarm follows; while it is down
+   * the communication-lost alarms of its meters are folded into it (suppressed: no new ones, active ones leave the
+   * counts, both recorded as `suppress` / `unsuppress` transitions), and come back when the line does.
+   */
+  private setLine(conn: string, devices: string[] | null, now: number, out: EngineOutput): void {
+    if (devices) {
+      // the same meters reported under another connection name replace the older line (a renamed connection)
+      for (const [c, ds] of [...this.lines])
+        if (c !== conn && ds.some((x) => devices.includes(x))) this.setLine(c, null, now, out);
+      this.lines.set(conn, devices);
+    } else this.lines.delete(conn);
+    this.setSystemState('line_down', conn, devices !== null, now, out);
+    const next = new Set([...this.lines.values()].flat());
+    const before = this.lineDevs;
+    if (next.size === before.size && [...next].every((x) => before.has(x))) return;
+    this.lineDevs = next;
+    this.reindexAndReconcile(now, out);
+    // meters that left the set were not evaluated while folded: evaluate them now (still offline = normal alarm)
+    for (const u of this.units.values())
+      if (u.rule.type === 'comm_loss' && before.has(u.deviceId) && !next.has(u.deviceId))
+        this.evalUnit(u, now, out);
+  }
+
+  /**
+   * Ends line alarms nothing can end any more: a line alarm without a known line (its end event was missed), and a
+   * line none of whose meters exists any more (connection removed). `existing` = every meter the host evaluates.
+   */
+  reconcileLines(existing: ReadonlySet<string>, now: number): EngineOutput {
+    const out = emptyOutput();
+    for (const [conn, ds] of [...this.lines])
+      if (!ds.some((x) => existing.has(x))) this.setLine(conn, null, now, out);
+    for (const s of this.snapshots())
+      if (s.ruleId === SYS_LINE_DOWN && isActiveState(s.state) && !this.lines.has(s.deviceId))
+        this.setSystemState('line_down', s.deviceId, false, now, out);
+    return this.finish(out);
   }
 
   private eventSystem(check: SystemCheck, at: number, out: EngineOutput): void {

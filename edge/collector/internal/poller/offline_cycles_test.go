@@ -108,13 +108,15 @@ func TestLineDownAlarmEventWhenEveryMeterFails(t *testing.T) {
 
 	// One meter comes back: line restored, once.
 	lr.setDead(12, false)
-	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 1 },
+	// the first line_restored is the start-up report (TestStartReportsLineNotDown)
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 2 },
 		10*time.Second, 5*time.Millisecond)
-	rv := h.sink.events(model.EventLineRestored, "")[0]
+	rv := h.sink.events(model.EventLineRestored, "")[1]
 	assert.Equal(t, "t-linedown", rv.Detail["connection"])
+	assert.Nil(t, rv.Detail["start"])
 	assert.Len(t, h.sink.events(model.EventCommRestored, "mtr-12"), 1)
 	time.Sleep(3 * cycFast)
-	assert.Len(t, h.sink.events(model.EventLineRestored, ""), 1)
+	assert.Len(t, h.sink.events(model.EventLineRestored, ""), 2)
 	assert.Len(t, h.sink.events(model.EventLineDown, ""), 1)
 }
 
@@ -129,4 +131,53 @@ func TestSingleMeterConnectionHasNoLineEvent(t *testing.T) {
 		5*time.Second, 5*time.Millisecond)
 	time.Sleep(3 * cycFast)
 	assert.Empty(t, h.sink.events(model.EventLineDown, ""), "one meter alone cannot tell a dead meter from a dead line")
+}
+
+// The TCP connection to the gateway itself fails (ErrConnection): that is a failed
+// cycle for every meter behind it, so the line goes down after 3 attempts, not after
+// 3 attempts per meter (review of #315).
+func TestConnectionFailureCountsForEveryMeter(t *testing.T) {
+	conn := fiveMeterLine(t, "t-connerr")
+	lr := newLineReader(2*time.Millisecond, cycTimeout)
+	cfg := cycCfg()
+	cfg.BackoffMin, cfg.BackoffMax = 30*time.Millisecond, 60*time.Millisecond
+	h := startWorker(t, conn, lr, cfg)
+	time.Sleep(3 * cycFast)
+
+	lr.setConnErr(true)
+	killed := time.Now()
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineDown, "")) == 1 },
+		3*time.Second, 5*time.Millisecond)
+	assert.Len(t, h.sink.events(model.EventCommFail, ""), 5)
+	for _, e := range h.sink.events(model.EventCommFail, "") {
+		assert.Equal(t, ReasonConnection, e.Detail["reason"])
+	}
+	// 3 attempts with backoff, not 3 per meter
+	assert.Less(t, time.Since(killed), 2*time.Second)
+	assert.LessOrEqual(t, lr.count(10)+lr.count(11)+lr.count(12)+lr.count(13)+lr.count(14), 40)
+
+	lr.setConnErr(false)
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 2 },
+		10*time.Second, 5*time.Millisecond) // the start report and the restore
+}
+
+// A collector that restarts reports every multi-meter connection as not down, so a
+// line_down alarm left open by the previous run is ended (review of #315).
+func TestStartReportsLineNotDown(t *testing.T) {
+	conn := fiveMeterLine(t, "t-start")
+	lr := newLineReader(2*time.Millisecond, cycTimeout)
+	h := startWorker(t, conn, lr, cycCfg())
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 1 },
+		2*time.Second, 5*time.Millisecond)
+	ev := h.sink.events(model.EventLineRestored, "")[0]
+	assert.Equal(t, "t-start", ev.Detail["connection"])
+	assert.Equal(t, true, ev.Detail["start"])
+	assert.Nil(t, ev.DeviceID)
+	assert.Empty(t, h.sink.events(model.EventLineDown, ""))
+
+	single := fiveMeterLine(t, "t-start-1")
+	single.Devices = single.Devices[:1]
+	h2 := startWorker(t, single, newLineReader(2*time.Millisecond, cycTimeout), cycCfg())
+	time.Sleep(3 * cycFast)
+	assert.Empty(t, h2.sink.events(model.EventLineRestored, ""))
 }

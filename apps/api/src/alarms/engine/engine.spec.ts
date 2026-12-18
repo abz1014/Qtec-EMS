@@ -579,6 +579,89 @@ describe('built-in system rules, events and data health', () => {
     expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
     expect(e.snapshot('sys.line_down|gw2|on')?.state).toBe('active_unacked');
   });
+  describe('F-12a: a down line folds the communication-lost alarms of its meters', () => {
+    const down = (id: number, t: number, conn = 'gw1', devices = ['m1', 'm2']) => ({
+      id,
+      time: t,
+      kind: 'line_down',
+      detail: { connection: conn, devices },
+    });
+    const up = (id: number, t: number, conn = 'gw1') => ({
+      id,
+      time: t,
+      kind: 'line_restored',
+      detail: { connection: conn },
+    });
+    const offline = (e: ReturnType<typeof engineWith>, dev: string, t: number) => {
+      e.deviceStatus(dev, true, T0);
+      e.deviceStatus(dev, false, t);
+    };
+    it('an active meter alarm is suppressed, new ones are not raised, both return with the line', () => {
+      const e = engineWith(sys());
+      offline(e, 'm1', T0 + S);
+      e.tick(T0 + 20 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state).toBe('active_unacked');
+      expect(e.counts().high).toBe(1);
+
+      // the line goes down: m1's alarm is folded into the line alarm (suppress transition), m2 never raises
+      const o = e.events([down(1, T0 + 21 * S)], T0 + 21 * S);
+      expect(transitions(o)).toEqual(['pickup', 'suppress']);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(true);
+      expect(e.counts().high).toBe(1); // the line alarm only
+      e.deviceStatus('m2', false, T0 + 22 * S);
+      e.tick(T0 + 60 * S);
+      expect(e.snapshot('sys.comm_lost|m2|on')).toBeUndefined();
+
+      // the line comes back while both meters are still offline: the normal meter alarms count again
+      const r = e.events([up(2, T0 + 70 * S)], T0 + 70 * S);
+      expect(transitions(r)).toEqual(['dropout', 'unsuppress']);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(false);
+      e.tick(T0 + 71 * S);
+      e.tick(T0 + 90 * S);
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state).toBe('active_unacked');
+      expect(e.counts().high).toBe(3); // two meter alarms and the line alarm that is cleared but not yet acknowledged
+    });
+    it('a meter that answers again ends the line alarm even when line_restored was lost', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0)], T0);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      e.deviceStatus('m2', true, T0 + 5 * S);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    });
+    it('the same meters under a new connection name replace the old line', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0, 'old')], T0);
+      e.events([down(2, T0 + S, 'new')], T0 + S);
+      expect(e.snapshot('sys.line_down|old|on')?.state).toBe('rtn_unacked');
+      expect(e.snapshot('sys.line_down|new|on')?.state).toBe('active_unacked');
+    });
+    it('reconcile ends the alarm of a removed connection and an alarm with no known line (API restart)', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0)], T0);
+      // m1 and m2 no longer exist
+      expect(transitions(e.reconcileLines(new Set(['x']), T0 + S))).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      // a restored (stored) alarm whose line is unknown to the engine
+      const a = engineWith(sys());
+      a.events([down(1, T0)], T0);
+      const snaps = a.snapshots();
+      const b = engineWith(sys());
+      b.restore(snaps, T0 + S);
+      expect(b.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      expect(transitions(b.reconcileLines(new Set(['m1', 'm2']), T0 + 2 * S))).toEqual(['dropout']);
+      // the same restore followed by the replayed events keeps the alarm only while the line is down
+      const c = engineWith(sys());
+      c.restore(snaps, T0 + S);
+      c.events([down(1, T0), up(2, T0 + 3 * S)], T0 + 4 * S);
+      expect(c.reconcileLines(new Set(['m1', 'm2']), T0 + 4 * S).commands).toEqual([]);
+      expect(c.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      const f = engineWith(sys());
+      f.restore(snaps, T0 + S);
+      f.events([down(1, T0)], T0 + 4 * S);
+      f.reconcileLines(new Set(['m1', 'm2']), T0 + 4 * S);
+      expect(f.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+  });
   it('F-12a: line events without a connection id raise nothing', () => {
     const e = engineWith(sys());
     expect(
