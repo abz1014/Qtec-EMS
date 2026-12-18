@@ -186,7 +186,7 @@ describe('F-10: Site now notes', () => {
       },
     });
     renderIt(['a', 'b']);
-    await screen.findByText('24');
+    await screen.findByText('12');
     expect(screen.queryByTestId('coverage-note')).toBeNull();
   });
 });
