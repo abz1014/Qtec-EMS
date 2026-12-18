@@ -34,6 +34,47 @@ describe('commissioning report', () => {
     expect(m.table.rows[0]?.[1]).toBe('3028');
   });
 
+  it('shows INCOMPLETE, not-verified and warning results, and the sign-off roles', () => {
+    const m = commissioningModel(
+      report({
+        overall: 'incomplete',
+        reasons: [],
+        signoff: {
+          engineer: 'E. Engineer',
+          engineerRole: 'Site engineer',
+          clientRep: 'C. Client',
+          clientRepRole: '',
+        },
+        checks: [
+          {
+            name: 'Per-phase kW sign',
+            limit: 'x',
+            result: 'not_verified',
+            detail: 'not verified (no load)',
+          },
+          { name: 'Current THD', limit: 'y', result: 'warn', detail: '1 point(s) above 100 %' },
+        ],
+      }),
+    );
+    expect(m.kpis[0]).toMatchObject({ label: 'Result', value: 'INCOMPLETE' });
+    expect(m.notes.some((n) => n.startsWith('Result INCOMPLETE'))).toBe(true);
+    expect(m.notes).toContain('Not verified: Per-phase kW sign. not verified (no load)');
+    expect(m.notes.some((n) => n.startsWith('Warning: Current THD'))).toBe(true);
+    expect(m.kpis[2]).toMatchObject({ value: '1' });
+    expect(m.subTables[0]?.rows.map((r) => r[2])).toEqual(['NOT VERIFIED', 'WARNING']);
+    expect(m.subTables[m.subTables.length - 1]?.rows).toEqual([
+      ['Engineer: Site engineer', 'E. Engineer', '', ''],
+      ['Client representative', 'C. Client', '', ''],
+    ]);
+  });
+
+  it('reads a JSON file without the sign-off roles (older collector) as empty roles', () => {
+    const j = JSON.parse(JSON.stringify(report()));
+    delete j.signoff.engineerRole;
+    delete j.signoff.clientRepRole;
+    expect(parseCommissioningReport(JSON.stringify(j)).signoff.engineerRole).toBe('');
+  });
+
   it('says so when the template has no identity registers', () => {
     const m = commissioningModel(report({ identity: [] }));
     expect(m.subTables.map((t) => t.title)).not.toContain(

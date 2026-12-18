@@ -127,13 +127,13 @@ Two read-only commands of `collector.exe` help the engineer on site. Both send o
 
 Before you start:
 
-- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. If the state of the service cannot be read at all (for example no right to ask), the commands **refuse to run** too (owner F4); once you have checked by hand that the service is stopped, add `--collector-stopped-confirmed`. That flag never overrides a running service. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
 - **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
 - Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. To find the device id, run `collector.exe validate -config <path>`: it prints one line `device <id>: unit ...` per device. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
 - `-timeout 0` means the driver default (2 s), not "no timeout". Without `-timeout`, the timeout of the connection in the config is used (1 s when the config does not set one).
-- Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). Their folder is checked before the meter is read, so a wrong path fails at once.
+- Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). With `-force` the new file is written to a temporary file in the same folder and then replaces the old one; if the write fails, the old file is kept and the temporary file is removed (owner F5). Their folder is checked before the meter is read, so a wrong path fails at once.
 - A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
-- Exit codes: **0** = every read worked (and, for `commission`, the result is PASS). **1** = a read failed, the commissioning result is FAIL, or the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running). **2** = only when the command line cannot be parsed.
+- Exit codes: **0** = every read worked (and, for `commission`, the result is PASS). **1** = a read failed, the commissioning result is FAIL or INCOMPLETE, or the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running or its state unreadable, a sign-off name without a role). **2** = only when the command line cannot be parsed.
 
 ### Raw register dump: `collector.exe dump`
 
@@ -163,13 +163,13 @@ This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 b
 
 ### Commissioning report: `collector.exe commission`
 
-Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS or FAIL against the owner's limits and writes the report:
+Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS, FAIL or WARNING against the owner's limits and writes the report:
 
 Run `collector.exe stop` and `collector.exe start` in an **administrator terminal**; `commission` itself needs no administrator rights.
 
 ```
 collector.exe stop
-collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -client-rep "B. Name" -out mtr-10.md -json mtr-10.json
+collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out mtr-10.md -json mtr-10.json
 collector.exe start
 node cli.js commissioning render mtr-10.json --pdf mtr-10.pdf --xlsx mtr-10.xlsx
 ```
@@ -183,13 +183,14 @@ The limits (owner answer 126) are fixed in the program:
 | Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and/or `-nominal-voltage-ll V` (L-L); there is no default |
 | Voltage balance | each phase within 2% of the phase average | nothing |
 | Frequency | 49.5 to 50.5 Hz | nothing |
-| Per-phase kW sign | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up) | `-feeder importing`; there is no default |
-| Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other | the template must list those points |
-| Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD above 100 %, PF beyond +/-1 | nothing |
+| Per-phase kW sign | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up). At zero kW it shows NOT VERIFIED (no load): CT polarity can only be proven under load | `-feeder importing`; there is no default |
+| Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other. At zero kW: NOT VERIFIED (no load) | the template must list those points |
+| Current THD (owner F3) | `thd_i_*` above 100 % is a WARNING only (it does not change the result). A phase whose current is below 10 % of the CT primary is not checked ("not checked: light load"). While the CT primary is not known (its register is not in the template yet), nothing is skipped and the report says so | nothing |
+| Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD of voltage above 100 %, PF beyond +/-1 | nothing |
 
-A check whose input is missing is shown as NOT CHECKED, never as PASS. The overall result is FAIL when any value fails or is impossible, or when any read failed.
+A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at zero kW as NOT VERIFIED; neither is ever a PASS. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any check is NOT CHECKED or NOT VERIFIED (owner F2), and PASS only when every check ran and passed. FAIL always wins over INCOMPLETE.
 
-The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen. The report section "Not decided by this report" lists what stays with the engineer.
+The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). Sign-off text is free, but a name needs its role and a role needs its name: `-engineer NAME -engineer-role TEXT`, `-client-rep NAME -client-rep-role TEXT`; one without the other is refused before the meter is read (owner F6). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen. The report section "Not decided by this report" lists what stays with the engineer.
 
 If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
 

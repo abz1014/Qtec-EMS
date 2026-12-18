@@ -40,6 +40,36 @@ type Facts struct {
 	Feeder    string
 	Engineer  string
 	ClientRep string
+	// The sign-off roles, free text; a name is only accepted with its role (F6).
+	EngineerRole  string
+	ClientRepRole string
+}
+
+// SignoffProblem says what is wrong with the sign-off names and roles, or "".
+// A name needs a role and a role needs a name (owner F6); a report with no
+// sign-off at all is allowed (the table is then filled in by hand).
+func (f Facts) SignoffProblem() string {
+	for _, s := range []struct{ who, name, role string }{
+		{"engineer", f.Engineer, f.EngineerRole},
+		{"client-rep", f.ClientRep, f.ClientRepRole},
+	} {
+		n, r := strings.TrimSpace(s.name), strings.TrimSpace(s.role)
+		switch {
+		case n != "" && r == "":
+			return fmt.Sprintf("the sign-off name for -%s needs a role: add -%s-role TEXT", s.who, s.who)
+		case n == "" && r != "":
+			return fmt.Sprintf("the sign-off role for -%s needs a name: add -%s NAME", s.who, s.who)
+		}
+	}
+	return ""
+}
+
+// signoffRole is the text of the Role column: the role given, else the fixed label.
+func signoffRole(role, label string) string {
+	if strings.TrimSpace(role) != "" {
+		return label + ": " + strings.TrimSpace(role)
+	}
+	return label
 }
 
 // Sample is one read of one point.
@@ -341,7 +371,10 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		p("- Exit code of this command is 1 because at least one block or point read failed.\n")
 	}
 	vd := Judge(r)
-	p("- Result: **%s** (%d point(s) failed or impossible, %d check(s) not run)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	p("- Result: **%s** (%d point(s) failed or impossible, %d check(s) not checked or not verified)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	if vd.Overall == StatusIncomplete {
+		p("  - INCOMPLETE: nothing failed, but at least one check was not checked or not verified (see the table below). It is not a pass.\n")
+	}
 	for _, why := range vd.Reasons {
 		p("  - %s\n", cell(why))
 	}
@@ -405,7 +438,8 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	p("- Whether CT/PT ratios and wiring mode in the meter are correct: compare them with the meter screen and the site drawing.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
 	p("\n## Sign-off\n\n| Role | Name | Signature | Date |\n|---|---|---|---|\n")
-	p("| Engineer | %s |  |  |\n| Client representative | %s |  |  |\n", cell(f.Engineer), cell(f.ClientRep))
+	p("| %s | %s |  |  |\n| %s | %s |  |  |\n", cell(signoffRole(f.EngineerRole, "Engineer")), cell(f.Engineer),
+		cell(signoffRole(f.ClientRepRole, "Client representative")), cell(f.ClientRep))
 	return ew.err
 }
 

@@ -47,7 +47,12 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     readsOk: true,
     stoppedEarly: false,
     stopReason: '',
-    signoff: { engineer: 'E. Engineer', clientRep: 'C. Client' },
+    signoff: {
+      engineer: 'E. Engineer',
+      engineerRole: '',
+      clientRep: 'C. Client',
+      clientRepRole: '',
+    },
     limits: { nominalVoltageLN: 230, nominalVoltageLL: null, feeder: '' },
     checks: [
       { name: 'Frequency', limit: '49.5..50.5 Hz', result: 'fail', detail: '50.6 Hz' },

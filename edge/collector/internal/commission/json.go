@@ -56,8 +56,10 @@ type jsonCollector struct {
 }
 
 type jsonSignoff struct {
-	Engineer  string `json:"engineer"`
-	ClientRep string `json:"clientRep"`
+	Engineer      string `json:"engineer"`
+	EngineerRole  string `json:"engineerRole"`
+	ClientRep     string `json:"clientRep"`
+	ClientRepRole string `json:"clientRepRole"`
 }
 
 type jsonLimits struct {
@@ -139,7 +141,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		ReadsOK:       r.AllReadsOK(),
 		StoppedEarly:  r.StoppedEarly,
 		StopReason:    r.StopReason,
-		Signoff:       jsonSignoff{Engineer: f.Engineer, ClientRep: f.ClientRep},
+		Signoff:       jsonSignoff{Engineer: f.Engineer, EngineerRole: f.EngineerRole, ClientRep: f.ClientRep, ClientRepRole: f.ClientRepRole},
 		Limits:        jsonLimits{NominalVoltageLN: f.NominalLN, NominalVoltageLL: f.NominalLL, Feeder: f.Feeder},
 		Checks:        []jsonCheck{},
 		Identity:      []jsonPoint{},
