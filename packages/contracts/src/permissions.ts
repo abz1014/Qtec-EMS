@@ -18,6 +18,7 @@ import {
   kpiRoutes,
   costRoutes,
   weatherRoutes,
+  productionCalendarRoutes,
 } from "./routes";
 
 export const ROLES = ["viewer", "operator", "engineer", "admin"] as const;
@@ -48,6 +49,8 @@ export const PERMISSIONS = {
   "alarms.shelve": "operator",
   /** Edit device settings (rated current, nominal voltage). */
   "devices.settings.write": "engineer",
+  /** Set or clear the retirement date of a retired meter (it decides which past totals count the meter). */
+  "devices.retirement.write": "admin",
   /** Change security settings (password policy, idle timeout, retention). */
   "security.manage": "admin",
   /** Preview, run and download own reports. */
@@ -56,6 +59,10 @@ export const PERMISSIONS = {
   "reports.read.all": "engineer",
   /** Create/disable users, change roles, reset passwords, revoke sessions. */
   "users.manage": "admin",
+  /** Add, edit and delete tariff versions (C-3, OD-06). */
+  "tariff.manage": "admin",
+  /** Add, edit and delete production calendar rules: the day start and the shifts (F-1). */
+  "calendar.manage": "admin",
   /** Read the audit log. */
   "audit.read": "admin",
 } as const satisfies Record<string, Role>;
@@ -95,6 +102,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   ...kpiRoutes,
   ...costRoutes,
   ...weatherRoutes,
+  ...productionCalendarRoutes,
 };
 
 /** Minimum role for a route access rule ('public' -> null: no session needed). */

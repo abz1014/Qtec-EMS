@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { EnergyUsageReportDocSchema, type NodeEnergy } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  EnergyUsageReportDocSchema,
+  type NodeEnergy,
+} from '@qtech-ems/contracts';
 import { mockHandlers } from '@/shared/api/mock/handlers';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { resolveSources } from '@/shared/hierarchy';
@@ -15,6 +19,7 @@ import {
   type ReportPreset,
 } from './model';
 
+const CUT = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
 const ask = async (search: string): Promise<NodeEnergy> => {
   const path = '/energy/nodes';
   const url = new URL(`http://x/api/v1${path}${search}`);
@@ -78,6 +83,7 @@ describe('Energy usage report', () => {
         preset: '7d',
         range,
         rollup: 'day',
+        cut: CUT,
         includeQuality: true,
       }),
     };
@@ -127,6 +133,7 @@ describe('Energy usage report', () => {
       preset: '7d' as const,
       range,
       rollup: 'day' as const,
+      cut: CUT,
       includeQuality: false,
     };
     const none = buildEnergyUsageReport(base);
@@ -154,6 +161,7 @@ describe('Energy usage report', () => {
       preset: '7d',
       range,
       rollup: 'day',
+      cut: CUT,
       includeQuality: false,
     });
     expect(doc.notes).toEqual([]);
@@ -184,6 +192,7 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
       preset: '7d',
       range,
       rollup: 'day',
+      cut: CUT,
       includeQuality: true,
     });
     return { data, doc };

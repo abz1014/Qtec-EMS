@@ -125,3 +125,66 @@ export interface CostResponse {
   /** Human readable data problems (missing rates, incomplete energy). */
   warnings: string[];
 }
+
+/**
+ * Tariff versions (plan item C-3, owner decision OD-06). Each version is a full `TariffDoc` and the site
+ * instant it takes effect; an hour is priced with the version in force at that hour (site time). Version 1
+ * has `effectiveFrom: null` ("from the beginning"). PostgreSQL only: on SQL Server the version endpoints
+ * answer 501 and the single stored tariff is used as before.
+ *
+ * Defaults kept until the owner decides (see the C-3 PR "Waiting for the owner"): a start is a whole site
+ * hour (the cost is per hour), written as a date (site midnight) or a date-time; a start may be in the past
+ * (the months from then on are priced with the new rates); the MDI and fixed charge of a month that
+ * straddles a start are split by the share of the month each version covers.
+ */
+export interface TariffVersion {
+  id: string;
+  /** Site ISO with +05:00, or null = from the beginning (version 1 only). */
+  effectiveFrom: string | null;
+  tariff: TariffDoc;
+  createdAt: string;
+  createdBy: string | null;
+  updatedAt: string;
+  updatedBy: string | null;
+  /** True for the version in force now. */
+  inForce: boolean;
+}
+
+/** GET /api/v1/cost/tariff/versions. Versions are ordered by start (version 1 first). */
+export interface TariffVersionList {
+  versions: TariffVersion[];
+}
+
+/** A start: `YYYY-MM-DD` (site midnight) or an ISO date-time on a whole site hour. */
+const startField = () =>
+  /* @__PURE__ */ z
+    .string()
+    .min(10)
+    .max(40)
+    .regex(
+      /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/,
+      "start must be a date (YYYY-MM-DD) or an ISO date-time",
+    );
+
+/** POST body (effectiveFrom required once a version exists; ignored for the very first version) and PUT body. */
+export const TariffVersionInputSchema = /* @__PURE__ */ z.object({
+  effectiveFrom: /* @__PURE__ */ startField().nullish(),
+  tariff: TariffDocSchema,
+});
+export type TariffVersionInput = z.infer<typeof TariffVersionInputSchema>;
+
+/** A stored version as the calculation sees it: `from` is epoch ms, -Infinity for version 1. */
+export interface TariffSlice {
+  from: number;
+  tariff: TariffDoc;
+}
+
+/** The slice in force at `t` (the last one starting at or before `t`), or the first one. Slices sorted by `from`. */
+export function tariffAt(slices: readonly TariffSlice[], t: number): TariffSlice {
+  let hit = slices[0]!;
+  for (const s of slices) {
+    if (s.from <= t) hit = s;
+    else break;
+  }
+  return hit;
+}

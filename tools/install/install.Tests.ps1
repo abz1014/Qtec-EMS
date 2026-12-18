@@ -1,0 +1,674 @@
+# Pester tests for tools\install\lib.ps1 (Pester 3.x syntax, also valid in Pester 4/5 for these assertions).
+# Run: Invoke-Pester tools\install   (no elevation needed; only temp folders are touched)
+. (Join-Path $PSScriptRoot 'lib.ps1')
+$WhatIfPreference = $false
+
+Describe 'api.env text' {
+    It 'writes sorted KEY=VALUE lines with a comment header' {
+        $t = ConvertTo-EnvFileText ([ordered]@{ B = '2'; A = '1' }) "line one`nline two"
+        $t | Should Be "# line one`n# line two`nA=1`nB=2`n"
+    }
+    It 'refuses a bad key or a multi-line value' {
+        { ConvertTo-EnvFileText @{ 'bad key' = '1' } } | Should Throw
+        { ConvertTo-EnvFileText @{ K = "a`nb" } } | Should Throw
+    }
+    It 'round-trips through Read-EnvFile and ignores comments' {
+        $f = Join-Path $env:TEMP ("d1-env-{0}.env" -f [guid]::NewGuid())
+        try {
+            Write-Utf8NoBom $f (ConvertTo-EnvFileText ([ordered]@{ DATABASE_URL = 'postgres://u@h:5432/d'; API_PORT = '3000' }) 'x')
+            $h = Read-EnvFile $f
+            $h['DATABASE_URL'] | Should Be 'postgres://u@h:5432/d'
+            $h['API_PORT'] | Should Be '3000'
+            $h.Count | Should Be 2
+        } finally { Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'database url and SQL quoting' {
+    It 'builds a url without a password' {
+        Get-DbUrl 'ems' '127.0.0.1' 5432 'ems_site' | Should Be 'postgres://ems@127.0.0.1:5432/ems_site'
+        (Get-DbUrl 'a b' 'h' 1 'd') | Should Not Match ':.*@.*:.*@'
+    }
+    It 'quotes literals and identifiers' {
+        ConvertTo-SqlLiteral "it's" | Should Be "'it''s'"
+        ConvertTo-SqlIdent 'we"ird' | Should Be '"we""ird"'
+    }
+    It 'hides a secret in text' {
+        Hide-Secret 'password=abc123 failed' @('abc123') | Should Be 'password=**** failed'
+        Hide-Secret 'nothing' @('', $null) | Should Be 'nothing'
+    }
+}
+
+Describe 'Read-SecretValue' {
+    It 'reads only the first line of a file and trims it' {
+        $f = Join-Path $env:TEMP ("d1-pw-{0}.txt" -f [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllText($f, "  first  `nsecond`n")
+            Read-SecretValue $f 'x' | Should Be 'first'
+            [IO.File]::WriteAllText($f, "`n")
+            { Read-SecretValue $f 'x' } | Should Throw
+        } finally { Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+    It 'fails for a missing file without printing anything secret' {
+        { Read-SecretValue 'C:\no\such\file.txt' 'x' } | Should Throw
+    }
+}
+
+Describe 'release folder check' {
+    $rel = Join-Path $env:TEMP ("d1-rel-{0}" -f [guid]::NewGuid())
+    foreach ($p in $script:ReleaseParts) {
+        $full = Join-Path $rel $p
+        if ($p -match '\.[a-z0-9]+$') { $null = New-Item -ItemType Directory -Force -Path (Split-Path $full -Parent); Set-Content -LiteralPath $full -Value $p }
+        else { $null = New-Item -ItemType Directory -Force -Path $full }
+    }
+    $rel = (Get-Item -LiteralPath $rel).FullName   # long form (TEMP can be an 8.3 short path)
+    '{"version":"t","built":"x"}' | Set-Content -LiteralPath (Join-Path $rel 'VERSION.json')
+    $lines = foreach ($f in Get-ChildItem -LiteralPath $rel -Recurse -File) {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash, $f.FullName.Substring($rel.Length).TrimStart('\')
+    }
+    $lines | Set-Content -LiteralPath (Join-Path $rel 'SHA256SUMS')
+    It 'accepts an intact release' {
+        @(Test-ReleaseFolder $rel).Count | Should Be 0
+        (Get-ReleaseInfo $rel).version | Should Be 't'
+    }
+    It 'reports a changed file' {
+        Add-Content -LiteralPath (Join-Path $rel 'api\dist\main.js') -Value 'tampered'
+        (@(Test-ReleaseFolder $rel) -join ';') | Should Match 'changed: api\\dist\\main.js'
+    }
+    It 'reports a missing part and a missing manifest' {
+        Remove-Item -LiteralPath (Join-Path $rel 'bin\apihost.exe')
+        (@(Test-ReleaseFolder $rel) -join ';') | Should Match 'missing: bin\\apihost.exe'
+        Remove-Item -LiteralPath (Join-Path $rel 'SHA256SUMS')
+        (@(Test-ReleaseFolder $rel) -join ';') | Should Match 'SHA256SUMS'
+    }
+    Remove-Item -LiteralPath $rel -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'folder permissions' {
+    $d = Join-Path $env:TEMP ("d1-acl-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $d
+    It 'a Private folder is not readable by Users and is detected as private' {
+        Set-InstallAcl $d 'Private'
+        Test-AclPrivate $d | Should Be $true
+    }
+    It 'a Program folder lets Users read, so it is not private' {
+        Set-InstallAcl $d 'Program'
+        Test-AclPrivate $d | Should Be $false
+    }
+    # the Program/Private ACL above leaves this account without delete rights: give them back (it owns the folder), then remove
+    $null = & icacls.exe $d /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F" /C /Q
+    Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'scripts refuse unsafe use' {
+    It 'uninstall refuses -RemoveData without the typed confirmation' {
+        $out = & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'uninstall.ps1') -InstallRoot (Join-Path $env:TEMP 'd1-none') -RemoveData -WhatIf 2>&1 | Out-String
+        $out | Should Match 'ConfirmRemoveData'
+    }
+}
+
+Describe 'trusted folder check (review: privilege escalation through the install root)' {
+    $adm = New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)
+    $sys = New-Object Security.Principal.SecurityIdentifier($script:SidSystem)
+    $usr = New-Object Security.Principal.SecurityIdentifier($script:SidUsers)
+    $every = New-Object Security.Principal.SecurityIdentifier('S-1-1-0')
+    $someone = New-Object Security.Principal.SecurityIdentifier('S-1-5-21-1-2-3-1001')
+    $creator = New-Object Security.Principal.SecurityIdentifier($script:SidCreatorOwner)
+    function New-Sec($owner, $rules) {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner($owner)
+        $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        foreach ($r in $rules) {
+            $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($r[0], [Security.AccessControl.FileSystemRights]$r[1], $inh, 'None', 'Allow')))
+        }
+        return $s
+    }
+    It 'accepts what the installer creates (Administrators own it, Users only read)' {
+        $s = New-Sec $adm @(@($sys, 'FullControl'), @($adm, 'FullControl'), @($usr, 'ReadAndExecute, Synchronize'))
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    It 'refuses a folder owned by an ordinary account (it could hold planted files)' {
+        $s = New-Sec $someone @(@($sys, 'FullControl'), @($adm, 'FullControl'))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is S-1-5-21'
+    }
+    It 'flags write rights for Users, Everyone or any other account, even when Administrators own it' {
+        foreach ($who in $usr, $every, $someone) {
+            foreach ($right in 'FullControl', 'Modify', 'Write', 'WriteData', 'AppendData', 'Delete', 'ChangePermissions', 'TakeOwnership') {
+                $s = New-Sec $adm @(@($sys, 'FullControl'), @($who, $right))
+                (@(Get-AclTrustProblems $s) -join ';') | Should Match 'write rights'
+            }
+        }
+    }
+    It 'allows CREATOR OWNER entries and read-only entries for others' {
+        $s = New-Sec $sys @(@($sys, 'FullControl'), @($creator, 'FullControl'), @($every, 'ReadAndExecute, Synchronize'))
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    It 'reports owner and entries together' {
+        $s = New-Sec $someone @(, @($every, 'FullControl'))
+        @(Get-AclTrustProblems $s).Count | Should Be 2
+    }
+}
+
+Describe 'real folders with files inside (scratch only; the test account adds its own SID so no elevation is needed)' {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-real-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $base = (Get-Item -LiteralPath $base).FullName
+    function New-TestRoot([string]$Name) {
+        $r = Join-Path $base $Name
+        foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        return $r
+    }
+    function Grant([string]$Path, [string]$Sid, [string]$Rights) { $null = Invoke-Native 'icacls.exe' @($Path, '/grant', "*${Sid}:$Rights") -Fail }
+    function Sids([string]$Path) { return @((Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }) }
+
+    It 'A: re-locking keeps the files readable by SYSTEM and Administrators (no empty ACL) and drops Users' {
+        $r = New-TestRoot 'a'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'x'
+        Grant (Join-Path $r 'secrets') $script:SidUsers '(OI)(CI)RX'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($f in 'secrets\db-password.txt', 'config\api.env') {
+            $ids = Sids (Join-Path $r $f)
+            ($ids -contains $script:SidSystem) | Should Be $true
+            ($ids -contains $script:SidAdmins) | Should Be $true
+            ($ids -contains $script:SidUsers) | Should Be $false
+        }
+        # the secrets file really gives SYSTEM full control (not only an entry that exists)
+        $rule = (Get-Acl -LiteralPath (Join-Path $r 'secrets\db-password.txt')).Access | Where-Object { $_.IdentityReference.Value -match 'SYSTEM' }
+        ("$($rule.FileSystemRights)") | Should Match 'FullControl'
+    }
+    It 'B: a planted program file with Everyone:F is moved aside, deep inside too, and the folder is made again empty and locked' {
+        $r = New-TestRoot 'b'
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'api\node_modules\m')
+        Set-Content -LiteralPath (Join-Path $r 'api\node_modules\m\index.js') -Value 'planted'
+        Grant (Join-Path $r 'api\node_modules\m\index.js') 'S-1-1-0' 'F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'bin') -Force).Count | Should Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'api') -Force).Count | Should Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Filter 'apihost.exe').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Filter 'index.js').Count | Should Be 1
+        (Sids (Join-Path $r 'bin')) -contains 'S-1-1-0' | Should Be $false
+    }
+    It 'B: an extra entry on a single file in a data folder is dropped by the reset' {
+        $r = New-TestRoot 'b2'
+        Set-Content -LiteralPath (Join-Path $r 'config\site.yaml') -Value 'x'
+        Grant (Join-Path $r 'config\site.yaml') 'S-1-1-0' 'F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        (Sids (Join-Path $r 'config\site.yaml')) -contains 'S-1-1-0' | Should Be $false
+        (Sids (Join-Path $r 'config\site.yaml')) -contains $script:SidSystem | Should Be $true
+    }
+    It 'C: after the root is locked again the private folders do not keep Users read' {
+        $r = New-TestRoot 'c'
+        Grant $r $script:SidUsers '(OI)(CI)M'          # root too open
+        foreach ($d in 'secrets', 'data', 'logs', 'config') {
+            Set-Content -LiteralPath (Join-Path $r "$d\f.txt") -Value 'x'
+            Grant (Join-Path $r $d) $script:SidUsers '(OI)(CI)RX'
+        }
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($d in 'secrets', 'data', 'logs', 'config') {
+            (Sids (Join-Path $r $d)) -contains $script:SidUsers | Should Be $false
+            (Sids (Join-Path $r "$d\f.txt")) -contains $script:SidUsers | Should Be $false
+        }
+        (Sids $r) -contains $script:SidUsers | Should Be $true   # Program mode: Users read-only on the root
+        $script:ExtraTrust = @($me)   # the test account's own entry is not a problem here
+        try { @(Get-FolderTrustProblems $r | Where-Object { $_ -like '*write rights*' }).Count | Should Be 0 } finally { $script:ExtraTrust = @() }
+    }
+    It 'E: a junction inside a data folder is refused; inside a program folder it is moved aside and its target is untouched' {
+        $r = New-TestRoot 'e'
+        $target = Join-Path $base 'e-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'config\link'), $target) -Fail
+        { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } | Should Throw 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'config\link')) -Fail
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'web\link'), $target) -Fail
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        Test-Path (Join-Path $target 'keep.txt') | Should Be $true
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'web') -Force).Count | Should Be 0
+    }
+    It 'round 3: a junction that appears AFTER the scan is not followed; the target keeps its permissions' {
+        $r = New-TestRoot 'g'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'config\sub')
+        Set-Content -LiteralPath (Join-Path $r 'config\sub\f.txt') -Value 'x'
+        $target = Join-Path $base 'g-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 't.txt') -Value 'x'
+        Grant (Join-Path $target 't.txt') 'S-1-1-0' 'R'
+        $before = (Get-Acl -LiteralPath (Join-Path $target 't.txt')).Sddl
+        $script:swapTarget = $target
+        $script:WalkHook = {
+            param($p)
+            if ($p -like '*\config\sub' -and -not ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $p -Recurse -Force
+                $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $p, $script:swapTarget) -Fail
+            }
+        }
+        $script:ExtraTrust = @($me)
+        try { { Reset-LockedFolder (Join-Path $r 'config') Private } | Should Throw 'junction' } finally { $script:WalkHook = $null; $script:ExtraTrust = @() }
+        (Get-Acl -LiteralPath (Join-Path $target 't.txt')).Sddl | Should Be $before
+        Test-Path -LiteralPath (Join-Path $target 't.txt') | Should Be $true
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'config\sub'))
+    }
+    It 'round 3: the reset walk resets each file one at a time and leaves inherited entries in place' {
+        $r = New-TestRoot 'h'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'data\a\b')
+        Set-Content -LiteralPath (Join-Path $r 'data\a\b\f.txt') -Value 'x'
+        Grant (Join-Path $r 'data\a\b\f.txt') 'S-1-1-0' 'F'
+        Grant (Join-Path $r 'data\a') 'S-1-1-0' '(OI)(CI)F'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        foreach ($f in 'data\a', 'data\a\b', 'data\a\b\f.txt') {
+            $ids = Sids (Join-Path $r $f)
+            ($ids -contains 'S-1-1-0') | Should Be $false
+            ($ids -contains $script:SidAdmins) | Should Be $true
+        }
+    }
+    It 'round 3: a stray item in the root that others can write to, or a link, is moved aside; harmless extras stay' {
+        $r = New-TestRoot 'i'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'node_modules\evil')
+        Set-Content -LiteralPath (Join-Path $r 'node_modules\evil\index.js') -Value 'planted'
+        Grant (Join-Path $r 'node_modules') 'S-1-1-0' '(OI)(CI)F'
+        Set-Content -LiteralPath (Join-Path $r 'notes.txt') -Value 'mine'
+        $target = Join-Path $base 'i-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'lnk'), $target) -Fail
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        Test-Path -LiteralPath (Join-Path $r 'node_modules') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r 'lnk') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r 'notes.txt') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $target 'keep.txt') | Should Be $true
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Force -Filter 'index.js').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Force -Recurse -Filter 'lnk').Count | Should Be 1
+        Get-ChildItem -LiteralPath (Join-Path $r 'quarantine') -Recurse -Force -Attributes ReparsePoint | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    }
+    It 'round 3: a quarantine folder that others can read is locked again' {
+        $r = New-TestRoot 'j'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'quarantine')
+        Grant (Join-Path $r 'quarantine') $script:SidUsers '(OI)(CI)RX'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null
+        (Sids (Join-Path $r 'quarantine')) -contains $script:SidUsers | Should Be $false
+    }
+    It 'round 3: -RefuseTamper (upgrade) stops with "run install.ps1" and moves nothing' {
+        $r = New-TestRoot 'k'
+        Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me | Out-Null   # a normal run first: root and folders locked as after an install
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Throw 'run install.ps1'
+        Test-Path -LiteralPath (Join-Path $r 'bin\apihost.exe') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $r 'quarantine') | Should Be $false
+        # a stray item in the root stops it too; a clean root passes
+        Remove-Item -LiteralPath (Join-Path $r 'bin\apihost.exe') -Force
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'node_modules')
+        Grant (Join-Path $r 'node_modules') 'S-1-1-0' '(OI)(CI)F'
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Throw 'node_modules'
+        Remove-Item -LiteralPath (Join-Path $r 'node_modules') -Recurse -Force
+        { Initialize-InstallLayout $r -SkipOwner -RefuseTamper -AlsoTrustSid $me } | Should Not Throw
+    }
+    It 'round 3: an owner that is already fine is left alone (no change, no error)' {
+        $r = New-TestRoot 'm'
+        Set-Content -LiteralPath (Join-Path $r 'f.txt') -Value 'x'
+        { Set-AdminOwner (Join-Path $r 'f.txt') -Sid $me } | Should Not Throw
+        { Set-AdminOwner (Join-Path $r 'f.txt') } | Should Not Throw     # not elevated: does nothing; elevated: sets Administrators
+    }
+    It 'round 3: setting the owner walks every item once, never follows a link, and does nothing without elevation' {
+        $r = New-TestRoot 'l'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'api\x')
+        Set-Content -LiteralPath (Join-Path $r 'api\x\a.js') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $r 'api\b.js') -Value 'x'
+        $script:seen = @()
+        Mock Set-AdminOwner { $script:seen += $Path }
+        Set-AdminOwnerTree (Join-Path $r 'api')
+        @($script:seen).Count | Should Be 4        # api, api\x, api\x\a.js, api\b.js
+    }
+    It 'follow-up: a planted quarantine junction is named as such, even when a program folder also has a problem' {
+        $r = New-TestRoot 'q'
+        Set-Content -LiteralPath (Join-Path $r 'bin\apihost.exe') -Value 'planted'
+        Grant (Join-Path $r 'bin\apihost.exe') 'S-1-1-0' 'F'
+        $target = Join-Path $base 'q-target'
+        $null = New-Item -ItemType Directory -Force -Path $target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'quarantine'), $target) -Fail
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'quarantine'
+        $msg | Should Match 'junction'
+        Test-Path -LiteralPath (Join-Path $r 'bin\apihost.exe') | Should Be $true     # nothing was moved
+        @(Get-ChildItem -LiteralPath $target -Force).Count | Should Be 0              # nothing was moved into the link target
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'quarantine'))
+    }
+    It 'refuses a data folder that holds an item owned by someone else' {
+        $r = New-TestRoot 'f'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\evil.txt') -Value 'x'
+        $someone = New-Object Security.Principal.SecurityIdentifier('S-1-5-21-1-2-3-1001')
+        Mock Get-EntryAcl { $Info.GetAccessControl() }
+        Mock Get-EntryAcl { $s = New-Object Security.AccessControl.FileSecurity; $s.SetOwner($someone); $s } -ParameterFilter { $Info.Name -eq 'evil.txt' }
+        { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } | Should Throw 'evil.txt'
+    }
+    It 'D: a new folder whose owner or entries are wrong is reported, not trusted' {
+        $p = Join-Path $base 'new-d'
+        Mock Get-FolderTrustProblems { @('owner is S-1-5-21-1-2-3-1001, not SYSTEM or Administrators') }
+        $script:ExtraTrust = @($me)
+        try { { New-LockedFolder -Path $p -Mode Private -SkipOwner } | Should Throw 'not what was asked for' } finally { $script:ExtraTrust = @() }
+    }
+    It 'E: TrustedInstaller is not an accepted owner' {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is .*S-1-5-80'
+    }
+    It 'a private item readable by Users is a problem; the same entry on a program item is not' {
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier($script:SidAdmins)))
+        $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($script:SidUsers)), 'ReadAndExecute', 'Allow')))
+        @(Get-AclTrustProblems $s -Private).Count | Should Be 1
+        @(Get-AclTrustProblems $s).Count | Should Be 0
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'hashing, health address and SQL safety' {
+    It 'Get-Sha256Hex matches Get-FileHash' {
+        $f = Join-Path $env:TEMP ("d1-h-{0}.bin" -f [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllBytes($f, [byte[]](1..200))
+            Get-Sha256Hex $f | Should Be (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+        } finally { Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+    It 'Get-Sha256Hex still works under -WhatIf' {
+        $f = Join-Path $env:TEMP ("d1-h-{0}.bin" -f [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllBytes($f, [byte[]](1..10))
+            $WhatIfPreference = $true
+            (Get-Sha256Hex $f).Length | Should Be 64
+        } finally { $WhatIfPreference = $false; Remove-Item $f -ErrorAction SilentlyContinue }
+    }
+    It 'builds the health address from the API settings' {
+        Get-ApiHealthUrl @{} '3000' | Should Be 'http://127.0.0.1:3000/api/v1/health'
+        Get-ApiHealthUrl @{ API_PORT = '3399'; API_HOST = '0.0.0.0' } '3000' | Should Be 'http://127.0.0.1:3399/api/v1/health'
+        Get-ApiHealthUrl @{ API_HOST = '10.1.2.3'; TLS_CERT_FILE = 'C:\c.pem' } '3000' | Should Be 'https://10.1.2.3:3000/api/v1/health'
+        Get-ApiHealthUrl @{ API_HOST = '::1' } '3000' | Should Be 'http://[::1]:3000/api/v1/health'
+        Get-ApiHealthUrl @{ TLS_OFFLOAD = '1' } '3000' | Should Be 'http://127.0.0.1:3000/api/v1/health'
+    }
+    It 'refuses a host or user name with a space, quote or leading dash' {
+        foreach ($h in 'a b', '-x', 'h"x', 'h;calc') {
+            { Invoke-PsqlSql -Psql 'x' -HostName $h -Port 1 -User 'u' -Db 'd' -Sql 'SELECT 1' } | Should Throw 'invalid database host'
+        }
+        { Invoke-PsqlSql -Psql 'x' -HostName 'h' -Port 1 -User 'u" -c' -Db 'd' -Sql 'SELECT 1' } | Should Throw 'invalid database name'
+    }
+    It 'keeps password SQL out of the server log' {
+        $script:QuietSql | Should Match "log_statement = 'none'"
+        $script:QuietSql | Should Match "log_min_error_statement = 'panic'"
+    }
+}
+
+Describe 'round 4: ems-cli arguments, unreadable private files, missing install' {
+    $here = $PSScriptRoot
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-r4-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $base = (Get-Item -LiteralPath $base).FullName
+    $elevated = Test-Elevated
+
+    function New-FakeRelease([string]$Dir) {
+        foreach ($p in 'bin', 'api\dist', 'web', 'db\migrations', 'db\scripts', 'templates') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $Dir $p) }
+        foreach ($f in 'bin\collector.exe', 'bin\apihost.exe', 'api\dist\main.js', 'api\package.json', 'web\index.html', 'db\migrations\0001.sql', 'db\scripts\apply-migrations.ps1', 'db\scripts\backup.ps1', 'templates\t.yaml') { Set-Content -LiteralPath (Join-Path $Dir $f) -Value 'x' }
+        Set-Content -LiteralPath (Join-Path $Dir 'VERSION.json') -Value '{"version":"9.9.9","commit":"t","built":"2026-01-01T00:00:00Z","node":">=22"}'
+        $lines = foreach ($f in Get-ChildItem -LiteralPath $Dir -Recurse -File | Sort-Object FullName) {
+            $r = $f.FullName.Substring($Dir.Length).TrimStart('\'); if ($r -eq 'SHA256SUMS') { continue }
+            '{0}  {1}' -f (Get-Sha256Hex $f.FullName), $r
+        }
+        [IO.File]::WriteAllText((Join-Path $Dir 'SHA256SUMS'), (($lines -join "`n") + "`n"))
+    }
+    function Lock-ToSystem([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail }
+    function Grant([string]$Path, [string]$Sid, [string]$Rights) { $null = Invoke-Native 'icacls.exe' @($Path, '/grant', "*${Sid}:$Rights") -Fail }
+    function Unlock-Dir([string]$Dir) { $null = Invoke-Native 'icacls.exe' @($Dir, '/grant', "*${me}:(OI)(CI)F") }
+
+    It 'B1: the documented ems-cli command line reaches node as typed (InstallRoot is not positional)' {
+        $r = Join-Path $base 'cli'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $cli = Join-Path $r 'bin\ems-cli.ps1'
+        # the exact line of the docs
+        $o = & powershell.exe -NoProfile -Command "& '$cli' users add alice --role admin" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+        # the "Next" line of the installer summary, with <name> filled in
+        $src = [IO.File]::ReadAllText((Join-Path $here 'install.ps1'))
+        $src | Should Match 'users add <name> --role admin'
+        $o2 = & powershell.exe -NoProfile -Command "& '$cli' users add bob --role admin" 2>&1 | Out-String
+        $o2 | Should Match 'ARGS=users\|add\|bob\|--role\|admin'
+        # an explicit -InstallRoot still works
+        $o3 = & powershell.exe -NoProfile -Command "& '$cli' -InstallRoot '$r' users list" 2>&1 | Out-String
+        $o3 | Should Match 'ARGS=users\|list'
+    }
+    It 'S1: a private file this account cannot see is reported as denied, not as an error' {
+        $d = Join-Path $base 'sec'
+        $null = New-Item -ItemType Directory -Force -Path $d
+        Set-Content -LiteralPath (Join-Path $d 'db-password.txt') -Value 'x'
+        Get-PathState (Join-Path $d 'db-password.txt') | Should Be 'present'
+        Get-PathState (Join-Path $d 'nope.txt') | Should Be 'absent'
+        Lock-ToSystem $d
+        try {
+            Get-PathState (Join-Path $d 'db-password.txt') | Should Be 'denied'     # exists, but cannot be read
+        } finally { Unlock-Dir $d }
+    }
+    It 'S1: upgrade.ps1 -WhatIf without elevation on an install it cannot read warns instead of stopping with "Access is denied"' {
+        if ($elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $rel = Join-Path $base 'rel'; New-FakeRelease $rel
+        $r = Join-Path $base 'root1'
+        foreach ($d in 'config', 'secrets') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $rel 'VERSION.json') -Destination (Join-Path $r 'VERSION.json')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'x'
+        Lock-ToSystem (Join-Path $r 'config'); Lock-ToSystem (Join-Path $r 'secrets')
+        try {
+            $o = & powershell.exe -NoProfile -File (Join-Path $here 'upgrade.ps1') -ReleaseDir $rel -InstallRoot $r -BackupDir (Join-Path $base 'bk') -WhatIf 2>&1 | Out-String
+            $LASTEXITCODE | Should Be 0
+            $o | Should Match 'needs an elevated PowerShell'
+            $o | Should Not Match 'Access is denied'
+        } finally { Unlock-Dir (Join-Path $r 'config'); Unlock-Dir (Join-Path $r 'secrets') }
+    }
+    It 'S2: upgrade.ps1 -WhatIf on a folder with no install says "not an installed EMS" and stops' {
+        $rel = Join-Path $base 'rel2'; New-FakeRelease $rel
+        $r = Join-Path $base 'empty-root'
+        $null = New-Item -ItemType Directory -Force -Path $r
+        $o = & powershell.exe -NoProfile -File (Join-Path $here 'upgrade.ps1') -ReleaseDir $rel -InstallRoot $r -BackupDir (Join-Path $base 'bk') -WhatIf 2>&1 | Out-String
+        $LASTEXITCODE | Should Not Be 0
+        $o | Should Match 'not an installed EMS'
+        $o | Should Not Match 'Checks\s+ok'
+        @(Get-ChildItem -LiteralPath $r -Force).Count | Should Be 0
+    }
+    It 'follow-up: a root that is a junction is refused before anything behind it is touched (real run, SDDL unchanged)' {
+        $t = Join-Path $base 'rl-target'
+        foreach ($d in 'bin', 'api', 'web', 'db', 'templates', 'config', 'secrets', 'data', 'logs', 'previous', 'quarantine') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $t $d) }
+        Grant (Join-Path $t 'quarantine') $script:SidUsers '(OI)(CI)RX'      # too open for a private folder
+        $r = Join-Path $base 'rl-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $r, $t) -Fail
+        $before = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        $msg = ''
+        try { Initialize-InstallLayout $r -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }   # not WhatIf
+        $msg | Should Match 'junction'
+        $after = @('quarantine', 'bin', 'config', '') | ForEach-Object { (Get-Acl -LiteralPath (Join-Path $t $_)).Sddl }
+        ($after -join '|') | Should Be ($before -join '|')
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $r)
+    }
+    It 'follow-up: a folder above the root that is a link is refused before anything is changed' {
+        $t = Join-Path $base 'up-target'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $t 'inst\quarantine')
+        Grant (Join-Path $t 'inst\quarantine') $script:SidUsers '(OI)(CI)RX'
+        $l = Join-Path $base 'up-link'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $l, $t) -Fail
+        $q = Join-Path $t 'inst\quarantine'
+        $before = (Get-Acl -LiteralPath $q).Sddl
+        $msg = ''; try { Initialize-InstallLayout (Join-Path $l 'inst') -SkipOwner -AlsoTrustSid $me } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'junction'
+        (Get-Acl -LiteralPath $q).Sddl | Should Be $before
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $l)
+    }
+    It 'follow-up: ems-cli.ps1 run with powershell.exe -File finds its install folder (no -InstallRoot)' {
+        $r = Join-Path $base 'clifile'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $o = & powershell.exe -NoProfile -File (Join-Path $r 'bin\ems-cli.ps1') users add alice --role admin 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|add\|alice\|--role\|admin'
+    }
+    It 'follow-up: a relative -InstallRoot works (taken from the PowerShell location)' {
+        $r = Join-Path $base 'clirel'
+        foreach ($d in 'bin', 'config', 'secrets', 'api\dist') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $r $d) }
+        Copy-Item -LiteralPath (Join-Path $here 'ems-cli.ps1') -Destination (Join-Path $r 'bin\ems-cli.ps1')
+        Set-Content -LiteralPath (Join-Path $r 'config\api.env') -Value 'DATABASE_URL=postgres://u@127.0.0.1:5432/d'
+        Set-Content -LiteralPath (Join-Path $r 'secrets\db-password.txt') -Value 'pw'
+        Set-Content -LiteralPath (Join-Path $r 'api\dist\cli.js') -Value 'console.log("ARGS=" + process.argv.slice(2).join("|"))'
+        $cli = Join-Path $r 'bin\ems-cli.ps1'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$base'; & '$cli' -InstallRoot clirel users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+        $o = & powershell.exe -NoProfile -Command "Set-Location '$r'; & '.\bin\ems-cli.ps1' -InstallRoot . users list" 2>&1 | Out-String
+        $o | Should Match 'ARGS=users\|list'
+    }
+    It 'follow-up: a failed validation names the user file, not the temporary copy' {
+        $rel = Join-Path $base 'rel4'; New-FakeRelease $rel
+        $cfg = Join-Path $base 'site4.yaml'; Set-Content -LiteralPath $cfg -Value 'site: x'
+        # collector.exe reports the path it was given (the temporary copy)
+        Mock Invoke-Native { [pscustomobject]@{ Code = 1; Out = ('INVALID: config ' + $ArgList[2] + ': yaml error') } }
+        $msg = ''; try { Test-CollectorConfig $rel $cfg } catch { $msg = $_.Exception.Message }
+        $msg | Should Match 'site4.yaml: yaml error'
+        $msg | Should Match 'is not valid'
+        $msg | Should Not Match 'site-check-'
+    }
+    It 'follow-up: Test-CollectorConfig leaves no temporary copy behind, also in a -WhatIf preview and when validation fails' {
+        $rel = Join-Path $base 'rel3'; New-FakeRelease $rel     # collector.exe here is not a real program: validation fails
+        $cfg = Join-Path $base 'site.yaml'
+        Set-Content -LiteralPath $cfg -Value "templates_dir: ../templates`nsite: {id: x}"
+        $tmpDir = [IO.Path]::GetTempPath()
+        $before = @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count
+        $WhatIfPreference = $true
+        try { try { Test-CollectorConfig $rel $cfg } catch { } } finally { $WhatIfPreference = $false }
+        try { Test-CollectorConfig $rel $cfg } catch { }
+        @(Get-ChildItem -LiteralPath $tmpDir -Filter 'site-check-*.yaml' -ErrorAction SilentlyContinue).Count | Should Be $before
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'uninstall: the install root is verified before anything is run or deleted' {
+    $here = $PSScriptRoot
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $base = Join-Path $env:TEMP ("d1-un-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $base = (Get-Item -LiteralPath $base).FullName
+
+    It 'a root that is a junction is refused: nothing behind it is run or deleted (real run, all remove switches)' {
+        $t = Join-Path $base 'target'
+        foreach ($d in 'bin', 'api', 'web', 'db', 'previous', 'config', 'secrets', 'data', 'templates', 'logs') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $t $d) }
+        Set-Content -LiteralPath (Join-Path $t 'bin\apihost.exe') -Value 'canary'
+        Set-Content -LiteralPath (Join-Path $t 'secrets\canary.txt') -Value 'canary'
+        $r = Join-Path $base 'rootlink'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $r, $t) -Fail
+        $o = & powershell.exe -NoProfile -File (Join-Path $here 'uninstall.ps1') -InstallRoot $r -RemoveProgramFiles -RemoveData -ConfirmRemoveData $r 2>&1 | Out-String
+        $LASTEXITCODE | Should Not Be 0
+        $o | Should Match 'junction'
+        $o | Should Match 'Nothing was changed'
+        foreach ($p in 'bin\apihost.exe', 'secrets\canary.txt', 'api', 'config', 'logs') { Test-Path -LiteralPath (Join-Path $t $p) | Should Be $true }
+        # the same in a preview
+        $o2 = & powershell.exe -NoProfile -File (Join-Path $here 'uninstall.ps1') -InstallRoot $r -RemoveProgramFiles -RemoveData -ConfirmRemoveData $r -WhatIf 2>&1 | Out-String
+        $o2 | Should Match 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $r)
+    }
+    It 'a folder above the root that is a junction is refused too' {
+        $t = Join-Path $base 'target2'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $t 'inst\bin')
+        Set-Content -LiteralPath (Join-Path $t 'inst\bin\canary.txt') -Value 'canary'
+        $l = Join-Path $base 'uplink'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $l, $t) -Fail
+        { Assert-InstallRootSafe (Join-Path $l 'inst') } | Should Throw 'junction'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $l)
+        Test-Path -LiteralPath (Join-Path $t 'inst\bin\canary.txt') | Should Be $true
+    }
+    It 'a normal layout (a real folder owned by a trusted account) passes the check' {
+        $r = Join-Path $base 'normal'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $r 'bin')
+        $script:ExtraTrust = @($me)     # the test account stands in for Administrators
+        try { { Assert-InstallRootSafe $r } | Should Not Throw } finally { $script:ExtraTrust = @() }
+        { Assert-InstallRootSafe (Join-Path $base 'does-not-exist-yet') } | Should Not Throw
+    }
+    It 'wording: an owner is shown as an account name with its SID, and as the bare SID when Windows cannot translate it' {
+        (ConvertTo-AccountName 'S-1-5-32-544') | Should Match 'Administrators \(S-1-5-32-544\)'
+        (ConvertTo-AccountName 'S-1-5-21-1-2-3-1001') | Should Be 'S-1-5-21-1-2-3-1001'
+        $s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')))
+        (@(Get-AclTrustProblems $s) -join ';') | Should Match 'owner is BUILTIN\\Users \(S-1-5-32-545\)'
+    }
+    It 'a folder that holds a link anywhere inside is not deleted; a clean one is' {
+        $t = Join-Path $base 'dl-target'
+        $null = New-Item -ItemType Directory -Force -Path $t
+        Set-Content -LiteralPath (Join-Path $t 'canary.txt') -Value 'canary'
+        $dirty = Join-Path $base 'dl-dirty'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $dirty 'a\b')
+        Set-Content -LiteralPath (Join-Path $dirty 'a\b\f.txt') -Value 'x'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $dirty 'a\b\lnk'), $t) -Fail
+        $clean = Join-Path $base 'dl-clean'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $clean 'x')
+        Set-Content -LiteralPath (Join-Path $clean 'x\f.txt') -Value 'x'
+        (Find-LinkInTree $dirty).Path | Should Match 'lnk$'
+        (Find-LinkInTree $dirty).Kind | Should Be 'link'
+        (Find-LinkInTree $clean) | Should Be $null
+        $script:RefusedFolders = @()
+        Remove-InstallFolder $dirty
+        Remove-InstallFolder $clean
+        Test-Path -LiteralPath (Join-Path $t 'canary.txt') | Should Be $true
+        Test-Path -LiteralPath $dirty | Should Be $true
+        Test-Path -LiteralPath $clean | Should Be $false
+        @($script:RefusedFolders).Count | Should Be 1
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $dirty 'a\b\lnk'))
+        $script:RefusedFolders = @()
+    }
+    It 'a folder this account cannot list is "not checked" in a non-elevated -WhatIf preview: not refused, exit-code neutral' {
+        if (Test-Elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $d = Join-Path $base 'priv1'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $d 'sub')
+        Set-Content -LiteralPath (Join-Path $d 'sub\f.txt') -Value 'x'
+        $null = Invoke-Native 'icacls.exe' @($d, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail
+        $script:RefusedFolders = @(); $script:UncheckedFolders = @()
+        $WhatIfPreference = $true
+        try { $out = Remove-InstallFolder $d 6>&1 | Out-String; $out = $out -replace "\s+", " " } finally { $WhatIfPreference = $false; $null = Invoke-Native 'icacls.exe' @($d, '/grant', "*${me}:(OI)(CI)F") }
+        $out | Should Match 'not checked for links'
+        $out | Should Not Match 'junction or link'
+        @($script:RefusedFolders).Count | Should Be 0
+        @($script:UncheckedFolders).Count | Should Be 1
+        Test-Path -LiteralPath $d | Should Be $true
+        $script:UncheckedFolders = @()
+    }
+    It 'a folder this account cannot list is refused in a real run, with the true reason (no access, not a link)' {
+        if (Test-Elevated) { Set-TestInconclusive 'needs a non-elevated session'; return }
+        $d = Join-Path $base 'priv2'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $d 'sub')
+        $null = Invoke-Native 'icacls.exe' @($d, '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F') -Fail
+        $script:RefusedFolders = @(); $script:UncheckedFolders = @()
+        try { $out = (Remove-InstallFolder $d 6>&1 | Out-String) -replace "\s+", " " } finally { $null = Invoke-Native 'icacls.exe' @($d, '/grant', "*${me}:(OI)(CI)F") }
+        $out | Should Match 'cannot check .* no access'
+        $out | Should Not Match 'junction or link'
+        @($script:RefusedFolders).Count | Should Be 1
+        Test-Path -LiteralPath $d | Should Be $true
+        $script:RefusedFolders = @()
+    }
+    It 'a folder inside the root that is a link is not deleted' {
+        $r = Join-Path $base 'inner'
+        $t = Join-Path $base 'inner-target'
+        $null = New-Item -ItemType Directory -Force -Path $r, $t
+        Set-Content -LiteralPath (Join-Path $t 'canary.txt') -Value 'canary'
+        $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', (Join-Path $r 'bin'), $t) -Fail
+        Test-IsLink (Join-Path $r 'bin') | Should Be $true
+        Test-IsLink $r | Should Be $false
+        Test-IsLink (Join-Path $r 'nothing') | Should Be $false
+        $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', (Join-Path $r 'bin'))
+    }
+    Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}

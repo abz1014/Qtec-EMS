@@ -4,7 +4,7 @@
  * (total kWh against total kvarh), never the plain mean of the periods. No cost.
  */
 import type { EnergyBucket, NodeEnergy, ReportModel, ReportParams } from '@qtech-ems/contracts';
-import { siteParts, toSiteIso } from '@qtech-ems/contracts';
+import { siteParts, toSiteIso, unallocatedExcludedNote } from '@qtech-ems/contracts';
 import {
   ReportError,
   throwIfAborted,
@@ -19,6 +19,7 @@ import {
   rangeText,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -99,7 +100,11 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       const threshold = pfThreshold(params.options);
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const site = snapshotForWindow(
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+        win.from,
+        win.to,
+      );
       const scope = resolveScope(site, params.sources);
       const query = (tagKey: string) =>
         abortable(signal, () =>
@@ -149,6 +154,10 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         });
       bins = trimTrailingEmpty(bins, (b) => b.kwh !== null);
 
+      // gaps over 7 days sit in no period: named next to the figures, not part of the power factor
+      const unalloc = active.devices
+        .filter((d) => d.tagKey === ENERGY_TAG && scope.deviceIds.includes(d.deviceId))
+        .reduce((a, d) => a + (d.unallocated ?? 0), 0);
       const withPf = bins.filter((b) => b.pf !== null);
       const avg = aggregatePowerFactor(bins);
       const lowest = withPf.reduce<(typeof bins)[number] | null>(
@@ -170,6 +179,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         ...(bins.length > 0 && withPf.length === 0
           ? ['No power factor can be worked out for this period.']
           : []),
+        ...(unalloc > 0 ? [`${unallocatedExcludedNote(unalloc, 'kWh', 'the power factor')}.`] : []),
         ...active.warnings,
         ...reactive.warnings,
       ];

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { toSiteIso } from '@qtech-ems/contracts';
+import { toSiteIso, unallocatedNote } from '@qtech-ems/contracts';
 import { PresetChart } from '@/design/charts/presets';
 import {
   NO_SOURCES,
@@ -98,6 +98,9 @@ export function PeriodCompareBody({ doc, period: preset, sources }: V2GadgetProp
         ariaLabel={`${doc.title}: ${model.currentLabel}${model.previousLabel ? ` against ${model.previousLabel}` : ''}`}
         data={chartData}
       />
+      {model.unallocated !== undefined && (
+        <div className="sum-kpi-note">{unallocatedNote(model.unallocated, model.unit)}</div>
+      )}
     </div>
   );
 }

@@ -41,6 +41,12 @@ type WorkerConfig struct {
 	// connection failures (default 1 s and 30 s).
 	BackoffMin time.Duration
 	BackoffMax time.Duration
+	// OfflineProbeInterval is how often a device that stopped answering is
+	// probed (one request, no retries). 0 or anything below Fast means every
+	// fast cycle, which is the behaviour before D-5. On a shared RS-485 line
+	// every probe of a dead meter holds the line for a whole timeout, so a
+	// larger value gives the healthy meters their time back.
+	OfflineProbeInterval time.Duration
 }
 
 func (c *WorkerConfig) setDefaults() {
@@ -201,10 +207,11 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 		w.sched.expedite(dev, time.Now())
 	}
 
-	// Next due time: an offline device is probed once per fast cycle.
+	// Next due time: an offline device is probed once per fast cycle (or once
+	// per OfflineProbeInterval when that is set longer).
 	aligned := t.slow()
 	if st.State() == quality.StateOffline && first {
-		interval, aligned = w.cfg.Fast, false
+		interval, aligned = max(w.cfg.Fast, w.cfg.OfflineProbeInterval), false
 	}
 	w.reschedule(t, at, interval, aligned)
 

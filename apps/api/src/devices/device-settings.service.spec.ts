@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { DeviceSettingsUpdateSchema } from '@qtech-ems/contracts';
 import {
   changeEntries,
@@ -53,6 +53,7 @@ describe('DeviceSettingsService', () => {
       ratedCurrentA: null,
       nominalVoltageV: null,
       ratedKva: null,
+      wiring: null,
       updatedAt: null,
       updatedBy: null,
     });
@@ -99,6 +100,56 @@ describe('DeviceSettingsService', () => {
       ratedCurrentA: 7,
       updatedBy: 'new',
       updatedAt: '2026-02-01T00:00:00.000Z',
+    });
+  });
+
+  it('wiring is stored as 3 or 4 and read back; a stored number that is neither reads as not set', async () => {
+    const a = await service.update('mtr-1', { wiring: 3 }, 'u1');
+    expect(repo.calls[0]).toEqual({ wiring: 3 });
+    expect(a.wiring).toBe(3);
+    const b = await service.update('mtr-1', { wiring: null }, 'u1');
+    expect(b.wiring).toBeNull();
+    const odd: DeviceSettingRecord[] = [
+      { deviceId: 'd', key: 'wiring', value: 5, updatedBy: null, updatedAt: new Date(2026, 0, 1) },
+    ];
+    expect(toDeviceSettings('d', odd).wiring).toBeNull();
+  });
+
+  describe('SQL Server (no wiring key)', () => {
+    class NoWiringRepo extends MemoryRepo {
+      override readonly supportsWiring = false;
+    }
+    let ms: NoWiringRepo;
+    let svc: DeviceSettingsService;
+    beforeEach(() => {
+      ms = new NoWiringRepo();
+      svc = new DeviceSettingsService(devices, ms);
+    });
+
+    it('a wiring number is a clear 400 and nothing is written, also in a mixed update', async () => {
+      await expect(svc.update('mtr-1', { wiring: 3 }, 'u1')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(svc.update('mtr-1', { ratedKva: 500, wiring: 4 }, 'u1')).rejects.toThrow(
+        /not available on SQL Server/,
+      );
+      expect(ms.calls).toEqual([]);
+    });
+    it('clearing wiring is ignored, so the other settings in the body still save', async () => {
+      const r = await svc.update('mtr-1', { ratedKva: 500, wiring: null }, 'u1');
+      expect(ms.calls).toEqual([{ rated_kva: 500 }]);
+      expect(r.ratedKva).toBe(500);
+      const only = await svc.update('mtr-1', { wiring: null }, 'u1');
+      expect(ms.calls).toHaveLength(1);
+      expect(only.ratedKva).toBe(500);
+    });
+    it('ratedKva alone works, and every answer says the wiring is not supported', async () => {
+      const r = await svc.update('mtr-1', { ratedKva: 250 }, 'u1');
+      expect(r).toMatchObject({ ratedKva: 250, wiringSupported: false });
+      expect(await svc.get('mtr-1')).toMatchObject({ wiringSupported: false });
+    });
+    it('PostgreSQL answers never carry the flag', async () => {
+      expect(await service.get('mtr-1')).not.toHaveProperty('wiringSupported');
     });
   });
 

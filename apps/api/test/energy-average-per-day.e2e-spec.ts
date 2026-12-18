@@ -11,11 +11,12 @@ const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
 /**
- * B-1: Energy Usage average per day on the real database. Every meter counts 60 Wh a minute (86.4 kWh a day) while
- * it reads, a reading every minute. Gaps are not tested: whether silent time counts is an owner decision (pending).
+ * B-1: Energy Usage average per production day on the real database (production day 06:00 to 06:00, owner answers 2
+ * and 2a). Every meter counts 60 Wh a minute (86.4 kWh a day) while it reads, a reading every minute. Estimated
+ * (gap) minutes count as data and are named (answer 2, I-4).
  *
  *  d-part   readings 00:00 to 11:59 on 3 Nov only. 719 one-minute steps = 719 min = 11.98 h = 0.4993 day
- *           ("0.5 of 3 days"); 719 x 60 Wh = 43.14 kWh; 43.14 / 0.4993 = 86.4 per day.
+ *           ("0.5 of 3 production days"); 719 x 60 Wh = 43.14 kWh; 43.14 / 0.4993 = 86.4 per day.
  *  d-h1/h2  one meter reads the first half of 20 Nov (00:00 to 11:59), the other the second half (12:00 to 23:59):
  *           719 + 719 = 1,438 min of different hours = 0.9986 day ("1 of 3 days"), energy 86.28 kWh, 86.4 per day;
  *           the largest-meter rule would give half a day (172 per day).
@@ -25,7 +26,7 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
   let app: NestFastifyApplication;
   let token = '';
   const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
-  const METERS = ['d-part', 'd-h1', 'd-h2', 'd-none'];
+  const METERS = ['d-part', 'd-h1', 'd-h2', 'd-none', 'd-gap'];
 
   /** `count` one-minute readings from `start` (site time), the counter rising 60 Wh a minute from `base`. */
   const readings = (dev: string, start: string, count: number, base: number): string =>
@@ -58,8 +59,16 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
         readings('d-part', T('03', '00:00'), 720, 1_000_000),
         readings('d-h1', T('20', '00:00'), 720, 4_000_000),
         readings('d-h2', T('20', '12:00'), 720, 5_000_000),
+        // d-gap: reads 08:00 to 11:59 on 10 Nov (240 min), silent for 2 h, reads 14:00 to 17:59 (240 min); the counter
+        // kept counting, so the 2 h gap is spread over its minutes and is estimated
+        readings('d-gap', T('10', '08:00'), 240, 7_000_000),
+        readings('d-gap', T('10', '14:00'), 240, 7_000_000 + 60 * 360),
       ];
       for (const sql of q) await pg.query(sql);
+      // gap energy is spread from the migration's own time on; this data is older, so move the start back (as gap-spread.e2e does)
+      await pg.query(
+        `UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2000-01-01+00'`,
+      );
       await pg.query(
         `SELECT ems_compute_energy('2026-10-30T00:00:00Z'::timestamptz, '2026-12-02T00:00:00Z'::timestamptz)`,
       );
@@ -153,7 +162,7 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
   };
   const kpi = (m: Kpis, start: string) => m.kpis.find((k) => k.label.startsWith(start))!;
 
-  it('a part day (12 h): 43.14 kWh over 0.4993 day = 86 per day, "data for 0.5 of 3 days"', async () => {
+  it('a part day (12 h): 43.14 kWh over 0.4993 day = 86 per day, "data for 0.5 of 3 production days"', async () => {
     const m = await preview(
       ['d-part'],
       'day',
@@ -162,9 +171,9 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     );
     expect(kpi(m, 'Total energy').value).toBe('43');
     expect(kpi(m, 'Average')).toMatchObject({
-      label: 'Average per day',
+      label: 'Average per production day',
       value: '86',
-      note: 'data for 0.5 of 3 days',
+      note: 'data for 0.5 of 3 production days',
     });
   });
 
@@ -176,10 +185,13 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       '2026-12-01T00:00:00+05:00',
     );
     // 719 min = 0.4993 day: "0.5 of 30 days"; 43.14 kWh / 0.4993 = 86 (the old figure divided by 20 buckets: 2)
-    expect(kpi(m, 'Average')).toMatchObject({ value: '86', note: 'data for 0.5 of 30 days' });
+    expect(kpi(m, 'Average')).toMatchObject({
+      value: '86',
+      note: 'data for 0.5 of 30 production days',
+    });
   });
 
-  it('two meters on different halves of one day: the hours are a union, 1 of 3 days (not half a day)', async () => {
+  it('two meters on different halves of one day: the hours are a union, 1 of 3 production days (not half a day)', async () => {
     const m = await preview(
       ['d-h1', 'd-h2'],
       'day',
@@ -188,7 +200,10 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     );
     // 86.28 kWh over 1,438 min = 0.9986 day = 86.4 per day
     expect(kpi(m, 'Total energy').value).toBe('86');
-    expect(kpi(m, 'Average')).toMatchObject({ value: '86', note: 'data for 1 of 3 days' });
+    expect(kpi(m, 'Average')).toMatchObject({
+      value: '86',
+      note: 'data for 1 of 3 production days',
+    });
   });
 
   it('a period with no readings has no total and a dash for the average and the highest day', async () => {
@@ -200,6 +215,22 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     );
     expect(kpi(m, 'Total energy').value).toBe('\u2014');
     expect(kpi(m, 'Average')).toMatchObject({ value: '\u2014', note: 'no data in this period' });
-    expect(kpi(m, 'Highest').value).toBe('\u2014');
+    expect(kpi(m, 'Highest').value).toBe('-');
+  });
+
+  it('estimated (gap) minutes count as data and are named', async () => {
+    const m = await preview(
+      ['d-gap'],
+      'day',
+      '2026-11-09T00:00:00+05:00',
+      '2026-11-12T00:00:00+05:00',
+    );
+    // 240 + 240 measured minutes plus the 2 h gap between them (estimated, 121 min with the step into it) = 601 min
+    // = 0.417 production day; 36.06 kWh / 0.417 = 86 per day (without the estimated time it would be 108)
+    expect(kpi(m, 'Total energy').value).toBe('36');
+    expect(kpi(m, 'Average')).toMatchObject({
+      value: '86',
+      note: 'data for 0.4 of 3 production days (includes 2 h 1 min estimated)',
+    });
   });
 });

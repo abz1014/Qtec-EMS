@@ -1,4 +1,11 @@
-import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import {
+  buildCoverage,
+  counterToKwh,
+  coverageNote,
+  unallocatedExcludedNote,
+  type ReportModel,
+  type ReportParams,
+} from '@qtech-ems/contracts';
 import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
   abortable,
@@ -9,6 +16,7 @@ import {
   reportWindow,
   round,
   sumScope,
+  snapshotForWindow,
   type ReportDataPorts,
 } from './report-scope';
 
@@ -21,7 +29,6 @@ export const toTonnes = (kwh: number, factorKgPerKwh: number): number =>
 
 /** Meters read at once. */
 const ENERGY_CONCURRENCY = 4;
-const UNIT_TO_KWH: Record<string, number> = { kWh: 1, Wh: 1 / 1000 };
 
 async function build(
   ports: ReportDataPorts,
@@ -31,7 +38,11 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = reportWindow(params, now);
-  const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  const snap = snapshotForWindow(
+    await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+    w.from,
+    w.to,
+  );
   const scope = sumScope(snap, params.sources);
   const notes = [...w.notes, ...scope.notes];
 
@@ -42,6 +53,7 @@ async function build(
   const kwh: (number | null)[] = w.buckets.map(() => null);
   const end = Math.min(w.to, now);
   let incomplete = false;
+  let unalloc = 0;
   if (scope.deviceIds.length > 0 && end > w.from) {
     const ids = scope.deviceIds;
     const results = await mapLimit(ids, ENERGY_CONCURRENCY, signal, (deviceId) =>
@@ -58,23 +70,40 @@ async function build(
         ),
       ),
     );
+    // B-2: a meter with no energy at all in the period is named next to the total (the report has no live link state)
+    // a meter retired before the period (a dated retirement) is out of scope, never listed as missing (OD-11)
+    const coverage = buildCoverage(
+      ids
+        // map first, filter after: `k` must stay the index of the id in `ids`, which is the order of `results`
+        .map((id, k) => ({
+          id,
+          name: snap.devices.find((d) => d.id === id)?.name ?? id,
+          hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
+        }))
+        .filter((m) => !snap.retiredBefore?.includes(m.id))
+        .map(({ name, hasData }) => ({ name, hasData })),
+    );
+    const covNote = coverageNote(coverage);
+    if (covNote) notes.push(`The total is partial: ${covNote}.`);
     for (const r of results) {
       for (const text of r.warnings) if (!notes.includes(text)) notes.push(text);
       const d = r.device;
       if (!d) continue;
-      const unit = UNIT_TO_KWH[d.unit ?? 'kWh'];
+      unalloc += d.unallocated ?? 0;
+      const unit = d.unit ?? 'kWh';
       for (const b of d.series) {
         const i = bucketIndex(w.buckets, Date.parse(b.ts));
         // The bucket that contains now is still filling; its gap is not a data problem.
         const bucketEnd = i >= 0 ? (w.buckets[i + 1] ?? w.to) : 0;
         if (!b.complete && bucketEnd <= now) incomplete = true;
         if (i < 0 || b.energy === null) continue;
-        const v = b.energyKwh ?? (unit === undefined ? null : Number(b.energy) * unit);
+        const v = b.energyKwh ?? counterToKwh(unit, Number(b.energy));
         if (v === null || !Number.isFinite(v)) continue;
         kwh[i] = (kwh[i] ?? 0) + v;
       }
     }
   }
+  if (unalloc > 0) notes.push(`${unallocatedExcludedNote(unalloc, 'kWh', 'CO2')}.`);
   if (incomplete)
     notes.push('Some periods have incomplete meter data; their energy may be understated.');
   if (scope.deviceIds.length === 0)

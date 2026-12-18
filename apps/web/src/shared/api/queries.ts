@@ -5,7 +5,17 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  SITE_TIMEZONE,
+  needsSubHourData,
+  productionDayAt,
+  todayLabel,
+  type CalendarRule,
+} from '@qtech-ems/contracts';
 import { ALARM_POLL_FALLBACK_MS, refreshQueries, useAlarmStore } from '@/shared/alarms';
+import { useActiveSite } from '@/shared/site';
 import { api } from './client';
 import type { Energy, EnergyGrain, NodeEnergy } from './types';
 
@@ -105,6 +115,12 @@ export function toEnergy(d: NodeEnergy): Energy {
       tagKey: x.tagKey,
       unit: x.unit,
       series: x.series,
+      // kWh only: an unallocated amount of a kvarh or kVAh counter is not a kWh figure
+      ...((x.unallocated ?? 0) > 0 &&
+      x.unit !== null &&
+      NODE_ENERGY_COUNTER_UNITS[x.unit]?.[1] === 'kWh'
+        ? { unallocatedKwh: x.unallocated }
+        : {}),
     })),
   };
 }
@@ -161,17 +177,65 @@ const siteIso = (ms: number) => {
 export interface TodayEnergy {
   kwh: number | null;
   complete: boolean;
+  /** kWh of gaps over 7 days that end today, kept out of the total; absent when none. */
+  unallocated?: number;
+}
+
+export const productionCalendarKey = (siteId: string | null) =>
+  ['production-calendar', siteId] as const;
+
+/** The active site's production calendar (F-1): the day start and shifts, effective-dated. */
+export function useProductionCalendar() {
+  const { siteId } = useActiveSite();
+  return useQuery({
+    queryKey: productionCalendarKey(siteId ?? null),
+    queryFn: ({ signal }) => api.productionCalendar(siteId as string, signal),
+    enabled: !!siteId,
+    staleTime: 60_000,
+    retry: false,
+  });
 }
 
 /**
- * Each enabled device's active energy for the current site day, from the same service as every
- * other energy figure. Undefined until loaded (callers fall back to /overview's own number).
+ * What the production day is cut with: the site's rules and zone once loaded, the built-in default (06:00, A/B/C,
+ * Asia/Karachi) while loading or when the calendar cannot be read. `settled` is false only while it is loading.
+ */
+export function useCalendarCut(): { rules: CalendarRule[]; timeZone: string; settled: boolean } {
+  const q = useProductionCalendar();
+  return {
+    rules: q.data?.rules ?? [DEFAULT_CALENDAR_RULE],
+    timeZone: q.data?.timeZone ?? SITE_TIMEZONE,
+    settled: !q.isLoading,
+  };
+}
+
+/** The day start ("06:00") of the running production day of the site. */
+export function useTodayDayStart(): string {
+  const cut = useCalendarCut();
+  return productionDayAt(cut.rules, cut.timeZone, Date.now()).dayStart;
+}
+
+/** "Today (since 06:00)": the label of the running production day, with the day start of the site. */
+export function useTodayLabel(): string {
+  return todayLabel(useTodayDayStart());
+}
+
+/**
+ * Each enabled device's active energy for the running production day (06:00 to 06:00 by default), from the same
+ * service as every other energy figure. Undefined until loaded (callers fall back to /overview's own number), and
+ * for a day that does not start on a whole hour (that needs 15-minute data, a later step).
  */
 export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
   const devices = useDevices();
+  const cut = useCalendarCut();
   const ids = (devices.data ?? []).filter((d) => d.enabled).map((d) => d.id);
-  const day = Math.floor((Date.now() + SITE_OFFSET_MS) / 86_400_000) * 86_400_000 - SITE_OFFSET_MS;
-  const q = useEnergyDevices(ids, day);
+  const day = productionDayAt(cut.rules, cut.timeZone, Date.now());
+  const q = useEnergyDevices(
+    ids,
+    day.start,
+    day.end,
+    cut.settled && !needsSubHourData(cut.rules, cut.timeZone, day.label),
+  );
   return q.data;
 }
 
@@ -182,26 +246,33 @@ export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
  */
 const selectTodayEnergy = (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
   new Map<string, TodayEnergy>(
-    d.devices.map((x) => [x.deviceId, { kwh: x.total, complete: x.complete }]),
+    d.devices.map((x) => [
+      x.deviceId,
+      {
+        kwh: x.total,
+        complete: x.complete,
+        ...((x.unallocated ?? 0) > 0 ? { unallocated: x.unallocated } : {}),
+      },
+    ]),
   );
 
-function useEnergyDevices(ids: string[], dayStart: number) {
+function useEnergyDevices(ids: string[], dayStart: number, dayEnd: number, ready: boolean) {
   const sorted = [...ids].sort();
   return useQuery({
-    queryKey: ['node-energy', 'today', sorted, dayStart] as const,
+    queryKey: ['node-energy', 'today', sorted, dayStart, dayEnd] as const,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {
           deviceId: sorted,
           tagKey: 'e_act_del',
           from: siteIso(dayStart),
-          to: siteIso(dayStart + 86_400_000),
+          to: siteIso(dayEnd),
           grain: 'day',
         },
         signal,
       ),
     select: selectTodayEnergy,
-    enabled: sorted.length > 0,
+    enabled: sorted.length > 0 && ready,
     refetchInterval: 60_000,
   });
 }

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { counterToKwh } from '@qtech-ems/contracts';
 import { EnergyQuery, Grain } from './dto';
 import { HistoryRepository, TagInfo } from './history.repository';
 
@@ -6,7 +7,7 @@ export interface EnergyPoint {
   ts: string;
   /** Interval energy in the tag unit; a decimal string so no precision is lost. */
   energy: string | null;
-  /** energy / 1000; only present when the tag unit is Wh. */
+  /** energy converted to kWh from the tag's own unit (Wh, kWh, MWh); absent for other units. */
   energyKwh?: number;
   nOk: number;
   nGap: number;
@@ -21,6 +22,8 @@ export interface EnergySeries {
   tagKey: string;
   unit: string | null;
   series: EnergyPoint[];
+  /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
+  unallocatedKwh?: number;
 }
 
 export interface EnergyDto {
@@ -59,6 +62,15 @@ export class EnergyService {
       q.to,
       q.grain,
     );
+    const unalloc = new Map(
+      (
+        await this.repo.unallocated(
+          tags.map((t) => t.id),
+          q.from,
+          q.to,
+        )
+      ).map((u) => [u.tag_id, Number(u.energy)] as const),
+    );
     const byTag = new Map<number, EnergyPoint[]>();
     for (const r of rows) {
       const point: EnergyPoint = {
@@ -81,10 +93,19 @@ export class EnergyService {
       to: q.to.toISOString(),
       tags: tags.map((t) => {
         const series = byTag.get(t.id) ?? [];
-        if (t.unit === 'Wh') {
-          for (const p of series) if (p.energy !== null) p.energyKwh = Number(p.energy) / 1000;
+        for (const p of series) {
+          const k = p.energy === null ? null : counterToKwh(t.unit, Number(p.energy));
+          if (k !== null) p.energyKwh = k;
         }
-        return { deviceId: t.device_id, tagKey: t.key, unit: t.unit, series };
+        const u = unalloc.get(t.id);
+        const uk = u === undefined ? null : counterToKwh(t.unit, u);
+        return {
+          deviceId: t.device_id,
+          tagKey: t.key,
+          unit: t.unit,
+          series,
+          ...(uk !== null && uk > 0 ? { unallocatedKwh: uk } : {}),
+        };
       }),
     };
   }

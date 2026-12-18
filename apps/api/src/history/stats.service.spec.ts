@@ -138,7 +138,10 @@ describe('StatsService.bucketMax batching', () => {
         is_counter: false,
       })),
     );
-    const history = { findTags: jest.fn(async () => tags) } as unknown as HistoryRepository;
+    const history = {
+      findTags: jest.fn(async () => tags),
+      listDevices: jest.fn(async () => []),
+    } as unknown as HistoryRepository;
     const sizes: number[] = [];
     const repo = {
       // one row per window and tag; the value encodes the window start so a wrong offset shows

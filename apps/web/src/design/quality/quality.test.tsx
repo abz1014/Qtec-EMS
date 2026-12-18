@@ -2,6 +2,9 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   DataHealthPill,
+  dataHealthText,
+  dataHealthStateWord,
+  noDataText,
   NoDataHatch,
   QualityPill,
   QualityValue,
@@ -84,6 +87,58 @@ describe('DataHealthPill / NoDataHatch', () => {
     const { container } = render(<DataHealthPill ratio={null} />);
     expect(screen.getByText('unknown')).toBeInTheDocument();
     expect(container.querySelector('svg[data-shape="nd"]')).not.toBeNull();
+  });
+  it('collecting shows "Collecting data", never 0% or a percentage', () => {
+    const { container } = render(<DataHealthPill ratio={null} collecting />);
+    expect(screen.getByText('Collecting data')).toBeInTheDocument();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(container.querySelector('svg[data-shape="nd"]')).not.toBeNull();
+  });
+  it('no data: "No data received since <time>", cause in the tooltip, never "communication lost"', () => {
+    const { container } = render(
+      <DataHealthPill
+        ratio={null}
+        noData={{ since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' }}
+      />,
+    );
+    expect(screen.getByText('No data received since 14:05')).toBeInTheDocument();
+    expect(container.textContent?.toLowerCase()).not.toContain('communication lost');
+    expect(
+      container.querySelector('[title*="Collector not connected (PC/network)"]'),
+    ).not.toBeNull();
+  });
+  it('a real percentage wins over a stale collecting flag', () => {
+    render(<DataHealthPill ratio={0.5} collecting />);
+    expect(screen.getByText('50%')).toBeInTheDocument();
+  });
+  it('dataHealthText covers collecting, percentage and unknown', () => {
+    expect(dataHealthText(null, true)).toBe('Collecting data');
+    expect(dataHealthStateWord(null, { collecting: true })).toBe('collecting data');
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    expect(dataHealthText(null, { noData: nd })).toBe('No data received since 14:05');
+    expect(dataHealthStateWord(null, { noData: nd })).toBe(
+      'no data, Collector not connected (PC/network)',
+    );
+    expect(
+      noDataText(
+        { since: '2026-12-17T09:05:00Z', message: '' },
+        Date.parse('2026-12-20T00:00:00Z'),
+      ),
+    ).toBe('No data received since 17 Dec, 14:05');
+    expect(noDataText({ since: 'bad', message: '' })).toBe('No data received');
+    // a working site that stopped has a lowered percentage, but "no data" is what the user must see
+    expect(dataHealthText(0.5, { noData: nd })).toBe('No data received since 14:05');
+    expect(dataHealthStateWord(0.5, { noData: nd })).toBe(
+      'no data, Collector not connected (PC/network)',
+    );
+    expect(dataHealthText(0.5, {})).toBe('50%');
+    expect(dataHealthStateWord(0.99)).toBe('good');
+    expect(dataHealthStateWord(0.9)).toBe('reduced');
+    expect(dataHealthStateWord(0.5)).toBe('low');
+    expect(dataHealthText(0.924)).toBe('92%');
+    expect(dataHealthText(0)).toBe('0%');
+    expect(dataHealthText(null)).toBe('unknown');
+    expect(dataHealthText(undefined, false)).toBe('unknown');
   });
   it('hatch has an accessible label', () => {
     render(<NoDataHatch />);

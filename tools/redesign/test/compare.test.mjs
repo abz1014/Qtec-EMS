@@ -86,18 +86,19 @@ test('evaluate applies 3 % masked / 8 % unmasked / box thresholds', () => {
   assert.deepEqual(DEFAULT_THRESHOLDS.boxTolerancePx, 4);
 });
 
-test('route map: 22 numbered routes, unique ids, hash and path agree', () => {
-  assert.equal(ROUTES.filter((r) => /^\d\d$/.test(r.id)).length, 22);
+test('route map: 19 numbered routes (15, 16 and 22 retired 2026-12-17), unique ids, hash and path agree', () => {
+  assert.equal(ROUTES.filter((r) => /^\d\d$/.test(r.id)).length, 19);
   assert.equal(new Set(ROUTES.map((r) => r.id)).size, ROUTES.length);
   for (const r of ROUTES) assert.equal(r.mockup, '#' + r.app, r.id);
 });
 
 test('routeUrl builds mockup hash urls and app history urls with the query', () => {
-  const r = selectRoutes(['22'])[0];
+  const r = { id: 't', name: 't', mockup: '#/trends/site-voltage?from=1&to=2', app: '/trends/site-voltage?from=1&to=2' };
   assert.match(routeUrl(r, 'http://x:1/', 'mockup'), /^http:\/\/x:1\/index\.html#\/trends\/site-voltage\?from=/);
   assert.match(routeUrl(r, 'http://x:1', 'app', 'fixture=mockup'), /^http:\/\/x:1\/trends\/site-voltage\?from=\d+&to=\d+&fixture=mockup$/);
   assert.equal(routeUrl(selectRoutes(['01'])[0], 'http://x:1', 'app', 'fixture=mockup'), 'http://x:1/dashboards/plant-energy/summary?fixture=mockup');
   assert.throws(() => selectRoutes(['nope']));
+  assert.throws(() => selectRoutes(['15']));
   assert.deepEqual(parseSize('1366x768'), { width: 1366, height: 768 });
 });
 

@@ -107,6 +107,7 @@ export const AUDIT_ACTIONS = [
   "alarm_unshelve",
   "alarm_purge",
   "device_settings_update",
+  "device_retirement_update",
   "security_settings_update",
   "audit_purge",
   "report_run",
@@ -114,6 +115,12 @@ export const AUDIT_ACTIONS = [
   "kpi_denominator_update",
   /** Tariff or weather location changed in Setup (system settings). */
   "tariff_update",
+  "tariff_version_create",
+  "tariff_version_update",
+  "tariff_version_delete",
+  "production_calendar_create",
+  "production_calendar_update",
+  "production_calendar_delete",
   "weather_location_update",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -171,11 +178,18 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   audit_export: "Audit log exported",
   audit_purge: "Audit log purged",
   device_settings_update: "Device settings updated",
+  device_retirement_update: "Meter retirement date updated",
   security_settings_update: "Security settings updated",
   report_run: "Report run",
   report_purge: "Report history purged",
   kpi_denominator_update: "KPI inputs updated",
   tariff_update: "Tariff updated",
+  tariff_version_create: "Tariff version added",
+  tariff_version_update: "Tariff version changed",
+  tariff_version_delete: "Tariff version deleted",
+  production_calendar_create: "Production calendar rule added",
+  production_calendar_update: "Production calendar rule changed",
+  production_calendar_delete: "Production calendar rule deleted",
   weather_location_update: "Weather location updated",
 };
 
@@ -228,7 +242,11 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
   {
     id: "hierarchy",
     label: "Hierarchy and devices",
-    actions: ["hierarchy.save", "device_settings_update"],
+    actions: [
+      "hierarchy.save",
+      "device_settings_update",
+      "device_retirement_update",
+    ],
   },
   {
     id: "library",
@@ -253,6 +271,12 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
       "security_settings_update",
       "kpi_denominator_update",
       "tariff_update",
+      "tariff_version_create",
+      "tariff_version_update",
+      "tariff_version_delete",
+      "production_calendar_create",
+      "production_calendar_update",
+      "production_calendar_delete",
       "weather_location_update",
       "audit_purge",
     ],

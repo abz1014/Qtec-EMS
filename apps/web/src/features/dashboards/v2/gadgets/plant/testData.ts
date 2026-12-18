@@ -1,4 +1,4 @@
-import { planNodeEnergy, type NodeEnergy } from '@qtech-ems/contracts';
+import { coverageFromIds, planNodeEnergy, type NodeEnergy } from '@qtech-ems/contracts';
 
 /** Test data of the plant gadgets: a hierarchy and the GET /energy/nodes answer the contracts planner gives for it. */
 export type N = {
@@ -52,6 +52,7 @@ export function nodeEnergy(
     (d) => (d in totals ? { total: totals[d]!, complete: true } : undefined),
     { retired },
   );
+  const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name ?? id;
   return {
     siteId: 'site',
     tagKey: 'e_act_del',
@@ -74,6 +75,8 @@ export function nodeEnergy(
         childrenTotal: a.childrenTotal,
         unmeteredTotal: a.unmeteredTotal,
         unmeteredPct: null,
+        coverage: coverageFromIds(a.coverage, nameOf),
+        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf),
       };
     }),
     devices: Object.keys(totals).map((id) => ({

@@ -7,6 +7,8 @@ export interface DeviceRecord {
   unit_id: number;
   connection: string;
   enabled: boolean;
+  /** Retirement date of a retired (disabled) device; null/absent = none known (C-4, OD-05). */
+  retired_at?: Date | null;
 }
 
 export interface TagRecord {
@@ -54,6 +56,12 @@ export interface EnergyRecord {
   complete: boolean;
 }
 
+/** Energy of gaps over 7 days (in the tag's counter unit), by the end reading of the gap (C-2, owner answer 172). */
+export interface UnallocatedRecord {
+  tag_id: number;
+  energy: string;
+}
+
 export interface EventRecord {
   id: string;
   /** UTC with microsecond precision, so (time, id) cursors are exact. */
@@ -77,6 +85,11 @@ export interface LatestRecord {
 }
 
 /** Per-device data-health aggregate over `sample_1m` for a time range. */
+export interface FirstSampleRecord {
+  device_id: string;
+  first_bucket: Date;
+}
+
 export interface DataHealthRecord {
   device_id: string;
   /** Count of (analog tag, minute) slots with n_good > 0. Minutes without a row are not counted. */
@@ -89,6 +102,24 @@ export interface DataHealthRecord {
 export interface AnalogTagCount {
   device_id: string;
   tags: number;
+  /** When the device was last turned on (device.enabled_at, migration 0022); null = not known (older devices). */
+  enabled_at?: Date | null;
+}
+
+/** The collector's sign of life (collector_heartbeat, migration 0022; plan item F-17). */
+export interface CollectorStatusRecord {
+  /** The database clock now: every time compared in the data-health rule is a database time. */
+  db_now: Date;
+  /** The collector's first ever start; null when it has never written a heartbeat. */
+  first_started_at: Date | null;
+  /** Seconds since its last beat, by the database clock; null when it has never written a heartbeat. */
+  beat_age_s: number | null;
+}
+
+/** The last minute with a good reading per device (analog tags only). */
+export interface LastGoodRecord {
+  device_id: string;
+  last_bucket: Date;
 }
 
 /**
@@ -111,6 +142,13 @@ export abstract class HistoryRepository {
     maxPoints: TrendQuery['maxPoints'],
   ): Promise<TrendRecord[]>;
   abstract energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]>;
+  /**
+   * Energy of gaps longer than 7 days whose end reading lies in [from, to), per tag: in no energy bucket (migration
+   * 0021, C-2). Engines without the table return nothing.
+   */
+  unallocated(_tagIds: number[], _from: Date, _to: Date): Promise<UnallocatedRecord[]> {
+    return Promise.resolve([]);
+  }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.
    * Restricted to one device when deviceId is given. Tags without a recent row are absent.
@@ -158,5 +196,38 @@ export abstract class HistoryRepository {
    *      AND s.bucket >= @from AND s.bucket < @to
    *    GROUP BY t.device_id;
    */
-  abstract dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]>;
+  abstract dataHealth(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    starts?: ReadonlyMap<string, Date>,
+  ): Promise<DataHealthRecord[]>;
+  /**
+   * Each device's first analog minute row strictly before `before` (any quality, so a meter that reports only bad
+   * readings still counts as collecting). Devices with no such row are absent. Data health clips its window to this.
+   *
+   * T-SQL equivalent:
+   *   SELECT t.device_id, MIN(s.bucket) AS first_bucket
+   *     FROM sample_1m AS s JOIN tag AS t ON t.id = s.tag_id
+   *    WHERE t.is_counter = 0 AND s.bucket < @before
+   *      AND t.device_id IN (SELECT value FROM STRING_SPLIT(@device_ids, ','))
+   *    GROUP BY t.device_id;
+   */
+  abstract firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]>;
+  /**
+   * Last minute with a good analog reading (n_good > 0) per device, before `before`. Devices with none are absent.
+   *
+   * T-SQL equivalent (not built): per tag `SELECT TOP 1 bucket FROM sample_1m WHERE tag_id = t.id AND n_good > 0
+   * AND bucket < @before ORDER BY bucket DESC` (CROSS APPLY), then MAX per device.
+   */
+  abstract lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]>;
+  /**
+   * The database clock and the collector's heartbeat (first_started_at and beat_age_s are null when the collector
+   * has never written one: no collector yet, or one older than migration 0022).
+   *
+   * T-SQL equivalent (not built: SQL Server is frozen at version 15):
+   *   SELECT SYSUTCDATETIME() AS db_now, h.first_started_at, DATEDIFF(second, h.beat_at, SYSUTCDATETIME()) AS beat_age_s
+   *     FROM (SELECT 1 AS one) x LEFT JOIN collector_heartbeat h ON 1 = 1;
+   */
+  abstract collectorStatus(): Promise<CollectorStatusRecord>;
 }

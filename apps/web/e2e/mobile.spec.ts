@@ -94,7 +94,7 @@ test.describe('390 px: no horizontal page overflow', () => {
   }
 });
 
-test('device tabs scroll inside their row and trend-builder checkboxes are 24 px at 390 px', async ({
+test('device tabs scroll inside their row and trend parameter checkboxes are 24 px at 390 px', async ({
   page,
 }) => {
   await page.goto('/diagrams/device/mtr-10');
@@ -107,8 +107,10 @@ test('device tabs scroll inside their row and trend-builder checkboxes are 24 px
     .evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
   expect(gadget.sw, 'device gadget clips nothing').toBeLessThanOrEqual(gadget.cw);
 
-  await page.goto('/trends/new');
-  const boxes = page.locator('.trends-mrow input[type="checkbox"]');
+  await page.goto('/trends/new?n=m02&fixture=mockup');
+  await page.getByRole('button', { name: '3 Chart' }).click();
+  await page.locator('.trx-group > summary').first().click();
+  const boxes = page.locator('.trx-tag input[type="checkbox"]');
   await expect(boxes.first()).toBeVisible();
   for (const box of await boxes.all()) {
     const r = (await box.boundingBox())!;

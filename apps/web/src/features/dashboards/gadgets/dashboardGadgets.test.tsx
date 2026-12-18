@@ -242,6 +242,63 @@ describe('buildFleetHealth', () => {
     expect(buildFleetHealth(devs, ov, health, ['zzz'], 3, now).healthPct).toBeNull();
     expect(buildFleetHealth(devs, ov, undefined, null, 3, now).healthPct).toBeNull();
   });
+  it('meters still collecting are left out of the scoped mean (not counted as 0 %)', () => {
+    const health = {
+      pct: 90,
+      devices: [
+        { id: 'a', pct: 90 },
+        { id: 'b', pct: null },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, health, ['a', 'b'], 3, now).healthPct).toBe(90);
+    const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
+    expect(
+      buildFleetHealth(
+        devs,
+        ov,
+        { pct: null, noData: nd, devices: [{ id: 'b', pct: null, noData: nd }] },
+        null,
+        3,
+        now,
+      ),
+    ).toMatchObject({ healthPct: null, healthCollecting: false, healthNoData: nd });
+    // a working site that stopped: the lowered percentage stays, and the node view agrees with the site view
+    const stopped = {
+      pct: 60,
+      noData: nd,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 60, noData: nd },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, stopped, null, 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    expect(buildFleetHealth(devs, ov, stopped, ['a'], 3, now)).toMatchObject({
+      healthPct: 60,
+      healthNoData: nd,
+    });
+    // only one of the two stopped: the site is not "no data", the node holding the stopped meter is
+    const one = {
+      pct: 80,
+      devices: [
+        { id: 'a', pct: 60, noData: nd },
+        { id: 'b', pct: 100 },
+      ],
+    };
+    expect(buildFleetHealth(devs, ov, one, null, 3, now).healthNoData).toBeNull();
+    expect(buildFleetHealth(devs, ov, one, ['a'], 3, now).healthNoData).toEqual(nd);
+    expect(buildFleetHealth(devs, ov, one, ['b'], 3, now).healthNoData).toBeNull();
+    const only = { pct: null, collecting: true, devices: [{ id: 'b', pct: null }] };
+    expect(buildFleetHealth(devs, ov, only, ['b'], 3, now)).toMatchObject({
+      healthPct: null,
+      healthCollecting: true,
+    });
+    expect(buildFleetHealth(devs, ov, only, null, 3, now)).toMatchObject({
+      healthCollecting: true,
+    });
+  });
   it('limits the offline list and says how many are hidden', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
       id: `x${i}`,
@@ -276,6 +333,15 @@ describe('toBalanceData', () => {
     },
     warnings: ['one interval incomplete'],
   };
+  it('B-2: carries the coverage so the tile can name the missing meter', () => {
+    const coverage = {
+      expected: 2,
+      withData: 1,
+      missing: [{ name: 'C', reason: 'no_data' as const }],
+    };
+    expect(toBalanceData({ ...bal, coverage }).coverage).toEqual(coverage);
+    expect(toBalanceData(bal).coverage).toBeNull();
+  });
   it('carries the summary, the quality and the warnings', () => {
     expect(toBalanceData(bal)).toMatchObject({
       residualPct: 10,
@@ -511,5 +577,50 @@ describe('energy_balance on a non-metered node', () => {
     renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 'tx' }] }));
     expect(await screen.findByText(/has no meter/)).toBeInTheDocument();
     expect(calls.some((u) => u.pathname.includes('energy-balance'))).toBe(false);
+  });
+});
+
+describe('B-2: energy_balance with a meter that has no data', () => {
+  it('shows the incomer and the sum of the meters with data, a dash difference and the note', async () => {
+    const h = testHierarchy();
+    stubApi({
+      '/hierarchy': () => h,
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [
+          { nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] },
+          { nodeId: 'c', name: 'Feeder C', kind: 'meter', deviceIds: ['c'] },
+        ],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'partial',
+        },
+        coverage: {
+          expected: 3,
+          withData: 2,
+          missing: [{ id: 'c', name: 'Feeder C', reason: 'communication_lost' }],
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(
+      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
+    ).toBeVisible();
+    expect(screen.getByText('100 kWh')).toBeInTheDocument();
+    expect(screen.getByText('60 kWh')).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/not available: a meter is missing/);
   });
 });

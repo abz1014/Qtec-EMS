@@ -79,7 +79,8 @@ export interface ScatterIticOpts extends BaseOpts {
   points?: { durationS: number; pct: number; name?: string; outside?: boolean }[];
 }
 export interface SankeyOpts extends BaseOpts {
-  nodes: { name: string }[];
+  /** `value` sets a node's own size when it is bigger than its links (echarts takes the larger of the two). */
+  nodes: { name: string; value?: number }[];
   links: { source: string; target: string; value: number }[];
   /** Node labels read `name value unit`. */
   valueLabels?: boolean;

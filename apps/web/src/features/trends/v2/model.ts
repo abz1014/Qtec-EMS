@@ -89,9 +89,15 @@ export function axisLabel(t: number, r: Pick<TrendRange, 'id' | 'from' | 'to'>):
   return fmtTime(t);
 }
 
-/** `maxPoints` for the batch call: minute detail on short windows, hourly points beyond six hours. */
-export const maxPointsFor = (from: number, to: number): number =>
-  to - from <= 6 * HOUR ? 600 : 100;
+/**
+ * `maxPoints` for the batch call. The API picks the finest resolution that fits: minute detail up to 6 hours (600
+ * points), then hourly points up to 8 days (so 24 h gives 24 and 7 d gives 168 hourly points, not daily ones), and
+ * daily points beyond that (30 days and a month would be 720 hourly points).
+ */
+export const maxPointsFor = (from: number, to: number): number => {
+  const span = to - from;
+  return span <= 6 * HOUR ? 600 : span <= 8 * DAY ? 200 : 100;
+};
 
 /* ---------- alarm link: /trends/<id>?from=<ms>&to=<ms>&mark=<setpoint> ---------- */
 
@@ -143,7 +149,7 @@ export function parseAlarmLink(search: string | URLSearchParams): AlarmLink {
 
 /* ---------- legacy v1 links: /trends/power and /trends/energy keep their query through the redirect ---------- */
 
-/** v1 `qty` value -> v2 builder quantity key (`QTY` in TrendBuilder). */
+/** v1 `qty` value -> v2 quantity key (`QTY` below). */
 export const LEGACY_QTY: Readonly<Record<string, string>> = {
   kw: 'kw',
   v: 'vln',

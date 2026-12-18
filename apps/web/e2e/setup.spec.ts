@@ -222,6 +222,7 @@ test.describe('v1 SetupLayout (?ui=v1)', () => {
       'Users',
       'Audit',
       'Tariff',
+      'Production day',
       'Weather',
     ]);
     await sub.getByRole('link', { name: 'Users' }).click();

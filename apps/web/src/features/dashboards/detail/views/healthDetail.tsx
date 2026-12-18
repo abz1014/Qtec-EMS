@@ -4,7 +4,7 @@ import { toSiteIso } from '@qtech-ems/contracts';
 import { Pill } from '@/design';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useDevices, useOverview } from '@/shared/api/queries';
+import { useDevices, useOverview, useTodayLabel } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo } from '@/shared/lib/time';
 import { NO_SOURCES, lifecycle } from '../../gadgets/data';
@@ -22,6 +22,7 @@ export function useHealthDetail(d: DetailCtx): DetailResult {
   const reduced = useReducedMotion();
   const devices = useDevices();
   const overview = useOverview({ refetchMs: 30_000 });
+  const todayText = useTodayLabel();
   const to = Math.min(period.now, period.current.to);
   const health = useQuery({
     queryKey: ['detail-health', toSiteIso(period.current.from), toSiteIso(to)] as const,
@@ -157,7 +158,7 @@ export function useHealthDetail(d: DetailCtx): DetailResult {
           { label: 'Meter' },
           { label: 'Status' },
           { label: 'Last seen' },
-          { label: 'Today (kWh)', numeric: true, digits: 1 },
+          { label: `${todayText} (kWh)`, numeric: true, digits: 1 },
           { label: 'Data health (%)', numeric: true, digits: 1 },
         ],
         rows: rows.map((r) => [r.name, r.status, r.lastSeen, r.todayKwh, r.healthPct]),

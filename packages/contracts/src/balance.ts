@@ -2,6 +2,7 @@
  * Energy balance of a hierarchy node (AD-A1): the node's total (incomer) meter versus the sum of its
  * children. Meter-agnostic: which meters feed which node is whatever the user configured.
  */
+import type { MeterCoverage } from "./coverage";
 import type { EnergyGrain } from "./energy";
 
 /** Default counter for the energy balance: active energy delivered (never `e_import`, which no template has). */
@@ -69,6 +70,12 @@ export interface EnergyBalance {
   children: BalanceSource[];
   series: BalanceBucket[];
   summary: BalanceSummary;
+  /**
+   * The meters behind the balance (incomer and every measured child) and which have no data in the period;
+   * null when none is measured (B-2). When any is missing the residual is not computed (a dash), because a
+   * missing child counts as 0 and would inflate it.
+   */
+  coverage?: MeterCoverage | null;
   /** Human readable data problems (missing tag, unsupported unit, no incomer). */
   warnings: string[];
 }

@@ -1,4 +1,13 @@
-import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
+import {
+  GAP_MDI_NOTE,
+  GAP_OVER_24H_WARNING,
+  GAP_WARNING_MINUTES,
+  NODE_ENERGY_COUNTER_UNITS,
+  estimatedEnergyNote,
+  gapStats,
+  meterHoursOf,
+  type NodeEnergyDevice,
+} from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket, EnergyGrain } from '@/shared/api/types';
 import { fmtKwh, type Formatted } from '@/shared/lib/format';
 
@@ -193,6 +202,10 @@ export interface Cell {
   /** Bucket is incomplete (missing minutes, gap or reset). */
   partial: boolean;
   gap: boolean;
+  /** Estimated (gap) minutes in the bucket (the bucket's nGap). */
+  gapMinutes: number;
+  /** The bucket is part of a run of estimated buckets longer than 24 hours. */
+  longGap: boolean;
   reset: boolean;
   minutes: number;
   expectedMinutes: number;
@@ -218,6 +231,10 @@ export interface MeterTotal {
   share: number | null;
   partialBuckets: number;
   gapBuckets: number;
+  /** Estimated minutes in the shown period (sum of the bucket nGap). */
+  gapMinutes: number;
+  /** Longest run of estimated buckets, in minutes. */
+  longestGapMinutes: number;
   resetBuckets: number;
   missingBuckets: number;
   peak: { ts: number; value: number } | null;
@@ -230,10 +247,11 @@ export interface EnergyModel {
   meters: MeterTotal[];
   total: number | null;
   peak: { ts: number; value: number; label: string } | null;
-  avgPerDay: number | null;
-  daysWithData: number;
   partialBuckets: number;
   flaggedBuckets: number;
+  /** Most estimated minutes any meter has in the shown period, and its longest run (24 h warning). */
+  gapMinutes: number;
+  longestGapMinutes: number;
 }
 
 /**
@@ -250,10 +268,19 @@ export function bucketKwh(b: EnergyBucket, unit: string | null): number | null {
   return null;
 }
 
+/** One meter's hour-grain energy as the cells the average counts (`meterHoursOf` of the contracts, in kWh). */
+export const hoursOfMeter = (
+  devices: readonly NodeEnergyDevice[],
+  deviceId: string,
+  tagKey: string,
+) => meterHoursOf(devices, deviceId, tagKey, bucketKwh);
+
 const emptyCell = (): Cell => ({
   value: null,
   partial: false,
   gap: false,
+  gapMinutes: 0,
+  longGap: false,
   reset: false,
   minutes: 0,
   expectedMinutes: 0,
@@ -307,6 +334,8 @@ export function buildEnergyModel(
         value,
         partial: !b.complete,
         gap: b.nGap > 0,
+        gapMinutes: b.nGap,
+        longGap: false,
         reset: b.nReset > 0,
         minutes: b.minutes,
         expectedMinutes: b.expectedMinutes,
@@ -349,6 +378,21 @@ export function buildEnergyModel(
     }
   }
 
+  // estimated minutes and the 24 h warning, per meter over the shown rows
+  const gapByMeter = new Map<string, ReturnType<typeof gapStats>>();
+  for (const mt of meters) {
+    const st = gapStats(
+      rows.map((r) => ({
+        gapMinutes: r.cells[mt.id]!.gapMinutes,
+        expectedMinutes: r.cells[mt.id]!.expectedMinutes,
+      })),
+    );
+    gapByMeter.set(mt.id, st);
+    rows.forEach((r, i) => {
+      if (st.inLong[i]) r.cells[mt.id]!.longGap = true;
+    });
+  }
+
   // totals
   const grand = rows.reduce<number | null>(
     (a, r) => (r.total === null ? a : (a ?? 0) + r.total),
@@ -381,6 +425,8 @@ export function buildEnergyModel(
       share: total !== null && grand !== null && grand > 0 ? (total / grand) * 100 : null,
       partialBuckets,
       gapBuckets,
+      gapMinutes: gapByMeter.get(mt.id)!.total,
+      longestGapMinutes: gapByMeter.get(mt.id)!.longest,
       resetBuckets,
       missingBuckets,
       peak,
@@ -393,7 +439,6 @@ export function buildEnergyModel(
       peak = { ts: r.ts, value: r.total, label: r.longLabel };
   }
 
-  const days = new Set(rows.filter((r) => r.total !== null).map((r) => startOfSiteDay(r.ts)));
   return {
     grain,
     metric,
@@ -401,16 +446,18 @@ export function buildEnergyModel(
     meters: meterTotals,
     total: grand,
     peak,
-    avgPerDay: grand !== null && days.size > 0 ? grand / days.size : null,
-    daysWithData: days.size,
     partialBuckets: rows.filter((r) => r.partial).length,
     flaggedBuckets: rows.filter((r) => r.gap || r.reset).length,
+    gapMinutes: Math.max(0, ...meterTotals.map((m) => m.gapMinutes)),
+    longestGapMinutes: Math.max(0, ...meterTotals.map((m) => m.longestGapMinutes)),
   };
 }
 
 /** Plain-language note for a cell/bucket, used by tooltips and the table. */
 export function flagNotes(c: {
   gap: boolean;
+  gapMinutes?: number;
+  longGap?: boolean;
   reset: boolean;
   partial: boolean;
   minutes: number;
@@ -421,7 +468,13 @@ export function flagNotes(c: {
     out.push(
       'Meter counter reset in this period. The reset is excluded from the total, not counted as a spike.',
     );
-  if (c.gap) out.push('Communication gap in this period. Energy during the gap is not estimated.');
+  if (c.gap) {
+    out.push(
+      `Communication gap in this period. ${estimatedEnergyNote(c.gapMinutes ?? 0)}. ${GAP_MDI_NOTE}${
+        c.longGap || (c.gapMinutes ?? 0) > GAP_WARNING_MINUTES ? `. ${GAP_OVER_24H_WARNING}` : ''
+      }.`,
+    );
+  }
   if (c.partial && !c.gap && !c.reset)
     out.push(`Partial: ${c.minutes} of ${c.expectedMinutes} minutes reported.`);
   return out;

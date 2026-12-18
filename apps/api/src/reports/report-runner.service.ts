@@ -81,7 +81,7 @@ export interface ReportRunnerDeps {
   audit: ReportAuditPort;
   registry: ReportRegistry;
   ports: ReportPorts;
-  /** Renderers by format; csv by default. B5.1b adds pdf and xlsx. A missing format fails the run. */
+  /** Renderers by format; csv by default (the report service passes csv, pdf and xlsx). A missing format fails the run. */
   renderers?: Partial<Record<ReportFormat, ReportRenderer>>;
   timeoutMs?: number;
   /** Test hook; defaults to `setImmediate`. */

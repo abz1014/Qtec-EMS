@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { Pill, QualityValue, type ShapeKind } from '@/design';
-import { useDataHealth, useDevices, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import {
+  useDataHealth,
+  useDevices,
+  useTodayEnergy,
+  useTodayLabel,
+  withTodayEnergy,
+} from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
 import { meterStateOf } from '@/shared/live/meterState';
@@ -27,6 +33,8 @@ export interface DeviceStatusData {
   rows: StatusRow[];
   hiddenRows: number;
   onlineCount: number;
+  /** "Today (since 06:00)": the label of the energy column (the production day of the site). */
+  todayLabel?: string;
 }
 
 /** Pure: join the device list, the overview snapshot and per-device data health. */
@@ -39,13 +47,13 @@ export function buildDeviceStatus(
     today_kwh: number | null;
     today_complete: boolean;
   }>,
-  health: Array<{ id: string; pct: number }>,
+  health: Array<{ id: string; pct: number | null }>,
   deviceIds: string[] | null,
   maxRows: number,
   now: Date,
 ): DeviceStatusData {
   const ov = new Map(overview.map((o) => [o.id, o]));
-  const hp = new Map(health.map((h) => [h.id, h.pct]));
+  const hp = new Map(health.filter((h) => h.pct !== null).map((h) => [h.id, h.pct as number]));
   const all = devices
     .filter((d) => d.enabled && (deviceIds === null || deviceIds.includes(d.id)))
     .map<StatusRow>((d) => {
@@ -81,6 +89,7 @@ function useDeviceStatus(
   const overview = useLiveOverview(30_000);
   const health = useDataHealth();
   const today = useTodayEnergy();
+  const todayText = useTodayLabel();
   // data health is a nicety: its failure leaves the column empty instead of failing the gadget
   const state = lifecycle([devices, overview]);
   if (state) return state;
@@ -93,7 +102,10 @@ function useDeviceStatus(
     new Date(ctx.period.now),
   );
   if (d.rows.length === 0) return { state: 'empty', reason: NO_SOURCES };
-  return { state: 'ready', data: { ...d, total: d.rows.length + d.hiddenRows } };
+  return {
+    state: 'ready',
+    data: { ...d, total: d.rows.length + d.hiddenRows, todayLabel: todayText },
+  };
 }
 
 function View({
@@ -111,7 +123,7 @@ function View({
             <th scope="col">Status</th>
             <th scope="col">Last seen</th>
             <th scope="col" className="num">
-              Today
+              {data.todayLabel ?? 'Today'}
             </th>
             <th scope="col" className="num">
               Data 24 h
@@ -174,7 +186,13 @@ export const deviceStatusGadget = defineGadget<DeviceStatusData & { total: numbe
   View,
   unit: () => null,
   toCsv: (d) => ({
-    header: ['Device', 'Status', 'Last seen', 'Today (kWh)', 'Data health 24 h (%)'],
+    header: [
+      'Device',
+      'Status',
+      'Last seen',
+      `${d.todayLabel ?? 'Today'} (kWh)`,
+      'Data health 24 h (%)',
+    ],
     rows: d.rows.map((r) => [r.name, r.status, r.lastSeen, r.todayKwh, r.healthPct]),
   }),
 });

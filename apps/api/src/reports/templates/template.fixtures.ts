@@ -4,6 +4,7 @@
  * Not used at runtime.
  */
 import {
+  DEFAULT_CALENDAR_RULE,
   planNodeEnergy,
   type CostResponse,
   type DeviceAmount,
@@ -127,14 +128,15 @@ export function dayBucket(dayStart: number, v: DayValue): EnergyBucket {
     };
   const wh = typeof v === 'number' ? v : v.wh;
   const partial = typeof v !== 'number';
-  const covered = partial ? expected - 60 : expected;
+  // Since migration 0021 the minutes of a gap are spread and counted: `minutes` holds them, `nGap` names them.
+  const measured = partial ? expected - 60 : expected;
   return {
     ts,
     energy: String(wh),
-    nOk: covered,
+    nOk: measured,
     nGap: partial ? 60 : 0,
     nReset: 0,
-    minutes: covered,
+    minutes: expected,
     expectedMinutes: expected,
     complete: !partial,
   };
@@ -288,7 +290,7 @@ export function snapshotOf(h: HierarchyResponse): HierarchySnapshot {
 
 /**
  * An hour-grain answer made from a day-grain one: each day's covered minutes become consecutive whole hours from its
- * start (the energy spread evenly). A day without energy gives no hours. Test helper for `deviceEnergy`.
+ * start (the energy spread evenly, the estimated minutes in the first hours). A day without energy gives no hours. Test helper for `deviceEnergy`.
  */
 export function hourlyOf(e: NodeEnergy): NodeEnergy {
   return {
@@ -301,15 +303,17 @@ export function hourlyOf(e: NodeEnergy): NodeEnergy {
         const hours = Math.ceil(b.minutes / 60);
         return Array.from({ length: hours }, (_v, h) => {
           const minutes = Math.min(60, b.minutes - 60 * h);
+          // the estimated (gap) minutes of the day sit in its first hours
+          const gap = Math.max(0, Math.min(minutes, b.nGap - 60 * h));
           return {
             ts: new Date(Date.parse(b.ts) + h * 3_600_000).toISOString(),
             energy: String((Number(b.energy) * minutes) / b.minutes),
-            nOk: minutes,
-            nGap: 0,
+            nOk: minutes - gap,
+            nGap: gap,
             nReset: 0,
             minutes,
             expectedMinutes: 60,
-            complete: true,
+            complete: gap === 0,
           };
         });
       }),
@@ -341,6 +345,8 @@ export function fakePorts(o: FakePortsOpts = {}): FakePorts {
         warnings: [],
       });
     },
+    productionCalendar: () =>
+      Promise.resolve({ rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' }),
     availability: unexpected('availability'),
     liveStatus: unexpected('liveStatus'),
     alarmPage: unexpected('alarmPage'),

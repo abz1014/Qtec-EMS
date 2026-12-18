@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useOverview } from '@/shared/api/queries';
 import type { Overview } from '@/shared/api/types';
 import { buildRows, mergeLiveOverview, type MeterRow } from './meterRows';
-import type { MeterState } from './meterState';
-import { useLiveStore } from './store';
+import { meterHealthOf, type MeterHealth, type MeterState } from './meterState';
+import { useLiveStore, type LiveDevice } from './store';
 
 /** Rows for every meter, with the shared state. Re-evaluates on live updates and overview refetches. */
 export function useMeterRows(refetchMs?: number | false): MeterRow[] | null {
@@ -33,4 +33,43 @@ export function useLiveOverview(refetchMs?: number | false) {
     [query.data, live],
   );
   return { ...query, data };
+}
+
+/** Newest reading time per meter (epoch ms): the overview's last good sample or a newer live value. */
+export function newestReadingMs(
+  lastSeen: string | null | undefined,
+  live: LiveDevice | undefined,
+): number | null {
+  let best = lastSeen ? Date.parse(lastSeen) : NaN;
+  if (!Number.isFinite(best)) best = -Infinity;
+  if (live?.online) {
+    for (const v of Object.values(live.values)) {
+      const t = Date.parse(v.t);
+      if (Number.isFinite(t) && t > best) best = t;
+    }
+  }
+  return Number.isFinite(best) ? best : null;
+}
+
+/**
+ * Health (online / stale / offline) of every meter by device id, `null` until the overview has loaded.
+ * Re-evaluated every 15 s so a meter that goes quiet turns stale without a reload.
+ */
+export function useMeterHealth(): Map<string, MeterHealth> | null {
+  const overview = useOverview();
+  const live = useLiveStore((s) => s.devices);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, []);
+  return useMemo(() => {
+    if (!overview.data) return null;
+    return new Map(
+      overview.data.devices.map((d) => [
+        d.id,
+        meterHealthOf(newestReadingMs(d.last_seen, live[d.id]), now),
+      ]),
+    );
+  }, [overview.data, live, now]);
 }

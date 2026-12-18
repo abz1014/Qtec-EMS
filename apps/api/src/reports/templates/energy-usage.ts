@@ -13,12 +13,12 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
-  averagePerDay,
-  bucketCapMinutes,
-  coveredMinutesByBucket,
-  dataMinutesPerBucket,
+  averageBasis,
+  meterHoursOf,
+  savedAverageFigure,
   siteParts,
   toSiteIso,
+  type CalendarCut,
   type EnergyBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
@@ -27,6 +27,10 @@ import {
   type ReportParams,
   type ReportRollup,
   type ReportSource,
+  counterToK,
+  estimatedEnergyLines,
+  unallocatedNote,
+  gapStatsOfMeters,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -45,6 +49,7 @@ import {
   rangeText,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   rollupLabel,
   round,
   scopeSourcesText,
@@ -60,22 +65,12 @@ const sumOrNull = (xs: (number | null)[]): number | null => {
   return some.length ? some.reduce((a, b) => a + b, 0) : null;
 };
 
-/** Bucket value in kWh or kvarh from the counter's own unit; null when unusable (never 0). */
-const UNIT_DIVISOR: Record<string, number> = {
-  Wh: 1000,
-  kWh: 1,
-  VARh: 1000,
-  kVARh: 1,
-  varh: 1000,
-  kvarh: 1,
-  VAh: 1000,
-  kVAh: 1,
-};
+/** Bucket value in kWh, kvarh or kVAh from the counter's own unit; null when unusable (never 0). */
 export function bucketValue(b: EnergyBucket, rawUnit: string | null): number | null {
-  const div = rawUnit === null ? undefined : UNIT_DIVISOR[rawUnit];
-  if (b.energy !== null && b.energy !== undefined && div !== undefined) {
+  if (b.energy !== null && b.energy !== undefined) {
     const n = Number(b.energy);
-    if (Number.isFinite(n)) return n / div;
+    const k = Number.isFinite(n) ? counterToK(rawUnit, n) : null;
+    if (k !== null) return k;
   }
   if (typeof b.energyKwh === 'number' && Number.isFinite(b.energyKwh)) return b.energyKwh;
   return null;
@@ -91,6 +86,8 @@ export const ENERGY_TAG = 'e_act_del';
 export type CostTile =
   | { state: 'value'; total: number; note: string }
   | { state: 'unset' }
+  /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
+  | { state: 'notCounted' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
   /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
@@ -102,6 +99,8 @@ export interface EnergyUsageInput {
   data: NodeEnergy;
   /** Hour-grain energy of the selected meters (day and month reports); the data hours come from it. */
   hourly?: NodeEnergyDevice[];
+  /** The site's production calendar: how the days and months of the average are cut. */
+  cut: CalendarCut;
   from: number;
   to: number;
   rollup: ReportRollup;
@@ -129,21 +128,40 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
     partial: boolean;
     gap: boolean;
     reset: boolean;
-    minutes: number;
-    expectedMinutes: number;
+    /** Estimated (gap) minutes of the bucket and the minutes it is expected to cover (see `gapStats`). */
+    gapMin: number;
+    expMin: number;
+    /** After the meter's retirement date: not part of this meter's scope, so never "no data". */
+    out: boolean;
   };
   const series = new Map<string, Map<number, { b: EnergyBucket; unit: string | null }>>();
+  const cutAt = new Map<string, number>();
   for (const d of data.devices) {
     if (d.tagKey !== ENERGY_TAG) continue;
     const m = series.get(d.deviceId) ?? new Map();
     for (const b of d.series) m.set(Date.parse(b.ts), { b, unit: d.unit });
     series.set(d.deviceId, m);
+    if (d.countedUntil) cutAt.set(d.deviceId, Date.parse(d.countedUntil));
   }
   const rows = i.buckets
     .map((ts) => {
       const cells = new Map<string, Cell>();
       for (const id of deviceIds) {
         const hit = series.get(id)?.get(ts);
+        const until = cutAt.get(id);
+        if (!hit && until !== undefined && ts >= until) {
+          // after the retirement date: out of this meter's scope (not "no data")
+          cells.set(id, {
+            value: null,
+            partial: false,
+            gap: false,
+            reset: false,
+            gapMin: 0,
+            expMin: 0,
+            out: true,
+          });
+          continue;
+        }
         cells.set(
           id,
           hit
@@ -152,16 +170,18 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
                 partial: !hit.b.complete,
                 gap: hit.b.nGap > 0,
                 reset: hit.b.nReset > 0,
-                minutes: hit.b.minutes,
-                expectedMinutes: hit.b.expectedMinutes,
+                gapMin: hit.b.nGap,
+                expMin: hit.b.expectedMinutes,
+                out: false,
               }
             : {
                 value: null,
                 partial: false,
                 gap: false,
                 reset: false,
-                minutes: 0,
-                expectedMinutes: 0,
+                gapMin: 0,
+                expMin: 0,
+                out: false,
               },
         );
       }
@@ -173,29 +193,18 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
   const nodeById = new Map(data.nodes.map((n) => [n.nodeId, n]));
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
-  // Minutes with data per bucket. Gap time is NOT counted as data for now (countsGapMinutes is false, pending the owner; see energyAverage.ts).
-  const hourSource = rollup === 'hour' ? data.devices : i.hourly;
-  const rowStarts = rows.map((r) => r.ts);
-  const dataMinutes = hourSource
-    ? coveredMinutesByBucket(
-        deviceIds.map((id) => {
-          const m = new Map<number, { value: number | null; minutes: number }>();
-          for (const d of hourSource)
-            if (d.deviceId === id && d.tagKey === ENERGY_TAG)
-              for (const b of d.series)
-                m.set(Date.parse(b.ts), { value: bucketValue(b, d.unit), minutes: b.minutes });
-          return m;
-        }),
-        rowStarts,
-        i.from,
-        i.to,
-        i.now,
-      )
-    : dataMinutesPerBucket(
-        deviceIds.map((d) => rows.map((r) => r.cells.get(d)!)),
-        bucketCapMinutes(rowStarts, i.from, i.to, i.now),
-      );
-  const buckets = rows.map((r, k) => {
+  // The time with data the average divides by: the hour-grain energy of the selected meters, one calculation for
+  // the screen, the files and the Energy page (energyAverage.ts).
+  const hourSource = rollup === 'hour' ? data.devices : (i.hourly ?? []);
+  const average = averageBasis({
+    unit: rollup,
+    meters: deviceIds.map((id) => meterHoursOf(hourSource, id, ENERGY_TAG, bucketValue)),
+    from: i.from,
+    to: i.to,
+    now: i.now,
+    cut: i.cut,
+  });
+  const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {
       let v: number | null = null;
@@ -209,7 +218,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       }
       return v === null ? null : round(v, 3);
     });
-    return { ts: toSiteIso(r.ts), values, flags, dataMinutes: dataMinutes[k]! };
+    return { ts: toSiteIso(r.ts), values, flags };
   });
 
   const reportSources: ReportSource[] = sources.map((s) => {
@@ -229,16 +238,29 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       total = present.length ? present.reduce((a, d) => a + (d!.total as number), 0) : null;
       complete = ds.length > 0 && ds.every((d) => d!.complete);
     }
+    // gaps over 7 days (in no bucket): the node's own amount, else the sum of its meters
+    const unalloc = node
+      ? (node.unallocated ?? 0)
+      : s.deviceIds.reduce((a, d) => a + (devById.get(d)?.unallocated ?? 0), 0);
     let partial = 0;
     let gap = 0;
     let reset = 0;
     let missing = 0;
+    const gapSt = gapStatsOfMeters(
+      rows.map((r) =>
+        s.deviceIds
+          .map((d) => r.cells.get(d))
+          .filter((c) => !!c)
+          .map((c) => ({ gapMinutes: c!.gapMin, expectedMinutes: c!.expMin })),
+      ),
+    );
     for (const r of rows) {
       const cells = s.deviceIds.map((d) => r.cells.get(d)).filter((c) => !!c);
       if (cells.some((c) => c!.partial)) partial++;
       if (cells.some((c) => c!.gap)) gap++;
       if (cells.some((c) => c!.reset)) reset++;
-      if (r.ts <= i.now && cells.length > 0 && cells.every((c) => c!.value === null)) missing++;
+      const inScope = cells.filter((c) => !c!.out);
+      if (r.ts <= i.now && inScope.length > 0 && inScope.every((c) => c!.value === null)) missing++;
     }
     return {
       id: s.selectionId,
@@ -249,6 +271,8 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
       complete,
       partialBuckets: partial,
       gapBuckets: gap,
+      ...(gapSt.total > 0 ? { gapMinutes: gapSt.total, longestGapMinutes: gapSt.longest } : {}),
+      ...(unalloc > 0 ? { unallocated: round(unalloc, 3) } : {}),
       resetBuckets: reset,
       missingBuckets: missing,
     };
@@ -275,6 +299,7 @@ export function buildEnergyDoc(i: EnergyUsageInput): EnergyUsageReportDoc {
     ...(i.factor ? { emissionFactorKgPerKwh: i.factor } : {}),
     sources: reportSources,
     buckets,
+    average,
     notes: [],
   };
   doc.notes = i.includeQuality ? qualityNotes(doc, sources, data) : [];
@@ -296,22 +321,25 @@ function qualityNotes(
           ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
           : `${s.label}: no meters below it, so it has no data.`,
       );
-    else if (s.total === null) out.push(`${s.label}: no readings in this period.`);
+    else if (s.total === null && !sources[k]?.retiredBeforeWindow)
+      out.push(`${s.label}: no readings in this period.`);
     const bits: string[] = [];
     if (s.resetBuckets > 0)
       bits.push(
         `${plural(s.resetBuckets, unit)} with a counter reset (the reset is excluded, not counted as a spike)`,
       );
-    if (s.gapBuckets > 0)
-      bits.push(
-        `${plural(s.gapBuckets, unit)} with a communication gap (energy during the gap is not estimated)`,
-      );
     const onlyPartial = Math.max(0, s.partialBuckets - s.gapBuckets - s.resetBuckets);
     if (onlyPartial > 0) bits.push(`${plural(onlyPartial, unit)} only partly reported`);
     if (s.missingBuckets > 0) bits.push(`${plural(s.missingBuckets, unit)} with no data`);
     if (bits.length) out.push(`${s.label}: ${bits.join('; ')}.`);
+    for (const line of estimatedEnergyLines({ ...s, unit: doc.unit }))
+      out.push(`${s.label}: ${line}`);
     if (sources[k] && sources[k]!.retiredDeviceIds.length > 0)
-      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
+      out.push(
+        sources[k]!.retiredBeforeWindow
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: retired meter, showing its own history (not counted in any total).`,
+      );
   });
   const seen = new Set<string>();
   let shared = false;
@@ -347,28 +375,29 @@ export function energyModelOf(
   while (bins.length > 0 && bins[bins.length - 1]!.v === null) bins = bins.slice(0, -1);
 
   const total = sumOrNull(doc.sources.map((s) => s.total));
+  const unalloc = doc.sources.reduce((a, s) => a + (s.unallocated ?? 0), 0);
   const peak = bins.reduce<{ label: string; v: number } | null>(
     (m, x) => (x.v !== null && (m === null || x.v > m.v) ? { label: x.label, v: x.v } : m),
     null,
   );
-  const avg = averagePerDay(doc, total);
+  // The average is the one calculation of `energyAverage.ts`; a document saved before it keeps its old figure (dash note).
+  const avg = savedAverageFigure(doc.average, total, {
+    label: `Average per ${grain}`,
+    value: total !== null && bins.length ? total / bins.length : total === null ? null : 0,
+  });
   const factor = i.factor ?? doc.emissionFactorKgPerKwh ?? null;
   const cost = i.cost;
   const kpis: ReportModel['kpis'] = [
-    { label: 'Total energy', value: numText(total), unit: 'kWh' },
-    grain === 'day'
-      ? { label: 'Average per day', value: numText(avg.value), unit: 'kWh', note: avg.text }
-      : {
-          // Hour and month reports keep their former average until the owner decides (B-1 pending question).
-          label: `Average per ${grain}`,
-          value: numText(
-            total !== null && bins.length ? total / bins.length : total === null ? null : 0,
-          ),
-          unit: 'kWh',
-        },
+    {
+      label: 'Total energy',
+      value: numText(total),
+      unit: 'kWh',
+      ...(unalloc > 0 ? { note: unallocatedNote(unalloc, 'kWh') } : {}),
+    },
+    { label: avg.label, value: numText(avg.value), unit: 'kWh', note: avg.note },
     {
       label: `Highest ${grain}`,
-      value: peak ? numText(peak.v) : '\u2014',
+      value: peak ? numText(peak.v) : '-',
       unit: 'kWh',
       note: peak?.label ?? '',
     },
@@ -379,11 +408,13 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'unset'
-              ? 'Set tariff in Setup'
-              : cost.state === 'error'
-                ? 'Cost not available right now'
-                : 'Not available for unassigned meters',
+            cost.state === 'notCounted'
+              ? RETIRED_NOT_COUNTED
+              : cost.state === 'unset'
+                ? 'Set tariff in Setup'
+                : cost.state === 'error'
+                  ? 'Cost not available right now'
+                  : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -393,8 +424,14 @@ export function energyModelOf(
     },
   ];
 
+  // "Retired meter: not counted" is shown whether or not the quality notes are on (as in Demand and Data Health)
+  const retiredNotes = i.scope.sources
+    .filter((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    .map((s) => `${s.label}: ${RETIRED_NOT_COUNTED}.`)
+    .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
   ];
@@ -469,6 +506,13 @@ async function costTile(
     );
     if (c.configured && c.totals.total !== null)
       return { state: 'value', total: c.totals.total, note: '' };
+    // a tariff is set but the only meters were retired before the period: not "Set tariff"
+    if (
+      c.configured &&
+      scope.sources.length > 0 &&
+      scope.sources.every((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
+    )
+      return { state: 'notCounted' };
     return { state: 'unset' };
   } catch (e) {
     // A run that was stopped stays stopped; a cost that cannot be read says so.
@@ -532,7 +576,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = reportWindow(params, now);
-      const site = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+      const site = snapshotForWindow(
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+        win.from,
+        win.to,
+      );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const [data, cost] = await Promise.all([
@@ -551,22 +599,26 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         costTile(ports, scope, win.from, win.to, signal),
       ]);
       throwIfAborted(signal);
-      const hourly =
-        win.grain !== 'day'
-          ? undefined
-          : await hourlyEnergy(
+      const [cut, hourly] = await Promise.all([
+        abortable(signal, () => ports.productionCalendar(site.siteId, signal)),
+        // an hour report already holds the hours; day and month reports read them (up to the time of the report)
+        win.grain === 'hour'
+          ? Promise.resolve(undefined)
+          : hourlyEnergy(
               ports,
               site.siteId,
               [...new Set(scope.sources.flatMap((s) => s.deviceIds))],
               win.from,
-              win.to,
+              Math.min(win.to, now),
               signal,
-            );
+            ),
+      ]);
       const input: EnergyUsageInput = {
         site: { id: site.siteId, name: site.siteName },
         scope,
         data,
         ...(hourly ? { hourly } : {}),
+        cut,
         from: win.from,
         to: win.to,
         rollup: win.grain,

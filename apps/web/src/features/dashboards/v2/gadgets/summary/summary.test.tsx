@@ -150,6 +150,18 @@ describe('period_compare', () => {
     expect(m.previous).toHaveLength(7);
     expect(m.currentTotal).toBe(40);
   });
+  it('carries the unallocated kWh of the meters (gaps over 7 days) beside the totals', () => {
+    const p = resolvePeriod('this_week_over_last', NOW);
+    const cur = energy('a', p.buckets, [10, 10, 10, 10, null, null, null]) as never as {
+      tags: { unallocatedKwh?: number }[];
+    };
+    cur.tags[0]!.unallocatedKwh = 250;
+    const m = buildCompare(p, 'e_act_del', 'kwh', ['a'], cur as never, undefined);
+    expect(m.unallocated).toBe(250);
+    expect(
+      buildCompare(p, 'e_act_del', 'kwh', ['b'], cur as never, undefined).unallocated,
+    ).toBeUndefined();
+  });
   it('12 months uses month names; longer day windows use "3 Dec"', () => {
     const y = resolvePeriod('last_12m_over_prev', NOW);
     expect(buildCompare(y, 'e_act_del', 'kwh', [], undefined, undefined).categories[0]).toMatch(
@@ -484,6 +496,28 @@ describe('CarbonBody', () => {
     expect(screen.getByRole('link', { name: 'Open Site settings' }).getAttribute('href')).toBe(
       '/setup/settings',
     );
+  });
+
+  it('names the unallocated energy of gaps over 7 days and says it is not in the CO2 (owner, 2026-12-18)', () => {
+    q.settings.data = { emissionFactorKgPerKwh: 0.5 };
+    q.devices.data = [{ id: 'dTot', name: 'Total', enabled: true }];
+    q.energy.data = {
+      grain: 'day',
+      from: '',
+      to: '',
+      tags: [
+        { deviceId: 'dTot', tagKey: 'e_act_del', unit: 'kWh', series: [], unallocatedKwh: 11520 },
+      ],
+    } as never;
+    wrap(
+      <CarbonBody
+        doc={docOf({ type: 'carbon' })}
+        period="this_year"
+        maximized={false}
+        sources={{ deviceIds: ['dTot'], groups: null }}
+      />,
+    );
+    expect(screen.getByText('Unallocated energy: 11,520 kWh (not in CO2)')).toBeTruthy();
   });
 });
 

@@ -56,14 +56,18 @@ type Site struct {
 // password field; the password comes from PasswordEnv or PasswordFile.
 type Database struct {
 	// Engine selects the storage backend: "postgres" (default, also when empty).
-	Engine         string        `yaml:"engine"`
-	Host           string        `yaml:"host"`
-	Port           int           `yaml:"port"`
-	Name           string        `yaml:"name"`
-	User           string        `yaml:"user"`
-	PasswordEnv    string        `yaml:"password_env"`
-	PasswordFile   string        `yaml:"password_file"`
-	SSLMode        string        `yaml:"sslmode"`
+	Engine       string `yaml:"engine"`
+	Host         string `yaml:"host"`
+	Port         int    `yaml:"port"`
+	Name         string `yaml:"name"`
+	User         string `yaml:"user"`
+	PasswordEnv  string `yaml:"password_env"`
+	PasswordFile string `yaml:"password_file"`
+	SSLMode      string `yaml:"sslmode"`
+	// SSLRootCert is an optional path to a PEM file with the CA that signed
+	// the database server certificate (for a private CA). Only valid with
+	// sslmode verify-ca or verify-full. Empty = the system trust store.
+	SSLRootCert    string        `yaml:"sslrootcert"`
 	BatchSize      int           `yaml:"batch_size"`
 	FlushInterval  time.Duration `yaml:"flush_interval"`
 	RetryInterval  time.Duration `yaml:"retry_interval"`
@@ -112,6 +116,11 @@ type Connection struct {
 	Timeout           time.Duration `yaml:"timeout"`
 	Retries           int           `yaml:"retries"`
 	InterRequestDelay time.Duration `yaml:"inter_request_delay"`
+	// OfflineProbeInterval is how often a silent device on this connection is
+	// probed. 0 (default) = every polling.fast cycle. Values below
+	// polling.fast behave like 0. Set it higher on a shared serial line so a
+	// dead meter's timeout does not slow the healthy meters.
+	OfflineProbeInterval time.Duration `yaml:"offline_probe_interval"`
 
 	// Serial fields (modbus_rtu only). parity is none, even or odd.
 	SerialPort string `yaml:"serial_port"`

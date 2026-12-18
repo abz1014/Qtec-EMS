@@ -1,7 +1,7 @@
 import type { ReportChart } from '@qtech-ems/contracts';
 import { pdfText } from '../../../test/pdf-text';
 import { mockupModel } from '../report.fixtures';
-import { chartSvg } from './pdf-chart';
+import { axisName, chartSvg, tickDecimals } from './pdf-chart';
 import { renderPdf } from './pdf';
 
 /** A colour no other part of the page uses, so its fill and stroke operators belong to the chart. */
@@ -155,5 +155,70 @@ describe('chart SVG for svg-to-pdfkit', () => {
       },
     ] as const)
       expect(chartSvg(chart as unknown as ReportChart, 300, 150)).not.toContain('paint-order');
+  });
+});
+
+describe('PDF chart axes (B-4)', () => {
+  const svgText = (svg: string): string[] =>
+    [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]!);
+
+  it('tickDecimals picks the fewest decimals that tell the ticks apart', () => {
+    expect(tickDecimals([0, 50, 100])).toBe(0);
+    expect(tickDecimals([0, 0.5, 1])).toBe(1);
+    expect(tickDecimals([0, 0.0005, 0.001, 0.0015])).toBe(4);
+    expect(tickDecimals([0, 0.00025, 0.0005])).toBe(5);
+  });
+
+  it('tiny values (CO2 hourly, about 0.0016) give distinct tick labels, not a column of 0', () => {
+    const svg = chartSvg(
+      {
+        kind: 'bar',
+        categories: ['a', 'b', 'c', 'd'],
+        series: [{ name: 'CO2', data: [0.0004, 0.0016, 0.0009, 0.0012] }],
+        yName: 'CO2',
+        unit: 'tCO2e',
+      },
+      780,
+      190,
+    );
+    const nums = svgText(svg).filter((t) => /^[\d.,]+$/.test(t));
+    expect(nums.length).toBeGreaterThan(2);
+    expect(new Set(nums).size).toBe(nums.length); // every tick label differs
+    expect(nums.some((t) => t.startsWith('0.00'))).toBe(true);
+  });
+
+  it('shows the unit once: "kWh", not "kWh (kWh)"', () => {
+    expect(axisName('kWh', 'kWh')).toBe('kWh');
+    expect(axisName('Demand (kW)', 'kW')).toBe('Demand (kW)');
+    expect(axisName('tCO2e', 'tCO2e')).toBe('tCO2e');
+    expect(axisName('Energy', 'kWh')).toBe('Energy (kWh)');
+    expect(axisName('Energy', undefined)).toBe('Energy');
+  });
+
+  it('the first x label is not cut at the left edge', () => {
+    const cats = Array.from(
+      { length: 72 },
+      (_, i) => `11 Dec ${String(i % 24).padStart(2, '0')}:00`,
+    );
+    for (const kind of ['line', 'bar'] as const) {
+      const svg = chartSvg(
+        {
+          kind,
+          categories: cats,
+          series: [{ name: 'kW', data: cats.map((_, i) => i / 1000) }],
+          yName: 'Demand',
+          unit: 'kW',
+        },
+        780,
+        190,
+      );
+      const m =
+        /text-anchor="middle"[^>]*transform="translate\(([\d.]+) [\d.]+\)"[^>]*>11 Dec 00:00<\/text>/.exec(
+          svg,
+        );
+      expect(m).not.toBeNull();
+      // 6 pt per character is generous for 10 pt Inter; the label must start inside the page graphic
+      expect(Number(m![1]) - (11 * 6) / 2).toBeGreaterThanOrEqual(0);
+    }
   });
 });

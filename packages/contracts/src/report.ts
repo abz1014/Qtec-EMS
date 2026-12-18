@@ -29,6 +29,12 @@ export const ReportSourceSchema = /* @__PURE__ */ z.object({
   complete: /* @__PURE__ */ z.boolean(),
   partialBuckets: /* @__PURE__ */ z.number().int().min(0),
   gapBuckets: /* @__PURE__ */ z.number().int().min(0),
+  /** Estimated (gap) minutes in the period: per period the most any meter of the source had; absent when none. */
+  gapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
+  /** Longest run of periods with estimated minutes, in minutes; absent when none. */
+  longestGapMinutes: /* @__PURE__ */ z.number().int().min(0).optional(),
+  /** Energy of gaps over 7 days (kWh), in no period and not in `total`; absent when none. */
+  unallocated: /* @__PURE__ */ z.number().finite().min(0).optional(),
   resetBuckets: /* @__PURE__ */ z.number().int().min(0),
   missingBuckets: /* @__PURE__ */ z.number().int().min(0),
 });
@@ -41,11 +47,6 @@ export const ReportBucketSchema = /* @__PURE__ */ z.object({
   values: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite().nullable()).max(200),
   /** OR of the REPORT_FLAG_* bits over the sources. */
   flags: /* @__PURE__ */ z.number().int().min(0).max(7),
-  /**
-   * Minutes of the bucket with data over the selected meters (the largest of their covered minutes; Energy Usage
-   * "average per day"). Absent in documents saved before it existed.
-   */
-  dataMinutes: /* @__PURE__ */ z.number().min(0).max(44_640).optional(),
 });
 export type ReportBucket = z.infer<typeof ReportBucketSchema>;
 
@@ -74,6 +75,18 @@ export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
   buckets: /* @__PURE__ */ z.array(ReportBucketSchema).max(2000),
   /** Plain-language data-quality notes (empty when not requested). */
   notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
+  /**
+   * What the "average" divides by (B-1, `energyAverage.ts`): the time with data in the unit of the grain, fixed when
+   * the report was made. Absent in documents saved before it existed (their old figure stays, with a dash note).
+   */
+  average: /* @__PURE__ */ z
+    .object({
+      unit: /* @__PURE__ */ z.enum(["hour", "day", "month"]),
+      dataUnits: /* @__PURE__ */ z.number().finite().min(0),
+      periodUnits: /* @__PURE__ */ z.number().finite().min(0),
+      estimatedMinutes: /* @__PURE__ */ z.number().finite().min(0),
+    })
+    .optional(),
   /** Energy cost of the period (tariff engine), when the run computed it; absent in older documents. */
   cost: /* @__PURE__ */ z
     .object({

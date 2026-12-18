@@ -121,6 +121,29 @@ describe('Power Factor template', () => {
     expect(kpi(none, 'Periods below 0.90').value).toBe('—');
   });
 
+  it('gaps over 7 days are named next to the figures and are not in the power factor (owner, 2026-12-18)', async () => {
+    const ports = fakePorts({ active: TWO.active, reactive: TWO.reactive });
+    const orig = ports.nodeEnergy.bind(ports);
+    ports.nodeEnergy = async (q, s) => {
+      const r = await orig(q, s);
+      return {
+        ...r,
+        devices: r.devices.map((d) =>
+          d.deviceId === 'D_TOT' && d.tagKey === 'e_act_del' ? { ...d, unallocated: 1500 } : d,
+        ),
+      };
+    };
+    const m = await powerFactorTemplate().build(
+      ports,
+      params({ template: 'power_factor', sources: [], options: {} }),
+      new AbortController().signal,
+    );
+    expect(m.notes).toContain('Unallocated energy: 1,500 kWh (not in the power factor).');
+    const plain = await run([], TWO);
+    expect(plain.notes.some((n) => n.startsWith('Unallocated energy'))).toBe(false);
+    expect(m.table.rows).toEqual(plain.table.rows);
+  });
+
   it('passes the signal to both energy queries and rejects promptly on abort', async () => {
     const ports = fakePorts();
     const ac = new AbortController();

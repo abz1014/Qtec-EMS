@@ -1064,7 +1064,7 @@ Review checks the diff against the task's acceptance criteria, then the tests, t
 | R-03 | The repository is public and `main` is not protected | Enable branch protection; confirm no secrets in history (none known); decide on visibility | Open |
 | R-04 | No authentication: anyone who can reach the API port can read data | Loopback-only defaults; authentication before exposure | Mitigated by default, not solved |
 | R-05 | Backups are on the same machine | Off-machine copy and restore drill (Phase 7) | Open |
-| R-06 | Energy recompute window is 2 hours (every 5 minutes) and 8 days (daily); older late data needs a manual recompute | Documented manual command; consider a job | Known limitation |
+| R-06 | Energy recompute window is 2 hours (every 5 minutes) and 8 days (daily); older late data needed a manual recompute | Migration 0020 (C-9, DB-H6): late rows are noted and the late meter is recounted by a job every 15 minutes; manual `ems_recompute_energy_range` remains | Closed by C-9 (pending merge) |
 | R-07 | SQL Server Express 10 GB limit with many meters or long retention | Express profile (180 days), sizing measured, partitioning task F9 if needed | Planned |
 | R-08 | The Modbus Slave trial stops after about 10 minutes, so it cannot support long demonstrations | Use `emssim` for long runs; restart for a fresh 10 minutes | Accepted |
 | R-09 | Windows serial (`modbus_rtu`) is untested on hardware; only RTU-over-TCP is tested | Phase 2b hardware test | Open |

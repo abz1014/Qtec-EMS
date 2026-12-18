@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import { Link, useNavigate } from 'react-router-dom';
-import { useDataHealth, useDevices, useTodayEnergy } from '@/shared/api/queries';
+import { useDataHealth, useDevices, useTodayEnergy, useTodayLabel } from '@/shared/api/queries';
 import { useActiveAlarmsByDevice } from '@/features/alarms/v2/hooks';
 import { useSystemHealthAlarms } from '@/features/diagrams/v2/comms/health/api';
 import { useActiveSite } from '@/shared/site';
@@ -102,7 +102,7 @@ const HEALTH_COLS: Col[] = [
   { k: 'stale', h: 'Stale alarm', td: (r) => mark(r.stale) },
 ];
 
-/** Live meter status table: state, last seen, live values, kWh since PKT midnight, data quality, alarms. */
+/** Live meter status table: state, last seen, live values, kWh since the production day start, data quality, alarms. */
 export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
   const navigate = useNavigate();
   const [sort, setSort] = useState<{ key: StatusKey; dir: 1 | -1 }>({ key: 'name', dir: 1 });
@@ -115,7 +115,10 @@ export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
   const { siteId } = useActiveSite();
   // The card is the mockup's; the comm and stale state is read only for the Maximize detail.
   const sysAlarms = useSystemHealthAlarms(siteId, maximized);
-  const cols = maximized ? [...COLS, ...HEALTH_COLS] : COLS;
+  const todayText = useTodayLabel().toLowerCase(); // "today (since 06:00)": the production day of the site
+  const cols = (maximized ? [...COLS, ...HEALTH_COLS] : COLS).map((c) =>
+    c.k === 'kwh' ? { ...c, h: `kWh ${todayText}` } : c,
+  );
   const healthAlarms = useMemo(
     () =>
       !maximized || sysAlarms.isError || !sysAlarms.data
@@ -186,7 +189,7 @@ export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
               'A avg',
               'PF',
               'Hz',
-              'kWh today',
+              `kWh ${todayText}`,
               'Data quality %',
               'Active alarms',
               ...(maximized ? ['Comm alarm', 'Stale alarm'] : []),
@@ -208,7 +211,7 @@ export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
             filename: 'meter-status',
           }
         : null,
-    [rows, sorted, maximized],
+    [rows, sorted, maximized, todayText],
   );
   useGadgetCsv(csv);
 

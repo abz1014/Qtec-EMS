@@ -1,4 +1,18 @@
-import { makeNodeLayout, type HierarchyKind } from '@qtech-ems/contracts';
+import {
+  GAP_MDI_NOTE,
+  GAP_OVER_24H_WARNING,
+  GAP_WARNING_MINUTES,
+  averageBasis,
+  averageFigure,
+  buildCoverage,
+  estimatedEnergyNote,
+  formatGapDuration,
+  unallocatedNote,
+  hasMissing,
+  makeNodeLayout,
+  type HierarchyKind,
+  type MeterCoverage,
+} from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
@@ -15,9 +29,10 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { toEnergy, useDevices, useNodeEnergy } from '@/shared/api/queries';
+import { toEnergy, useCalendarCut, useDevices, useNodeEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
+import { CoverageNote, MissingDash } from '@/shared/ui';
 import {
   METRICS,
   PRESETS,
@@ -28,6 +43,7 @@ import {
   energyCsv,
   fmtEnergy,
   hourGrainAllowed,
+  hoursOfMeter,
   metricInfo,
   presetRange,
   toDateInput,
@@ -36,6 +52,7 @@ import {
   type PresetKey,
   type Range,
 } from './model';
+import { useHourlyEnergy } from './useHourlyEnergy';
 
 const GRAINS: { value: EnergyGrain; label: string }[] = [
   { value: 'hour', label: 'Hour' },
@@ -219,6 +236,41 @@ export function EnergyPage() {
   const rootNode = tree?.root;
   const grandTotal = allSelected && rootNode ? rootNode.total : (model?.total ?? null);
   const unmetered = allSelected && rootNode ? rootNode.unmeteredTotal : null;
+  // gaps over 7 days are in no bucket and not in the total: shown as their own line (owner answer 172)
+  const unallocated =
+    allSelected && rootNode
+      ? (rootNode.unallocated ?? 0)
+      : selected.reduce(
+          (a, m) => a + (node.data?.devices.find((d) => d.deviceId === m.id)?.unallocated ?? 0),
+          0,
+        );
+  // B-2: which meters have no data. All meters shown: what the API says (with the reason). A chosen subset: the
+  // chosen meters that have no data (the reason is borrowed from the API's list by meter when it has one).
+  const nodeDevice = new Map((node.data?.nodes ?? []).map((n) => [n.nodeId, n.deviceId] as const));
+  const reasonByDevice = new Map(
+    (node.data?.nodes ?? []).flatMap((n) =>
+      [...(n.coverage?.missing ?? []), ...(n.unmeteredCoverage?.missing ?? [])].flatMap((m) => {
+        const d = m.id ? nodeDevice.get(m.id) : null;
+        return d && m.reason ? [[d, m.reason] as const] : [];
+      }),
+    ),
+  );
+  const selectionCoverage: MeterCoverage | null = model
+    ? buildCoverage(
+        model.meters.map((m) => ({
+          id: m.id,
+          name: m.name,
+          hasData: m.total !== null,
+          reason: reasonByDevice.get(m.id) ?? null,
+        })),
+      )
+    : null;
+  const totalCoverage = allSelected && rootNode ? (rootNode.coverage ?? null) : selectionCoverage;
+  // the Metered total is the sum of the plain meters shown, so its note is about those meters
+  const meteredCoverage = selectionCoverage;
+  // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
+  const showUnmetered =
+    unmetered !== null || (allSelected && !!rootNode && hasMissing(rootNode.unmeteredCoverage));
   const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
   const total = fmtEnergy(grandTotal, info.unit);
   const metered = fmtEnergy(model?.total ?? null, info.unit);
@@ -242,12 +294,38 @@ export function EnergyPage() {
     });
     return best ?? model.peak;
   }, [model, totalLine, allSelected]);
-  const avgPerDay =
-    model?.avgPerDay != null && model.total && grandTotal !== null
-      ? (model.avgPerDay * grandTotal) / model.total
-      : (model?.avgPerDay ?? null);
+  // Average: the one calculation of the Energy Usage report (energyAverage.ts), over the meter whose total is shown:
+  // the Total meter when every meter is selected, otherwise the chosen meters. Hours with data come from hour-grain
+  // energy, read here for the day and month grains.
+  const cut = useCalendarCut();
+  const avgMeterIds = useMemo(
+    () => (allSelected && totalMeterId ? [totalMeterId] : selected.map((m) => m.id)),
+    [allSelected, totalMeterId, selected],
+  );
+  const hourly = useHourlyEnergy({
+    deviceIds: avgMeterIds,
+    tagKey: metric,
+    from: range?.from ?? 0,
+    to: range?.to ?? 0,
+    now: Date.now(),
+    enabled: !!range && effGrain !== 'hour',
+    refetchMs: preset === 'custom' || preset === 'yesterday' ? false : 60_000,
+  });
+  const average = useMemo(() => {
+    const hours = effGrain === 'hour' ? node.data?.devices : hourly.devices;
+    if (!range || !hours || !cut.settled) return null;
+    const basis = averageBasis({
+      unit: effGrain,
+      meters: avgMeterIds.map((id) => hoursOfMeter(hours, id, metric)),
+      from: range.from,
+      to: range.to,
+      now: Date.now(),
+      cut: { rules: cut.rules, timeZone: cut.timeZone },
+    });
+    return averageFigure(grandTotal, basis);
+  }, [effGrain, node.data, hourly.devices, range, cut, avgMeterIds, metric, grandTotal]);
+  const avg = fmtEnergy(average?.value ?? null, info.unit);
   const peak = fmtEnergy(peakInfo?.value ?? null, info.unit);
-  const avg = fmtEnergy(avgPerDay, info.unit);
   const ranking = useMemo(
     () =>
       [...(model?.meters ?? [])].sort(
@@ -459,6 +537,12 @@ export function EnergyPage() {
                         : undefined
                   }
                 />
+                <CoverageNote coverage={totalCoverage} className="mt-1 text-[11px] text-muted" />
+                {unallocated > 0 && (
+                  <div className="mt-1 text-[11px] text-muted">
+                    {unallocatedNote(unallocated, info.unit)}
+                  </div>
+                )}
                 {model.partialBuckets > 0 && (
                   <div className="mt-1 text-[11px] text-muted">
                     Includes {model.partialBuckets} partial{' '}
@@ -473,9 +557,10 @@ export function EnergyPage() {
                 note={peakInfo?.label}
               />
               <Tile
-                label="Average per day"
-                value={avgPerDay === null ? 'No data' : avg.text}
-                unit={avgPerDay === null ? undefined : avg.unit}
+                label={average?.label ?? 'Average'}
+                value={average?.value == null ? 'No data' : avg.text}
+                unit={average?.value == null ? undefined : avg.unit}
+                note={average?.note}
               />
               <Tile
                 label="Largest share"
@@ -504,6 +589,13 @@ export function EnergyPage() {
                 {model.flaggedBuckets} {model.flaggedBuckets === 1 ? 'period has' : 'periods have'}{' '}
                 a communication gap or a meter counter reset. Resets are flagged and excluded, so
                 they never show as a spike.
+                {model.gapMinutes > 0 && (
+                  <>
+                    {' '}
+                    {estimatedEnergyNote(model.gapMinutes)}. {GAP_MDI_NOTE}.
+                    {model.longestGapMinutes > GAP_WARNING_MINUTES && <> {GAP_OVER_24H_WARNING}.</>}
+                  </>
+                )}
               </p>
             )}
             <p className="mt-1 text-xs text-muted">
@@ -540,7 +632,7 @@ export function EnergyPage() {
                     const pk = fmtEnergy(m.peak?.value ?? null, info.unit);
                     const issues: string[] = [];
                     if (m.partialBuckets) issues.push(`${m.partialBuckets} partial`);
-                    if (m.gapBuckets) issues.push(`${m.gapBuckets} gap`);
+                    if (m.gapMinutes) issues.push(`${formatGapDuration(m.gapMinutes)} estimated`);
                     if (m.resetBuckets) issues.push(`${m.resetBuckets} reset`);
                     return (
                       <tr key={m.id} className="border-t border-[var(--hairline-soft)]">
@@ -605,6 +697,10 @@ export function EnergyPage() {
                   <tr className="border-t border-[var(--hairline)] font-semibold">
                     <th scope="row" className="py-2.5 pr-3 text-left">
                       Metered total
+                      <CoverageNote
+                        coverage={meteredCoverage}
+                        className="mt-0.5 text-[11px] font-normal text-muted"
+                      />
                     </th>
                     <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
                       {model.total === null ? (
@@ -622,14 +718,26 @@ export function EnergyPage() {
                     <td />
                     <td />
                   </tr>
-                  {unmetered !== null && (
+                  {showUnmetered && (
                     <tr className="border-t border-[var(--hairline-soft)]">
                       <th scope="row" className="py-2.5 pr-3 text-left font-medium">
                         Unmetered / loss
+                        {unmetered === null && (
+                          <CoverageNote
+                            coverage={rootNode?.unmeteredCoverage}
+                            className="mt-0.5 text-[11px] font-normal text-muted"
+                          />
+                        )}
                       </th>
                       <td className="q-val whitespace-nowrap py-2.5 pr-3 text-right">
-                        {unmeteredFmt.text}{' '}
-                        <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
+                        {unmetered === null ? (
+                          <MissingDash />
+                        ) : (
+                          <>
+                            {unmeteredFmt.text}{' '}
+                            <span className="text-xs text-muted">{unmeteredFmt.unit}</span>
+                          </>
+                        )}
                       </td>
                       <td className="q-val py-2.5 pr-3 text-right text-muted">
                         {unmeteredPct === null ? '—' : `${fmtNumber(unmeteredPct, 1)}% of total`}

@@ -166,6 +166,47 @@ describe('EnergyPage', () => {
     expect(table).toHaveTextContent('1 partial');
   });
 
+  it('B-1: the average tile is per hour at hour grain and names the hours it is based on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T10:45:00Z')); // 15:45 site time
+    setup();
+    await screen.findAllByTestId('chart');
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    // the Main Incomer (30 of 60 minutes in its hour) and HVAC Plant cover the same hour: 0.5 h of 15.75 h so far today
+    await waitFor(() => expect(figures).toHaveTextContent('Average per hour'));
+    expect(figures).toHaveTextContent('data for 0.5 of 15.8 hours');
+  });
+
+  it('B-1: at day grain it is per production day and reads the hour energy of the meters', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T10:45:00Z'));
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(devices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r = energyFor(u);
+      // a day bucket starts at site midnight; the hour answer keeps the current hour
+      const day = Date.parse('2026-12-01T19:00:00Z');
+      return json(
+        u.searchParams.get('grain') === 'day'
+          ? { ...r, devices: r.devices.map((d) => ({ ...d, series: [bucket(day, 9000, true)] })) }
+          : r,
+      );
+    });
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Day' }));
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    await waitFor(() => expect(figures).toHaveTextContent('Average per production day'));
+    expect(
+      calls.some(
+        (u) =>
+          u.pathname.endsWith('/energy/nodes') &&
+          u.searchParams.get('grain') === 'hour' &&
+          u.searchParams.getAll('deviceId').length > 0,
+      ),
+    ).toBe(true);
+    expect(figures).toHaveTextContent(/data for [\d.]+ of [\d.]+ production days?/);
+  });
+
   it('refetches for the selected metric', async () => {
     setup();
     await screen.findAllByTestId('chart');
@@ -201,6 +242,44 @@ describe('EnergyPage', () => {
     expect(figures).toHaveTextContent('Total in range');
     expect(figures).toHaveTextContent('10.0');
     expect(figures).not.toHaveTextContent('18.0');
+  });
+
+  it('B-2: a meter without data is named next to the totals and the remainder is a dash', async () => {
+    const lost = [{ id: 'm-c', name: 'HVAC Plant', reason: 'communication_lost' }];
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(treeDevices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r: ReturnType<typeof treeResponse> = treeResponse(u);
+      r.devices = r.devices.filter((d) => d.deviceId !== 'c'); // HVAC Plant sent nothing
+      r.nodes = r.nodes.map((n) =>
+        n.nodeId === 'site'
+          ? {
+              ...n,
+              childrenTotal: 4,
+              unmeteredTotal: null,
+              unmeteredPct: null,
+              coverage: { expected: 1, withData: 1, missing: [] },
+              unmeteredCoverage: { expected: 3, withData: 2, missing: lost },
+            }
+          : n.nodeId === 'm-c'
+            ? { ...n, total: null }
+            : n,
+      ) as typeof r.nodes;
+      return json(r);
+    });
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    // Metered total: the plain meters actually summed (Compressor + HVAC Plant), not the Total meter
+    const metered = within(table).getByRole('row', { name: /Metered total/ });
+    expect(metered).toHaveTextContent('data from 1 of 2 meters (HVAC Plant: communication lost)');
+    // Unmetered / loss: the Total meter and both feeders
+    const row = within(table).getByRole('row', { name: /Unmetered \/ loss/ });
+    expect(row).toHaveTextContent('data from 2 of 3 meters (HVAC Plant: communication lost)');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent(/\d kWh/);
+    // the Total meter itself has all its data: no note on the key figure
+    const figures = screen.getByRole('region', { name: 'Key figures' });
+    expect(within(figures).queryByTestId('coverage-note')).toBeNull();
   });
 
   it('keeps at least one meter selected', async () => {

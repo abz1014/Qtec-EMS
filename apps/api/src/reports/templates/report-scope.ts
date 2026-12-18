@@ -9,6 +9,7 @@ import {
   startOfSiteMonth,
   toSiteIso,
   SITE_OFFSET_MS,
+  type CalendarCut,
   type CostResponse,
   type EnergyGrain,
   type HierarchyDeviceRef,
@@ -20,6 +21,7 @@ import {
   type PeriodGrain,
   type ReportModel,
   type ReportParams,
+  retirementShare,
 } from '@qtech-ems/contracts';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
@@ -37,6 +39,8 @@ export interface DeviceRef {
   id: string;
   name: string;
   enabled: boolean;
+  /** When a retired meter was retired (OD-05, C-4); absent/null = no known date (never counted). */
+  retiredAt?: string | Date | null;
 }
 
 /**
@@ -55,6 +59,16 @@ export interface HierarchySnapshot {
   unassigned: HierarchyDeviceRef[];
   /** Every device of the site, retired and unplaced ones included. */
   devices: DeviceRef[];
+  /**
+   * Only from `snapshotForWindow`: device id -> epoch ms of the retirement date, for a retired meter that counts for
+   * part of the window. Periods that start at or after it are out of that meter's scope (not "no data").
+   */
+  countedUntil?: Record<string, number>;
+  /**
+   * Only from `snapshotForWindow`: placed retired meters whose retirement date is at or before the window start. They
+   * count for no part of the window; a view of such a meter alone says "not counted", not "no data".
+   */
+  retiredBefore?: string[];
 }
 
 /** The part of `StatEntry` the templates read: one analog tag's maximum with its time. */
@@ -131,6 +145,8 @@ export type ReportDataPorts = ScopePorts & {
     q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
     signal: AbortSignal,
   ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  /** The site's production calendar (`ProductionCalendarService.calendarOf`): the rules and zone the days are cut with. */
+  productionCalendar(siteId: string, signal: AbortSignal): Promise<CalendarCut>;
   /** Stats of one device's analog tags over [from, to): the maximum with its time (`StatsService.stats`). */
   stats(
     deviceId: string,
@@ -186,7 +202,13 @@ export function hierarchySnapshot(
   const placed = new Set(h.nodes.map((n) => n.deviceId).filter((d): d is string => !!d));
   const unplacedRetired = devices
     .filter((d) => !d.enabled && !placed.has(d.id) && !listed.has(d.id))
-    .map((d): HierarchyRetiredDevice => ({ id: d.id, name: d.name, enabled: false, nodeId: '' }));
+    .map((d): HierarchyRetiredDevice => ({
+      id: d.id,
+      name: d.name,
+      enabled: false,
+      nodeId: '',
+      retiredAt: d.retiredAt ? new Date(d.retiredAt).toISOString() : null,
+    }));
   return {
     siteId: h.siteId,
     siteName,
@@ -194,6 +216,39 @@ export function hierarchySnapshot(
     retired: [...h.retired, ...unplacedRetired],
     unassigned: h.unassigned,
     devices: [...devices],
+  };
+}
+
+/**
+ * The snapshot as one report window sees it (OD-05, C-4). A placed retired meter that counts for any part of
+ * `[from, to)` (its retirement date is after the window start) is moved back to live, so every scope rule of the
+ * template treats it as a normal meter; the energy and stats reads then stop at the retirement date. A retired meter
+ * with no known date, one retired before the window, and one that is not placed in the tree stay retired.
+ */
+export function snapshotForWindow(
+  snap: HierarchySnapshot,
+  from: Date | number,
+  to: Date | number,
+): HierarchySnapshot {
+  const counted = new Set(
+    snap.retired
+      .filter((r) => r.nodeId !== '' && retirementShare(r, from, to).counts)
+      .map((r) => r.id),
+  );
+  const retiredBefore = snap.retired
+    .filter((r) => r.nodeId !== '' && !counted.has(r.id) && !!r.retiredAt)
+    .map((r) => r.id);
+  if (counted.size === 0) return retiredBefore.length === 0 ? snap : { ...snap, retiredBefore };
+  const countedUntil: Record<string, number> = { ...snap.countedUntil };
+  for (const r of snap.retired) {
+    if (counted.has(r.id) && r.retiredAt) countedUntil[r.id] = Date.parse(r.retiredAt);
+  }
+  return {
+    ...snap,
+    countedUntil,
+    retiredBefore,
+    retired: snap.retired.filter((r) => !counted.has(r.id)),
+    devices: snap.devices.map((d) => (counted.has(d.id) ? { ...d, enabled: true } : d)),
   };
 }
 
@@ -529,7 +584,8 @@ export function soleRetiredDevice(
   return dev !== undefined && retired.has(dev) ? dev : undefined;
 }
 
-const soleRetiredNote = (name: string): string => `${name} is retired; showing its own data.`;
+const soleRetiredNote = (name: string, before = false): string =>
+  before ? `${name}: ${RETIRED_NOT_COUNTED}.` : `${name} is retired; showing its own data.`;
 
 function sourceNames(
   snap: HierarchySnapshot,
@@ -605,7 +661,7 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
     const d = byDevice.get(only) ?? { id: only, name: only, enabled: false };
     active = [d];
     retiredIds = [];
-    notes.push(soleRetiredNote(d.name));
+    notes.push(soleRetiredNote(d.name, !!snap.retiredBefore?.includes(only)));
   } else if (sources.length > 0 && retiredIds.length > 0)
     notes.push(
       `${retiredIds.length} retired meter${retiredIds.length === 1 ? '' : 's'} in the selection ${retiredIds.length === 1 ? 'was' : 'were'} left out.`,
@@ -658,7 +714,7 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
   const sole = soleRetiredDevice(snap, allRetired, requested);
   if (sole !== undefined) {
     const name = snap.devices.find((d) => d.id === sole)?.name ?? sole;
-    notes.push(soleRetiredNote(name));
+    notes.push(soleRetiredNote(name, !!snap.retiredBefore?.includes(sole)));
     return { deviceIds: all, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
   }
   const deviceIds = all.filter((id) => !allRetired.has(id));
@@ -684,6 +740,8 @@ export interface ScopeSource {
   meterCount: number;
   /** Retired meters among `deviceIds`; only a selection of exactly one retired meter reads one. */
   retiredDeviceIds: string[];
+  /** Every retired meter of the source was retired before the window starts (a dated retirement): not counted. */
+  retiredBeforeWindow?: boolean;
   retiredExcluded?: boolean;
 }
 
@@ -764,6 +822,9 @@ export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]
       deviceIds,
       meterCount: deviceIds.length,
       retiredDeviceIds: deviceIds.filter((d) => retired.has(d)),
+      retiredBeforeWindow:
+        deviceIds.some((d) => retired.has(d)) &&
+        deviceIds.filter((d) => retired.has(d)).every((d) => !!snap.retiredBefore?.includes(d)),
       ...extra,
     };
   };
@@ -814,7 +875,11 @@ export function scopeNotes(scope: Scope): string[] {
           : `${s.label}: no meters below it, so it has no data.`,
       );
     if (s.retiredDeviceIds.length > 0)
-      out.push(`${s.label}: retired meter, showing its own history (not counted in any total).`);
+      out.push(
+        s.retiredBeforeWindow
+          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          : `${s.label}: retired meter, showing its own history (not counted in any total).`,
+      );
   }
   if (scope.overlap) out.push(OVERLAP_NOTE);
   return out;

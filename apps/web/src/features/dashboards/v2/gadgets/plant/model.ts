@@ -10,10 +10,13 @@
  * A missing value stays null: it is never drawn or summed as zero.
  */
 import {
+  combineCoverage,
+  hasMissing,
   makeNodeLayout,
   planBalance,
   siteParts,
   startOfSiteDay,
+  type MeterCoverage,
   type NodeEnergy,
   type NodeEnergyNode,
   type TrendPoint,
@@ -100,6 +103,17 @@ export function meteredKids(
 
 export const isIncomer = (n: NodeEnergyNode) => n.kind === 'meter' && n.isTotal;
 
+/**
+ * The meters behind a node's total and which have no data (B-2). Falls back to the node itself when an older
+ * response carries no coverage: a metered node without a total is one missing meter. null = nothing metered.
+ */
+export function coverageOfNode(n: NodeEnergyNode): MeterCoverage | null {
+  if (n.coverage !== undefined) return n.coverage;
+  if (n.total === null && n.basis !== 'unmeasured')
+    return { expected: 1, withData: 0, missing: [{ name: n.name, reason: null }] };
+  return n.basis === 'unmeasured' ? null : { expected: 1, withData: 1, missing: [] };
+}
+
 /* ---------- 5. area ranking ---------- */
 
 export interface RankRow {
@@ -117,6 +131,8 @@ export interface AreaRanking {
   /** Set when the site has total (incomer) meters and the ranking shows the whole site. */
   /** `lossKwh` / `lossPct` are null when the rows exceed the incomer: no loss is stated, never a negative one. */
   incomer: { name: string; kwh: number; lossKwh: number | null; lossPct: number | null } | null;
+  /** Meters behind `total` and which have no data (B-2); null when nothing is missing or metered. */
+  coverage: MeterCoverage | null;
 }
 
 export interface PickedNode {
@@ -190,29 +206,42 @@ export function rankAreas(
 ): AreaRanking {
   const ix = indexNodes(data.nodes);
   const rows: RankRow[] = [];
-  const add = (id: string, name: string, v: number | null) => {
+  const cov: Array<MeterCoverage | null> = [];
+  const add = (id: string, name: string, v: number | null, c: MeterCoverage | null = null) => {
+    cov.push(c);
     if (v !== null) rows.push({ id, name, value: v, order: rows.length });
   };
   const bal = picks ? null : siteBalance(data, retired);
   if (picks) {
     for (const p of picks) {
       const n = ix.byId.get(p.id);
-      if (n) add(n.nodeId, n.name, n.total);
+      if (n) add(n.nodeId, n.name, n.total, coverageOfNode(n));
       else {
         const dev = p.deviceIds?.[0] ?? p.id;
         const d = data.devices.find((x) => x.deviceId === dev);
-        if (d) add(p.id, p.label, d.total);
+        if (d)
+          add(
+            p.id,
+            p.label,
+            d.total,
+            d.total === null
+              ? { expected: 1, withData: 0, missing: [{ name: p.label, reason: null }] }
+              : { expected: 1, withData: 1, missing: [] },
+          );
       }
     }
-  } else if (bal) for (const k of bal.children) add(k.nodeId, k.name, k.total);
+  } else if (bal) for (const k of bal.children) add(k.nodeId, k.name, k.total, coverageOfNode(k));
   else if (ix.root)
-    for (const k of meteredKids(ix, ix.root.nodeId, retired)) add(k.nodeId, k.name, k.total);
+    for (const k of meteredKids(ix, ix.root.nodeId, retired))
+      add(k.nodeId, k.name, k.total, coverageOfNode(k));
+  const coverage = combineCoverage(cov);
   rows.sort((a, b) => a.value - b.value);
   const total = rows.reduce((s, r) => s + r.value, 0);
   let incomer: AreaRanking['incomer'] = null;
   if (bal && bal.kwh !== null) {
     // rows above the incomer (a reading missing on one side): no loss is stated rather than a negative one
-    const loss = Math.round((bal.kwh - total) * 1e6) / 1e6;
+    // a meter without data counts as nothing, so the loss would be inflated: none is stated then (B-2)
+    const loss = hasMissing(coverage) ? -1 : Math.round((bal.kwh - total) * 1e6) / 1e6;
     incomer = {
       name: bal.name,
       kwh: bal.kwh,
@@ -220,7 +249,7 @@ export function rankAreas(
       lossPct: loss >= 0 && bal.kwh > 0 ? (100 * loss) / bal.kwh : null,
     };
   }
-  return { rows, total, incomer };
+  return { rows, total, incomer, coverage: hasMissing(coverage) ? coverage : null };
 }
 
 /* ---------- 5b. meter ranking by day ---------- */
@@ -399,6 +428,8 @@ export interface Flow {
   skipped: string[];
   /** Picked meters and unassigned devices: no tree to draw, listed with their energy under the chart. */
   devices: Array<{ label: string; kwh: number }>;
+  /** Meters behind the flow and which have no data (B-2); null when nothing is missing. */
+  coverage: MeterCoverage | null;
 }
 
 const LOSS = 'Unmetered / losses';
@@ -439,6 +470,16 @@ export function buildFlow(
       walk(k, name, depth + 1);
     }
   };
+  const cov: Array<MeterCoverage | null> = [];
+  const gone = (label: string): MeterCoverage => ({
+    expected: 1,
+    withData: 0,
+    missing: [{ name: label, reason: null }],
+  });
+  const coverageOut = () => {
+    const c = combineCoverage(cov);
+    return hasMissing(c) ? c : null;
+  };
   const empty = (rootName: string): Flow => ({
     nodes,
     links,
@@ -449,12 +490,14 @@ export function buildFlow(
     rootName,
     skipped,
     devices,
+    coverage: coverageOut(),
   });
   const root = ix.root;
   if (picks) {
     for (const p of picks) {
       const n = ix.byId.get(p.id);
       if (n) {
+        cov.push(coverageOfNode(n));
         if (n.total === null || n.total <= 0) {
           skipped.push(p.label);
           continue;
@@ -474,14 +517,21 @@ export function buildFlow(
       // a device pick (a meter, an unassigned device): its own energy, no tree below it
       const dev = data.devices.find((d) => d.deviceId === (p.deviceIds?.[0] ?? p.id));
       if (dev && dev.total !== null && dev.total > 0) {
+        cov.push({ expected: 1, withData: 1, missing: [] });
         devices.push({ label: p.label, kwh: dev.total });
         rows.push(['', p.label, dev.total]);
-      } else skipped.push(p.label);
+      } else {
+        // a device with no reading is missing; one that is not in the response at all is unknown, not a meter
+        if (dev) cov.push(gone(p.label));
+        skipped.push(p.label);
+      }
     }
     return empty('');
   }
   if (!root) return empty('');
   const bal = siteBalance(data, retired);
+  for (const k of bal ? bal.children : meteredKids(ix, root.nodeId, retired))
+    cov.push(coverageOfNode(k));
   const rootName = unique(bal ? bal.name : root.name);
   nodes.push({ name: rootName, depth: 0, from: null });
   walk(root, rootName, 0);
@@ -492,7 +542,8 @@ export function buildFlow(
   if (bal && bal.kwh !== null) {
     inc = bal.kwh;
     const residual = Math.round((bal.kwh - metered) * 1e6) / 1e6;
-    if (residual >= 0) {
+    // a meter without data counts as nothing, so the remainder would be inflated: none is drawn or stated (B-2)
+    if (residual >= 0 && coverageOut() === null) {
       loss = residual;
       if (residual > 0) {
         const name = unique(LOSS);
@@ -502,7 +553,18 @@ export function buildFlow(
       }
     }
   } else if (root.total !== null) inc = root.total;
-  return { nodes, links, rows, inc, metered, loss, rootName, skipped, devices };
+  return {
+    nodes,
+    links,
+    rows,
+    inc,
+    metered,
+    loss,
+    rootName,
+    skipped,
+    devices,
+    coverage: coverageOut(),
+  };
 }
 
 /* ---------- 8. status table ---------- */
@@ -586,7 +648,8 @@ export interface StatusInput {
   }>;
   /** Today's energy per device from the shared energy service (preferred over the overview's number). */
   today?: ReadonlyMap<string, { kwh: number | null }> | undefined;
-  health: ReadonlyArray<{ id: string; pct: number }>;
+  /** pct is null while a meter is collecting (under 10 minutes of history): shown as no value, not 0 %. */
+  health: ReadonlyArray<{ id: string; pct: number | null }>;
   parentOf: ReadonlyMap<string, string>;
   /** Active alarms per device; null when the alarm service failed (the column shows a dash, not 0). */
   alarmsByDevice: ReadonlyMap<string, number> | null;
@@ -603,7 +666,7 @@ export interface StatusInput {
  */
 export function buildStatus(i: StatusInput): StatusRow[] {
   const ov = new Map(i.overview.map((o) => [o.id, o]));
-  const hp = new Map(i.health.map((h) => [h.id, h.pct]));
+  const hp = new Map(i.health.filter((h) => h.pct !== null).map((h) => [h.id, h.pct as number]));
   return i.devices.map((d) => {
     const o = ov.get(d.id);
     const online = !!o?.online;

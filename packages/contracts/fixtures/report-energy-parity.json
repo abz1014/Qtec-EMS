@@ -515,27 +515,30 @@
               "values": [
                 1000
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
               "values": [
                 1100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
               "values": [
                 900
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             }
           ],
-          "notes": []
+          "notes": [],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -545,10 +548,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "1,000",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -638,6 +641,8 @@
               "complete": false,
               "partialBuckets": 2,
               "gapBuckets": 2,
+              "gapMinutes": 1500,
+              "longestGapMinutes": 1500,
               "resetBuckets": 0,
               "missingBuckets": 0
             },
@@ -661,8 +666,7 @@
                 500,
                 150
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
@@ -670,8 +674,7 @@
                 350,
                 160
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
@@ -679,13 +682,18 @@
                 430,
                 140
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             }
           ],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
-          ]
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use."
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -695,10 +703,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "577",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -767,7 +775,7 @@
             }
           ],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use."
           ],
           "chart": {
             "categories": [
@@ -808,6 +816,8 @@
               "complete": false,
               "partialBuckets": 2,
               "gapBuckets": 2,
+              "gapMinutes": 1500,
+              "longestGapMinutes": 1500,
               "resetBuckets": 0,
               "missingBuckets": 0
             }
@@ -818,29 +828,32 @@
               "values": [
                 500
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
               "values": [
                 350
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
               "values": [
                 430
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             }
           ],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated)."
-          ]
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use."
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -850,10 +863,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "427",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -904,7 +917,7 @@
           "shareCol": 2,
           "subTables": [],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use.",
             "Some selected meters are already included in a parent total and were counted once."
           ],
           "chart": {
@@ -946,6 +959,8 @@
               "complete": false,
               "partialBuckets": 2,
               "gapBuckets": 2,
+              "gapMinutes": 1500,
+              "longestGapMinutes": 1500,
               "resetBuckets": 0,
               "missingBuckets": 0
             },
@@ -969,8 +984,7 @@
                 500,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
@@ -978,8 +992,7 @@
                 350,
                 null
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
@@ -987,14 +1000,19 @@
                 430,
                 null
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 3
             }
           ],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use.",
             "Old pump: Retired meter: not counted in totals."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -1004,10 +1022,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "427",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -1076,7 +1094,7 @@
             }
           ],
           "notes": [
-            "Production: 2 days with a communication gap (energy during the gap is not estimated).",
+            "Production: Includes 25 h of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI). Warning: a gap lasted longer than 24 hours, so this estimate can be far from the real use.",
             "Old pump: Retired meter: not counted in totals."
           ],
           "chart": {
@@ -1124,29 +1142,32 @@
               "values": [
                 50
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
               "values": [
                 40
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
               "values": [
                 30
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             }
           ],
           "notes": [
             "Old pump: retired meter, showing its own history (not counted in any total)."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -1156,10 +1177,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "40",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -1257,27 +1278,30 @@
               "values": [
                 10
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-02T00:00:00+05:00",
               "values": [
                 10
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-12-03T00:00:00+05:00",
               "values": [
                 10
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             }
           ],
-          "notes": []
+          "notes": [],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 3,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -1287,10 +1311,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "10",
               "unit": "kWh",
-              "note": "data for 3 of 3 days"
+              "note": "data for 3 of 3 production days"
             },
             {
               "label": "Highest day",
@@ -1563,245 +1587,221 @@
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
               "values": [
                 1647
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
               "values": [
                 1647
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
               "values": [
                 1647
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: 27 days with no data."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -1811,10 +1811,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "1,647",
               "unit": "kWh",
-              "note": "data for 3 of 30 days"
+              "note": "data for 3 of 30 production days"
             },
             {
               "label": "Highest day",
@@ -1951,6 +1951,628 @@
           "subTables": [],
           "notes": [
             "Compressor: 27 days with no data."
+          ],
+          "chart": {
+            "categories": [
+              "01 Nov",
+              "02 Nov",
+              "03 Nov",
+              "04 Nov",
+              "05 Nov",
+              "06 Nov",
+              "07 Nov",
+              "08 Nov",
+              "09 Nov",
+              "10 Nov",
+              "11 Nov",
+              "12 Nov",
+              "13 Nov",
+              "14 Nov",
+              "15 Nov",
+              "16 Nov",
+              "17 Nov",
+              "18 Nov",
+              "19 Nov",
+              "20 Nov"
+            ],
+            "data": [
+              null,
+              null,
+              null,
+              null,
+              1647,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              1647,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              1647
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "average per day: estimated gap minutes count as data",
+      "sources": [
+        {
+          "kind": "device",
+          "id": "D1"
+        }
+      ],
+      "period": {
+        "preset": "custom",
+        "from": "2026-11-01T00:00:00+05:00",
+        "to": "2026-12-01T00:00:00+05:00",
+        "rollup": "day"
+      },
+      "now": 1796410800000,
+      "energy": {
+        "siteId": "site1",
+        "tagKey": "e_act_del",
+        "grain": "day",
+        "from": "2026-10-31T19:00:00.000Z",
+        "to": "2026-11-30T19:00:00.000Z",
+        "unit": "kWh",
+        "nodes": [
+          {
+            "nodeId": "site",
+            "parentId": null,
+            "kind": "site",
+            "name": "Demo site",
+            "deviceId": null,
+            "isTotal": false,
+            "basis": "total_meter",
+            "total": null,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "m_tot",
+            "parentId": "site",
+            "kind": "meter",
+            "name": "Main incomer",
+            "deviceId": "D_TOT",
+            "isTotal": true,
+            "basis": "meter",
+            "total": null,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "prod",
+            "parentId": "site",
+            "kind": "area",
+            "name": "Production",
+            "deviceId": null,
+            "isTotal": false,
+            "basis": "children_sum",
+            "total": null,
+            "complete": false,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "m1",
+            "parentId": "prod",
+            "kind": "meter",
+            "name": "Compressor",
+            "deviceId": "D1",
+            "isTotal": false,
+            "basis": "meter",
+            "total": 4941,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "m2",
+            "parentId": "prod",
+            "kind": "meter",
+            "name": "Chiller",
+            "deviceId": "D2",
+            "isTotal": false,
+            "basis": "meter",
+            "total": null,
+            "complete": false,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "util",
+            "parentId": "site",
+            "kind": "area",
+            "name": "Utilities",
+            "deviceId": null,
+            "isTotal": false,
+            "basis": "children_sum",
+            "total": null,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "m3",
+            "parentId": "util",
+            "kind": "meter",
+            "name": "Lighting",
+            "deviceId": "D3",
+            "isTotal": false,
+            "basis": "meter",
+            "total": null,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          },
+          {
+            "nodeId": "m4",
+            "parentId": "util",
+            "kind": "meter",
+            "name": "Old pump",
+            "deviceId": "D4",
+            "isTotal": false,
+            "basis": "meter",
+            "total": null,
+            "complete": true,
+            "childrenTotal": null,
+            "unmeteredTotal": null,
+            "unmeteredPct": null
+          }
+        ],
+        "devices": [
+          {
+            "deviceId": "D1",
+            "tagKey": "e_act_del",
+            "unit": "Wh",
+            "series": [
+              {
+                "ts": "2026-11-04T19:00:00.000Z",
+                "energy": "1647000",
+                "nOk": 1250,
+                "nGap": 190,
+                "nReset": 0,
+                "minutes": 1440,
+                "expectedMinutes": 1440,
+                "complete": false
+              },
+              {
+                "ts": "2026-11-11T19:00:00.000Z",
+                "energy": "1647000",
+                "nOk": 1440,
+                "nGap": 0,
+                "nReset": 0,
+                "minutes": 1440,
+                "expectedMinutes": 1440,
+                "complete": true
+              },
+              {
+                "ts": "2026-11-19T19:00:00.000Z",
+                "energy": "1647000",
+                "nOk": 1440,
+                "nGap": 0,
+                "nReset": 0,
+                "minutes": 1440,
+                "expectedMinutes": 1440,
+                "complete": true
+              }
+            ],
+            "total": 4941,
+            "complete": true
+          }
+        ],
+        "unassigned": [
+          "D5"
+        ],
+        "warnings": []
+      },
+      "expected": {
+        "doc": {
+          "sources": [
+            {
+              "id": "m1",
+              "label": "Compressor",
+              "mode": "device",
+              "meterCount": 1,
+              "total": 4941,
+              "complete": true,
+              "partialBuckets": 1,
+              "gapBuckets": 1,
+              "gapMinutes": 190,
+              "longestGapMinutes": 190,
+              "resetBuckets": 0,
+              "missingBuckets": 27
+            }
+          ],
+          "buckets": [
+            {
+              "ts": "2026-11-01T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-02T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-03T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-04T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-05T00:00:00+05:00",
+              "values": [
+                1647
+              ],
+              "flags": 3
+            },
+            {
+              "ts": "2026-11-06T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-07T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-08T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-09T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-10T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-11T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-12T00:00:00+05:00",
+              "values": [
+                1647
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-13T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-14T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-15T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-16T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-17T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-18T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-19T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-20T00:00:00+05:00",
+              "values": [
+                1647
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-21T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-22T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-23T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-24T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-25T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-26T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-27T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-28T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-29T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            },
+            {
+              "ts": "2026-11-30T00:00:00+05:00",
+              "values": [
+                null
+              ],
+              "flags": 0
+            }
+          ],
+          "notes": [
+            "Compressor: 27 days with no data.",
+            "Compressor: Includes 3 h 10 min of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI)."
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 3,
+            "periodUnits": 30,
+            "estimatedMinutes": 190
+          }
+        },
+        "view": {
+          "kpis": [
+            {
+              "label": "Total energy",
+              "value": "4,941",
+              "unit": "kWh"
+            },
+            {
+              "label": "Average per production day",
+              "value": "1,647",
+              "unit": "kWh",
+              "note": "data for 3 of 30 production days (includes 3 h 10 min estimated)"
+            },
+            {
+              "label": "Highest day",
+              "value": "1,647",
+              "unit": "kWh",
+              "note": "05 Nov"
+            },
+            {
+              "label": "Energy cost",
+              "value": "123,457",
+              "unit": "PKR",
+              "note": ""
+            },
+            {
+              "label": "Carbon",
+              "value": "2.2",
+              "unit": "tCO2e",
+              "note": ""
+            }
+          ],
+          "headers": [
+            "Period",
+            "Energy (kWh)",
+            "Share of total (%)"
+          ],
+          "rows": [
+            [
+              "01 Nov",
+              null,
+              null
+            ],
+            [
+              "02 Nov",
+              null,
+              null
+            ],
+            [
+              "03 Nov",
+              null,
+              null
+            ],
+            [
+              "04 Nov",
+              null,
+              null
+            ],
+            [
+              "05 Nov",
+              1647,
+              33.333333333333336
+            ],
+            [
+              "06 Nov",
+              null,
+              null
+            ],
+            [
+              "07 Nov",
+              null,
+              null
+            ],
+            [
+              "08 Nov",
+              null,
+              null
+            ],
+            [
+              "09 Nov",
+              null,
+              null
+            ],
+            [
+              "10 Nov",
+              null,
+              null
+            ],
+            [
+              "11 Nov",
+              null,
+              null
+            ],
+            [
+              "12 Nov",
+              1647,
+              33.333333333333336
+            ],
+            [
+              "13 Nov",
+              null,
+              null
+            ],
+            [
+              "14 Nov",
+              null,
+              null
+            ],
+            [
+              "15 Nov",
+              null,
+              null
+            ],
+            [
+              "16 Nov",
+              null,
+              null
+            ],
+            [
+              "17 Nov",
+              null,
+              null
+            ],
+            [
+              "18 Nov",
+              null,
+              null
+            ],
+            [
+              "19 Nov",
+              null,
+              null
+            ],
+            [
+              "20 Nov",
+              1647,
+              33.333333333333336
+            ]
+          ],
+          "totalRow": [
+            "Total",
+            4941,
+            100
+          ],
+          "shareCol": 2,
+          "subTables": [],
+          "notes": [
+            "Compressor: 27 days with no data.",
+            "Compressor: Includes 3 h 10 min of estimated energy (from meter counter). Estimated intervals are not used for demand (MDI)."
           ],
           "chart": {
             "categories": [
@@ -2405,245 +3027,221 @@
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: 7 days with no data."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 23,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -2653,10 +3251,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "100",
               "unit": "kWh",
-              "note": "data for 23 of 30 days"
+              "note": "data for 23 of 30 production days"
             },
             {
               "label": "Highest day",
@@ -3377,245 +3975,221 @@
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
               "values": [
                 100
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: 1 day with no data."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 29,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -3625,10 +4199,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "100",
               "unit": "kWh",
-              "note": "data for 29 of 30 days"
+              "note": "data for 29 of 30 production days"
             },
             {
               "label": "Highest day",
@@ -4041,7 +4615,7 @@
                 "ts": "2026-11-01T19:00:00.000Z",
                 "energy": "120000",
                 "nOk": 720,
-                "nGap": 720,
+                "nGap": 0,
                 "nReset": 0,
                 "minutes": 720,
                 "expectedMinutes": 1440,
@@ -4068,7 +4642,7 @@
               "total": 360,
               "complete": false,
               "partialBuckets": 1,
-              "gapBuckets": 1,
+              "gapBuckets": 0,
               "resetBuckets": 0,
               "missingBuckets": 28
             }
@@ -4079,245 +4653,221 @@
               "values": [
                 240
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
               "values": [
                 120
               ],
-              "flags": 3,
-              "dataMinutes": 720
+              "flags": 1
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             }
           ],
           "notes": [
-            "Compressor: 1 day with a communication gap (energy during the gap is not estimated); 28 days with no data."
-          ]
+            "Compressor: 1 day only partly reported; 28 days with no data."
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 1.5,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -4327,10 +4877,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "240",
               "unit": "kWh",
-              "note": "data for 1.5 of 30 days"
+              "note": "data for 1.5 of 30 production days"
             },
             {
               "label": "Highest day",
@@ -4376,7 +4926,7 @@
           "shareCol": 2,
           "subTables": [],
           "notes": [
-            "Compressor: 1 day with a communication gap (energy during the gap is not estimated); 28 days with no data."
+            "Compressor: 1 day only partly reported; 28 days with no data."
           ],
           "chart": {
             "categories": [
@@ -4564,246 +5114,222 @@
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
               "values": [
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: no readings in this period.",
             "Compressor: 30 days with no data."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 0,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -4813,14 +5339,14 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "—",
               "unit": "kWh",
               "note": "no data in this period"
             },
             {
               "label": "Highest day",
-              "value": "—",
+              "value": "-",
               "unit": "kWh",
               "note": ""
             },
@@ -5030,7 +5556,7 @@
                 "ts": "2026-10-31T19:00:00.000Z",
                 "energy": "50000",
                 "nOk": 720,
-                "nGap": 720,
+                "nGap": 0,
                 "nReset": 0,
                 "minutes": 720,
                 "expectedMinutes": 1440,
@@ -5079,7 +5605,7 @@
               "total": 110,
               "complete": false,
               "partialBuckets": 1,
-              "gapBuckets": 1,
+              "gapBuckets": 0,
               "resetBuckets": 0,
               "missingBuckets": 28
             }
@@ -5091,8 +5617,7 @@
                 100,
                 50
               ],
-              "flags": 3,
-              "dataMinutes": 1440
+              "flags": 1
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
@@ -5100,8 +5625,7 @@
                 null,
                 60
               ],
-              "flags": 0,
-              "dataMinutes": 1440
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
@@ -5109,8 +5633,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
@@ -5118,8 +5641,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
@@ -5127,8 +5649,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
@@ -5136,8 +5657,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
@@ -5145,8 +5665,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
@@ -5154,8 +5673,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
@@ -5163,8 +5681,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
@@ -5172,8 +5689,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
@@ -5181,8 +5697,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
@@ -5190,8 +5705,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
@@ -5199,8 +5713,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
@@ -5208,8 +5721,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
@@ -5217,8 +5729,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
@@ -5226,8 +5737,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
@@ -5235,8 +5745,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
@@ -5244,8 +5753,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
@@ -5253,8 +5761,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
@@ -5262,8 +5769,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
@@ -5271,8 +5777,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
@@ -5280,8 +5785,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
@@ -5289,8 +5793,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
@@ -5298,8 +5801,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
@@ -5307,8 +5809,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
@@ -5316,8 +5817,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
@@ -5325,8 +5825,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
@@ -5334,8 +5833,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
@@ -5343,8 +5841,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
@@ -5352,14 +5849,19 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: 29 days with no data.",
-            "Chiller: 1 day with a communication gap (energy during the gap is not estimated); 28 days with no data."
-          ]
+            "Chiller: 1 day only partly reported; 28 days with no data."
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 2,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -5369,10 +5871,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "105",
               "unit": "kWh",
-              "note": "data for 2 of 30 days"
+              "note": "data for 2 of 30 production days"
             },
             {
               "label": "Highest day",
@@ -5437,7 +5939,7 @@
           ],
           "notes": [
             "Compressor: 29 days with no data.",
-            "Chiller: 1 day with a communication gap (energy during the gap is not estimated); 28 days with no data."
+            "Chiller: 1 day only partly reported; 28 days with no data."
           ],
           "chart": {
             "categories": [
@@ -5672,8 +6174,7 @@
                 120,
                 120
               ],
-              "flags": 1,
-              "dataMinutes": 1440
+              "flags": 1
             },
             {
               "ts": "2026-11-02T00:00:00+05:00",
@@ -5681,8 +6182,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-03T00:00:00+05:00",
@@ -5690,8 +6190,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-04T00:00:00+05:00",
@@ -5699,8 +6198,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-05T00:00:00+05:00",
@@ -5708,8 +6206,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-06T00:00:00+05:00",
@@ -5717,8 +6214,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-07T00:00:00+05:00",
@@ -5726,8 +6222,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-08T00:00:00+05:00",
@@ -5735,8 +6230,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-09T00:00:00+05:00",
@@ -5744,8 +6238,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-10T00:00:00+05:00",
@@ -5753,8 +6246,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-11T00:00:00+05:00",
@@ -5762,8 +6254,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-12T00:00:00+05:00",
@@ -5771,8 +6262,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-13T00:00:00+05:00",
@@ -5780,8 +6270,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-14T00:00:00+05:00",
@@ -5789,8 +6278,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-15T00:00:00+05:00",
@@ -5798,8 +6286,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-16T00:00:00+05:00",
@@ -5807,8 +6294,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-17T00:00:00+05:00",
@@ -5816,8 +6302,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-18T00:00:00+05:00",
@@ -5825,8 +6310,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-19T00:00:00+05:00",
@@ -5834,8 +6318,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-20T00:00:00+05:00",
@@ -5843,8 +6326,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-21T00:00:00+05:00",
@@ -5852,8 +6334,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-22T00:00:00+05:00",
@@ -5861,8 +6342,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-23T00:00:00+05:00",
@@ -5870,8 +6350,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-24T00:00:00+05:00",
@@ -5879,8 +6358,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-25T00:00:00+05:00",
@@ -5888,8 +6366,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-26T00:00:00+05:00",
@@ -5897,8 +6374,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-27T00:00:00+05:00",
@@ -5906,8 +6382,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-28T00:00:00+05:00",
@@ -5915,8 +6390,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-29T00:00:00+05:00",
@@ -5924,8 +6398,7 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             },
             {
               "ts": "2026-11-30T00:00:00+05:00",
@@ -5933,14 +6406,19 @@
                 null,
                 null
               ],
-              "flags": 0,
-              "dataMinutes": 0
+              "flags": 0
             }
           ],
           "notes": [
             "Compressor: 1 day only partly reported; 29 days with no data.",
             "Chiller: 1 day only partly reported; 29 days with no data."
-          ]
+          ],
+          "average": {
+            "unit": "day",
+            "dataUnits": 1,
+            "periodUnits": 30,
+            "estimatedMinutes": 0
+          }
         },
         "view": {
           "kpis": [
@@ -5950,10 +6428,10 @@
               "unit": "kWh"
             },
             {
-              "label": "Average per day",
+              "label": "Average per production day",
               "value": "240",
               "unit": "kWh",
-              "note": "data for 1 of 30 days"
+              "note": "data for 1 of 30 production days"
             },
             {
               "label": "Highest day",

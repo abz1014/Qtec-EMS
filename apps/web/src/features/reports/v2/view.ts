@@ -1,4 +1,9 @@
-import { averagePerDay, type EnergyUsageReportDoc, type ReportModel } from '@qtech-ems/contracts';
+import {
+  savedAverageFigure,
+  unallocatedNote,
+  type EnergyUsageReportDoc,
+  type ReportModel,
+} from '@qtech-ems/contracts';
 import { siteDate } from '@/design/gadget/periodText';
 import { sitePartsOf } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
@@ -151,23 +156,24 @@ export function energyView(
     null,
   );
   const unitWord = grain;
-  const avg = averagePerDay(doc, total);
+  const unalloc = doc.sources.reduce((a, s) => a + (s.unallocated ?? 0), 0);
+  // The average is the one calculation of `energyAverage.ts`; a document saved before it keeps its old figure (dash note).
+  const avg = savedAverageFigure(doc.average, total, {
+    label: `Average per ${unitWord}`,
+    value: total !== null && bins.length ? total / bins.length : total === null ? null : 0,
+  });
   const factor = factorKgPerKwh ?? doc.emissionFactorKgPerKwh ?? null;
   const kpis: ReportKpi[] = [
-    { l: 'Total energy', v: kwhText(total), u: 'kWh' },
-    grain === 'day'
-      ? { l: 'Average per day', v: kwhText(avg.value), u: 'kWh', n: avg.text }
-      : {
-          // Hour and month reports keep their former average until the owner decides (B-1 pending question).
-          l: `Average per ${unitWord}`,
-          v: kwhText(
-            total !== null && bins.length ? total / bins.length : total === null ? null : 0,
-          ),
-          u: 'kWh',
-        },
+    {
+      l: 'Total energy',
+      v: kwhText(total),
+      u: 'kWh',
+      ...(unalloc > 0 ? { n: unallocatedNote(unalloc, 'kWh') } : {}),
+    },
+    { l: avg.label, v: kwhText(avg.value), u: 'kWh', n: avg.note },
     {
       l: `Highest ${unitWord}`,
-      v: peak ? kwhText(peak.v) : '\u2014',
+      v: peak ? kwhText(peak.v) : '-',
       u: 'kWh',
       n: peak?.label ?? '',
     },

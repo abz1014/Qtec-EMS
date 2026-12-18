@@ -99,6 +99,21 @@ describe('CO2 template', () => {
     expect(m.table.headers).toEqual(['Period', 'Energy (kWh)', 'Emissions (tCO2e)']);
   });
 
+  it('names the unallocated energy of gaps over 7 days and keeps it out of the CO2 (owner, 2026-12-18)', async () => {
+    const withGap = makePorts(0.4573, {
+      deviceEnergy: (q) =>
+        Promise.resolve({
+          device: { ...energyByDevice[q.deviceId]!, unallocated: 11520 },
+          warnings: [],
+        }),
+    });
+    const m = await run(withGap);
+    expect(m.notes).toContain('Unallocated energy: 11,520 kWh (not in CO2).');
+    const plain = await run(makePorts());
+    expect(plain.notes.some((n) => n.startsWith('Unallocated energy'))).toBe(false);
+    expect(m.table.totalRow).toEqual(plain.table.totalRow);
+  });
+
   it('has the four KPIs with the average per day', async () => {
     const m = await run(makePorts());
     expect(m.kpis).toEqual([
@@ -113,6 +128,29 @@ describe('CO2 template', () => {
       yName: 'tCO2e',
       series: [{ name: 'Emissions', data: [0.565, 0.915, 0.137] }],
     });
+  });
+
+  it('coverage: a retired-before meter listed first does not shift the live meter onto its data (C-4)', async () => {
+    // d2 (has data) is out of scope for the whole period; d4 (Chiller) has no data at all. The ids are [d2, d4]:
+    // d4 must be judged on its own (empty) series, not on d2's.
+    const ports = makePorts(0.4573, {
+      hierarchy: () => Promise.resolve({ ...snapshot(), retiredBefore: ['d2'] }),
+    });
+    const m = await run(
+      ports,
+      params({
+        template: 'co2',
+        sources: [
+          { kind: 'device', id: 'd2' },
+          { kind: 'device', id: 'd4' },
+        ],
+      }),
+    );
+    expect(ports.queries.map((q) => q.deviceId)).toEqual(['d2', 'd4']);
+    const partial = m.notes.filter((n) => n.startsWith('The total is partial'));
+    expect(partial).toHaveLength(1);
+    expect(partial[0]).toContain('Chiller');
+    expect(partial[0]).not.toContain('Press 1');
   });
 
   it('with no factor shows dashes and the note, never 0', async () => {
@@ -136,6 +174,16 @@ describe('CO2 template', () => {
     expect(m.table.rows.map((r) => r[1])).toEqual([100, null, 50]);
     expect(m.table.rows[1]).toEqual(['02 Dec', null, null]);
     expect(m.table.totalRow).toEqual(['Total', 150, 0.069]);
+  });
+
+  it('B-2: a meter without data is named in a note; with full data there is no such note', async () => {
+    const sel = (...ids: string[]) =>
+      params({ template: 'co2', sources: ids.map((id) => ({ kind: 'device' as const, id })) });
+    const partial = await run(makePorts(), sel('d2', 'd3', 'd4'));
+    expect(partial.notes).toContain('The total is partial: data from 2 of 3 meters (Chiller).');
+    expect(partial.table.totalRow?.[1]).toBe(210);
+    const full = await run(makePorts(), sel('d2', 'd3'));
+    expect(full.notes.join(' ')).not.toMatch(/data from/);
   });
 
   describe('meter selection', () => {

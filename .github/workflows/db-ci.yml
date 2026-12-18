@@ -99,6 +99,9 @@ jobs:
           END $$;
           SQL
           cat > seed2.sql <<'SQL'
+          -- the 20-day-old counter rows of seed.sql are late data (C-9): count them now, so the dump already holds
+          -- ems_recount_log and an empty ems_late_range and the restored copy has nothing left to recount
+          SELECT 'CALL ems_late_data_job(0, ''{}'')' WHERE to_regprocedure('ems_late_data_job(integer,jsonb)') IS NOT NULL \gexec
           -- continuous aggregates + columnstore (compressed chunks must survive the round trip)
           -- discovered from the catalog (plain hypertables such as sample_1m are not continuous aggregates)
           SELECT format('CALL refresh_continuous_aggregate(%L, NULL, NULL)', format('%I.%I', hypertable_schema, view_name))

@@ -12,6 +12,8 @@ import type {
   AlarmCountsDto,
   AlarmsActiveResponse,
   CreateLibraryItemRequest,
+  DeviceSettings,
+  DeviceSettingsUpdate,
   HierarchyDoc,
   HierarchyResponse,
   LibraryItem,
@@ -22,6 +24,7 @@ import type {
   NodeEnergy,
   HierarchyRevisionDetail,
   HierarchyRevisionSummary,
+  ProductionCalendarResponse,
   SiteSettings,
   SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -59,7 +62,24 @@ export interface DataHealth {
   pct: number | null;
   goodSlots: number;
   expectedSlots: number;
-  devices: { id: string; pct: number; lastGood: string | null }[];
+  devices: {
+    id: string;
+    pct: number | null;
+    lastGood: string | null;
+    collecting?: boolean;
+    noData?: { since: string; cause: string; message: string };
+  }[];
+  /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
+  collecting?: boolean;
+  /**
+   * Set when pct is null because nothing has been received for over 15 minutes: since when (ISO), the cause and the
+   * cause in words ("Collector not connected (PC/network)" or "Collector running, no meter replies (...)").
+   */
+  noData?: {
+    since: string;
+    cause: 'collector_not_connected' | 'no_meter_replies';
+    message: string;
+  };
   /** Why pct is null (nodeId queries). */
   reason?: string;
 }
@@ -252,6 +272,27 @@ export const api = {
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
     }),
+  /** Set (ISO instant) or clear (null) the retirement date of a retired meter (C-4, OD-05; admin). */
+  putDeviceRetirement: (deviceId: string, retiredAt: string | null) =>
+    request<{ deviceId: string; retiredAt: string | null }>(
+      `/devices/${enc(deviceId)}/retirement`,
+      undefined,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ retiredAt }),
+        headers: { 'Content-Type': 'application/json' },
+      },
+    ),
+  /** Per-device settings (nameplate values and wiring). */
+  deviceSettings: (deviceId: string, signal?: AbortSignal) =>
+    request<DeviceSettings>(`/devices/${enc(deviceId)}/settings`, undefined, { signal }),
+  /** Change one or more device settings (engineer); omitted keys stay, null clears. */
+  putDeviceSettings: (deviceId: string, body: DeviceSettingsUpdate) =>
+    request<DeviceSettings>(`/devices/${enc(deviceId)}/settings`, undefined, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
   /** Incomer vs the sum of the children of a hierarchy node, on a counter tag such as e_act_del. */
   energyBalance: (
     nodeId: string,
@@ -260,6 +301,12 @@ export const api = {
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
+  productionCalendar: (siteId: string, signal?: AbortSignal) =>
+    request<ProductionCalendarResponse>(
+      `/settings/site/${enc(siteId)}/production-calendar`,
+      undefined,
+      { signal },
+    ),
   alarmsActive: (siteId?: string, signal?: AbortSignal) =>
     request<AlarmsActiveResponse>('/alarms/active', { siteId }, { signal }),
   /** Server-side AD-B3 counts (active or returned-to-normal unacknowledged; shelved and suppressed excluded). */

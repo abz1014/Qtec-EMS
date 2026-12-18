@@ -30,6 +30,8 @@ import './iconPicker.css';
 import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
+import { RetiredDate } from './RetiredDate';
+import { WiringField } from './WiringField';
 import {
   addNode,
   byId,
@@ -826,6 +828,9 @@ export function HierarchyEditor({
                       <span id="hed-total-hint" className="q-hed-sub">
                         {totalReason ?? 'At most one meter per parent can be its total.'}
                       </span>
+                      {sel.deviceId && (
+                        <WiringField key={sel.deviceId} deviceId={sel.deviceId} name={sel.name} />
+                      )}
                     </>
                   )}
                 </div>
@@ -870,7 +875,8 @@ export function HierarchyEditor({
                 <>
                   <p className="q-hed-sub m-0 mb-1">
                     These meters were removed from the collector configuration. They keep their
-                    place so history stays complete.
+                    place so history stays complete. A retired meter counts in totals only for the
+                    time before its retirement date; with no date it is not counted.
                   </p>
                   <ul className="m-0 list-none p-0">
                     {retired.map((n) => (
@@ -883,6 +889,20 @@ export function HierarchyEditor({
                         >
                           Show
                         </Button>
+                        {n.deviceId && (
+                          <RetiredDate
+                            deviceId={n.deviceId}
+                            name={n.name}
+                            siteId={siteId}
+                            retiredAt={
+                              server.retired.find((r) => r.id === n.deviceId)?.retiredAt ?? null
+                            }
+                            supported={
+                              server.retired.find((r) => r.id === n.deviceId)?.retiredAt !==
+                              undefined
+                            }
+                          />
+                        )}
                       </li>
                     ))}
                   </ul>

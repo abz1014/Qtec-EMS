@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   DEVICE_SETTING_FIELDS,
   DEVICE_SETTING_KEYS,
@@ -18,7 +18,12 @@ export function toDeviceSettings(deviceId: string, rows: DeviceSettingRecord[]):
   const out = emptyDeviceSettings(deviceId);
   let latest: DeviceSettingRecord | undefined;
   for (const r of rows) {
-    out[DEVICE_SETTING_FIELDS[r.key]] = r.value;
+    if (r.key === 'wiring') {
+      // only 3 or 4 mean something; any other stored number (not possible past the DB check) reads as not set
+      out.wiring = r.value === 3 || r.value === 4 ? r.value : null;
+    } else {
+      out[DEVICE_SETTING_FIELDS[r.key]] = r.value;
+    }
     if (!latest || r.updatedAt > latest.updatedAt) latest = r;
   }
   if (latest) {
@@ -48,7 +53,12 @@ export class DeviceSettingsService {
   /** 404 for an unknown device; all-null for a device without saved settings. */
   async get(deviceId: string): Promise<DeviceSettings> {
     await this.devices.get(deviceId);
-    return toDeviceSettings(deviceId, await this.repo.list(deviceId));
+    return this.shape(toDeviceSettings(deviceId, await this.repo.list(deviceId)));
+  }
+
+  /** Marks the DTO when this database cannot store the wiring, so the screen can hide the field. */
+  private shape(s: DeviceSettings): DeviceSettings {
+    return this.repo.supportsWiring ? s : { ...s, wiringSupported: false };
   }
 
   async update(
@@ -57,7 +67,17 @@ export class DeviceSettingsService {
     actorId: string | null,
   ): Promise<DeviceSettings> {
     await this.devices.get(deviceId);
-    const rows = await this.repo.apply(deviceId, toChanges(update), actorId);
-    return toDeviceSettings(deviceId, rows);
+    const changes = toChanges(update);
+    if (!this.repo.supportsWiring && changes.wiring !== undefined) {
+      // SQL Server has no wiring key: refuse the whole request clearly instead of failing in the database.
+      // Clearing it (null) has nothing to clear and is dropped, so the other settings in the body still save.
+      if (changes.wiring !== null) {
+        throw new BadRequestException('The wiring setting is not available on SQL Server.');
+      }
+      delete changes.wiring;
+    }
+    if (Object.keys(changes).length === 0) return this.get(deviceId);
+    const rows = await this.repo.apply(deviceId, changes, actorId);
+    return this.shape(toDeviceSettings(deviceId, rows));
   }
 }

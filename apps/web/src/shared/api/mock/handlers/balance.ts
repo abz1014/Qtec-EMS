@@ -1,4 +1,5 @@
 import {
+  buildCoverage,
   DEFAULT_BALANCE_TAG,
   planBalance,
   type BalanceBucket,
@@ -85,9 +86,35 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const covered = series.filter((b) => b.residualKwh !== null);
   const sum = (f: (b: BalanceBucket) => number | null) =>
     covered.length ? covered.reduce((a, b) => a + (f(b) ?? 0), 0) : null;
-  const incSum = sum((b) => b.incomerKwh);
-  const kidSum = sum((b) => b.childrenKwh);
-  const resSum = sum((b) => b.residualKwh);
+  const all = (f: (b: BalanceBucket) => number | null) => {
+    const v = series.map(f).filter((x): x is number => x !== null);
+    return v.length ? v.reduce((a, b) => a + b, 0) : null;
+  };
+  const names = new Map(engine.listDevices().map((d) => [d.id, d.name]));
+  const meters = new Map<string, string>();
+  for (const s of [
+    ...(incomer ? [incomer] : []),
+    ...children.filter((c) => c.kind !== 'unmeasured'),
+  ])
+    for (const d of s.deviceIds)
+      if (!meters.has(d)) meters.set(d, s.deviceIds.length === 1 ? s.name : (names.get(d) ?? d));
+  const hasData = (d: string) => (perDevice.get(d)?.size ?? 0) > 0;
+  const coverage =
+    meters.size === 0
+      ? null
+      : buildCoverage(
+          [...meters].map(([d, name]) => ({
+            name,
+            hasData: hasData(d),
+            reason: engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data',
+          })),
+        );
+  const partial = !!coverage && coverage.missing.length > 0;
+  // like the API: when any meter has no data in the period, the sums are those of the meters with data over the
+  // whole period and the remainder is a dash; the buckets keep their own residual
+  const incSum = partial ? all((b) => b.incomerKwh) : sum((b) => b.incomerKwh);
+  const kidSum = partial ? all((b) => b.childrenKwh) : sum((b) => b.childrenKwh);
+  const resSum = partial ? null : sum((b) => b.residualKwh);
   const balance: EnergyBalance = {
     siteId: h.siteId,
     nodeId,
@@ -109,6 +136,7 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       quality:
         covered.length === 0 ? 'missing' : covered.length < series.length ? 'partial' : 'good',
     },
+    coverage,
     warnings: incomer ? [] : [`node "${nodeId}" has no total meter; no residual can be computed`],
   };
   return json(balance);

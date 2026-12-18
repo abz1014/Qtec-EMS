@@ -42,6 +42,7 @@ import {
   topologyRoutes,
   trendsRoutes,
   weatherRoutes,
+  productionCalendarRoutes,
 } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
@@ -307,6 +308,7 @@ describe("permissions and route registry", () => {
         ...Object.keys(kpiRoutes),
         ...Object.keys(costRoutes),
         ...Object.keys(weatherRoutes),
+        ...Object.keys(productionCalendarRoutes),
         ...Object.keys(topologyRoutes),
         ...Object.keys(securityRoutes),
       ].sort(),

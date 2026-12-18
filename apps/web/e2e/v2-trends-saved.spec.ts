@@ -13,6 +13,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 const lib = (page: Page) => page.locator('#library');
+const canvasOf = (page: Page) => page.locator('#content canvas').first();
 const myRows = (page: Page) => lib(page).locator('.lib-group-name ~ .lib-row');
 
 /** Seeds one stored trend for the mock session user (admin) before the app starts. */
@@ -60,27 +61,20 @@ test.describe('saved trends', () => {
     await expect(lib(page).getByText('My trends')).toHaveCount(0);
   });
 
-  test('builder Save as stores the trend; it re-opens with the same series, period and quantity', async ({
+  test('Save as trend stores the trend; it re-opens with the same series and period', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new'));
-    await expect(page.locator('.trends-cnt')).toHaveText('3 selected');
-    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('vln');
-    await page.getByRole('combobox', { name: 'Period' }).selectOption('last_7d');
-    await page.getByRole('button', { name: 'Plot', exact: true }).click();
-    await expect(page.locator('.g-sub')).toContainText('V L-N avg - ');
-    const subtitle = await page.locator('.g-sub').innerText();
-    await expect(page.locator('.trends-chip')).toHaveCount(3);
-    const chips = await page.locator('.trends-chip span').allInnerTexts();
+    await page.goto(url('/trends/new?n=m02,m03&p=v-ln&r=last_7d'));
+    await expect(page.locator('.trends-chip')).toHaveCount(6);
+    await expect(canvasOf(page)).toBeVisible();
 
     await saveAs(page, 'Voltage week');
     await expect(page).toHaveURL(/\/trends\/my\/[^/]+$/);
     await expect(page.getByRole('heading', { level: 2, name: 'Voltage week' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_7d');
-    await expect(page.locator('.g-sub')).toHaveText(subtitle);
-    await expect(page.locator('.trends-chip span')).toHaveText(chips);
-    await expect(page.locator('#content canvas').first()).toBeVisible();
+    await expect(page.locator('.trends-chip')).toHaveCount(6);
+    await expect(canvasOf(page)).toBeVisible();
 
     // The folder appears with the item, active, and survives a reload.
     await expect(lib(page).locator('.lib-group-name')).toHaveText('My trends');
@@ -93,10 +87,10 @@ test.describe('saved trends', () => {
     const stored = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), STORE);
     const mine = stored.find((i: { kind: string }) => i.kind === 'trend');
     expect(mine.doc).toMatchObject({ schemaVersion: 1, period: 'last_7d', live: false });
-    expect(mine.doc.series).toHaveLength(3);
+    expect(mine.doc.series).toHaveLength(6);
     expect(mine.doc.series[0]).toMatchObject({
       source: { kind: 'device' },
-      tagKey: 'v_ln_avg',
+      tagKey: 'v_an',
       axis: 'left',
     });
   });
@@ -125,20 +119,22 @@ test.describe('saved trends', () => {
     });
   });
 
-  test('Save in the builder changes the stored trend (If-Match); a stale save shows a conflict message', async ({
+  test('Save changes replaces the stored trend (If-Match); a stale save shows a conflict message', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new'));
+    await page.goto(url('/trends/new?n=m02&p=load'));
     await saveAs(page, 'Load trend');
     await expect(page).toHaveURL(/\/trends\/my\//);
     await page.getByRole('link', { name: 'Edit in builder' }).click();
-    await expect(page).toHaveURL(/\/trends\/new\?doc=/);
-    await expect(page.locator('.trends-cnt')).toHaveText('3 selected');
-    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('hz');
-    await page.getByRole('button', { name: 'Plot', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+    await expect(page).toHaveURL(/\/trends\/new\?.*doc=/);
+    await expect(page.locator('.trends-chip')).toHaveCount(1);
+    const params = page.getByRole('group', { name: 'Parameters' });
+    await params.getByText('Frequency', { exact: true }).first().click();
+    await params.getByRole('checkbox', { name: /Frequency/ }).click();
+    await expect(page.locator('.trends-chip')).toHaveCount(2);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved changes' })).toBeVisible();
     await expect
       .poll(async () =>
         page.evaluate(
@@ -155,9 +151,8 @@ test.describe('saved trends', () => {
       all.find((i: { kind: string }) => i.kind === 'trend').revision += 1;
       localStorage.setItem(k, JSON.stringify(all));
     }, STORE);
-    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('kw');
-    await page.getByRole('button', { name: 'Plot', exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await params.getByRole('checkbox', { name: /Frequency/ }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'changed elsewhere' })).toBeVisible();
   });
 
@@ -253,7 +248,7 @@ test.describe('saved trends', () => {
     expect(await vals.nth(0).innerText()).toBe(await vals.nth(1).innerText());
   });
 
-  test('a doc the builder cannot show opens read-only in the builder: Save is off, Save as keeps a copy, the stored doc is unchanged', async ({
+  test('a doc the explorer cannot show whole opens without Save changes: Save as trend keeps a copy, the stored doc is unchanged', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -267,11 +262,17 @@ test.describe('saved trends', () => {
     };
     await seedTrend(page, 'seed-node-only', 'Node only', doc);
     await page.goto(url('/trends/new?doc=seed-node-only'));
+    await expect(page.locator('.trends-warn')).toContainText(
+      'can only be viewed in the trend viewer',
+    );
+    await expect(page.locator('.trends-warn')).not.toContainText('Use Save as trend');
     await expect(
-      page.getByRole('status').filter({ hasText: 'cannot be changed here' }),
-    ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Save as' })).toBeEnabled();
+      page
+        .locator('.trends-warn')
+        .getByRole('link', { name: 'Open the saved trend in the viewer' }),
+    ).toHaveAttribute('href', /\/trends\/my\/seed-node-only/);
+    await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save as trend' })).toBeEnabled();
     // The viewer says what it does not draw, and offers no builder link.
     await page.goto(url('/trends/my/seed-node-only'));
     await expect(page.locator('.trends-warn')).toContainText('Series style step is not drawn');
@@ -360,6 +361,12 @@ test.describe('saved trends', () => {
       await page.setViewportSize(size);
       for (const path of ['/trends/my/seed-a11y', '/trends/new?doc=seed-a11y']) {
         await page.goto(url(path));
+        await page.getByRole('heading', { level: 1 }).waitFor();
+        await page.waitForLoadState('networkidle');
+        const chartStep = page
+          .getByRole('navigation', { name: 'Steps' })
+          .getByRole('button', { name: '3 Chart' });
+        if (await chartStep.isVisible()) await chartStep.click();
         await expect(page.locator('#content canvas').first()).toBeVisible();
         const res = await new AxeBuilder({ page }).analyze();
         expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);

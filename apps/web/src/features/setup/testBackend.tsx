@@ -13,6 +13,7 @@ import { resetMockKpi } from '@/shared/api/mock/handlers/kpi';
 import { resetMockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { resetMockSecurity } from '@/shared/api/mock/handlers/security';
 import { resetMockSettings } from '@/shared/api/mock/handlers/settings';
+import { resetMockProductionCalendar } from '@/shared/api/mock/handlers/productionCalendar';
 
 export type Override = (
   method: string,
@@ -29,6 +30,7 @@ export function backend(role: Role, override?: Override) {
   initMockAuth();
   resetMockHierarchy();
   resetMockSettings();
+  resetMockProductionCalendar();
   resetMockKpi();
   resetMockSecurity();
   resetMockAlarms();

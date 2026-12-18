@@ -73,6 +73,23 @@ describe('labels', () => {
   it('minute detail only on short ranges', () => {
     expect(maxPointsFor(0, 2 * H)).toBeGreaterThan(maxPointsFor(0, 24 * H));
   });
+  it('24 h and 7 d come back as hourly points, 30 d as daily ones (the API rule of pickResolution)', () => {
+    // mirror of pickResolution in apps/api/src/history/trend.service.ts
+    const resolution = (span: number): '1m' | '1h' | '1d' => {
+      const sec = span / 1000;
+      const maxPoints = maxPointsFor(0, span);
+      let r: '1m' | '1h' | '1d' = sec <= 2 * 86400 ? '1m' : sec <= 60 * 86400 ? '1h' : '1d';
+      if (r === '1m' && sec / 60 > maxPoints) r = '1h';
+      if (r === '1h' && sec / 3600 > maxPoints) r = '1d';
+      return r;
+    };
+    expect(resolution(2 * H)).toBe('1m');
+    expect(resolution(6 * H)).toBe('1m');
+    expect(resolution(24 * H)).toBe('1h');
+    expect(resolution(7 * D)).toBe('1h');
+    expect(resolution(7 * D + H)).toBe('1h');
+    expect(resolution(30 * D)).toBe('1d');
+  });
 });
 
 describe('parseAlarmLink (from, to, mark)', () => {

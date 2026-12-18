@@ -16,7 +16,7 @@ Every fact about what the EMS supports was read from the repository (collector c
 - The meter's **comms settings**: slave id, baud, parity, stop bits (serial) or IP and port (Ethernet).
 - A laptop with the EMS collector installed (see `edge/collector/README.md`) and the EMS web page reachable.
 - A USB-RS485 adapter (collector connection type `modbus_rtu`), the site's Ethernet-to-RS485 gateway (`modbus_rtu_over_tcp`), or an Ethernet meter (`modbus_tcp`).
-- A generic Modbus master tool that can read holding registers (function 3) and input registers (function 4) and show raw register values in hex. The repository has no raw-register read tool of its own. The collector itself never writes to a meter.
+- A tool that can read holding registers (function 3) and input registers (function 4) and show raw register values in hex. The collector has two such read-only commands built in (`collector.exe dump` and `collector.exe commission`, see "Commissioning help" below); any generic Modbus master tool also works. The collector itself never writes to a meter.
 - The meter's **own display**, to compare every value.
 - An EE engineer. Only a qualified person works on live panels. Never open a CT secondary while the primary carries current. Do not change meter setup values (CT, PT, wiring, demand) without the owner's agreement, and write the old value down first.
 
@@ -121,6 +121,68 @@ Do these on the real meter, with a steady load, comparing the EMS value with the
 
 When every tag in the template passes, the developer can clear the `verify: true` flags in that template. Clear the flag only for the tags that passed. That change is outside this checklist and needs the owner's approval like any template change.
 
+## Commissioning help: raw register dump and commissioning report (plan item D-7)
+
+Two read-only commands of `collector.exe` help the engineer on site. Both send only Modbus function codes 3 and 4 (the same read-only driver the service uses) and never write a coil or register. They apply **no plausibility limits**: they report what the meter sent and what the template says, and the engineer judges the numbers.
+
+Before you start:
+
+- **Stop the collector service for every `modbus_rtu` and `modbus_rtu_over_tcp` connection**, including a gateway that accepts several TCP clients: on RS-485 two masters collide, whatever the gateway allows. For `modbus_tcp` meters the service can stay on only when the meter accepts a second connection; if unsure, stop it. On Linux a serial port is not opened exclusively, so the operating system will not stop a second program from using it: stop the service yourself.
+- `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
+- Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
+- `-timeout 0` means the driver default (2 s), not "no timeout".
+- Output files (`-out`, `-csv`, `-json`) are **overwritten** without asking if they exist. Their folder is checked before the meter is read, so a wrong path fails at once.
+- Exit codes: **0** = every read worked. **1** = a read failed, or the command could not start (config error, wrong value for a flag, unknown device, output file not writable). **2** = only when the command line cannot be parsed (for example an unknown flag). A block that needs splitting counts as a failed read: the PM5500 template's `thd` block has a gap at registers 21336-21337, so the report's "Blocks" table shows exception 02 for it and the exit code is 1 even when every point reads OK (the Summary says so). Whether that should count as a failure is an open owner question.
+
+### Raw register dump: `collector.exe dump`
+
+Reads a raw register range and prints, per register: the register number (as in the register list), the wire address, the word in hex and decimal and, where the template defines a point at that address, the decoded value with its unit (word order from the template).
+
+```
+collector.exe dump -config C:\path\site.yaml -device mtr-10 -fc 3 -start 3000 -count 12
+collector.exe dump -config C:\path\site.yaml -device mtr-10 -block basic -csv dump.csv -json dump.json
+```
+
+- `-fc 3` (holding, default) or `-fc 4` (input). Any other function code is refused.
+- `-start` uses the template's numbering (PM5500: one_based, wire = register - 1). `-addressing zero_based` or `one_based` overrides it and is required when no template is given.
+- A range longer than the template's `max_block` (at most 125) is split into several requests. When a request gets exception 02 (illegal data address) it is halved until the readable registers are told apart from the unreadable ones; unreadable registers show `exception 0x02 (illegal data address)` in the READ column.
+- `-csv FILE` and `-json FILE` also write the dump to a file.
+
+Example (simulator, trimmed):
+
+```
+REG   WIRE  HEX     DEC    POINT                VALUE     UNIT  READ                                   NOTE
+3030  3029  0x4364  17252  v_bn (word 1/2)      228.7329  V     ok
+3031  3030  0xBB9F  48031  v_bn (word 2/2)                      ok
+3034  3033  ----    -                                           exception 0x02 (illegal data address)
+3036  3035  0x4365  17253  v_ln_avg (word 1/2)  229.1913  V     ok
+```
+
+This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 below): read the two registers of a voltage and compare the HEX column with the table in 4.1.
+
+### Commissioning report: `collector.exe commission`
+
+Reads every block once (as the collector reads it) and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point, and writes a Markdown report to save or attach:
+
+```
+collector.exe commission -config C:\path\site.yaml -device mtr-10 -out mtr-10-report.md -csv mtr-10-report.csv
+```
+
+Per point the report shows: register, raw words (hex and decimal), decoded value, unit, scale, the read result (`ok`, `timeout`, `connection_error`, `bad_crc`, `exception 0x02 (illegal data address)`, `skipped`), the quality from the decoder (`good`, or `bad_value` with the reason: sentinel, NaN or Inf, or outside the template's own min/max, which is shown with the value that was read), response time, tries and the time (UTC). Notes carry the template's `verify: true` flag, counter flag, pf lead/lag and, with several samples, the value range. At the top: device, template, connection, unit id, timeout/retries/delay, requests sent, retries used, response time (min, average, max), failed reads by class. The CSV has one row per point per sample.
+
+If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`, so a missing meter does not take minutes. Timeouts, connection errors, bad CRC and gateway exceptions 0x0A/0x0B count as communication failures (as in the collector's poller); the last failure, for example "connection refused", is printed in the report and the dump. Once it has stopped, remaining samples are not waited for. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
+
+Run on site against the first PM5500 (replace the config path and device id; use the real COM port or gateway entry already in the site config):
+
+```
+collector.exe stop
+collector.exe commission -config C:\path\site.yaml -device mtr-10 -out mtr-10-report.md
+collector.exe start
+```
+
+What is deliberately not in the report (the engineer decides): whether any value is plausible (voltage, current, frequency, power factor, energy), whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
+
 ---
 
 # Worked example: Schneider PM5560
@@ -165,7 +227,7 @@ Fill this in before any test. The right-hand column says where the EMS holds the
 | Parity | | `parity`: `none`, `even` or `odd`. Shipped example: `even`. |
 | Data bits | | `data_bits`: must be exactly `8`. |
 | Stop bits | | `stop_bits`: `1` or `2`. Shipped example: `1` (so 8E1 at 19200). |
-| COM port | | `serial_port` in the connection entry, for example `COM3` on Windows or `/dev/ttyUSB0` on Linux. |
+| COM port | | `serial_port` in the connection entry, for example `COM3` on Windows or `/dev/ttyUSB0` on Linux. One serial port is ONE connection: list every meter on that line as a device of the same connection, each with its own `unit_id`. Two connections on the same port are refused at start-up. |
 | CT ratio (primary / secondary) | | Meter setup only. **Not configured in the EMS.** The template has no scaling, so the EMS shows exactly what the meter reports. |
 | PT (VT) ratio, or "direct connect" | | Meter setup only. **Not configured in the EMS.** |
 | Wiring mode (3-wire or 4-wire) and number of CTs | | Meter setup only. **Not configured in the EMS.** It decides which THD tags are valid (section 4.5). |
@@ -275,7 +337,7 @@ Goal: prove the meter really sends float32 high word first (ABCD), which is what
 
 Steps:
 
-1. With the collector service stopped (so two masters never share the bus: `collector.exe stop`), connect your generic Modbus tool to the meter with the same unit id, baud, parity and stop bits as section 2. Function 3, read holding registers.
+1. With the collector service stopped (so two masters never share the bus: `collector.exe stop`), connect `collector.exe dump` (see "Commissioning help" above) or your generic Modbus tool to the meter with the same unit id, baud, parity and stop bits as section 2. Function 3, read holding registers.
 2. Read the two registers of a voltage that is easy to know, for example `v_ln_avg` (Schneider register 3036, wire 3035) or frequency (3110, wire 3109). Show the result in hex.
 3. Write down the two 16-bit words you see, first word then second word.
 4. Compare with the meter display.
@@ -408,6 +470,8 @@ Cabling (from the shipped example config `edge/collector/config/site.rtu.example
 - Every device uses the same baud, parity and stop bits and a unique unit id.
 - Shipped example settings: 19200 baud, even parity, 1 stop bit (8E1), `timeout: 1s`, `retries: 2`, `inter_request_delay: 20ms` (keep it at least 3.5 character times, about 2 ms at 19200).
 - The collector never writes to the meter (read-only, function codes 3 and 4 only).
+- **One serial line = one connection with several devices.** Do not add a second `connections:` entry for the same `serial_port` (`COM3` and `com3` count as the same port); the collector refuses to start and says so.
+- **Dead meter on the line (`offline_probe_interval`).** A meter that stops answering is marked "communication lost" after its first failed poll, then probed once per polling cycle. Each probe holds the whole line for one `timeout`, so the other meters update more slowly. The optional connection setting `offline_probe_interval` (for example `30s`) probes a silent meter less often. Default is `0` = every cycle, which is today's behaviour. Trade-offs: (a) if the whole line is down (adapter unplugged, bus fault), every meter stays blank for up to that interval after the line returns; (b) each probe still costs one `timeout`, so with `timeout` at or above the fast interval, meters polled after the dead one miss that cycle once per probe.
 
 Which A/B terminal is which differs between adapters and meters; the repo does not say. If the meter does not answer, swap A and B at one end (de-energised or on the low-voltage communication terminals only, per the manual).
 

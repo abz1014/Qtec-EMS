@@ -1,5 +1,15 @@
 import { useMemo } from 'react';
-import { startOfSiteDay, toSiteIso, type Energy } from '@qtech-ems/contracts';
+import {
+  buildCoverage,
+  hasMissing,
+  startOfSiteDay,
+  toSiteIso,
+  unallocatedNote,
+  unallocatedOfEnergy,
+  type Energy,
+  type MeterCoverage,
+} from '@qtech-ems/contracts';
+import { CoverageNote } from '@/shared/ui';
 import { NO_SOURCES, useGadgetEnergy } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
 import { useSiteSettings } from '@/shared/api/queries';
@@ -13,6 +23,7 @@ import {
   foldState,
   useResolvedPeriod,
   useBodyCsv,
+  useDeviceNames,
   useSiteHierarchy,
   useTrendBatch,
 } from './shared';
@@ -35,6 +46,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
   const settings = useSiteSettings(siteId);
   const ids = useMemo(() => sources.deviceIds ?? [], [sources.deviceIds]);
   const live = useLiveOverview(5_000);
+  const { names } = useDeviceNames();
 
   const day = startOfSiteDay(now);
   const iso = (from: number) => ({ from: toSiteIso(from), to: toSiteIso(from + DAY) });
@@ -54,19 +66,51 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         ids.map((id) => alignEnergy(e, id, dayHours(start))),
         24,
       );
-    const kwh = totalOf(sumOf(today.data, day));
+    // OD-11: only the meters that have energy today are added up (the same method as yesterday and kvarh);
+    // the ones without are named in a note
+    const mine = ids.filter((id) => alignEnergy(today.data, id, hours).measured);
+    const has = (id: string) => {
+      const m = alignEnergy(today.data, id, hours);
+      return m.measured && m.values.some((v) => v !== null);
+    };
+    const withEnergy = mine.filter(has);
+    const kwh = totalOf(
+      sumBuckets(
+        withEnergy.map((id) => alignEnergy(today.data, id, hours)),
+        24,
+      ),
+    );
+    const cov = buildCoverage(
+      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id) })),
+    );
+    const coverage: MeterCoverage | null = hasMissing(cov) ? cov : null;
+    const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day));
     const ey = proratedTotal(sumOf(yesterday.data, day - DAY), day - DAY, now - DAY);
-    const kw = ids.reduce<number | null>((a, id) => {
+    // live power: the meters that report are added up; the ones that do not are named in a note (OD-11)
+    const reading = (id: string, key: string) => {
       const d = live.data?.devices.find((x) => x.id === id);
-      const v = d?.online ? d.values['p_total']?.value : null;
-      return typeof v === 'number' && a !== null ? a + v : null;
-    }, 0);
-    const kvar = ids.reduce<number | null>((a, id) => {
-      const d = live.data?.devices.find((x) => x.id === id);
-      const v = d?.online ? d.values['q_total']?.value : null;
-      return typeof v === 'number' && a !== null ? a + v : null;
-    }, 0);
+      const v = d?.online ? d.values[key]?.value : null;
+      return typeof v === 'number' ? v : null;
+    };
+    const liveOf = (key: string) => {
+      const vals = ids.map((id) => reading(id, key));
+      return totalOf(vals);
+    };
+    const kw = liveOf('p_total');
+    const kvar = liveOf('q_total');
+    const liveCov = buildCoverage(
+      ids.map((id) => ({
+        id,
+        name: names.get(id) ?? id,
+        hasData: reading(id, 'p_total') !== null,
+        // as the KPI tile: an online meter without a power reading is "no data", an offline one "communication lost"
+        reason: live.data?.devices.find((x) => x.id === id)?.online
+          ? ('no_data' as const)
+          : ('communication_lost' as const),
+      })),
+    );
+    const liveCoverage: MeterCoverage | null = hasMissing(liveCov) ? liveCov : null;
     const pfOne =
       ids.length === 1
         ? (live.data?.devices.find((x) => x.id === ids[0])?.values['pf_total']?.value ?? null)
@@ -77,8 +121,19 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       (demand.data?.series ?? []).filter((s) => !s.error).map((s) => s.points),
       day,
     );
-    return { hours, kwh, ey, kw, pf, peak, pfAvg: pfOfEnergy(kwh, kvarh) };
-  }, [today.data, yesterday.data, react.data, demand.data, live.data, ids, day, now]);
+    return {
+      hours,
+      kwh,
+      unalloc,
+      coverage,
+      liveCoverage,
+      ey,
+      kw,
+      pf,
+      peak,
+      pfAvg: pfOfEnergy(kwh, kvarh),
+    };
+  }, [today.data, yesterday.data, react.data, demand.data, live.data, ids, day, now, names]);
 
   const mdi = settings.data?.contractMdiKw ?? null;
   const peakPct = model.peak && mdi ? (100 * model.peak.v) / mdi : null;
@@ -91,6 +146,9 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           rows: [
             ['Live demand', model.kw === null ? null : +model.kw.toFixed(1), 'kW'],
             ['Energy today', model.kwh === null ? null : Math.round(model.kwh), 'kWh'],
+            ...(model.unalloc > 0
+              ? [['Unallocated energy (gaps over 7 days)', Math.round(model.unalloc), 'kWh']]
+              : []),
             ['Peak today', model.peak ? Math.round(model.peak.v) : null, 'kW'],
             ['Peak time', model.peak ? clock(model.peak.at) : null, ''],
             ['Contract MDI', mdi ?? null, 'kW'],
@@ -124,6 +182,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           {fmtNumber(model.kw, 0)} <small>kW</small>
         </div>
         <div className="op-ts">
+          <CoverageNote coverage={model.liveCoverage} className="op-cov" />
           {mdi && model.kw !== null
             ? `${fmtNumber((100 * model.kw) / mdi, 0)} % of contract MDI (${fmtNumber(mdi, 0)} kW)`
             : 'Contract MDI not set'}
@@ -135,9 +194,11 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           {fmtNumber(model.kwh, 0)} <small>kWh</small>
         </div>
         <div className="op-ts">
+          <CoverageNote coverage={model.coverage} className="op-cov" />
           {delta === null
             ? 'No yesterday figure to compare'
             : `${delta >= 0 ? '+' : ''}${fmtNumber(delta, 1)} % vs yesterday at the same time`}
+          {model.unalloc > 0 && <div>{unallocatedNote(model.unalloc, 'kWh')}</div>}
         </div>
       </div>
       <div className="op-tile">

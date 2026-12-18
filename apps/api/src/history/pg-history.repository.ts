@@ -4,8 +4,12 @@ import { EventsQuery, Grain } from './dto';
 import {
   AnalogTagCount,
   DataHealthRecord,
+  CollectorStatusRecord,
+  FirstSampleRecord,
+  LastGoodRecord,
   DeviceRecord,
   EnergyRecord,
+  UnallocatedRecord,
   EventRecord,
   HistoryRepository,
   LatestRecord,
@@ -15,9 +19,19 @@ import {
   TrendRecord,
 } from './history.repository';
 
-const DEVICE_COLUMNS = 'id, name, template, unit_id, connection, enabled';
+const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id, device.connection, device.enabled,
+       r.retired_at`;
+const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
+/**
+ * How far back (days) the search for a meter's last good reading looks. null = no limit, which scans a tag's whole
+ * history when the meter never had a good reading (266 ms compressed, 3.6 s uncompressed on the reviewer's probe).
+ * TODO: owner answer pending. The horizon, and the wording when nothing is found inside it, are the owner's choice;
+ * do not pick a value here until it is given.
+ */
+export const LAST_GOOD_LOOKBACK_DAYS: number | null = null;
+
 @Injectable()
 export class PgHistoryRepository extends HistoryRepository {
   constructor(private readonly db: DbService) {
@@ -25,12 +39,14 @@ export class PgHistoryRepository extends HistoryRepository {
   }
 
   listDevices(): Promise<DeviceRecord[]> {
-    return this.db.query<DeviceRecord>(`SELECT ${DEVICE_COLUMNS} FROM device ORDER BY id`);
+    return this.db.query<DeviceRecord>(
+      `SELECT ${DEVICE_COLUMNS} FROM ${DEVICE_FROM} ORDER BY device.id`,
+    );
   }
 
   async getDevice(id: string): Promise<DeviceRecord | null> {
     const rows = await this.db.query<DeviceRecord>(
-      `SELECT ${DEVICE_COLUMNS} FROM device WHERE id = $1`,
+      `SELECT ${DEVICE_COLUMNS} FROM ${DEVICE_FROM} WHERE device.id = $1`,
       [id],
     );
     return rows[0] ?? null;
@@ -68,12 +84,70 @@ export class PgHistoryRepository extends HistoryRepository {
     );
   }
 
-  energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
-    return this.db.query<EnergyRecord>(
-      `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
-         FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
-      [tagIds, from.toISOString(), to.toISOString(), grain],
+  /**
+   * Energy per tag. A tag of a retired device with a retirement date strictly inside `(from, to)` is read only up to
+   * that date (C-4, OD-05: counted for time before it); every other tag reads the whole window. Callers that sum
+   * decide which retired devices count at all (`retiredIdsForWindow`); this only cuts the end.
+   */
+  async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    const parts = await Promise.all(
+      [...groups].map(([end, ids]) =>
+        this.db.query<EnergyRecord>(
+          `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
+             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
+          [ids, from.toISOString(), end, grain],
+        ),
+      ),
     );
+    return parts.flat();
+  }
+
+  /** Gaps over 7 days (energy_unallocated): read with the same retirement cut as `energy`. A database that is not
+   * migrated to 0021 yet has no such table and no such gaps. */
+  async unallocated(tagIds: number[], from: Date, to: Date): Promise<UnallocatedRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    try {
+      const parts = await Promise.all(
+        [...groups].map(([end, ids]) =>
+          this.db.query<UnallocatedRecord>(
+            `SELECT tag_id, energy::text AS energy
+               FROM ems_energy_unallocated($1::integer[], $2::timestamptz, $3::timestamptz)`,
+            [ids, from.toISOString(), end],
+          ),
+        ),
+      );
+      return parts.flat();
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === '42883' || code === '42P01') return [];
+      throw e;
+    }
+  }
+
+  /** tag id -> ISO end for the tags of retired devices whose date is before the window end
+   * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
+  private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {
+    if (tagIds.length === 0) return new Map();
+    const rows = await this.db.query<{ id: number; retired_at: Date }>(
+      `SELECT t.id, r.retired_at
+         FROM tag t
+         JOIN device d ON d.id = t.device_id AND NOT d.enabled
+         JOIN app.device_retirement r ON r.device_id = d.id
+        WHERE t.id = ANY($1::integer[]) AND r.retired_at < $2::timestamptz`,
+      [tagIds, to.toISOString()],
+    );
+    return new Map(rows.map((r) => [Number(r.id), r.retired_at.toISOString()]));
   }
 
   latest(deviceId: string | null, lookbackDays: number): Promise<LatestRecord[]> {
@@ -145,19 +219,38 @@ export class PgHistoryRepository extends HistoryRepository {
   }
 
   async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
-    const rows = await this.db.query<{ device_id: string; tags: string }>(
-      `SELECT d.id AS device_id, count(*) AS tags
+    const rows = await this.db.query<{ device_id: string; tags: string; enabled_at: Date | null }>(
+      `SELECT d.id AS device_id, count(*) AS tags, d.enabled_at
          FROM device d JOIN tag t ON t.device_id = d.id
         WHERE d.enabled AND NOT t.is_counter AND ($1::text IS NULL OR d.site_id = $1::text)
         GROUP BY d.id ORDER BY d.id`,
       [siteId],
     );
-    return rows.map((r) => ({ device_id: r.device_id, tags: Number(r.tags) }));
+    return rows.map((r) => ({
+      device_id: r.device_id,
+      tags: Number(r.tags),
+      enabled_at: r.enabled_at,
+    }));
   }
 
-  async dataHealth(deviceIds: string[], from: Date, to: Date): Promise<DataHealthRecord[]> {
+  /**
+   * `starts` (optional) gives a device its own lower bound: it is counted from max(from, starts[device]), the same
+   * start its expected minutes use (a meter switched on later must not count good minutes from before that).
+   */
+  async dataHealth(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    starts?: ReadonlyMap<string, Date>,
+  ): Promise<DataHealthRecord[]> {
     if (deviceIds.length === 0) return [];
-    // T-SQL equivalent is documented on HistoryRepository.dataHealth.
+    // T-SQL equivalent is documented on HistoryRepository.dataHealth (add the per-device start as a join).
+    // `s.bucket >= $4` (the fixed window start) is redundant with the per-meter start (every start is >= from) but is
+    // what lets the planner exclude whole chunks at plan time; without it a long history is scanned.
+    const fromMs = from.getTime();
+    const fromAt = deviceIds.map(
+      (id) => new Date(Math.max(fromMs, starts?.get(id)?.getTime() ?? fromMs)),
+    );
     const rows = await this.db.query<{
       device_id: string;
       good_slots: string;
@@ -168,16 +261,72 @@ export class PgHistoryRepository extends HistoryRepository {
               MAX(CASE WHEN s.n_good > 0 THEN s.bucket END) AS last_good
          FROM sample_1m s
          JOIN tag t ON t.id = s.tag_id
+         JOIN unnest($1::text[], $3::timestamptz[]) AS w(device_id, from_at) ON w.device_id = t.device_id
         WHERE NOT t.is_counter
-          AND t.device_id = ANY($1::text[])
-          AND s.bucket >= $2::timestamptz AND s.bucket < $3::timestamptz
+          AND s.bucket >= $4::timestamptz AND s.bucket >= w.from_at AND s.bucket < $2::timestamptz
         GROUP BY t.device_id`,
-      [deviceIds, from.toISOString(), to.toISOString()],
+      [deviceIds, to.toISOString(), fromAt.map((d) => d.toISOString()), from.toISOString()],
     );
     return rows.map((r) => ({
       device_id: r.device_id,
       good_slots: Number(r.good_slots),
       last_good: r.last_good,
     }));
+  }
+
+  async firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]> {
+    if (deviceIds.length === 0) return [];
+    // Per tag the first row is an index probe on (tag_id, bucket); only then is it reduced per device.
+    const rows = await this.db.query<{ device_id: string; first_bucket: Date }>(
+      `SELECT t.device_id, MIN(f.first_bucket) AS first_bucket
+         FROM tag t
+        CROSS JOIN LATERAL (SELECT MIN(s.bucket) AS first_bucket
+                              FROM sample_1m s
+                             WHERE s.tag_id = t.id AND s.bucket < $2::timestamptz) f
+        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[]) AND f.first_bucket IS NOT NULL
+        GROUP BY t.device_id`,
+      [deviceIds, before.toISOString()],
+    );
+    return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
+  }
+
+  async lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]> {
+    if (deviceIds.length === 0) return [];
+    const params: unknown[] = [deviceIds, before.toISOString()];
+    let lower = '';
+    if (LAST_GOOD_LOOKBACK_DAYS !== null) {
+      params.push(new Date(before.getTime() - LAST_GOOD_LOOKBACK_DAYS * 86_400_000).toISOString());
+      lower = 'AND s.bucket >= $3::timestamptz';
+    }
+    const rows = await this.db.query<{ device_id: string; last_bucket: Date }>(
+      `SELECT t.device_id, MAX(f.last_bucket) AS last_bucket
+         FROM tag t
+        CROSS JOIN LATERAL (SELECT s.bucket AS last_bucket
+                              FROM sample_1m s
+                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz ${lower}
+                             ORDER BY s.bucket DESC LIMIT 1) f
+        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[])
+        GROUP BY t.device_id`,
+      params,
+    );
+    return rows.map((r) => ({ device_id: r.device_id, last_bucket: r.last_bucket }));
+  }
+
+  async collectorStatus(): Promise<CollectorStatusRecord> {
+    const rows = await this.db.query<{
+      db_now: Date;
+      first_started_at: Date | null;
+      beat_age_s: string | null;
+    }>(
+      `SELECT now() AS db_now, h.first_started_at,
+              extract(epoch FROM (now() - h.beat_at)) AS beat_age_s
+         FROM (SELECT 1) x LEFT JOIN collector_heartbeat h ON true`,
+    );
+    const r = rows[0]!;
+    return {
+      db_now: r.db_now,
+      first_started_at: r.first_started_at,
+      beat_age_s: r.beat_age_s === null ? null : Number(r.beat_age_s),
+    };
   }
 }

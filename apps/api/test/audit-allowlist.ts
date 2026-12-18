@@ -9,7 +9,19 @@ export const AUDIT_ALLOWLIST: Record<string, string> = {
   'PUT /weather/location':
     'Audited in SystemSettingsService.set (weather_location_update), the controller only delegates.',
   'PUT /cost/tariff':
-    'Audited in SystemSettingsService.set (tariff_update), the controller only delegates.',
+    'Audited in CostService.setTariff / TariffVersionsService.legacySave (tariff_update, old and new rates), the controller only delegates.',
+  'POST /cost/tariff/versions':
+    'Audited in TariffVersionsService.create (tariff_version_create), the controller only delegates.',
+  'PUT /cost/tariff/versions/:id':
+    'Audited in TariffVersionsService.update (tariff_version_update, old and new values), the controller only delegates.',
+  'DELETE /cost/tariff/versions/:id':
+    'Audited in TariffVersionsService.remove (tariff_version_delete), the controller only delegates.',
+  'POST /settings/site/:siteId/production-calendar':
+    'Audited in ProductionCalendarService.create (production_calendar_create), the controller only delegates.',
+  'PUT /settings/site/:siteId/production-calendar/:id':
+    'Audited in ProductionCalendarService.update (production_calendar_update, old and new values), the controller only delegates.',
+  'DELETE /settings/site/:siteId/production-calendar/:id':
+    'Audited in ProductionCalendarService.remove (production_calendar_delete), the controller only delegates.',
   'POST /library/items': 'Audited in LibraryService.create (library_create).',
   'PUT /library/items/:id': 'Audited in LibraryService.update (library_update).',
   'PATCH /library/items/:id': 'Audited in LibraryService.rename (library_rename).',

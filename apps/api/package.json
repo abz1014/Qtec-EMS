@@ -24,6 +24,7 @@
     "@nestjs/core": "11.2.12",
     "@nestjs/platform-fastify": "11.2.12",
     "@node-rs/argon2": "2.2.2",
+    "@qtech-ems/contracts": "workspace:*",
     "echarts": "6.1.0",
     "exceljs": "4.4.0",
     "fastify": "5.12.8",
@@ -37,7 +38,6 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@nestjs/testing": "11.2.12",
-    "@qtech-ems/contracts": "workspace:*",
     "@types/jest": "30.0.0",
     "@types/mssql": "12.3.2",
     "@types/node": "22.20.7",

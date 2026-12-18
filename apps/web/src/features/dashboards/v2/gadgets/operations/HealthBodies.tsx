@@ -8,6 +8,7 @@ import {
   type EventsPage,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
+import { noDataText } from '@/design';
 import { api, request } from '@/shared/api/client';
 import { useAlarmCounts, useAlarmPollInterval } from '@/shared/alarms/store';
 import { fmtNumber } from '@/shared/lib/format';
@@ -46,7 +47,16 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     q.data
       ? {
           headers: ['Meter', 'Data health %'],
-          rows: rows.map((r) => [r.name, +r.pct.toFixed(2)]),
+          rows: rows.map((r) => [
+            r.name,
+            r.noData
+              ? r.pct === null
+                ? noDataText(r.noData)
+                : `${+r.pct.toFixed(2)} (${noDataText(r.noData)})`
+              : r.pct === null
+                ? 'Collecting data'
+                : +r.pct.toFixed(2),
+          ]),
           filename: 'data-health',
         }
       : null,
@@ -56,14 +66,36 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
   if (state?.kind === 'loading' || !q.data) return <OpsState kind="loading" />;
   if (rows.length === 0)
-    return <OpsState kind="empty" message={q.data.reason ?? 'No active meters to report on.'} />;
+    return (
+      <OpsState
+        kind="empty"
+        message={
+          q.data.noData
+            ? `${noDataText(q.data.noData)}. ${q.data.noData.message}`
+            : q.data.collecting
+              ? 'Collecting data'
+              : (q.data.reason ?? 'No active meters to report on.')
+        }
+      />
+    );
+  const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
+  const collecting = rows.filter((r) => r.pct === null && !r.noData);
+  const noDataRows = rows.filter((r) => r.noData);
   const online = rows.filter((r) => live.data?.devices.find((d) => d.id === r.id)?.online).length;
   const C = readPresetColors();
   const tone = { ok: C.brand, warn: C.med, bad: C.hi } as const;
   return (
     <div className="op-hl">
       <div className="op-total">
-        Site health <b>{fmtNumber(q.data.pct, 0)} %</b>
+        Site health{' '}
+        <b>
+          {q.data.noData
+            ? noDataText(q.data.noData)
+            : q.data.pct === null
+              ? 'Collecting data'
+              : `${fmtNumber(q.data.pct, 0)} %`}
+        </b>
+        {q.data.noData && <small>{q.data.noData.message}</small>}
         <small>
           {online} of {rows.length} active meters online now
         </small>
@@ -73,13 +105,31 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           preset="hbar"
           ariaLabel="Data health by meter"
           data={{
-            categories: rows.map((r) => r.name),
-            values: rows.map((r) => +r.pct.toFixed(1)),
+            categories: scored.map((r) => r.name),
+            values: scored.map((r) => +r.pct.toFixed(1)),
             unit: '%',
-            colors: rows.map((r) => tone[healthColour(r.pct)]),
+            colors: scored.map((r) => tone[healthColour(r.pct)]),
           }}
         />
       </div>
+      {noDataRows.length > 0 && (
+        <ul className="op-hl-collecting" aria-label="Meters with no data">
+          {noDataRows.map((r) => (
+            <li key={r.id}>
+              <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {collecting.length > 0 && (
+        <ul className="op-hl-collecting" aria-label="Meters still collecting data">
+          {collecting.map((r) => (
+            <li key={r.id}>
+              <span>{r.name}</span> <span>Collecting data</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

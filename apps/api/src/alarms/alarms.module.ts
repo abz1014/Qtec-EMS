@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CatchUpHistory, PgCatchUpHistory } from './catchup-history';
 import { PreviewDb } from '../db/preview-db';
 import { SettingsModule } from '../settings/settings.module';
 import { HierarchyModule } from '../hierarchy/hierarchy.module';
@@ -26,6 +27,7 @@ import { SystemHealthChecks } from './system-health.checks';
     ScopeResolver,
     SystemHealthChecks,
     { provide: AlarmNotifier, useClass: NoopAlarmNotifier },
+    { provide: CatchUpHistory, useClass: PgCatchUpHistory },
   ],
   exports: [AlarmsService, AlarmEngineService],
 })

@@ -10,6 +10,7 @@ import {
 } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
+import { useProductionCalendar } from '@/shared/api/queries';
 import {
   demandDocRules,
   fmtNum,
@@ -313,6 +314,7 @@ function Tiles() {
   const tariff = useTariffDoc();
   const weather = useWeatherLocation();
   const kpi = useKpiEntryCount();
+  const calendar = useProductionCalendar();
   const supplyNames = useMemo(
     () =>
       (h.data?.nodes ?? [])
@@ -326,6 +328,14 @@ function Tiles() {
     weather: weather.data?.location,
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
     kpiEntries: kpi.data,
+    productionDay: calendar.data
+      ? {
+          dayStart: calendar.data.today.dayStart,
+          shifts: (
+            calendar.data.rules.find((r) => r.state === 'current') ?? calendar.data.rules[0]!
+          ).shifts.length,
+        }
+      : undefined,
   }).filter((t) => !t.permission || can(t.permission));
   return (
     <section className="set-tiles" aria-label="More setup">

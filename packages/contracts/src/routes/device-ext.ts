@@ -5,4 +5,5 @@ export const deviceExtRoutes: Record<string, RouteAccess> = {
   "GET /devices/:id/stats": "data.read",
   "GET /devices/:id/settings": "data.read",
   "PUT /devices/:id/settings": "devices.settings.write",
+  "PUT /devices/:id/retirement": "devices.retirement.write",
 };

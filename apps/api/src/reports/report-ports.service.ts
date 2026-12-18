@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
+  type CalendarCut,
   type CostResponse,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -18,6 +19,7 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { DataHealthService } from '../history/data-health.service';
 import { StatsService } from '../history/stats.service';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import { SettingsService } from '../settings/settings.service';
 import { TopologyService } from '../topology/topology.service';
 import {
@@ -68,6 +70,7 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly health: DataHealthService,
     private readonly topology: TopologyService,
     private readonly alarms: AlarmInstanceRepository,
+    private readonly calendar: ProductionCalendarService,
   ) {}
 
   now(): number {
@@ -127,6 +130,13 @@ export class ReportPortsService implements ReportDataPorts {
     });
   }
 
+  productionCalendar(siteId: string, signal: AbortSignal): Promise<CalendarCut> {
+    return withQuerySignal(signal, async () => {
+      const c = await this.calendar.calendarOf(siteId);
+      return { rules: c.rules, timeZone: c.timeZone };
+    });
+  }
+
   stats(
     deviceId: string,
     keys: string[],
@@ -173,7 +183,9 @@ export class ReportPortsService implements ReportDataPorts {
   ): Promise<AvailabilityRow[]> {
     return withQuerySignal(signal, async () => {
       const r = await this.health.summary({ siteId: q.siteId, from: q.from, to: q.to });
-      return r.devices.map((d) => ({ id: d.id, pct: d.pct, lastGood: d.lastGood }));
+      return r.devices
+        .filter((d): d is typeof d & { pct: number } => d.pct !== null)
+        .map((d) => ({ id: d.id, pct: d.pct, lastGood: d.lastGood }));
     });
   }
 

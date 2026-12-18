@@ -18,8 +18,11 @@ database:
   # It is read from this environment variable (Machine scope for a service)...
   password_env: EMS_DB_PASSWORD
   # ...or from a file readable only by the service account (takes precedence):
-  # password_file: C:/ProgramData/QtechEMS/db.pass
+  # password_file: C:/ProgramData/QtecEMS/db.pass
   sslmode: prefer          # disable|allow|prefer|require|verify-ca|verify-full
+  # Private CA: with verify-ca or verify-full, the PEM file of the CA that signed
+  # the database server certificate (see docs/ops/collector-db-tls.md). Optional.
+  # sslrootcert: C:/ProgramData/QtecEMS/db-ca.pem
   batch_size: 500
   flush_interval: 2s
   retry_interval: 10s

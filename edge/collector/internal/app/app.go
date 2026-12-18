@@ -156,6 +156,7 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		a.workers = append(a.workers, poller.NewWorker(conn, rd, a.cache, a.counters, a.sink, poller.WorkerConfig{
 			Fast: cfg.Polling.Fast, Slow: cfg.Polling.Slow, Retries: cc.Retries,
 			InterRequestDelay: cc.InterRequestDelay, Timeout: cc.Timeout,
+			OfflineProbeInterval: cc.OfflineProbeInterval,
 		}, log))
 	}
 
@@ -262,6 +263,9 @@ func (a *App) Run(ctx context.Context) error {
 	wg.Go(func() { a.sampler.Run(runCtx) })
 	wg.Go(func() { a.agg.Run(runCtx) })
 	wg.Go(func() { a.clock.Run(runCtx) })
+	if b, ok := a.st.(beater); ok {
+		wg.Go(func() { a.runHeartbeat(runCtx, b, heartbeatEvery) })
+	}
 	a.log.Info("collector running", "devices", len(a.reg.AllDevices()),
 		"connections", len(a.reg.Connections), "health", a.HealthAddr())
 

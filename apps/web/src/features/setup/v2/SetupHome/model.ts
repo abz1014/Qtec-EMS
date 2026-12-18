@@ -204,7 +204,7 @@ export function usersForCard<T extends Pick<UserDto, 'disabled' | 'lockedUntil'>
 export type TileState = 'ready' | 'not_set' | 'preview';
 
 export interface TileModel {
-  id: 'supply' | 'tariff' | 'weather' | 'audit' | 'security' | 'kpi';
+  id: 'supply' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi';
   title: string;
   /** Route the tile opens; null for a preview tile. */
   to: string | null;
@@ -226,9 +226,11 @@ export interface TileInputs {
   loaded: { supply: boolean; tariff: boolean; weather: boolean };
   /** How many KPI input entries are stored; undefined while loading (B5.7a). */
   kpiEntries?: number;
+  /** The running rule of the production calendar (F-1); undefined while loading. */
+  productionDay?: { dayStart: string; shifts: number };
 }
 
-/** The six tiles after the mockup's four cards (DEV-013). */
+/** The seven tiles after the mockup's four cards (DEV-013). */
 export function tileModels(i: TileInputs): TileModel[] {
   const dash = '—';
   const tariffSet = isTariffConfigured(i.tariff);
@@ -266,6 +268,17 @@ export function tileModels(i: TileInputs): TileModel[] {
       value: tariffValue,
       description: 'Peak hours and PKR rates used by the cost gadgets.',
       state: st(tariffSet, i.loaded.tariff),
+    },
+    {
+      id: 'production',
+      title: 'Production day and shifts',
+      to: '/setup/production-day',
+      value: i.productionDay
+        ? `Day starts ${i.productionDay.dayStart}, ${i.productionDay.shifts} ${i.productionDay.shifts === 1 ? 'shift' : 'shifts'}`
+        : dash,
+      description:
+        'When the production day starts and how it splits into shifts. "Today" follows it.',
+      state: 'ready',
     },
     {
       id: 'weather',

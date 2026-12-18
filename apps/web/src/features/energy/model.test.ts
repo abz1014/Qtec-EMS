@@ -8,6 +8,7 @@ import {
   energyCsv,
   fmtEnergy,
   hourGrainAllowed,
+  hoursOfMeter,
   presetRange,
   toSiteIso,
 } from './model';
@@ -107,9 +108,36 @@ describe('bucketKwh', () => {
     expect(bucketKwh(bucket(0, null), unit)).toBeNull();
   });
 
+  it('C-8: Wh, kWh and MWh of the same energy give the same kWh', () => {
+    expect(bucketKwh(bucket(0, '2500000'), 'Wh')).toBe(2500);
+    expect(bucketKwh(bucket(0, '2500'), 'kWh')).toBe(2500);
+    expect(bucketKwh(bucket(0, '2.5'), 'MWh')).toBe(2500);
+  });
+
   it('leaves an unknown or missing unit null instead of guessing', () => {
-    expect(bucketKwh(bucket(0, '2500'), 'MWh')).toBeNull();
+    expect(bucketKwh(bucket(0, '2500'), 'GWh')).toBeNull();
     expect(bucketKwh(bucket(0, '2500'), null)).toBeNull();
+  });
+});
+
+describe('hoursOfMeter', () => {
+  it('reads one meter and tag as hour cells in kWh with the minutes and the estimated minutes', () => {
+    const devices = [
+      {
+        deviceId: 'a',
+        tagKey: 'e_act_del',
+        unit: 'Wh',
+        series: [bucket(t0, '2500', { minutes: 60, nGap: 15 })],
+        total: 2.5,
+        complete: false,
+      },
+    ];
+    expect(hoursOfMeter(devices, 'a', 'e_act_del').get(t0)).toEqual({
+      value: 2.5,
+      minutes: 60,
+      estimatedMinutes: 15,
+    });
+    expect(hoursOfMeter(devices, 'b', 'e_act_del').size).toBe(0);
   });
 });
 
@@ -125,47 +153,9 @@ describe('buildEnergyModel', () => {
     expect(m.meters[0]!.share).toBeCloseTo((5.5 / 6.5) * 100);
     expect(m.meters.reduce((s, x) => s + x.share!, 0)).toBeCloseTo(100);
   });
-  it('finds the peak bucket and the per-day average', () => {
+  it('finds the peak bucket', () => {
     const m = model();
     expect(m.peak).toMatchObject({ ts: t0 + H, value: 3.5 });
-    expect(m.daysWithData).toBe(1);
-    expect(m.avgPerDay).toBe(6.5);
-  });
-  it('old Energy page card keeps main figure at day grain: total / days with data, no data-minutes note', () => {
-    // One day bucket with a gap (partial minutes): main shows total / 1 day, not a per-data-hour figure.
-    const day = Date.parse('2026-11-21T19:00:00Z'); // Nov 22 00:00 PKT
-    const dayData: Energy = {
-      grain: 'day',
-      from: '',
-      to: '',
-      tags: [
-        {
-          deviceId: 'a',
-          tagKey: 'e_act_del',
-          unit: 'Wh',
-          series: [
-            bucket(day, '40000', { minutes: 960, expectedMinutes: 1440, complete: false, nGap: 1 }),
-          ],
-        },
-        {
-          deviceId: 'b',
-          tagKey: 'e_act_del',
-          unit: 'Wh',
-          series: [bucket(day, '24800', { minutes: 1440, expectedMinutes: 1440 })],
-        },
-      ],
-    };
-    const dayNow = Date.parse('2026-12-02T10:30:00Z');
-    const m = buildEnergyModel(dayData, meters, {
-      range: { from: day, to: day + 24 * H },
-      grain: 'day',
-      metric: 'e_act_del',
-      now: dayNow,
-    });
-    expect(m.total).toBe(64.8);
-    expect(m.daysWithData).toBe(1);
-    expect(m.avgPerDay).toBe(64.8);
-    expect('avgNote' in m).toBe(false);
   });
   it('flags partial, gap and reset buckets', () => {
     const m = model();
@@ -208,7 +198,6 @@ describe('buildEnergyModel', () => {
     expect(m.rows).toEqual([]);
     expect(m.total).toBeNull();
     expect(m.peak).toBeNull();
-    expect(m.avgPerDay).toBeNull();
   });
   it('ignores series for another metric', () => {
     const m = buildEnergyModel(data, meters, {

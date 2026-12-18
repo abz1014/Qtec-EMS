@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { EnergyUsageReportDoc, HierarchyResponse, NodeEnergy } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  type EnergyUsageReportDoc,
+  type HierarchyResponse,
+  type NodeEnergy,
+} from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { buildEnergyUsageReport } from '@/features/reports/energy-usage/model';
 import { energyHandler } from '@/shared/api/mock/fixtures/mockup/handlers/energy';
@@ -32,6 +37,7 @@ async function build(selection: string[], factor: number | null = 0.4) {
     preset: '30d',
     range,
     rollup: 'day',
+    cut: { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' },
     includeQuality: true,
     emissionFactorKgPerKwh: factor,
   });
@@ -252,11 +258,10 @@ describe('modelView (server report model, B5.6a)', () => {
   });
 });
 
-describe('Energy Usage average per day (B-1)', () => {
-  const FROM = Date.parse('2026-11-01T00:00:00+05:00');
+describe('Energy Usage average (B-1, owner answers 2 and 2a to 2c)', () => {
   const doc = (
-    days: [number, number | null, number][],
     total: number | null,
+    average: EnergyUsageReportDoc['average'],
     over: Partial<EnergyUsageReportDoc> = {},
   ): EnergyUsageReportDoc => ({
     schemaVersion: 1,
@@ -290,61 +295,65 @@ describe('Energy Usage average per day (B-1)', () => {
         missingBuckets: 0,
       },
     ],
-    buckets: days.map(([d, v, minutes]) => ({
-      ts: toSiteIso(FROM + (d - 1) * 86_400_000),
-      values: [v],
-      flags: 0,
-      dataMinutes: minutes,
-    })),
+    buckets: [
+      { ts: '2026-11-05T00:00:00+05:00', values: [total], flags: 0 },
+      { ts: '2026-11-06T00:00:00+05:00', values: [null], flags: 0 },
+    ],
+    ...(average ? { average } : {}),
     notes: [],
     ...over,
   });
   const avg = (d: EnergyUsageReportDoc) =>
     energyView(d, { state: 'unset' }, null).kpis.find((k) => k.l.startsWith('Average per'))!;
 
-  it('4,941 kWh with data on 3 of 30 days is 1,647 per day (was 247), with the days it is based on', () => {
-    // 3 days x 1,440 minutes = 3 days; 4,941 / 3 = 1,647
-    const k = avg(
-      doc(
-        [
-          [5, 1647, 1440],
-          [12, 1647, 1440],
-          [20, 1647, 1440],
-        ],
-        4941,
-      ),
-    );
-    expect(k).toEqual({ l: 'Average per day', v: '1,647', u: 'kWh', n: 'data for 3 of 30 days' });
+  it('4,941 kWh with data on 3 of 30 production days is 1,647 per day (was 247), with the days it is based on', () => {
+    const k = avg(doc(4941, { unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }));
+    expect(k).toEqual({
+      l: 'Average per production day',
+      v: '1,647',
+      u: 'kWh',
+      n: 'data for 3 of 30 production days',
+    });
   });
 
-  it('a part day counts for its hours: 24 h + 12 h = 1.5 days, 360 / 1.5 = 240', () => {
+  it('names the estimated time', () => {
     const k = avg(
-      doc(
-        [
-          [1, 240, 1440],
-          [2, 120, 720],
-        ],
-        360,
-      ),
+      doc(360, { unit: 'day', dataUnits: 1.5, periodUnits: 30, estimatedMinutes: 190 }),
     );
     expect(k.v).toBe('240');
-    expect(k.n).toBe('data for 1.5 of 30 days');
+    expect(k.n).toBe('data for 1.5 of 30 production days (includes 3 h 10 min estimated)');
   });
 
   it('no data: a dash and the plain reason, never 0', () => {
-    const k = avg(doc([], null));
+    const k = avg(doc(null, { unit: 'day', dataUnits: 0, periodUnits: 30, estimatedMinutes: 0 }));
     expect(k.v).toBe('\u2014');
     expect(k.n).toBe('no data in this period');
   });
 
-  it('hour and month reports keep their former average (total / number of buckets) until the owner decides', () => {
-    // 24 kWh in one bucket: 24 / 1 bucket, with the grain's own label and no data-days note
-    const h = avg(doc([[1, 24, 1440]], 24, { rollup: 'hour' }));
-    expect(h).toEqual({ l: 'Average per hour', v: '24', u: 'kWh' });
-    expect(avg(doc([[1, 24, 1440]], 24, { rollup: 'month' }))).toEqual({
-      l: 'Average per month',
-      v: '24',
-      u: 'kWh',
-    });
+  it('an hour report is per hour and a month report per month (answer 2a)', () => {
+    expect(
+      avg(
+        doc(
+          24,
+          { unit: 'hour', dataUnits: 4, periodUnits: 24, estimatedMinutes: 0 },
+          { rollup: 'hour' },
+        ),
+      ),
+    ).toEqual({ l: 'Average per hour', v: '6', u: 'kWh', n: 'data for 4 of 24 hours' });
+    expect(
+      avg(
+        doc(
+          300,
+          { unit: 'month', dataUnits: 1.5, periodUnits: 3, estimatedMinutes: 0 },
+          { rollup: 'month' },
+        ),
+      ),
+    ).toEqual({ l: 'Average per month', v: '200', u: 'kWh', n: 'data for 1.5 of 3 months' });
+  });
+
+  it('a document saved before the rule keeps its old figure and shows a dash for the note (answer 2c)', () => {
+    // no `average`: the old figure is the total over the buckets shown (the empty last one is not counted): 4,941 / 1
+    const k = avg(doc(4941, undefined));
+    expect(k).toEqual({ l: 'Average per day', v: '4,941', u: 'kWh', n: '\u2014' });
   });
 });

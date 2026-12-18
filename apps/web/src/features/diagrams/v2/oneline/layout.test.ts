@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutOneLine, M, overlappingLeaves, wrap } from './layout';
+import { clip, layoutOneLine, M, overlappingLeaves, sideName, wrap } from './layout';
 import { flat, tree, twoBranch } from './testTree';
 
 const leaves = (m: ReturnType<typeof layoutOneLine>) => m.items.filter((i) => i.kind === 'leaf');
@@ -158,6 +158,17 @@ describe('layoutOneLine', () => {
     expect(a.children.map((c) => c.id)).toEqual(['f', 'm2']);
     expect(a.sumDeviceIds).toEqual(['d-m1', 'd-m2']);
     expect(m.height).toBeGreaterThan(M.busY + 2 * M.busRel);
+  });
+
+  it('sideName keeps every line within the limit and cuts with an ellipsis (B-5, G24)', () => {
+    expect(sideName('Utility 11 kV', 14)).toEqual(['Utility 11 kV']);
+    expect(sideName('Lahore Grid Station Feeder Number Eleven', 14)).toEqual([
+      'Lahore Grid',
+      'Station Feede…',
+    ]);
+    expect(sideName('Supercalifragilistic', 14)).toEqual(['Supercalifrag…']);
+    expect(clip('abc', 3)).toBe('abc');
+    expect(clip('abcd', 3)).toBe('ab…');
   });
 
   it('wraps load names on two lines', () => {

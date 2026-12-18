@@ -1,4 +1,5 @@
 import * as engine from './engine';
+import { setNoDataUnit } from './series';
 import { mockAlarms, startMockAlarms } from './alarms';
 import { countAlarmsAd3 } from '../../alarms/counts';
 import type { AlarmCountsDto, AlarmDto, AlarmTransitionKind } from '@qtech-ems/contracts';
@@ -127,6 +128,11 @@ function installFaultHooks(): void {
     },
     getFaults: engine.getFaults,
     setOnline: engine.setOnline,
+    /** A meter that recorded no energy at all: totals then name it as missing (B-2 e2e). */
+    setNoData: (id: string, on: boolean) => {
+      const d = engine.listDevices().find((x) => x.id === id);
+      if (d) setNoDataUnit(d.unit_id, on);
+    },
   };
   (window as unknown as { __qtecMock: typeof hook }).__qtecMock = hook;
   // Faults survive a reload and the redirect from `/` (which drops the query string) for this tab.

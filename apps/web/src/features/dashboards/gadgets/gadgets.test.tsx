@@ -86,7 +86,7 @@ describe('KPI gadget', () => {
     expect(await screen.findByText('20.0')).toBeInTheDocument();
   });
 
-  it('a source with a bad reading is left out and the tile says how many report', async () => {
+  it('a source with a bad reading is left out and the tile names it (B-2)', async () => {
     stubApi({
       ...base,
       '/overview': () =>
@@ -97,7 +97,7 @@ describe('KPI gadget', () => {
     });
     renderGadget(gadgetDoc({ type: 'kpi' }));
     expect(await screen.findByText('30.0')).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 sources reporting')).toBeInTheDocument();
+    expect(screen.getByText('data from 1 of 2 meters (b: no data in period)')).toBeInTheDocument();
   });
 
   it('no-data path: nothing displayable shows a dash and the reason, never 0', async () => {
@@ -582,7 +582,7 @@ describe('Device status gadget', () => {
     await screen.findAllByRole('row');
     const [, csv] = await exportCsv();
     const lines = csv.trim().split('\r\n');
-    expect(lines[0]).toBe('Device,Status,Last seen,Today (kWh),Data health 24 h (%)');
+    expect(lines[0]).toBe('Device,Status,Last seen,Today (since 06:00) (kWh),Data health 24 h (%)');
     expect(lines).toHaveLength(4);
     expect(lines[2]).toMatch(/^Feeder C,Never connected,,,$/);
   });

@@ -1,274 +1,359 @@
 import { describe, expect, it } from "vitest";
 import {
-  averageFromMinutes,
-  averagePerDay,
-  bucketCapMinutes,
-  coveredMinutesByBucket,
-  dataMinutesPerBucket,
-  daysText,
-  type AverageDoc,
+  averageBasis,
+  averageFigure,
+  averageLabel,
+  dataMinutesByHour,
+  meterHoursOf,
+  savedAverageFigure,
+  unitsText,
+  type CalendarCut,
+  type HourCell,
+  type MeterHours,
 } from "./energyAverage";
+import { DEFAULT_CALENDAR_RULE, type CalendarRule } from "./productionCalendar";
+import type { EnergyBucket } from "./energy";
 
-// A 30-day period (1 to 30 Nov 2026, Pakistan time), made on 5 Dec so every day has started.
-const FROM = "2026-11-01T00:00:00+05:00";
-const TO = "2026-12-01T00:00:00+05:00";
-const MADE = "2026-12-05T00:00:00+05:00";
-const dayTs = (n: number) =>
-  new Date(Date.parse(FROM) + (n - 1) * 86_400_000).toISOString();
-const doc = (
-  days: [day: number, kwh: number | null, minutes?: number][],
-  over: Partial<AverageDoc> = {},
-): AverageDoc => ({
-  period: { from: FROM, to: TO },
-  generatedAt: MADE,
-  buckets: days.map(([d, kwh, minutes]) => ({
-    ts: dayTs(d),
-    values: [kwh],
-    ...(minutes === undefined ? {} : { dataMinutes: minutes }),
-  })),
-  ...over,
-});
+const KHI = "Asia/Karachi";
+const HOUR = 3_600_000;
+/** Karachi wall time to instant. */
+const k = (s: string) => Date.parse(`${s}:00+05:00`);
+const DEFAULT: CalendarCut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: KHI };
 
-describe("averagePerDay", () => {
+/** A meter that has data (full hours) in the given [from, to) Karachi ranges. */
+const meter = (ranges: [string, string][]): MeterHours => {
+  const m = new Map<number, HourCell>();
+  for (const [a, b] of ranges)
+    for (let h = k(a); h < k(b); h += HOUR) m.set(h, { value: 1, minutes: 60 });
+  return m;
+};
+
+// A 30-day production period: 1 to 30 Nov 2026, 06:00 to 06:00 (made on 5 Dec, so every day has started).
+const FROM = k("2026-11-01T06:00");
+const TO = k("2026-12-01T06:00");
+const MADE = k("2026-12-05T06:00");
+const days = (...d: number[]): [string, string][] =>
+  d.map((n) => [
+    `2026-11-${String(n).padStart(2, "0")}T06:00`,
+    `2026-11-${String(n + 1).padStart(2, "0")}T06:00`,
+  ]);
+
+const basis = (
+  meters: MeterHours[],
+  over: Partial<Parameters<typeof averageBasis>[0]> = {},
+) =>
+  averageBasis({
+    unit: "day",
+    meters,
+    from: FROM,
+    to: TO,
+    now: MADE,
+    cut: DEFAULT,
+    ...over,
+  });
+
+describe("average per production day", () => {
   it("data on 3 of 30 days: 4,941 / 3 = 1,647, not 4,941 / 20 = 247", () => {
-    // days 5, 12, 20 with 1,647 kWh each, 1,440 minutes each: 3 x 1,440 / 1,440 = 3 days
-    const r = averagePerDay(
-      doc([
-        [5, 1647, 1440],
-        [12, 1647, 1440],
-        [20, 1647, 1440],
+    const b = basis([meter(days(5, 12, 20))]);
+    expect(b.dataUnits).toBe(3);
+    expect(b.periodUnits).toBe(30);
+    const f = averageFigure(4941, b);
+    expect(f.value).toBe(1647);
+    expect(f.label).toBe("Average per production day");
+    expect(f.note).toBe("data for 3 of 30 production days");
+  });
+
+  it("counts hours: 20.5 days of data in a 30-day period", () => {
+    // 20 whole days and 12 more hours
+    const b = basis([
+      meter([
+        ["2026-11-01T06:00", "2026-11-21T06:00"],
+        ["2026-11-25T06:00", "2026-11-25T18:00"],
       ]),
-      4941,
-    );
-    expect(r.value).toBe(1647);
-    expect(r.dataDays).toBe(3);
-    expect(r.periodDays).toBe(30);
-    expect(r.text).toBe("data for 3 of 30 days");
-  });
-
-  it("an empty first week: 23 days with data (8 to 30), 2,300 / 23 = 100", () => {
-    const days: [number, number, number][] = [];
-    for (let d = 8; d <= 30; d++) days.push([d, 100, 1440]);
-    const r = averagePerDay(doc(days), 2300);
-    expect(r.value).toBe(100);
-    expect(r.text).toBe("data for 23 of 30 days");
-  });
-
-  it("an empty middle day: 29 days with data, 2,900 / 29 = 100", () => {
-    const days: [number, number, number][] = [];
-    for (let d = 1; d <= 30; d++) if (d !== 15) days.push([d, 100, 1440]);
-    const r = averagePerDay(doc(days), 2900);
-    expect(r.value).toBe(100);
-    expect(r.text).toBe("data for 29 of 30 days");
-  });
-
-  it("a part day: 24 h + 12 h = 36 h = 1.5 days, 360 / 1.5 = 240", () => {
-    const r = averagePerDay(
-      doc([
-        [1, 240, 1440],
-        [2, 120, 720],
-      ]),
-      360,
-    );
-    expect(r.value).toBe(240);
-    expect(r.dataDays).toBe(1.5);
-    expect(r.text).toBe("data for 1.5 of 30 days");
-  });
-
-  it("20.5 days of data shows one decimal: 20 days + 12 h", () => {
-    const days: [number, number, number][] = [];
-    for (let d = 1; d <= 20; d++) days.push([d, 10, 1440]);
-    days.push([21, 5, 720]);
-    // total 205 kWh over 20.5 days = 10 per day
-    const r = averagePerDay(doc(days), 205);
-    expect(r.value).toBe(10);
-    expect(r.text).toBe("data for 20.5 of 30 days");
-  });
-
-  it("no data at all: no value (a dash, never 0) and the plain reason", () => {
-    expect(averagePerDay(doc([]), null)).toEqual({
-      value: null,
-      dataDays: 0,
-      periodDays: 30,
-      text: "no data in this period",
+    ]);
+    expect(b.dataUnits).toBe(20.5);
+    expect(averageFigure(2050, b)).toMatchObject({
+      value: 100,
+      note: "data for 20.5 of 30 production days",
     });
-    expect(averagePerDay(doc([[3, null, 0]]), null).value).toBeNull();
-    expect(averagePerDay(doc([[3, null, 0]]), 10).text).toBe(
-      "no data in this period",
+  });
+
+  it("a part day counts as the part it covers", () => {
+    const b = basis([meter([["2026-11-05T06:00", "2026-11-05T18:00"]])]);
+    expect(b.dataUnits).toBe(0.5);
+    expect(averageFigure(43.14, b).value).toBeCloseTo(86.28, 2);
+  });
+
+  it("no data: a dash and 'no data in this period', never 0", () => {
+    const b = basis([meter([])]);
+    expect(averageFigure(null, b)).toEqual({
+      label: "Average per production day",
+      value: null,
+      note: "no data in this period",
+    });
+    expect(averageFigure(0, b).value).toBeNull();
+  });
+
+  it("one meter on the morning and another on the afternoon is a whole day, not half", () => {
+    const b = basis([
+      meter([["2026-11-05T06:00", "2026-11-05T18:00"]]),
+      meter([["2026-11-05T18:00", "2026-11-06T06:00"]]),
+    ]);
+    expect(b.dataUnits).toBe(1);
+  });
+
+  it("two meters over the same hours count the hours once", () => {
+    const b = basis([meter(days(5)), meter(days(5))]);
+    expect(b.dataUnits).toBe(1);
+  });
+
+  it("an hour takes the largest covered minutes of any meter", () => {
+    const h = k("2026-11-05T06:00");
+    const a = new Map([[h, { value: 1, minutes: 20 }]]);
+    const c = new Map([[h, { value: 1, minutes: 45 }]]);
+    expect([...dataMinutesByHour([a, c], FROM, TO).values()]).toEqual([
+      { minutes: 45, estimated: 0 },
+    ]);
+  });
+
+  it("an hour without a value is not data, even with covered minutes", () => {
+    const h = k("2026-11-05T06:00");
+    const m = new Map([[h, { value: null, minutes: 60 }]]);
+    expect(dataMinutesByHour([m], FROM, TO).size).toBe(0);
+  });
+
+  it("estimated (gap) minutes count as data and are named in the note", () => {
+    // 3 h 10 min of the meter's 24 h are estimated; the energy service counts them in `minutes`
+    const m = meter(days(5));
+    for (const [at, est] of [
+      ["10:00", 60],
+      ["11:00", 60],
+      ["12:00", 60],
+      ["13:00", 10],
+    ] as const)
+      m.set(k(`2026-11-05T${at}`), {
+        value: 1,
+        minutes: 60,
+        estimatedMinutes: est,
+      });
+    const b = basis([m]);
+    expect(b.dataUnits).toBe(1);
+    expect(b.estimatedMinutes).toBe(190);
+    expect(averageFigure(240, b).note).toBe(
+      "data for 1 of 30 production days (includes 3 h 10 min estimated)",
     );
   });
 
-  it("a period still running is cut at the time of the report: 12 h of 12 h", () => {
-    // made at 12:00 on 1 Nov, 12 h elapsed (0.5 day), 12 h of data, 60 kWh -> 120 per day
-    const r = averagePerDay(
-      doc([[1, 60, 720]], { generatedAt: "2026-11-01T12:00:00+05:00" }),
-      60,
+  it("an hour measured on one meter is not estimated because another meter estimated it", () => {
+    const h = k("2026-11-05T06:00");
+    const est = new Map([[h, { value: 1, minutes: 60, estimatedMinutes: 60 }]]);
+    const real = new Map([[h, { value: 1, minutes: 60 }]]);
+    expect(dataMinutesByHour([est, real], FROM, TO).get(h)).toEqual({
+      minutes: 60,
+      estimated: 0,
+    });
+  });
+
+  it("a period still running counts to the time the report was made", () => {
+    // report made at 18:00 on 10 Nov: the period has run 9.5 production days
+    const now = k("2026-11-10T18:00");
+    const b = basis([meter([["2026-11-01T06:00", "2026-11-10T18:00"]])], {
+      now,
+    });
+    expect(b.periodUnits).toBe(9.5);
+    expect(b.dataUnits).toBe(9.5);
+    expect(averageFigure(95, b).note).toBe(
+      "data for 9.5 of 9.5 production days",
     );
-    expect(r.value).toBe(120);
-    expect(r.text).toBe("data for 0.5 of 0.5 days");
   });
 
-  it("a one-day period reads 'day'", () => {
-    const r = averagePerDay(
-      doc([[1, 24, 1440]], {
-        period: { from: FROM, to: "2026-11-02T00:00:00+05:00" },
-      }),
-      24,
-    );
-    expect(r.text).toBe("data for 1 of 1 day");
+  it("data after the time of the report is not counted", () => {
+    const now = k("2026-11-02T06:00");
+    const b = basis([meter(days(1, 2, 3))], { now });
+    expect(b.dataUnits).toBe(1);
+    expect(b.periodUnits).toBe(1);
+    expect(averageFigure(10, b).note).toBe("data for 1 of 1 production day");
   });
 
-  it("an older saved document (no dataMinutes) counts each bucket with a value as its whole length", () => {
-    // day 1 and day 2 have values (2 x 1,440 min = 2 days), day 3 is empty; 200 kWh / 2 days = 100
-    const r = averagePerDay(
-      doc([
-        [1, 100],
-        [2, 100],
-        [3, null],
-      ]),
-      200,
-    );
-    expect(r.value).toBe(100);
-    expect(r.text).toBe("data for 2 of 30 days");
+  it("nothing has started: no period and no data", () => {
+    const b = basis([meter(days(1))], { now: FROM });
+    expect(b).toMatchObject({ dataUnits: 0, periodUnits: 0 });
   });
 
-  it("an older document's last bucket ends at the time the report was made, not at the period end", () => {
-    // made at 06:00 on day 1: the one bucket with a value counts 6 h = 0.25 day, 10 kWh / 0.25 = 40
-    const r = averagePerDay(
-      doc([[1, 10]], { generatedAt: "2026-11-01T06:00:00+05:00" }),
-      10,
-    );
-    expect(r.value).toBe(40);
+  it("a midnight-to-midnight period counts the same minutes as production days", () => {
+    // 1 to 8 Nov midnight to midnight is 7 days of 24 h whichever way the days are cut
+    const b = basis([meter([["2026-11-01T00:00", "2026-11-08T00:00"]])], {
+      from: k("2026-11-01T00:00"),
+      to: k("2026-11-08T00:00"),
+    });
+    expect(b.dataUnits).toBe(7);
+    expect(b.periodUnits).toBe(7);
   });
 
-  it("data hours never exceed the period (a damaged count is capped)", () => {
-    const r = averagePerDay(
-      doc([[1, 10, 1440]], { generatedAt: "2026-11-01T06:00:00+05:00" }),
-      10,
-    );
-    // 6 h elapsed = 0.25 day; the 1,440 minutes are cut to 360 -> 10 / 0.25 = 40
-    expect(r.value).toBe(40);
-    expect(r.text).toBe("data for 0.3 of 0.3 days");
-  });
-});
-
-describe("bucketCapMinutes", () => {
-  it("is the bucket length cut to the period and to now", () => {
-    const D = 86_400_000;
-    const t0 = Date.parse(FROM);
-    // days 1, 2, 3 of a period that ends at the start of day 4; now is noon on day 3
-    expect(
-      bucketCapMinutes([t0, t0 + D, t0 + 2 * D], t0, t0 + 3 * D, t0 + 2.5 * D),
-    ).toEqual([1440, 1440, 720]);
-    // a first bucket that starts before the period: only the part inside counts (18 h)
-    expect(
-      bucketCapMinutes(
-        [t0 - 6 * 3_600_000],
-        t0,
-        t0 + D - 6 * 3_600_000,
-        t0 + 9 * D,
-      ),
-    ).toEqual([1080]);
-  });
-});
-
-describe("dataMinutesPerBucket", () => {
-  const c = (value: number | null, minutes: number) => ({ value, minutes });
-
-  it("a bucket takes at most its own length", () => {
-    expect(
-      dataMinutesPerBucket([[c(5, 4320), c(null, 0)]], [1440, 1440]),
-    ).toEqual([1440, 0]);
-  });
-
-  it("a meter with no value in a bucket gives it nothing, whatever its minutes say", () => {
-    expect(dataMinutesPerBucket([[c(null, 600)], []], [1440])).toEqual([0]);
-  });
-
-  it("two meters on one bucket: the largest minutes (the hour-level union is coveredMinutesByBucket)", () => {
-    expect(
-      dataMinutesPerBucket(
-        [
-          [c(50, 720), c(50, 720)],
-          [c(100, 1440), c(null, 0)],
+  it("the production day follows the site calendar: a 25 h day counts as one day", () => {
+    // from 10 Dec the day starts at 07:00, so the production day of 9 Dec runs 06:00 to 07:00 (25 h)
+    const rules: CalendarRule[] = [
+      DEFAULT_CALENDAR_RULE,
+      {
+        effectiveFrom: "2026-12-10",
+        dayStart: "07:00",
+        shifts: [
+          { name: "A", start: "07:00", lengthMinutes: 480 },
+          { name: "B", start: "15:00", lengthMinutes: 480 },
+          { name: "C", start: "23:00", lengthMinutes: 480 },
         ],
-        [1440, 1440],
-      ),
-    ).toEqual([1440, 720]);
+      },
+    ];
+    const b = averageBasis({
+      unit: "day",
+      meters: [meter([["2026-12-09T06:00", "2026-12-10T07:00"]])],
+      from: k("2026-12-09T06:00"),
+      to: k("2026-12-10T07:00"),
+      now: k("2026-12-12T00:00"),
+      cut: { rules, timeZone: KHI },
+    });
+    expect(b.dataUnits).toBe(1);
+    expect(b.periodUnits).toBe(1);
+  });
+
+  it("a day that starts off the hour shares its edge hour by the time spent in each day", () => {
+    const rules: CalendarRule[] = [
+      {
+        ...DEFAULT_CALENDAR_RULE,
+        dayStart: "06:30",
+        shifts: [
+          { name: "A", start: "06:30", lengthMinutes: 480 },
+          { name: "B", start: "14:30", lengthMinutes: 480 },
+          { name: "C", start: "22:30", lengthMinutes: 480 },
+        ],
+      },
+    ];
+    // one full hour 06:00-07:00: half in the day before, half in the day that starts at 06:30
+    const b = averageBasis({
+      unit: "day",
+      meters: [meter([["2026-11-05T06:00", "2026-11-05T07:00"]])],
+      from: k("2026-11-05T00:00"),
+      to: k("2026-11-06T00:00"),
+      now: MADE,
+      cut: { rules, timeZone: KHI },
+    });
+    expect(b.dataUnits).toBeCloseTo(1 / 24, 6);
+    expect(b.periodUnits).toBeCloseTo(1, 6);
   });
 });
 
-describe("coveredMinutesByBucket (the union of hours across meters)", () => {
-  const H = 3_600_000;
-  const t0 = Date.parse(FROM);
-  const D = 24 * H;
-  const hours = (list: [hour: number, minutes: number][]) =>
-    new Map(
-      list.map(([h, minutes]) => [t0 + h * H, { value: 1, minutes }] as const),
+describe("average per hour and per month", () => {
+  it("hour: total / hours with data, labelled per hour", () => {
+    const b = basis([meter([["2026-11-05T06:00", "2026-11-05T10:00"]])], {
+      unit: "hour",
+      from: k("2026-11-05T06:00"),
+      to: k("2026-11-06T06:00"),
+      now: k("2026-11-05T12:00"),
+    });
+    expect(b.dataUnits).toBe(4);
+    expect(b.periodUnits).toBe(6);
+    const f = averageFigure(100, b);
+    expect(f.label).toBe("Average per hour");
+    expect(f.value).toBe(25);
+    expect(f.note).toBe("data for 4 of 6 hours");
+  });
+
+  it("hour: a partial hour counts its minutes", () => {
+    const m = new Map([[k("2026-11-05T06:00"), { value: 1, minutes: 30 }]]);
+    const b = basis([m], {
+      unit: "hour",
+      from: k("2026-11-05T06:00"),
+      to: k("2026-11-05T08:00"),
+    });
+    expect(b.dataUnits).toBe(0.5);
+  });
+
+  it("month: counts production months (from the 1st at 06:00), labelled per month", () => {
+    // Jan to Mar 2026, data for all of Jan and half of Feb
+    const m = new Map<number, HourCell>();
+    for (let h = k("2026-01-01T06:00"); h < k("2026-02-01T06:00"); h += HOUR)
+      m.set(h, { value: 1, minutes: 60 });
+    for (let i = 0; i < (28 * 24) / 2; i++)
+      m.set(k("2026-02-01T06:00") + i * HOUR, { value: 1, minutes: 60 });
+    const b = averageBasis({
+      unit: "month",
+      meters: [m],
+      from: k("2026-01-01T06:00"),
+      to: k("2026-04-01T06:00"),
+      now: k("2026-06-01T00:00"),
+      cut: DEFAULT,
+    });
+    expect(b.dataUnits).toBeCloseTo(1.5, 6);
+    expect(b.periodUnits).toBeCloseTo(3, 6);
+    const f = averageFigure(300, b);
+    expect(f.label).toBe("Average per month");
+    expect(f.value).toBeCloseTo(200, 6);
+    expect(f.note).toBe("data for 1.5 of 3 months");
+  });
+});
+
+describe("saved documents", () => {
+  const b = basis([meter(days(5))]);
+  it("a document with a basis shows the new figure", () => {
+    expect(
+      savedAverageFigure(b, 48, { label: "Average per day", value: 1 }),
+    ).toMatchObject({ label: "Average per production day", value: 48 });
+  });
+  it("a document saved before keeps its figure and label, with a dash note", () => {
+    expect(
+      savedAverageFigure(undefined, 48, {
+        label: "Average per day",
+        value: 1.6,
+      }),
+    ).toEqual({ label: "Average per day", value: 1.6, note: "—" });
+  });
+});
+
+describe("helpers", () => {
+  it("labels and one-decimal text", () => {
+    expect(averageLabel("hour")).toBe("Average per hour");
+    expect(averageLabel("day")).toBe("Average per production day");
+    expect(averageLabel("month")).toBe("Average per month");
+    expect(unitsText(20.5)).toBe("20.5");
+    expect(unitsText(30)).toBe("30");
+    expect(unitsText(20.04)).toBe("20");
+  });
+
+  it("meterHoursOf reads value, minutes and estimated minutes of one device and tag", () => {
+    const bucket = (
+      ts: string,
+      minutes: number,
+      nGap: number,
+    ): EnergyBucket => ({
+      ts,
+      energy: "5000",
+      nOk: minutes - nGap,
+      nGap,
+      nReset: 0,
+      minutes,
+      expectedMinutes: 60,
+      complete: false,
+    });
+    const devices = [
+      {
+        deviceId: "a",
+        tagKey: "e_act_del",
+        unit: "Wh",
+        series: [bucket("2026-11-05T01:00:00.000Z", 60, 10)],
+      },
+      { deviceId: "b", tagKey: "e_act_del", unit: "Wh", series: [] },
+    ];
+    const m = meterHoursOf(
+      devices,
+      "a",
+      "e_act_del",
+      (b) => Number(b.energy) / 1000,
     );
-  const days = [t0, t0 + D];
-
-  it("A has the morning, B the afternoon = the whole day (the largest-meter rule gave half)", () => {
-    const a = hours([...Array(12).keys()].map((h) => [h, 60]));
-    const b = hours([...Array(12).keys()].map((h) => [h + 12, 60]));
-    // 12 h + 12 h = 24 h = 1,440 minutes in day 1, none in day 2
-    expect(
-      coveredMinutesByBucket([a, b], days, t0, t0 + 2 * D, t0 + 3 * D),
-    ).toEqual([1440, 0]);
-  });
-
-  it("two meters that both cover an hour count it once", () => {
-    expect(
-      coveredMinutesByBucket(
-        [hours([[0, 60]]), hours([[0, 60]])],
-        days,
-        t0,
-        t0 + 2 * D,
-        t0 + 3 * D,
-      ),
-    ).toEqual([60, 0]);
-  });
-
-  it("for one hour the larger covered minutes of the meters count", () => {
-    expect(
-      coveredMinutesByBucket(
-        [hours([[0, 30]]), hours([[0, 45]])],
-        days,
-        t0,
-        t0 + 2 * D,
-        t0 + 3 * D,
-      ),
-    ).toEqual([45, 0]);
-  });
-
-  it("the same period at hour, day and month buckets gives the same total", () => {
-    const a = hours([...Array(30).keys()].map((h) => [h, 60]));
-    const sum = (x: number[]) => x.reduce((p, q) => p + q, 0);
-    const hourStarts = [...Array(48).keys()].map((h) => t0 + h * H);
-    const hr = coveredMinutesByBucket(
-      [a],
-      hourStarts,
-      t0,
-      t0 + 2 * D,
-      t0 + 3 * D,
-    );
-    const dy = coveredMinutesByBucket([a], days, t0, t0 + 2 * D, t0 + 3 * D);
-    const mo = coveredMinutesByBucket([a], [t0], t0, t0 + 2 * D, t0 + 3 * D);
-    expect([sum(hr), sum(dy), sum(mo)]).toEqual([1800, 1800, 1800]);
-  });
-});
-
-describe("averageFromMinutes", () => {
-  it("is total / (minutes / 1440)", () => {
-    expect(averageFromMinutes(300, 7200, 43200).value).toBe(60); // 5 days of data
-  });
-});
-
-describe("daysText", () => {
-  it("one decimal, whole numbers without .0", () => {
-    expect(daysText(30)).toBe("30");
-    expect(daysText(20.5)).toBe("20.5");
-    expect(daysText(20.04)).toBe("20");
-    expect(daysText(1 / 3)).toBe("0.3");
+    expect(m.get(Date.parse("2026-11-05T01:00:00.000Z"))).toEqual({
+      value: 5,
+      minutes: 60,
+      estimatedMinutes: 10,
+    });
+    expect(meterHoursOf(devices, "a", "e_react_del", () => 1).size).toBe(0);
   });
 });

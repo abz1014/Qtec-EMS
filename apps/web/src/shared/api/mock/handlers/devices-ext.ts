@@ -42,15 +42,16 @@ export function resetMockDeviceSettings(): void {
   storage()?.removeItem(KEY);
 }
 
-const FIELDS = ['ratedCurrentA', 'nominalVoltageV', 'ratedKva'] as const;
+const NUMBER_FIELDS = ['ratedCurrentA', 'nominalVoltageV', 'ratedKva'] as const;
 
 /** Merge rule of the real API: omitted keys stay, null clears, a number sets. */
 function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettings {
   const next: DeviceSettings = { ...prev };
-  for (const f of FIELDS) {
+  for (const f of NUMBER_FIELDS) {
     const v = update[f];
     if (v !== undefined) next[f] = v;
   }
+  if (update.wiring !== undefined) next.wiring = update.wiring;
   next.updatedAt = new Date().toISOString();
   next.updatedBy = 'mock';
   return next;
@@ -62,6 +63,13 @@ function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettin
  * `devices.settings.write`, the real API answers 403).
  */
 export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
+  const r = /^\/devices\/([^/]+)\/retirement$/.exec(path);
+  if (r && method === 'PUT') {
+    const id = decodeURIComponent(r[1]!);
+    if (!engine.getDevice(id)) return notFound(`device "${id}" not found`);
+    const at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
+    return json({ deviceId: id, retiredAt: at });
+  }
   const m = /^\/devices\/([^/]+)\/settings$/.exec(path);
   if (!m) return undefined;
   const id = decodeURIComponent(m[1]!);

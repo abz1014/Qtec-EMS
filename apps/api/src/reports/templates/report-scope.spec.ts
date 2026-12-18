@@ -8,6 +8,7 @@ import {
   mapLimit,
   reportWindow,
   resolveScope,
+  snapshotForWindow,
   sumScope,
 } from './report-scope';
 import { NOW, params, siteWithRetiredOnlyArea, siteWithUnplacedRetired } from './scope.fixtures';
@@ -38,7 +39,7 @@ describe('hierarchySnapshot (the port)', () => {
     expect(snap.siteName).toBe('Site');
     expect(snap.retired).toEqual([
       { id: 'r', name: 'R', enabled: false, nodeId: 'n' },
-      { id: 'x', name: 'X', enabled: false, nodeId: '' },
+      { id: 'x', name: 'X', enabled: false, nodeId: '', retiredAt: null },
     ]);
   });
 });
@@ -208,5 +209,42 @@ describe('mapLimit failure and limit', () => {
     await expect(
       mapLimit([1], 0, new AbortController().signal, (n) => Promise.resolve(n)),
     ).rejects.toThrow('limit');
+  });
+});
+
+describe('snapshotForWindow (OD-05, C-4)', () => {
+  const base = siteWithRetiredOnlyArea(); // m8 / d8 is a placed retired meter
+  const dated = (at: string | null) => ({
+    ...base,
+    retired: base.retired.map((r) => (r.id === 'd8' ? { ...r, retiredAt: at } : r)),
+  });
+  const from = Date.parse('2026-11-01T00:00:00Z');
+  const to = Date.parse('2026-11-10T00:00:00Z');
+
+  it('a retired meter with no date stays retired (never counted)', () => {
+    const snap = snapshotForWindow(dated(null), from, to);
+    expect(snap.retired.map((r) => r.id)).toContain('d8');
+    expect(snap.devices.find((d) => d.id === 'd8')!.enabled).toBe(false);
+  });
+
+  it('one retired inside or after the window is live for it; one retired before the start is not', () => {
+    for (const at of ['2026-11-05T00:00:00Z', '2026-11-20T00:00:00Z']) {
+      const snap = snapshotForWindow(dated(at), from, to);
+      expect(snap.retired.map((r) => r.id)).not.toContain('d8');
+      expect(snap.devices.find((d) => d.id === 'd8')!.enabled).toBe(true);
+    }
+    const old = snapshotForWindow(dated('2026-10-20T00:00:00Z'), from, to);
+    expect(old.retired.map((r) => r.id)).toContain('d8');
+  });
+
+  it('a retired meter that is not placed in the tree stays retired even with a date', () => {
+    const snap = siteWithUnplacedRetired();
+    const withDate = {
+      ...snap,
+      retired: snap.retired.map((r) =>
+        r.id === 'd7' ? { ...r, retiredAt: '2026-11-05T00:00:00Z' } : r,
+      ),
+    };
+    expect(snapshotForWindow(withDate, from, to).retired.map((r) => r.id)).toContain('d7');
   });
 });

@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { Button, EmptyState, Field, Panel, Segmented, Skeleton, TextInput } from '@/design';
 import { useAuth } from '@/app/auth';
 import { toDateInput, toSiteIso } from '@/features/energy/model';
-import { useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
+import { useHourlyEnergy } from '@/features/energy/useHourlyEnergy';
+import { useCalendarCut, useNodeEnergy, useSiteSettings } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { SourcesPicker, resolveSources, useHierarchy } from '@/shared/hierarchy';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
@@ -75,19 +76,48 @@ export function EnergyUsagePage() {
       : null,
   );
   const settings = useSiteSettings(siteId);
+  // Day and month reports also read the hour-grain energy of the chosen meters: the average counts its data hours
+  // (energyAverage.ts), the same way the other report page and the Energy page do.
+  const cut = useCalendarCut();
+  const sources = useMemo(
+    () =>
+      snap && hier.index
+        ? resolveSources(snap.selection, hier.index, { unassigned: hier.data?.unassigned })
+        : [],
+    [snap, hier.index, hier.data],
+  );
+  const hourlyIds = useMemo(() => {
+    if (!snap || snap.rollup === 'hour' || !q.data) return [];
+    const have = new Set(
+      q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
+    );
+    return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id));
+  }, [snap, q.data, sources]);
+  const hourly = useHourlyEnergy({
+    deviceIds: hourlyIds,
+    tagKey: REPORT_TAG,
+    from: snap?.from ?? 0,
+    to: snap?.to ?? 0,
+    now: snap?.now ?? 0,
+    enabled: !!snap && hourlyIds.length > 0,
+  });
   const ready =
     !!snap &&
     !!q.data &&
     !q.isPlaceholderData &&
     !q.isFetching &&
     !!hier.data &&
-    !settings.isPending;
+    !settings.isPending &&
+    cut.settled &&
+    !hourly.pending;
 
   const doc = useMemo(() => {
     if (!ready || !snap || !q.data || !hier.index) return null;
     return buildEnergyUsageReport({
       data: q.data,
-      sources: resolveSources(snap.selection, hier.index, { unassigned: hier.data?.unassigned }),
+      ...(hourly.devices ? { hourly: hourly.devices } : {}),
+      cut: { rules: cut.rules, timeZone: cut.timeZone },
+      sources,
       siteId: siteId ?? null,
       siteName: site?.name ?? siteId ?? 'Site',
       generatedBy: me?.user.displayName ?? 'Unknown',
@@ -98,7 +128,19 @@ export function EnergyUsagePage() {
       includeQuality: snap.includeQuality,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
-  }, [ready, snap, q.data, hier.index, hier.data, siteId, site, me, settings.data]);
+  }, [
+    ready,
+    snap,
+    q.data,
+    hourly.devices,
+    cut,
+    sources,
+    hier.index,
+    siteId,
+    site,
+    me,
+    settings.data,
+  ]);
 
   // Save each generated run once.
   const create = useCreateLibraryItem();

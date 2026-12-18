@@ -55,6 +55,11 @@ export class SystemSettingsService {
     return value;
   }
 
+  /** Forget the cached value of a key (a writer that stores it without `set`, such as the tariff versions' old save). */
+  invalidate(key: SystemSettingKey): void {
+    this.cache.delete(key);
+  }
+
   /**
    * Validate every entry, then store them all in ONE transaction (all or none) and invalidate the cache. No audit
    * entry: the caller records one for the save. Throws 400 with the zod path on a bad value or unknown key.
