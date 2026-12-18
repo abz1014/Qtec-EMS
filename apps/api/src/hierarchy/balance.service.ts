@@ -57,7 +57,8 @@ export function parseBalanceQuery(q: Record<string, unknown>): BalanceQuery {
   return { siteId, tagKey, from: from!, to: to!, grain: grain! };
 }
 
-type Cell = { kwh: number; complete: boolean } | null;
+/** `est`: the estimated (gap) part of `kwh`, in kWh (#304). */
+type Cell = { kwh: number; complete: boolean; est: number } | null;
 
 const round = (n: number, dp: number): number => {
   const f = 10 ** dp;
@@ -170,7 +171,20 @@ export class BalanceService {
         const m = perDevice.get(dev.d) ?? new Map<string, Cell>();
         m.set(
           ts,
-          r.energy === null ? null : { kwh: Number(r.energy) * dev.factor, complete: r.complete },
+          r.energy === null
+            ? null
+            : {
+                kwh: Number(r.energy) * dev.factor,
+                complete: r.complete,
+                // the energy of the estimated minutes: a bucket's energy shared out by its minutes (`n_gap` counts
+                // the estimated ones since migration 0021); the exact split is not stored
+                est:
+                  Number(r.minutes) > 0
+                    ? Number(r.energy) *
+                      dev.factor *
+                      Math.min(1, Math.max(0, Number(r.n_gap) / Number(r.minutes)))
+                    : 0,
+              },
         );
         perDevice.set(dev.d, m);
         const mins = minutesOf.get(dev.d) ?? [];
@@ -187,17 +201,19 @@ export class BalanceService {
     const read = (s: BalanceSource | null, ts: string): Cell => {
       if (!s) return null;
       let kwh = 0;
+      let est = 0;
       let seen = 0;
       let complete = true;
       for (const d of s.deviceIds) {
         const cell = perDevice.get(d)?.get(ts) ?? null;
         if (cell) {
           kwh += cell.kwh;
+          est += cell.est;
           seen++;
           complete &&= cell.complete;
         } else complete = false;
       }
-      return seen === 0 ? null : { kwh, complete };
+      return seen === 0 ? null : { kwh, complete, est };
     };
 
     const series: BalanceBucket[] = [...bucketSet].sort().map((ts) => {
@@ -205,6 +221,7 @@ export class BalanceService {
       const kids = plan.children.map((c) => read(c, ts));
       const present = kids.filter((k): k is NonNullable<Cell> => k !== null);
       const childrenKwh = present.length > 0 ? present.reduce((a, k) => a + k.kwh, 0) : null;
+      const childrenEst = present.reduce((a, k) => a + k.est, 0);
       const residual = inc && childrenKwh !== null ? inc.kwh - childrenKwh : null;
       // A child that is metered must be present and complete for a "good" bucket.
       const allGood =
@@ -220,6 +237,8 @@ export class BalanceService {
           residual !== null && inc && inc.kwh > 0 ? round((residual / inc.kwh) * 100, 2) : null,
         byChild: kids.map((k) => (k ? round(k.kwh, 3) : null)),
         quality,
+        incomerEstimatedKwh: round(inc?.est ?? 0, 3),
+        childrenEstimatedKwh: round(childrenEst, 3),
       };
     });
 
@@ -282,6 +301,7 @@ export class BalanceService {
             })),
           );
     const summary = summarize(series);
+    setEstimatedPct(summary);
     // owner answers 18 and 134: the loss figure needs every meter of the balance at 95% of the period or more
     if (coverage && (coverage.missing.length > 0 || (coverage.low?.length ?? 0) > 0)) {
       // OD-11 at the period level (like the node-energy planner): the sums of the meters with data over the whole
@@ -299,6 +319,14 @@ export class BalanceService {
       summary.childrenKwh = total((b) => b.childrenKwh);
       summary.residualKwh = null;
       summary.residualPct = null;
+      const est = (f: (b: BalanceBucket) => number | undefined) =>
+        round(
+          series.reduce((a, b) => a + (f(b) ?? 0), 0),
+          3,
+        );
+      summary.incomerEstimatedKwh = est((b) => b.incomerEstimatedKwh);
+      summary.childrenEstimatedKwh = est((b) => b.childrenEstimatedKwh);
+      setEstimatedPct(summary);
     }
     return {
       siteId,
@@ -333,7 +361,14 @@ function summarize(series: BalanceBucket[]): BalanceSummary {
   const incomer = covered.reduce((a, b) => a + (b.incomerKwh ?? 0), 0);
   const children = covered.reduce((a, b) => a + (b.childrenKwh ?? 0), 0);
   const residual = incomer - children;
+  const estOf = (f: (b: BalanceBucket) => number | undefined) =>
+    round(
+      covered.reduce((a, b) => a + (f(b) ?? 0), 0),
+      3,
+    );
   return {
+    incomerEstimatedKwh: estOf((b) => b.incomerEstimatedKwh),
+    childrenEstimatedKwh: estOf((b) => b.childrenEstimatedKwh),
     incomerKwh: round(incomer, 3),
     childrenKwh: round(children, 3),
     residualKwh: round(residual, 3),
@@ -345,4 +380,16 @@ function summarize(series: BalanceBucket[]): BalanceSummary {
         ? 'good'
         : 'partial',
   };
+}
+
+/**
+ * The estimated share of the energy that feeds the loss (owner answer, 2026-12-18, part 2): of the larger of the
+ * incomer and the children energy, the estimated part in percent. Nothing is changed when there is no energy.
+ */
+function setEstimatedPct(s: BalanceSummary): void {
+  const inc = s.incomerKwh ?? 0;
+  const kids = s.childrenKwh ?? 0;
+  const [basis, est] =
+    inc >= kids ? [inc, s.incomerEstimatedKwh ?? 0] : [kids, s.childrenEstimatedKwh ?? 0];
+  s.estimatedPct = basis > 0 ? round((100 * est) / basis, 2) : null;
 }

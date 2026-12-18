@@ -211,3 +211,82 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
     expect(screen.queryByText(/kWh loss/)).toBeNull();
   });
 });
+
+describe('estimated energy on the balance (owner answer, 2026-12-18, part 2)', () => {
+  const run = async (estimatedPct: number, incEst: number, kidsEst: number) => {
+    calls = stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'lab-total', name: 'Lab total', kind: 'meter', deviceIds: ['m1'] },
+        children: [{ nodeId: 'a', name: 'Feeder A', kind: 'meter', deviceIds: ['m2'] }],
+        series: [
+          {
+            ts: new Date(NOW - 86_400_000).toISOString(),
+            incomerKwh: 100,
+            childrenKwh: 90,
+            residualKwh: 10,
+            residualPct: 10,
+            byChild: [90],
+            quality: 'good',
+          },
+        ],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 90,
+          residualKwh: 10,
+          residualPct: 10,
+          incomerEstimatedKwh: incEst,
+          childrenEstimatedKwh: kidsEst,
+          estimatedPct,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'good',
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'Balance',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <EnergyBalanceBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/kWh loss/);
+  };
+
+  it('marks the estimated part of the incomer and children, and notes the loss % above 5%', async () => {
+    await run(20, 20, 6);
+    expect(document.body.textContent).toMatch(/\(20 kWh estimated\)/);
+    expect(document.body.textContent).toMatch(/\(6 kWh estimated\)/);
+    expect(screen.getByTestId('balance-estimated-note')).toHaveTextContent(
+      /includes estimated energy \(20%/i,
+    );
+  });
+
+  it('no note at 5% or below, and no "estimated" mark when nothing is estimated', async () => {
+    await run(5, 0, 0);
+    expect(document.body.textContent).not.toMatch(/estimated/);
+    expect(screen.queryByTestId('balance-estimated-note')).toBeNull();
+  });
+});

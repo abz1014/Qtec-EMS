@@ -42,6 +42,10 @@ export interface BalanceBucket {
   /** Per child, aligned with `EnergyBalance.children`; null when that child has no data. */
   byChild: (number | null)[];
   quality: BalanceQuality;
+  /** The part of `incomerKwh` that is estimated gap energy (#304); 0 when none, absent in older answers. */
+  incomerEstimatedKwh?: number;
+  /** The part of `childrenKwh` that is estimated gap energy; same rules. */
+  childrenEstimatedKwh?: number;
 }
 
 export interface BalanceSummary {
@@ -50,6 +54,15 @@ export interface BalanceSummary {
   childrenKwh: number | null;
   residualKwh: number | null;
   residualPct: number | null;
+  /** The estimated part (gap energy spread from the meter counter, #304) of `incomerKwh`; absent in older answers. */
+  incomerEstimatedKwh?: number | null;
+  /** The estimated part of `childrenKwh`. */
+  childrenEstimatedKwh?: number | null;
+  /**
+   * Estimated share, in percent, of the larger of the incomer and the children energy (the energy that feeds the
+   * loss): the estimated kWh of that side over its kWh. Null when there is no energy (owner answer, 2026-12-18, part 2).
+   */
+  estimatedPct?: number | null;
   /** Buckets with a residual / all buckets. */
   coveredBuckets: number;
   totalBuckets: number;
@@ -78,4 +91,20 @@ export interface EnergyBalance {
   coverage?: MeterCoverage | null;
   /** Human readable data problems (missing tag, unsupported unit, no incomer). */
   warnings: string[];
+}
+
+/** The loss % carries a note when the estimated energy is MORE than this share of the energy that feeds it (percent). */
+export const BALANCE_ESTIMATED_NOTE_ABOVE_PCT = 5;
+
+/** The "estimated" mark next to a kWh figure; empty when none of it is estimated. */
+export function estimatedPart(kwh: number | null | undefined, fmt: (v: number) => string): string {
+  return kwh != null && kwh > 0 ? `${fmt(kwh)} kWh estimated` : '';
+}
+
+/** The note the loss % carries when estimated energy is more than 5% of the period's energy; else null. */
+export function balanceEstimatedNote(summary: Pick<BalanceSummary, 'estimatedPct'>): string | null {
+  const p = summary.estimatedPct;
+  return p != null && p > BALANCE_ESTIMATED_NOTE_ABOVE_PCT
+    ? `Loss % includes estimated energy (${Math.round(p)}% of the energy it is worked out from)`
+    : null;
 }

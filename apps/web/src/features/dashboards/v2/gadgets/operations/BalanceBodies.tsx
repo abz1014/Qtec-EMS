@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { toSiteIso, type EnergyBalance } from '@qtech-ems/contracts';
+import {
+  balanceEstimatedNote,
+  estimatedPart,
+  toSiteIso,
+  type EnergyBalance,
+} from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
 import { useEnergyBalance } from '@/shared/api/queries';
@@ -14,6 +19,12 @@ import { OpsState, foldState, useBodyCsv, useResolvedPeriod, useSiteHierarchy } 
 import './operations.css';
 
 const TAG = 'e_act_del';
+
+/** "(12 kWh estimated)" next to a kWh figure; nothing when none of it is estimated. */
+function EstimatedMark({ kwh }: { kwh: number | null }) {
+  const t = estimatedPart(kwh, (v) => fmtNumber(v, 0));
+  return t ? <small className="op-est"> ({t})</small> : null;
+}
 
 /** The node a balance gadget reads: its first node source, else the site root (empty selection = site). */
 function useBalanceNode(doc: V2GadgetProps['doc']) {
@@ -97,8 +108,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   return (
     <div className="op-bal">
       <div className="op-total">
-        {model.incomerName} {kwhCell(model.incomerKwh)} kWh − areas {kwhCell(model.childrenKwh)} kWh
-        ={' '}
+        {model.incomerName} {kwhCell(model.incomerKwh)} kWh
+        <EstimatedMark kwh={model.incomerEstimatedKwh} /> − areas {kwhCell(model.childrenKwh)} kWh
+        <EstimatedMark kwh={model.childrenEstimatedKwh} /> ={' '}
         <b>
           {loss === null ? (
             <>
@@ -109,6 +121,11 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
+        {balanceEstimatedNote({ estimatedPct: model.estimatedPct }) && (
+          <p className="op-cov" data-testid="balance-estimated-note">
+            {balanceEstimatedNote({ estimatedPct: model.estimatedPct })}
+          </p>
+        )}
       </div>
       <div className="op-bal-chart">
         <Fill

@@ -659,3 +659,48 @@ describe('B-2: energy_balance with a meter that has no data', () => {
     expect(document.body.textContent).toMatch(/not available: incomplete data/);
   });
 });
+
+describe('toBalanceData: estimated part (owner answer, 2026-12-18, part 2)', () => {
+  it('carries the estimated kWh and share from the summary, null when the API sends none', () => {
+    const base = {
+      siteId: 's',
+      nodeId: 'n',
+      tagKey: 'e_act_del',
+      grain: 'day',
+      from: '',
+      to: '',
+      incomer: null,
+      children: [],
+      series: [],
+      warnings: [],
+      summary: {
+        incomerKwh: 100,
+        childrenKwh: 90,
+        residualKwh: 10,
+        residualPct: 10,
+        coveredBuckets: 1,
+        totalBuckets: 1,
+        quality: 'good',
+      },
+    } as unknown as Parameters<typeof toBalanceData>[0];
+    expect(toBalanceData(base)).toMatchObject({
+      incomerEstimatedKwh: null,
+      childrenEstimatedKwh: null,
+      estimatedPct: null,
+    });
+    const withEst = {
+      ...base,
+      summary: {
+        ...base.summary,
+        incomerEstimatedKwh: 12,
+        childrenEstimatedKwh: 3,
+        estimatedPct: 12,
+      },
+    };
+    expect(toBalanceData(withEst)).toMatchObject({
+      incomerEstimatedKwh: 12,
+      childrenEstimatedKwh: 3,
+      estimatedPct: 12,
+    });
+  });
+});

@@ -132,6 +132,8 @@ describe('BalanceService numbers', () => {
         residualPct: 5,
         byChild: [40, 50, 5, null],
         quality: 'good',
+        incomerEstimatedKwh: 0,
+        childrenEstimatedKwh: 0,
       },
     ]);
     expect(r.summary).toMatchObject({ residualPct: 5, coveredBuckets: 1, quality: 'good' });
@@ -246,6 +248,12 @@ describe('BalanceService numbers', () => {
     expect(low.coverage?.low).toMatchObject([{ id: 'd-y', pct: 56 / 60 }]);
     expect(low.summary.residualKwh).toBeNull();
     expect(low.summary.incomerKwh).toBe(100);
+    // the estimated part is reported on this path too (sums over every bucket)
+    expect(low.summary).toMatchObject({
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
+    });
 
     // 30 of 60 minutes = 50%: missing, with its share named
     const gone = await make([
@@ -331,6 +339,54 @@ describe('BalanceService numbers', () => {
     expect(r.coverage?.low ?? []).toEqual([]);
     const without = await make(rows).balance('plant', q);
     expect(without.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+  });
+
+  it('the estimated part of the incomer and children kWh is reported, and its share of the larger side (owner answer, part 2)', async () => {
+    // n_gap = estimated minutes: 12 of 60 minutes of the incomer's 100 kWh are estimated (20 kWh), d-x 15 of 60 of 25 kWh
+    const est = (r: EnergyRecord, nGap: number): EnergyRecord => ({ ...r, n_gap: String(nGap) });
+    const rows = [
+      est(rec(1, T0, 100_000), 12),
+      rec(2, T0, 40_000),
+      est(rec(3, T0, 25_000), 15),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ];
+    const r = await make(rows).balance('plant', q);
+    expect(r.series[0]).toMatchObject({ incomerEstimatedKwh: 20, childrenEstimatedKwh: 6.25 });
+    expect(r.summary).toMatchObject({
+      incomerKwh: 100,
+      childrenKwh: 95,
+      incomerEstimatedKwh: 20,
+      childrenEstimatedKwh: 6.25,
+      estimatedPct: 20, // of the larger side, the incomer: 20 of 100
+    });
+    // nothing estimated: zero, and 0%
+    const none = await make([
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ]).balance('plant', q);
+    expect(none.summary).toMatchObject({
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
+    });
+  });
+
+  it('the larger side decides: when the children add up to more, their estimated share is used', async () => {
+    const est = (r: EnergyRecord, nGap: number): EnergyRecord => ({ ...r, n_gap: String(nGap) });
+    const rows = [
+      rec(1, T0, 50_000),
+      rec(2, T0, 40_000),
+      est(rec(3, T0, 25_000), 60), // fully estimated: 25 kWh
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ];
+    const r = await make(rows).balance('plant', q);
+    expect(r.summary.childrenKwh).toBe(95);
+    expect(r.summary.estimatedPct).toBeCloseTo((100 * 25) / 95, 1);
   });
 
   it('F-10: a meter left out by its setup says so, never communication lost (answer 22)', async () => {

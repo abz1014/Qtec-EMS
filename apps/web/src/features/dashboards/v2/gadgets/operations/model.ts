@@ -401,6 +401,10 @@ export interface BalanceModel {
   childrenKwh: number | null;
   lossKwh: number | null;
   lossPctTotal: number | null;
+  /** The estimated (gap) part of the incomer and children kWh, and its share of the larger one (answer, 2026-12-18). */
+  incomerEstimatedKwh: number | null;
+  childrenEstimatedKwh: number | null;
+  estimatedPct: number | null;
   /** Meters behind the figures and which have no data (B-2); the loss is a dash when any is missing. */
   coverage: MeterCoverage | null;
 }
@@ -427,6 +431,9 @@ export function buildBalance(b: EnergyBalance): BalanceModel {
     childrenKwh: s.childrenKwh,
     lossKwh: s.residualKwh,
     lossPctTotal: s.residualPct,
+    incomerEstimatedKwh: s.incomerEstimatedKwh ?? null,
+    childrenEstimatedKwh: s.childrenEstimatedKwh ?? null,
+    estimatedPct: s.estimatedPct ?? null,
     coverage: b.coverage ?? null,
   };
 }
