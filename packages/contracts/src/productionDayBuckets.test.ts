@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EnergyBucket } from "./energy";
 import { SITE_OFFSET_MS } from "./periods";
-import { rebucketToProductionDays } from "./productionDayBuckets";
+import { rebucketManyToProductionDays, rebucketToProductionDays } from "./productionDayBuckets";
 import { DEFAULT_CALENDAR_RULE } from "./productionCalendar";
 
 const pkt = (d: number, h: number) => Date.UTC(2026, 11, d, h) - SITE_OFFSET_MS;
@@ -106,5 +106,28 @@ describe("rebucketToProductionDays guards", () => {
   it("a day of hours without any energy has no energy", () => {
     const out = rebucketToProductionDays(range(2, 6, 24, 1).map((h) => ({ ...h, energy: null, energyKwh: undefined })), cut)[0]!;
     expect(out.energy).toBeNull();
+  });
+});
+
+describe("rebucketManyToProductionDays speed", () => {
+  it("100 meters x 744 hours (a month) are placed in well under a second", () => {
+    const hours = range(1, 6, 744, 1);
+    const many = Array.from({ length: 100 }, () => hours);
+    const t0 = performance.now();
+    const out = rebucketManyToProductionDays(many, cut);
+    const ms = performance.now() - t0;
+    expect(out).toHaveLength(100);
+    expect(out[0]).toHaveLength(31);
+    expect(out[99]!.every((b) => b.energyKwh === 24)).toBe(true);
+    // measured about 30 ms; the per-row version took 3.5 to 6 seconds
+    expect(ms).toBeLessThan(300);
+  });
+
+  it("gives the same buckets as one series at a time", () => {
+    const a = range(1, 0, 80, 1);
+    const b = range(2, 9, 30, 2);
+    const [ra, rb] = rebucketManyToProductionDays([a, b], cut);
+    expect(ra).toEqual(rebucketToProductionDays(a, cut));
+    expect(rb).toEqual(rebucketToProductionDays(b, cut));
   });
 });

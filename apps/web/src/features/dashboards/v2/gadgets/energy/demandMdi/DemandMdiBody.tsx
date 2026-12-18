@@ -77,7 +77,7 @@ function useBucketStats(
 
 /** Peak demand per day or month with its time and the contract MDI as a limit line (mockup `bar` / `groupedBar`). */
 export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
-  const period = useResolvedPeriod(doc, preset, 'last_30d');
+  const period = useResolvedPeriod(doc, preset, 'last_30d', false);
   const now = period.now;
   const { query: devicesQ, devices } = useSourceDevices({
     deviceIds: sources.deviceIds,
@@ -92,13 +92,9 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
     (sources.groups?.length === 1 && sources.groups[0]!.selectionId === rootId);
   const mdi = siteTotal ? (settings.data?.contractMdiKw ?? null) : null;
 
-  const starts = useMemo(
-    () => axisOf(period.current, period.grain, undefined, period.cut),
-    [period],
-  );
+  const starts = useMemo(() => axisOf(period.current, period.grain), [period]);
   const prevStarts = useMemo(
-    () =>
-      period.previous ? axisOf(period.previous, period.grain, starts.length, period.cut) : null,
+    () => (period.previous ? axisOf(period.previous, period.grain, starts.length) : null),
     [period, starts.length],
   );
   const curRanges = useMemo(

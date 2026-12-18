@@ -211,6 +211,35 @@ describe('Energy & Demand tab', () => {
   });
 });
 
+describe('Energy tab on the production day (F-1b)', () => {
+  it('reads today from the production day start (06:00), not from midnight', async () => {
+    const fetchMock = vi.fn(
+      stub({
+        '/api/v1/energy/nodes': () =>
+          json({
+            grain: 'hour',
+            from: '',
+            to: '',
+            unit: 'kWh',
+            nodes: [],
+            unassigned: [],
+            warnings: [],
+            devices: [],
+          }),
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderTab('energy');
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/energy/nodes'))).toBe(true),
+    );
+    const urls = fetchMock.mock.calls
+      .map((c) => new URL(String(c[0]), 'http://x'))
+      .filter((u) => u.pathname.endsWith('/energy/nodes'));
+    for (const u of urls) expect(u.searchParams.get('from')).toMatch(/T06:00:00\+05:00$/);
+  });
+});
+
 describe('Logs tab', () => {
   it('lists this device events only', async () => {
     const fetchMock = vi.fn(stub());

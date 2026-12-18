@@ -7,7 +7,6 @@ import {
   bucketStarts,
   productionBucketStarts,
   resolvePeriod,
-  periodNeedsSubHourData,
   PRODUCTION_DAY_PRESETS,
   siteMidnight,
   siteParts,
@@ -252,9 +251,6 @@ export function resolveDetailPeriod(
     buckets,
     inProgressIndex,
     cut: production ? cut! : null,
-    needsSubHourData: production
-      ? periodNeedsSubHourData(cut!, Math.min(cur.from, previous?.from ?? cur.from), cur.to)
-      : false,
     compareLabel: previous
       ? week
         ? 'vs same day last week'

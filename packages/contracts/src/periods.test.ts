@@ -188,7 +188,7 @@ describe("presets cut on the production day (F-1b)", () => {
     expect(r.buckets).toHaveLength(24);
     expect(r.inProgressIndex).toBe(9);
     expect(r.cut).toBe(cut);
-    expect(r.needsSubHourData).toBe(false);
+    expect(periodNeedsSubHourData(cut, r.current.from, r.current.to)).toBe(false);
   });
 
   it("at 03:00 PKT today is still the production day that began yesterday at 06:00", () => {
@@ -299,7 +299,7 @@ describe("presets cut on the production day (F-1b)", () => {
   it("a half-hour day start is flagged: no figure instead of an approximation", () => {
     const r = resolvePeriod("today", pkt(2026, 12, 3, 12, 0), "none", cutOf("06:30"));
     expect(iso(r.current.from)).toBe("2026-12-03T06:30:00+05:00");
-    expect(r.needsSubHourData).toBe(true);
+    expect(periodNeedsSubHourData(cutOf("06:30"), r.current.from, r.current.to)).toBe(true);
     expect(periodNeedsSubHourData(cutOf("06:30"), r.current.from, r.current.to)).toBe(true);
     expect(periodNeedsSubHourData(cut, r.current.from, r.current.to)).toBe(false);
   });
@@ -358,9 +358,9 @@ describe("sub-hour and production-day guards (F-1b)", () => {
       timeZone: tz,
     };
     const before = resolvePeriod("this_week", pkt(2026, 12, 9, 12), "none", c);
-    expect(before.needsSubHourData).toBe(false);
+    expect(periodNeedsSubHourData(c, before.current.from, before.current.to)).toBe(false);
     const across = resolvePeriod("this_month", pkt(2026, 12, 22, 12), "none", c);
-    expect(across.needsSubHourData).toBe(true);
+    expect(periodNeedsSubHourData(c, across.current.from, across.current.to)).toBe(true);
   });
 
   it("startsProductionDay is true on a production day start, false in between and at site midnight", () => {

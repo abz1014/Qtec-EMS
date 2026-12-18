@@ -8,10 +8,12 @@ export function register(): void {
     type: 'cost_total',
     Body: CostTotalBody,
     previewWhenTariffUnset: true,
+    midnightPeriods: true,
   });
   registerV2Gadget({
     type: 'cost_breakdown',
     Body: CostBreakdownBody,
     previewWhenTariffUnset: true,
+    midnightPeriods: true,
   });
 }

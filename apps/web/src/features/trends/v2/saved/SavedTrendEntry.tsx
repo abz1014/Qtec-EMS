@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -143,6 +143,11 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
       to: new Date(range.to).toISOString(),
       cut,
     });
+  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
+  const selectEnergy = useCallback(
+    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
+    [prodDays, cut],
+  );
   const energy = useQuery({
     queryKey: [
       'trends-v2-saved-energy',
@@ -151,8 +156,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
       range.to,
       prodDays ? 'hour' : grain,
     ] as const,
-    select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
-      prodDays ? withProductionDays(d, cut) : d,
+    select: selectEnergy,
     enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>

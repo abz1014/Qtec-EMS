@@ -168,4 +168,59 @@ describe('detail periods on the production day (F-1b)', () => {
     expect(resolveDetailPeriod('today', NOW).current.from).toBe(Date.parse('2026-12-01T19:00:00Z'));
     expect(resolveDetailPeriod('today', NOW).cut).toBeNull();
   });
+
+  it('the running day of a week with a 25 h day is found by the bucket starts, not by whole days from the start', () => {
+    // from 10 Dec the day starts at 07:00, so Wed 9 Dec (06:00 to 07:00 next day) is 25 h long
+    const c = {
+      rules: [
+        DEFAULT_CALENDAR_RULE,
+        {
+          effectiveFrom: '2026-12-10',
+          dayStart: '07:00',
+          shifts: [{ name: 'A', start: '07:00', lengthMinutes: 1440 }],
+        },
+      ],
+      timeZone: 'Asia/Karachi',
+    };
+    // Thu 10 Dec 06:30 is still Wednesday's production day (index 2); 72.5 h after Monday 06:00 is not "day 3"
+    const p = resolveDetailPeriod(
+      'this_week',
+      Date.parse('2026-12-10T06:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(p.inProgressIndex).toBe(2);
+    const later = resolveDetailPeriod(
+      'this_week',
+      Date.parse('2026-12-10T07:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(later.inProgressIndex).toBe(3);
+  });
+
+  it('a 25 h today has 25 hourly buckets and the last one in progress', () => {
+    const c = {
+      rules: [
+        DEFAULT_CALENDAR_RULE,
+        {
+          effectiveFrom: '2026-12-10',
+          dayStart: '07:00',
+          shifts: [{ name: 'A', start: '07:00', lengthMinutes: 1440 }],
+        },
+      ],
+      timeZone: 'Asia/Karachi',
+    };
+    const p = resolveDetailPeriod(
+      'today',
+      Date.parse('2026-12-10T06:30:00+05:00'),
+      'none',
+      undefined,
+      c,
+    );
+    expect(p.buckets).toHaveLength(25);
+    expect(p.inProgressIndex).toBe(24);
+  });
 });

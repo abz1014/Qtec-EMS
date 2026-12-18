@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
@@ -106,6 +106,11 @@ export function EnergyByMeter({
       cut,
     });
   const ids = useMemo(() => [...new Set(sources.flatMap((x) => x.deviceIds))], [sources]);
+  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
+  const selectEnergy = useCallback(
+    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
+    [prodDays, cut],
+  );
   const q = useQuery({
     queryKey: [
       'trends-v2-energy',
@@ -114,8 +119,7 @@ export function EnergyByMeter({
       range.to,
       prodDays ? 'hour' : grain,
     ] as const,
-    select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
-      prodDays ? withProductionDays(d, cut) : d,
+    select: selectEnergy,
     enabled: ids.length > 0 && !productionRangeBlocked(cut, range.from, range.to),
     refetchInterval: range.live ? 60_000 : false,
     queryFn: ({ signal }) =>

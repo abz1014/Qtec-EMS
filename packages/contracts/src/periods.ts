@@ -109,11 +109,6 @@ export interface ResolvedPeriod {
    * preset is one of the production-day presets): day buckets start at the day start, not at midnight. Null otherwise.
    */
   cut: PeriodCut | null;
-  /**
-   * True when a boundary of the period or of a day bucket is not on a whole hour (a half-hour day start). The
-   * hourly rollups cannot build such a period, so callers show no figure (F-1a rule).
-   */
-  needsSubHourData: boolean;
 }
 
 /** Presets that the production day changes (F-1b). The others keep their midnight cuts. */
@@ -344,14 +339,9 @@ export function resolvePeriod(
     buckets,
     inProgressIndex,
     cut: production ? cut! : null,
-    needsSubHourData: production
-      ? [cur, prev].some((r) => !onWholeHours(r.from) || !onWholeHours(r.to)) ||
-        buckets.some((b) => !onWholeHours(b))
-      : false,
   };
 }
 
-const onWholeHours = (ms: number) => ms % HOUR === 0;
 
 /** Bucket starts of a period cut on the production day: hours, or production days (day grain). */
 export function productionBucketStarts(

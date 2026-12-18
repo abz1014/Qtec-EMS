@@ -216,4 +216,12 @@ describe('Site Now on a 23 h and a 25 h production day (F-1b)', () => {
       '2026-12-10T06:00:00+05:00',
     ]);
   });
+
+  it('on a 25 h day all 25 hours are counted (the last hour is not cut off)', async () => {
+    // 9 Dec runs 06:00 to 07:00 on 10 Dec (25 h). Now is 10 Dec 06:30: the 25th hour is running.
+    show('2026-12-10T06:30:00+05:00', '06:00', () => 1000, [change('2026-12-10', '07:00')]);
+    expect(await screen.findByText('Energy today (since 06:00)')).toBeInTheDocument();
+    // 25 hourly buckets of 1 kWh, the running one included
+    expect(await screen.findByText('25')).toBeInTheDocument();
+  });
 });

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   periodNeedsSubHourData,
-  rebucketToProductionDays,
+  rebucketManyToProductionDays,
   startsProductionDay,
   type PeriodCut,
 } from '@qtech-ems/contracts';
@@ -59,11 +59,11 @@ function productionDaysBlocked(p: { from: string; to: string; cut?: PeriodCut | 
 }
 
 export function withProductionDays(d: NodeEnergy, cut: PeriodCut): NodeEnergy {
-  return {
-    ...d,
-    grain: 'day',
-    devices: d.devices.map((x) => ({ ...x, series: rebucketToProductionDays(x.series, cut) })),
-  };
+  const series = rebucketManyToProductionDays(
+    d.devices.map((x) => x.series),
+    cut,
+  );
+  return { ...d, grain: 'day', devices: d.devices.map((x, i) => ({ ...x, series: series[i]! })) };
 }
 
 export interface NodeEnergyParams {

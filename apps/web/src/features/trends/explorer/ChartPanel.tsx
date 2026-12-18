@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { startsProductionDay, tagLabel, type Wiring } from '@qtech-ems/contracts';
@@ -134,6 +134,11 @@ export function ChartPanel(p: ChartPanelProps) {
   const energyEntities = energyMode ? p.entities.slice(0, MAX_SERIES) : p.entities;
   const energyCut = energyMode ? p.entities.length - energyEntities.length : 0;
   const energyIds = [...new Set(energyEntities.map((e) => e.deviceId))];
+  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
+  const selectEnergy = useCallback(
+    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
+    [prodDays, cut],
+  );
   const energy = useQuery({
     queryKey: [
       'trends-explorer-energy',
@@ -142,8 +147,7 @@ export function ChartPanel(p: ChartPanelProps) {
       range.to,
       prodDays ? 'hour' : grain,
     ] as const,
-    select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
-      prodDays ? withProductionDays(d, cut) : d,
+    select: selectEnergy,
     enabled:
       energyMode &&
       energyTags.length > 0 &&

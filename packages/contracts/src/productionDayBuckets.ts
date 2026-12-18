@@ -7,7 +7,7 @@
  */
 import type { EnergyBucket } from "./energy";
 import { type PeriodCut } from "./periods";
-import { productionDayAt } from "./productionCalendar";
+import { productionDaysBetween } from "./productionCalendar";
 
 const HOUR = 3_600_000;
 
@@ -20,15 +20,57 @@ export function rebucketToProductionDays(
   hours: readonly EnergyBucket[],
   cut: PeriodCut,
 ): EnergyBucket[] {
-  const byDay = new Map<number, { start: number; end: number; rows: EnergyBucket[] }>();
-  for (const h of hours) {
-    const t = Date.parse(h.ts);
-    if (!Number.isFinite(t)) continue;
-    const day = productionDayAt(cut.rules, cut.timeZone, t);
-    const g = byDay.get(day.start) ?? { start: day.start, end: day.end, rows: [] };
-    g.rows.push(h);
-    byDay.set(day.start, g);
-  }
+  return rebucketManyToProductionDays([hours], cut)[0]!;
+}
+
+/**
+ * The same for several series at once (one per meter): the production-day boundaries of the whole range are worked
+ * out ONCE and every row is placed by binary search. (Working the day out per row costs about 70 microseconds, which
+ * froze the browser at 100 meters x 744 hours.)
+ */
+export function rebucketManyToProductionDays(
+  series: ReadonlyArray<readonly EnergyBucket[]>,
+  cut: PeriodCut,
+): EnergyBucket[][] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const hours of series)
+    for (const h of hours) {
+      const t = Date.parse(h.ts);
+      if (!Number.isFinite(t)) continue;
+      if (t < lo) lo = t;
+      if (t > hi) hi = t;
+    }
+  if (!Number.isFinite(lo)) return series.map(() => []);
+  const days = productionDaysBetween(cut.rules, cut.timeZone, lo, hi + 1);
+  const starts = days.map((d) => d.start);
+  const dayIndex = (t: number): number => {
+    let a = 0;
+    let z = starts.length - 1;
+    while (a < z) {
+      const mid = (a + z + 1) >> 1;
+      if (starts[mid]! <= t) a = mid;
+      else z = mid - 1;
+    }
+    return a;
+  };
+  return series.map((hours) => {
+    const byDay = new Map<number, { start: number; end: number; rows: EnergyBucket[] }>();
+    for (const h of hours) {
+      const t = Date.parse(h.ts);
+      if (!Number.isFinite(t)) continue;
+      const day = days[dayIndex(t)]!;
+      const g = byDay.get(day.start) ?? { start: day.start, end: day.end, rows: [] };
+      g.rows.push(h);
+      byDay.set(day.start, g);
+    }
+    return buildDays(byDay);
+  });
+}
+
+function buildDays(
+  byDay: Map<number, { start: number; end: number; rows: EnergyBucket[] }>,
+): EnergyBucket[] {
   return [...byDay.values()]
     .sort((a, b) => a.start - b.start)
     .map((g) => {

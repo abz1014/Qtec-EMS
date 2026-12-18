@@ -45,6 +45,11 @@ export interface V2GadgetDefinition {
   detail?: (p: Omit<V2GadgetProps, 'maximized'>) => ReactNode;
   /** The card header shows the Preview badge while no tariff rates are set (cost gadgets). */
   previewWhenTariffUnset?: boolean;
+  /**
+   * The gadget keeps midnight period cuts (cost gadgets: the cost service cuts days at midnight, and the demand / MDI
+   * gadget: MDI stays a billing-period figure, owner answer). Its range line and "Today" tooltip then show midnight dates.
+   */
+  midnightPeriods?: boolean;
 }
 
 const defs = new Map<GadgetType, V2GadgetDefinition>();

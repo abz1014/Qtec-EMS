@@ -1,9 +1,4 @@
-import {
-  periodBucketStarts,
-  type PeriodCut,
-  type PeriodGrain,
-  type PeriodRange,
-} from '@qtech-ems/contracts';
+import { bucketStarts, type PeriodGrain, type PeriodRange } from '@qtech-ems/contracts';
 import { toKw } from '@/features/dashboards/gadgets/model';
 
 /** The stats keys K1 reads for demand, in its order: the first with a maximum wins. */
@@ -72,13 +67,8 @@ export function combinePeaks(
 }
 
 /** Bucket starts of a range at the period grain (the previous range is cut to the current axis length). */
-export const axisOf = (
-  range: PeriodRange,
-  grain: PeriodGrain,
-  length?: number,
-  cut?: PeriodCut | null,
-): number[] => {
-  const s = periodBucketStarts({ cut: cut ?? null, grain }, range);
+export const axisOf = (range: PeriodRange, grain: PeriodGrain, length?: number): number[] => {
+  const s = bucketStarts(range.from, range.to, grain);
   return length === undefined ? s : s.slice(0, length);
 };
 

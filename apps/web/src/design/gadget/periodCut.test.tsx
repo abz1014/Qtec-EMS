@@ -49,3 +49,32 @@ describe('period labels with the production day (F-1b)', () => {
     expect(periodSubtitle('today', at, false)).toMatch(/^04 Dec 2026/);
   });
 });
+
+describe('range text labels a production day by the date it starts (F-1b)', () => {
+  const at = (iso: string) => Date.parse(iso);
+  it('yesterday is one date, not "17 Dec – 18 Dec"', () => {
+    expect(periodSubtitle('yesterday', at('2026-12-18T10:00:00+05:00'), false, cut)).toBe(
+      '17 Dec 2026',
+    );
+  });
+  it('last month ends on its own last day, not on the 1st', () => {
+    expect(periodSubtitle('last_month', at('2026-12-18T10:00:00+05:00'), false, cut)).toBe(
+      '01 Nov 2026 – 30 Nov 2026',
+    );
+  });
+  it('today at 03:00 is the single date the production day started on', () => {
+    expect(periodSubtitle('today', at('2026-12-18T03:00:00+05:00'), false, cut)).toBe(
+      '17 Dec 2026',
+    );
+  });
+  it('this month runs from the 1st to the production day it is in', () => {
+    expect(periodSubtitle('this_month', at('2026-12-18T03:00:00+05:00'), false, cut)).toBe(
+      '01 Dec 2026 – 17 Dec 2026',
+    );
+  });
+  it('a rolling window keeps its midnight dates even with a calendar', () => {
+    expect(periodSubtitle('last_7d', at('2026-12-18T03:00:00+05:00'), false, cut)).toBe(
+      periodSubtitle('last_7d', at('2026-12-18T03:00:00+05:00'), false),
+    );
+  });
+});
