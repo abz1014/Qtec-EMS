@@ -3,7 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { startsProductionDay } from '@qtech-ems/contracts';
 import { api } from '@/shared/api/client';
+import {
+  readsProductionDays,
+  usePeriodCut,
+  useTodayLabel,
+  withProductionDays,
+} from '@/shared/api/queries';
 import { useNow } from './batch';
 import {
   axisLabel,
@@ -15,6 +22,7 @@ import {
   rangeSubtitle,
   TREND_PERIODS,
   trendRange,
+  withTodayText,
   type TrendPeriodId,
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
@@ -80,14 +88,34 @@ export function EnergyByMeter({
     legacy.period === 'today' || legacy.period === 'yesterday' ? 'hour' : 'day',
   );
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range = useMemo(
-    () => trendRange(period, now, customWindow),
+    () => trendRange(period, now, customWindow, cut),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, customWindow?.from, customWindow?.to, Math.floor(now / 3_600_000)],
+    [period, customWindow?.from, customWindow?.to, Math.floor(now / 3_600_000), cut],
   );
+  // a window that starts on a production day start reads its days as production days (F-1b)
+  const prodDays =
+    grain === 'day' &&
+    startsProductionDay(cut, range.from) &&
+    readsProductionDays({
+      grain,
+      from: new Date(range.from).toISOString(),
+      to: new Date(range.to).toISOString(),
+      cut,
+    });
   const ids = useMemo(() => [...new Set(sources.flatMap((x) => x.deviceIds))], [sources]);
   const q = useQuery({
-    queryKey: ['trends-v2-energy', ids.join(','), range.from, range.to, grain] as const,
+    queryKey: [
+      'trends-v2-energy',
+      ids.join(','),
+      range.from,
+      range.to,
+      prodDays ? 'hour' : grain,
+    ] as const,
+    select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
+      prodDays ? withProductionDays(d, cut) : d,
     enabled: ids.length > 0,
     refetchInterval: range.live ? 60_000 : false,
     queryFn: ({ signal }) =>
@@ -97,7 +125,7 @@ export function EnergyByMeter({
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain,
+          grain: prodDays ? 'hour' : grain,
         },
         signal,
       ),
@@ -150,7 +178,7 @@ export function EnergyByMeter({
           ...(legacy.period === 'this_month' || period === 'this_month'
             ? ([['this_month', 'This month']] as const)
             : []),
-          ...TREND_PERIODS,
+          ...withTodayText(TREND_PERIODS, todayText),
         ]}
         live={range.live}
         csvDisabled={!hasData}

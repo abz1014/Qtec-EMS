@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { useDevices, useEnergy } from '@/shared/api/queries';
+import { startsProductionDay } from '@qtech-ems/contracts';
+import { useDevices, useEnergy, usePeriodCut } from '@/shared/api/queries';
 import type { Device } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
 import type { GadgetContext, GadgetResult } from './types';
@@ -46,12 +47,18 @@ export function useGadgetEnergy(
   range: { from: string; to: string } | null,
   grain: 'hour' | 'day' | 'month',
 ) {
+  const cut = usePeriodCut();
+  // The range comes from a period preset. A day-grain range that starts on a production day start is cut on the
+  // production day (F-1b), so its day buckets are production days; any other range keeps midnight days.
+  const production =
+    grain === 'day' && range !== null && startsProductionDay(cut, Date.parse(range.from));
   return useEnergy({
     deviceIds: range ? ids : [],
     tagKey,
     from: range?.from ?? '',
     to: range?.to ?? '',
     grain,
+    cut: production ? cut : null,
   });
 }
 

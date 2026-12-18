@@ -5,6 +5,10 @@ import {
   NODE_ENERGY_COUNTER_UNITS,
   estimatedEnergyNote,
   gapStats,
+  productionBucketStarts,
+  productionDayAt,
+  resolvePeriod,
+  type PeriodCut,
 } from '@qtech-ems/contracts';
 import type { Energy, EnergyBucket, EnergyGrain } from '@/shared/api/types';
 import { fmtKwh, type Formatted } from '@/shared/lib/format';
@@ -104,11 +108,26 @@ export interface Range {
   from: number;
   /** exclusive */
   to: number;
+  /** Set when the range is cut on the production day (F-1b): a "day" bucket then starts at the day start. */
+  cut?: PeriodCut;
 }
 
-/** Range for a preset, relative to `now`. `custom` takes inclusive site dates (as epoch of midnight). */
-export function presetRange(key: Exclude<PresetKey, 'custom'>, now: number): Range {
+/**
+ * Range for a preset, relative to `now`. `custom` takes inclusive site dates (as epoch of midnight). With the
+ * site's calendar (`cut`), today, yesterday and this month are cut on the production day (F-1b); this month runs
+ * from the production month start to the end of the running production day. Last 7 and 30 days stay on midnights.
+ */
+export function presetRange(
+  key: Exclude<PresetKey, 'custom'>,
+  now: number,
+  cut?: PeriodCut,
+): Range {
   const today = startOfSiteDay(now);
+  if (cut && (key === 'today' || key === 'yesterday' || key === 'month')) {
+    const r = resolvePeriod(key === 'month' ? 'this_month' : key, now, 'none', cut);
+    const to = key === 'month' ? productionDayAt(cut.rules, cut.timeZone, now).end : r.current.to;
+    return { from: r.current.from, to, cut };
+  }
   switch (key) {
     case 'today':
       return { from: today, to: today + DAY };
@@ -161,6 +180,8 @@ export function nextBucket(ms: number, grain: EnergyGrain): number {
 
 /** All bucket starts covering [from, to). */
 export function bucketStarts(range: Range, grain: EnergyGrain): number[] {
+  if (range.cut && grain === 'day')
+    return productionBucketStarts(range.from, range.to, 'day', range.cut);
   const out: number[] = [];
   for (let t = floorToGrain(range.from, grain); t < range.to; t = nextBucket(t, grain)) out.push(t);
   return out;

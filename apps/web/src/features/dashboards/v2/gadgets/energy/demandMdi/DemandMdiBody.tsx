@@ -92,9 +92,13 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
     (sources.groups?.length === 1 && sources.groups[0]!.selectionId === rootId);
   const mdi = siteTotal ? (settings.data?.contractMdiKw ?? null) : null;
 
-  const starts = useMemo(() => axisOf(period.current, period.grain), [period]);
+  const starts = useMemo(
+    () => axisOf(period.current, period.grain, undefined, period.cut),
+    [period],
+  );
   const prevStarts = useMemo(
-    () => (period.previous ? axisOf(period.previous, period.grain, starts.length) : null),
+    () =>
+      period.previous ? axisOf(period.previous, period.grain, starts.length, period.cut) : null,
     [period, starts.length],
   );
   const curRanges = useMemo(

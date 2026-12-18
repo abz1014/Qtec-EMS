@@ -141,9 +141,10 @@ describe('KPI gadget', () => {
 });
 
 describe('Period compare gadget', () => {
-  // current period: 2 meters * 1000 Wh/h; yesterday: 2 meters * 3000 Wh/h
+  // current period: 2 meters * 1000 Wh/h; yesterday: 2 meters * 3000 Wh/h. Today is the production day, which
+  // starts at 06:00 site time (F-1b), so the clock reads 2026-12-02T01:00Z.
   const energy = (u: URL) =>
-    energyResponse(u, (ts) => (ts >= Date.parse('2026-12-01T19:00:00Z') ? 1000 : 3000));
+    energyResponse(u, (ts) => (ts >= Date.parse('2026-12-02T01:00:00Z') ? 1000 : 3000));
   const routes: Routes = { ...base, '/energy/nodes': energy };
 
   it('maps hours onto 24 buckets with yesterday as the comparison and the current hour hatched', async () => {
@@ -167,11 +168,11 @@ describe('Period compare gadget', () => {
     expect(yesterday).toHaveLength(24);
     expect(yesterday[0]).toBe(6); // 2 x 3000 Wh = 6 kWh
     expect(today[0]).toBe(2);
-    expect(today[15]).toBe(2);
-    // hour 16 is still accumulating: hatched item; hours after it have no value
-    expect(today[16].value).toBe(2);
-    expect(today[16].itemStyle.decal).toBeTruthy();
-    expect(today[17]).toBeNull();
+    expect(today[9]).toBe(2);
+    // the 16:00 hour (the 11th of the production day) is still accumulating: hatched item; hours after it have no value
+    expect(today[10].value).toBe(2);
+    expect(today[10].itemStyle.decal).toBeTruthy();
+    expect(today[11]).toBeNull();
     // the comparison series is closed, so it is never hatched
     expect(yesterday.every((v: unknown) => typeof v === 'number')).toBe(true);
     expect(screen.getByText('Hatched bar: still in progress')).toBeInTheDocument();
@@ -188,7 +189,7 @@ describe('Period compare gadget', () => {
         ],
       }),
     );
-    // 16 closed hours: 32 kWh now vs 96 kWh yesterday
+    // 10 closed hours since 06:00: 20 kWh now vs 60 kWh yesterday
     expect(await screen.findByText('−66.7%')).toBeInTheDocument();
   });
 
@@ -204,13 +205,13 @@ describe('Period compare gadget', () => {
         ],
       }),
     );
-    // headline includes the running hour (17 x 2 = 34 kWh); the change uses the 16 closed hours (32 vs 96)
+    // headline includes the running hour (11 x 2 = 22 kWh); the change uses the 10 closed hours (20 vs 60)
     expect(await screen.findByText('−66.7%')).toBeInTheDocument();
     const article = screen.getByRole('article', { name: 'Energy today' });
     expect(within(article).getByText(/Today to 16:00/)).toBeInTheDocument();
     expect(within(article).getByText(/Same time yesterday to 16:00/)).toBeInTheDocument();
-    expect(within(article).getByText('32')).toBeInTheDocument();
-    expect(within(article).getByText('96')).toBeInTheDocument();
+    expect(within(article).getByText('20')).toBeInTheDocument();
+    expect(within(article).getByText('60')).toBeInTheDocument();
   });
 
   it('a device with no reading in an hour makes that hour a gap, not a lower total', async () => {
@@ -218,7 +219,7 @@ describe('Period compare gadget', () => {
       ...base,
       '/energy/nodes': (u) =>
         energyResponse(u, (ts, id) =>
-          id === 'b' && ts === Date.parse('2026-12-01T20:00:00Z') ? null : 1000,
+          id === 'b' && ts === Date.parse('2026-12-02T02:00:00Z') ? null : 1000,
         ),
     });
     renderGadget(
@@ -259,8 +260,9 @@ describe('Period compare gadget', () => {
     const [, csv] = await exportCsv();
     const lines = csv.trim().split('\r\n');
     expect(lines[0]).toBe('Bucket,This week (kWh),Last week (kWh)');
-    expect(lines[1]).toBe('Mon 30 Nov,1,1');
-    expect(lines[4]).toBe('Thu 3 Dec,,1'); // future day: no value, never 0
+    // days are production days (06:00 to 06:00), added up from the hourly readings: 24 x 1 kWh
+    expect(lines[1]).toBe('Mon 30 Nov,24,24');
+    expect(lines[4]).toBe('Thu 3 Dec,,24'); // future day: no value, never 0
   });
 });
 

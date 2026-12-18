@@ -76,7 +76,17 @@ export function useDeviceEnergy(
   return useQuery({
     queryKey: ['device-energy', id, tagKey, from, to] as const,
     queryFn: ({ signal }) =>
-      api.nodeEnergy({ deviceId: [id], tagKey, from, to, grain: 'day' }, signal),
+      // hours up to the API's hour limit: a day bucket is cut at midnight, a production day is not (F-1b)
+      api.nodeEnergy(
+        {
+          deviceId: [id],
+          tagKey,
+          from,
+          to,
+          grain: Date.parse(to) - Date.parse(from) <= 62 * 86_400_000 ? 'hour' : 'day',
+        },
+        signal,
+      ),
     select: (d) => {
       const x = d.devices.find((v) => v.deviceId === id);
       return x ? { total: x.total, complete: x.complete } : { total: null, complete: false };

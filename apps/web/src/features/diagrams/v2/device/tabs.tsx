@@ -1,11 +1,21 @@
 import { useEffect, useMemo } from 'react';
-import { ALARM_KIND_INFO, kvahFromVah, type DeviceSettings } from '@qtech-ems/contracts';
+import {
+  ALARM_KIND_INFO,
+  kvahFromVah,
+  periodNeedsSubHourData,
+  type DeviceSettings,
+} from '@qtech-ems/contracts';
 import { PresetChart } from '@/design/charts/presets';
 import { deviceDemand } from '@/features/diagrams/device/demand';
 import { counterToK, usable, type Readings } from '@/features/diagrams/device/readings';
 import { hhmm, toKw } from '@/features/dashboards/gadgets/model';
 import { presetRange, toSiteIso } from '@/features/energy/model';
-import { useAlarmHistory, useSiteSettings } from '@/shared/api/queries';
+import {
+  useAlarmHistory,
+  usePeriodCut,
+  useSiteSettings,
+  useTodayLabel,
+} from '@/shared/api/queries';
 import type { Device, DeviceTag } from '@/shared/api/types';
 import { useHierarchy } from '@/shared/hierarchy';
 import { EM_DASH, fmtNumber } from '@/shared/lib/format';
@@ -379,18 +389,25 @@ export function useDemandReset(id: string, siteId: string | undefined) {
 
 export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabProps) {
   const now = Date.now();
-  const today = presetRange('today', now);
-  const month = presetRange('month', now);
+  // today and this month follow the production day of the site (F-1b)
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel().replace('Today ', 'today ');
+  const today = presetRange('today', now, cut);
+  const month = presetRange('month', now, cut);
+  // a day that starts on a half hour cannot be built from the hourly rollups: no energy figure (F-1a rule)
+  const energyOk =
+    !periodNeedsSubHourData(cut, today.from, today.to) &&
+    !periodNeedsSubHourData(cut, month.from, month.to);
   const tFrom = toSiteIso(today.from);
   const tTo = toSiteIso(today.to);
   const mFrom = toSiteIso(month.from);
   const mTo = toSiteIso(month.to);
   const hasTag = (k: string) => tags.some((t) => t.key === k);
 
-  const kwhT = useDeviceEnergy(id, 'e_act_del', tFrom, tTo);
-  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo);
-  const kvT = useDeviceEnergy(id, 'e_react_del', tFrom, tTo);
-  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo);
+  const kwhT = useDeviceEnergy(id, 'e_act_del', tFrom, tTo, energyOk);
+  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo, energyOk);
+  const kvT = useDeviceEnergy(id, 'e_react_del', tFrom, tTo, energyOk);
+  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo, energyOk);
   const totalKwh = counterToK(r['e_act_del']);
   const totalKvarh = counterToK(r['e_react_del']);
   const recKwh = counterToK(r['e_act_rec']);
@@ -432,10 +449,13 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   return (
     <>
       <div className="dv-tiles">
-        <Tile label="Active energy today" value={fmtE(kwhT.data?.total ?? null, 'kWh')} />
+        <Tile label={`Active energy ${todayText}`} value={fmtE(kwhT.data?.total ?? null, 'kWh')} />
         <Tile label="Active energy this month" value={fmtE(kwhM.data?.total ?? null, 'kWh')} />
         <Tile label="Active energy, meter total" value={fmtE(totalKwh, 'kWh')} />
-        <Tile label="Reactive energy today" value={fmtE(kvT.data?.total ?? null, 'kvarh')} />
+        <Tile
+          label={`Reactive energy ${todayText}`}
+          value={fmtE(kvT.data?.total ?? null, 'kvarh')}
+        />
         <Tile label="Reactive energy this month" value={fmtE(kvM.data?.total ?? null, 'kvarh')} />
         <Tile label="Reactive energy, meter total" value={fmtE(totalKvarh, 'kvarh')} />
         {showKvah && <Tile label="Apparent energy, meter total" value={fmtE(kvah, 'kVAh')} />}

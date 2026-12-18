@@ -1,4 +1,4 @@
-import { resolvePeriod, siteParts, type PeriodPreset } from '@qtech-ems/contracts';
+import { resolvePeriod, siteParts, type PeriodCut, type PeriodPreset } from '@qtech-ems/contracts';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -37,8 +37,8 @@ export function siteDate(ms: number): string {
  * Range shown under a gadget title: the period so far, from the first day of the window (the comparison
  * window for "over" presets) to the last day that has started, in site time. Mockup: `p.subtitle`.
  */
-export function periodRangeText(preset: PeriodPreset, now: number): string {
-  const r = resolvePeriod(preset, now);
+export function periodRangeText(preset: PeriodPreset, now: number, cut?: PeriodCut | null): string {
+  const r = resolvePeriod(preset, now, 'none', cut ?? undefined);
   const start = (r.previous ?? r.current).from;
   const lastDay = Math.min(r.current.to - 1, now);
   // Day boundaries are site midnights; compare whole days so a closed period ends on its own last day.
@@ -54,8 +54,9 @@ export function periodSubtitle(
   preset: PeriodPreset,
   now: number,
   tz: boolean | string = true,
+  cut?: PeriodCut | null,
 ): string {
-  const range = periodRangeText(preset, now);
+  const range = periodRangeText(preset, now, cut);
   if (tz === false) return range;
   return `${range} (${typeof tz === 'string' ? tz : SITE_TZ_LABEL})`;
 }

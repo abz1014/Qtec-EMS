@@ -4,9 +4,10 @@ import {
   safeParseDashboardDoc,
   type DashboardDoc,
   type GadgetDoc,
+  type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
-import { GadgetCard, GadgetGrid } from '@/design/gadget';
+import { GadgetCard, GadgetGrid, usePeriodCutContext } from '@/design/gadget';
 import { periodRangeText } from '@/design/gadget/periodText';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
@@ -34,8 +35,9 @@ export function fillSubtitle(
   period: PeriodPreset | null,
   rangeText: string,
   now: number,
+  cut?: PeriodCut | null,
 ): string {
-  const r = period ? resolvePeriod(period, now) : null;
+  const r = period ? resolvePeriod(period, now, 'none', cut ?? undefined) : null;
   return subtitle
     .replaceAll('{range}', rangeText)
     .replaceAll('{start}', r ? hhmm(r.current.from) : '')
@@ -89,6 +91,7 @@ function GadgetCell({
   onEdit?: (g: GadgetDoc) => void;
   editDisabledReason?: string;
 }) {
+  const cut = usePeriodCutContext();
   const initial = g.period ?? g.periods?.[0] ?? null;
   const [period, setPeriod] = useState<PeriodPreset | null>(initial);
   // A saved change of the document's default period (after an edit) resets the view choice.
@@ -115,8 +118,9 @@ function GadgetCell({
                 sub,
                 period,
                 // a gadget without a period list has no card period: the range comes from its doc period
-                range || (period ? periodRangeText(period, now ?? Date.now()) : ''),
+                range || (period ? periodRangeText(period, now ?? Date.now(), cut) : ''),
                 now ?? Date.now(),
+                cut,
               ),
           }
         : {})}

@@ -1,11 +1,22 @@
 import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { PERIOD_LABELS, TrendDocSchema, type TrendDoc } from '@qtech-ems/contracts';
+import {
+  PERIOD_LABELS,
+  startsProductionDay,
+  TrendDocSchema,
+  type TrendDoc,
+} from '@qtech-ems/contracts';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { api, ApiError } from '@/shared/api/client';
+import {
+  readsProductionDays,
+  usePeriodCut,
+  useTodayLabel,
+  withProductionDays,
+} from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
 import { alignBatch, LIVE_MS, useLiveTrendBatch, useNow } from '../batch';
@@ -19,6 +30,7 @@ import {
   qtyOfTag,
   rangeSubtitle,
   TREND_PERIODS,
+  withTodayText,
 } from '../model';
 import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData } from '../parts';
 import { energyGrid } from '../stack';
@@ -64,8 +76,11 @@ export function SavedTrendEntry() {
   );
 }
 
-const periodOptions = (doc: TrendDoc): ReadonlyArray<readonly [string, string]> => {
-  const base: ReadonlyArray<readonly [string, string]> = TREND_PERIODS;
+const periodOptions = (
+  doc: TrendDoc,
+  todayText: string,
+): ReadonlyArray<readonly [string, string]> => {
+  const base: ReadonlyArray<readonly [string, string]> = withTodayText(TREND_PERIODS, todayText);
   if (base.some(([k]) => k === doc.period)) return base;
   return [
     [doc.period, doc.period === 'window' ? 'Custom window' : PERIOD_LABELS[doc.period]],
@@ -86,11 +101,13 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
   );
   // A running period (today, this month, last 24 h ...) moves with the clock even when the doc is not live.
   const now = useNow(CLOSED.includes(period) ? null : doc.live ? LIVE_MS : 60_000);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range = useMemo(
-    () => savedRange(period, now, win),
+    () => savedRange(period, now, win, cut),
     // The range only moves when the hour (or the period) does; `now` still feeds the subtitle text.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, win, Math.floor(now / 3_600_000)],
+    [period, win, Math.floor(now / 3_600_000), cut],
   );
   const live = doc.live && range.live;
   const tags = [...new Set(doc.series.map((s) => s.tagKey))];
@@ -116,8 +133,26 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     { live: live && !isKwh, paused: zoomed, enabled: resolved.series.length > 0 && !isKwh },
   );
   const grain = range.to - range.from > 48 * 3_600_000 ? 'day' : 'hour';
+  // a window that starts on a production day start reads its days as production days (F-1b)
+  const prodDays =
+    grain === 'day' &&
+    startsProductionDay(cut, range.from) &&
+    readsProductionDays({
+      grain,
+      from: new Date(range.from).toISOString(),
+      to: new Date(range.to).toISOString(),
+      cut,
+    });
   const energy = useQuery({
-    queryKey: ['trends-v2-saved-energy', ids.join(','), range.from, range.to, grain] as const,
+    queryKey: [
+      'trends-v2-saved-energy',
+      ids.join(','),
+      range.from,
+      range.to,
+      prodDays ? 'hour' : grain,
+    ] as const,
+    select: (d: Awaited<ReturnType<typeof api.nodeEnergy>>) =>
+      prodDays ? withProductionDays(d, cut) : d,
     enabled: ids.length > 0 && isKwh,
     refetchInterval: live && !zoomed ? 60_000 : false,
     queryFn: ({ signal }) =>
@@ -127,7 +162,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain,
+          grain: prodDays ? 'hour' : grain,
         },
         signal,
       ),
@@ -233,7 +268,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
           setZoomed(false);
           setChartKey((k) => k + 1);
         }}
-        options={periodOptions(doc)}
+        options={periodOptions(doc, todayText)}
         live={live}
         paused={live && zoomed}
         onResume={() => {

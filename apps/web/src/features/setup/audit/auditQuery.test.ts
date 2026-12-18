@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import { EMPTY_AUDIT_FILTERS, auditRange, auditRangeError, buildAuditQuery } from './auditQuery';
 
 // Fri 04 Dec 2026 21:16 PKT.
@@ -85,5 +86,44 @@ describe('custom range check', () => {
       auditRangeError(f({ preset: 'custom', fromDate: '2026-12-01', toDate: '2026-12-01' })),
     ).toBeNull();
     expect(auditRangeError(f({ preset: 'this_week' }))).toBeNull();
+  });
+});
+
+describe('audit presets on the production day (F-1b)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  it('today, this week and this month start at 06:00 with the calendar', () => {
+    expect(buildAuditQuery(f({ preset: 'today' }), NOW, cut)).toMatchObject({
+      from: '2026-12-04T06:00:00+05:00',
+      to: '2026-12-05T06:00:00+05:00',
+    });
+    expect(buildAuditQuery(f({ preset: 'this_week' }), NOW, cut)).toMatchObject({
+      from: '2026-11-30T06:00:00+05:00',
+      to: '2026-12-07T06:00:00+05:00',
+    });
+    expect(buildAuditQuery(f({ preset: 'last_week' }), NOW, cut)).toMatchObject({
+      from: '2026-11-23T06:00:00+05:00',
+      to: '2026-11-30T06:00:00+05:00',
+    });
+    expect(buildAuditQuery(f({ preset: 'this_month' }), NOW, cut)).toMatchObject({
+      from: '2026-12-01T06:00:00+05:00',
+      to: '2027-01-01T06:00:00+05:00',
+    });
+    expect(buildAuditQuery(f({ preset: 'last_month' }), NOW, cut)).toMatchObject({
+      from: '2026-11-01T06:00:00+05:00',
+      to: '2026-12-01T06:00:00+05:00',
+    });
+  });
+  it('at 03:00 today is the production day that began yesterday', () => {
+    const early = Date.parse('2026-12-03T22:00:00Z'); // 03:00 PKT on 4 Dec
+    expect(buildAuditQuery(f({ preset: 'today' }), early, cut)).toMatchObject({
+      from: '2026-12-03T06:00:00+05:00',
+      to: '2026-12-04T06:00:00+05:00',
+    });
+  });
+  it('the other presets and a custom range are untouched', () => {
+    for (const preset of ['last_7d', 'all'] as const)
+      expect(auditRange(f({ preset }), NOW, cut)).toEqual(auditRange(f({ preset }), NOW));
+    const custom = f({ preset: 'custom', fromDate: '2026-12-01', toDate: '2026-12-02' });
+    expect(auditRange(custom, NOW, cut)).toEqual(auditRange(custom, NOW));
   });
 });

@@ -1,5 +1,6 @@
 import type { PeriodPreset } from '@qtech-ems/contracts';
-import { GADGET_PERIOD_LABELS, GADGET_PERIOD_TITLES } from './periodText';
+import { periodOptionLabel, usePeriodCutContext } from './periodCut';
+import { GADGET_PERIOD_TITLES } from './periodText';
 
 export interface PeriodSelectProps {
   /** Allowlist: only these presets are offered. */
@@ -16,6 +17,7 @@ export interface PeriodSelectProps {
  */
 export function PeriodSelect({ periods, value, onChange, label = 'Period' }: PeriodSelectProps) {
   const allowed = new Set<string>(periods);
+  const cut = usePeriodCutContext();
   return (
     <select
       className="g-select"
@@ -29,7 +31,7 @@ export function PeriodSelect({ periods, value, onChange, label = 'Period' }: Per
     >
       {periods.map((id) => (
         <option key={id} value={id}>
-          {GADGET_PERIOD_LABELS[id]}
+          {periodOptionLabel(id, cut)}
         </option>
       ))}
     </select>

@@ -13,6 +13,7 @@ export function usePlantEnergy(period: ResolvedPeriod, grain: EnergyGrain) {
     from: toSiteIso(period.current.from),
     to: toSiteIso(to),
     grain,
+    cut: period.cut,
   });
   const energy = useMemo(() => (q.data ? toEnergy(q.data) : undefined), [q.data]);
   return { query: q, node: q.data, energy, to };

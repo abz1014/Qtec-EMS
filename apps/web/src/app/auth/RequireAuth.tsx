@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { PeriodCutBoundary } from '@/shared/api/PeriodCutBoundary';
 import { useLiveConnection } from '@/shared/live/useLive';
 import { useAuth } from './AuthProvider';
 import { loginUrl } from './returnTo';
@@ -25,7 +26,9 @@ export function RequireAuth() {
   return (
     <>
       <LiveBoot />
-      <Outlet />
+      <PeriodCutBoundary>
+        <Outlet />
+      </PeriodCutBoundary>
     </>
   );
 }

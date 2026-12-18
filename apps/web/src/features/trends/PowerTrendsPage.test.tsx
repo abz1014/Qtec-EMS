@@ -181,8 +181,9 @@ describe('PowerTrendsPage', () => {
     expect(legend).toHaveTextContent('12.0 kW');
     expect(lastOption?.series).toHaveLength(2);
     const trendCall = calls.find((u) => u.pathname.endsWith('/trend'))!;
-    expect(trendCall.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
-    expect(trendCall.searchParams.get('to')).toMatch(/T00:00:00\+05:00$/);
+    // yesterday is the previous production day: 06:00 to 06:00 (F-1b)
+    expect(trendCall.searchParams.get('from')).toMatch(/T06:00:00\+05:00$/);
+    expect(trendCall.searchParams.get('to')).toMatch(/T06:00:00\+05:00$/);
     expect(screen.getByTestId('point-count')).toHaveTextContent('3');
   });
 

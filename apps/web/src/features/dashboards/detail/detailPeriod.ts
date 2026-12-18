@@ -5,6 +5,10 @@
  */
 import {
   bucketStarts,
+  productionBucketStarts,
+  resolvePeriod,
+  periodNeedsSubHourData,
+  PRODUCTION_DAY_PRESETS,
   siteMidnight,
   siteParts,
   startOfSiteDay,
@@ -12,6 +16,7 @@ import {
   startOfSiteMonth,
   startOfSiteWeek,
   type CompareMode,
+  type PeriodCut,
   type PeriodGrain,
   type PeriodPreset,
   type PeriodRange,
@@ -117,8 +122,14 @@ function rangeFor(
   key: DetailPeriodKey,
   now: number,
   custom: CustomRange,
+  cut?: PeriodCut,
 ): { cur: PeriodRange; prev: PeriodRange; grain: PeriodGrain } {
   const today = startOfSiteDay(now);
+  // today, yesterday, this week and this month follow the production day of the site (F-1b)
+  if (cut && key !== 'custom' && PRODUCTION_DAY_PRESETS.includes(key)) {
+    const r = resolvePeriod(key, now, 'previous', cut);
+    return { cur: r.current, prev: r.previous!, grain: r.grain };
+  }
   switch (key) {
     case 'today':
       return {
@@ -206,8 +217,11 @@ export function resolveDetailPeriod(
   now: number,
   compare: DetailCompare = 'none',
   custom: CustomRange = defaultCustom(now),
+  cut?: PeriodCut,
 ): DetailPeriod {
-  const { cur, prev, grain } = rangeFor(key, now, custom);
+  const { cur, prev, grain } = rangeFor(key, now, custom, cut);
+  // the cut is used only when the window really was cut on the production day
+  const production = !!cut && key !== 'custom' && PRODUCTION_DAY_PRESETS.includes(key);
   const step = grain === 'hour' ? HOUR : DAY;
   const week = compare === 'week' && weekCompareAllowed(key);
   const previous: PeriodRange | null =
@@ -216,9 +230,15 @@ export function resolveDetailPeriod(
       : week
         ? { from: cur.from - 7 * DAY, to: cur.to - 7 * DAY, label: 'Same day last week' }
         : prev;
-  const buckets = bucketStarts(cur.from, cur.to, grain);
+  const buckets = production
+    ? productionBucketStarts(cur.from, cur.to, grain, cut!)
+    : bucketStarts(cur.from, cur.to, grain);
   const inProgressIndex =
-    now >= cur.from && now < cur.to ? Math.floor((now - cur.from) / step) : -1;
+    now >= cur.from && now < cur.to
+      ? production
+        ? buckets.reduce((a, b, i) => (b <= now ? i : a), 0)
+        : Math.floor((now - cur.from) / step)
+      : -1;
   return {
     // nominal preset: the dashboard hooks only read grain, buckets and ranges
     preset: 'today_over_yesterday',
@@ -231,6 +251,10 @@ export function resolveDetailPeriod(
     previous,
     buckets,
     inProgressIndex,
+    cut: production ? cut! : null,
+    needsSubHourData: production
+      ? periodNeedsSubHourData(cut!, Math.min(cur.from, previous?.from ?? cur.from), cur.to)
+      : false,
     compareLabel: previous
       ? week
         ? 'vs same day last week'

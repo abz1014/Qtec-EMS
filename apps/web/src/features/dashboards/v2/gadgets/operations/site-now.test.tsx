@@ -19,7 +19,7 @@ const hier: HierarchyResponse = {
   unassigned: [],
   retired: [],
 };
-const DAY_START = Date.parse('2026-12-01T19:00:00Z'); // midnight in Pakistan
+const DAY_START = Date.parse('2026-12-02T01:00:00Z'); // 06:00 in Pakistan: the production day starts here (F-1b)
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -61,8 +61,9 @@ describe('B-2: Site now tiles with a meter that has no energy today', () => {
       </QueryClientProvider>,
     );
     // the 5 hours where Feeder B was silent are left out for everyone, the same method as yesterday and kvarh:
-    // 12 shared hours x 2 kWh. The meter that never reported is named, not counted as zero.
-    expect(await screen.findByText('24')).toBeInTheDocument();
+    // 6 shared hours (06:00 to 16:25 is 11 hours, 5 of them silent for B) x 2 kWh. The meter that never reported is
+    // named, not counted as zero.
+    expect(await screen.findByText('12')).toBeInTheDocument();
     expect(screen.getByText('data from 2 of 3 meters (Feeder C)')).toBeInTheDocument();
   });
 });

@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -5,14 +6,17 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { NODE_ENERGY_COUNTER_UNITS } from '@qtech-ems/contracts';
 import {
   DEFAULT_CALENDAR_RULE,
+  NODE_ENERGY_COUNTER_UNITS,
   SITE_TIMEZONE,
   needsSubHourData,
+  periodNeedsSubHourData,
   productionDayAt,
+  rebucketToProductionDays,
   todayLabel,
   type CalendarRule,
+  type PeriodCut,
 } from '@qtech-ems/contracts';
 import { ALARM_POLL_FALLBACK_MS, refreshQueries, useAlarmStore } from '@/shared/alarms';
 import { useActiveSite } from '@/shared/site';
@@ -102,6 +106,39 @@ export interface EnergyParams {
   from: string;
   to: string;
   grain: EnergyGrain;
+  /**
+   * Set on a period cut on the production day (F-1b). A "day" bucket is then a production day: the hours are read and
+   * added up per production day. Ignored for other grains. A day that does not start on a whole hour has no
+   * figure (nothing is requested).
+   */
+  cut?: PeriodCut | null;
+}
+
+/** The longest span read as hours (the API refuses more: 62 days). */
+const MAX_HOUR_READ_MS = 62 * 86_400_000;
+
+/** True when a day-grain request is read as hours and added up per production day. */
+export function readsProductionDays(p: {
+  grain: EnergyGrain;
+  from: string;
+  to: string;
+  cut?: PeriodCut | null;
+}) {
+  const span = Date.parse(p.to) - Date.parse(p.from);
+  return !!p.cut && p.grain === 'day' && span > 0 && span <= MAX_HOUR_READ_MS;
+}
+
+/** A day-grain request on the production day cannot be built when a day starts on a half hour. */
+function productionDaysBlocked(p: { from: string; to: string; cut?: PeriodCut | null }) {
+  return !!p.cut && periodNeedsSubHourData(p.cut, Date.parse(p.from), Date.parse(p.to));
+}
+
+export function withProductionDays(d: NodeEnergy, cut: PeriodCut): NodeEnergy {
+  return {
+    ...d,
+    grain: 'day',
+    devices: d.devices.map((x) => ({ ...x, series: rebucketToProductionDays(x.series, cut) })),
+  };
 }
 
 /** The node-energy response as the bucket-series shape the energy models read. */
@@ -131,6 +168,8 @@ export interface NodeEnergyParams {
   from: string;
   to: string;
   grain: EnergyGrain;
+  /** See `EnergyParams.cut`. */
+  cut?: PeriodCut | null;
 }
 
 /**
@@ -142,10 +181,26 @@ export function useNodeEnergy(
   p: NodeEnergyParams | null,
   opts: { refetchMs?: number | false } = {},
 ) {
+  const days = p !== null && readsProductionDays(p);
+  const blocked = p !== null && productionDaysBlocked(p);
+  const cut = p?.cut ?? null;
+  const select = useCallback(
+    (d: NodeEnergy) => (days && cut ? withProductionDays(d, cut) : d),
+    [days, cut],
+  );
   return useQuery({
-    queryKey: ['node-energy', 'all', p] as const,
-    queryFn: ({ signal }) => api.nodeEnergy(p as NodeEnergyParams, signal),
-    enabled: p !== null,
+    queryKey: [
+      'node-energy',
+      'all',
+      p === null ? null : { ...p, cut: undefined, grain: days ? 'hour' : p.grain },
+    ] as const,
+    queryFn: ({ signal }) => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { cut: _cut, ...rest } = p as NodeEnergyParams;
+      return api.nodeEnergy(days ? { ...rest, grain: 'hour' } : rest, signal);
+    },
+    select,
+    enabled: p !== null && !blocked,
     placeholderData: keepPreviousData,
     refetchInterval: p === null ? false : energyRefetchMs(p.to, opts.refetchMs),
   });
@@ -154,15 +209,30 @@ export function useNodeEnergy(
 /** Device-only view of the same service, as bucket series. Keeps the previous chart on screen while a new range loads. */
 export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
   const ids = [...p.deviceIds].sort();
+  const days = readsProductionDays(p);
+  const blocked = productionDaysBlocked(p);
+  const cut = p.cut ?? null;
+  const select = useCallback(
+    (d: NodeEnergy) => toEnergy(days && cut ? withProductionDays(d, cut) : d),
+    [days, cut],
+  );
   return useQuery({
-    queryKey: ['node-energy', 'devices', ids, p.tagKey, p.from, p.to, p.grain] as const,
+    queryKey: [
+      'node-energy',
+      'devices',
+      ids,
+      p.tagKey,
+      p.from,
+      p.to,
+      days ? 'hour' : p.grain,
+    ] as const,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
-        { deviceId: ids, tagKey: p.tagKey, from: p.from, to: p.to, grain: p.grain },
+        { deviceId: ids, tagKey: p.tagKey, from: p.from, to: p.to, grain: days ? 'hour' : p.grain },
         signal,
       ),
-    select: toEnergy,
-    enabled: ids.length > 0,
+    select,
+    enabled: ids.length > 0 && !blocked,
     placeholderData: keepPreviousData,
     refetchInterval: energyRefetchMs(p.to, opts.refetchMs),
   });
@@ -185,12 +255,12 @@ export const productionCalendarKey = (siteId: string | null) =>
   ['production-calendar', siteId] as const;
 
 /** The active site's production calendar (F-1): the day start and shifts, effective-dated. */
-export function useProductionCalendar() {
-  const { siteId } = useActiveSite();
+export function useProductionCalendar(enabled = true) {
+  const { siteId } = useActiveSite(enabled);
   return useQuery({
     queryKey: productionCalendarKey(siteId ?? null),
     queryFn: ({ signal }) => api.productionCalendar(siteId as string, signal),
-    enabled: !!siteId,
+    enabled: !!siteId && enabled,
     staleTime: 60_000,
     retry: false,
   });
@@ -203,13 +273,25 @@ const DEFAULT_RULES: CalendarRule[] = [DEFAULT_CALENDAR_RULE];
  * What the production day is cut with: the site's rules and zone once loaded, the built-in default (06:00, A/B/C,
  * Asia/Karachi) while loading or when the calendar cannot be read. `settled` is false only while it is loading.
  */
-export function useCalendarCut(): { rules: CalendarRule[]; timeZone: string; settled: boolean } {
-  const q = useProductionCalendar();
+export function useCalendarCut(enabled = true): {
+  rules: CalendarRule[];
+  timeZone: string;
+  settled: boolean;
+} {
+  const q = useProductionCalendar(enabled);
+  const site = useActiveSite(enabled);
   return {
     rules: q.data?.rules ?? DEFAULT_RULES,
     timeZone: q.data?.timeZone ?? SITE_TIMEZONE,
-    settled: !q.isLoading,
+    // not settled while the sites list or the calendar is still loading
+    settled: !q.isLoading && !site.isLoading,
   };
+}
+
+/** The site's production calendar as the period presets cut with it (one object while the calendar is unchanged). */
+export function usePeriodCut(enabled = true): PeriodCut {
+  const { rules, timeZone } = useCalendarCut(enabled);
+  return useMemo(() => ({ rules, timeZone }), [rules, timeZone]);
 }
 
 /** The day start ("06:00") of the running production day of the site. */
@@ -270,7 +352,8 @@ function useEnergyDevices(ids: string[], dayStart: number, dayEnd: number, ready
           tagKey: 'e_act_del',
           from: siteIso(dayStart),
           to: siteIso(dayEnd),
-          grain: 'day',
+          // hours: a day bucket is cut at midnight, a production day is not (F-1b); the total is the same sum
+          grain: 'hour',
         },
         signal,
       ),

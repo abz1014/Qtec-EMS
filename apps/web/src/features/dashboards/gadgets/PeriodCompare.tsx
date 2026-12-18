@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  bucketStarts,
+  periodBucketStarts,
   toSiteIso,
   unallocatedNote,
   unallocatedOfEnergy,
@@ -63,7 +63,7 @@ export function buildPeriodCompare(
   );
   let previous: Array<number | null> | null = null;
   if (period.previous) {
-    const pb = bucketStarts(period.previous.from, period.previous.to, period.grain).slice(0, n);
+    const pb = periodBucketStarts(period, period.previous).slice(0, n);
     previous = sumBuckets(
       ids.map((id) => alignEnergy(previousEnergy, id, pb)),
       pb.length,
