@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const health = vi.hoisted(() => ({
   data: undefined as
@@ -15,6 +15,13 @@ vi.mock('@/shared/api/queries', () => ({ useDataHealth: () => health }));
 import { DataHealthLive } from './HeaderParts';
 
 describe('DataHealthLive (top bar pill)', () => {
+  // The "since" wording depends on how old the reading is, so the clock is pinned: 15 minutes after the reading.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-17T09:20:00Z'), toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it('new install: "Collecting data", not a percentage; the status region says the state', () => {
     health.data = { pct: null, collecting: true };
     render(<DataHealthLive />);
@@ -37,6 +44,19 @@ describe('DataHealthLive (top bar pill)', () => {
       'Data health: no data, Collector running, no meter replies (RS-485/gateway/setup)',
     );
     expect(document.body.textContent?.toLowerCase()).not.toContain('communication lost');
+  });
+  it('no data since an earlier day: the date is shown with the time', () => {
+    vi.setSystemTime(Date.parse('2026-12-19T09:20:00Z'));
+    health.data = {
+      pct: null,
+      noData: {
+        since: '2026-12-17T09:05:00Z',
+        cause: 'no_meter_replies',
+        message: 'Collector running, no meter replies (RS-485/gateway/setup)',
+      },
+    };
+    render(<DataHealthLive />);
+    expect(screen.getByText('No data received since 17 Dec, 14:05')).toBeInTheDocument();
   });
   it('a working site that stopped: the lowered percentage is kept in the API, the top bar says no data', () => {
     health.data = {
