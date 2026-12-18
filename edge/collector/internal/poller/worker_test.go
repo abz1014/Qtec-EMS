@@ -279,7 +279,7 @@ func TestSilentUnitCommFailAndRestore(t *testing.T) {
 	// One fast cycle (4 requests) plus retries x timeout, with scheduling slack. Only a failed first
 	// block counts as a failed cycle (F-12a), so when a slow block meets the silent meter first there is
 	// one more failed read (retries x timeout) and one more cycle before it is marked offline.
-	assert.Less(t, failedAt.Sub(began), 2*testFast+2*time.Duration(testRetries+1)*testTimeout+800*time.Millisecond)
+	assert.Less(t, failedAt.Sub(began), 2*testFast+2*time.Duration(testRetries+1)*testTimeout+1500*time.Millisecond) // slack: CI runs this with -race on shared runners (2.28 s seen against 2.1 s)
 
 	var v11 []string
 	for _, b := range conn.Devices[1].Blocks {
