@@ -20,6 +20,10 @@ const Q = 'fixture=mockup';
 
 // Shared windows (PKT, end exclusive). "WEEK" is Mon 30 Nov to Thu 03 Dec: the week to date at the frozen clock.
 const WEEK = { from: '2026-11-30T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
+// The same week on the production day (06:00 to 06:00): what the Plant Summary picker reads since F-1b. The Last 30 Days
+// gadget and the reports still cut days at midnight until the follow-up that moves the report roll-ups, so only the
+// Plant Summary is compared with this window.
+const PRODUCTION_WEEK = { from: '2026-11-30T06:00:00+05:00', to: '2026-12-04T06:00:00+05:00' };
 const LAST7 = { from: '2026-11-27T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
 const LAST30 = { from: '2026-11-04T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
 const NOV = { from: '2026-11-01T00:00:00+05:00', to: '2026-12-01T00:00:00+05:00' };
@@ -226,12 +230,19 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     const siteId = (await plant(page)).site.id;
     const apiWeek = (await energyNodes(page, WEEK)).nodes.find((n) => n.nodeId === siteId)!.total!;
     expect(apiWeek).toBeGreaterThan(0);
+    const apiProductionWeek = (await energyNodes(page, PRODUCTION_WEEK)).nodes.find(
+      (n) => n.nodeId === siteId,
+    )!.total!;
+    expect(apiProductionWeek).toBeGreaterThan(0);
+    expect(apiProductionWeek).not.toBe(apiWeek);
 
     // CSV days are whole kWh: n rounded values are off by at most 0.5 x n. The report prints one rounded figure: 0.5.
-    expect(Math.abs(summaryWeek - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    expect(Math.abs(summaryWeek - apiProductionWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
     expect(Math.abs(last30Week - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
     expect(Math.abs(report.total - apiWeek)).toBeLessThanOrEqual(0.5);
-    expect(summaryWeek).toBe(last30Week); // the same rounded days, so identical
+    // Plant Summary (production days) and Last 30 Days / the report (midnight days) differ until the reports follow
+    // (F-1b, "Things to confirm" 4): the two windows differ by the hours between midnight and 06:00 at each end.
+    expect(summaryWeek).not.toBe(last30Week);
   });
 
   test('2. incomer kW: one-line diagram, Site Now and the Status Table agree at the frozen instant', async ({
