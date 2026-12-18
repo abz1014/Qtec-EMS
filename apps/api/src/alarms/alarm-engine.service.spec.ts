@@ -814,6 +814,10 @@ describe('AlarmEngineService', () => {
       const down = (id: string, t: number) =>
         ev(id, t, 'line_down', { connection: 'gw1', devices: ['m1', 'm2'] });
       const up = (id: string, t: number) => ev(id, t, 'line_restored', { connection: 'gw1' });
+      const linePickups = (f: { instances: Record<string, jest.Mock> }) =>
+        f.instances['pickup']!.mock.calls.filter(
+          (c) => (c[0] as { ruleId: string }).ruleId === systemRuleUuid('sys.line_down'),
+        ).length;
 
       it('the line came back while the API was down: the stored alarm is cleared from the event', async () => {
         const f = await make({
@@ -835,6 +839,42 @@ describe('AlarmEngineService', () => {
         const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down');
         expect(s).toMatchObject({ deviceId: 'gw1', state: 'active_unacked' });
         expect(f.instances['pickup']).toHaveBeenCalled();
+      });
+      it('an outage that started and ended inside the week raises nothing at a restart (review)', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000011', T0 - 3 * 86_400_000),
+            up('aaaaaaaa-0000-4000-8000-000000000012', T0 - 3 * 86_400_000 + 3_600_000),
+          ],
+        });
+        expect(linePickups(f)).toBe(0);
+        const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down');
+        expect(s).toBeUndefined();
+      });
+      it('a collector restart after the outage, while the line is down: the open alarm stays, none is raised', async () => {
+        const start = (id: string, t: number) =>
+          ev(id, t, 'line_restored', { connection: 'gw1', start: true });
+        const open = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000013', T0 - 60_000),
+            start('aaaaaaaa-0000-4000-8000-000000000014', T0 - 30_000),
+          ],
+        });
+        // the start report is older than the grace limit at the next tick, but the alarm is still open now
+        expect(open.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+        const none = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000015', T0 - 60_000),
+            start('aaaaaaaa-0000-4000-8000-000000000016', T0 - 30_000),
+          ],
+        });
+        expect(linePickups(none)).toBe(0);
       });
       it('a stored line alarm no event explains, or whose meters are gone, is ended', async () => {
         const noEvent = await make({ devices: ['m1', 'm2'], activeRows: [lineRow()] });

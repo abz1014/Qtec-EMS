@@ -626,6 +626,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     for (const s of this.engine.snapshots())
       if (s.ruleId === 'sys.line_down' && s.startedAt !== null)
         from = Math.min(from, s.startedAt - 60_000);
+    // The events only rebuild the state of each line (last word wins); alarms are raised or cleared only to match
+    // that final state and the stored open rows. An outage that started and ended inside the window raises nothing.
+    type LineState = { kind: 'down' | 'unknown' | 'up'; devices: string[]; at: number };
+    const last = new Map<string, LineState>();
     let cursor = { time: new Date(from).toISOString(), id: NIL_UUID };
     for (;;) {
       const recs = await this.history.eventsSince(
@@ -634,23 +638,37 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         ['line_down', 'line_restored'],
         500,
       );
-      if (recs.length === 0) break;
+      for (const r of recs) {
+        const d = r.detail as { connection?: unknown; devices?: unknown; start?: unknown } | null;
+        const conn = d?.connection;
+        if (typeof conn !== 'string' || conn === '') continue;
+        const at = Date.parse(r.time);
+        const prev = last.get(conn);
+        if (r.kind === 'line_down') {
+          const devices = Array.isArray(d?.devices)
+            ? d.devices.filter((x): x is string => typeof x === 'string')
+            : [];
+          last.set(conn, { kind: 'down', devices, at });
+        } else if (d?.start === true) {
+          // collector restart: unknown, keeps the devices of the outage it interrupts
+          if (prev && prev.kind !== 'up')
+            last.set(conn, { kind: 'unknown', devices: prev.devices, at });
+          else last.set(conn, { kind: 'up', devices: [], at });
+        } else last.set(conn, { kind: 'up', devices: [], at });
+      }
+      const tail = recs[recs.length - 1];
+      if (!tail || recs.length < 500) break;
+      cursor = { time: tail.time, id: tail.id };
+    }
+    for (const [conn, st] of last)
       this.handle(
-        this.engine.events(
-          recs.map((r) => ({
-            id: r.id,
-            time: Date.parse(r.time),
-            kind: r.kind,
-            deviceId: r.device_id,
-            detail: r.detail,
-          })),
+        this.engine.applyLine(
+          conn,
+          st.kind === 'up' ? { kind: 'up' } : { kind: st.kind, devices: st.devices },
+          st.at,
           now,
         ),
       );
-      const last = recs[recs.length - 1]!;
-      cursor = { time: last.time, id: last.id };
-      if (recs.length < 500) break;
-    }
     this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
   }
 

@@ -662,6 +662,98 @@ describe('built-in system rules, events and data health', () => {
       expect(f.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
     });
   });
+  describe('F-12a: a collector restart while the line is down', () => {
+    const detail = { connection: 'gw1', devices: ['m1', 'm2'] };
+    it('keeps the line alarm and the folded meters, no meter alarm, until line_down or the time limit', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.deviceStatus('m2', false, T0);
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // the collector restarts: "not down" with start=true is unknown, not a restore
+      const o = e.events(
+        [
+          {
+            id: 2,
+            time: T0 + 10 * S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 10 * S,
+      );
+      expect(transitions(o)).toEqual([]);
+      for (let t = 11; t <= 100; t += 1) expect(transitions(e.tick(T0 + t * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state ?? 'normal').toBe('normal');
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state ?? 'normal').toBe('normal');
+      // the collector confirms: still one alarm, nothing new
+      expect(
+        transitions(
+          e.events([{ id: 3, time: T0 + 60 * S, kind: 'line_down', detail }], T0 + 100 * S),
+        ),
+      ).toEqual([]);
+      // and the time limit no longer applies to it
+      expect(transitions(e.tick(T0 + 600 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+    it('ends the line alarm when no line_down follows within the limit, and meters then alarm normally', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + S,
+      );
+      expect(transitions(e.tick(T0 + 100 * S))).toEqual([]);
+      const o = e.tick(T0 + 181 * S);
+      expect(transitions(o)).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(false);
+    });
+    it('a meter answering ends the line alarm at once', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + S,
+      );
+      e.deviceStatus('m1', true, T0 + 5 * S);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    });
+    it('a start report for a line with no open alarm raises nothing', () => {
+      const e = engineWith(sys());
+      expect(
+        transitions(
+          e.events(
+            [
+              {
+                id: 1,
+                time: T0,
+                kind: 'line_restored',
+                detail: { connection: 'gw1', start: true },
+              },
+            ],
+            T0,
+          ),
+        ),
+      ).toEqual([]);
+      expect(transitions(e.tick(T0 + 400 * S))).toEqual([]);
+    });
+  });
   it('F-12a: line events without a connection id raise nothing', () => {
     const e = engineWith(sys());
     expect(

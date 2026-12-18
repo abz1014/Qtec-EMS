@@ -90,6 +90,12 @@ const EXTREME_EMIT_MS = 5000;
 const CHATTER_WINDOW_MS = 60_000;
 const NO_INFO: DeviceInfo = {};
 const SYS_LINE_DOWN = 'sys.line_down';
+/**
+ * A collector that restarts says nothing about a line that was down: the line alarm stays (and its meters stay folded)
+ * until a meter answers or the collector confirms with `line_down`. If neither happens within this time the line is
+ * taken as up. Placeholder (3 cycles of the 60 s slow block); the owner sets the real value.
+ */
+export const LINE_START_GRACE_MS = 3 * 60_000;
 const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'upstream_down',
   'engine_paused',
@@ -169,6 +175,8 @@ export class AlarmEngineCore {
 
   /** F-12a: connection id -> meters behind it, for every line the collector reports down. */
   private lines = new Map<string, string[]>();
+  /** Lines whose collector restarted (`line_restored` with `start`): state unknown since this time, see `LINE_START_GRACE_MS`. */
+  private lineUnknown = new Map<string, number>();
   /** Meters of the lines that are down: their communication-lost alarms are folded into the line alarm (suppressed). */
   private lineDevs = new Set<string>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
@@ -373,6 +381,8 @@ export class AlarmEngineCore {
   /** 1 s tick: delays, stale, rate-of-change windows, shelve expiry, incident close, chatter reset. */
   tick(now: number): EngineOutput {
     const out = emptyOutput();
+    for (const [conn, since] of [...this.lineUnknown])
+      if (now - since >= LINE_START_GRACE_MS) this.setLine(conn, null, now, out);
     const todo = new Set<Unit>(this.timeUnits);
     for (const u of this.attention) todo.add(u);
     for (const u of todo) this.evalUnit(u, now, out);
@@ -429,7 +439,11 @@ export class AlarmEngineCore {
         // one alarm per connection (its id is the source); it clears when the collector reports the line restored
         const d = e.detail as { connection?: unknown; devices?: unknown } | null | undefined;
         const conn = d?.connection;
-        if (typeof conn === 'string' && conn !== '') {
+        const started = (d as { start?: unknown } | null | undefined)?.start === true;
+        if (typeof conn === 'string' && conn !== '' && e.kind === 'line_restored' && started) {
+          // the collector restarted: unknown, not restored. An open line alarm stays until it is confirmed or times out
+          if (this.lines.has(conn)) this.lineUnknown.set(conn, e.time);
+        } else if (typeof conn === 'string' && conn !== '') {
           const devices = Array.isArray(d?.devices)
             ? d.devices.filter((x): x is string => typeof x === 'string')
             : [];
@@ -878,7 +892,11 @@ export class AlarmEngineCore {
       for (const [c, ds] of [...this.lines])
         if (c !== conn && ds.some((x) => devices.includes(x))) this.setLine(c, null, now, out);
       this.lines.set(conn, devices);
-    } else this.lines.delete(conn);
+      this.lineUnknown.delete(conn);
+    } else {
+      this.lines.delete(conn);
+      this.lineUnknown.delete(conn);
+    }
     this.setSystemState('line_down', conn, devices !== null, now, out);
     const next = new Set([...this.lines.values()].flat());
     const before = this.lineDevs;
@@ -889,6 +907,34 @@ export class AlarmEngineCore {
     for (const u of this.units.values())
       if (u.rule.type === 'comm_loss' && before.has(u.deviceId) && !next.has(u.deviceId))
         this.evalUnit(u, now, out);
+  }
+
+  /**
+   * Start-up: rebuilds the state of one line from its stored events WITHOUT raising or clearing anything for outages
+   * that are over. `down` raises the alarm if none is open (a line that went down while the API was away); `unknown`
+   * (the collector restarted after it) keeps an open alarm, never raises one; `up` ends an open alarm, never raises.
+   */
+  applyLine(
+    conn: string,
+    st: { kind: 'down' | 'unknown'; devices: string[] } | { kind: 'up' },
+    at: number,
+    now: number,
+  ): EngineOutput {
+    const out = emptyOutput();
+    if (st.kind === 'up') {
+      if (this.lines.has(conn) || this.lineAlarmActive(conn)) this.setLine(conn, null, at, out);
+    } else if (st.kind === 'down') this.setLine(conn, st.devices, at, out);
+    else if (this.lineAlarmActive(conn)) {
+      this.setLine(conn, st.devices, at, out);
+      this.lineUnknown.set(conn, at);
+    }
+    void now;
+    return this.finish(out);
+  }
+
+  private lineAlarmActive(conn: string): boolean {
+    const i = this.insts.get(`${SYS_LINE_DOWN}|${conn}|on`);
+    return !!i && isActiveState(i.state);
   }
 
   /**
