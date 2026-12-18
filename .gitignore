@@ -30,3 +30,6 @@ fidelity-report/
 # X3.Q full-stack QA run state (credentials, session state, dumps, logs, binaries)
 .x3q/
 apps/web/e2e/qa-report-*/
+
+# built collector binaries under edge/collector/cmd (emssim.exe is already tracked)
+edge/collector/cmd/*/*.exe
