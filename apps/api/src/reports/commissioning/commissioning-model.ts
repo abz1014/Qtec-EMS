@@ -12,6 +12,8 @@ const RESULT_TEXT: Record<Result, string> = {
   fail: 'FAIL',
   impossible: 'IMPOSSIBLE VALUE',
   not_checked: 'NOT CHECKED',
+  not_verified: 'NOT VERIFIED',
+  warn: 'WARNING',
   info: '-',
 };
 
@@ -33,6 +35,9 @@ export function parseCommissioningReport(text: string): CommissioningReport {
   return r.data;
 }
 
+const signRole = (label: string, role: string): string =>
+  role.trim() ? `${label}: ${role.trim()}` : label;
+
 const utc = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
@@ -46,13 +51,22 @@ const utc = (iso: string): string => {
  */
 export function commissioningModel(r: CommissioningReport): ReportModel {
   const failed = r.points.filter((p) => p.result === 'fail' || p.result === 'impossible').length;
-  const notRun = r.checks.filter((c) => c.result === 'not_checked').length;
+  const notRun = r.checks.filter(
+    (c) => c.result === 'not_checked' || c.result === 'not_verified',
+  ).length;
   const notes: string[] = [];
   for (const why of r.reasons) notes.push(`Failed: ${why}`);
   if (r.stoppedEarly)
     notes.push(`The run stopped early because the meter stopped answering: ${r.stopReason}`);
-  for (const c of r.checks)
+  if (r.overall === 'incomplete')
+    notes.push(
+      'Result INCOMPLETE: nothing failed, but at least one check was not checked or not verified. It is not a pass.',
+    );
+  for (const c of r.checks) {
     if (c.result === 'not_checked') notes.push(`Not checked: ${c.name}. ${c.detail}`);
+    if (c.result === 'not_verified') notes.push(`Not verified: ${c.name}. ${c.detail}`);
+    if (c.result === 'warn') notes.push(`Warning: ${c.name}. ${c.detail}`);
+  }
   notes.push(
     'Limits applied: voltage within +/-10% of nominal, phases within 2%, frequency 49.5 to 50.5 Hz, per-phase kW not negative on an importing feeder, per-phase PF within about 0.1.',
     'Whether CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
@@ -83,7 +97,11 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     kpis: [
       { label: 'Result', value: r.overall.toUpperCase(), unit: '' },
       { label: 'Points failed', value: String(failed), unit: `of ${r.points.length}` },
-      { label: 'Checks not run', value: String(notRun), unit: `of ${r.checks.length}` },
+      {
+        label: 'Checks not checked or not verified',
+        value: String(notRun),
+        unit: `of ${r.checks.length}`,
+      },
       { label: 'All reads worked', value: r.readsOk ? 'Yes' : 'No', unit: '' },
     ],
     chart: { kind: 'hbar', categories: [], values: [], unit: '' },
@@ -129,8 +147,8 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     title: 'Sign-off',
     headers: ['Role', 'Name', 'Signature', 'Date'],
     rows: [
-      ['Engineer', r.signoff.engineer, '', ''],
-      ['Client representative', r.signoff.clientRep, '', ''],
+      [signRole('Engineer', r.signoff.engineerRole), r.signoff.engineer, '', ''],
+      [signRole('Client representative', r.signoff.clientRepRole), r.signoff.clientRep, '', ''],
     ],
   });
   return model;

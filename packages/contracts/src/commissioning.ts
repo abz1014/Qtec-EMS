@@ -8,7 +8,15 @@ import { z } from "zod";
 export const COMMISSIONING_SCHEMA_VERSION = 1;
 
 const Text = (max: number) => z.string().max(max);
-const Result = z.enum(["pass", "fail", "impossible", "not_checked", "info"]);
+const Result = z.enum([
+  "pass",
+  "fail",
+  "impossible",
+  "not_checked",
+  "not_verified",
+  "warn",
+  "info",
+]);
 
 const Point = z.object({
   key: Text(100),
@@ -50,19 +58,31 @@ export const CommissioningReportSchema = z.object({
   startedAt: Text(40),
   finishedAt: Text(40),
   samples: z.number().int().min(1),
-  overall: z.enum(["pass", "fail"]),
+  overall: z.enum(["pass", "fail", "incomplete"]),
   reasons: z.array(Text(500)).max(100),
   readsOk: z.boolean(),
   stoppedEarly: z.boolean(),
   stopReason: Text(500),
-  signoff: z.object({ engineer: Text(200), clientRep: Text(200) }),
+  signoff: z.object({
+    engineer: Text(200),
+    engineerRole: Text(200).default(""),
+    clientRep: Text(200),
+    clientRepRole: Text(200).default(""),
+  }),
   limits: z.object({
     nominalVoltageLN: z.number().finite().nullable(),
     nominalVoltageLL: z.number().finite().nullable(),
     feeder: Text(32),
   }),
   checks: z
-    .array(z.object({ name: Text(200), limit: Text(300), result: Result, detail: Text(500) }))
+    .array(
+      z.object({
+        name: Text(200),
+        limit: Text(300),
+        result: Result,
+        detail: Text(500),
+      }),
+    )
     .max(100),
   identity: z.array(Point).max(100),
   points: z.array(Point).max(2000),

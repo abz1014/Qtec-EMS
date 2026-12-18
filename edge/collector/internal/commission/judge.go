@@ -32,7 +32,26 @@ const (
 	StatusImpossible Status = "impossible" // a value no meter can show (answer 131)
 	StatusNotChecked Status = "not_checked"
 	StatusInfo       Status = "info" // no limit applies to this point
+
+	// StatusWarn is a value worth a look that is not a fail (owner F3: THD of
+	// current above 100 percent). It never changes the overall result.
+	StatusWarn Status = "warn"
+	// StatusNotVerified is a check that ran but cannot prove anything, because
+	// there is no load (owner F6). Like NotChecked it makes the result INCOMPLETE.
+	StatusNotVerified Status = "not_verified"
+	// StatusIncomplete is only an overall result: nothing failed, but at least one
+	// check was not checked or not verified (owner F2).
+	StatusIncomplete Status = "incomplete"
 )
+
+// LightLoadPct is the share of the CT primary below which the THD-of-current
+// check is skipped: at light load THD-I is high and meaningless (owner F3).
+const LightLoadPct = 10.0
+
+// CTPrimaryKey is the identity key the report looks for to know the CT primary.
+// No template lists it yet (the register numbers come from the owner, F1); until
+// one does, the light-load skip is not applied.
+const CTPrimaryKey = "ct_primary"
 
 // Limits are the site inputs of the pass/fail checks. A nil nominal voltage or
 // an empty Feeder means the matching checks are not run.
@@ -62,7 +81,7 @@ type Verdict struct {
 	Checks  []Check
 	Points  map[string]PointVerdict // by point key
 	Failed  int                     // points that failed or have an impossible value
-	Overall Status                  // pass or fail
+	Overall Status                  // pass, fail or incomplete
 	Reasons []string                // what made the overall result fail
 }
 
@@ -87,9 +106,12 @@ func valueOf(p PointResult) (float64, bool) {
 
 func fnum(v float64) string { return strconv.FormatFloat(v, 'g', 6, 64) }
 
+// isCurrentTHD reports whether key is a THD-of-current point (thd_i_a, ...).
+func isCurrentTHD(key string) bool { return strings.HasPrefix(key, "thd_i_") }
+
 // impossible says why a value cannot be real, or "". It needs no limit set by
 // anyone: a negative energy counter, negative voltage, current, frequency or
-// THD, a power factor beyond 1, THD above 100 percent.
+// THD, a power factor beyond 1, THD of voltage above 100 percent (THD of current above 100 percent is a warning).
 func impossible(p PointResult, v float64) string {
 	t := p.Tag
 	switch {
@@ -97,8 +119,11 @@ func impossible(p PointResult, v float64) string {
 		return "negative energy counter"
 	case (t.Unit == "V" || t.Unit == "A" || t.Unit == "Hz") && v < 0:
 		return fmt.Sprintf("negative value for a %s reading", t.Unit)
-	case t.Unit == "%" && (v < 0 || v > 100):
-		return "a percentage outside 0..100"
+	case t.Unit == "%" && v < 0:
+		return "a negative percentage"
+	case t.Unit == "%" && v > 100 && !isCurrentTHD(t.Key):
+		// THD of current above 100 percent is possible (a warning, owner F3).
+		return "a percentage above 100"
 	case t.Type == "pf4q" || strings.HasPrefix(t.Key, "pf_"):
 		if math.Abs(v) > 1 {
 			return "power factor beyond +/-1"
@@ -117,7 +142,7 @@ func Judge(r *Report) *Verdict {
 		byKey[p.Tag.Key] = p
 		v.Points[p.Tag.Key] = PointVerdict{Status: StatusInfo}
 	}
-	rank := map[Status]int{StatusInfo: 0, StatusNotChecked: 1, StatusPass: 2, StatusFail: 3, StatusImpossible: 3}
+	rank := map[Status]int{StatusInfo: 0, StatusNotChecked: 1, StatusNotVerified: 1, StatusPass: 2, StatusWarn: 3, StatusFail: 4, StatusImpossible: 4}
 	join := func(a, b string) string {
 		switch {
 		case a == "" || a == b:
@@ -128,7 +153,7 @@ func Judge(r *Report) *Verdict {
 		return a + "; " + b
 	}
 	// set records a result for a point. The worst result wins (impossible and
-	// fail over pass over not checked over info); equal results are merged.
+	// fail over warn over pass over not checked or not verified over info); equal results are merged.
 	set := func(key string, s Status, limit, detail string) {
 		cur := v.Points[key]
 		switch {
@@ -154,7 +179,7 @@ func Judge(r *Report) *Verdict {
 			}
 		}
 	}
-	impChk := Check{Name: "No impossible values", Limit: "no negative energy counter, voltage, current, frequency or THD; |PF| at most 1; THD at most 100 %", Result: StatusPass}
+	impChk := Check{Name: "No impossible values", Limit: "no negative energy counter, voltage, current, frequency or THD; |PF| at most 1; THD of voltage at most 100 %", Result: StatusPass}
 	if nImp > 0 {
 		impChk.Result, impChk.Detail = StatusFail, fmt.Sprintf("%d point(s) have an impossible value", nImp)
 	}
@@ -188,6 +213,19 @@ func Judge(r *Report) *Verdict {
 		}
 		add(Check{Name: name, Limit: limit, Result: StatusNotChecked, Detail: why})
 	}
+
+	// noLoad is true when the meter shows zero kW: on all three phases when they
+	// are read, else on the total. Without a kW reading the load is unknown.
+	noLoad := func() bool {
+		if ph, _ := readings("p_a", "p_b", "p_c"); len(ph) == 3 {
+			return ph["p_a"] == 0 && ph["p_b"] == 0 && ph["p_c"] == 0
+		}
+		if tot, _ := readings("p_total"); len(tot) == 1 {
+			return tot["p_total"] == 0
+		}
+		return false
+	}
+	const noLoadWhy = "not verified (no load): CT polarity and phase order can only be proven under load"
 
 	// Voltage against the nominal.
 	voltage := func(name string, nominal *float64, keys []string, nomWord string) {
@@ -294,8 +332,6 @@ func Judge(r *Report) *Verdict {
 					if val < 0 {
 						set(k, StatusFail, limit, fnum(val)+" kW: reversed CT or CT/PT phase mix-up")
 						bad++
-					} else {
-						set(k, StatusPass, limit, "")
 					}
 				}
 			}
@@ -305,8 +341,22 @@ func Judge(r *Report) *Verdict {
 				c.Result, c.Detail = StatusFail, fmt.Sprintf("%d phase(s) negative: reversed CT or CT/PT phase mix-up", bad)
 			case len(vals) == 0:
 				c.Result, c.Detail = StatusNotChecked, strings.Join(missing, ", ")
+			case noLoad():
+				for _, k := range keys {
+					if _, ok := vals[k]; ok {
+						set(k, StatusNotVerified, limit, noLoadWhy)
+					}
+				}
+				c.Result, c.Detail = StatusNotVerified, noLoadWhy
 			case len(missing) > 0:
 				c.Detail = "not read: " + strings.Join(missing, ", ")
+			}
+			if c.Result == StatusPass {
+				for _, k := range keys {
+					if _, ok := vals[k]; ok {
+						set(k, StatusPass, limit, "")
+					}
+				}
 			}
 			add(c)
 		}
@@ -325,7 +375,13 @@ func Judge(r *Report) *Verdict {
 				lo, hi = math.Min(lo, vals[k]), math.Max(hi, vals[k])
 			}
 			c := Check{Name: "Per-phase power factor", Limit: limit, Result: StatusPass}
-			if hi-lo > PFSpread {
+			if noLoad() {
+				// At zero kW the per-phase PF is noise, so it proves nothing.
+				for _, k := range keys {
+					set(k, StatusNotVerified, limit, noLoadWhy)
+				}
+				c.Result, c.Detail = StatusNotVerified, noLoadWhy
+			} else if hi-lo > PFSpread {
 				c.Result, c.Detail = StatusFail, fmt.Sprintf("spread %s: one phase's PF is very different (CT/PT phase mix-up)", fnum(hi-lo))
 				for _, k := range keys {
 					set(k, StatusFail, limit, c.Detail)
@@ -338,6 +394,11 @@ func Judge(r *Report) *Verdict {
 			add(c)
 		}
 	}
+
+	// THD of current (owner F3): above 100 percent is a warning, not a fail. At
+	// light load (a phase current below 10% of the CT primary) THD-I is high and
+	// meaningless, so that point is skipped.
+	thdCurrent(r, v, byKey, readings, set, add)
 
 	// Totals.
 	for _, p := range r.Points {
@@ -356,16 +417,100 @@ func Judge(r *Report) *Verdict {
 		v.Overall = StatusFail
 		v.Reasons = append(v.Reasons, "at least one block or point could not be read")
 	}
+	// Nothing failed, but something was not checked or not verified: the report
+	// cannot be signed off as a pass (owner F2). FAIL always wins.
+	if v.Overall == StatusPass && v.NotChecked() > 0 {
+		v.Overall = StatusIncomplete
+	}
 	return v
 }
 
-// NotChecked counts the checks that could not be run.
+// NotChecked counts the checks that could not be run or could not be verified
+// (no load); they make the overall result INCOMPLETE.
 func (v *Verdict) NotChecked() int {
 	n := 0
 	for _, c := range v.Checks {
-		if c.Result == StatusNotChecked {
+		if c.Result == StatusNotChecked || c.Result == StatusNotVerified {
 			n++
 		}
 	}
 	return n
+}
+
+// ctPrimary is the CT primary current from the identity values, when the
+// template lists it and the meter answered with a positive number.
+func ctPrimary(r *Report) (float64, bool) {
+	for _, it := range r.Identity {
+		if it.Tag.Key == CTPrimaryKey {
+			if val, ok := valueOf(it); ok && val > 0 {
+				return val, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// thdCurrent adds the "Current THD" check.
+func thdCurrent(r *Report, v *Verdict, byKey map[string]PointResult,
+	readings func(...string) (map[string]float64, []string),
+	set func(key string, s Status, limit, detail string), add func(Check)) {
+	var keys []string
+	for _, p := range r.Points {
+		if isCurrentTHD(p.Tag.Key) && p.Tag.Unit == "%" {
+			keys = append(keys, p.Tag.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	limit := fmt.Sprintf("THD of current above 100 %% is a warning; not checked below %s%% of the CT primary", fnum(LightLoadPct))
+	ct, ctKnown := ctPrimary(r)
+	var notes, skipped []string
+	if !ctKnown {
+		notes = append(notes, "CT primary not known, so the light-load skip was not applied")
+	}
+	pass, warn := 0, 0
+	for _, k := range keys {
+		val, ok := valueOf(byKey[k])
+		if !ok {
+			continue
+		}
+		if ctKnown {
+			curKey := "i_" + strings.TrimPrefix(k, "thd_i_")
+			if cur, miss := readings(curKey); len(miss) == 0 && cur[curKey] < ct*LightLoadPct/100 {
+				set(k, StatusNotChecked, limit, "not checked: light load")
+				skipped = append(skipped, k)
+				continue
+			}
+		}
+		if val > 100 {
+			set(k, StatusWarn, limit, fmt.Sprintf("%s %% is above 100 %%: check the CT ratio and the load", fnum(val)))
+			warn++
+		} else {
+			set(k, StatusPass, limit, "")
+			pass++
+		}
+	}
+	if len(skipped) > 0 {
+		notes = append(notes, "not checked: light load ("+strings.Join(skipped, ", ")+")")
+	}
+	c := Check{Name: "Current THD", Limit: limit, Result: StatusPass, Detail: strings.Join(notes, "; ")}
+	switch {
+	case warn > 0:
+		c.Result = StatusWarn
+		c.Detail = join2(fmt.Sprintf("%d point(s) above 100 %%", warn), c.Detail)
+	case pass == 0:
+		c.Result = StatusNotChecked
+		if len(skipped) == 0 {
+			c.Detail = join2("no THD of current value read", c.Detail)
+		}
+	}
+	add(c)
+}
+
+func join2(a, b string) string {
+	if b == "" {
+		return a
+	}
+	return a + "; " + b
 }

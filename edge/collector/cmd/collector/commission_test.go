@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +78,8 @@ func TestCommissionEndToEnd(t *testing.T) {
 			csvPath := filepath.Join(b.dir, dev+".csv")
 			mdPath := filepath.Join(b.dir, dev+".md")
 			code, out, errs := b.run("commission", "-config", b.cfg, "-device", dev, "-out", mdPath, "-csv", csvPath)
-			require.Equal(t, 0, code, errs+out)
+			require.Equal(t, 1, code, errs+out+" (no site inputs given and no per-phase PF: INCOMPLETE is not a pass)")
+			assert.Contains(t, out, "Result: INCOMPLETE")
 			assert.Contains(t, out, "Commissioning report written to")
 			md, err := os.ReadFile(mdPath)
 			require.NoError(t, err)
@@ -98,7 +101,8 @@ func TestCommissionEndToEnd(t *testing.T) {
 func TestCommissionSamples(t *testing.T) {
 	b := newBench(t)
 	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-samples", "2", "-interval", "10ms")
-	require.Equal(t, 0, code, errs)
+	require.Equal(t, 1, code, errs)
+	assert.Contains(t, out, "Result: INCOMPLETE")
 	assert.Contains(t, out, "Samples per point | 2 (interval 10ms)")
 	assert.Contains(t, out, "| ok | good | 2/2 |")
 }
@@ -109,7 +113,7 @@ func TestCommissionExceptionResponse(t *testing.T) {
 	for _, dev := range devices {
 		code, out, _ := b.run("commission", "-config", b.cfg, "-device", dev)
 		assert.Equal(t, 1, code, dev)
-		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW |  |")
+		assert.Contains(t, out, "| p_total | 3060 | - | - | - | kW |  | INFO | - | 1 | exception 0x02 (illegal data address) | - | 0/1 | ")
 		assert.Contains(t, out, "Read failed (any sample): 1")
 		assert.Contains(t, out, "Block reads failed: 1 of 5 (basic: exception 0x02")
 		assert.Contains(t, out, "| basic | 3 | 3000 | 112 | exception 0x02 (illegal data address) |")
@@ -211,7 +215,8 @@ func TestDumpBlockAndDirectFlags(t *testing.T) {
 
 	tpl := filepath.Join("..", "..", "templates", "schneider_pm5500.yaml")
 	code, out, errs = b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl)
-	require.Equal(t, 0, code, errs)
+	require.Equal(t, 1, code, errs)
+	assert.Contains(t, out, "Result: INCOMPLETE")
 	assert.Contains(t, out, "direct-unit-10")
 	assert.Zero(t, b.sim.WriteAttempts())
 }
@@ -327,7 +332,8 @@ func TestCommissionJSONAndLimitFlags(t *testing.T) {
 	b := newBench(t)
 	js := filepath.Join(b.dir, "r.json")
 	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-json", js,
-		"-nominal-voltage", "230", "-feeder", "importing", "-engineer", "E", "-client-rep", "C")
+		"-nominal-voltage", "230", "-feeder", "importing", "-engineer", "E", "-engineer-role", "Site engineer",
+		"-client-rep", "C", "-client-rep-role", "Plant manager")
 	require.Contains(t, []int{0, 1}, code, errs)
 	assert.Contains(t, out, "Result: ")
 	j, err := os.ReadFile(js)
@@ -335,6 +341,7 @@ func TestCommissionJSONAndLimitFlags(t *testing.T) {
 	assert.Contains(t, string(j), `"nominalVoltageLN": 230`)
 	assert.Contains(t, string(j), `"feeder": "importing"`)
 	assert.Contains(t, string(j), `"clientRep": "C"`)
+	assert.Contains(t, string(j), `"clientRepRole": "Plant manager"`)
 
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-feeder", "exporting")
 	assert.Equal(t, 1, code)
@@ -376,15 +383,80 @@ func TestFailedRunLeavesNoFileAndRetryWorks(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// An unreadable service status is a warning, not a refusal (owner to decide).
-func TestServiceStatusErrorWarnsAndContinues(t *testing.T) {
+// F4: an unreadable service state refuses, unless the override flag is given.
+func TestServiceStatusErrorRefusesUnlessConfirmed(t *testing.T) {
 	b := newBench(t)
 	collectorServiceRunning = func() (bool, error) { return false, fmt.Errorf("access denied") }
 	t.Cleanup(func() { collectorServiceRunning = func() (bool, error) { return false, nil } })
-	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2")
-	assert.Equal(t, 0, code, errs)
-	assert.Contains(t, errs, "could not check whether")
-	assert.Contains(t, errs, "access denied")
+	for _, cmd := range [][]string{
+		{"dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2"},
+		{"commission", "-config", b.cfg, "-device", "mtr-tcp"},
+	} {
+		code, out, errs := b.run(cmd...)
+		assert.Equal(t, 1, code, cmd[0])
+		assert.Contains(t, errs, "could not check whether", cmd[0])
+		assert.Contains(t, errs, "access denied", cmd[0])
+		assert.Contains(t, errs, "--collector-stopped-confirmed", cmd[0])
+		assert.Empty(t, out, "nothing is read or printed")
+	}
+	assert.Empty(t, b.sim.Requests(), "no request reached the meter")
+
+	// With the override the command runs (double or single dash).
+	for _, flag := range []string{"--collector-stopped-confirmed", "-collector-stopped-confirmed"} {
+		code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", flag)
+		assert.Equal(t, 0, code, errs)
+		assert.Contains(t, errs, "continuing because --collector-stopped-confirmed was given")
+	}
+
+	// The override never lets a running service through.
+	collectorServiceRunning = func() (bool, error) { return true, nil }
+	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "--collector-stopped-confirmed")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "service is running")
+	assert.Empty(t, out)
+}
+
+// The flag is documented in --help.
+func TestHelpDocumentsTheOverrideFlag(t *testing.T) {
+	b := newBench(t)
+	code, out, _ := b.run("commission", "--help")
+	assert.Equal(t, 0, code)
+	assert.Contains(t, out, "--collector-stopped-confirmed")
+	assert.Contains(t, out, "-engineer-role")
+	assert.Contains(t, out, "INCOMPLETE")
+}
+
+// F6: a sign-off name needs a role, and a role needs a name.
+func TestSignoffNeedsNameAndRole(t *testing.T) {
+	b := newBench(t)
+	md := filepath.Join(b.dir, "so.md")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-engineer", "E. Engineer"}, "-engineer-role"},
+		{[]string{"-client-rep", "C. Client"}, "-client-rep-role"},
+		{[]string{"-engineer-role", "Site engineer"}, "needs a name"},
+		{[]string{"-engineer", "  ", "-engineer-role", "Site engineer"}, "needs a name"},
+		{[]string{"-engineer", "E", "-engineer-role", " "}, "needs a role"},
+	} {
+		args := append([]string{"commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md}, c.args...)
+		code, out, errs := b.run(args...)
+		assert.Equal(t, 1, code, c.args)
+		assert.Contains(t, errs, c.want, c.args)
+		assert.Empty(t, out)
+		_, err := os.Stat(md)
+		assert.True(t, os.IsNotExist(err), "nothing written")
+	}
+	assert.Empty(t, b.sim.Requests(), "refused before the meter is read")
+
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md,
+		"-engineer", "E. Engineer", "-engineer-role", "Commissioning engineer")
+	assert.Equal(t, 1, code, errs) // INCOMPLETE, not a refusal
+	got, err := os.ReadFile(md)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "| Engineer: Commissioning engineer | E. Engineer |")
+	assert.Contains(t, string(got), "| Client representative |  |")
 }
 
 func TestOutputsMustDiffer(t *testing.T) {
@@ -427,4 +499,97 @@ func TestCheckWritableCleansUpAndKeepsExisting(t *testing.T) {
 	assert.Equal(t, "keep", string(got), "an existing file is not truncated")
 	assert.Error(t, checkWritable(old, false))
 	assert.Error(t, checkWritable(filepath.Join(dir, "no-such-dir", "x"), false))
+}
+
+// A write that fails half way must not leave the partial file.
+func TestWriteFileRemovesPartialFileOnFailure(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "partial.md")
+	boom := fmt.Errorf("disk full")
+	err := writeFile(p, func(w io.Writer) error {
+		_, _ = w.Write([]byte("half a report"))
+		return boom
+	})
+	assert.ErrorIs(t, err, boom)
+	_, statErr := os.Stat(p)
+	assert.True(t, os.IsNotExist(statErr), "the partial file is removed")
+
+	require.NoError(t, writeFile(p, func(w io.Writer) error { _, err := w.Write([]byte("whole")); return err }))
+	got, _ := os.ReadFile(p)
+	assert.Equal(t, "whole", string(got))
+}
+
+// A bad second output path must not leave the first (-out) behind, empty.
+func TestBadOtherOutputLeavesNoEmptyOutFile(t *testing.T) {
+	b := newBench(t)
+	md := filepath.Join(b.dir, "good.md")
+	bad := filepath.Join(b.dir, "no-such-dir", "x.csv")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-csv", bad)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errs, "cannot write output file")
+	_, err := os.Stat(md)
+	assert.True(t, os.IsNotExist(err), "no empty -out file is left")
+	assert.Zero(t, len(b.sim.Requests()), "the meter was not read")
+}
+
+func TestCheckDistinctOutputsComparesCaseOnWindowsOnly(t *testing.T) {
+	dir := t.TempDir()
+	err := checkDistinctOutputs(filepath.Join(dir, "R.csv"), filepath.Join(dir, "r.CSV"))
+	if runtime.GOOS == "windows" {
+		assert.ErrorContains(t, err, "are the same file")
+	} else {
+		assert.NoError(t, err)
+	}
+	assert.NoError(t, checkDistinctOutputs(filepath.Join(dir, "a.csv"), filepath.Join(dir, "b.csv"), ""))
+	assert.ErrorContains(t, checkDistinctOutputs(filepath.Join(dir, "a.csv"), filepath.Join(dir, ".", "a.csv")), "are the same file")
+}
+
+// F5: with -force, a failing write keeps the old file and leaves no temporary file.
+func TestForceKeepsOldFileWhenTheWriteFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.md")
+	require.NoError(t, os.WriteFile(path, []byte("old report"), 0o600))
+	err := writeFile(path, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "half of the new")
+		return fmt.Errorf("disk full")
+	})
+	require.Error(t, err)
+	got, rerr := os.ReadFile(path)
+	require.NoError(t, rerr)
+	assert.Equal(t, "old report", string(got), "the old file is untouched")
+	entries, _ := os.ReadDir(dir)
+	assert.Len(t, entries, 1, "the temporary file is removed")
+
+	// The replace itself fails (the target is a folder): same promise.
+	sub := filepath.Join(dir, "asfolder")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "keep.txt"), []byte("x"), 0o600))
+	require.Error(t, writeFile(sub, func(w io.Writer) error { _, err := io.WriteString(w, "new"); return err }))
+	entries, _ = os.ReadDir(dir)
+	assert.Len(t, entries, 2, "no temporary file left")
+
+	// A good write replaces the old file completely.
+	require.NoError(t, writeFile(path, func(w io.Writer) error { _, err := io.WriteString(w, "new"); return err }))
+	got, _ = os.ReadFile(path)
+	assert.Equal(t, "new", string(got))
+	entries, _ = os.ReadDir(dir)
+	assert.Len(t, entries, 2)
+}
+
+// F5 end to end: a command run with -force whose writing fails keeps the old file.
+func TestForceRunKeepsOldReportWhenReportWriteFails(t *testing.T) {
+	b := newBench(t)
+	md := filepath.Join(b.dir, "r.md")
+	js := filepath.Join(b.dir, "r.json")
+	require.NoError(t, os.WriteFile(md, []byte("old md"), 0o600))
+	require.NoError(t, os.Mkdir(js, 0o700)) // the JSON target cannot be replaced
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-json", js, "-force")
+	assert.Equal(t, 1, code)
+	assert.NotEmpty(t, errs)
+	info, err := os.Stat(js)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir(), "the target that could not be replaced is untouched")
+	entries, _ := os.ReadDir(b.dir)
+	for _, e := range entries {
+		assert.NotContains(t, e.Name(), ".tmp-", "no temporary file left")
+	}
 }

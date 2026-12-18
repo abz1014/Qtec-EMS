@@ -24,7 +24,8 @@ const commissionUsage = `Usage:
   collector commission -device ID [flags]   commissioning report (read-only)
 
 Both commands read only (Modbus function codes 3 and 4) and never write to a meter.
-Stop the collector service first: the commands refuse to run while it is running.
+Stop the collector service first: the commands refuse to run while it is running, and also when the
+state of the service cannot be read (unless --collector-stopped-confirmed is given).
 
 Where the meter comes from (use one):
   -device ID        a device from the site config (connection, unit id and template come from it)
@@ -46,7 +47,12 @@ dump flags:
   -addressing one_based|zero_based   numbering of -start (default: the template's; required without a template)
   -csv FILE  -json FILE   also write the dump to a file
 
-  -force            overwrite an output file that already exists (without it the command refuses)
+  -force            overwrite an output file that already exists (without it the command refuses).
+                    The new file is written to a temporary file in the same folder and then replaces the old
+                    one; if the write fails, the old file is kept untouched.
+  --collector-stopped-confirmed   use ONLY when the state of the collector service cannot be read (the command
+                    refuses then): you confirm by hand that the service is stopped. It does not override a
+                    service that is running; that is always refused.
 
 commission flags:
   -samples N        read every point N times (default 1)
@@ -57,15 +63,19 @@ commission flags:
   -nominal-voltage V      nominal line-to-neutral voltage (checks v_an, v_bn, v_cn within +/-10%); no default
   -nominal-voltage-ll V   nominal line-to-line voltage (checks v_ab, v_bc, v_ca within +/-10%); no default
   -feeder importing       the feeder imports power, so a negative per-phase kW is a fail; no default
-  -engineer NAME  -client-rep NAME   names printed in the sign-off section
+  -engineer NAME -engineer-role TEXT   name and role printed in the sign-off section (free text; one
+  -client-rep NAME -client-rep-role TEXT   without the other is refused; both optional as a pair)
 
 Both commands refuse to run while the collector service is running (two masters must never share a line),
 and refuse to overwrite an existing output file unless -force is given. A dump reads at most 2000 registers
-and a single read at most 125. The commission result is pass or fail per value (limits are fixed, see the guide).
+and a single read at most 125. The commission result is PASS, FAIL or INCOMPLETE: FAIL when any value fails
+(limits are fixed, see the guide) or a read failed; INCOMPLETE when nothing failed but a check was not
+checked or not verified (for example no nominal voltage given, or zero kW so CT polarity cannot be proven).
+THD of current above 100 % is only a warning, and is not checked below 10 % of the CT primary.
 Output files are checked before the meter is read.
-Exit code: 0 every read succeeded and the result is pass; 1 a read failed, the result is fail, or the run
-could not start (bad config, bad flag value, unwritable or existing file, collector running); 2 only when
-the command line cannot be parsed.
+Exit code: 0 every read succeeded and the result is pass; 1 a read failed, the result is fail or
+incomplete, or the run could not start (bad config, bad flag value, unwritable or existing file, collector
+running or its state unreadable); 2 only when the command line cannot be parsed.
 `
 
 type probeFlags struct {
@@ -81,8 +91,10 @@ type probeFlags struct {
 	interval               time.Duration
 
 	force                 bool
+	stoppedConfirmed      bool
 	nominalLN, nominalLL  float64
 	feeder, engineer, rep string
+	engineerRole, repRole string
 }
 
 // checkLimitFlags validates the sign-off flags and copies them into the facts.
@@ -110,6 +122,10 @@ func checkLimitFlags(f probeFlags, set map[string]bool, t *target) error {
 		t.facts.NominalLL = &v
 	}
 	t.facts.Feeder, t.facts.Engineer, t.facts.ClientRep = f.feeder, f.engineer, f.rep
+	t.facts.EngineerRole, t.facts.ClientRepRole = f.engineerRole, f.repRole
+	if why := t.facts.SignoffProblem(); why != "" {
+		return errors.New(why)
+	}
 	return nil
 }
 
@@ -139,6 +155,7 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.csvPath, "csv", "", "")
 	fs.StringVar(&f.jsonPath, "json", "", "")
 	fs.BoolVar(&f.force, "force", false, "")
+	fs.BoolVar(&f.stoppedConfirmed, "collector-stopped-confirmed", false, "")
 	switch name {
 	case "dump":
 		fs.IntVar(&f.fc, "fc", 3, "")
@@ -152,6 +169,8 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&f.feeder, "feeder", "", "")
 		fs.StringVar(&f.engineer, "engineer", "", "")
 		fs.StringVar(&f.rep, "client-rep", "", "")
+		fs.StringVar(&f.engineerRole, "engineer-role", "", "")
+		fs.StringVar(&f.repRole, "client-rep-role", "", "")
 		fs.IntVar(&f.samples, "samples", 1, "")
 		fs.DurationVar(&f.interval, "interval", time.Second, "")
 		fs.StringVar(&f.out, "out", "", "")
@@ -200,8 +219,14 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	}
 	// Two masters on one line collide: refuse while the collector service runs
 	// (owner answer 129). Nothing has been sent to the meter yet.
+	// When the state cannot be read the command refuses too (owner F4), unless
+	// the engineer confirms by hand that the service is stopped.
 	if running, err := collectorServiceRunning(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "collector %s: warning: could not check whether the %s service is running (%v); make sure it is stopped\n", name, serviceName, err)
+		if !f.stoppedConfirmed {
+			_, _ = fmt.Fprintf(stderr, "collector %s: could not check whether the %s service is running (%v). Nothing was read. Stop the service and check it by hand, then run again with --collector-stopped-confirmed.\n", name, serviceName, err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stderr, "collector %s: warning: could not check whether the %s service is running (%v); continuing because --collector-stopped-confirmed was given\n", name, serviceName, err)
 	} else if running {
 		_, _ = fmt.Fprintf(stderr, "collector %s: the %s service is running. Stop it first (collector stop, in an administrator terminal), run this command, then start it again (collector start). Nothing was read.\n", name, serviceName)
 		return 1
@@ -521,16 +546,31 @@ func checkWritable(path string, force bool) error {
 	return os.Remove(path)
 }
 
+// writeFile writes path with write, safely (owner F5). It writes a temporary
+// file in the same folder and then replaces path with it, so an old file at
+// path stays untouched when the write, the close or the replace fails; the
+// temporary file is removed on every failure.
 func writeFile(path string, write func(io.Writer) error) error {
-	fh, err := os.Create(path)
+	fh, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
+	tmp := fh.Name()
 	if err := write(fh); err != nil {
 		_ = fh.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
-	return fh.Close()
+	if err := fh.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(tmp, 0o644) // CreateTemp makes it private; a report is an ordinary file
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func goos() string   { return runtime.GOOS }
