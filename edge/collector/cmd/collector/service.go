@@ -189,6 +189,9 @@ func runCollector(configPath string) error {
 	interactive := service.Interactive()
 	log, closer := newLogger(cfg, interactive)
 	defer func() { _ = closer.Close() }()
+	for _, w := range cfg.Warnings {
+		log.Warn("config warning", "warning", w)
+	}
 
 	prg := newProgram(cfg, log)
 	svc, err := service.New(prg, serviceConfig(configPath))

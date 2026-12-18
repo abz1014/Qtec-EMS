@@ -45,9 +45,13 @@ connections:
     retries: 2
     inter_request_delay: 20ms
     # offline_probe_interval: 30s   # optional. How often a silent meter is probed.
-    #   Default (unset) = every polling.fast cycle. On a shared RS-485 line each
-    #   probe holds the line for one timeout, so a longer value keeps the other
-    #   meters at full speed while one is dead.
+    #   Default (unset) = 30 s on an RS-485 line. Set 0s to probe every polling.fast
+    #   cycle. On a shared RS-485 line each probe holds the line for one timeout, so
+    #   the default keeps the other meters at full speed while one is dead. A value
+    #   above 5 minutes draws a warning. A meter is marked offline after 3 failed
+    #   poll cycles in a row. When every meter on the line (two or more) is
+    #   offline, one line/gateway-down event is raised and the line is checked
+    #   every 30 s.
     # One serial port = ONE connection. Two connections on the same serial_port
     # are refused at start-up.
 
