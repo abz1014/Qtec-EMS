@@ -78,9 +78,10 @@ export function useEnergyAverage(p: {
   const refetch = q.refetch;
   const retry = useCallback(() => void refetch(), [refetch]);
   return {
-    basis: on ? q.data : undefined,
-    pending: on && q.data === undefined && !q.isError,
-    isError: on && q.isError && q.data === undefined,
+    // the answer of the PREVIOUS request (kept on screen while the new one loads) is never a basis for the new one
+    basis: on && !q.isPlaceholderData ? q.data : undefined,
+    pending: on && (q.data === undefined || q.isPlaceholderData) && !q.isError,
+    isError: on && q.isError && (q.data === undefined || q.isPlaceholderData),
     tooBig: on && q.data === undefined ? tooBigText(q.error) : null,
     retry,
   };

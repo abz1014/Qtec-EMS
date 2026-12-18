@@ -507,6 +507,19 @@ async function costTile(
   }
 }
 
+/**
+ * The meters the average (and its size cap) is asked for: the sources' meters that have the energy series in this
+ * report's data, sorted, once each. The screen builds the same list (`averageIds` in the web), so the figure and the
+ * cap are the same on screen, in the PDF and in the Excel file.
+ */
+export function averageMeterIds(
+  sources: readonly { deviceIds: readonly string[] }[],
+  data: { devices: readonly { deviceId: string; tagKey: string }[] },
+): string[] {
+  const have = new Set(data.devices.filter((d) => d.tagKey === ENERGY_TAG).map((d) => d.deviceId));
+  return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id)).sort();
+}
+
 export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
   return {
     id: 'energy_usage',
@@ -547,7 +560,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ports.energyAverage(
           {
             siteId: site.siteId,
-            deviceIds: [...new Set(scope.sources.flatMap((s) => s.deviceIds))],
+            deviceIds: averageMeterIds(scope.sources, data),
             from: win.from,
             to: win.to,
             unit: win.grain,

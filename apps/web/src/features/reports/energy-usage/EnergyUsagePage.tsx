@@ -141,7 +141,20 @@ export function EnergyUsagePage() {
       includeQuality: snap.includeQuality,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
-  }, [ready, snap, q.data, avg.basis, cut, sources, hier.index, siteId, site, me, settings.data]);
+  }, [
+    ready,
+    snap,
+    q.data,
+    avg.basis,
+    cut.rules,
+    cut.timeZone,
+    sources,
+    hier.index,
+    siteId,
+    site,
+    me,
+    settings.data,
+  ]);
 
   // Save each generated run once.
   const create = useCreateLibraryItem();

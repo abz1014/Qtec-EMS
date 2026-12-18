@@ -28,6 +28,8 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
   let token = '';
   const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
   const METERS = ['d-part', 'd-h1', 'd-h2', 'd-none', 'd-gap', 'd-full'];
+  /** Only for the identity test (read through the repository): not in the hierarchy. */
+  const EXTRA = ['d-wrap', 'd-zero', 'd-saw', 'd-ret'];
 
   /** `count` one-minute readings from `start` (site time), the counter rising 60 Wh a minute from `base`. */
   const readings = (dev: string, start: string, count: number, base: number): string =>
@@ -44,7 +46,7 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       await pg.query(
         `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
       );
-      for (const [k, id] of METERS.entries()) {
+      for (const [k, id] of [...METERS, ...EXTRA].entries()) {
         await pg.query(
           `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
            VALUES ($1, 's1', $1, 'generic', $2, 'tcp1', true)`,
@@ -67,13 +69,48 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
         // d-full: every minute of 5 to 7 Nov (3 whole days), and the 8 Nov up to 09:00 (a part day)
         readings('d-full', T('05', '00:00'), 3 * 1440 + 9 * 60, 9_000_000),
       ];
+      // identity cases (counter modulus 1,000,000 for the rollover meter)
+      await pg.query(
+        `UPDATE tag SET meta = '{"rollover_modulus":"1000000"}' WHERE device_id = 'd-wrap'`,
+      );
+      const tagOf = `JOIN tag t ON t.device_id = $D AND t.key = 'e_act_del'`;
+      const series = (dev: string, start: string, n: number, value: string, skip = 'false') =>
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT TIMESTAMPTZ '${start}' + i * INTERVAL '1 minute', t.id, ${value}, 0
+           FROM generate_series(0, ${n - 1}) AS i ${tagOf.replace('$D', `'${dev}'`)}
+          WHERE NOT (${skip})`;
+      q.push(
+        // d-wrap: every minute of 12 to 14 Nov except 10:49 to 11:20 on the 12th, and the counter wraps inside that gap
+        // (status 3 over 33 minutes: it counts in neither n_gap nor n_reset)
+        series(
+          'd-wrap',
+          T('12', '00:00'),
+          3 * 1440,
+          '(961020 + 60 * i) % 1000000',
+          'i BETWEEN 649 AND 680',
+        ),
+        // d-zero: 17 Nov to 19 Nov; silent 23:00 to 01:00 over midnight with the counter standing still (measured zero)
+        series('d-zero', T('17', '00:00'), 1380, '2000000 + 60 * i'),
+        series('d-zero', T('18', '01:00'), 2820, '2000000 + 60 * 1379 + 60 * i'),
+        // d-saw: every other day of Sep and Oct has all its minutes: more than 24 runs of days without
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT TIMESTAMPTZ '2026-09-01T00:00:00+05:00' + (d * 2880 + i) * INTERVAL '1 minute', t.id, 3000000 + 60 * (d * 2880 + i), 0
+           FROM generate_series(0, 29) AS d, generate_series(0, 1439) AS i
+           JOIN tag t ON t.device_id = 'd-saw' AND t.key = 'e_act_del'`,
+        // d-ret: 21 to 24 Nov, retired at 23 Nov 12:00
+        series('d-ret', T('21', '00:00'), 4 * 1440, '6000000 + 60 * i'),
+      );
       for (const sql of q) await pg.query(sql);
+      await pg.query(`UPDATE device SET enabled = false WHERE id = 'd-ret'`);
+      await pg.query(
+        `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d-ret', '2026-11-23T12:00:00+05:00')`,
+      );
       // gap energy is spread from the migration's own time on; this data is older, so move the start back (as gap-spread.e2e does)
       await pg.query(
         `UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2000-01-01+00'`,
       );
       await pg.query(
-        `SELECT ems_compute_energy('2026-10-30T00:00:00Z'::timestamptz, '2026-12-02T00:00:00Z'::timestamptz)`,
+        `SELECT ems_compute_energy('2026-08-30T00:00:00Z'::timestamptz, '2026-12-02T00:00:00Z'::timestamptz)`,
       );
       for (const cagg of ['energy_1h', 'energy_1d']) {
         await pg.query(
@@ -323,19 +360,46 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     expect(JSON.parse(big.body).details).toEqual({ code: 'too_big' });
   });
 
-  /** The hours of the best meter, by the plain way: every hour row of the window (no day shortcut). */
-  const reference = async (pg: Client, ids: number[], from: string, to: string) =>
-    (
+  /** The hours of the best meter, by the plain way: every hour row of the window (no day shortcut), per retirement cut. */
+  const reference = async (pg: Client, ids: number[], from: string, to: string) => {
+    const cuts = new Map<number, string>();
+    for (const r of (
       await pg.query(
-        `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
-           FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
-          CROSS JOIN LATERAL (SELECT least(x.minutes, greatest(0, extract(epoch FROM (
-                   least(x.ts + INTERVAL '1 hour', $3::timestamptz) - greatest(x.ts, $2::timestamptz))) / 60)) AS minutes) c
-          WHERE x.energy IS NOT NULL AND c.minutes > 0
-          ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
-        [ids, from, to],
+        `SELECT t.id, r.retired_at FROM tag t JOIN device d ON d.id = t.device_id AND NOT d.enabled
+           JOIN app.device_retirement r ON r.device_id = d.id
+          WHERE t.id = ANY($1::integer[]) AND r.retired_at < $2::timestamptz`,
+        [ids, to],
       )
-    ).rows.map((r) => [r.ts.getTime(), Number(r.minutes), Number(r.estimated)]);
+    ).rows)
+      cuts.set(Number(r.id), r.retired_at.toISOString());
+    const groups = new Map<string, number[]>();
+    for (const id of ids) {
+      const end = cuts.get(id) ?? new Date(to).toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    const best = new Map<number, number[]>();
+    for (const [end, g] of groups) {
+      const rows = (
+        await pg.query(
+          `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
+             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
+            CROSS JOIN LATERAL (SELECT least(x.minutes, greatest(0, extract(epoch FROM (
+                     least(x.ts + INTERVAL '1 hour', $4::timestamptz) - greatest(x.ts, $2::timestamptz))) / 60)) AS minutes) c
+            WHERE x.energy IS NOT NULL AND c.minutes > 0
+            ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
+          [g, from, end, to],
+        )
+      ).rows;
+      for (const r of rows) {
+        const k = r.ts.getTime();
+        const m = Number(r.minutes);
+        const e = Number(r.estimated);
+        const had = best.get(k);
+        if (!had || m > had[1]! || (m === had[1] && e < had[2]!)) best.set(k, [k, m, e]);
+      }
+    }
+    return [...best.values()].sort((a, b) => a[0]! - b[0]!);
+  };
 
   it('whole days are read as day rows and the hours are the same as reading every hour row', async () => {
     const pg = new Client({ connectionString: fixture.dsn });
@@ -345,7 +409,7 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       const idOf = async (d: string) =>
         (await pg.query(`SELECT id FROM tag WHERE device_id = $1 AND key = 'e_act_del'`, [d]))
           .rows[0].id as number;
-      const all = await Promise.all(METERS.map(idOf));
+      const all = await Promise.all([...METERS, ...EXTRA].map(idOf));
       const full = [await idOf('d-full')];
       const windows: [string, string][] = [
         ['2026-11-01T00:00:00+05:00', '2026-12-01T00:00:00+05:00'],
@@ -353,12 +417,23 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
         ['2026-11-04T12:00:00+05:00', '2026-11-08T05:00:00+05:00'],
         ['2026-11-09T00:00:00+05:00', '2026-11-12T00:00:00+05:00'],
         ['2026-11-05T00:00:00+05:00', '2026-11-06T00:00:00+05:00'],
+        // a start that is not on the hour, over the rollover, the zero stretch and the retired meter
+        ['2026-11-12T00:20:00+05:00', '2026-11-15T00:00:00+05:00'],
+        ['2026-11-16T18:35:00+05:00', '2026-11-19T06:00:00+05:00'],
+        ['2026-11-21T06:00:00+05:00', '2026-11-25T06:00:00+05:00'],
+        // 60 days: more than 24 runs of days to read as hours
+        ['2026-09-01T00:00:00+05:00', '2026-10-30T00:00:00+05:00'],
       ];
       for (const ids of [
         all,
         full,
         [await idOf('d-gap')],
         [await idOf('d-part'), await idOf('d-h1')],
+        [await idOf('d-wrap')],
+        [await idOf('d-zero')],
+        [await idOf('d-saw')],
+        [await idOf('d-ret')],
+        [await idOf('d-ret'), await idOf('d-full'), await idOf('d-wrap')],
       ]) {
         for (const [from, to] of windows) {
           const got = (await repo.dataHours(ids, new Date(from), new Date(to))).map((h) => [
@@ -369,6 +444,13 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
           expect(got).toEqual(await reference(pg, ids, from, to));
         }
       }
+      // the day with the rollover inside a gap is NOT taken as a whole day: its hours keep the hour-row minutes
+      const wrapHours = await repo.dataHours(
+        [await idOf('d-wrap')],
+        new Date('2026-11-12T00:00:00+05:00'),
+        new Date('2026-11-13T00:00:00+05:00'),
+      );
+      expect(wrapHours.reduce((a, h) => a + h.minutes, 0)).toBeLessThan(1440);
       // the shortcut is really taken: three whole days are 72 hours of 60 minutes
       const hours = await repo.dataHours(full, new Date(windows[0]![0]), new Date(windows[0]![1]));
       expect(hours.filter((h) => h.minutes === 60 && h.estimated === 0).length).toBe(3 * 24 + 8);

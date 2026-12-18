@@ -138,7 +138,7 @@ export class PgHistoryRepository extends HistoryRepository {
 
   /**
    * The hours of tags that are read to the same end. A whole day (site midnight to midnight) on which one tag has
-   * every minute measured (no gap, no reset, 1,440 minutes) is 24 hours of 60 minutes with nothing estimated, whatever
+   * every minute measured (1,440 minutes, every one of them an ok minute: no gap, no reset, no counter rollover) is 24 hours of 60 minutes with nothing estimated, whatever
    * the other tags did: those days are read as day rows and never as hour rows (B-1; most days of a healthy meter).
    * The hour rows are read only for the other days, in runs.
    */
@@ -161,7 +161,7 @@ export class PgHistoryRepository extends HistoryRepository {
       const rows = await this.db.query<{ ts: Date }>(
         `SELECT DISTINCT x.ts
            FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'day') x
-          WHERE x.complete AND x.minutes = 1440 AND x.n_gap = 0 AND x.n_reset = 0 AND x.energy IS NOT NULL`,
+          WHERE x.complete AND x.minutes = 1440 AND x.n_ok = 1440 AND x.n_gap = 0 AND x.n_reset = 0 AND x.energy IS NOT NULL`,
         [ids, new Date(firstFull).toISOString(), new Date(lastFullEnd).toISOString()],
       );
       for (const r of rows) full.add(r.ts.getTime());

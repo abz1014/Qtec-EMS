@@ -12,6 +12,7 @@ import {
 import { ReportError } from '../report.model';
 import {
   bucketValue,
+  averageMeterIds,
   buildEnergyDoc,
   energyModelOf,
   energyUsageTemplate,
@@ -498,5 +499,18 @@ describe('Energy Usage template: average (B-1, owner answers 2 and 2a)', () => {
     const kpi = model.kpis.find((k) => k.label.startsWith('Average per'))!;
     // the old figure: total over the buckets up to the last one with data (4,941 / 20 = 247)
     expect(kpi).toMatchObject({ label: 'Average per day', value: '247', note: '\u2014' });
+  });
+});
+
+describe('Energy Usage template: the meters the average is asked for (same on screen, PDF and Excel)', () => {
+  it('only meters that have the energy series, once each, sorted', () => {
+    const ids = averageMeterIds([{ deviceIds: ['b', 'a', 'c'] }, { deviceIds: ['a', 'd'] }], {
+      devices: [
+        { deviceId: 'a', tagKey: 'e_act_del' },
+        { deviceId: 'b', tagKey: 'e_act_del' },
+        { deviceId: 'c', tagKey: 'p_total' },
+      ],
+    });
+    expect(ids).toEqual(['a', 'b']);
   });
 });

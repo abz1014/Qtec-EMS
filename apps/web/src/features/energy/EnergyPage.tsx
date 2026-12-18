@@ -549,8 +549,18 @@ export function EnergyPage() {
               />
               <Tile
                 label={average?.label ?? 'Average'}
-                value={avgData.isError ? '\u2014' : average?.value == null ? 'No data' : avg.text}
-                unit={avgData.isError || average?.value == null ? undefined : avg.unit}
+                value={
+                  avgData.isError || avgData.pending
+                    ? '\u2014'
+                    : average?.value == null
+                      ? 'No data'
+                      : avg.text
+                }
+                unit={
+                  avgData.isError || avgData.pending || average?.value == null
+                    ? undefined
+                    : avg.unit
+                }
                 note={avgData.isError ? 'Could not be counted just now' : average?.note}
               />
               <Tile
