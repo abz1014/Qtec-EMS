@@ -100,6 +100,14 @@ export const ADDITIVE_UNITS: ReadonlySet<string> = new Set([
   'A',
 ]);
 
+/** Unit names are compared ignoring case: a template may write 'kVAR' where this list has 'kvar'. */
+const ADDITIVE_UNITS_LOWER: ReadonlySet<string> = new Set(
+  [...ADDITIVE_UNITS].map((u) => u.toLowerCase()),
+);
+
+export const isAdditiveUnit = (unit: string): boolean =>
+  ADDITIVE_UNITS_LOWER.has(unit.toLowerCase());
+
 /**
  * Per-bucket sum of several incomers' series (additive tags). Buckets are aligned by timestamp; a bucket where an
  * incomer is missing or has no good sample is null (a partial sum would understate). min and max of a sum cannot be
@@ -226,7 +234,11 @@ export class TrendsBatchService {
       );
       const unit = results[0]!.unit;
       // adding kW to kvar (or one unit to none) is meaningless: every incomer must report the same additive unit
-      if (unit === null || !ADDITIVE_UNITS.has(unit) || results.some((r) => r.unit !== unit)) {
+      if (
+        unit === null ||
+        !isAdditiveUnit(unit) ||
+        results.some((r) => r.unit?.toLowerCase() !== unit.toLowerCase())
+      ) {
         return null;
       }
       return {
