@@ -20,7 +20,6 @@ import {
   type EnergyBucket,
   type EnergyUsageReportDoc,
   type NodeEnergy,
-  type NodeEnergyDevice,
   type ReportModel,
   type ReportParams,
   type ReportRollup,
