@@ -228,6 +228,19 @@ describe('EnergyPage', () => {
     ).toBe(true);
   });
 
+  it('B-1: when the average cannot be counted the tile shows a dash, not "No data"', async () => {
+    setup((u) =>
+      u.pathname.endsWith('/energy/average') ? json({ message: 'boom' }, 500) : withAverage(u),
+    );
+    await screen.findAllByTestId('chart');
+    const figures = await screen.findByRole('region', { name: 'Key figures' });
+    await waitFor(() => expect(figures).toHaveTextContent('Could not be counted just now'));
+    expect(figures).not.toHaveTextContent('Average per hourNo data');
+    const tile = within(figures).getByText('Average').closest('div')!.parentElement!;
+    expect(tile).toHaveTextContent('\u2014');
+    expect(tile).not.toHaveTextContent('No data');
+  });
+
   it('refetches for the selected metric', async () => {
     setup();
     await screen.findAllByTestId('chart');

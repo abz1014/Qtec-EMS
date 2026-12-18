@@ -41,7 +41,7 @@ interface Snapshot {
 
 /** Parameters, Generate, and the result. A generated run is saved to Saved Reports (library kind report). */
 export function EnergyUsagePage() {
-  const { siteId, site } = useActiveSite();
+  const { siteId, site, isLoading: sitesLoading } = useActiveSite();
   const { me, can } = useAuth();
   const hier = useHierarchy(siteId);
   const [selection, setSelection] = useState<string[]>([]);
@@ -95,13 +95,14 @@ export function EnergyUsagePage() {
     return [...new Set(sources.flatMap((s) => s.deviceIds))].filter((id) => have.has(id)).sort();
   }, [snap, q.data, sources]);
   const avg = useEnergyAverage({
+    siteId,
     deviceIds: averageIds,
     tagKey: REPORT_TAG,
     from: snap?.from ?? 0,
     to: snap?.to ?? 0,
     unit: snap?.rollup ?? 'day',
     now: snap?.now ?? 0,
-    enabled: !!snap,
+    enabled: !!snap && !sitesLoading,
     refetchMs: false,
   });
   const ready =
@@ -112,7 +113,8 @@ export function EnergyUsagePage() {
     !!hier.data &&
     !settings.isPending &&
     cut.settled &&
-    !avg.pending;
+    !avg.pending &&
+    !avg.isError;
 
   const doc = useMemo(() => {
     if (!ready || !snap || !q.data || !hier.index) return null;
@@ -295,18 +297,27 @@ export function EnergyUsagePage() {
         </form>
       </Panel>
 
-      {snap && !doc && !q.isError && (
+      {snap && !doc && !q.isError && !avg.isError && (
         <div aria-busy="true" aria-label="Generating report">
           <Skeleton height={256} />
         </div>
       )}
-      {snap && q.isError && (
+      {snap && (q.isError || avg.isError) && (
         <Panel>
           <EmptyState
             as="h2"
             title="The report could not be generated"
             description="The energy service did not answer. Try again in a moment."
-            action={<Button onClick={() => void q.refetch()}>Try again</Button>}
+            action={
+              <Button
+                onClick={() => {
+                  if (q.isError) void q.refetch();
+                  avg.retry();
+                }}
+              >
+                Try again
+              </Button>
+            }
           />
         </Panel>
       )}

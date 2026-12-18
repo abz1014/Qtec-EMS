@@ -50,6 +50,7 @@ import {
   type PresetKey,
   type Range,
 } from './model';
+import { useActiveSite } from '@/shared/site';
 import { useEnergyAverage } from './useEnergyAverage';
 
 const GRAINS: { value: EnergyGrain; label: string }[] = [
@@ -299,13 +300,15 @@ export function EnergyPage() {
     () => (allSelected && totalMeterId ? [totalMeterId] : selected.map((m) => m.id)),
     [allSelected, totalMeterId, selected],
   );
+  const { siteId, isLoading: sitesLoading } = useActiveSite();
   const avgData = useEnergyAverage({
+    siteId,
     deviceIds: avgMeterIds,
     tagKey: metric,
     from: range?.from ?? 0,
     to: range?.to ?? 0,
     unit: effGrain,
-    enabled: !!range,
+    enabled: !!range && !sitesLoading,
     // an open period is read again every minute (energyRefetchMs); a custom or closed one never changes
   });
   const average = useMemo(
@@ -546,9 +549,9 @@ export function EnergyPage() {
               />
               <Tile
                 label={average?.label ?? 'Average'}
-                value={average?.value == null ? 'No data' : avg.text}
-                unit={average?.value == null ? undefined : avg.unit}
-                note={average?.note}
+                value={avgData.isError ? '\u2014' : average?.value == null ? 'No data' : avg.text}
+                unit={avgData.isError || average?.value == null ? undefined : avg.unit}
+                note={avgData.isError ? 'Could not be counted just now' : average?.note}
               />
               <Tile
                 label="Largest share"

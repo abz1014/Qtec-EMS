@@ -12,6 +12,8 @@ import { energyRefetchMs } from '@/shared/api/queries';
  * ends in the future is read again every minute (`energyRefetchMs`); a closed one never changes.
  */
 export function useEnergyAverage(p: {
+  /** The site the meters belong to (the server needs it with more than one site). */
+  siteId?: string | null | undefined;
   deviceIds: readonly string[];
   tagKey: string;
   from: number;
@@ -20,16 +22,32 @@ export function useEnergyAverage(p: {
   now?: number;
   enabled: boolean;
   refetchMs?: number | false;
-}): { basis: AverageBasis | undefined; pending: boolean } {
+}): {
+  basis: AverageBasis | undefined;
+  pending: boolean;
+  /** The call failed (after its retries): nothing to show but the error. */
+  isError: boolean;
+  retry: () => void;
+} {
   const ids = useMemo(() => [...new Set(p.deviceIds)].sort(), [p.deviceIds]);
   const on = p.enabled && ids.length > 0 && p.to > p.from;
   const from = toSiteIso(p.from);
   const to = toSiteIso(p.to);
   const q = useQuery({
-    queryKey: ['energy-average', ids, p.tagKey, from, to, p.unit, p.now ?? null] as const,
+    queryKey: [
+      'energy-average',
+      p.siteId ?? null,
+      ids,
+      p.tagKey,
+      from,
+      to,
+      p.unit,
+      p.now ?? null,
+    ] as const,
     queryFn: ({ signal }) =>
       api.energyAverage(
         {
+          ...(p.siteId ? { siteId: p.siteId } : {}),
           deviceId: ids,
           tagKey: p.tagKey,
           from,
@@ -43,5 +61,10 @@ export function useEnergyAverage(p: {
     placeholderData: keepPreviousData,
     refetchInterval: energyRefetchMs(to, p.refetchMs),
   });
-  return { basis: on ? q.data : undefined, pending: on && q.data === undefined };
+  return {
+    basis: on ? q.data : undefined,
+    pending: on && q.data === undefined && !q.isError,
+    isError: on && q.isError && q.data === undefined,
+    retry: () => void q.refetch(),
+  };
 }

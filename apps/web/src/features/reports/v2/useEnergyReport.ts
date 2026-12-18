@@ -117,7 +117,7 @@ export type EnergyReportState =
  * retired meters are never counted) and the cost tile.
  */
 export function useEnergyReport(run: RunParams | null): EnergyReportState {
-  const { siteId, site } = useActiveSite();
+  const { siteId, site, isLoading: sitesLoading } = useActiveSite();
   const hier = useHierarchy(siteId);
   const settings = useSiteSettings(siteId);
   const q = useNodeEnergy(
@@ -151,13 +151,14 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     return [...new Set(ids)].filter((id) => have.has(id)).sort();
   }, [run, hier.index, hier.data, selection, q.data]);
   const avg = useEnergyAverage({
+    siteId,
     deviceIds: averageIds,
     tagKey: REPORT_TAG,
     from: run?.from ?? 0,
     to: run?.to ?? 0,
     unit: run?.rollup ?? 'day',
     now: run?.now ?? 0,
-    enabled: !!run,
+    enabled: !!run && !sitesLoading,
     refetchMs: false,
   });
 
@@ -169,7 +170,8 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     !!hier.data &&
     !settings.isPending &&
     cut.settled &&
-    !avg.pending;
+    !avg.pending &&
+    !avg.isError;
 
   const cost = useReportCost(
     ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
@@ -232,14 +234,23 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     () => !!run && !!hier.index && selectionOverlaps(run.selection, hier.index),
     [run, hier.index],
   );
-  const failed = !!run && q.isError && !doc;
+  const failed = !!run && (q.isError || avg.isError) && !doc;
   const refetch = q.refetch;
+  const retryAverage = avg.retry;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
   return useMemo((): EnergyReportState => {
-    if (failed) return { state: 'error', retry: () => void refetch() };
+    if (failed) {
+      return {
+        state: 'error',
+        retry: () => {
+          if (q.isError) void refetch();
+          retryAverage();
+        },
+      };
+    }
     if (!run || !doc) return { state: 'loading' };
     return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, refetch]);
+  }, [run, doc, factor, cost, overlap, failed, refetch, retryAverage, q.isError]);
 }
 
 /**

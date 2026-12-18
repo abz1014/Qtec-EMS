@@ -33,6 +33,9 @@ const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = d
  */
 export const LAST_GOOD_LOOKBACK_DAYS: number | null = null;
 
+/** The energy rollups cut days at site midnight (Asia/Karachi, UTC+5 all year). */
+const SITE_OFFSET_MS = 5 * 3_600_000;
+
 @Injectable()
 export class PgHistoryRepository extends HistoryRepository {
   constructor(private readonly db: DbService) {
@@ -116,22 +119,9 @@ export class PgHistoryRepository extends HistoryRepository {
       const end = cuts.get(id) ?? to.toISOString();
       groups.set(end, [...(groups.get(end) ?? []), id]);
     }
-    const parts = await Promise.all(
-      [...groups].map(([end, ids]) =>
-        this.db.query<{ ts: Date; minutes: number; estimated: number }>(
-          // one row per hour: the tag with the most covered minutes (inside the window), the fewest estimated on a tie
-          `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
-             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
-            CROSS JOIN LATERAL (
-              SELECT least(x.minutes, greatest(0, extract(epoch FROM (
-                       least(x.ts + INTERVAL '1 hour', $4::timestamptz) - greatest(x.ts, $2::timestamptz))) / 60)) AS minutes
-            ) c
-            WHERE x.energy IS NOT NULL AND c.minutes > 0
-            ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
-          [ids, from.toISOString(), end, to.toISOString()],
-        ),
-      ),
-    );
+    const parts: DataHourRecord[][] = [];
+    for (const [end, ids] of groups)
+      parts.push(await this.groupHours(ids, from, new Date(end), to));
     const best = new Map<number, DataHourRecord>();
     for (const r of parts.flat()) {
       const k = r.ts.getTime();
@@ -141,9 +131,81 @@ export class PgHistoryRepository extends HistoryRepository {
         r.minutes > had.minutes ||
         (r.minutes === had.minutes && r.estimated < had.estimated)
       )
-        best.set(k, { ts: r.ts, minutes: Number(r.minutes), estimated: Number(r.estimated) });
+        best.set(k, r);
     }
     return [...best.values()].sort((a, b) => a.ts.getTime() - b.ts.getTime());
+  }
+
+  /**
+   * The hours of tags that are read to the same end. A whole day (site midnight to midnight) on which one tag has
+   * every minute measured (no gap, no reset, 1,440 minutes) is 24 hours of 60 minutes with nothing estimated, whatever
+   * the other tags did: those days are read as day rows and never as hour rows (B-1; most days of a healthy meter).
+   * The hour rows are read only for the other days, in runs.
+   */
+  private async groupHours(
+    ids: number[],
+    from: Date,
+    end: Date,
+    windowTo: Date,
+  ): Promise<DataHourRecord[]> {
+    const DAY = 86_400_000;
+    const HOUR = 3_600_000;
+    const dayStart = (ms: number) => Math.floor((ms + SITE_OFFSET_MS) / DAY) * DAY - SITE_OFFSET_MS;
+    const f = from.getTime();
+    const e = end.getTime();
+    if (!(e > f)) return [];
+    const firstFull = dayStart(f) < f ? dayStart(f) + DAY : dayStart(f);
+    const lastFullEnd = dayStart(e);
+    const full = new Set<number>();
+    if (lastFullEnd - firstFull >= DAY) {
+      const rows = await this.db.query<{ ts: Date }>(
+        `SELECT DISTINCT x.ts
+           FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'day') x
+          WHERE x.complete AND x.minutes = 1440 AND x.n_gap = 0 AND x.n_reset = 0 AND x.energy IS NOT NULL`,
+        [ids, new Date(firstFull).toISOString(), new Date(lastFullEnd).toISOString()],
+      );
+      for (const r of rows) full.add(r.ts.getTime());
+    }
+    // the days that still need their hours, as runs of days
+    const runs: [number, number][] = [];
+    for (let d = dayStart(f); d < e; d += DAY) {
+      if (full.has(d)) continue;
+      const a = Math.max(d, f);
+      const b = Math.min(d + DAY, e);
+      const last = runs[runs.length - 1];
+      if (last && last[1] === a) last[1] = b;
+      else runs.push([a, b]);
+    }
+    const spans: [number, number][] =
+      runs.length > 24 ? [[runs[0]![0], runs[runs.length - 1]![1]]] : runs;
+    const out: DataHourRecord[] = [];
+    for (const [a, b] of spans) {
+      const rows = await this.db.query<{ ts: Date; minutes: number; estimated: number }>(
+        // one row per hour: the tag with the most covered minutes (inside the window), the fewest estimated on a tie
+        `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
+           FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
+          CROSS JOIN LATERAL (
+            SELECT least(x.minutes, greatest(0, extract(epoch FROM (
+                     least(x.ts + INTERVAL '1 hour', $4::timestamptz) - greatest(x.ts, $5::timestamptz))) / 60)) AS minutes
+          ) c
+          WHERE x.energy IS NOT NULL AND c.minutes > 0
+          ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
+        [
+          ids,
+          new Date(a).toISOString(),
+          new Date(b).toISOString(),
+          windowTo.toISOString(),
+          from.toISOString(),
+        ],
+      );
+      for (const r of rows)
+        if (!full.has(dayStart(r.ts.getTime())))
+          out.push({ ts: r.ts, minutes: Number(r.minutes), estimated: Number(r.estimated) });
+    }
+    for (const d of full)
+      for (let h = 0; h < 24; h++)
+        out.push({ ts: new Date(d + h * HOUR), minutes: 60, estimated: 0 });
+    return out;
   }
 
   /** Gaps over 7 days (energy_unallocated): read with the same retirement cut as `energy`. A database that is not

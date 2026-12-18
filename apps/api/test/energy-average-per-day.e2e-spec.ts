@@ -4,6 +4,7 @@ import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { HistoryRepository } from '../src/history/history.repository';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -26,7 +27,7 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
   let app: NestFastifyApplication;
   let token = '';
   const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
-  const METERS = ['d-part', 'd-h1', 'd-h2', 'd-none', 'd-gap'];
+  const METERS = ['d-part', 'd-h1', 'd-h2', 'd-none', 'd-gap', 'd-full'];
 
   /** `count` one-minute readings from `start` (site time), the counter rising 60 Wh a minute from `base`. */
   const readings = (dev: string, start: string, count: number, base: number): string =>
@@ -63,6 +64,8 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
         // kept counting, so the 2 h gap is spread over its minutes and is estimated
         readings('d-gap', T('10', '08:00'), 240, 7_000_000),
         readings('d-gap', T('10', '14:00'), 240, 7_000_000 + 60 * 360),
+        // d-full: every minute of 5 to 7 Nov (3 whole days), and the 8 Nov up to 09:00 (a part day)
+        readings('d-full', T('05', '00:00'), 3 * 1440 + 9 * 60, 9_000_000),
       ];
       for (const sql of q) await pg.query(sql);
       // gap energy is spread from the migration's own time on; this data is older, so move the start back (as gap-spread.e2e does)
@@ -250,8 +253,8 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
     expect(b).toMatchObject({ unit: 'day', periodUnits: 3, estimatedMinutes: 0 });
     expect(b.dataUnits as number).toBeCloseTo(1438 / 1440, 5);
     expect(b.running).toBeUndefined();
-    // a comma list is the same list; a meter without a kWh counter is left out, not an error
-    expect(await get(`${win}&deviceId=d-h1,d-h2,nope`)).toEqual(b);
+    // a comma list is the same list; a meter with no readings adds nothing
+    expect(await get(`${win}&deviceId=d-h1,d-h2,d-none`)).toEqual(b);
     // a period that is still running counts to `now` and says so (answer 2b): 20 Nov 18:00, shift B
     const run = await get(
       'from=2026-11-19T00:00:00%2B05:00&to=2026-11-22T00:00:00%2B05:00&unit=day&deviceId=d-h1&now=2026-11-20T18:00:00%2B05:00',
@@ -265,5 +268,111 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       headers: { cookie: `${SESSION_COOKIE}=${token}` },
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('the request is bounded: a meter of another site, an unknown one, or too much at once is a 400', async () => {
+    const pg = new Client({ connectionString: fixture.dsn });
+    await pg.connect();
+    try {
+      // a second site with a meter of its own: the average must not read it for the first site
+      await pg.query(
+        `INSERT INTO site (id, name) VALUES ('s2', 'Other site') ON CONFLICT DO NOTHING`,
+      );
+      await pg.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('o-1', 's2', 'o-1', 'generic', 99, 'tcp1', true)`,
+      );
+      await pg.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('o-1', 'e_act_del', 'Wh', true)`,
+      );
+    } finally {
+      await pg.end();
+    }
+    const url = (qs: string) => `/api/v1/energy/average?${qs}`;
+    const get = (qs: string) =>
+      app.inject({
+        method: 'GET',
+        url: url(qs),
+        headers: { cookie: `${SESSION_COOKIE}=${token}` },
+      });
+    const win = 'from=2026-11-19T00:00:00%2B05:00&to=2026-11-22T00:00:00%2B05:00&unit=day';
+    const other = await get(`siteId=s1&${win}&deviceId=o-1`);
+    expect(other.statusCode).toBe(400);
+    expect(other.body).toContain('does not belong to site');
+    expect((await get(`siteId=s1&${win}&deviceId=nope`)).statusCode).toBe(400);
+    // two sites exist now: without a siteId the call is refused, with it the answer is the site's own
+    expect((await get(`${win}&deviceId=d-h1`)).statusCode).toBe(400);
+    expect((await get(`siteId=s1&${win}&deviceId=d-h1`)).statusCode).toBe(200);
+    // the size cap: 70 meters over 5 years is 127,820 meter-days, more than 300 meters x 366 days
+    const pg2 = new Client({ connectionString: fixture.dsn });
+    await pg2.connect();
+    try {
+      await pg2.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         SELECT 'c-' || i, 's1', 'c-' || i, 'generic', 200 + i, 'tcp1', true FROM generate_series(1, 70) AS i`,
+      );
+    } finally {
+      await pg2.end();
+    }
+    const many = Array.from({ length: 70 }, (_v, i) => `c-${i + 1}`).join(',');
+    const big = await get(
+      `siteId=s1&unit=day&from=2021-01-01T00:00:00%2B05:00&to=2026-01-01T00:00:00%2B05:00&deviceId=${many}`,
+    );
+    expect(big.statusCode).toBe(400);
+    expect(big.body).toContain('meter-days');
+  });
+
+  /** The hours of the best meter, by the plain way: every hour row of the window (no day shortcut). */
+  const reference = async (pg: Client, ids: number[], from: string, to: string) =>
+    (
+      await pg.query(
+        `SELECT DISTINCT ON (x.ts) x.ts, c.minutes::float8 AS minutes, least(x.n_gap, c.minutes)::float8 AS estimated
+           FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour') x
+          CROSS JOIN LATERAL (SELECT least(x.minutes, greatest(0, extract(epoch FROM (
+                   least(x.ts + INTERVAL '1 hour', $3::timestamptz) - greatest(x.ts, $2::timestamptz))) / 60)) AS minutes) c
+          WHERE x.energy IS NOT NULL AND c.minutes > 0
+          ORDER BY x.ts, c.minutes DESC, least(x.n_gap, c.minutes) ASC`,
+        [ids, from, to],
+      )
+    ).rows.map((r) => [r.ts.getTime(), Number(r.minutes), Number(r.estimated)]);
+
+  it('whole days are read as day rows and the hours are the same as reading every hour row', async () => {
+    const pg = new Client({ connectionString: fixture.dsn });
+    await pg.connect();
+    try {
+      const repo = app.get(HistoryRepository);
+      const idOf = async (d: string) =>
+        (await pg.query(`SELECT id FROM tag WHERE device_id = $1 AND key = 'e_act_del'`, [d]))
+          .rows[0].id as number;
+      const all = await Promise.all(METERS.map(idOf));
+      const full = [await idOf('d-full')];
+      const windows: [string, string][] = [
+        ['2026-11-01T00:00:00+05:00', '2026-12-01T00:00:00+05:00'],
+        ['2026-11-05T03:00:00+05:00', '2026-11-07T17:30:00+05:00'],
+        ['2026-11-04T12:00:00+05:00', '2026-11-08T05:00:00+05:00'],
+        ['2026-11-09T00:00:00+05:00', '2026-11-12T00:00:00+05:00'],
+        ['2026-11-05T00:00:00+05:00', '2026-11-06T00:00:00+05:00'],
+      ];
+      for (const ids of [
+        all,
+        full,
+        [await idOf('d-gap')],
+        [await idOf('d-part'), await idOf('d-h1')],
+      ]) {
+        for (const [from, to] of windows) {
+          const got = (await repo.dataHours(ids, new Date(from), new Date(to))).map((h) => [
+            h.ts.getTime(),
+            h.minutes,
+            h.estimated,
+          ]);
+          expect(got).toEqual(await reference(pg, ids, from, to));
+        }
+      }
+      // the shortcut is really taken: three whole days are 72 hours of 60 minutes
+      const hours = await repo.dataHours(full, new Date(windows[0]![0]), new Date(windows[0]![1]));
+      expect(hours.filter((h) => h.minutes === 60 && h.estimated === 0).length).toBe(3 * 24 + 8);
+    } finally {
+      await pg.end();
+    }
   });
 });

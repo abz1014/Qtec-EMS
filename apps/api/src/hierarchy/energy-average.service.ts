@@ -12,6 +12,12 @@ import { NodeEnergyService } from './node-energy.service';
 
 const UNITS: readonly AverageUnit[] = ['hour', 'day', 'month'];
 const MAX_DEVICES = 500;
+const DAY_MS = 86_400_000;
+/**
+ * The most a request may ask: meters times days of the period (300 meters for a year, or 60 meters for five years).
+ * A bigger one gets a plain 400 instead of a long read.
+ */
+export const MAX_METER_DAYS = 300 * 366;
 
 export const AVERAGE_TAG = 'e_act_del';
 
@@ -65,6 +71,7 @@ export class EnergyAverageService {
   async average(q: EnergyAverageQuery, at?: number): Promise<AverageBasis> {
     const now = at ?? q.now?.getTime() ?? Date.now();
     const siteId = q.siteId ?? (await this.soleSite());
+    await this.checkRequest(siteId, q);
     const cut = await this.calendar.calendarOf(siteId);
     const from = q.from.getTime();
     const to = q.to.getTime();
@@ -94,6 +101,19 @@ export class EnergyAverageService {
       now,
       cut: { rules: cut.rules, timeZone: cut.timeZone },
     });
+  }
+
+  /** Every meter must belong to the site (an unknown one, or one of another site, is a 400) and the request must be of a sane size. */
+  private async checkRequest(siteId: string, q: EnergyAverageQuery): Promise<void> {
+    const own = new Set((await this.hierarchy.listSiteDevices(siteId)).map((d) => d.id));
+    const stray = q.deviceIds.find((id) => !own.has(id));
+    if (stray !== undefined)
+      throw new BadRequestException(`meter "${stray}" does not belong to site "${siteId}"`);
+    const days = Math.ceil((q.to.getTime() - q.from.getTime()) / DAY_MS);
+    if (q.deviceIds.length * days > MAX_METER_DAYS)
+      throw new BadRequestException(
+        `too much for one request: ${q.deviceIds.length} meters over ${days} days is more than ${MAX_METER_DAYS.toLocaleString('en-US')} meter-days (for example 300 meters for a year); narrow the period or the meters`,
+      );
   }
 
   private async soleSite(): Promise<string> {
