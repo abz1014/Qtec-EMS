@@ -696,6 +696,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         ),
       );
     this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+    // a stored `suppressed` flag that no rule or line holds any more (the line ended while the API was down)
+    this.handle(this.engine.reindexSuppression(now));
   }
 
   // ------------------------------------------------------------------------------------------ rules
@@ -1029,6 +1031,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           extremePhase: r.extremePhase,
           extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
           shelvedUntil: shelved,
+          suppressed: r.suppressed,
         });
         const entry = this.ruleEntries.get(engineId);
         this.setMeta(key, engineId, r.deviceId, {

@@ -1012,6 +1012,44 @@ describe('AlarmEngineService', () => {
           'active_unacked',
         );
       });
+      it('S5b: a poll with a new event reconciles line alarms afterwards too', async () => {
+        const f = await make({ devices: ['m1', 'm2'] });
+        const eventsSince = (f.host as any).history.eventsSince as jest.Mock;
+        eventsSince.mockResolvedValueOnce([
+          {
+            id: '44444444-4444-4444-8444-444444444445',
+            time: new Date(T0 + 5000).toISOString(),
+            kind: 'counter_reset',
+            device_id: 'm1',
+            detail: {},
+          },
+        ]);
+        const spy = jest.spyOn(f.host.engine, 'reconcileLines');
+        await f.host.pollEvents(f.now.t + 6000);
+        expect(spy).toHaveBeenCalledTimes(1);
+      });
+      it('PROBE3: a folded meter alarm whose line ended while the API was down ends visible', async () => {
+        const meterRow = row({
+          id: '88888888-8888-4888-8888-888888888888',
+          kind: 'comm_loss',
+          ruleId: systemRuleUuid('sys.comm_lost'),
+          deviceId: 'm1',
+          level: '',
+          category: 'system_health',
+          priority: 'high',
+          tagKey: null,
+          direction: 'lost',
+          suppressed: true,
+          detail: { ruleName: 'Meter communication lost' },
+        });
+        const f = await make({ devices: ['m1', 'm2'], activeRows: [meterRow] });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+          '88888888-8888-4888-8888-888888888888',
+          false,
+          expect.any(Date),
+        );
+      });
       it('S5: the event poll also reconciles line alarms when there is no new event', async () => {
         const f = await make({ devices: ['m1', 'm2'] });
         const spy = jest.spyOn(f.host.engine, 'reconcileLines');

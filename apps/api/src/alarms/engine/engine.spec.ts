@@ -862,6 +862,16 @@ describe('built-in system rules, events and data health', () => {
       expect(transitions(e.tick(T0 + 170 * S))).toEqual([]);
       expect(transitions(e.tick(T0 + 182 * S))).toEqual(['dropout']);
     });
+    it('N6: a start burst from before the line went down says nothing about it', () => {
+      const e = engineWith(sys());
+      e.events(
+        [{ id: 1, time: T0, kind: 'line_restored', detail: { connection: 'Y', start: true } }],
+        T0,
+      );
+      e.events([{ id: 2, time: T0 + 100 * S, kind: 'line_down', detail }], T0 + 100 * S);
+      expect(transitions(e.tick(T0 + 200 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
     it('applyLine up ends an open alarm and raises nothing when there is none', () => {
       const e = engineWith(sys());
       e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);

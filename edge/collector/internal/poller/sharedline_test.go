@@ -146,7 +146,8 @@ func runDeadMeterLine(t *testing.T, probe time.Duration) (maxGap, avgGap time.Du
 	t.Helper()
 	conn := fiveMeterLine(t, "t-line")
 	lr = newLineReader(40*time.Millisecond, lineTimeout)
-	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: probe}
+	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: probe,
+		OfflineAfterCycles: 1} // these tests measure probing, not the 3-cycle rule: with 3, a dead meter needs ~3 x 0.9 s to be marked
 	h := startWorker(t, conn, lr, cfg)
 	time.Sleep(3 * lineFast) // everybody healthy
 	lr.setDead(14, true)
@@ -197,7 +198,8 @@ func TestDeadMeterDoesNotSlowHealthyMeters(t *testing.T) {
 func TestDeadMeterProbedSparselyThenRecovers(t *testing.T) {
 	conn := fiveMeterLine(t, "t-line-rec")
 	lr := newLineReader(40*time.Millisecond, lineTimeout)
-	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: time.Second}
+	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: time.Second,
+		OfflineAfterCycles: 1}
 	h := startWorker(t, conn, lr, cfg)
 	time.Sleep(2 * lineFast)
 	lr.setDead(14, true)

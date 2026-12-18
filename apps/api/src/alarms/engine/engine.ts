@@ -91,16 +91,16 @@ const CHATTER_WINDOW_MS = 60_000;
 const NO_INFO: DeviceInfo = {};
 const SYS_LINE_DOWN = 'sys.line_down';
 /**
- * A collector that restarts says nothing about a line that was down: the line alarm stays (and its meters stay folded)
- * until a meter answers or the collector confirms with `line_down`. If neither happens within this time the line is
- * taken as up. Placeholder (3 cycles of the 60 s slow block); the owner sets the real value.
- */
-/**
  * A collector start reports every multi-meter connection it has, within seconds. A down line a later start leaves out
  * (no start report of its own within this window of it) no longer exists: renamed or removed. Assumes ONE collector per
  * database (like the heartbeat row of migration 0022): with two, the other collector's start would end this one's lines.
  */
 export const LINE_START_BURST_MS = 60_000;
+/**
+ * A collector that restarts says nothing about a line that was down: the line alarm stays (and its meters stay folded)
+ * until a meter answers or the collector confirms with `line_down`. If neither happens within this time the line is
+ * taken as up. Placeholder (3 cycles of the 60 s slow block); the owner sets the real value.
+ */
 export const LINE_START_GRACE_MS = 3 * 60_000;
 const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'upstream_down',
@@ -259,7 +259,8 @@ export class AlarmEngineCore {
       inst.extremeAt = s.extremeAt ?? null;
       inst.shelvedUntil = s.shelvedUntil ?? null;
       if (inst.shelvedUntil !== null) this.shelved.add(inst);
-      inst.suppressed = this.isSuppressed(u);
+      // the stored flag is kept: the reconcile after the start (`reindexSuppression`) unsuppresses what no longer holds
+      inst.suppressed = s.suppressed ?? this.isSuppressed(u);
       this.recount(inst);
       this.touchAttention(u);
     }
@@ -965,6 +966,11 @@ export class AlarmEngineCore {
   private lineAlarmActive(conn: string): boolean {
     const i = this.insts.get(`${SYS_LINE_DOWN}|${conn}|on`);
     return !!i && isActiveState(i.state);
+  }
+
+  /** Start-up: brings every instance's suppressed flag in step with the rules and lines now known (emits the changes). */
+  reindexSuppression(now: number): EngineOutput {
+    return this.reindexAndReconcile(now);
   }
 
   /**
