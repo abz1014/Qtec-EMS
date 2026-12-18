@@ -104,9 +104,10 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         id,
         name: names.get(id) ?? id,
         hasData: reading(id, 'p_total') !== null,
-        // as the KPI tile: an online meter without a power reading is "no data", an offline one "communication lost"
+        // an online meter without a power reading is a setup issue ("Online, no power reading - check setup", owner
+        // answer 45); an offline one is "communication lost" (a live state)
         reason: live.data?.devices.find((x) => x.id === id)?.online
-          ? ('no_data' as const)
+          ? ('no_power_reading' as const)
           : ('communication_lost' as const),
       })),
     );

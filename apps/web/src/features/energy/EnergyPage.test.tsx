@@ -305,10 +305,10 @@ describe('EnergyPage', () => {
     const table = await screen.findByRole('table');
     // Metered total: the plain meters actually summed (Compressor + HVAC Plant), not the Total meter
     const metered = within(table).getByRole('row', { name: /Metered total/ });
-    expect(metered).toHaveTextContent('data from 1 of 2 meters (HVAC Plant: communication lost)');
+    expect(metered).toHaveTextContent('data from 1 of 2 meters (HVAC Plant: comm lost)');
     // Unmetered / loss: the Total meter and both feeders
     const row = within(table).getByRole('row', { name: /Unmetered \/ loss/ });
-    expect(row).toHaveTextContent('data from 2 of 3 meters (HVAC Plant: communication lost)');
+    expect(row).toHaveTextContent('data from 2 of 3 meters (HVAC Plant: comm lost)');
     expect(row).toHaveTextContent('—');
     expect(row).not.toHaveTextContent(/\d kWh/);
     // the Total meter itself has all its data: no note on the key figure

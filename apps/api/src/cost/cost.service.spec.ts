@@ -149,7 +149,11 @@ describe('CostService: B-2 partial total', () => {
     deviceId,
     isTotal: false,
   });
-  const make = () => {
+  /** `over`: what the energy service says about a meter (its reason, its minutes), by device id. */
+  const make = (
+    over: Record<string, { reason?: string; minutes?: number }> = {},
+    withData: string[] = ['d-a'],
+  ) => {
     const nodes = [
       node('s', null, 'site', 'Site', null),
       node('a', 's', 'meter', 'Feeder A', 'd-a'),
@@ -176,7 +180,15 @@ describe('CostService: B-2 partial total', () => {
         devices: [
           {
             deviceId: q.deviceIds[0],
-            series: [bucket(q.deviceIds[0] === 'd-a' ? '1000' : null)],
+            ...(over[q.deviceIds[0]!]?.reason ? { reason: over[q.deviceIds[0]!]!.reason } : {}),
+            series: [
+              {
+                ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
+                ...(over[q.deviceIds[0]!]?.minutes !== undefined
+                  ? { minutes: over[q.deviceIds[0]!]!.minutes }
+                  : {}),
+              },
+            ],
           },
         ],
       }),
@@ -207,6 +219,28 @@ describe('CostService: B-2 partial total', () => {
     const r = await make().cost(q as never);
     expect(r.warnings).toContain('The total is partial: data from 1 of 2 meters (Feeder C).');
     expect(r.warnings.join(' ')).toContain('incomplete');
+  });
+  it('F-10: the note gives the short reason (owner answers 11, 28)', async () => {
+    const r = await make({ 'd-c': { reason: 'communication_lost' } }).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: comm lost).',
+    );
+    const setup = await make({ 'd-c': { reason: 'setup_no_tag' } }).cost(q as never);
+    expect(setup.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: no energy tag).',
+    );
+  });
+  it('F-10: a feeder with data for under 90% of the period flags the cost as partial (owner answer 200)', async () => {
+    const r = await make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: 50% of period).',
+    );
+    const near = await make({ 'd-c': { minutes: 56 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(near.warnings).toContain(
+      'The total is partial: incomplete data (Feeder C: 93% of period).',
+    );
+    const fine = await make({ 'd-c': { minutes: 58 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(fine.warnings.join(' ')).not.toContain('The total is partial');
   });
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);

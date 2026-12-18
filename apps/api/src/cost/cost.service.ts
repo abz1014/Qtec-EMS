@@ -8,6 +8,7 @@ import {
   TariffDocSchema,
   unallocatedNote,
   type CostResponse,
+  type MissingReason,
   type TariffDoc,
 } from '@qtech-ems/contracts';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
@@ -15,7 +16,7 @@ import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
-import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { coverageShare, NodeEnergyService } from '../hierarchy/node-energy.service';
 import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
@@ -237,19 +238,30 @@ export class CostService {
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete, withData } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData, shares, reasons } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
       warnings,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
-    // B-2: name the meters that have no energy at all, next to the total (the cost itself is unchanged)
+    // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
+    // total (the cost itself is unchanged): a cost built on partial data says so (owner answers 28, 200)
     const cov = buildCoverage(
-      sel.deviceIds.map((id) => ({
-        name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
-        hasData: withData.has(id),
-      })),
+      sel.deviceIds.map((id) => {
+        // whole hours only, as the cost counts them (see `energyIn`)
+        const pct = coverageShare(shares.get(id) ?? [], {
+          from: Math.ceil(from / HOUR_MS) * HOUR_MS,
+          to: Math.floor(to / HOUR_MS) * HOUR_MS,
+          now: Date.now(),
+        });
+        return {
+          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          hasData: withData.has(id),
+          reason: reasons.get(id) ?? null,
+          ...(pct !== null && withData.has(id) ? { pct } : {}),
+        };
+      }),
     );
     const covNote = coverageNote(cov);
     if (covNote) warnings.push(`The total is partial: ${covNote}.`);
@@ -309,6 +321,8 @@ export class CostService {
     let incomplete = false;
     const failed = new Set<string>();
     const withData = new Set<string>();
+    const shares = new Map<string, { ts: string; minutes: number; expectedMinutes: number }[]>();
+    const reasons = new Map<string, MissingReason>();
     let unallocated = 0;
     results.forEach((r) => {
       if (typeof r === 'string') {
@@ -318,9 +332,16 @@ export class CostService {
       }
       for (const w of r.warnings) warnings.push(w);
       unallocated += r.devices[0]?.unallocated ?? 0;
-      for (const b of r.devices[0]?.series ?? []) {
+      const dv = r.devices[0];
+      if (dv?.reason) reasons.set(dv.deviceId, dv.reason);
+      for (const b of dv?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
+        if (dv) {
+          const l = shares.get(dv.deviceId) ?? [];
+          l.push({ ts: b.ts, minutes: b.minutes, expectedMinutes: b.expectedMinutes });
+          shares.set(dv.deviceId, l);
+        }
         if (b.energy !== null && r.devices[0]) withData.add(r.devices[0].deviceId);
         if (b.energy === null) {
           incomplete = true;
@@ -341,7 +362,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete, withData };
+    return { hours, hasEnergy, incomplete, withData, shares, reasons };
   }
 
   /**

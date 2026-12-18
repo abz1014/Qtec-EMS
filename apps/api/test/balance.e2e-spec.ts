@@ -217,6 +217,37 @@ describe('energy balance e2e', () => {
     });
   });
 
+  it('F-10: a meter with data for half of the period is missing with its share, and the loss figure is a dash (answers 18, 19, 134)', async () => {
+    // two Karachi days; the counters stop at 2025-03-12T19:00Z, so the second day has no data at all
+    const r = await get(
+      '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-12T19:00:00Z&grain=day&tagKey=e_import',
+    );
+    // only the meter that never had data is missing (the one with the full period is not)
+    expect(r.body.coverage.missing.map((m: { id: string }) => m.id)).toEqual(['mtr-10']);
+    const half = await get(
+      '/nodes/plant/energy-balance?from=2025-03-10T19:00:00Z&to=2025-03-14T19:00:00Z&grain=day&tagKey=e_import',
+    );
+    const byId = Object.fromEntries(
+      half.body.coverage.missing.map((m: { id: string }) => [m.id, m]),
+    );
+    expect(Object.keys(byId).sort()).toEqual(['b-f1', 'b-inc', 'mtr-10']);
+    for (const id of ['b-inc', 'b-f1']) {
+      expect(byId[id].pct).toBeCloseTo(0.5, 2); // 2 of 4 days
+      expect(byId[id].reason).toBe('communication_lost'); // offline now: a live state
+    }
+    expect(half.body.summary.residualKwh).toBeNull();
+    expect(half.body.summary.incomerKwh).toBeGreaterThan(0);
+    const nodes = await get(
+      '/energy/nodes?from=2025-03-10T19:00:00Z&to=2025-03-14T19:00:00Z&grain=day&tagKey=e_import',
+    );
+    expect(
+      nodes.body.devices.find((d: { deviceId: string }) => d.deviceId === 'b-inc').coverage,
+    ).toBeCloseTo(0.5, 2);
+    expect(
+      nodes.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'plant').unmeteredTotal,
+    ).toBeNull();
+  });
+
   it('GET /energy/nodes agrees with the balance: Total is a reference, residual equal', async () => {
     const r = await get(`/energy/nodes?${DAY1}&tagKey=e_import`);
     expect(r.status).toBe(200);

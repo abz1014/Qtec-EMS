@@ -181,9 +181,9 @@ describe('BalanceService numbers', () => {
   it('B-2: a child without data gives a dash summary remainder and a coverage note, never an inflated number', async () => {
     // d-m has no data; the incomer is 100 and the other children 90, so the old remainder would have been 10
     const now = Date.now();
-    const good = (device_id: string) => ({
+    const good = (device_id: string, key = 'e_import') => ({
       device_id,
-      key: 'e_act_del',
+      key,
       quality: 0,
       time: new Date(now),
     });
@@ -200,6 +200,74 @@ describe('BalanceService numbers', () => {
     expect(lost.coverage?.missing).toEqual([
       { id: 'd-m', name: 'M', reason: 'communication_lost' },
     ]);
+    // online, but its energy tag never recorded anything: "no energy reading" (owner answer 44)
+    const noEnergy = await make(
+      rows,
+      () => 'Wh',
+      [],
+      [good('d-inc'), good('d-m', 'p_total')],
+    ).balance('plant', q);
+    expect(noEnergy.coverage?.missing).toEqual([
+      { id: 'd-m', name: 'M', reason: 'no_energy_reading' },
+    ]);
+  });
+
+  it('F-10: a meter with a share of the period under 90% is missing, 90 to 95% blocks the loss figure (answers 18, 19, 134)', async () => {
+    const withMinutes = (r: EnergyRecord, minutes: number): EnergyRecord => ({
+      ...r,
+      minutes: String(minutes),
+      expected_minutes: '60',
+    });
+    const full = (n: number, v: number) => withMinutes(rec(n, T0, v), 60);
+    const base = [
+      full(1, 100_000),
+      full(2, 40_000),
+      full(3, 25_000),
+      full(4, 25_000),
+      full(5, 10_000),
+    ];
+    const ok = await make(base).balance('plant', q);
+    expect(ok.coverage).toMatchObject({ missing: [] });
+    expect(ok.summary.residualKwh).toBe(0);
+
+    // 56 of 60 minutes = 93%: not missing, but the loss figure is a dash and the note says incomplete data
+    const low = await make([
+      ...base.slice(0, 3),
+      withMinutes(rec(4, T0, 25_000), 56),
+      base[4]!,
+    ]).balance('plant', q);
+    expect(low.coverage?.missing).toEqual([]);
+    expect(low.coverage?.low).toMatchObject([{ id: 'd-y', pct: 56 / 60 }]);
+    expect(low.summary.residualKwh).toBeNull();
+    expect(low.summary.incomerKwh).toBe(100);
+
+    // 30 of 60 minutes = 50%: missing, with its share named
+    const gone = await make([
+      ...base.slice(0, 3),
+      withMinutes(rec(4, T0, 25_000), 30),
+      base[4]!,
+    ]).balance('plant', q);
+    // offline now: its note says so; the share is kept
+    expect(gone.coverage?.missing).toMatchObject([
+      { id: 'd-y', reason: 'communication_lost', pct: 0.5 },
+    ]);
+    // online now: only its share is named, never "no data in period" for a meter that has data
+    const online = await make(
+      [...base.slice(0, 3), withMinutes(rec(4, T0, 25_000), 30), base[4]!],
+      () => 'Wh',
+      [],
+      [{ device_id: 'd-y', key: 'e_import', quality: 0, time: new Date() }],
+    ).balance('plant', q);
+    expect(online.coverage?.missing).toMatchObject([{ id: 'd-y', reason: null, pct: 0.5 }]);
+    expect(gone.summary.residualKwh).toBeNull();
+  });
+
+  it('F-10: a meter left out by its setup says so, never communication lost (answer 22)', async () => {
+    const r = await make(
+      [rec(1, T0, 100_000), rec(2, T0, 40_000), rec(3, T0, 25_000), rec(4, T0, 25_000)],
+      (d) => (d === 'd-m' ? 'furlongs' : 'Wh'),
+    ).balance('plant', q);
+    expect(r.coverage?.missing).toEqual([{ id: 'd-m', name: 'M', reason: 'setup_unit' }]);
   });
 
   it('B-2: no note and a real remainder when every meter has data', async () => {

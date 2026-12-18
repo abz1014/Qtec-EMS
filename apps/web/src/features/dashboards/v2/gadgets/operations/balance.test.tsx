@@ -206,9 +206,7 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(
-      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
-    ).toBeVisible();
+    expect(await screen.findByText('data from 2 of 3 meters (Feeder C: comm lost)')).toBeVisible();
     expect(document.body.textContent).toMatch(/loss\s*—not available: a meter is missing/);
     expect(screen.queryByText(/kWh loss/)).toBeNull();
   });

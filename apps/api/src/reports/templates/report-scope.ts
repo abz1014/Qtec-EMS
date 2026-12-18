@@ -17,6 +17,7 @@ import {
   type HierarchyNode,
   type HierarchyResponse,
   type HierarchyRetiredDevice,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
   type PeriodGrain,
@@ -145,7 +146,7 @@ export type ReportDataPorts = ScopePorts & {
   deviceEnergy(
     q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }>;
   /**
    * The time with data the Energy Usage average divides by (`EnergyAverageService.average`, B-1): the selected meters'
    * hours counted in production days, months or hours up to `now`. Epoch milliseconds in, the basis out.

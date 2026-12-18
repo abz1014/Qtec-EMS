@@ -616,9 +616,7 @@ describe('B-2: energy_balance with a meter that has no data', () => {
       }),
     });
     renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
-    expect(
-      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
-    ).toBeVisible();
+    expect(await screen.findByText('data from 2 of 3 meters (Feeder C: comm lost)')).toBeVisible();
     expect(screen.getByText('100 kWh')).toBeInTheDocument();
     expect(screen.getByText('60 kWh')).toBeInTheDocument();
     expect(document.body.textContent).toMatch(/not available: a meter is missing/);

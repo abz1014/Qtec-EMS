@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { buildCoverage, combineCoverage, coverageNote, remainderOf, type CoverageMeter } from "./coverage";
+import {
+  buildCoverage,
+  combineCoverage,
+  coverageFromIds,
+  coverageNote,
+  coverageNoteFull,
+  coverageState,
+  isIncomplete,
+  remainderOf,
+  type CoverageMeter,
+  type MissingReason,
+} from "./coverage";
 import { planNodeEnergy, type BalanceNode } from "./nodeEnergy";
 
-const meters = (missing: [string, "communication_lost" | "no_data" | null][], total: number) => {
+const meters = (missing: [string, MissingReason | null][], total: number) => {
   const list: CoverageMeter[] = missing.map(([name, reason]) => ({
     name,
     hasData: false,
@@ -22,7 +33,7 @@ describe("coverageNote", () => {
 
   it("names one missing meter with its reason (exact owner wording)", () => {
     expect(coverageNote(meters([["Feeder C", "communication_lost"]], 5))).toBe(
-      "data from 4 of 5 meters (Feeder C: communication lost)",
+      "data from 4 of 5 meters (Feeder C: comm lost)",
     );
     expect(coverageNote(meters([["Feeder C", "no_data"]], 5))).toBe(
       "data from 4 of 5 meters (Feeder C: no data in period)",
@@ -34,7 +45,7 @@ describe("coverageNote", () => {
       "data from 4 of 5 meters (Feeder C)",
     );
     expect(coverageNote(meters([["Main", "communication_lost"]], 1))).toBe(
-      "data from 0 of 1 meter (Main: communication lost)",
+      "data from 0 of 1 meter (Main: comm lost)",
     );
   });
 
@@ -48,11 +59,11 @@ describe("coverageNote", () => {
       6,
     );
     expect(coverageNote(c)).toBe(
-      "data from 3 of 6 meters (Feeder C: communication lost, Feeder D: no data in period, Feeder E)",
+      "data from 3 of 6 meters (Feeder C: comm lost, Feeder D: no data in period, Feeder E)",
     );
   });
 
-  it("switches to the short form above 3 missing", () => {
+  it("names the first 3 with their reasons, then '+N more' (owner answer 9)", () => {
     const c = meters(
       [
         ["Feeder C", "communication_lost"],
@@ -63,8 +74,89 @@ describe("coverageNote", () => {
       6,
     );
     expect(coverageNote(c)).toBe(
-      "data from 2 of 6 meters (4 missing: Feeder C, Feeder D, Feeder E, …)",
+      "data from 2 of 6 meters (Feeder C: comm lost, Feeder D, Feeder E, +1 more)",
     );
+  });
+});
+
+describe("coverage states and reasons (F-10)", () => {
+  it("three states by share of the period (answer 19)", () => {
+    expect(coverageState(0)).toBe("no_data");
+    expect(coverageState(0.5)).toBe("missing");
+    expect(coverageState(0.899)).toBe("missing");
+    expect(coverageState(0.9)).toBe("partial");
+    expect(coverageState(0.999)).toBe("partial");
+    expect(coverageState(1)).toBe("full");
+  });
+
+  it("short reasons and 'Setup incomplete: ...' wording (answers 11, 22, 44)", () => {
+    expect(coverageNote(meters([["F", "no_energy_reading"]], 3))).toBe(
+      "data from 2 of 3 meters (F: no energy reading)",
+    );
+    expect(coverageNote(meters([["F", "setup_no_tag"]], 3))).toBe(
+      "data from 2 of 3 meters (F: setup incomplete: no energy tag)",
+    );
+    expect(coverageNote(meters([["F", "setup_unit"]], 3))).not.toContain("comm");
+  });
+
+  it("a meter under 90% of the period is missing, 90 to 95% is only low, 95% and up is fine (answers 18, 19)", () => {
+    const c = buildCoverage([
+      { id: "a", name: "A", hasData: true, pct: 1 },
+      { id: "b", name: "B", hasData: true, pct: 0.96 },
+      { id: "c", name: "C", hasData: true, pct: 0.93 },
+      { id: "d", name: "D", hasData: true, pct: 0.62 },
+      { id: "e", name: "E", hasData: false, reason: "communication_lost" },
+      { id: "f", name: "F", hasData: true },
+    ]);
+    expect(c.expected).toBe(6);
+    expect(c.missing.map((m) => m.id)).toEqual(["d", "e"]);
+    expect(c.low?.map((m) => m.id)).toEqual(["c"]);
+    expect(c.withData).toBe(4);
+    expect(coverageNote(c)).toBe(
+      "data from 4 of 6 meters (D: 62% of period, E: comm lost)",
+    );
+    expect(coverageNoteFull(c)).toEqual(["D: 62% of period", "E: comm lost", "C: 93% of period"]);
+  });
+
+  it("only low meters: the note says incomplete data, and a remainder is a dash", () => {
+    const c = buildCoverage([
+      { id: "a", name: "A", hasData: true, pct: 1 },
+      { id: "c", name: "C", hasData: true, pct: 0.93 },
+    ]);
+    expect(isIncomplete(c)).toBe(true);
+    expect(coverageNote(c)).toBe("incomplete data (C: 93% of period)");
+    expect(remainderOf(100, 60, c)).toBeNull();
+    expect(remainderOf(100, 60, buildCoverage([{ name: "A", hasData: true, pct: 0.95 }]))).toBe(40);
+  });
+
+  it("a meter without a measured share keeps the old rule: it has data or it does not", () => {
+    expect(buildCoverage([{ name: "A", hasData: true }]).missing).toEqual([]);
+    expect(coverageNoteFull(buildCoverage([{ name: "A", hasData: true }]))).toBeNull();
+  });
+
+  it("coverageFromIds follows the planner: missing, low, shares and reasons", () => {
+    const c = coverageFromIds(
+      { expected: ["a", "b", "c"], missing: ["b"], low: ["c"] },
+      (id) => id.toUpperCase(),
+      (id) => (id === "b" ? "communication_lost" : null),
+      (id) => ({ a: 1, b: 0.4, c: 0.92 })[id] ?? null,
+    );
+    expect(c?.missing).toEqual([{ id: "b", name: "B", reason: "communication_lost", pct: 0.4 }]);
+    expect(c?.low).toEqual([{ id: "c", name: "C", reason: null, pct: 0.92 }]);
+    expect(
+      coverageFromIds({ expected: ["a"], missing: [], low: ["a"] }, (i) => i)?.low?.map((m) => m.id),
+    ).toEqual(["a"]);
+  });
+
+  it("combineCoverage keeps low meters once and not when they are also missing", () => {
+    const a = buildCoverage([{ id: "x", name: "X", hasData: true, pct: 0.92 }]);
+    const b = buildCoverage([
+      { id: "x", name: "X", hasData: true, pct: 0.92 },
+      { id: "y", name: "Y", hasData: false },
+    ]);
+    const c = combineCoverage([a, b]);
+    expect(c?.low?.map((m) => m.id)).toEqual(["x"]);
+    expect(c?.missing.map((m) => m.id)).toEqual(["y"]);
   });
 });
 
@@ -117,6 +209,22 @@ describe("planNodeEnergy coverage", () => {
       missing: ["c"],
     });
     expect(p.coverage).toEqual({ expected: ["inc"], missing: [] });
+  });
+
+  it("a feeder under 90% of the period is missing, one at 90 to 95% blocks the remainder as low (answers 18, 134)", () => {
+    const withShare = (shares: Record<string, number>) => (d: string) =>
+      d in data ? { total: data[d]!, complete: true, coverage: shares[d] ?? 1 } : undefined;
+    const t = tree.filter((x) => x.id !== "c");
+    const full = planNodeEnergy(t, withShare({})).get("s")!;
+    expect(full.unmeteredTotal).toBe(50);
+    const low = planNodeEnergy(t, withShare({ "D-A": 0.93 })).get("s")!;
+    expect(low.unmeteredTotal).toBeNull();
+    expect(low.unmeteredCoverage).toEqual({ expected: ["inc", "a", "b"], missing: [], low: ["a"] });
+    expect(low.total).toBe(100); // the energy itself is still summed
+    const gone = planNodeEnergy(t, withShare({ "D-B": 0.5 })).get("s")!;
+    expect(gone.unmeteredTotal).toBeNull();
+    expect(gone.unmeteredCoverage?.missing).toEqual(["b"]);
+    expect(gone.childrenTotal).toBe(50);
   });
 
   it("a missing parent Total gives no remainder either", () => {

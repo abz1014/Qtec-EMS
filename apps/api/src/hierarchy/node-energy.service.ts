@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  COVERAGE_MISSING_BELOW,
   coverageFromIds,
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
@@ -14,6 +15,7 @@ import {
   retiredIdsForWindow,
   type EnergyBucket,
   type MeterCoverage,
+  type MissingReason,
   type NodeCoverageIds,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -60,6 +62,27 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
 const UNITS = NODE_ENERGY_COUNTER_UNITS;
 
 const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Share of the period a meter has data for, 0..1 (owner answers 18, 19): the minutes its buckets cover (estimated gap
+ * minutes count as covered) over ALL the minutes of the period, so a day with no bucket at all counts as missing.
+ * The hour still in progress is not judged (the minute data lags a few minutes), and a period that has not started,
+ * or lies inside the current hour, gives null (not judged).
+ */
+export function coverageShare(
+  buckets: readonly { ts: string | number | Date; minutes: number; expectedMinutes: number }[],
+  window: { from: number; to: number; now: number },
+): number | null {
+  const end = Math.min(window.to, Math.floor(window.now / HOUR_MS) * HOUR_MS);
+  const expected = (end - window.from) / 60_000;
+  if (!(expected > 0)) return null;
+  const covered = buckets
+    .filter((b) => new Date(b.ts).getTime() < end)
+    .reduce((a, b) => a + Math.min(b.minutes, b.expectedMinutes), 0);
+  return Math.min(1, covered / expected);
+}
 
 @Injectable()
 export class NodeEnergyService {
@@ -129,10 +152,13 @@ export class NodeEnergyService {
     let unit: NodeEnergyUnit = 'kWh';
     let unitSet = false;
     const usable = new Map<number, { deviceId: string; factor: number }>();
+    // meters left out by their setup: the note says so, it never calls it a lost link (owner answer 22)
+    const setup = new Map<string, MissingReason>();
     for (const d of wanted) {
       const t = byDevice.get(d);
       if (!t) {
         if (deviceOnly) throw new NotFoundException(`tag "${q.tagKey}" not found on device "${d}"`);
+        setup.set(d, 'setup_no_tag');
         continue; // devices without this counter are simply not measured
       }
       if (!t.is_counter) {
@@ -142,11 +168,13 @@ export class NodeEnergyService {
           );
         }
         warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
+        setup.set(d, 'setup_not_counter');
         continue;
       }
       const u = t.unit ? UNITS[t.unit] : undefined;
       if (!u) {
         warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+        setup.set(d, 'setup_unit');
         continue;
       }
       if (!unitSet) {
@@ -154,6 +182,7 @@ export class NodeEnergyService {
         unitSet = true;
       } else if (u[1] !== unit) {
         warnings.push(`tag "${q.tagKey}" of device "${d}" is in ${u[1]}, not ${unit}; left out`);
+        setup.set(d, 'setup_unit');
         continue;
       }
       usable.set(t.id, { deviceId: d, factor: u[0] });
@@ -200,6 +229,7 @@ export class NodeEnergyService {
       const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
       return at && at < q.to ? { countedUntil: at.toISOString() } : {};
     };
+    const shareOf = new Map<string, number>();
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -208,7 +238,14 @@ export class NodeEnergyService {
         ? round(vals.reduce((a, b) => a + Number(b.energy) * u.factor, 0))
         : null;
       const complete = list.length > 0 && list.every((b) => b.complete);
-      amounts.set(u.deviceId, { total, complete });
+      // a meter retired inside the window is judged only up to its date, which this share does not know: left out
+      const cut = cutAt(u.deviceId).countedUntil !== undefined;
+      const share =
+        total === null || cut
+          ? null
+          : coverageShare(list, { from: q.from.getTime(), to: q.to.getTime(), now: Date.now() });
+      if (share !== null) shareOf.set(u.deviceId, share);
+      amounts.set(u.deviceId, { total, complete, ...(share !== null ? { coverage: share } : {}) });
       devices.push({
         deviceId: u.deviceId,
         tagKey: q.tagKey,
@@ -217,6 +254,7 @@ export class NodeEnergyService {
         total,
         complete,
         ...cutAt(u.deviceId),
+        ...(share !== null ? { coverage: round(share, 4) } : {}),
         ...(unalloc.has(u.deviceId) ? { unallocated: unalloc.get(u.deviceId)! } : {}),
       });
     }
@@ -249,6 +287,7 @@ export class NodeEnergyService {
       [...missingNodeIds].map((id) => nodeById.get(id)?.deviceId).filter((d): d is string => !!d),
       new Date(),
       this.thresholdMs,
+      { tagKey: q.tagKey, setup },
     );
     const coverageOf = (ids: NodeCoverageIds | null): MeterCoverage | null =>
       coverageFromIds(
@@ -256,9 +295,28 @@ export class NodeEnergyService {
         (id) => nodeById.get(id)?.name ?? id,
         (id) => {
           const d = nodeById.get(id)?.deviceId;
-          return d ? (reasons.get(d) ?? null) : null;
+          const r = d ? (reasons.get(d) ?? null) : null;
+          // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
+          return d && shareOf.has(d) && r !== 'communication_lost' ? null : r;
+        },
+        (id) => {
+          const d = nodeById.get(id)?.deviceId;
+          return d ? (shareOf.get(d) ?? null) : null;
         },
       );
+    // device-only calls (cost, reports): say why a meter with no or too little data has it
+    if (deviceOnly) {
+      const lacking = devices
+        .filter((dv) => dv.total === null || (dv.coverage ?? 1) < COVERAGE_MISSING_BELOW)
+        .map((dv) => dv.deviceId);
+      const why = await missingReasons(this.history, lacking, new Date(), this.thresholdMs, {
+        tagKey: q.tagKey,
+      });
+      for (const dv of devices) {
+        const r = why.get(dv.deviceId);
+        if (r && (dv.total === null || r === 'communication_lost')) dv.reason = r;
+      }
+    }
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;
       return {

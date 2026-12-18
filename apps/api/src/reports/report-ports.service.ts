@@ -3,6 +3,7 @@ import {
   ALARM_KIND_INFO,
   type AverageBasis,
   type CostResponse,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
 } from '@qtech-ems/contracts';
@@ -113,7 +114,7 @@ export class ReportPortsService implements ReportDataPorts {
   deviceEnergy(
     q: Parameters<ReportDataPorts['deviceEnergy']>[0],
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }> {
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }> {
     return withQuerySignal(signal, async () => {
       try {
         const r = await this.energy.nodeEnergy({
@@ -124,11 +125,21 @@ export class ReportPortsService implements ReportDataPorts {
           grain: q.grain,
           deviceIds: [q.deviceId],
         });
-        return { device: r.devices[0] ?? null, warnings: r.warnings };
+        // the tag exists and is a counter but the unit is not supported: left out by its setup (owner answer 22)
+        return {
+          device: r.devices[0] ?? null,
+          warnings: r.warnings,
+          ...(r.devices[0] ? {} : { reason: 'setup_unit' as const }),
+        };
       } catch (e) {
-        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it).
+        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it): its setup is
+        // incomplete, never "communication lost" (owner answer 22)
         if (e instanceof NotFoundException || e instanceof BadRequestException)
-          return { device: null, warnings: [`Meter "${q.deviceId}": ${e.message}`] };
+          return {
+            device: null,
+            warnings: [`Meter "${q.deviceId}": ${e.message}`],
+            reason: e instanceof NotFoundException ? 'setup_no_tag' : 'setup_not_counter',
+          };
         throw e;
       }
     });
