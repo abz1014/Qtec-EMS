@@ -254,10 +254,10 @@ func TestCommissionReport(t *testing.T) {
 	s := md.String()
 	assert.Contains(t, s, "# Commissioning report: mtr-1")
 	assert.Contains(t, s, "Nothing was written to the meter")
-	assert.Contains(t, s, "| v_an | 3028 | 4366 0000 | 17254 0 | 230 | V | 1 | ok | good | 2/2 |")
+	assert.Contains(t, s, "| v_an | 3028 | 4366 0000 | 17254 0 | 230 | V |  |")
 	assert.Contains(t, s, "exception 0x02 (illegal data address)")
 	assert.Contains(t, s, "outside the template's own range [42 .. 70]")
-	assert.Contains(t, s, "Not checked here")
+	assert.Contains(t, s, "Not decided by this report")
 	for _, banned := range []string{"should be", "plausible range", "normal range"} {
 		assert.NotContains(t, s, banned)
 	}
@@ -369,17 +369,37 @@ func TestStopRuleEndsSampleLoop(t *testing.T) {
 	assert.Len(t, rep.Points[0].Samples, 1)
 }
 
+// The PM5500 gap at registers 21336-21337 is not a failure: the template has
+// two THD blocks that skip it (owner answer 130).
+func TestThdGapIsNotAFailure(t *testing.T) {
+	tpl := loadTemplate(t)
+	f := &fake{reject: [][2]uint16{{21335, 21336}}} // wire addresses of registers 21336-21337
+	rep, err := Commission(context.Background(), &Requester{Reader: f}, tpl, Facts{DeviceID: "d"})
+	require.NoError(t, err)
+	assert.True(t, rep.AllReadsOK())
+	var md bytes.Buffer
+	require.NoError(t, rep.WriteMarkdown(&md))
+	assert.Contains(t, md.String(), "Block reads failed: 0 of 5")
+	assert.Contains(t, md.String(), "Read OK in every sample: 43")
+	assert.NotContains(t, md.String(), "Exit code of this command is 1")
+}
+
 func TestSummaryListsFailedBlocks(t *testing.T) {
 	tpl := loadTemplate(t)
-	f := &fake{reject: [][2]uint16{{21335, 21336}}} // the thd gap: wire addresses of registers 21336-21337
+	f := &fake{reject: [][2]uint16{{3299, 3300}}} // inside no block: nothing fails
 	rep, err := Commission(context.Background(), &Requester{Reader: f}, tpl, Facts{DeviceID: "d"})
+	require.NoError(t, err)
+	assert.True(t, rep.AllReadsOK())
+
+	f = &fake{reject: [][2]uint16{{3763, 3764}}} // the demand block
+	rep, err = Commission(context.Background(), &Requester{Reader: f}, tpl, Facts{DeviceID: "d"})
 	require.NoError(t, err)
 	var md bytes.Buffer
 	require.NoError(t, rep.WriteMarkdown(&md))
 	s := md.String()
-	assert.Contains(t, s, "Read OK in every sample: 43")
-	assert.Contains(t, s, "Block reads failed: 1 of 4 (thd: exception 0x02 (illegal data address))")
+	assert.Contains(t, s, "Block reads failed: 1 of 5 (demand: exception 0x02 (illegal data address))")
 	assert.Contains(t, s, "Exit code of this command is 1")
+	assert.Contains(t, s, "**FAIL**")
 	assert.False(t, rep.AllReadsOK())
 }
 
