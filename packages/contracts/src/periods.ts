@@ -4,8 +4,21 @@
  * Site time is Asia/Karachi: UTC+5 all year, no DST, so fixed-offset arithmetic is exact. Weeks start on
  * Monday. All functions are pure (they take `now`), so they are safe to share with the API.
  */
-export const SITE_TIMEZONE = "Asia/Karachi";
-export const SITE_OFFSET_MS = 5 * 3_600_000;
+import {
+  addLabelDays,
+  productionDayAt,
+  productionDayByLabel,
+  productionDaysBetween,
+  productionMonthAt,
+  productionMonthByLabel,
+  needsSubHourData,
+  type CalendarRule,
+} from "./productionCalendar";
+
+import { SITE_OFFSET_MS, siteParts } from "./siteTime";
+// The site zone and `siteParts` live in a small module of their own: the web entry chunk needs them for the clock
+// and the shell, and must not carry the whole of this file with them (build budget).
+export { SITE_TIMEZONE, SITE_OFFSET_MS, siteParts } from "./siteTime";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -68,6 +81,15 @@ export interface PeriodRange {
   label: string;
 }
 
+/**
+ * The site's production calendar, as the period presets cut with it (F-1b). Without it a preset cuts at site
+ * midnight, as before.
+ */
+export interface PeriodCut {
+  rules: readonly CalendarRule[];
+  timeZone: string;
+}
+
 export interface ResolvedPeriod {
   preset: PeriodPreset;
   label: string;
@@ -82,19 +104,24 @@ export interface ResolvedPeriod {
   buckets: number[];
   /** Index of the bucket still accumulating, or -1 when the period is closed. */
   inProgressIndex: number;
+  /**
+   * The calendar the period was cut with, when it was cut on the production day (a `PeriodCut` was given and the
+   * preset is one of the production-day presets): day buckets start at the day start, not at midnight. Null otherwise.
+   */
+  cut: PeriodCut | null;
 }
 
-/** Site-local calendar parts of an instant. wd: 0 = Sunday. */
-export function siteParts(ms: number) {
-  const d = new Date(ms + SITE_OFFSET_MS);
-  return {
-    y: d.getUTCFullYear(),
-    m: d.getUTCMonth(),
-    d: d.getUTCDate(),
-    h: d.getUTCHours(),
-    wd: d.getUTCDay(),
-  };
-}
+/** Presets that the production day changes (F-1b). The others keep their midnight cuts. */
+export const PRODUCTION_DAY_PRESETS: readonly PeriodPreset[] = [
+  "today_over_yesterday",
+  "today",
+  "yesterday",
+  "this_week",
+  "this_week_over_last",
+  "week_over_week",
+  "this_month",
+  "last_month",
+];
 
 /** Epoch ms of site-local midnight for a calendar date (month may overflow, as in Date.UTC). */
 export function siteMidnight(y: number, m: number, d: number): number {
@@ -152,14 +179,22 @@ export function resolvePeriod(
   preset: PeriodPreset,
   now: number | Date,
   compare: CompareMode = "none",
+  cut?: PeriodCut,
 ): ResolvedPeriod {
   const t = now instanceof Date ? now.getTime() : now;
   const today = startOfSiteDay(t);
   let grain: PeriodGrain;
   let cur: PeriodRange;
   let prev: PeriodRange;
+  const production =
+    cut && PRODUCTION_DAY_PRESETS.includes(preset)
+      ? productionRanges(preset, t, cut)
+      : null;
 
-  switch (preset) {
+  switch (production ? "production" : preset) {
+    case "production":
+      ({ grain, cur, prev } = production!);
+      break;
     case "today_over_yesterday":
       grain = "hour";
       cur = { from: today, to: today + DAY, label: "Today" };
@@ -282,7 +317,9 @@ export function resolvePeriod(
     }
   }
 
-  const buckets = bucketStarts(cur.from, cur.to, grain);
+  const buckets = production
+    ? productionBucketStarts(cur.from, cur.to, grain, cut!)
+    : bucketStarts(cur.from, cur.to, grain);
   let inProgressIndex = -1;
   if (t >= cur.from && t < cur.to) {
     // The last bucket that starts at or before `now` (months have unequal lengths).
@@ -301,7 +338,141 @@ export function resolvePeriod(
     previous: withPrev ? prev : null,
     buckets,
     inProgressIndex,
+    cut: production ? cut! : null,
   };
+}
+
+
+/** Bucket starts of a period cut on the production day: hours, or production days (day grain). */
+export function productionBucketStarts(
+  from: number,
+  to: number,
+  grain: PeriodGrain,
+  cut: PeriodCut,
+): number[] {
+  if (grain === "day")
+    return productionDaysBetween(cut.rules, cut.timeZone, from, to).map(
+      (d) => d.start,
+    );
+  return bucketStarts(from, to, grain);
+}
+
+/**
+ * Bucket starts of a range of a resolved period: production days when the period was cut on the production day,
+ * else the plain buckets. Use it for the previous range of a comparison, which `buckets` does not cover.
+ */
+export function periodBucketStarts(
+  period: { cut: PeriodCut | null; grain: PeriodGrain },
+  range: { from: number; to: number },
+): number[] {
+  return period.cut
+    ? productionBucketStarts(range.from, range.to, period.grain, period.cut)
+    : bucketStarts(range.from, range.to, period.grain);
+}
+
+/** Monday label (`YYYY-MM-DD`) of the week that holds a production-day label. Weeks start on Monday. */
+function mondayOf(label: string): string {
+  const [y, m, d] = label.split("-").map(Number) as [number, number, number];
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return addLabelDays(label, -((wd + 6) % 7));
+}
+
+/**
+ * The ranges of the production-day presets: today, yesterday, this week (Monday to Sunday, in production days) and
+ * this month (the production month, from the 1st at the day start). A day is cut where the site's rule for that
+ * day says, so a day with a changed start is 23 or 25 hours long.
+ */
+function productionRanges(
+  preset: PeriodPreset,
+  t: number,
+  cut: PeriodCut,
+): { grain: PeriodGrain; cur: PeriodRange; prev: PeriodRange } {
+  const { rules, timeZone: tz } = cut;
+  const day = productionDayAt(rules, tz, t);
+  const range = (label: string, nameOfRange: string): PeriodRange => {
+    const d = productionDayByLabel(rules, tz, label);
+    return { from: d.start, to: d.end, label: nameOfRange };
+  };
+  const span = (a: string, b: string, name: string): PeriodRange => ({
+    from: productionDayByLabel(rules, tz, a).start,
+    to: productionDayByLabel(rules, tz, b).start,
+    label: name,
+  });
+  switch (preset) {
+    case "yesterday":
+      return {
+        grain: "hour",
+        cur: range(addLabelDays(day.label, -1), "Yesterday"),
+        prev: range(addLabelDays(day.label, -2), "Day before"),
+      };
+    case "this_week":
+    case "this_week_over_last":
+    case "week_over_week": {
+      const mon = mondayOf(day.label);
+      return {
+        grain: "day",
+        cur: span(mon, addLabelDays(mon, 7), "This week"),
+        prev: span(addLabelDays(mon, -7), mon, "Last week"),
+      };
+    }
+    case "this_month": {
+      const m = productionMonthAt(rules, tz, t);
+      const [y, mo] = m.month.split("-").map(Number) as [number, number];
+      const prevMonth = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
+      const pm = productionMonthByLabel(rules, tz, prevMonth);
+      return {
+        grain: "day",
+        cur: { from: m.start, to: m.end, label: "This month" },
+        prev: { from: pm.start, to: pm.end, label: "Last month" },
+      };
+    }
+    case "last_month": {
+      const m = productionMonthAt(rules, tz, t);
+      const [y, mo] = m.month.split("-").map(Number) as [number, number];
+      const monthOf = (k: number) => {
+        const d = new Date(Date.UTC(y, mo - 1 - k, 1));
+        return productionMonthByLabel(
+          rules,
+          tz,
+          `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
+        );
+      };
+      const a = monthOf(1);
+      const b = monthOf(2);
+      return {
+        grain: "day",
+        cur: { from: a.start, to: a.end, label: "Last month" },
+        prev: { from: b.start, to: b.end, label: "Month before" },
+      };
+    }
+    default:
+      // today, today_over_yesterday
+      return {
+        grain: "hour",
+        cur: range(day.label, "Today"),
+        prev: range(addLabelDays(day.label, -1), "Yesterday"),
+      };
+  }
+}
+
+/**
+ * True when an instant is exactly the start of a production day that is not also a site midnight: a window that
+ * starts there was cut on the production day, so its day buckets are production days (F-1b).
+ */
+export function startsProductionDay(cut: PeriodCut, ms: number): boolean {
+  if (!Number.isFinite(ms)) return false;
+  return productionDayAt(cut.rules, cut.timeZone, ms).start === ms && ms !== startOfSiteDay(ms);
+}
+
+/** True when the presets cut with this calendar need minute data the hourly rollups do not have. */
+export function periodNeedsSubHourData(
+  cut: PeriodCut,
+  from: number,
+  to: number,
+): boolean {
+  return productionDaysBetween(cut.rules, cut.timeZone, from, to).some((d) =>
+    needsSubHourData(cut.rules, cut.timeZone, d.label),
+  );
 }
 
 /** ISO string with the +05:00 offset, as the API expects. */

@@ -253,3 +253,22 @@ describe('energy gadgets', () => {
     expect(calls.length).toBeLessThan(12);
   });
 });
+
+// F-1b, owner answer ("MDI stays a billing-period figure"): the Demand / MDI gadget keeps its midnight cuts.
+describe('demand_mdi keeps its midnight cuts (F-1b)', () => {
+  it('this month and today start at site midnight, not at the production day start', async () => {
+    stubApi(750);
+    const seen: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input), 'http://localhost');
+      if (/\/stats$/.test(u.pathname)) seen.push(u.searchParams.get('from')!);
+      return inner(input, init);
+    });
+    mount(doc({ type: 'demand_mdi', period: 'this_month' }));
+    await screen.findByTestId('chart-bar');
+    expect(seen.length).toBeGreaterThan(0);
+    for (const f of seen) expect(Date.parse(f) % DAY).toBe((((-5 * 3_600_000) % DAY) + DAY) % DAY);
+    expect(Math.min(...seen.map((f) => Date.parse(f)))).toBe(siteMidnight(2026, 11, 1));
+  });
+});

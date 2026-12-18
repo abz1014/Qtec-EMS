@@ -1,4 +1,10 @@
-import { ALARM_TREND_PAD_MS, resolvePeriod, siteMidnight, siteParts } from '@qtech-ems/contracts';
+import {
+  ALARM_TREND_PAD_MS,
+  resolvePeriod,
+  siteMidnight,
+  siteParts,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -24,6 +30,14 @@ export const TREND_PERIODS: ReadonlyArray<readonly [Exclude<TrendPeriodId, 'wind
   ['yesterday', 'Yesterday'],
 ];
 
+/** The period options with the plain "Today" naming the day start of the site ("Today (since 06:00)"). */
+export function withTodayText<T extends readonly [string, string]>(
+  options: readonly T[],
+  todayText: string,
+): Array<readonly [string, string]> {
+  return options.map((o) => (o[0] === 'today' ? ([o[0], todayText] as const) : o));
+}
+
 export interface TrendRange {
   id: TrendPeriodId;
   /** Epoch ms, inclusive. */
@@ -47,6 +61,7 @@ export function trendRange(
   id: TrendPeriodId,
   now: number,
   win?: { from: number; to: number } | null,
+  cut?: PeriodCut,
 ): TrendRange {
   if (id === 'window' && win) {
     return { id, from: win.from, to: win.to, live: false, shownTo: win.to };
@@ -55,7 +70,8 @@ export function trendRange(
   if (id === 'last_24h' || id === 'window') {
     return { id: 'last_24h', from: end - DAY, to: end, live: true, shownTo: now };
   }
-  const p = resolvePeriod(id, now).current;
+  // today, yesterday and this month are cut on the production day of the site (F-1b)
+  const p = resolvePeriod(id, now, 'none', cut).current;
   const to = Math.min(p.to, end);
   const live = id === 'today' || id === 'this_month';
   return { id, from: p.from, to, live, shownTo: live ? now : to };

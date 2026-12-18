@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALARM_TREND_PAD_MS, startOfSiteDay } from '@qtech-ems/contracts';
+import { ALARM_TREND_PAD_MS, DEFAULT_CALENDAR_RULE, startOfSiteDay } from '@qtech-ems/contracts';
 import { powerTrendHref } from '../link';
 import {
   DETAIL_PERIODS,
@@ -10,6 +10,7 @@ import { trendsHref } from '@/features/dashboards/detail/trendsLink';
 import {
   axisLabel,
   escapeHtml,
+  withTodayText,
   fmtDateTime,
   hourCeil,
   indexSpan,
@@ -381,5 +382,43 @@ describe('parseLegacyQuery (v1 link parameters)', () => {
     ).toBe(
       '/trends/energy?meters=m02&metric=e_react_del&preset=custom&from=2026-11-24&to=2026-11-26',
     );
+  });
+});
+
+describe('trendRange on the production day (F-1b)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  it('today starts at the day start, also between midnight and 06:00', () => {
+    const r = trendRange('today', Date.parse('2026-12-01T22:00:00Z'), null, cut); // 03:00 PKT on 2 Dec
+    expect(r.from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+    const noon = trendRange('today', Date.parse('2026-12-02T07:00:00Z'), null, cut);
+    expect(noon.from).toBe(Date.parse('2026-12-02T01:00:00Z'));
+  });
+  it('yesterday and this month follow the production day and month', () => {
+    const now = Date.parse('2026-12-02T07:00:00Z');
+    const y = trendRange('yesterday', now, null, cut);
+    expect([y.from, y.to]).toEqual([
+      Date.parse('2026-12-01T01:00:00Z'),
+      Date.parse('2026-12-02T01:00:00Z'),
+    ]);
+    expect(trendRange('this_month', now, null, cut).from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+  });
+  it('without the calendar the cuts are at midnight, as before', () => {
+    expect(trendRange('today', Date.parse('2026-12-02T07:00:00Z')).from).toBe(
+      Date.parse('2026-12-01T19:00:00Z'),
+    );
+  });
+  it('withTodayText renames only the Today option', () => {
+    expect(
+      withTodayText(
+        [
+          ['last_24h', 'Last 24 Hours'],
+          ['today', 'Today'],
+        ],
+        'Today (since 06:00)',
+      ),
+    ).toEqual([
+      ['last_24h', 'Last 24 Hours'],
+      ['today', 'Today (since 06:00)'],
+    ]);
   });
 });

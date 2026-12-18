@@ -1,5 +1,7 @@
 import {
   AUDIT_ACTION_GROUPS,
+  resolvePeriod,
+  type PeriodCut,
   siteParts,
   siteMidnight,
   startOfSiteDay,
@@ -56,8 +58,26 @@ export const EMPTY_AUDIT_FILTERS: AuditFilters = {
 export function auditRange(
   f: Pick<AuditFilters, 'preset' | 'fromDate' | 'toDate'>,
   now: number,
+  cut?: PeriodCut,
 ): { from: number | null; to: number | null } {
   const today = startOfSiteDay(now);
+  // today, yesterday, this and last week, this and last month are cut on the production day of the site (F-1b)
+  if (cut) {
+    const id = {
+      today: 'today',
+      yesterday: 'yesterday',
+      this_week: 'this_week',
+      last_week: 'this_week',
+      this_month: 'this_month',
+      last_month: 'last_month',
+    }[f.preset as string] as
+      'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | undefined;
+    if (id) {
+      const r = resolvePeriod(id, now, 'previous', cut);
+      const w = f.preset === 'last_week' ? r.previous! : r.current;
+      return { from: w.from, to: w.to };
+    }
+  }
   switch (f.preset) {
     case 'today':
       return { from: today, to: today + DAY };
@@ -105,9 +125,9 @@ export function auditActions(f: Pick<AuditFilters, 'group' | 'action'>): string[
 export type AuditQueryParams = Record<string, string | string[]>;
 
 /** Filters to GET /audit (and /audit/export) query parameters. */
-export function buildAuditQuery(f: AuditFilters, now: number): AuditQueryParams {
+export function buildAuditQuery(f: AuditFilters, now: number, cut?: PeriodCut): AuditQueryParams {
   const q: AuditQueryParams = {};
-  const { from, to } = auditRange(f, now);
+  const { from, to } = auditRange(f, now, cut);
   if (from !== null) q.from = toSiteIso(from);
   if (to !== null) q.to = toSiteIso(to);
   const actions = auditActions(f);

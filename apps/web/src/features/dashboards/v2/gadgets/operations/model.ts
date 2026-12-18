@@ -644,8 +644,8 @@ export function commTimelineCounts(rows: readonly CommTimelineRow[]) {
 /* ---------- Site Now ---------- */
 
 /** Hour-bucket starts of the site day that starts at `from`. */
-export const dayHours = (from: number): number[] =>
-  Array.from({ length: 24 }, (_, i) => from + i * HOUR);
+export const dayHours = (from: number, hours = 24): number[] =>
+  Array.from({ length: hours }, (_, i) => from + i * HOUR);
 
 /**
  * Total of hourly values up to `cutoff`: whole hours before it plus the elapsed share of the hour it falls in.
@@ -677,12 +677,14 @@ export function proratedTotal(
 export function peakDemand(
   perDevice: readonly (readonly TPoint[])[],
   from: number,
+  /** Hours in the day: 24, or 23 / 25 on the day a production-day start changes. */
+  hours = 24,
 ): { v: number; at: number } | null {
   if (perDevice.length === 0) return null;
   if (perDevice.length === 1) return peakOf(perDevice[0]!);
-  const bins = perDevice.map((pts) => hourBins(pts, from, 24).avg);
+  const bins = perDevice.map((pts) => hourBins(pts, from, hours).avg);
   let best: { v: number; at: number } | null = null;
-  for (let h = 0; h < 24; h++) {
+  for (let h = 0; h < hours; h++) {
     let sum = 0;
     let ok = true;
     for (const b of bins) {

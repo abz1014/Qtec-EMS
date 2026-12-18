@@ -220,7 +220,9 @@ test.describe('one meter, one state', () => {
       (await card.innerText()).replace(/\s+/g, ' '),
     )![1]!;
     await page.goto('/diagrams/device/mtr-10?tab=ed');
-    const row = page.locator('#dv-panel').getByText('Active energy today', { exact: true });
+    const row = page
+      .locator('#dv-panel')
+      .getByText('Active energy today (since 06:00)', { exact: true });
     await expect(row).toBeVisible();
     await expect(page.locator('#dv-panel')).toContainText(`${onList} kWh`);
   });

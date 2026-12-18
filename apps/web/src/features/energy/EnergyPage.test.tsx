@@ -157,7 +157,8 @@ describe('EnergyPage', () => {
     const energyCall = calls.find((u) => u.pathname.endsWith('/energy/nodes'))!;
     expect(energyCall.searchParams.get('tagKey')).toBe('e_act_del');
     expect(energyCall.searchParams.get('grain')).toBe('hour');
-    expect(energyCall.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
+    // today is the production day: it starts at 06:00 site time (F-1b)
+    expect(energyCall.searchParams.get('from')).toMatch(/T06:00:00\+05:00$/);
     expect(await screen.findByText('Includes 1 partial bucket')).toBeInTheDocument();
     const table = screen.getByRole('table');
     expect(table).toHaveTextContent('Main Incomer');

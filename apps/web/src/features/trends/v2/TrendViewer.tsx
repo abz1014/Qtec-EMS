@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
-import { useSiteSettings } from '@/shared/api/queries';
+import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
@@ -13,6 +13,7 @@ import {
   parseAlarmLink,
   rangeSubtitle,
   TREND_PERIODS,
+  withTodayText,
   trendRange,
   type TrendPeriodId,
 } from './model';
@@ -38,11 +39,13 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   const effective: TrendPeriodId = period === 'window' && !link.window ? 'last_24h' : period;
   const ticking = effective === 'last_24h' || effective === 'today';
   const now = useNow(ticking ? LIVE_MS : null);
+  const cut = usePeriodCut();
+  const todayText = useTodayLabel();
   const range = useMemo(
-    () => trendRange(effective, now, link.window),
+    () => trendRange(effective, now, link.window, cut),
     // The range only moves when the hour (or the period) does; `now` still feeds the subtitle text.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effective, Math.floor(now / 3_600_000), link.window?.from, link.window?.to],
+    [effective, Math.floor(now / 3_600_000), link.window?.from, link.window?.to, cut],
   );
   const subtitle = rangeSubtitle({ ...range, shownTo: range.live ? now : range.shownTo });
 
@@ -143,7 +146,7 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
 
   const options: ReadonlyArray<readonly [string, string]> = [
     ...(link.window ? ([['window', 'Alarm window']] as const) : []),
-    ...TREND_PERIODS,
+    ...withTodayText(TREND_PERIODS, todayText),
   ];
 
   const body = () => (

@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DataHealthPill,
   dataHealthText,
@@ -11,6 +11,14 @@ import {
   isDisplayable,
   qualityMeta,
 } from './index';
+
+// "No data received since <time>" depends on how old the reading is, so the clock is pinned (15 min after it).
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-17T09:20:00Z'), toFake: ['Date'] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('quality rules', () => {
   it('displayable only for good/stale with a finite number', () => {
@@ -106,6 +114,16 @@ describe('DataHealthPill / NoDataHatch', () => {
     expect(
       container.querySelector('[title*="Collector not connected (PC/network)"]'),
     ).not.toBeNull();
+  });
+  it('no data since an earlier day: the pill shows the date with the time', () => {
+    vi.setSystemTime(Date.parse('2026-12-19T09:20:00Z'));
+    render(
+      <DataHealthPill
+        ratio={null}
+        noData={{ since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' }}
+      />,
+    );
+    expect(screen.getByText('No data received since 17 Dec, 14:05')).toBeInTheDocument();
   });
   it('a real percentage wins over a stale collecting flag', () => {
     render(<DataHealthPill ratio={0.5} collecting />);

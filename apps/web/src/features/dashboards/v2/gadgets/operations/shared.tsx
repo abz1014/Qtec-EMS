@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePeriodCut } from '@/shared/api/queries';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   resolvePeriod,
@@ -30,7 +31,8 @@ export function useResolvedPeriod(
 ) {
   const now = useNow();
   const preset = period ?? doc.period ?? fallback;
-  return useMemo(() => resolvePeriod(preset, now), [preset, now]);
+  const cut = usePeriodCut();
+  return useMemo(() => resolvePeriod(preset, now, 'none', cut), [preset, now, cut]);
 }
 
 /** Reports the body's table to the card (`useGadgetCsv`); the value is kept stable while its content is equal. */

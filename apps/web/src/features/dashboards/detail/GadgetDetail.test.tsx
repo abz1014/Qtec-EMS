@@ -113,7 +113,7 @@ describe('detail frame', () => {
       '/diagrams/devices/a',
     );
     expect(dialog()).toHaveTextContent(
-      'Today · 2026-12-02 00:00 to 2026-12-02 16:25 · Asia/Karachi',
+      'Today · 2026-12-02 06:00 to 2026-12-02 16:25 · Asia/Karachi',
     );
     expect(screen.getByLabelText('Period')).toHaveValue('today');
     expect(screen.getByLabelText('Compare')).toHaveValue('previous');
@@ -269,7 +269,8 @@ describe('Site load (KPI) detail', () => {
       kpi({ measurement: 'today_kwh', period: 'today_over_yesterday', compare: 'previous' }),
     );
     await summaryList();
-    expect(item('Total').getByText('17 kWh')).toBeInTheDocument();
+    // the production day started at 06:00: 11 hours so far (06:00 to 16:25)
+    expect(item('Total').getByText('11 kWh')).toBeInTheDocument();
     expect(dialog()).toHaveAccessibleName('Site load kWh');
   });
 });
@@ -347,7 +348,8 @@ describe('Energy total / Period compare detail', () => {
     const o = lastOption();
     expect(o.series.map((s: any) => s.name)).toEqual(['Yesterday', 'Today']);
     expect(o.series[1].data).toHaveLength(24);
-    expect(item('Total').getByText('17 kWh')).toBeInTheDocument();
+    // the production day started at 06:00: 11 hours so far (06:00 to 16:25)
+    expect(item('Total').getByText('11 kWh')).toBeInTheDocument();
     expect(item('Change').getByText('0.0%')).toBeInTheDocument();
     expect(item('Data quality').getByText('100%')).toBeInTheDocument();
     expect(tableRows(/Energy today, Today/)).toHaveLength(24);
@@ -401,9 +403,9 @@ describe('Carbon detail', () => {
     stubApi(carbon(0.5));
     renderDetail(doc());
     await summaryList();
-    // 2 days (Dec 1 and 2) x 1 kWh x 0.5
-    expect(item('Total').getByText('1.0 kgCO₂e')).toBeInTheDocument();
-    expect(item('Energy').getByText('2 kWh')).toBeInTheDocument();
+    // the production month runs from 1 Dec 06:00: 24 + 11 hours so far x 1 kWh x 0.5
+    expect(item('Total').getByText('17.5 kgCO₂e')).toBeInTheDocument();
+    expect(item('Energy').getByText('35 kWh')).toBeInTheDocument();
     expect(item('Emission factor').getByText('0.5 kgCO₂e/kWh')).toBeInTheDocument();
     expect(csv()[1].split('\r\n')[0]).toBe('Day,Energy (kWh),Carbon (kgCO₂e)');
   });
@@ -520,8 +522,9 @@ describe('Meters online / Device status detail', () => {
     fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'yesterday' } });
     await waitFor(() => {
       const last = calls.filter((u) => u.pathname.endsWith('/data-health')).at(-1)!;
-      expect(last.searchParams.get('from')).toBe('2026-11-30T19:00:00.000Z');
-      expect(last.searchParams.get('to')).toBe('2026-12-01T19:00:00.000Z');
+      // yesterday is the previous production day: 1 Dec 06:00 to 2 Dec 06:00 site time
+      expect(last.searchParams.get('from')).toBe('2026-12-01T01:00:00.000Z');
+      expect(last.searchParams.get('to')).toBe('2026-12-02T01:00:00.000Z');
     });
   });
 
@@ -669,7 +672,7 @@ describe('Hour by day (heat map) detail', () => {
   const heat = (): Routes => ({
     ...base,
     '/energy/nodes': (u) =>
-      energyResponse(u, (ts) => (new Date(ts + 5 * 3_600_000).getUTCHours() === 3 ? null : 2000)),
+      energyResponse(u, (ts) => (new Date(ts + 5 * 3_600_000).getUTCHours() === 9 ? null : 2000)),
   });
   const gadget = () =>
     gadgetDoc({
@@ -684,18 +687,19 @@ describe('Hour by day (heat map) detail', () => {
     renderDetail(gadget());
     await summaryList();
     const table = screen.getByRole('table', { name: /Energy \(kWh\) by hour of day and day/ });
-    const cell = within(table).getByTitle('Wed 2 Dec 05:00: 2.0 kWh');
+    const cell = within(table).getByTitle('Wed 2 Dec 07:00: 2.0 kWh');
     fireEvent.mouseEnter(cell);
-    expect(screen.getByText('Wed 2 Dec 05:00: 2.0 kWh', { selector: 'p' })).toBeInTheDocument();
-    expect(within(table).getByTitle('Wed 2 Dec 03:00: no reading')).toHaveAttribute(
+    expect(screen.getByText('Wed 2 Dec 07:00: 2.0 kWh', { selector: 'p' })).toBeInTheDocument();
+    expect(within(table).getByTitle('Wed 2 Dec 09:00: no reading')).toHaveAttribute(
       'data-empty',
       'true',
     );
-    // 17 hours so far, one missing: 16 x 2 kWh as a lower bound; the column total of the empty hour is a dash
-    expect(within(table).getByTitle('Wed 2 Dec total')).toHaveTextContent('≥ 32');
-    expect(within(table).getByTitle('03:00 total over the period')).toHaveTextContent('—');
-    expect(item('Total').getByText('32 kWh')).toBeInTheDocument();
-    expect(item('Data quality').getByText('94.1%')).toBeInTheDocument();
+    // 11 hours so far (the production day began at 06:00), one missing: 10 x 2 kWh as a lower bound; the column
+    // total of the empty hour is a dash
+    expect(within(table).getByTitle('Wed 2 Dec total')).toHaveTextContent('≥ 20');
+    expect(within(table).getByTitle('09:00 total over the period')).toHaveTextContent('—');
+    expect(item('Total').getByText('20 kWh')).toBeInTheDocument();
+    expect(item('Data quality').getByText('90.9%')).toBeInTheDocument();
   });
 
   it('exports every hour as a row, the missing one empty', async () => {
@@ -704,8 +708,8 @@ describe('Hour by day (heat map) detail', () => {
     await summaryList();
     const lines = csv()[1].split('\r\n');
     expect(lines[0]).toBe('Day,Hour,Energy (kWh)');
-    expect(lines).toContain('Wed 2 Dec,03:00,');
-    expect(lines).toContain('Wed 2 Dec,05:00,2');
+    expect(lines).toContain('Wed 2 Dec,09:00,');
+    expect(lines).toContain('Wed 2 Dec,07:00,2');
   });
 
   it('no-data path', async () => {
@@ -736,8 +740,8 @@ describe('Ranking detail', () => {
     renderDetail(gadget());
     await summaryList();
     const rows = tableRows(/Ranking by kWh, Today, scrollable/);
-    expect(rows[0]).toHaveTextContent('1Feeder A51.075.0');
-    expect(rows[1]).toHaveTextContent('2Feeder B17.025.0');
+    expect(rows[0]).toHaveTextContent('1Feeder A33.075.0'); // 11 hours of the production day so far;
+    expect(rows[1]).toHaveTextContent('2Feeder B11.025.0');
     expect(within(rows[0]!).getByRole('link', { name: 'Feeder A' })).toHaveAttribute(
       'href',
       '/diagrams/devices/a',
@@ -745,7 +749,7 @@ describe('Ranking detail', () => {
     expect(
       within(rows[0]!).getByRole('img', { name: 'Feeder A energy per hour' }),
     ).toBeInTheDocument();
-    expect(item('Highest').getByText('51 kWh')).toBeInTheDocument();
+    expect(item('Highest').getByText('33 kWh')).toBeInTheDocument();
     expect(lastOption().series.map((s: any) => s.name)).toEqual(['Yesterday', 'Today']);
   });
 

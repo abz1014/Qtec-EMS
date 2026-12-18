@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Dialog, EmptyState, Menu, Pill, Skeleton } from '@/design';
+import { todayWithStart, usePeriodCutContext } from '@/design/gadget';
 import type { PeriodPreset } from '@qtech-ems/contracts';
 import { fmtSiteTime } from '@/shared/lib/time';
 import { Link } from 'react-router-dom';
@@ -100,6 +101,7 @@ export function GadgetFrame({
   onMaximize,
 }: GadgetFrameProps) {
   const [maximized, setMaximized] = useState(false);
+  const todayText = todayWithStart(usePeriodCutContext());
   const ready = status.state === 'ready';
   const maximize = () => (onMaximize ? onMaximize() : setMaximized(true));
 
@@ -153,7 +155,7 @@ export function GadgetFrame({
               )}
               {CARD_PERIODS.map((p) => (
                 <option key={p.value} value={p.value}>
-                  {p.label}
+                  {p.value === 'today' ? (todayText ?? p.label) : p.label}
                 </option>
               ))}
             </select>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import type { Trend } from '@/shared/api/types';
 import { powerTrendHref } from './link';
 import {
@@ -130,5 +131,29 @@ describe('trendCsv', () => {
     expect(rows[0]).toBe('time (Asia/Karachi),"Main, Incomer power (kW)",Compressor power (kW)');
     expect(rows[1]).toBe('2026-12-03T00:00:00+05:00,1.5,7');
     expect(rows[3]).toBe('2026-12-03T00:02:00+05:00,,9');
+  });
+});
+
+describe('windowRange on the production day (F-1b)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  it('today runs from the day start to now; yesterday is the previous production day', () => {
+    const now = Date.parse('2026-12-02T10:30:00Z'); // 15:30 PKT
+    expect(windowRange('today', now, cut)).toEqual({
+      from: Date.parse('2026-12-02T01:00:00Z'),
+      to: now,
+    });
+    expect(windowRange('yesterday', now, cut)).toEqual({
+      from: Date.parse('2026-12-01T01:00:00Z'),
+      to: Date.parse('2026-12-02T01:00:00Z'),
+    });
+  });
+  it('between midnight and 06:00 today still belongs to the day that began yesterday', () => {
+    const now = Date.parse('2026-12-01T22:00:00Z'); // 03:00 PKT on 2 Dec
+    expect(windowRange('today', now, cut).from).toBe(Date.parse('2026-12-01T01:00:00Z'));
+  });
+  it('without the calendar and for rolling windows nothing changes', () => {
+    const now = Date.parse('2026-12-02T10:30:00Z');
+    expect(windowRange('today', now).from).toBe(Date.parse('2026-12-01T19:00:00Z'));
+    expect(windowRange('24h', now, cut)).toEqual(windowRange('24h', now));
   });
 });
