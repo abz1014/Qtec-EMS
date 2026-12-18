@@ -156,7 +156,7 @@ describe('CostService: B-2 partial total', () => {
   const make = (
     over: Record<
       string,
-      { reason?: string; minutes?: number; throws?: string; warns?: string }
+      { reason?: string; minutes?: number; throws?: string; warns?: string; hours?: number[] }
     > = {},
     withData: string[] = ['d-a'],
   ) => {
@@ -193,14 +193,20 @@ describe('CostService: B-2 partial total', () => {
           devices: [
             {
               deviceId: q.deviceIds[0],
-              series: [
-                {
-                  ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
-                  ...(over[q.deviceIds[0]!]?.minutes !== undefined
-                    ? { minutes: over[q.deviceIds[0]!]!.minutes }
-                    : {}),
-                },
-              ],
+              // `hours`: whole hours (from T0) that have energy, for the longer windows
+              series: o?.hours
+                ? o.hours.map((h) => ({
+                    ...bucket('1000'),
+                    ts: new Date(T0 + h * 3_600_000).toISOString(),
+                  }))
+                : [
+                    {
+                      ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
+                      ...(over[q.deviceIds[0]!]?.minutes !== undefined
+                        ? { minutes: over[q.deviceIds[0]!]!.minutes }
+                        : {}),
+                    },
+                  ],
             },
           ],
         };
@@ -279,9 +285,14 @@ describe('CostService: B-2 partial total', () => {
     const r = await svc.cost(q as never);
     expect(r.warnings.join(' ')).not.toContain('The total is partial');
   });
+  const H = 3_600_000;
+  const long = (fromH = 0) => ({ ...q, from: new Date(T0 + fromH * H), to: new Date(T0 + 4 * H) });
+  const partial = (r: { warnings: string[] }) =>
+    r.warnings.find((w) => w.startsWith('The total is partial'));
   it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
-    const run = async (minutes: number) => {
-      const svc = make({ 'd-c': { minutes } }, ['d-a', 'd-c']);
+    // four-hour window, retired two hours in: full data for those two hours is complete, a gap before is real
+    const run = async (hours: number[]) => {
+      const svc = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours } }, ['d-a', 'd-c']);
       const h = (svc as unknown as { hierarchy: { get: () => Promise<unknown> } }).hierarchy;
       h.get = async () => ({
         nodes: [
@@ -289,12 +300,33 @@ describe('CostService: B-2 partial total', () => {
           node('a', 's', 'meter', 'Feeder A', 'd-a'),
           node('c', 's', 'meter', 'Feeder C', 'd-c'),
         ],
-        retired: [{ id: 'd-c', retiredAt: new Date(T0 + 1_800_000).toISOString() }],
+        retired: [{ id: 'd-c', retiredAt: new Date(T0 + 2 * H).toISOString() }],
       });
-      return (await svc.cost(q as never)).warnings.join(' ');
+      return partial(await svc.cost(long() as never));
     };
-    expect(await run(60)).not.toContain('The total is partial');
-    expect(await run(30)).toContain('Feeder C: 50% of period');
+    expect(await run([0, 1])).toBeUndefined();
+    expect(await run([0])).toContain('Feeder C: 50% of period');
+  });
+  it('F-10: a meter is measured from its start; buckets from before it do not hide a gap after it (answer D3)', async () => {
+    // data in hours 0-1 (before it was re-enabled), re-enabled at hour 2, data in hour 3 only: the share is 1 of 2
+    const svc = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours: [0, 1, 3] } }, [
+      'd-a',
+      'd-c',
+    ]);
+    starts = { 'd-c': T0 + 2 * H };
+    expect(partial(await svc.cost(long() as never))).toContain('Feeder C: 50% of period');
+    const ok = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours: [0, 1, 2, 3] } }, [
+      'd-a',
+      'd-c',
+    ]);
+    starts = { 'd-c': T0 + 2 * H };
+    expect(partial(await ok.cost(long() as never))).toBeUndefined();
+  });
+  it('F-10: only whole hours are judged, as the cost counts them (a start half way into an hour)', async () => {
+    // from 00:30: the cost counts hours 1-3, so three full hours are complete; judging from 00:30 would say 86%
+    const svc = make({ 'd-a': { hours: [1, 2, 3] }, 'd-c': { hours: [1, 2, 3] } }, ['d-a', 'd-c']);
+    const r = await svc.cost({ ...long(), from: new Date(T0 + H / 2) } as never);
+    expect(partial(r)).toBeUndefined();
   });
   it('F-10: a feeder with data for under 90% of the period flags the cost as partial (owner answer 200)', async () => {
     const r = await make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']).cost(q as never);

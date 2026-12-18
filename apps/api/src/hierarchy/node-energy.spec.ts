@@ -321,6 +321,16 @@ describe('NodeEnergyService', () => {
     expect(gap.devices[0]!.coverage).toBe(0.5);
   });
 
+  it('F-10: buckets from before a meter was (re-)enabled do not hide a gap after it (answer D3)', async () => {
+    const at = (h: number) => rec(5, 10_000, { ts: new Date(T0.getTime() + h * 3_600_000) });
+    const long = { ...q, to: new Date(T0.getTime() + 4 * 3_600_000), deviceIds: ['d-y'] };
+    const late = { 'd-y': new Date(T0.getTime() + 2 * 3_600_000) };
+    const gap = await make([at(0), at(1), at(3)], [], [], [], {}, late).nodeEnergy(long);
+    expect(gap.devices[0]!.coverage).toBe(0.5);
+    const ok = await make([at(0), at(1), at(2), at(3)], [], [], [], {}, late).nodeEnergy(long);
+    expect(ok.devices[0]!.coverage).toBe(1);
+  });
+
   it('F-10: a meter is measured from the later of its enabled_at and first reading, as data health does (#286)', async () => {
     const half = rec(5, 10_000, { minutes: '30' });
     const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), half];

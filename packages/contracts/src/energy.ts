@@ -86,7 +86,10 @@ export interface NodeEnergyDevice {
   unallocated?: number;
   /** Share of the period with data, 0..1 (estimated gap minutes count as covered); absent when not measured (F-10). */
   coverage?: number;
-  /** Why the meter has no or too little data, when it is under 90% of the period and the cause is known (F-10). */
+  /**
+   * Why the meter has no data, set only on a device-only call, and only when the meter has no data in the period or
+   * is offline now (F-10). A meter with some data that is online shows its `coverage` instead.
+   */
   reason?: MissingReason;
 }
 

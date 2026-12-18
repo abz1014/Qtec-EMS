@@ -281,8 +281,15 @@ export function coverageShare(
   const end = Math.min(window.to, stop, settled);
   const expected = (end - from) / 60_000;
   if (!(expected > 0)) return null;
-  const covered = buckets
-    .filter((b) => new Date(b.ts).getTime() < end)
-    .reduce((a, b) => a + Math.min(b.minutes, b.expectedMinutes), 0);
+  // each bucket counts only the part of itself inside [from, end): a bucket before the start (data from before a
+  // disable, or estimated gap minutes over the disabled hours) counts nothing, one that straddles the start or the
+  // settled time is clipped to the minutes available there (owner answers D2, D3); a day or month bucket of the
+  // period in progress cannot count minutes that have not settled yet
+  const covered = buckets.reduce((sum, b) => {
+    const t = new Date(b.ts).getTime();
+    const len = (b.expectedMinutes > 0 ? b.expectedMinutes : 60) * 60_000;
+    const inside = (Math.min(t + len, end) - Math.max(t, from)) / 60_000;
+    return inside > 0 ? sum + Math.min(b.minutes, b.expectedMinutes, inside) : sum;
+  }, 0);
   return Math.min(1, covered / expected);
 }

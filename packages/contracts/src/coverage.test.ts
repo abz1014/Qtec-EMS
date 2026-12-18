@@ -325,6 +325,26 @@ describe("coverageShare", () => {
     expect(coverageShare(short, win(at("07:11")))).toBeCloseTo(52 / 60);
   });
 
+  it("buckets from before the start do not count, so they cannot hide a gap after a re-enable (answer D3)", () => {
+    const w = { from: t0, to: t0 + 4 * H, now: t0 + 100 * H + 20 * 60_000, start: t0 + 2 * H };
+    // data in hours 0-1 (before it was enabled again), nothing in hour 2, data in hour 3: 1 of 2 hours
+    expect(coverageShare([hour(0), hour(1), hour(3)], w)).toBe(0.5);
+    // estimated gap minutes over the disabled hours count nothing either
+    expect(coverageShare([hour(0), hour(1), hour(2)], w)).toBe(0.5);
+    // a bucket that straddles the start keeps the minutes after it
+    // (30 minutes of hour 1 + hour 2 = 90 of the 150 minutes from 01:30 to 04:00)
+    expect(coverageShare([hour(1, 60), hour(2)], { ...w, start: t0 + 1.5 * H })).toBeCloseTo(0.6);
+  });
+
+  it("a day bucket of the period in progress cannot count minutes that have not settled yet", () => {
+    // day from t0, 10 h elapsed + 20 min: settled to hour 10. The day bucket says 700 minutes covered of 1440
+    const day = [{ ts: new Date(t0), minutes: 700, expectedMinutes: 1440 }];
+    const w = { from: t0, to: t0 + 24 * H, now: t0 + 10 * H + 20 * 60_000 };
+    // only the 600 settled minutes can count: 600 of 600
+    expect(coverageShare(day, w)).toBe(1);
+    expect(coverageShare([{ ...day[0]!, minutes: 300 }], w)).toBe(0.5);
+  });
+
   it("a retired meter is judged up to the end of the hour that holds its retirement date (answer D4)", () => {
     const w = { from: t0, to: t0 + 4 * H, now: t0 + 100 * H + 20 * 60_000, until: t0 + 2 * H };
     // data for the first two hours only, retired at the end of them: complete
