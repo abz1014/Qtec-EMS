@@ -14,6 +14,8 @@ export const SYSTEM_RULE_IDS = {
   chattering: 'sys.chattering',
   ruleUnresolved: 'sys.rule_unresolved',
   demandPeakReset: 'sys.demand_peak_reset',
+  lineDown: 'sys.line_down',
+  lineGap: 'sys.line_gap',
 } as const;
 
 /** A stored override row: the only fields an engineer may change on a built-in rule. */
@@ -124,6 +126,18 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       }),
       type: 'system',
       check: 'demand_peak_reset',
+    },
+    {
+      // F-12a: every meter behind one gateway or serial line stopped answering (collector events line_down / line_restored).
+      ...base(SYSTEM_RULE_IDS.lineDown, 'Line or gateway down', 'high'),
+      type: 'system',
+      check: 'line_down',
+    },
+    {
+      // F-12a (owner answer G3): the data-health alarms the line outage caused, folded into ONE record per line.
+      ...base(SYSTEM_RULE_IDS.lineGap, 'Data gap after line outage', 'medium'),
+      type: 'system',
+      check: 'line_gap',
     },
   ];
   return applySystemOverrides(rules, input.overrides ?? []);

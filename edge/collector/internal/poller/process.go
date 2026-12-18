@@ -8,6 +8,7 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
@@ -110,14 +111,47 @@ func badQuality(q model.Quality) model.Quality {
 }
 
 // processCommFail handles a read that failed at the communication level.
+// A device goes offline only after OfflineAfterCycles failed poll cycles in a
+// row; one cycle is one failed read of the device's first block (after its
+// retries). Before that the cache keeps its last values (they age into stale)
+// and only slow counter blocks record explicit comm_fail gap rows.
 func (w *Worker) processCommFail(dev *registry.Device, blk *registry.Block, out Outcome, probe bool) model.Batch {
 	var b model.Batch
 	now := model.Now()
-	if ev := w.states[dev.ID].ObserveFailure(out.Reason, now); ev != nil {
+	if out.Reason == ReasonConnection {
+		// The connection to the gateway itself failed: no meter behind it can be reached, so this
+		// attempt is a failed cycle for every enabled meter of the connection, not only for this one.
+		for _, d := range w.conn.Devices {
+			w.failCycle(d, blk, out, now, &b)
+		}
+	} else if len(dev.Blocks) > 0 && dev.Blocks[0] == blk {
+		w.failCycle(dev, blk, out, now, &b)
+	}
+	if !probe {
+		b.Counters = append(b.Counters, w.commFailCounters(dev, blk, now).Counters...)
+	}
+	return b
+}
+
+// failCycle counts one failed poll cycle for dev and, when that makes it
+// offline, adds the comm_fail event to b and flips its cache and metrics.
+func (w *Worker) failCycle(dev *registry.Device, blk *registry.Block, out Outcome, now time.Time, b *model.Batch) {
+	st := w.states[dev.ID]
+	if ev := st.ObserveFailureCycle(out.Reason, now, w.cfg.OfflineAfterCycles); ev != nil {
 		b.Events = append(b.Events, *ev)
 		w.log.Warn("device offline", "device", dev.ID, "block", blk.Name, "reason", out.Reason,
-			"attempts", out.Attempts, "err", out.Err, "timeout", w.cfg.Timeout)
+			"attempts", out.Attempts, "err", out.Err, "timeout", w.cfg.Timeout,
+			"failed_cycles", w.cfg.OfflineAfterCycles)
+	} else if st.Failing() {
+		w.log.Debug("poll cycle failed", "device", dev.ID, "block", blk.Name, "reason", out.Reason)
 	}
+	if st.State() == quality.StateOffline {
+		w.markOffline(dev, now)
+	}
+}
+
+// markOffline flips the cache and metrics of an offline device.
+func (w *Worker) markOffline(dev *registry.Device, now time.Time) {
 	w.cache.SetDeviceComm(dev.ID, model.QualityCommFail, now)
 	// Tags never read so far have no entry to flip: create them as comm_fail.
 	for _, bl := range dev.Blocks {
@@ -133,10 +167,6 @@ func (w *Worker) processCommFail(dev *registry.Device, blk *registry.Block, out 
 		}
 	}
 	metrics.DeviceOnline.WithLabelValues(dev.ID).Set(0)
-	if !probe {
-		b.Counters = append(b.Counters, w.commFailCounters(dev, blk, now).Counters...)
-	}
-	return b
 }
 
 func (w *Worker) ensureCommFail(dev, key string, at time.Time, iv time.Duration) {
