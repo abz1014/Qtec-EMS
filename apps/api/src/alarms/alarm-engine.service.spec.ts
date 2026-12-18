@@ -906,6 +906,71 @@ describe('AlarmEngineService', () => {
         ).filter((c) => c.ruleId === systemRuleUuid('sys.line_down'));
         expect(picked.map((c) => c.deviceId)).toEqual(['new']);
       });
+      describe('renamed or removed while down (review rounds 3 and 4)', () => {
+        const D = 86_400_000;
+        const e = (n: number, t: number, kind: string, detail: unknown) =>
+          ev(`aaaaaaaa-0000-4000-8000-0000000001${n}`, t, kind, detail);
+        const downOf = (n: number, t: number, conn: string, devices: string[]) =>
+          e(n, t, 'line_down', { connection: conn, devices });
+        const startOf = (n: number, t: number, conn: string) =>
+          e(n, t, 'line_restored', { connection: conn, start: true });
+        const picked = (f: { instances: Record<string, jest.Mock> }): string[] =>
+          f.instances['pickup']!.mock.calls.map((c) => c[0] as { ruleId: string; deviceId: string })
+            .filter((c) => c.ruleId === systemRuleUuid('sys.line_down'))
+            .map((c) => c.deviceId);
+
+        it('REVIEW6: old down, renamed to new, new went down and recovered: nothing for old', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3 * D, 'old', ['m1', 'm2']),
+              startOf(2, T0 - 2 * D, 'new'),
+              downOf(3, T0 - 2 * D + 60_000, 'new', ['m1', 'm2']),
+              e(4, T0 - D, 'line_restored', { connection: 'new' }),
+            ],
+          });
+          expect(picked(f)).toEqual([]);
+        });
+        it('REVIEW8: old down, then only a start report of new (the collector no longer has old)', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [downOf(1, T0 - 3 * D, 'old', ['m1', 'm2']), startOf(2, T0 - 2 * D, 'new')],
+          });
+          expect(picked(f)).toEqual([]);
+        });
+        it('a line that reported its own start after the outage is unknown: with no open row nothing is raised', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3 * D, 'gw1', ['m1', 'm2']),
+              startOf(2, T0 - 2 * D, 'gw1'),
+              startOf(3, T0 - 2 * D + 5_000, 'gw2'),
+            ],
+          });
+          // gw1 was down when the collector restarted and has no open row: unknown, never raised from a start report
+          expect(picked(f)).toEqual([]);
+        });
+        it('REVIEW7: a partial overlap is not a rename, both lines are raised', async () => {
+          const f = await make({
+            devices: ['m1', 'm2', 'm3', 'm4'],
+            lineEvents: [
+              downOf(1, T0 - 3_600_000, 'X', ['m1', 'm2']),
+              downOf(2, T0 - 1_800_000, 'Y', ['m2', 'm3', 'm4']),
+            ],
+          });
+          expect(picked(f).sort()).toEqual(['X', 'Y']);
+        });
+        it('a later down replaces an earlier one, never the other way round (M10)', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3_600_000, 'older', ['m1', 'm2']),
+              downOf(2, T0 - 1_800_000, 'newer', ['m1', 'm2']),
+            ],
+          });
+          expect(picked(f)).toEqual(['newer']);
+        });
+      });
       it('a stored line alarm no event explains, or whose meters are gone, is ended', async () => {
         const noEvent = await make({ devices: ['m1', 'm2'], activeRows: [lineRow()] });
         expect(

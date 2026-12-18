@@ -734,6 +734,36 @@ describe('built-in system rules, events and data health', () => {
       e.deviceStatus('m1', true, T0 + 5 * S);
       expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
     });
+    it('a partial overlap is not a rename: the first line stays down and its meters stay folded', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.events(
+        [
+          {
+            id: 1,
+            time: T0,
+            kind: 'line_down',
+            detail: { connection: 'X', devices: ['m1', 'm2'] },
+          },
+        ],
+        T0,
+      );
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_down',
+            detail: { connection: 'Y', devices: ['m2', 'm3'] },
+          },
+        ],
+        T0 + S,
+      );
+      expect(e.snapshot('sys.line_down|X|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.line_down|Y|on')?.state).toBe('active_unacked');
+      e.tick(T0 + 60 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state ?? 'normal').toBe('normal');
+    });
     it('applyLine up ends an open alarm and raises nothing when there is none', () => {
       const e = engineWith(sys());
       e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);

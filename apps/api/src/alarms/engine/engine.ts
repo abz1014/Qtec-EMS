@@ -888,9 +888,10 @@ export class AlarmEngineCore {
    */
   private setLine(conn: string, devices: string[] | null, now: number, out: EngineOutput): void {
     if (devices) {
-      // the same meters reported under another connection name replace the older line (a renamed connection)
+      // a line whose meters are all in the new line is a renamed connection and is replaced (a partial overlap is not)
       for (const [c, ds] of [...this.lines])
-        if (c !== conn && ds.some((x) => devices.includes(x))) this.setLine(c, null, now, out);
+        if (c !== conn && ds.length > 0 && ds.every((x) => devices.includes(x)))
+          this.setLine(c, null, now, out);
       this.lines.set(conn, devices);
       this.lineUnknown.delete(conn);
     } else {

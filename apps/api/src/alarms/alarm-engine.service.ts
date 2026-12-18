@@ -630,6 +630,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // that final state and the stored open rows. An outage that started and ended inside the window raises nothing.
     type LineState = { kind: 'down' | 'unknown' | 'up'; devices: string[]; at: number };
     const last = new Map<string, LineState>();
+    // the newest meter list each connection reported, and its start reports, whatever its final state
+    const lists = new Map<string, { devices: string[]; at: number }>();
+    const starts = new Map<string, number[]>();
     let cursor = { time: new Date(from).toISOString(), id: NIL_UUID };
     for (;;) {
       const recs = await this.history.eventsSince(
@@ -649,7 +652,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             ? d.devices.filter((x): x is string => typeof x === 'string')
             : [];
           last.set(conn, { kind: 'down', devices, at });
+          lists.set(conn, { devices, at });
         } else if (d?.start === true) {
+          starts.set(conn, [...(starts.get(conn) ?? []), at]);
           // collector restart: unknown, keeps the devices of the outage it interrupts
           if (prev && prev.kind !== 'up')
             last.set(conn, { kind: 'unknown', devices: prev.devices, at });
@@ -660,19 +665,25 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (!tail || recs.length < 500) break;
       cursor = { time: tail.time, id: tail.id };
     }
-    // A down line whose meters are all gone (connection removed), or whose meters a LATER down of another connection
-    // lists (connection renamed), is not an outage to raise again: it is dropped here, and an open alarm of it is
-    // ended by the reconcile below.
+    // A down line is not an outage to raise again when it no longer exists: all its meters are gone (connection
+    // removed), a LATER list of another connection holds all of its meters (renamed), or a later collector start
+    // reported other connections but not this one (a start reports every multi-meter connection it has). An open
+    // alarm of a dropped line is ended by the reconcile below.
     const known = this.knownDeviceIds();
-    const live = (st: LineState): boolean => st.kind !== 'up';
+    const allStarts = [...starts].flatMap(([c, ts]) => ts.map((t) => ({ c, t })));
     for (const [conn, st] of [...last]) {
-      if (!live(st)) continue;
+      if (st.kind === 'up') continue;
       const gone = st.devices.length > 0 && !st.devices.some((d) => known.has(d));
-      const replaced = [...last].some(
-        ([c, o]) =>
-          c !== conn && live(o) && o.at > st.at && o.devices.some((d) => st.devices.includes(d)),
+      const replaced =
+        st.devices.length > 0 &&
+        [...lists].some(
+          ([c, l]) => c !== conn && l.at > st.at && st.devices.every((d) => l.devices.includes(d)),
+        );
+      const own = starts.get(conn) ?? [];
+      const missedStart = allStarts.some(
+        (o) => o.c !== conn && o.t > st.at && !own.some((t) => Math.abs(t - o.t) <= 60_000),
       );
-      if (gone || replaced) last.delete(conn);
+      if (gone || replaced || missedStart) last.delete(conn);
     }
     for (const [conn, st] of last)
       this.handle(
