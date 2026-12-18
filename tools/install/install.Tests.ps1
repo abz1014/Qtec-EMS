@@ -672,3 +672,193 @@ Describe 'uninstall: the install root is verified before anything is run or dele
     Get-ChildItem -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $null = Invoke-Native 'cmd.exe' @('/c', 'rmdir', $_.FullName) }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# F-14 (answers 155, 156, 164, 192, 193, 206, 208): nothing here installs, starts or stops anything; only temp folders.
+Describe 'F-14 random password for the application login (answer 155)' {
+    It 'makes a long password of letters and digits only' {
+        $p = New-RandomPassword
+        $p.Length | Should Be 32
+        $p | Should Match '^[A-Za-z0-9]+$'
+        (New-RandomPassword 64).Length | Should Be 64
+        { New-RandomPassword 8 } | Should Throw
+    }
+    It 'never repeats and uses many different characters' {
+        $set = @{}
+        1..50 | ForEach-Object { $set[(New-RandomPassword)] = 1 }
+        $set.Count | Should Be 50
+        (@((New-RandomPassword 128).ToCharArray() | Select-Object -Unique)).Count | Should BeGreaterThan 20
+    }
+    It 'leaves out characters that look alike' {
+        ((1..20 | ForEach-Object { New-RandomPassword 128 }) -join '') -cmatch '[0O1lI]' | Should Be $false
+    }
+    It 'install.ps1 never prints, logs or passes on a command line any password variable' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1')
+        foreach ($line in $t) {
+            if ($line -match '^\s*#') { continue }
+            if ($line -match '(Write-(Host|Info|Warn|Output)|Write-Verbose|Out-File|Add-Content|Set-Content)' -and $line -match '\$(dbPw|filePw|storedPw|adminPw)\b') { throw "password variable in an output line: $line" }
+        }
+    }
+}
+
+Describe 'F-14 what happens to the password of an existing login (answer 192)' {
+    function plan($role, $stored, $file, $same, $works, $reset) {
+        Get-DbPasswordPlan -RoleExists $role -HaveStored $stored -FileGiven $file -FileSameAsStored $same -FileWorksForLogin $works -Reset $reset
+    }
+    It 'a new login gets the file password, else the stored one, else a random one' {
+        $p = plan $false $false $true $false $false $false; $p.Action | Should Be 'Create'; $p.Source | Should Be 'file'
+        $p = plan $false $true $false $false $false $false;  $p.Action | Should Be 'Create'; $p.Source | Should Be 'stored'
+        $p = plan $false $false $false $false $false $false; $p.Action | Should Be 'Create'; $p.Source | Should Be 'generated'
+    }
+    It 'an existing login with a stored password keeps it' {
+        (plan $true $true $false $false $false $false).Action | Should Be 'Keep'
+        (plan $true $true $true $true $false $false).Action | Should Be 'Keep'
+    }
+    It 'refuses a different password from the file, without the flag' {
+        $p = plan $true $true $true $false $false $false
+        $p.Action | Should Be 'Refuse'
+        $p.Reason | Should Match 'change the password'
+    }
+    It 'refuses when the login exists and no password is stored, without the flag' {
+        (plan $true $false $false $false $false $false).Action | Should Be 'Refuse'
+        (plan $true $false $true $false $false $false).Action | Should Be 'Refuse'
+    }
+    It 'stores a file password that already works for the login, and changes nothing in the database' {
+        $p = plan $true $false $true $false $true $false
+        $p.Action | Should Be 'Store'; $p.Source | Should Be 'file'
+    }
+    It 'changes the password only with the flag: from the file, else a random one' {
+        $p = plan $true $true $false $false $false $true; $p.Action | Should Be 'Alter'; $p.Source | Should Be 'generated'
+        $p = plan $true $true $true $false $false $true;  $p.Action | Should Be 'Alter'; $p.Source | Should Be 'file'
+        $p = plan $true $false $false $false $false $true; $p.Action | Should Be 'Alter'
+    }
+    It 'the flag does nothing for a login that does not exist yet' {
+        (plan $false $false $false $false $false $true).Action | Should Be 'Create'
+    }
+    It 'every Refuse says what to do and no case alters without the flag' {
+        foreach ($role in $true, $false) { foreach ($st in $true, $false) { foreach ($f in $true, $false) { foreach ($same in $true, $false) { foreach ($w in $true, $false) {
+            $p = plan $role $st $f $same $w $false
+            if ($p.Action -eq 'Alter') { throw "altered without the flag: $role $st $f $same $w" }
+            if ($p.Action -eq 'Refuse' -and -not $p.Reason) { throw 'refusal without a reason' }
+        } } } } }
+    }
+    It 'install.ps1 has the -ResetDbPassword switch and refuses before it stops anything' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $t | Should Match '\[switch\]\$ResetDbPassword'
+        $t.IndexOf("Action -eq 'Refuse'") | Should BeLessThan $t.IndexOf('$hasData = ')
+        $t.IndexOf("Action -eq 'Refuse'") | Should BeLessThan $t.IndexOf('Stop-EmsServices   # never migrate')
+    }
+}
+
+Describe 'F-14 a different version is not installed over an existing one (answer 164)' {
+    $base = Join-Path $env:TEMP ("f14-ver-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $root = Join-Path $base 'root'; $rel = Join-Path $base 'rel'
+    $null = New-Item -ItemType Directory -Force -Path $root, $rel
+    It 'allows a first install and a repair of the same version' {
+        Get-VersionConflict $root 'v1.0.0' | Should BeNullOrEmpty
+        '{"version":"v1.0.0"}' | Set-Content -LiteralPath (Join-Path $root 'VERSION.json')
+        Get-VersionConflict $root 'v1.0.0' | Should BeNullOrEmpty
+    }
+    It 'refuses another version and points to upgrade.ps1' {
+        $m = Get-VersionConflict $root 'v1.1.0'
+        $m | Should Match 'upgrade\.ps1'
+        $m | Should Match 'v1\.0\.0'
+        $m | Should Match 'v1\.1\.0'
+    }
+    It 'install.ps1 stops on it before any change (preview run, scratch folders only)' {
+        '{"version":"v1.1.0","built":"x"}' | Set-Content -LiteralPath (Join-Path $rel 'VERSION.json')
+        $out = & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'install.ps1') -ReleaseDir $rel -InstallRoot $root -DbName x -WhatIf 2>&1 | Out-String
+        $out | Should Match 'use upgrade\.ps1'
+        $out | Should Not Match '=== Folders ==='
+        @(Get-ChildItem -LiteralPath $root).Name -join ',' | Should Be 'VERSION.json'
+    }
+    It 'a damaged VERSION.json is not a conflict (install.ps1 repairs it)' {
+        'not json' | Set-Content -LiteralPath (Join-Path $root 'VERSION.json')
+        Get-VersionConflict $root 'v2' | Should BeNullOrEmpty
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 bundled Node.js (answer 156)' {
+    It 'accepts Node 22 and newer, refuses older and nonsense' {
+        Get-NodeVersionProblem 'v22.11.0' | Should BeNullOrEmpty
+        Get-NodeVersionProblem 'v24.0.1' | Should BeNullOrEmpty
+        Get-NodeVersionProblem 'v20.18.0' | Should Match 'Node.js 22 or newer'
+        Get-NodeVersionProblem 'hello' | Should Match 'not a Node.js version'
+        Get-NodeVersionProblem '' | Should Match 'not a Node.js version'
+    }
+    It 'finds the bundled node.exe only when the release has it' {
+        $rel = Join-Path $env:TEMP ("f14-node-{0}" -f [guid]::NewGuid())
+        try {
+            $null = New-Item -ItemType Directory -Force -Path $rel
+            Get-BundledNode $rel | Should BeNullOrEmpty
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path $rel 'node')
+            Set-Content -LiteralPath (Join-Path $rel 'node\node.exe') -Value 'x'
+            Get-BundledNode $rel | Should Be (Join-Path $rel 'node\node.exe')
+        } finally { Remove-Item -LiteralPath $rel -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'the install folder plan has a locked node folder, and an upgrade replaces it' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw
+        $t | Should Match "D = 'node'; M = 'Program'; K = 'Program'"
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw) | Should Match "\`$replaceDirs \+= 'node'"
+    }
+    It 'build-release.ps1 copies node.exe, checks .nvmrc and records the exact version' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
+        $t | Should Match "'node\.exe'\)"
+        $t | Should Match '\.nvmrc'
+        $t | Should Match 'bundledNode = \$nodeVersion'
+    }
+}
+
+Describe 'F-14 the health check reports the release version (answer 193)' {
+    $pkg = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\apps\api\package.json') -Raw
+    It 'changes only the version field of the real package.json' {
+        $new = Set-PackageJsonVersion $pkg 'v1.2.3-4-gabc1234'
+        $new | Should Match '"version": "v1\.2\.3-4-gabc1234"'
+        $new.Replace('v1.2.3-4-gabc1234', '0.1.0') | Should Be $pkg   # nothing else moved (the repo file has 0.1.0)
+        (($new | ConvertFrom-Json).version) | Should Be 'v1.2.3-4-gabc1234'
+    }
+    It 'refuses a version with odd characters, and a file without a version' {
+        { Set-PackageJsonVersion $pkg 'v1"; calc' } | Should Throw
+        { Set-PackageJsonVersion $pkg '' } | Should Throw
+        { Set-PackageJsonVersion '{ "name": "x" }' '1.0.0' } | Should Throw
+    }
+    It 'build-release.ps1 writes the git-describe version into the deployed package.json' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
+        $t | Should Match 'git describe --tags'
+        $t | Should Match 'Set-PackageJsonVersion'
+    }
+}
+
+Describe 'F-14 weather is off by default (answer 206)' {
+    It 'install.ps1 writes WEATHER_ENABLED=0 into a new api.env, and -ApiSettings can override it' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $t | Should Match "WEATHER_ENABLED = '0'"
+        $t.IndexOf("WEATHER_ENABLED = '0'") | Should BeLessThan $t.IndexOf('foreach ($k in $ApiSettings.Keys)')
+        $s = [ordered]@{ WEATHER_ENABLED = '0' }; $s['WEATHER_ENABLED'] = '1'
+        (ConvertTo-EnvFileText $s) | Should Match 'WEATHER_ENABLED=1'
+    }
+    It 'the API reads 0 as off' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\apps\api\src\config.ts') -Raw) | Should Match "\(0\|off\|false\|no\)"
+    }
+}
+
+Describe 'F-14 the temporary site-check copy has a private access list (answer 208)' {
+    It 'is created empty, with no inherited entries and nobody but SYSTEM, Administrators and this account' {
+        $f = Join-Path $env:TEMP ("f14-priv-{0}.yaml" -f [guid]::NewGuid())
+        try {
+            New-PrivateTempFile $f
+            (Get-Item -LiteralPath $f).Length | Should Be 0
+            Test-AclPrivate $f | Should Be $true
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $sids = @((Get-Acl -LiteralPath $f).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Select-Object -Unique)
+            foreach ($s in $sids) { @($script:SidSystem, $script:SidAdmins, $me) -contains $s | Should Be $true }
+            [IO.File]::WriteAllText($f, 'x')    # this account can still write it
+            { New-PrivateTempFile $f } | Should Throw   # never reuses an existing file
+        } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    It 'Test-CollectorConfig makes the copy through it' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw) | Should Match 'New-PrivateTempFile \$tmp'
+    }
+}

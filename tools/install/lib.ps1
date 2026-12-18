@@ -70,6 +70,52 @@ function Hide-Secret([string]$Text, [string[]]$Secrets) {
     return $Text
 }
 
+# A random password for the application database login (answer 155). Letters and digits only, so it is safe in
+# a SQL literal, a file and a connection string. Uses the operating system's random number generator, and
+# throws away values that would make the choice uneven. Never print the result.
+function New-RandomPassword {
+    param([ValidateRange(24, 128)][int]$Length = 32)
+    $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'   # 56 characters, none that look alike
+    $limit = 256 - (256 % $chars.Length)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $sb = New-Object Text.StringBuilder
+        $buf = New-Object byte[] 1
+        while ($sb.Length -lt $Length) {
+            $rng.GetBytes($buf)
+            if ($buf[0] -lt $limit) { $null = $sb.Append($chars[$buf[0] % $chars.Length]) }
+        }
+        return $sb.ToString()
+    } finally { $rng.Dispose() }
+}
+
+# What the installer does with the password of the application login (answers 155 and 192). Pure decision, no I/O.
+#   Create : the login does not exist yet. Source: file (-DbPasswordFile), stored (secrets\db-password.txt), generated.
+#   Keep   : the login exists and the stored password is kept.
+#   Store  : the login exists, nothing is stored, and the password in the file works for the login: it is stored as it is.
+#   Alter  : the password of an existing login is changed. Only with -ResetDbPassword. Source: file or generated.
+#   Refuse : the password of an existing login would change (or is not known) and -ResetDbPassword was not given.
+function Get-DbPasswordPlan {
+    param([bool]$RoleExists, [bool]$HaveStored, [bool]$FileGiven, [bool]$FileSameAsStored, [bool]$FileWorksForLogin, [bool]$Reset)
+    if (-not $RoleExists) {
+        $src = if ($FileGiven) { 'file' } elseif ($HaveStored) { 'stored' } else { 'generated' }
+        return [pscustomobject]@{ Action = 'Create'; Source = $src; Reason = '' }
+    }
+    if ($Reset) {
+        return [pscustomobject]@{ Action = 'Alter'; Source = $(if ($FileGiven) { 'file' } else { 'generated' }); Reason = '' }
+    }
+    if ($HaveStored -and -not $FileGiven) { return [pscustomobject]@{ Action = 'Keep'; Source = 'stored'; Reason = '' } }
+    if ($HaveStored -and $FileSameAsStored) { return [pscustomobject]@{ Action = 'Keep'; Source = 'stored'; Reason = '' } }
+    if ($HaveStored) {
+        return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the password in -DbPasswordFile is not the stored password, so installing would change the password of an existing database login' }
+    }
+    if ($FileGiven -and $FileWorksForLogin) { return [pscustomobject]@{ Action = 'Store'; Source = 'file'; Reason = '' } }
+    if ($FileGiven) {
+        return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the database login exists, no password is stored, and the password in -DbPasswordFile does not work for it' }
+    }
+    return [pscustomobject]@{ Action = 'Refuse'; Source = ''; Reason = 'the database login exists and no password for it is stored in secrets\db-password.txt' }
+}
+
 # ------------------------------------------------------------------ hashing
 # SHA-256 computed directly (Get-FileHash returns nothing under -WhatIf in Windows PowerShell 5.1). Upper-case hex.
 function Get-Sha256Hex([string]$Path) {
@@ -218,6 +264,40 @@ function Get-ReleaseInfo([string]$Dir) {
     return (Get-Content -LiteralPath $vf -Raw | ConvertFrom-Json)
 }
 
+# Answer 164: a different version is never installed over an existing one with install.ps1 (upgrade.ps1 takes a backup).
+# Returns $null when it is fine (nothing installed, or the same version: a repair), else the text of the refusal.
+function Get-VersionConflict([string]$Root, [string]$ReleaseVersion) {
+    $vf = Join-Path $Root 'VERSION.json'
+    if ((Get-PathState $vf) -ne 'present') { return $null }
+    $cur = try { "$((Get-Content -LiteralPath $vf -Raw | ConvertFrom-Json).version)" } catch { '' }
+    if (-not $cur -or $cur -eq $ReleaseVersion) { return $null }
+    return "version $cur is installed in $Root and this release is $ReleaseVersion. install.ps1 does not put a different version over an existing one: use upgrade.ps1 (it takes a backup first and can put the old program files back). Nothing was changed."
+}
+
+# Answer 193: the health check must report the release version, not the 0.1.0 of package.json. build-release.ps1 writes the
+# version taken from the git tag (git describe) into the version field of the deployed api\package.json, which is what the
+# API reads. Only that one field changes. Returns the new text.
+function Set-PackageJsonVersion([string]$Text, [string]$Version) {
+    if ($Version -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$') { throw "the release version '$Version' has characters that do not belong in a version" }
+    $re = New-Object Text.RegularExpressions.Regex('("version"\s*:\s*")[^"]*(")')
+    if (-not $re.IsMatch($Text)) { throw 'package.json has no "version" field' }
+    return $re.Replace($Text, ('${1}' + $Version + '${2}'), 1)
+}
+
+# Node.js 22 or newer (the API needs it). Returns $null when the text of "node --version" is fine, else the problem.
+function Get-NodeVersionProblem([string]$VersionText, [int]$MinMajor = 22) {
+    if ("$VersionText" -notmatch '^v(\d+)\.\d+\.\d+') { return "not a Node.js version: '$VersionText'" }
+    if ([int]$Matches[1] -lt $MinMajor) { return "Node.js $MinMajor or newer is needed, found: $VersionText" }
+    return $null
+}
+
+# The bundled Node.js of a release folder (answer 156): node\node.exe, or $null for a release without one.
+function Get-BundledNode([string]$Release) {
+    $n = Join-Path $Release 'node\node.exe'
+    if (Test-Path -LiteralPath $n) { return $n }
+    return $null
+}
+
 # Checks the required parts exist and every file matches SHA256SUMS. Returns an array of problems (empty = fine).
 function Test-ReleaseFolder([string]$Dir) {
     $problems = @()
@@ -293,6 +373,21 @@ function Import-NetTcpModule {
     finally { $global:WhatIfPreference = $saved }
 }
 
+# Answer 208: creates an EMPTY file that only SYSTEM, Administrators and the account running this script can open (no
+# inherited entries), so the text written into it afterwards is never readable by other users. The ACL is set through
+# the file handle's own security object, not by a path-based tool, so there is no moment when it is open.
+function New-PrivateTempFile([string]$Path) {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sec = New-Object Security.AccessControl.FileSecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($script:SidSystem, $script:SidAdmins, $me.Value)) {
+        $id = New-Object Security.Principal.SecurityIdentifier($sid)
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($id, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)))
+    }
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::FullControl, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $sec)
+    $fs.Dispose()
+}
+
 # Runs collector.exe validate on a site.yaml BEFORE anything changes. The file points templates_dir at the install
 # folder, which does not hold the templates yet on a fresh install, so a temporary copy of the file points it at
 # the release's templates folder. The copy has no password in it (only the path of the password file).
@@ -304,6 +399,7 @@ function Test-CollectorConfig {
         $text = [IO.File]::ReadAllText($Config)
         $tpl = (Join-Path $Release 'templates').Replace('\', '/')
         $text = [regex]::Replace($text, '(?m)^(\s*templates_dir\s*:).*$', ('${1} "' + $tpl + '"'))
+        New-PrivateTempFile $tmp   # answer 208: the file exists, with its private access list, before the text is written
         [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
         $v = Invoke-Native $exe @('validate', '-config', $tmp)
         if ($v.Code -ne 0) { throw "the collector config $Config is not valid (collector.exe validate): $("$($v.Out)".Replace($tmp, $Config))" }
@@ -412,13 +508,14 @@ function Install-ReleaseFiles {
     }
     Invoke-Act 'copy api (mirror: old files not in the release are removed)' { Copy-Tree (Join-Path $Release 'api') (Join-Path $Root 'api') -Mirror }
     Invoke-Act 'copy web (mirror)' { Copy-Tree (Join-Path $Release 'web') (Join-Path $Root 'web') -Mirror }
+    if (Get-BundledNode $Release) { Invoke-Act 'copy the bundled Node.js (node\node.exe)' { Copy-Tree (Join-Path $Release 'node') (Join-Path $Root 'node') -Mirror } }
     Invoke-Act 'copy database scripts and migrations (mirror)' { Copy-Tree (Join-Path $Release 'db') (Join-Path $Root 'db') -Mirror }
     Invoke-Act 'copy meter templates (templates you added yourself are kept)' { Copy-Tree (Join-Path $Release 'templates') (Join-Path $Root 'templates') }
     Invoke-Act 'copy VERSION.json' { Copy-Item -LiteralPath (Join-Path $Release 'VERSION.json') -Destination (Join-Path $Root 'VERSION.json') -Force }
     $cli = Join-Path $Release 'install\ems-cli.ps1'
     if (Test-Path $cli) { Invoke-Act 'copy bin\ems-cli.ps1' { Copy-Item -LiteralPath $cli -Destination (Join-Path $Root 'bin\ems-cli.ps1') -Force } }
     Invoke-Act 'set the owner of the program files to Administrators (some PCs make the creating user the owner)' {
-        foreach ($f in 'bin', 'api', 'web', 'db', 'templates') { Set-AdminOwnerTree (Join-Path $Root $f) }
+        foreach ($f in 'bin', 'api', 'web', 'db', 'node', 'templates') { Set-AdminOwnerTree (Join-Path $Root $f) }
         Set-AdminOwner (Join-Path $Root 'VERSION.json')
     }
 }
@@ -707,7 +804,7 @@ function Initialize-InstallLayout {
             @{ D = 'data'; M = 'Private'; K = 'Data' }, @{ D = 'logs'; M = 'Private'; K = 'Data' },
             @{ D = 'templates'; M = 'Program'; K = 'Data' },
             @{ D = 'bin'; M = 'Program'; K = 'Program' }, @{ D = 'api'; M = 'Program'; K = 'Program' },
-            @{ D = 'web'; M = 'Program'; K = 'Program' }, @{ D = 'db'; M = 'Program'; K = 'Program' },
+            @{ D = 'web'; M = 'Program'; K = 'Program' }, @{ D = 'db'; M = 'Program'; K = 'Program' }, @{ D = 'node'; M = 'Program'; K = 'Program' },
             @{ D = 'previous'; M = 'Program'; K = 'Program' }
         )
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

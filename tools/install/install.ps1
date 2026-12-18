@@ -16,10 +16,21 @@
   quarantine\. Setting the role password needs a PostgreSQL superuser as -AdminUser (statement logging is switched off for
   that session; pg_stat_statements with track_utility may still keep the CREATE ROLE text).
 
-  Passwords: the database administrator password and the password of the application database login are
-  read from a file (-AdminPasswordFile, -DbPasswordFile: first line) or typed at a hidden prompt. They are never
-  put on a command line, never printed, never written into the repo. The application password is stored once, in
-  <InstallRoot>\secrets\db-password.txt (only SYSTEM and Administrators can read it); both services read it there.
+  Passwords: the database administrator password is read from a file (-AdminPasswordFile: first line) or typed at a
+  hidden prompt. The password of the application login is a strong random one made by the installer (F-14, answer 155)
+  unless -DbPasswordFile gives one. Nothing is put on a command line, printed, or written into the repo. The application
+  password is stored once, in <InstallRoot>\secrets\db-password.txt (only SYSTEM and Administrators can read it); both
+  services read it there. The installer never changes the password of a login that already exists unless
+  -ResetDbPassword is given (answer 192).
+
+  A different version is never installed over an existing one: the script refuses and points to upgrade.ps1, which
+  takes a backup first (answer 164). Running the same version again is a repair.
+
+  Node.js: a release made with Node bundled (node\node.exe) uses that copy, installed to <InstallRoot>\node (answer
+  156). -NodePath overrides it. A release without it uses node.exe from PATH.
+
+  Weather: the installer writes WEATHER_ENABLED=0 to a new api.env (answer 206). Turn it on with
+  -ApiSettings @{ WEATHER_ENABLED = '1' }.
 
   Nothing here is a decision about the site: names, ports and folders that the repo does not already fix are
   parameters. The defaults are the values the repo uses today (C:\ProgramData\QtecEMS, API port 3000 on loopback,
@@ -42,11 +53,15 @@
 .PARAMETER AdminPasswordFile
   A file whose first line is the password of -AdminUser. Without it the script asks (hidden). Not used with -SkipDatabase.
 .PARAMETER DbPasswordFile
-  A file whose first line is the password for the application login (-DbUser). Without it the script asks (hidden), unless
-  a password is already stored in secrets\db-password.txt from an earlier run (it is then kept). If the login already
-  exists, giving a password CHANGES the password of that login.
+  A file whose first line is the password for the application login (-DbUser). Without it the installer makes a random
+  password (a stored one from an earlier run is kept). If the login already exists, a password different from the stored
+  one is refused unless -ResetDbPassword is given.
+.PARAMETER ResetDbPassword
+  Allow the installer to set a NEW password for a database login that already exists (from -DbPasswordFile, or a random
+  one). Other tools that use that login stop working until they get the new password.
 .PARAMETER NodePath
-  Full path of node.exe (Node.js 22 or newer) for the API service. Default: the node.exe found on PATH.
+  Full path of node.exe (Node.js 22 or newer) for the API service. Default: the Node.js bundled in the release
+  (node\node.exe), or the node.exe found on PATH when the release has none.
 .PARAMETER ApiPort
   TCP port of the API (web app and REST). Default: 3000. Only used when config\api.env is first written: an existing
   api.env is kept, edit it to change the port later (the script warns if the two differ).
@@ -94,6 +109,7 @@ param(
     [string]$BackupDir,
     [ValidateRange(1, 100000)][int]$KeepBackups = 14,
     [switch]$NoBackup,
+    [switch]$ResetDbPassword,
     [switch]$SkipDatabase,
     [switch]$SkipServices,
     [switch]$NoStart,
@@ -121,6 +137,9 @@ try {
     $LogDir = Join-Path $Root 'logs'
     Write-Host "Q-Tech EMS installer  (WhatIf=$WhatIfPreference)"
     Write-Host "Release: $ReleaseDir   Install root: $Root"
+    # answer 164: read-only check, before any folder, file, service or database is touched
+    $conflict = Get-VersionConflict $Root (Get-ReleaseInfo $ReleaseDir).version
+    if ($conflict) { throw $conflict }
     # The root is under ProgramData, where users can create folders: every folder is created locked, an existing one
     # is checked (owner, entries) before anything is put in it. This must come before the first file is written.
     Write-Head 'Folders'
@@ -143,17 +162,22 @@ try {
     if ($bad.Count -gt 0) { throw ("release folder is incomplete or changed:`n    " + ($bad -join "`n    ")) }
     Write-Info 'release files present and match SHA256SUMS'
 
-    if (-not $NodePath) {
+    $nodeRun = $null; $nodeFrom = ''
+    $bundled = Get-BundledNode $ReleaseDir
+    if ($NodePath) {
+        if (-not (Test-Path -LiteralPath $NodePath)) { throw "node.exe not found: $NodePath" }
+        $NodePath = (Resolve-Path -LiteralPath $NodePath).Path; $nodeRun = $NodePath; $nodeFrom = '-NodePath'
+    } elseif ($bundled) {
+        $nodeRun = $bundled; $NodePath = Join-Path $Root 'node\node.exe'; $nodeFrom = 'bundled with this release, installed to the install root'
+    } else {
         $c = Get-Command node -ErrorAction SilentlyContinue
-        if ($c) { $NodePath = $c.Source }
+        if ($c) { $NodePath = $c.Source; $nodeRun = $NodePath; $nodeFrom = 'PATH' }
     }
-    if (-not $NodePath -or -not (Test-Path -LiteralPath $NodePath)) {
-        throw 'node.exe (Node.js 22 or newer) not found. Install Node.js 22 LTS for all users, or pass -NodePath.'
-    }
-    $NodePath = (Resolve-Path -LiteralPath $NodePath).Path
-    $nv = (Invoke-Native $NodePath @('--version')).Out
-    if ($nv -notmatch '^v(\d+)\.' -or [int]$Matches[1] -lt 22) { throw "Node.js 22 or newer is needed, found: $nv" }
-    Write-Info "node: $nv at $NodePath"
+    if (-not $nodeRun) { throw 'node.exe (Node.js 22 or newer) not found. Use a release that bundles Node.js, install Node.js 22 LTS for all users, or pass -NodePath.' }
+    $nv = (Invoke-Native $nodeRun @('--version')).Out
+    $np = Get-NodeVersionProblem $nv
+    if ($np) { throw $np }
+    Write-Info "node: $nv ($nodeFrom) -> $NodePath"
     Write-Info "PowerShell $($PSVersionTable.PSVersion)"
 
     $psql = $null
@@ -191,6 +215,43 @@ try {
         if ($spl -notmatch 'timescaledb') { throw "timescaledb is not in shared_preload_libraries (now: '$spl'). Add it to postgresql.conf and restart PostgreSQL." }
         Write-Info "TimescaleDB $ts available and preloaded"
 
+        # The application login and its password come first, before anything is stopped or changed: a refusal (answer 192)
+        # must leave the PC as it was. Nothing in this block prints a password.
+        $uq = ConvertTo-SqlIdent $DbUser
+        $roleExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_roles WHERE rolname=$(ConvertTo-SqlLiteral $DbUser);") -eq '1'
+        $secState = Get-PathState $secretFile
+        if ($secState -eq 'denied') {
+            if (-not $WhatIfPreference) { throw "cannot look at ${secretFile}: this account has no access. Run in an elevated (Administrator) PowerShell." }
+            Write-Warn "cannot look at ${secretFile}: a preview needs an elevated PowerShell to see whether a password is stored; assuming one is stored"
+        }
+        $haveStored = ($secState -eq 'present') -or ($secState -eq 'denied')
+        $storedPw = if ($secState -eq 'present') { Read-SecretValue $secretFile '' } else { $null }
+        $filePw = if ($DbPasswordFile) { Read-SecretValue $DbPasswordFile '' } else { $null }
+        $sameAsStored = ($DbPasswordFile -and ($null -eq $storedPw -or $filePw -ceq $storedPw))
+        $fileWorks = $false
+        if ($roleExists -and $DbPasswordFile -and -not $haveStored -and -not $ResetDbPassword) {
+            # the login exists and nothing is stored: the file may hold its CURRENT password. Try it (a plain login, no change).
+            try { $null = Invoke-PsqlSql @q -User $DbUser -Db 'postgres' -Password $filePw -Sql 'SELECT 1;'; $fileWorks = $true } catch { $fileWorks = $false }
+        }
+        $pwPlan = Get-DbPasswordPlan -RoleExists $roleExists -HaveStored $haveStored -FileGiven ([bool]$DbPasswordFile) `
+            -FileSameAsStored ([bool]$sameAsStored) -FileWorksForLogin $fileWorks -Reset ([bool]$ResetDbPassword)
+        if ($pwPlan.Action -eq 'Refuse') {
+            throw "refusing to change the database login '$DbUser': $($pwPlan.Reason). Other tools may use this login, so the database and the services were not changed. To set a new password anyway, run again with -ResetDbPassword (the new password is stored in secrets\db-password.txt, and every other tool that uses '$DbUser' must be given it)."
+        }
+        $dbPw = switch ($pwPlan.Source) {
+            'file'      { $filePw }
+            'stored'    { if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+            'generated' { if ($WhatIfPreference) { 'whatif-placeholder' } else { New-RandomPassword } }
+            default     { $null }   # Keep: the stored password is not needed here
+        }
+        if ($null -eq $dbPw -and $pwPlan.Action -eq 'Keep') { $dbPw = if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+        Write-Info ("application login $DbUser : " + $(switch ($pwPlan.Action) {
+            'Create' { "will be created, password $(if ($pwPlan.Source -eq 'generated') { 'random (made now, stored in secrets\db-password.txt, never shown)' } elseif ($pwPlan.Source -eq 'file') { 'from -DbPasswordFile' } else { 'the stored one' })" }
+            'Keep'   { 'exists, the stored password is kept' }
+            'Store'  { 'exists, the password from -DbPasswordFile works and is stored as it is (nothing changed in the database)' }
+            'Alter'  { 'exists, a NEW password is set (-ResetDbPassword)' }
+        }))
+
         # An existing database with data: stop the services and take the D-2 backup BEFORE anything changes.
         $dbExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_database WHERE datname=$(ConvertTo-SqlLiteral $DbName);") -eq '1'
         $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
@@ -209,35 +270,29 @@ try {
             }
         }
 
-        # application password: given now, or already stored from an earlier run
-        $uq = ConvertTo-SqlIdent $DbUser
-        $roleExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_roles WHERE rolname=$(ConvertTo-SqlLiteral $DbUser);") -eq '1'
-        $secState = Get-PathState $secretFile
-        if ($secState -eq 'denied') {
-            if (-not $WhatIfPreference) { throw "cannot look at ${secretFile}: this account has no access. Run in an elevated (Administrator) PowerShell." }
-            Write-Warn "cannot look at ${secretFile}: a preview needs an elevated PowerShell to see whether a password is stored; assuming none"
+        # Store a NEW password (a random one, or from the file) BEFORE the login is created: if a later step fails, the next run
+        # finds the stored password and the login does not exist yet, so nothing is lost. For an existing login the database
+        # is changed first and the file second (one short statement), so the stored password is never one the login lacks.
+        $mustStore = ($pwPlan.Action -in @('Create', 'Alter', 'Store')) -and ($pwPlan.Source -ne 'stored')
+        $storeSecret = {
+            Invoke-Act 'write secrets\db-password.txt (private ACL)' {
+                Write-Utf8NoBom $secretFile ($dbPw + "`n")
+                Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
+            }
         }
-        $haveStored = ($secState -eq 'present')
-        if ($WhatIfPreference -and -not $DbPasswordFile -and -not $haveStored) {
-            $dbPw = 'whatif-placeholder'   # -WhatIf does not ask for the application password
-        } elseif ($DbPasswordFile -or -not $haveStored) {
-            $ask = if ($roleExists) { "NEW password for the EXISTING database login '$DbUser' (this changes its password) (hidden)" } else { "Password for the new database login '$DbUser' (hidden)" }
-            $dbPw = Read-SecretValue $DbPasswordFile $ask
-        } else {
-            $dbPw = Read-SecretValue $secretFile ''
-            Write-Info "using the stored password of $DbUser (secrets\db-password.txt)"
-        }
-        if (-not $roleExists) {
+        if ($mustStore -and $pwPlan.Action -eq 'Create') { & $storeSecret }
+        if ($pwPlan.Action -eq 'Create') {
             Invoke-Act "create login role $DbUser" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
                     -Sql ($script:QuietSql + "CREATE ROLE $uq LOGIN PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
             }
-        } elseif ($DbPasswordFile -or -not $haveStored) {
-            Invoke-Act "set the password of login role $DbUser" {
+        } elseif ($pwPlan.Action -eq 'Alter') {
+            Invoke-Act "set the NEW password of login role $DbUser (-ResetDbPassword)" {
                 $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) `
                     -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
             }
         } else { Write-Info "login role $DbUser exists" }
+        if ($mustStore -and $pwPlan.Action -ne 'Create') { & $storeSecret }
 
         # the NOLOGIN group role of the API (migration 0007 creates it if missing; docs/db-contract.md: deployment grants it to the API login)
         Invoke-Act 'ensure group role ems_app_rw exists and is granted to the login role' {
@@ -266,13 +321,6 @@ GRANT ems_app_rw TO $uq;
             Write-Host "  [WHATIF] would: create the timescaledb extension in $DbName (after the database exists)" -ForegroundColor Yellow
         }
 
-        # store the application password for the services (and later upgrades)
-        if ($DbPasswordFile -or -not $haveStored) {
-            Invoke-Act 'write secrets\db-password.txt (private ACL)' {
-                Write-Utf8NoBom $secretFile ($dbPw + "`n")
-                Set-InstallAcl $secretFile 'Private'; Set-AdminOwner $secretFile
-            }
-        }
         $adminPw = $null
 
         # migrations
@@ -302,6 +350,7 @@ GRANT ems_app_rw TO $uq;
         DATABASE_URL = (Get-DbUrl $DbUser $PgHost $PgPort $DbName)
         API_PORT     = "$ApiPort"
         WEB_DIST     = (Join-Path $Root 'web')
+        WEATHER_ENABLED = '0'   # answer 206: off by default (plant PCs usually have no internet); -ApiSettings can turn it on
     }
     foreach ($k in $ApiSettings.Keys) { $settings[$k] = "$($ApiSettings[$k])" }
     $envState = Get-PathState $envFile
@@ -316,6 +365,7 @@ GRANT ems_app_rw TO $uq;
         Write-Info "$envFile exists: kept (delete it and run again to regenerate)"
         $cur = Read-EnvFile $envFile
         if ($cur['DATABASE_URL'] -and $cur['DATABASE_URL'] -ne $settings['DATABASE_URL']) { Write-Warn "DATABASE_URL in api.env differs from the parameters of this run; api.env was not changed" }
+        if (-not $cur.Contains('WEATHER_ENABLED')) { Write-Info 'WEATHER_ENABLED is not set in this api.env, so weather stays as it is (on). Add WEATHER_ENABLED=0 to turn it off.' }
         $curPort = if ($cur['API_PORT']) { $cur['API_PORT'] } else { '3000' }
         if ($PSBoundParameters.ContainsKey('ApiPort') -and "$ApiPort" -ne $curPort) { Write-Warn "-ApiPort $ApiPort is ignored: api.env keeps API_PORT=$curPort. Edit api.env and restart $($script:ApiService) to change the port." }
     }

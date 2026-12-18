@@ -7,8 +7,16 @@
   Run on a build PC (needs git, Go, Node.js 22, pnpm). The result is a folder you copy to the site PC and run
   install.ps1 or upgrade.ps1 from. It has VERSION.json and SHA256SUMS, which the installer checks.
   Nothing is installed or changed on this PC except the output folder (and build output folders of the repo).
+
+  Node.js is bundled (F-14, answer 156): node.exe of this PC (or -NodeExe) is copied to node\node.exe, so the site PC needs no
+  Node.js of its own. Its major version must be the one in .nvmrc, and the exact version is written to VERSION.json
+  ("bundledNode"). The version of the release is taken from the git tag (git describe --tags) and is also written into the
+  deployed api\package.json, so the API health check reports it (answer 193). Tag the release before building it.
 .PARAMETER OutDir
   Where to write the release folder. Must not exist or must be empty.
+.PARAMETER NodeExe
+  The node.exe to bundle. Default: the node.exe on PATH. It must be a stand-alone Node.js (the nodejs.org zip or an install
+  of it), and of the major version in .nvmrc.
 .PARAMETER SkipBuild
   Use the build output that already exists (apps\api\dist, apps\web\dist) instead of building it again.
 .EXAMPLE
@@ -17,9 +25,12 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$NodeExe
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib.ps1')   # shared helpers (version text, Node.js check)
+Set-StrictMode -Off
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $out = [IO.Path]::GetFullPath($OutDir)
 if ((Test-Path $out) -and @(Get-ChildItem -LiteralPath $out -Force).Count -gt 0) { throw "output folder is not empty: $out" }
@@ -32,6 +43,19 @@ function Invoke-Checked([string]$What, [scriptblock]$Do) {
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { & $Do 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3 } finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+}
+
+# the Node.js to bundle: checked before anything is built
+if (-not $NodeExe) { $nc = Get-Command node -ErrorAction SilentlyContinue; if ($nc) { $NodeExe = $nc.Source } }
+if (-not $NodeExe -or -not (Test-Path -LiteralPath $NodeExe)) { throw 'node.exe to bundle not found: pass -NodeExe' }
+$NodeExe = (Resolve-Path -LiteralPath $NodeExe).Path
+$nodeVersion = (& $NodeExe --version).Trim()
+$nodeProblem = Get-NodeVersionProblem $nodeVersion
+if ($nodeProblem) { throw $nodeProblem }
+$nvmrc = Join-Path $repo '.nvmrc'
+if (Test-Path -LiteralPath $nvmrc) {
+    $want = ((Get-Content -LiteralPath $nvmrc -TotalCount 1) -replace '^v', '').Trim().Split('.')[0]
+    if ($nodeVersion -notmatch ('^v' + [regex]::Escape($want) + '\.')) { throw "bundled Node.js must be version $want.x (.nvmrc), but $NodeExe is $nodeVersion" }
 }
 
 Push-Location $repo
@@ -72,6 +96,17 @@ try {
     }
     if (@(Get-ChildItem -LiteralPath $api -Recurse -Force | Where-Object { $_.LinkType -in 'Junction', 'SymbolicLink' }).Count -gt 0) { throw 'the API folder contains junctions or symbolic links; it would not survive a copy' }
 
+    # the version the API reports (answer 193): the release version, from the git tag
+    $pkgFile = Join-Path $api 'package.json'
+    [IO.File]::WriteAllText($pkgFile, (Set-PackageJsonVersion ([IO.File]::ReadAllText($pkgFile)) $version), (New-Object Text.UTF8Encoding($false)))
+
+    # bundled Node.js (answer 156)
+    $nodeOut = Join-Path $out 'node'
+    $null = New-Item -ItemType Directory -Force -Path $nodeOut
+    Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $nodeOut 'node.exe')
+    $nodeLicense = Join-Path (Split-Path -Parent $NodeExe) 'LICENSE'
+    if (Test-Path -LiteralPath $nodeLicense) { Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $nodeOut 'LICENSE') }
+
     Copy-Item -LiteralPath (Join-Path $repo 'apps\web\dist') -Destination (Join-Path $out 'web') -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'edge\collector\templates') -Destination (Join-Path $out 'templates') -Recurse
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $out 'db')
@@ -85,7 +120,7 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $repo 'docs\ops\install.md') -Destination (Join-Path $out 'INSTALL.md')
 
-    $info = [ordered]@{ version = $version; commit = "$commit$dirty"; built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); node = '>=22' }
+    $info = [ordered]@{ version = $version; commit = "$commit$dirty"; built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); node = '>=22'; bundledNode = $nodeVersion }
     [IO.File]::WriteAllText((Join-Path $out 'VERSION.json'), (($info | ConvertTo-Json) + "`n"), (New-Object Text.UTF8Encoding($false)))
 
     Write-Host 'build: SHA256SUMS'
