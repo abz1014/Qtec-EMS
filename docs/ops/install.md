@@ -58,7 +58,7 @@ Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program
 
 On the site PC:
 
-1. Windows 10/11 or Server with PowerShell 5.1 or newer, and an Administrator account.
+1. Windows 10/11 or Server with Windows PowerShell 5.1 (the one built into Windows; the folder-permission code is written and tested for it only, not for PowerShell 7), and an Administrator account.
 2. PostgreSQL 15 or newer (the repo targets 17) with TimescaleDB installed and `timescaledb` in `shared_preload_libraries` (see `tools/dev-admin-setup.ps1`, step TimescaleDB, for how the dev PC was set up). The PostgreSQL client tools (`psql`) must be present.
 3. Node.js is **not** needed on the site PC when the release bundles it (`node\node.exe`, the default of `build-release.ps1`). A release without it needs Node.js 22 or newer for all users, or `-NodePath`.
 4. The password of the PostgreSQL administrator (`postgres`): in a one-line text file in a private folder, or typed when asked (hidden). Delete the file afterwards. The password of the application login is **made by the installer** (see "Database password"); you do not choose or type one.
@@ -175,7 +175,7 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
 ```powershell
 .\install\uninstall.ps1 -WhatIf
 .\install\uninstall.ps1                       # removes only the two services; every file and the database stay
-.\install\uninstall.ps1 -RemoveProgramFiles   # also bin, api, web, db, previous
+.\install\uninstall.ps1 -RemoveProgramFiles   # also bin, api, web, db, node, previous and VERSION.json
 .\install\uninstall.ps1 -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS   # also config, secrets, buffer, templates, logs
 ```
 

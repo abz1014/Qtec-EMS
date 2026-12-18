@@ -308,7 +308,15 @@ function Save-DbPassword {
     if ($plan.Action -eq 'Create') { & $CreateRole $pw }
     elseif ($plan.Action -eq 'Alter') { & $AlterRole $pw }
     elseif ($Note) { & $Note }
-    if ($mustStore -and $plan.Action -ne 'Create') { & $StoreSecret $pw }
+    if ($mustStore -and $plan.Action -ne 'Create') {
+        try { & $StoreSecret $pw }
+        catch {
+            if ($plan.Action -eq 'Alter') {
+                throw "the password of the database login WAS changed, but storing it in secrets\db-password.txt failed ($($_.Exception.Message)). The stored password may no longer match the login: run this script again with -ResetDbPassword to set and store a new one."
+            }
+            throw
+        }
+    }
 }
 
 # Answer 164: a different version is never installed over an existing one with install.ps1 (upgrade.ps1 takes a backup).

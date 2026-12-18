@@ -1006,3 +1006,110 @@ Describe 'F-14 install.ps1 calls Save-DbPassword with all four scriptblocks (rev
         }
     }
 }
+
+Describe 'F-14 the real bodies of the install.ps1 password calls, run with stubs (review B)' {
+    $tokens = $null; $errs = $null
+    $iast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$tokens, [ref]$errs)
+    $tbl = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$saveArgs' }, $true))[0].Right.Expression
+    $body = @{}
+    foreach ($kv in $tbl.KeyValuePairs) { $body[$kv.Item1.Value] = [scriptblock]::Create($kv.Item2.PipelineElements[0].Expression.ScriptBlock.Extent.Text.Trim('{', '}')) }
+    function Invoke-PsqlSql { param([string]$Psql, [string]$HostName, [int]$Port, [string]$User, [string]$Db, [string]$Password, [string]$Sql, [string[]]$Hide = @())
+        $script:psqlCalls += [pscustomobject]@{ User = $User; Db = $Db; Password = $Password; Sql = $Sql; Hide = $Hide } }
+    function Write-Utf8NoBom([string]$Path, [string]$Text) { $script:writes += [pscustomobject]@{ Path = $Path; Text = $Text } }
+    function Set-InstallAcl { param($Path, $Mode) }
+    function Set-AdminOwner { param($Path) }
+    function runBody($name) {
+        $script:psqlCalls = @(); $script:writes = @()
+        $secretFile = 'X:\fake\secrets\db-password.txt'; $dbPw = 'DB-PASSWORD-1'; $adminPw = 'ADMIN-PASSWORD-2'; $DbUser = 'ems'; $AdminUser = 'postgres'; $uq = '"ems"'
+        $q = @{ Psql = 'psql'; HostName = '127.0.0.1'; Port = 5432 }
+        & $body[$name] | Out-Null
+    }
+    It 'the table has exactly the four bodies' { ($body.Keys | Sort-Object) -join ',' | Should Be 'AlterRole,CreateRole,Note,StoreSecret' }
+    It 'StoreSecret writes the application password (not the administrator password) to the secret file, and touches no database' {
+        runBody 'StoreSecret'
+        $script:psqlCalls.Count | Should Be 0
+        $script:writes.Count | Should Be 1
+        $script:writes[0].Path | Should Be 'X:\fake\secrets\db-password.txt'
+        $script:writes[0].Text | Should Be "DB-PASSWORD-1`n"
+    }
+    It 'CreateRole creates the login with the application password, hides it, runs as the administrator, and writes no file' {
+        runBody 'CreateRole'
+        $script:writes.Count | Should Be 0
+        $script:psqlCalls.Count | Should Be 1
+        $c = $script:psqlCalls[0]
+        $c.Sql | Should Match 'CREATE ROLE "ems" LOGIN PASSWORD ''DB-PASSWORD-1'''
+        $c.Sql | Should Not Match 'ALTER ROLE'
+        $c.Sql | Should Not Match 'ADMIN-PASSWORD'
+        ($c.Hide -contains 'DB-PASSWORD-1') | Should Be $true
+        $c.Password | Should Be 'ADMIN-PASSWORD-2'
+        $c.User | Should Be 'postgres'
+        $c.Sql | Should Match 'log_statement'
+    }
+    It 'AlterRole alters the login with the application password, hides it, and writes no file' {
+        runBody 'AlterRole'
+        $script:writes.Count | Should Be 0
+        $script:psqlCalls.Count | Should Be 1
+        $c = $script:psqlCalls[0]
+        $c.Sql | Should Match 'ALTER ROLE "ems" PASSWORD ''DB-PASSWORD-1'''
+        $c.Sql | Should Not Match 'CREATE ROLE'
+        ($c.Hide -contains 'DB-PASSWORD-1') | Should Be $true
+        $c.Sql | Should Match 'log_statement'
+    }
+    It 'Note touches neither the database nor the file' {
+        runBody 'Note'
+        $script:psqlCalls.Count | Should Be 0; $script:writes.Count | Should Be 0
+    }
+    It 'the call passes $resolved and splats $saveArgs, and nothing else' {
+        $call = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Save-DbPassword' }, $true))[0]
+        $el = @($call.CommandElements)
+        $el[1].VariablePath.UserPath | Should Be 'resolved'
+        $el[2].Splatted | Should Be $true
+        $el[2].VariablePath.UserPath | Should Be 'saveArgs'
+    }
+    It 'no Stop-EmsServices runs before Resolve-DbPassword (a refusal must leave the services alone)' {
+        $res = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Resolve-DbPassword' }, $true))[0]
+        $stops = @($iast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Stop-EmsServices' }, $true))
+        $stops.Count | Should BeGreaterThan 0
+        foreach ($st in $stops) {
+            $inLayoutCallback = $false
+            for ($p = $st.Parent; $p; $p = $p.Parent) {
+                if ($p -is [System.Management.Automation.Language.CommandAst] -and $p.GetCommandName() -eq 'Initialize-InstallLayout') { $inLayoutCallback = $true }
+            }
+            if ($inLayoutCallback) { continue }   # the quarantine callback only runs when something suspicious is moved aside
+            $st.Extent.StartOffset | Should BeGreaterThan $res.Extent.StartOffset
+        }
+    }
+}
+
+Describe 'F-14 a failed store after -ResetDbPassword says what to do (review B, L-3)' {
+    It 'tells the user to run again with -ResetDbPassword, and keeps the order: database first, file second' {
+        $script:order = @()
+        $r = [pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Alter'; Source = 'generated' }; Password = 'P' }
+        $m = ''
+        try { Save-DbPassword $r -StoreSecret { $script:order += 'store'; throw 'disk full' } -CreateRole { $script:order += 'create' } -AlterRole { $script:order += 'alter' } -Note { } }
+        catch { $m = $_.Exception.Message }
+        $script:order -join ',' | Should Be 'alter,store'
+        $m | Should Match 'WAS changed'
+        $m | Should Match '-ResetDbPassword'
+        $m | Should Match 'disk full'
+        $m | Should Not Match 'P\b.*P\b.*P\b'
+    }
+    It 'a failed store for a NEW login passes the original error through (nothing was changed in the database)' {
+        $r = [pscustomobject]@{ Plan = [pscustomobject]@{ Action = 'Create'; Source = 'generated' }; Password = 'P' }
+        $script:order = @()
+        { Save-DbPassword $r -StoreSecret { $script:order += 'store'; throw 'disk full' } -CreateRole { $script:order += 'create' } -AlterRole { } -Note { } } | Should Throw 'disk full'
+        $script:order -join ',' | Should Be 'store'
+    }
+}
+
+Describe 'F-14 uninstall removes the node folder and VERSION.json with the program files (review B, L-1, L-2)' {
+    $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Raw
+    It 'lists node among the program folders' { $t | Should Match "'bin', 'api', 'web', 'db', 'node', 'previous'" }
+    It 'deletes VERSION.json only inside the -RemoveProgramFiles block' {
+        $i = $t.IndexOf('if ($RemoveProgramFiles) {'); $j = $t.IndexOf("Write-Head 'Data'")
+        $v = $t.IndexOf('$vf = Join-Path $Root ''VERSION.json''')
+        $v | Should BeGreaterThan $i
+        $v | Should BeLessThan $j
+    }
+    It 'the help text says what stays without the switch' { $t | Should Match 'Without this switch VERSION.json stays' }
+}
