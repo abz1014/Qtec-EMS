@@ -52,7 +52,7 @@ export function savedTotalBlock(doc: EnergyUsageReportDoc): string | null {
   if (doc.sources.length < 2 || doc.sourcesDisjoint) return null;
   return doc.notes.some((n) => n.startsWith('Some sources overlap'))
     ? 'No grand total: some sources include the same meters.'
-    : 'No grand total: this saved run does not record whether its sources overlap.';
+    : 'No total: this older report may count the same energy twice. Generate it again to see a total.';
 }
 
 /** The Period column of a stored run; "—" when its document is not (or cannot be) read. */

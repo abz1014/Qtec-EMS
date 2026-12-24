@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EnergyUsageReportDocSchema } from '@qtech-ems/contracts';
 import { reportCsv } from '@/features/reports/energy-usage/model';
 import { SavedReportsEntry } from './SavedReportsEntry';
+import { savedTotalBlock } from './savedRuns';
+import { energyView } from './view';
 
 // jsdom has no canvas
 vi.mock('@/design/charts', async (orig) => ({
@@ -110,12 +112,19 @@ function expectNoGrandTotal(doc: HTMLElement, reason: RegExp) {
   expect(kpi(doc, 'Total energy').textContent).toMatch(reason);
   expect(doc.querySelector('tfoot')).toBeNull();
   expect(doc.textContent).not.toContain('1,700');
+  expect(doc.querySelector('.rep-notes')!.textContent).toMatch(reason);
   const [byDay, bySource] = within(doc).getAllByRole('table');
   expect(
     within(byDay!)
       .getAllByRole('columnheader')
       .map((h) => h.textContent),
   ).toEqual(['Period', 'Main Incomer (kWh)', 'Feeder One (kWh)', 'Feeder Two (kWh)']);
+  // each column carries its own source's figures
+  expect(
+    within(byDay!)
+      .getAllByRole('cell')
+      .map((c) => c.textContent),
+  ).toEqual(['01 Dec', '900', '500', '300']);
   expect(
     within(bySource!)
       .getAllByRole('cell')
@@ -137,7 +146,103 @@ describe('Saved run: never add a meter and the meters below it', () => {
 
   it('a run of several sources that does not record whether they overlap shows no grand total', async () => {
     const doc = await open(stored([INCOMER, ...FEEDERS]));
-    expectNoGrandTotal(doc, /No grand total: this saved run does not record/);
+    expectNoGrandTotal(
+      doc,
+      /No total: this older report may count the same energy twice\. Generate it again/,
+    );
+  });
+
+  it('incomer and one feeder over two periods: each value on its own, a gap stays a gap, the empty end is dropped', async () => {
+    const run = {
+      ...stored([source('main', 'Main Incomer', 1500), source('f1', 'Feeder One', 200)]),
+      period: {
+        preset: 'custom',
+        label: 'Custom',
+        from: '2026-12-01T00:00:00+05:00',
+        to: '2026-12-04T00:00:00+05:00',
+      },
+      buckets: [
+        { ts: '2026-12-01T00:00:00+05:00', values: [900, null], flags: 0 },
+        { ts: '2026-12-02T00:00:00+05:00', values: [600, 200], flags: 0 },
+        { ts: '2026-12-03T00:00:00+05:00', values: [null, null], flags: 0 },
+      ],
+      cost: { totalPkr: 4321, partial: false, computedAt: '2026-12-02T09:00:00+05:00' },
+    };
+    const doc = await open(run);
+    const byDay = within(doc).getAllByRole('table')[0]!;
+    expect(
+      within(byDay)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Period', 'Main Incomer (kWh)', 'Feeder One (kWh)']);
+    expect(
+      within(byDay)
+        .getAllByRole('cell')
+        .map((c) => c.textContent),
+    ).toEqual(['01 Dec', '900', '-', '02 Dec', '600', '200']);
+    expect(doc.querySelector('tfoot')).toBeNull();
+    expect(kpi(doc, 'Total energy').querySelector('.rep-kv span')!.textContent).toBe('—');
+    expect(kpi(doc, 'Energy cost').querySelector('.rep-kv span')!.textContent).toBe('4,321');
+    expect(doc.querySelector('.rep-notes')!.textContent).toContain(
+      'may count the same energy twice',
+    );
+
+    const parsed = EnergyUsageReportDocSchema.parse(run);
+    const view = energyView(parsed, { state: 'unset' }, null, false, savedTotalBlock(parsed)!);
+    expect(view.chart.kind === 'bar' && view.chart.categories).toEqual(['01 Dec', '02 Dec']);
+    expect(view.chart.kind === 'bar' && view.chart.series).toEqual([
+      { name: 'Main Incomer', data: [900, 600] },
+      { name: 'Feeder One', data: [null, 200] },
+    ]);
+  });
+
+  it('two sources (an incomer and one feeder) are already enough to get no total', async () => {
+    const doc = await open(stored([INCOMER, FEEDERS[0]!]));
+    expect(kpi(doc, 'Total energy').querySelector('.rep-kv span')!.textContent).toBe('—');
+    expect(doc.textContent).not.toContain('1,400');
+  });
+
+  it('the chart of a run with no total holds each source on its own, never their sum', () => {
+    const run = EnergyUsageReportDocSchema.parse(stored([INCOMER, ...FEEDERS]));
+    const view = energyView(run, { state: 'unset' }, null, false, savedTotalBlock(run)!);
+    expect(view.chart.kind === 'bar' && view.chart.series).toEqual([
+      { name: 'Main Incomer', data: [900] },
+      { name: 'Feeder One', data: [500] },
+      { name: 'Feeder Two', data: [300] },
+    ]);
+    expect(view.totalRow).toBeUndefined();
+  });
+
+  it.each([7, 12, 20])(
+    'with %i sources every source has a column, at most 10 to a table',
+    async (n) => {
+      const many = Array.from({ length: n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+      const doc = await open(stored(many));
+      const tables = within(doc)
+        .getAllByRole('table')
+        .filter((t) => t.getAttribute('aria-label')!.includes('Energy Usage table'));
+      expect(tables).toHaveLength(Math.ceil(n / 10));
+      const headings = tables.flatMap((t) => {
+        const [first, ...rest] = within(t)
+          .getAllByRole('columnheader')
+          .map((h) => h.textContent);
+        expect(first).toBe('Period');
+        expect(rest.length).toBeLessThanOrEqual(10);
+        return rest;
+      });
+      expect(headings).toEqual(many.map((s) => `${s.label} (kWh)`));
+    },
+  );
+
+  it('the CSV of a run with no total says why, without moving the columns', () => {
+    const run = EnergyUsageReportDocSchema.parse(stored([INCOMER, ...FEEDERS]));
+    const reason = savedTotalBlock(run)!;
+    const lines = reportCsv(run, reason).split('\r\n');
+    expect(lines).toContain(`Note,${reason}`);
+    const head = lines.findIndex((l) => l.startsWith('period_start,'));
+    expect(lines[head - 1]).toBe('');
+    expect(lines.filter((l) => l.startsWith('Note,'))).toHaveLength(1);
+    expect(reportCsv(run)).not.toContain('Note,');
   });
 
   it('a run whose sources were recorded as not overlapping keeps its total', async () => {

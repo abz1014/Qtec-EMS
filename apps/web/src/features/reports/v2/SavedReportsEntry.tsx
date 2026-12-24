@@ -299,7 +299,10 @@ function RunBody({
         back: { label: 'Back to saved reports', onClick: () => nav('/saved-reports') },
         onCsv: () =>
           energy
-            ? downloadText(reportFileName(energy), reportCsv(energy))
+            ? downloadText(
+                reportFileName(energy),
+                reportCsv(energy, savedTotalBlock(energy) ?? undefined),
+              )
             : downloadText(
                 `${tpl.slug}-${(server?.params.from ?? legacy?.from ?? run.doc.generatedAt).slice(0, 10)}.csv`,
                 toCsv({ header: view.headers, rows: csvRows(view) }),

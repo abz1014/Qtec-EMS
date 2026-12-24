@@ -22,7 +22,7 @@ const run: RunParams = {
 };
 
 /** Two sites; the server answers /energy/average only for a request that names its site (as the real one does). */
-function stub(average: (u: URL) => Response) {
+function stub(average: (u: URL) => Response, { meters = ['d1'] }: { meters?: string[] } = {}) {
   const calls: URL[] = [];
   vi.stubGlobal(
     'fetch',
@@ -48,14 +48,14 @@ function stub(average: (u: URL) => Response) {
               deviceId: null,
               isTotal: false,
             },
-            {
-              id: 'm1',
+            ...meters.map((deviceId, i) => ({
+              id: `m${i + 1}`,
               parentId: 'site',
               kind: 'meter',
-              name: 'M1',
-              deviceId: 'd1',
+              name: `M${i + 1}`,
+              deviceId,
               isTotal: false,
-            },
+            })),
           ],
           unassigned: [],
           retired: [],
@@ -130,6 +130,18 @@ describe('Energy Usage report: the average call (B-1)', () => {
     if (r.state !== 'ready') throw new Error('expected ready');
     expect(r.doc.sources.map((s) => s.id)).toEqual(['site']);
     expect(r.doc.sourcesDisjoint).toBe(true);
+  });
+
+  it('leaves the mark off when two sources read the same meter', async () => {
+    stub(() => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }), {
+      meters: ['d1', 'd1'],
+    });
+    const { result } = render(client(), { ...run, selection: ['m1', 'm2'] });
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const r = result.current;
+    if (r.state !== 'ready') throw new Error('expected ready');
+    expect(r.doc.sources).toHaveLength(2);
+    expect(r.doc.sourcesDisjoint).toBeUndefined();
   });
 
   it('a failed average shows the error with a retry, not a report that says "no data" and not a spinner', async () => {

@@ -39,6 +39,11 @@ export interface ReportView {
   /** Index of a percentage column: the cells stay numbers (CSV) and show through shareText on screen. */
   shareCol?: number;
   sub?: { title: string; headers: string[]; rows: Cell[][] };
+  /**
+   * Set when the table has one column per source: it is then shown as several tables of at most this many source
+   * columns, each with the first column, so that no column is cut off on paper.
+   */
+  columnsPerTable?: number;
   /** Further sub-tables of a server model, shown after `sub`. */
   moreSubs?: { title: string; headers: string[]; rows: Cell[][] }[];
   /** Plain-language data-quality notes (retired meters, gaps); empty when everything is complete. */
@@ -126,6 +131,24 @@ const sumOrNull = (xs: (number | null)[]): number | null => {
   const some = xs.filter((x): x is number => x !== null);
   return some.length ? some.reduce((a, b) => a + b, 0) : null;
 };
+
+/** Source columns that fit one A4 landscape page width with wrapped headings. */
+export const SOURCE_COLUMNS = 10;
+
+/** Splits a table with one column per source into tables of at most `per` source columns (first column repeated). */
+export function splitColumns(
+  headers: string[],
+  rows: Cell[][],
+  per: number | undefined,
+): { headers: string[]; rows: Cell[][] }[] {
+  if (!per || headers.length - 1 <= per) return [{ headers, rows }];
+  const parts: { headers: string[]; rows: Cell[][] }[] = [];
+  for (let from = 1; from < headers.length; from += per) {
+    const pick = <T>(r: T[]) => [r[0]!, ...r.slice(from, from + per)];
+    parts.push({ headers: pick(headers), rows: rows.map(pick) });
+  }
+  return parts;
+}
 
 /**
  * Display model of a saved or generated Energy Usage document. Totals are the energy service's own numbers
@@ -263,6 +286,7 @@ export function energyView(
     ]);
     delete view.shareCol;
     delete view.totalRow;
+    view.columnsPerTable = SOURCE_COLUMNS;
     view.notes = [...view.notes, noTotal];
   }
   if (doc.sources.length > 1)
