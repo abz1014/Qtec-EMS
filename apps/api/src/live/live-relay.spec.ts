@@ -62,6 +62,29 @@ describe('LiveRelayService', () => {
     return { frames, client };
   };
 
+  it('closes every client at shutdown, even when one throws, and accepts no new one', () => {
+    start({ maxClients: 5 });
+    const closed: string[] = [];
+    const client = (name: string, fail = false): LiveClient => ({
+      send: () => true,
+      close: () => {
+        closed.push(name);
+        if (fail) throw new Error('socket already gone');
+      },
+    });
+    relay.subscribe(client('a'));
+    relay.subscribe(client('b', true));
+    relay.subscribe(client('c'));
+
+    relay.onModuleDestroy();
+
+    expect(closed).toEqual(['a', 'b', 'c']);
+    expect(relay.clientCount()).toBe(0);
+    expect(relay.closing()).toBe(true);
+    expect(relay.subscribe(client('late'))).toBe(false);
+    expect(relay.clientCount()).toBe(0);
+  });
+
   it('caches the snapshot with normalized values and serves it to new clients', async () => {
     start();
     await until(() => relay.snapshot().devices.length === 1);
