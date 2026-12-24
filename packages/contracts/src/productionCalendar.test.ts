@@ -408,3 +408,30 @@ describe("first rule and empty days", () => {
     expect(r.shift.end).toBeGreaterThanOrEqual(r.shift.start);
   });
 });
+
+describe("zonedToInstant at a clock change", () => {
+  const iso = (t: number) => new Date(t).toISOString();
+
+  it("moves a skipped wall time forward by the size of the gap", () => {
+    // Cairo, 24 April 2026: 00:00 jumps to 01:00
+    expect(iso(zonedToInstant(2026, 4, 24, 0, "Africa/Cairo"))).toBe(
+      "2026-04-23T22:00:00.000Z",
+    );
+    expect(iso(zonedToInstant(2026, 4, 24, 30, "Africa/Cairo"))).toBe(
+      "2026-04-23T22:30:00.000Z",
+    );
+    // Karachi had summer time in 2009
+    expect(iso(zonedToInstant(2009, 4, 15, 0, "Asia/Karachi"))).toBe(
+      "2009-04-14T19:00:00.000Z",
+    );
+  });
+
+  it("gives the first of a repeated wall time", () => {
+    expect(iso(zonedToInstant(2021, 10, 29, 0, "Asia/Amman"))).toBe(
+      "2021-10-28T21:00:00.000Z",
+    );
+    expect(iso(zonedToInstant(2026, 11, 1, 0, "America/Havana"))).toBe(
+      "2026-11-01T04:00:00.000Z",
+    );
+  });
+});
