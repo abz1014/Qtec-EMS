@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS energy_guard_review (
   reviewed_by    text NOT NULL CHECK (btrim(reviewed_by) <> ''),
   reviewed_at    timestamptz NOT NULL DEFAULT now(),
   note           text NOT NULL CHECK (btrim(note) <> ''),
+  held_at        timestamptz,                  -- when the jump was first held (the held row goes with the recount)
   CHECK ((decision = 'reject') = (rejected_time IS NOT NULL)),
   CHECK ((rejected_time IS NULL) = (rejected_value IS NULL)),
   UNIQUE (tag_id, prev_time, prev_value, cur_time, cur_value)
@@ -557,9 +558,9 @@ BEGIN
   END IF;
 
   INSERT INTO public.energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
-                                          jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by, note)
+                                          jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by, note, held_at)
   SELECT p_tag, t.device_id, p_decision, h.prev_time, h.prev_value, h.cur_time, h.cur_value,
-         h.jump_kwh, h.limit_kw, h.tolerance, p_rejected_time, v_value, p_by, p_note
+         h.jump_kwh, h.limit_kw, h.tolerance, p_rejected_time, v_value, p_by, p_note, h.held_at
     FROM public.tag t WHERE t.id = p_tag
   RETURNING id INTO v_id;
 
