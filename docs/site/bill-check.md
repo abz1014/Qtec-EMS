@@ -27,7 +27,7 @@ Cover the names and account numbers before a copy of a bill is sent to anyone.
 
 ## 2. Rules check (waits for the calculation program)
 
-**This step cannot be run yet.** The bill calculation program is still being built (job B4) and is not merged. Do it when it is. The amount of the power factor penalty also waits until the formula on the client's bill has been confirmed and built.
+**This step cannot be run yet.** The bill calculation program is still being built (job B4) and is not merged. Do it when it is. The amount of the power factor penalty also waits until a real bill shows the rule; until then it says "penalty rule not set", with no amount.
 
 When it is ready:
 
@@ -36,7 +36,7 @@ When it is ready:
 3. Leave taxes and fuel adjustments out. The EMS does not calculate them.
 4. If the client is on the incremental-consumption package (section 1), expect the money lines not to match, and write that on the sheet.
 
-Allowed difference for money lines: **to be confirmed**.
+Allowed difference for money lines: **within 1 rupee per line**, using the bill's own quantities.
 
 This proves the formula without using our meters. If a line is wrong here, correct the rules before looking at the meters.
 
@@ -46,8 +46,8 @@ This proves the formula without using our meters. If a line is wrong here, corre
 
 Check what the installed EMS version can do. In the current version:
 
-- **Bill dates cannot be stored yet.** In Reports, choose "Custom range" and enter the dates yourself. The range is in whole days, Pakistan time, and includes both dates. Whether the meter reading day belongs to the old bill or the new one is **to be confirmed**; write down the dates you used.
-- **A day in a report runs from midnight to midnight** in the current version. Reports are due to move to the 06:00 production day. After that update, check the start time of the report again and write it on the sheet. Cost and MDI periods are cut at midnight, so the report range must cover the same hours as the bill.
+- **Bill dates cannot be stored yet.** In Reports, choose "Custom range" and enter the dates yourself. The range is in whole days, Pakistan time, and includes both dates. The meter reading day belongs to the new bill, starting at midnight, so end the range on the day before the next reading day. Write down the dates you used.
+- **Use "Custom range", not a named period.** A custom range runs from midnight at the start of the first date to midnight at the end of the last date. Named periods such as "Last month" are due to move to the 06:00 production day, so they will not match a bill that is cut at midnight. If the utility read its meter at another time of day, write that time on the sheet: it can explain part of the difference.
 - **Do not judge MDI yet.** The demand calculation from the kWh counters is still being built. Until it is installed, the EMS demand can differ from what the utility records.
 - **With several incomers on one bill**, the Demand / MDI report adds each meter's own peak. That can be higher than what one billing meter records, because the peaks need not happen at the same time.
 - **The cost screens work on calendar months**, not bill dates, and have no power factor penalty line.
@@ -73,9 +73,9 @@ If the bill shows meter readings and a multiplying factor, compare with the fina
 
 A minus sign means the EMS reads lower than the bill.
 
-For monthly kWh and MDI the plan is **about ±3 %**. The exact figure is agreed with the client before the pilot: `[FILL IN: agreed %]`. The allowed difference for peak and off-peak kWh taken separately, for kvarh and for money lines is **to be confirmed**.
+For monthly kWh and MDI the plan is **about ±3 %**. The exact figure is agreed with the client before the pilot: `[FILL IN: agreed %]`. For peak and off-peak kWh taken separately and for kvarh, record the difference, with no pass or fail until the first bill. Money lines are checked in section 2.
 
-Whether a difference exactly on the limit passes is also **to be confirmed**. Until then, write the number down and leave Pass / fail empty.
+The difference is measured against the bill's figure. A difference exactly on the limit passes: exactly 3 % passes.
 
 ### Example (made-up numbers)
 
@@ -121,19 +121,19 @@ One sheet for each bill. Keep the filled copy out of this repository.
 |---|---|---|---|---|---|
 | kWh, total | | | | `[agreed %, about 3]` | |
 | MDI (kW) | | | | record only | no pass or fail until demand from the kWh counters is installed |
-| kWh, peak | | | | to be confirmed | |
-| kWh, off-peak | | | | to be confirmed | |
-| kvarh | | | | to be confirmed | |
+| kWh, peak | | | | record only | no pass or fail until the first bill |
+| kWh, off-peak | | | | record only | no pass or fail until the first bill |
+| kvarh | | | | record only | no pass or fail until the first bill |
 
 **Rules check** (when the calculation program is ready)
 
 | Bill line (PKR) | Bill | Our calculation | Difference | Allowed | Pass / fail |
 |---|---|---|---|---|---|
-| Off-peak energy | | | | to be confirmed | |
-| Peak energy | | | | to be confirmed | |
-| Demand charge | | | | to be confirmed | |
-| Fixed charge, if any | | | | to be confirmed | |
-| Power factor penalty | | | | to be confirmed | |
+| Off-peak energy | | | | within 1 rupee | |
+| Peak energy | | | | within 1 rupee | |
+| Demand charge | | | | within 1 rupee | |
+| Fixed charge, if any | | | | within 1 rupee | |
+| Power factor penalty | | | | within 1 rupee, once the penalty rule is set | |
 
 Reasons found for any difference: `[FILL IN]`
 
