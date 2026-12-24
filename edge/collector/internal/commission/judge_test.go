@@ -793,3 +793,12 @@ func TestPointsWithNoValueAreNamed(t *testing.T) {
 	assert.Empty(t, Judge(full(fullFacts, all())).NoValueLine())
 	assert.Contains(t, md.String(), "all three CTs moved by one phase")
 }
+
+// A value missing in any reading is named, not only in the first.
+func TestPointWithNoValueInALaterReadingIsNamed(t *testing.T) {
+	val := 50.0
+	good := Sample{Outcome: Outcome{Class: ClassOK}, Decoded: &Decoded{Quality: "good", Float: &val}}
+	none := Sample{Outcome: Outcome{Class: ClassOK}, Decoded: &Decoded{Quality: "bad_value"}}
+	r := &Report{Points: []PointResult{{Tag: config.Tag{Key: "freq"}, Samples: []Sample{good, none, good}}}}
+	assert.Equal(t, []string{"freq"}, pointsWithNoValue(r))
+}

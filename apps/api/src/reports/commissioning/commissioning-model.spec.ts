@@ -274,6 +274,23 @@ describe('only a full pass is printed as PASS', () => {
     expect(commissioningModel(passed({ noValue: many })).notes[0]!.length).toBeLessThanOrEqual(500);
   });
 
+  it('prints an exponent serial number of an older file as the number', () => {
+    const id = passed().identity[0]!;
+    const serial = (value: number, valueText: string): unknown =>
+      commissioningModel(passed({ identity: [{ ...id, value, valueText }] })).subTables.find((t) =>
+        t.title.startsWith('Meter identity'),
+      )?.rows[0]?.[2];
+    expect(serial(1234567, '1.234567e+06')).toBe('1234567');
+    expect(serial(1234567, '1234567')).toBe('1234567');
+    expect(serial(5, 'SN-5e2')).toBe('SN-5e2');
+  });
+
+  it('says that a 3-wire meter can never pass', () => {
+    expect(commissioningModel(passed()).notes).toContain(
+      'A 3-wire meter that gives no phase-to-neutral values can never reach PASS.',
+    );
+  });
+
   it('lists the faults that can pass every check', () => {
     expect(commissioningModel(passed()).notes.join(' ')).toContain(
       'all three CTs moved by one phase',

@@ -154,6 +154,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     'Limits applied: voltage within +/-10% of nominal, phases within 2%, frequency 49.5 to 50.5 Hz, per-phase kW not negative on an importing feeder, per-phase PF within about 0.1.',
     'Whether CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
     "These can pass every check, so look for them by hand: all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the phases; a current far above the CT primary; a very small kW; a wiring mode code that is not in the maker's list.",
+    'A 3-wire meter that gives no phase-to-neutral values can never reach PASS.',
     'Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.',
   );
 
@@ -236,7 +237,12 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
       rows: r.identity.map((p) => {
         const row = withScreen(p, [p.read]);
         // A serial number is a name, not a quantity: text, so it gets no thousands separators.
-        if (p.key === 'serial_number' && p.value !== null) row[2] = p.valueText || String(p.value);
+        // An older collector wrote large serial numbers as "1.234567e+06": print the number then.
+        if (p.key === 'serial_number' && p.value !== null)
+          row[2] =
+            p.valueText && !/^-?\d+(\.\d+)?e[+-]?\d+$/i.test(p.valueText)
+              ? p.valueText
+              : String(p.value);
         return row;
       }),
     });

@@ -901,6 +901,9 @@ func TestOutputMayNotBeATemplateOrTheDefaultConfig(t *testing.T) {
 	code, _, errs = b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10",
 		"-template-file", used, "-out", def, "-force")
 	assert.Equal(t, 2, code, errs)
+	// Nor when the run reads another config.
+	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", def, "-force")
+	assert.Equal(t, 2, code, errs)
 	for path, want := range map[string][]byte{used: src, def: cfg} {
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)

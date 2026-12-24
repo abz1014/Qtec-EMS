@@ -322,7 +322,8 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 			return t, fmt.Errorf("device %q: unit_id %d does not fit a unit id", dev.ID, dev.UnitID)
 		}
 		cc = *c
-		t.inUse = []string{abs}
+		// Also the site config in the default place when -config names another.
+		t.inUse = []string{abs, defaultConfigPath(exeDir())}
 		for _, d := range cfg.Devices {
 			t.inUse = append(t.inUse, filepath.Join(cfg.TemplatesDir, d.Template+".yaml"))
 		}
