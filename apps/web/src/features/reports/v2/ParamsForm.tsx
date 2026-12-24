@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { GadgetCard } from '@/design/gadget';
 import { toDateInput } from '@/features/energy/model';
+import { usePeriodCut } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
@@ -60,9 +61,10 @@ export function ParamsForm({
   const { siteId, site } = useActiveSite();
   const hier = useHierarchy(siteId);
   const idx = hier.index;
+  const cut = usePeriodCut();
   const range = useMemo(
-    () => reportRange(form.preset, now, { from: form.from, to: form.to }),
-    [form.preset, form.from, form.to, now],
+    () => reportRange(form.preset, now, { from: form.from, to: form.to }, cut, tpl.id),
+    [form.preset, form.from, form.to, now, cut, tpl.id],
   );
   const total = idx?.root
     ? (idx.children.get(idx.root.id) ?? []).find((n) => n.isTotal)
