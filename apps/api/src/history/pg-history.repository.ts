@@ -382,11 +382,15 @@ export class PgHistoryRepository extends HistoryRepository {
     return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
   }
 
-  /** Read from device_last_good (migration 0026), which the collector keeps: no history search. */
+  /**
+   * Read from device_last_good (migration 0026), which the collector keeps: no history search. A value later than the
+   * database clock (left by a clock that has since been corrected) is ignored, so it cannot hide an outage.
+   */
   async lastGoodReadings(deviceIds: string[]): Promise<LastGoodRecord[]> {
     if (deviceIds.length === 0) return [];
     return this.db.query<LastGoodRecord>(
-      `SELECT device_id, last_good_at AS last_bucket FROM device_last_good WHERE device_id = ANY($1::text[])`,
+      `SELECT device_id, last_good_at AS last_bucket FROM device_last_good
+        WHERE device_id = ANY($1::text[]) AND last_good_at <= now()`,
       [deviceIds],
     );
   }

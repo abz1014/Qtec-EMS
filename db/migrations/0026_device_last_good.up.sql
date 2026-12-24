@@ -4,7 +4,8 @@
 -- stored batch (never back); no trigger on the reading tables, so inserting readings costs nothing extra there.
 -- Filled once here from the last 30 days only (one index probe per tag, bounded so old chunks are not read). A meter
 -- with nothing good in those 30 days gets no row: the screens then say "No data received in the last 30 days".
--- Lock: creating the table locks nothing that readings are written to; the fill only reads.
+-- Lock: the foreign key locks `device` against changes until this file commits (that is, during the fill), so the
+-- collector's config sync waits for it. The reading tables are not locked; the fill only reads them.
 -- PostgreSQL only: SQL Server is frozen at version 15, so there is no db/mssql twin.
 -- Down: drops the table (the values are rebuilt by the next up).
 

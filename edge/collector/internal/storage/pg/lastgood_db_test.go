@@ -56,9 +56,91 @@ func TestWriteKeepsLastGoodReading(t *testing.T) {
 	write(storage.PathLive, row("mtr-10", base.Add(10*time.Minute), 1), row("mtr-11", base.Add(2*time.Minute), 10))
 	want("mtr-10", base.Add(10*time.Minute))
 	want("mtr-11", base.Add(2*time.Minute))
-	// a bucket ahead of the database clock is not taken
-	write(storage.PathLive, row("mtr-10", time.Now().UTC().Add(24*time.Hour).Truncate(time.Minute), 10))
-	want("mtr-10", base.Add(10*time.Minute))
+	// a newer reading that arrives through the outage buffer moves it
+	write(storage.PathBackfill, row("mtr-10", base.Add(20*time.Minute), 10))
+	want("mtr-10", base.Add(20*time.Minute))
+	// neither a counter tag nor a key the meter has no tag for counts
+	other := row("mtr-10", base.Add(30*time.Minute), 10)
+	other.TagKey = "e_act_del"
+	unknown := row("mtr-10", base.Add(31*time.Minute), 10)
+	unknown.TagKey = "no_such_tag"
+	write(storage.PathLive, other, unknown)
+	want("mtr-10", base.Add(20*time.Minute))
+}
+
+// A collector clock ahead of the database clock, and a value left in the future by one.
+func TestWriteLastGoodWithAFastClock(t *testing.T) {
+	s, conn := newStore(t)
+	ctx := context.Background()
+	if err := s.Sync(ctx, spec("mtr-10")); err != nil {
+		t.Fatal(err)
+	}
+	dbMinute := func() (m time.Time) {
+		t.Helper()
+		if err := conn.QueryRow(ctx, `SELECT date_trunc('minute', now())`).Scan(&m); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	stored := func() (at time.Time) {
+		t.Helper()
+		if err := conn.QueryRow(ctx, `SELECT last_good_at FROM device_last_good WHERE device_id = 'mtr-10'`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	ahead := time.Now().UTC().Add(365 * 24 * time.Hour).Truncate(time.Minute)
+
+	// replayed: left out
+	if _, err := s.Write(ctx, aggBatch(ahead, "mtr-10"), storage.PathBackfill); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, conn, `SELECT count(*) FROM device_last_good`); n != 0 {
+		t.Fatalf("a replayed future bucket was stored (%d rows)", n)
+	}
+	// live: stored as the database's current minute
+	before := dbMinute()
+	if _, err := s.Write(ctx, aggBatch(ahead.Add(time.Minute), "mtr-10"), storage.PathLive); err != nil {
+		t.Fatal(err)
+	}
+	if at := stored(); at.Before(before) || at.After(dbMinute()) {
+		t.Fatalf("live future bucket stored as %v, want the database minute %v", at.UTC(), before.UTC())
+	}
+	// a value already in the future is replaced by the next good reading, although that one is older
+	if _, err := conn.Exec(ctx, `UPDATE device_last_good SET last_good_at = now() + INTERVAL '1 year'`); err != nil {
+		t.Fatal(err)
+	}
+	real := time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC)
+	if _, err := s.Write(ctx, aggBatch(real, "mtr-10"), storage.PathLive); err != nil {
+		t.Fatal(err)
+	}
+	if at := stored(); !at.Equal(real) {
+		t.Fatalf("a future value was kept: %v", at.UTC())
+	}
+}
+
+// A lock on device_last_good must not stop the writer: the readings are stored and the extra statement gives up.
+func TestWriteNotBlockedByLockedLastGood(t *testing.T) {
+	s, conn := newStore(t)
+	ctx := context.Background()
+	if err := s.Sync(ctx, spec("mtr-10")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE device_last_good IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	r, err := s.Write(limited, aggBatch(time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC), "mtr-10"), storage.PathLive)
+	if took := time.Since(start); err != nil || r.Aggregates != 2 || took > 20*time.Second {
+		t.Fatalf("write under lock: %+v, %v, took %v", r, err, took)
+	}
 }
 
 // The readings are kept even when the last-good value cannot be written (a database without migration 0026).
