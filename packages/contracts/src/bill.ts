@@ -4,9 +4,14 @@
  *
  * Only utility energy and demand are billed. Money is rounded as the cost calculation rounds it today: each
  * line to 2 decimals after adding its parts, then the total is the rounded sum of the rounded lines.
+ *
+ * Provisional owner answers of 2026-12-24 (questions 3, 8, 9, 10 and 11): an empty charge box is an unused
+ * charge; a sanctioned load change inside a bill splits the demand charge by days, and the minimum % is read
+ * the same way; without both the measured demand is charged; an unknown line leaves no total, except the
+ * unknown penalty.
  */
 
-/** A stretch of the bill under one set of rates. A bill without a rate change has one part. */
+/** A stretch of the bill under one set of rates and one sanctioned load. Usually a bill has one part. */
 export interface BillPart {
   /** Length of the part; lines 3 and 4 are split by the share of the bill's days. */
   days: number;
@@ -18,22 +23,23 @@ export interface BillPart {
   /** PKR. Null = not set; 0 is a real (free) rate. */
   offPeakRatePerKwh: number | null;
   peakRatePerKwh: number | null;
+  /** Null = the tariff has no charge per kW. */
   mdiRatePerKw: number | null;
   /** Null = the tariff has no flat monthly charge. */
   fixedChargePerMonth: number | null;
+  /** The minimum demand applies only where both of these are set. */
+  sanctionedLoadKw: number | null;
+  minimumPercent: number | null;
 }
 
 export interface BillInput {
   /** At least one. */
   parts: readonly BillPart[];
-  /** The minimum demand applies only when both of these are set. */
-  sanctionedLoadKw: number | null;
-  minimumPercent: number | null;
   /** Energy in gaps longer than 7 days: noted, never priced. */
   unpricedGapKwh?: number;
   /** Noted beside the bill, never in the total. */
   generatorKwh?: number;
-  solarKwh?: number;
+  solarExportKwh?: number;
 }
 
 interface LineBase {
@@ -50,15 +56,28 @@ export interface BillEnergyLine extends LineBase {
   ratePerKwh: number | null;
 }
 
-export interface BillDemandLine extends LineBase {
-  id: "demand";
-  measuredKw: number | null;
-  /** Minimum % of the sanctioned load; null when either is not set. */
+export interface BillDemandPart {
+  days: number;
+  /** Minimum % of the part's sanctioned load, to 3 decimals; null when either is not set. */
   minimumKw: number | null;
   billableKw: number | null;
   /** Which of the two was charged; null without a measured MDI. Equal figures count as `measured`. */
   applied: "measured" | "minimum" | null;
   ratePerKw: number | null;
+}
+
+export interface BillDemandLine extends LineBase {
+  id: "demand";
+  /** The single highest MDI of the whole bill. */
+  measuredKw: number | null;
+  /** These four are null when the parts differ; see `split`. */
+  minimumKw: number | null;
+  billableKw: number | null;
+  /** `mixed`: the minimum applied to some parts and the measured MDI to others. */
+  applied: "measured" | "minimum" | "mixed" | null;
+  ratePerKw: number | null;
+  /** One entry per part of the bill, in the order given. */
+  split: BillDemandPart[];
 }
 
 export interface BillFixedLine extends LineBase {
@@ -72,7 +91,7 @@ export interface BillPfLine extends LineBase {
 export type BillLine = BillEnergyLine | BillDemandLine | BillFixedLine | BillPfLine;
 
 export interface BillTotal {
-  label: "Total before taxes and fuel adjustment";
+  label: "Total before penalty, taxes and fuel adjustment";
   /** Null when any line is not known, so that a partial sum never looks like the bill. */
   amountPkr: number | null;
   notKnown: BillLine["id"][];
@@ -81,7 +100,7 @@ export interface BillTotal {
 }
 
 export interface Bill {
-  /** In bill order. The flat charge line is absent when the tariff has none. */
+  /** In bill order. The demand and flat charge lines are absent when the tariff has no such charge. */
   lines: BillLine[];
   total: BillTotal;
   excluded: readonly ["fuel adjustment", "taxes"];
@@ -92,13 +111,40 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** The one value all parts share, else null. */
-const common = (values: (number | null)[]): number | null =>
+const common = <T>(values: (T | null)[]): T | null =>
   values.every((v) => v === values[0]) ? values[0]! : null;
 
+function check(name: string, v: number | null): void {
+  if (v !== null && !(Number.isFinite(v) && v >= 0))
+    throw new RangeError(`${name} must be zero or more, got ${v}`);
+}
+
+/** Refuses negative, non-finite and missing (undefined) figures, as powerFactor.ts does. */
+function checkInput(input: BillInput): void {
+  if (input.parts.length === 0) throw new RangeError("A bill needs at least one part");
+  for (const name of ["unpricedGapKwh", "generatorKwh", "solarExportKwh"] as const)
+    if (input[name] !== undefined) check(name, input[name]);
+  for (const p of input.parts) {
+    if (!(Number.isFinite(p.days) && p.days > 0))
+      throw new RangeError(`days must be more than 0, got ${p.days}`);
+    for (const name of [
+      "offPeakKwh",
+      "peakKwh",
+      "mdiKw",
+      "offPeakRatePerKwh",
+      "peakRatePerKwh",
+      "mdiRatePerKw",
+      "fixedChargePerMonth",
+      "sanctionedLoadKw",
+      "minimumPercent",
+    ] as const)
+      check(name, p[name]);
+  }
+}
+
 export function calculateBill(input: BillInput): Bill {
+  checkInput(input);
   const { parts } = input;
-  if (parts.length === 0 || parts.some((p) => !(p.days > 0)))
-    throw new RangeError("A bill needs at least one part, each longer than 0 days");
   const billDays = parts.reduce((a, p) => a + p.days, 0);
   const notes: string[] = [];
 
@@ -126,42 +172,66 @@ export function calculateBill(input: BillInput): Bill {
     };
   };
 
-  const demandLine = (): BillDemandLine => {
+  const daysWhere = (test: (p: BillPart) => boolean) =>
+    round3(parts.reduce((a, p) => a + (test(p) ? p.days : 0), 0));
+  const days = round3(billDays);
+  /** A charge empty in every part is unused; empty in only some, the bill says so. */
+  const used = (charge: string, rateOf: (p: BillPart) => number | null) => {
+    const set = daysWhere((p) => rateOf(p) !== null);
+    if (set > 0 && set < days)
+      notes.push(`${charge} set for only ${set} of ${days} days; nothing charged for the others`);
+    return set > 0;
+  };
+
+  const demandLine = (): BillDemandLine | null => {
+    if (!used("Charge per kW", (p) => p.mdiRatePerKw)) return null;
     const measured = parts.map((p) => p.mdiKw).filter((v): v is number => v !== null);
     const measuredKw = measured.length ? Math.max(...measured) : null;
-    const { sanctionedLoadKw: load, minimumPercent: percent } = input;
-    const minimumKw = load === null || percent === null ? null : (load * percent) / 100;
-    const applied =
-      measuredKw === null ? null : minimumKw !== null && minimumKw > measuredKw ? "minimum" : "measured";
-    const billableKw = applied === null ? null : applied === "minimum" ? minimumKw : measuredKw;
-    if (minimumKw === null) notes.push("Sanctioned load or minimum % is not set; no minimum demand applied");
-    let amount: number | null = billableKw === null ? null : 0;
-    for (const p of parts)
-      amount =
-        amount === null || p.mdiRatePerKw === null
-          ? null
-          : amount + (billableKw! * p.mdiRatePerKw * p.days) / billDays;
+    const split = parts.map((p): BillDemandPart => {
+      const { sanctionedLoadKw: load, minimumPercent: percent } = p;
+      // rounded before comparing: 64.4 % of 125 kW is otherwise a hair above 80.5
+      const minimumKw = load === null || percent === null ? null : round3((load * percent) / 100);
+      const applied =
+        measuredKw === null ? null : minimumKw !== null && minimumKw > measuredKw ? "minimum" : "measured";
+      const billableKw = applied === null ? null : applied === "minimum" ? minimumKw : measuredKw;
+      return { days: p.days, minimumKw, billableKw, applied, ratePerKw: p.mdiRatePerKw };
+    });
+
+    const unread = daysWhere((p) => p.mdiKw === null);
+    if (measuredKw !== null && unread > 0)
+      notes.push(`No demand readings for ${unread} of ${days} days; the real peak may be higher`);
+    const noMinimum = daysWhere((p) => p.sanctionedLoadKw === null || p.minimumPercent === null);
+    if (noMinimum === days) notes.push("Sanctioned load or minimum % is not set; no minimum demand applied");
+    else if (noMinimum > 0)
+      notes.push(
+        `Sanctioned load or minimum % is not set for ${noMinimum} of ${days} days; no minimum demand applied for those days`,
+      );
+
+    const amount =
+      measuredKw === null
+        ? null
+        : split.reduce((a, s) => a + (s.billableKw! * (s.ratePerKw ?? 0) * s.days) / billDays, 0);
     return {
       id: "demand",
       state: amount === null ? "not_known" : "ok",
       amountPkr: amount === null ? null : round2(amount),
       measuredKw,
-      minimumKw,
-      billableKw,
-      applied,
-      ratePerKw: common(parts.map((p) => p.mdiRatePerKw)),
+      minimumKw: common(split.map((s) => s.minimumKw)),
+      billableKw: common(split.map((s) => s.billableKw)),
+      applied: new Set(split.map((s) => s.applied)).size > 1 ? "mixed" : split[0]!.applied,
+      ratePerKw: common(split.map((s) => s.ratePerKw)),
+      split,
     };
   };
 
   const fixedLine = (): BillFixedLine | null => {
-    if (parts.every((p) => p.fixedChargePerMonth === null)) return null;
+    if (!used("Flat monthly charge", (p) => p.fixedChargePerMonth)) return null;
     // once per bill; a part whose rates have no flat charge adds nothing for its days
     const amount = parts.reduce((a, p) => a + ((p.fixedChargePerMonth ?? 0) * p.days) / billDays, 0);
     return { id: "fixed", state: "ok", amountPkr: round2(amount) };
   };
 
-  const fixed = fixedLine();
-  const lines: BillLine[] = [
+  const energy = [
     energyLine(
       "offpeak",
       (p) => p.offPeakKwh,
@@ -172,26 +242,32 @@ export function calculateBill(input: BillInput): Bill {
       (p) => p.peakKwh,
       (p) => p.peakRatePerKwh,
     ),
-    demandLine(),
+  ];
+  const demand = demandLine();
+  const fixed = fixedLine();
+  if (!demand && !fixed) notes.push("No charge per kW and no flat monthly charge is set");
+  const lines: BillLine[] = [
+    ...energy,
+    ...(demand ? [demand] : []),
     ...(fixed ? [fixed] : []),
     { id: "pfPenalty", state: "rule_not_set", amountPkr: null },
   ];
 
   const notKnown = lines.filter((l) => l.state === "not_known").map((l) => l.id);
   const total: BillTotal = {
-    label: "Total before taxes and fuel adjustment",
+    label: "Total before penalty, taxes and fuel adjustment",
     amountPkr: notKnown.length ? null : round2(lines.reduce((a, l) => a + (l.amountPkr ?? 0), 0)),
     notKnown,
     pfPenaltyNotIncluded: true,
   };
 
   notes.push("Power factor penalty not included: rule not set");
-  const beside = (kwh: number | undefined, text: string) => {
-    if (kwh) notes.push(`${text}: ${round3(kwh)} kWh`);
+  const beside = (kwh: number | undefined, label: string, remark: string) => {
+    if (kwh) notes.push(`${label}: ${round3(kwh)} kWh ${remark}`);
   };
-  beside(input.unpricedGapKwh, "Energy in gaps longer than 7 days, not priced");
-  beside(input.generatorKwh, "Generator energy, not in the total");
-  beside(input.solarKwh, "Solar energy, not in the total");
+  beside(input.unpricedGapKwh, "Unallocated energy", "(not priced)");
+  beside(input.generatorKwh, "Generator energy", "(not in the total)");
+  beside(input.solarExportKwh, "Solar export", "(not in the total)");
 
   return { lines, total, excluded: ["fuel adjustment", "taxes"], notes };
 }
