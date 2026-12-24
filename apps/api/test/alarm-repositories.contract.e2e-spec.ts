@@ -15,6 +15,7 @@ import { PgAppRepositories } from '../src/app-db/pg-app.repositories';
 import { AppConfig } from '../src/config';
 import { createFixture } from './db-fixture';
 import { createMssqlFixture } from './mssql-fixture';
+import { systemRuleUuid } from '../src/alarms/engine-map';
 
 /**
  * Alarm repository contract (B1.6): the same assertions on every engine. PostgreSQL always runs
@@ -659,6 +660,30 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     });
     await instances.setChattering(A.id, true);
     expect((await instances.get(A.id))?.chattering).toBe(true);
+  });
+
+  it('F-12b: the data-gap record is in no count, and its detail can be merged', async () => {
+    const before = await instances.counts('s1', NOW);
+    const gap = (
+      await instances.pickup(
+        pick({
+          deviceId: 'gw-gap',
+          ruleId: systemRuleUuid('sys.line_gap'),
+          kind: 'system',
+          level: '',
+          priority: 'low',
+          detail: { ruleName: 'Data gap', notCounted: true },
+        }),
+      )
+    ).alarm;
+    expect(await instances.counts('s1', NOW)).toEqual(before);
+
+    await instances.setDetail(gap.id, { ruleName: 'Data gap 2', linkedAlarmId: 'x' });
+    expect((await instances.get(gap.id))?.detail).toEqual({
+      ruleName: 'Data gap 2',
+      notCounted: true,
+      linkedAlarmId: 'x',
+    });
   });
 
   it('transitions: append and keyset history (time desc, id desc) with filters', async () => {
