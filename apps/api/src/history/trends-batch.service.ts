@@ -210,7 +210,7 @@ export class TrendsBatchService {
    * A node measured by several incomers (a supply with two transformers, a site with more than one incomer) reads
    * the SUM of them for the additive tags (kW, kvar, kVA, A): an ancestor and its descendants once, retired meters
    * left out (`incomerDeviceIds`). A node with a single direct Total keeps the plain read, and V, PF and Hz are not
-   * additive: they keep the Total-meter read of `resolve`.
+   * additive: they keep the Total-meter read of `resolve` (which, for a site with one incomer, is that incomer).
    */
   private async sumIncomers(
     s: TrendsBatchQuery['series'][number],
@@ -273,6 +273,21 @@ export class TrendsBatchService {
   }
 
   /**
+   * The site's one incomer (owner 2026-12-18): with exactly one, "Site" power factor, voltage and frequency are that
+   * meter's reading. With several there is no single figure for them, so this is null.
+   */
+  private onlyIncomer(
+    site: HierarchyNode,
+    ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
+  ): string | null {
+    const retired = new Set([...ctx.devices].filter(([, d]) => !d.enabled).map(([id]) => id));
+    const ids = incomerDeviceIds([...ctx.nodes.values()], site.id, retired).filter((id) =>
+      ctx.devices.has(id),
+    );
+    return ids.length === 1 ? ids[0]! : null;
+  }
+
+  /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
    * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired
    * meter. Several incomers are summed by `sumIncomers` (additive tags) before this is reached.
@@ -298,7 +313,7 @@ export class TrendsBatchService {
               c.deviceId &&
               ctx.devices.get(c.deviceId)?.enabled === true,
           );
-    const deviceId = meter?.deviceId;
+    const deviceId = meter?.deviceId ?? (node.kind === 'site' ? this.onlyIncomer(node, ctx) : null);
     if (!deviceId) return { error: 'no_total_meter' };
     const dev = ctx.devices.get(deviceId);
     if (!dev) return { error: 'not_found' };

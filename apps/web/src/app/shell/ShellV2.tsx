@@ -92,7 +92,9 @@ export function ShellV2() {
   const pct = health?.pct;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const route = parseV2Route(pathname);
-  const showLib = route !== null && LIBRARY_SPECS[route.tab] !== undefined;
+  // Trends has no side panel (design D): its ready-made and saved trends are in the screen's "Saved" menu.
+  const showLib =
+    route !== null && route.tab !== 'trends' && LIBRARY_SPECS[route.tab] !== undefined;
   const tab = tabOfPath(pathname);
   const kiosk = useKioskParams(route?.tab === 'dashboards' && !!route.folder && !!route.item);
   const exitKiosk = useExitKiosk();
