@@ -1,0 +1,163 @@
+-- 0034_shift_end_recount.up.sql : late data of a shift is counted about 5 minutes after the shift ends
+-- (plan item F-7, owner answer 49 of 2026-12-17). PostgreSQL only; SQL Server stays frozen at version 15.
+--
+-- Why the 15-minute late-data job is not enough: it only notes readings older than the compression window minus a day
+-- (about 6 days), and ems_energy_recent_job only looks 2 hours back. A reading that arrives 2 hours to 6 days late was
+-- counted only by the daily 8-day job, up to a day after the shift. That job and the 15-minute job stay as they are.
+--
+-- No new calculation: a trigger notes those readings in ems_shift_late, and at each shift end ems_shift_recount_job
+-- recounts the noted meters with ems_recompute_energy_range (0020): same ems_compute_energy_tag, same calculation
+-- lock, same rollup refresh, same log ems_recount_log. Only the meter with late data is recounted (answer 54).
+--
+-- Noted here: good, non-empty counter readings that are more than 90 minutes old when they arrive (the 5-minute job
+-- reaches 2 hours back, so anything younger is already counted) and not old enough for ems_late_range.
+--
+-- Shift ends come from the dated calendar app.production_calendar_rule (0023) in the site's time zone, with the same
+-- rules as packages/contracts/src/productionCalendar.ts. A note is taken at the first shift end of its site that is
+-- after its reading, 5 minutes after that end; a note made later than that waits for the next shift end. There is no
+-- run state: a handled note is deleted, so nothing is counted twice and a missed run is caught up.
+--
+-- The queue ems_shift_late is kept by the down file, like ems_late_range (answer 66).
+
+CREATE TABLE IF NOT EXISTS ems_shift_late (
+  id       bigserial PRIMARY KEY,
+  tag_id   integer NOT NULL,                 -- no FK: a note must never block an insert
+  t_from   timestamptz NOT NULL,             -- oldest late row of the insert statement
+  t_to     timestamptz NOT NULL,             -- newest late row of the insert statement
+  noted_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (t_from <= t_to)
+);
+COMMENT ON TABLE ems_shift_late IS
+'Counter readings that arrived 90 minutes to about 6 days late, waiting for the recount at the next shift end (F-7, answer 49). One row per meter tag and insert statement; deleted after the recount. Kept by the down migration.';
+
+-- SECURITY DEFINER so the collector login needs no right on ems_shift_late.
+CREATE FUNCTION ems_note_shift_late() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_after interval;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM new_rows n WHERE n.time < now() - INTERVAL '90 minutes') THEN
+    RETURN NULL;                                   -- the usual case: nothing is late, no catalog look-up
+  END IF;
+  v_after := ems_late_after('counter_reading', INTERVAL '7 days');   -- older than this: ems_late_range has it
+  INSERT INTO public.ems_shift_late (tag_id, t_from, t_to)
+  SELECT n.tag_id, min(n.time), max(n.time)
+    FROM new_rows n
+   WHERE n.quality = 0 AND n.value IS NOT NULL
+     AND n.time < now() - INTERVAL '90 minutes'
+     AND n.time >= now() - v_after
+   GROUP BY n.tag_id;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER ems_note_shift_late AFTER INSERT ON counter_reading
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION ems_note_shift_late();
+
+-- The instant at which the wall clock of p_tz shows p_wall. A time skipped by a clock change moves forward by the gap;
+-- a repeated one gives the first (PostgreSQL alone would give the second).
+CREATE FUNCTION ems_wall_instant(p_wall timestamp, p_tz text) RETURNS timestamptz
+LANGUAGE sql STABLE AS $$
+  SELECT min(t)
+    FROM (VALUES (p_wall AT TIME ZONE p_tz),
+                 ((p_wall AT TIME ZONE p_tz) - INTERVAL '1 hour'),
+                 ((p_wall AT TIME ZONE p_tz) - INTERVAL '30 minutes')) v(t)
+   WHERE t = p_wall AT TIME ZONE p_tz OR t AT TIME ZONE p_tz = p_wall
+$$;
+
+-- The last shift end of a site at or before p_at. A production day with label L starts at the day start of the rule in
+-- force on L; its shifts that would start at or after the next day's start are dropped (the day before a calendar
+-- change is shorter or longer than 24 h). Every start of a day or shift is also the end of the shift before it.
+CREATE FUNCTION ems_last_shift_end(p_site text, p_at timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_tz    text;
+  v_label date;
+  v_day   text;
+  v_next  text;
+  v_shift jsonb;
+  v_end   timestamptz;
+  v_best  timestamptz;
+BEGIN
+  SELECT s.timezone INTO v_tz FROM site s WHERE s.id = p_site;
+  BEGIN
+    PERFORM p_at AT TIME ZONE v_tz;
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_tz := 'Asia/Karachi';                        -- the API's fall-back for an unknown zone name
+  END;
+  FOR i IN REVERSE 2 .. 0 LOOP
+    v_label := (p_at AT TIME ZONE v_tz)::date - i;
+    SELECT r.day_start, r.shifts INTO v_day, v_shift
+      FROM app.production_calendar_rule r
+     WHERE r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label)
+     ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
+    IF NOT FOUND THEN                              -- the built-in default: 06:00, 14:00, 22:00
+      v_day := '06:00';
+      v_shift := '[{"start":"06:00"},{"start":"14:00"},{"start":"22:00"}]';
+    END IF;
+    SELECT r.day_start INTO v_next
+      FROM app.production_calendar_rule r
+     WHERE r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label + 1)
+     ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
+    v_end := ems_wall_instant((v_label + 1) + coalesce(v_next, '06:00')::time, v_tz);
+    SELECT greatest(v_best, max(b.t)) INTO v_best
+      FROM (SELECT ems_wall_instant(v_label + v_day::time
+                     + make_interval(mins => (((extract(epoch FROM (x ->> 'start')::time - v_day::time)::integer / 60)
+                                               + 1440) % 1440)), v_tz) AS t
+              FROM jsonb_array_elements(v_shift) x) b
+     WHERE b.t < v_end AND b.t <= p_at;
+  END LOOP;
+  RETURN v_best;
+END $$;
+
+-- Recounts the noted meters of every site whose last shift end (p_delay or more before p_at) is after their late
+-- readings. One meter at a time through ems_recompute_energy_range, which commits after each day, so the other energy
+-- jobs are never held for long. Must be CALLed outside an explicit transaction block.
+CREATE PROCEDURE ems_shift_recount(p_at timestamptz, p_delay interval DEFAULT INTERVAL '5 minutes')
+LANGUAGE plpgsql AS $$
+DECLARE
+  w      record;
+  v_from timestamptz;
+  v_to   timestamptz;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM ems_shift_late) THEN
+    RETURN;                                        -- the usual case
+  END IF;
+  -- one run at a time (a manual CALL beside the job); released below, or when the session ends after an error
+  IF NOT pg_try_advisory_lock(297650028546) THEN
+    RETURN;
+  END IF;
+  FOR w IN
+    WITH ends AS MATERIALIZED (
+      SELECT s.id AS site_id, ems_last_shift_end(s.id, p_at - p_delay) AS shift_end FROM site s)
+    SELECT l.tag_id, array_agg(l.id) AS ids, min(l.t_from) AS t_from, max(l.t_to) AS t_to
+      FROM ems_shift_late l
+      JOIN tag t ON t.id = l.tag_id
+      JOIN device d ON d.id = t.device_id
+      JOIN ends e ON e.site_id = d.site_id
+     WHERE l.t_from < e.shift_end AND l.noted_at <= e.shift_end + p_delay
+     GROUP BY l.tag_id
+     ORDER BY l.tag_id
+  LOOP
+    -- the same window as ems_late_data_job: from the good reading before the late rows to the one after them
+    v_from := coalesce((SELECT max(c.time) FROM counter_reading c
+                         WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
+                           AND c.time < time_bucket('1 minute', w.t_from)),
+                       time_bucket('1 minute', w.t_from));
+    v_to := coalesce((SELECT min(c.time) FROM counter_reading c
+                       WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
+                         AND c.time > w.t_to), w.t_to) + INTERVAL '1 minute';
+    CALL ems_recompute_energy_range(v_from, v_to, w.tag_id);
+    DELETE FROM ems_shift_late WHERE id = ANY (w.ids);
+    COMMIT;
+  END LOOP;
+  PERFORM pg_advisory_unlock(297650028546);
+END $$;
+
+CREATE PROCEDURE ems_shift_recount_job(job_id integer, config jsonb)
+LANGUAGE plpgsql AS $$
+BEGIN
+  CALL ems_shift_recount(now());
+END $$;
+
+-- every minute: the shift ends come from the calendar, so the job looks; with nothing noted it does nothing
+SELECT add_job('ems_shift_recount_job', INTERVAL '1 minute');

@@ -373,3 +373,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-24 | Answer 49 built (migration 0034): late readings are also counted 5 minutes after each shift end of the dated shift calendar, in the site's time zone; the 15-minute job stays | the 15-minute job only takes readings older than about 6 days, so it did not give this | owner (answer 49, plan item F-7) |
