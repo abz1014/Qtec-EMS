@@ -220,6 +220,8 @@ try {
     }
     Set-Result 'Start and check' 'ok'
     $upgraded = $true
+    $auto = Restore-ServicesStartAutomatic   # answer 65
+    if ($auto) { Set-Result 'Start type' $auto }
 
     # ------------------------------------------------------------------- prune
     if (-not $WhatIfPreference) { Remove-OldPrevious $Root $KeepPrevious $(if ($KeepPrevious -gt 0) { $prevDir }) }
@@ -265,6 +267,9 @@ try {
                 Set-Result 'Rollback' "no database change: old program files restored (API healthy: $ok). Now: $(& $state)"
             } catch {
                 Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Now: $(& $state). $(Get-RestoreSteps $Root $prevDir)"
+                # half-restored program files must not start with the PC (answer 65)
+                foreach ($n in @($script:CollectorService, $script:ApiService)) { try { Stop-ServiceWait $n 90 } catch { Write-Warn "could not stop ${n}: $($_.Exception.Message)" } }
+                Set-Result 'Start type' (Set-ServicesStartByHand)
             }
         } elseif ($moved.Count -gt 0 -and -not $WhatIfPreference) {
             # the new files stay: they are the ones that match the database

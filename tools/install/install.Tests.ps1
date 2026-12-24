@@ -3,6 +3,11 @@
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $WhatIfPreference = $false
 
+# no test may ever change a real service: every start type change in this file goes to these two
+function Set-Service { param($Name, $StartupType) $global:f14bModes += "$Name=$StartupType" }
+function Set-ServiceStartMode([string]$Name, [string]$Mode) { $global:f14bModes += "$Name=$Mode" }
+$global:f14bModes = @()
+
 Describe 'api.env text' {
     It 'writes sorted KEY=VALUE lines with a comment header' {
         $t = ConvertTo-EnvFileText ([ordered]@{ B = '2'; A = '1' }) "line one`nline two"
@@ -1695,6 +1700,7 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
         return [scriptblock]::Create($b.Extent.Text)
     }
     $decide = block '$BackupDir' 'Get-BackupTaskPlan'
+    $lock = block '$taskPlan.UseLogin' 'Protect-BackupFolder'
     $register = block '$taskPlan' "Write-Head 'Nightly backup'"
     $script:root = Join-Path $env:TEMP ("f14b-inst-{0}" -f [guid]::NewGuid())
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:root 'db\scripts'), (Join-Path $script:root 'secrets')
@@ -1717,6 +1723,10 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
     function Read-Host { param($Prompt, [switch]$AsSecureString)
         $s = New-Object Security.SecureString; $global:f14bTyped.ToCharArray() | ForEach-Object { $s.AppendChar($_) }; $s }
     function Get-FolderWriteWarning { param($Path) '' }
+    function Get-BackupFolderProblem { param($Path) $null }
+    function Protect-BackupFolder { param($Path, $ReaderSid) $global:f14bLocked += "$Path|$ReaderSid" }
+    function Get-BackupAccountSid { if ($global:f14bAccountPw) { 'S-1-5-21-1-2-3-1001' } else { '' } }
+    function Show-SecretOnce($Label, $Value) { $global:f14bShown += $Value }
     function Set-Result($Step, $Text) { $global:f14bResults[$Step] = $Text }
     function Set-InstallAcl { param($Path, $Mode) }
     function Set-AdminOwner { param($Path) }
@@ -1732,8 +1742,10 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
         Get-ChildItem -LiteralPath (Join-Path $script:root 'secrets') | Remove-Item -Force
     }
     # one run of the installer's backup part
-    function installRun([hashtable]$o = @{}, [string]$typed = 'Account-Pw-1') {
-        $global:f14bMade = @(); $global:f14bResults = @{}; $global:f14bTyped = $typed
+    function installRun([hashtable]$o = @{}, [string]$typed = '') {
+        $global:f14bMade = @(); $global:f14bResults = @{}; $global:f14bShown = @(); $global:f14bLocked = @()
+        $global:f14bTyped = $(if ($typed) { $typed } elseif ($global:f14bAccountPw) { $global:f14bAccountPw } else { 'x' })
+        $newAccountPw = $null
         $Root = $script:root; $BackupDir = 'D:\bk'; $BackupCopyTo = '\\nas\qtec-ems\s\pc'; $KeepBackups = 14; $BackupTime = '02:00'; $BackupDbUser = 'ems_backup'
         $ResetBackupPassword = $false; $PgHost = '127.0.0.1'; $PgPort = 5432; $DbName = 'ems_site'; $DbUser = 'ems'; $AdminUser = 'postgres'; $adminPw = 'a'
         $q = @{ Psql = 'psql'; HostName = '127.0.0.1'; Port = 5432 }; $probeDb = 'ems_site'; $WhatIfPreference = $false; $SkipDatabase = $false
@@ -1741,6 +1753,7 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
         foreach ($k in $o.Keys) { Set-Variable -Name $k -Value $o[$k] }
         $givenOptions = @($o.Keys)
         . $decide
+        . $lock
         if ($backupLogin) { Save-BackupLogin -Resolved $backupLogin -Query $q -AdminUser $AdminUser -AdminPassword $adminPw -BackupUser $BackupDbUser -SecretFile (Join-Path $Root $script:BackupSecretName) }
         . $register
         $global:f14bNotes = @($backupNotes)
@@ -1757,6 +1770,22 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
         installRun
         $global:f14bMade.Count | Should Be 0
         $global:f14bNotes.Count | Should Be 0
+    }
+    It 'a new account gets a long random password, shown once and typed by nobody (answer 64)' {
+        reset; installRun
+        $global:f14bShown.Count | Should Be 1
+        $global:f14bShown[0].Length | Should Be 32
+        $global:f14bShown[0] | Should Be $global:f14bAccountPw
+        $global:f14bReg.Remove($copy)
+        installRun
+        $global:f14bShown.Count | Should Be 0
+        $global:f14bAccountPw | Should Not BeNullOrEmpty
+    }
+    It 'the backup folder is locked, with read access for the backup account once it exists (answer 66)' {
+        reset; installRun
+        $global:f14bLocked -join ',' | Should Be 'D:\bk|'
+        installRun
+        $global:f14bLocked -join ',' | Should Be 'D:\bk|S-1-5-21-1-2-3-1001'
     }
     It 'a wrong password of an existing account stops the run before anything is registered; the next run works' {
         reset; $global:f14bAccountPw = 'Account-Pw-1'
@@ -1820,7 +1849,7 @@ Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks
         $global:f14bDbPw | Should Be ''
     }
     Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Variable -Scope Global -Name f14bReg, f14bMade, f14bResults, f14bTyped, f14bNotes, f14bDbPw, f14bAccountPw, f14bRoleWhy -ErrorAction SilentlyContinue
+    Remove-Variable -Scope Global -Name f14bReg, f14bMade, f14bResults, f14bTyped, f14bNotes, f14bDbPw, f14bAccountPw, f14bRoleWhy, f14bShown, f14bLocked -ErrorAction SilentlyContinue
 }
 
 Describe 'review B6/B10/B3: login, copy target and folder checks' {
@@ -1873,4 +1902,143 @@ Describe 'review B2: the release carries the documents it points to' {
         $t | Should Match 'Get-BrokenDocLinks \$out'
     }
     Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'owner answer 63: no backup folder, no install' {
+    $base = Join-Path $env:TEMP ("f14b-63-{0}" -f [guid]::NewGuid())
+    $rel = Join-Path $base 'rel'; $root = Join-Path $base 'root'
+    $null = New-Item -ItemType Directory -Force -Path $rel
+    Set-Content -LiteralPath (Join-Path $rel 'VERSION.json') -Value '{"version":"1"}'
+    function preview([string[]]$more) { (& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'install.ps1') -ReleaseDir $rel -InstallRoot $root -DbName x -WhatIf @more 2>&1 | Out-String) -replace '\s+', ' ' }
+    It 'stops before anything, also with -NoBackup or -SkipDatabase' {
+        foreach ($more in @(@(), @('-NoBackup'), @('-SkipDatabase'))) {
+            $o = preview $more
+            $o | Should Match 'a backup folder is required'
+            $o | Should Not Match '=== Folders ==='
+        }
+    }
+    It 'with a folder it goes on' {
+        preview @('-BackupDir', (Join-Path $base 'bk')) | Should Match '=== Folders ==='
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'owner answer 64: the password of a new account' {
+    It 'is long, random and passes the usual Windows rule' {
+        $a = New-AccountPassword; $b = New-AccountPassword
+        $a.Length | Should Be 32
+        ($a -ceq $b) | Should Be $false
+        $a | Should Match '[0-9]'
+        ($a -cmatch '[A-Z]' -and $a -cmatch '[a-z]') | Should Be $true
+    }
+    It 'shown once on the console, it is in no transcript (real child PowerShell)' {
+        $log = Join-Path $env:TEMP ("f14b-once-{0}.log" -f [guid]::NewGuid())
+        $ps = Join-Path $env:TEMP ("f14b-once-{0}.ps1" -f [guid]::NewGuid())
+        Set-Content -LiteralPath $ps -Value @"
+. '$(Join-Path $PSScriptRoot 'lib.ps1')'
+`$null = Start-Transcript -Path '$log'
+Write-Host 'marker-in-log'
+Show-SecretOnce 'Password' 'Zz-Secret-Value-123'
+`$null = Stop-Transcript
+"@
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps | Out-String
+        $out | Should Match 'Zz-Secret-Value-123'
+        $text = Get-Content -LiteralPath $log -Raw
+        $text | Should Match 'marker-in-log'
+        $text | Should Not Match 'Zz-Secret'
+        Remove-Item -LiteralPath $log, $ps -Force
+    }
+    It 'the account is made with a password that never expires, and an existing one is not changed' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw) | Should Match 'New-LocalUser -Name \$name -Password \$Password -PasswordNeverExpires'
+    }
+}
+
+Describe 'owner answer 65: left stopped means start by hand (fake service commands)' {
+    function Get-ServiceStartMode($Name) { "$($global:f14bStart[$Name])" }
+    function Set-ServiceStartMode([string]$Name, [string]$Mode) { $global:f14bStart[$Name] = $Mode }
+    function Stop-ServiceWait { param($Name, $Seconds) }
+    $both = @('QtechEmsApi', 'QtechEmsCollector')
+    It 'a failure that leaves them stopped sets them to manual and says so' {
+        $global:f14bStart = @{ QtechEmsApi = 'Automatic'; QtechEmsCollector = 'Automatic' }
+        $t = Restore-ServicesAfterFailure -WasRunning $both -FilesIntact $false -DatabaseIntact $false -Start { param($n) } -Stop { param($n) }
+        $global:f14bStart['QtechEmsApi'] | Should Be 'Manual'
+        $global:f14bStart['QtechEmsCollector'] | Should Be 'Manual'
+        $t | Should Match 'SET TO START BY HAND: QtechEmsApi, QtechEmsCollector'
+    }
+    It 'a failure that leaves the previous version intact does not change the start type' {
+        function Get-ServiceStatusText($Name) { 'Running' }
+        $global:f14bStart = @{ QtechEmsApi = 'Automatic'; QtechEmsCollector = 'Automatic' }
+        $null = Restore-ServicesAfterFailure -WasRunning $both -FilesIntact $true -DatabaseIntact $true -Start { param($n) } -Stop { param($n) }
+        $global:f14bStart['QtechEmsApi'] | Should Be 'Automatic'
+    }
+    It 'a later successful run sets them back and says so; a preview changes nothing' {
+        $global:f14bStart = @{ QtechEmsApi = 'Manual'; QtechEmsCollector = 'Manual' }
+        $WhatIfPreference = $true
+        try { $null = Restore-ServicesStartAutomatic } finally { $WhatIfPreference = $false }
+        $global:f14bStart['QtechEmsApi'] | Should Be 'Manual'
+        Restore-ServicesStartAutomatic | Should Match 'back to automatic start: QtechEmsApi, QtechEmsCollector'
+        $global:f14bStart['QtechEmsCollector'] | Should Be 'Automatic'
+        Restore-ServicesStartAutomatic | Should Be ''
+    }
+    It 'a service that is not installed is left out, and a refused change is reported' {
+        $global:f14bStart = @{ QtechEmsApi = 'Automatic' }
+        function Set-ServiceStartMode([string]$Name, [string]$Mode) { throw 'access denied' }
+        $t = Set-ServicesStartByHand
+        $t | Should Match 'COULD NOT set to start by hand: QtechEmsApi'
+        $t | Should Not Match 'QtechEmsCollector'
+    }
+    It 'install.ps1 and upgrade.ps1 set them back after success, and the failed way back sets them to manual' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw) | Should Match 'Restore-ServicesStartAutomatic'
+        $u = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw
+        $u | Should Match 'Restore-ServicesStartAutomatic'
+        $u | Should Match 'Set-ServicesStartByHand'
+    }
+    Remove-Variable -Scope Global -Name f14bStart -ErrorAction SilentlyContinue
+}
+
+Describe 'owner answer 66: the backup folder is locked (scratch folders; this account is added so the test can look)' {
+    $base = Join-Path $env:TEMP ("f14b-66-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $base
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    function sids($p) { @((Get-Item -LiteralPath $p).GetAccessControl('Access').GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique) }
+    It 'only SYSTEM, Administrators and the backup account remain, also on a dump that had rights of its own' {
+        $d = Join-Path $base 'bk'; $null = New-Item -ItemType Directory -Force -Path $d
+        $f = Join-Path $d 'ems_site-20260101-020000.dump'; Set-Content -LiteralPath $f -Value x
+        $null = & icacls.exe $d /grant '*S-1-5-32-545:(OI)(CI)M' /Q
+        $null = & icacls.exe $f /grant '*S-1-1-0:F' /Q
+        $script:ExtraTrust = @($me)
+        try { Protect-BackupFolder $d 'S-1-5-19' } finally { $script:ExtraTrust = @() }
+        $want = (@('S-1-5-18', 'S-1-5-19', 'S-1-5-32-544', $me) | Sort-Object) -join ','
+        ((sids $d) -join ',') | Should Be $want
+        ((sids $f) -join ',') | Should Be $want
+        (Get-Item -LiteralPath $d).GetAccessControl('Access').AreAccessRulesProtected | Should Be $true
+        $reader = (Get-Item -LiteralPath $f).GetAccessControl('Access').GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-19' }
+        "$($reader.FileSystemRights)" | Should Match 'ReadAndExecute'
+        "$($reader.FileSystemRights)" | Should Not Match 'Write|Modify|Delete|FullControl'
+    }
+    It 'a missing folder is created locked, and a preview changes nothing' {
+        $d = Join-Path $base 'new\deep'
+        $WhatIfPreference = $true
+        try { Protect-BackupFolder $d '' } finally { $WhatIfPreference = $false }
+        Test-Path -LiteralPath $d | Should Be $false
+        $script:ExtraTrust = @($me)
+        try { Protect-BackupFolder $d '' } finally { $script:ExtraTrust = @() }
+        ((sids $d) -join ',') | Should Be ((@('S-1-5-18', 'S-1-5-32-544', $me) | Sort-Object) -join ',')
+    }
+    It 'refuses a folder with other files, a whole drive, a share and a drive without such rights' {
+        function Get-DriveKind($r) { @{ 'Z:\' = 'Network' }[$r] }
+        function Get-DriveFormat($r) { $(if ($r -eq 'F:\') { 'FAT32' } else { 'NTFS' }) }
+        $d = Join-Path $base 'mixed'; $null = New-Item -ItemType Directory -Force -Path $d
+        Set-Content -LiteralPath (Join-Path $d 'ems_site-20260101-020000.dump') -Value x
+        Set-Content -LiteralPath (Join-Path $d 'ems_site-20260101-020000.dump.sha256') -Value x
+        Get-BackupFolderProblem $d | Should Be $null
+        Set-Content -LiteralPath (Join-Path $d 'payroll.xlsx') -Value x
+        Get-BackupFolderProblem $d | Should Match 'payroll\.xlsx'
+        Get-BackupFolderProblem 'D:\' | Should Match 'whole drive'
+        Get-BackupFolderProblem '\\nas\share\bk' | Should Match 'local drive'
+        Get-BackupFolderProblem 'Z:\bk' | Should Match 'network drive'
+        Get-BackupFolderProblem 'F:\bk' | Should Match 'FAT32'
+    }
+    # this account is in the lists above, so it can remove what it made
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }

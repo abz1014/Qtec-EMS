@@ -1050,6 +1050,42 @@ function Remove-OldPrevious([string]$Root, [int]$Keep, [string]$Protect) {
     }
 }
 
+# ------------------------------------------------- start type after a failure (answer 65)
+# The only place that changes how a service starts.
+function Set-ServiceStartMode([string]$Name, [ValidateSet('Manual', 'Automatic')][string]$Mode) { Set-Service -Name $Name -StartupType $Mode }
+
+# 'Automatic', 'Manual', 'Disabled'; '' when the service is not installed.
+function Get-ServiceStartMode([string]$Name) {
+    $s = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $s) { return '' }
+    return "$($s.StartType)"
+}
+
+# After services are left stopped on purpose: none of the EMS services may start with the PC. Returns the sentence.
+function Set-ServicesStartByHand {
+    $done = @(); $bad = @()
+    foreach ($n in @($script:ApiService, $script:CollectorService)) {
+        if (-not (Get-ServiceStartMode $n)) { continue }
+        try { Set-ServiceStartMode $n 'Manual'; $done += $n } catch { $bad += "$n ($($_.Exception.Message))" }
+    }
+    $text = ''
+    if ($done.Count) { $text = "SET TO START BY HAND: $($done -join ', '). A restart of the PC does not start them. A later successful install or upgrade sets them back to automatic; if you repair it yourself: Set-Service <name> -StartupType Automatic." }
+    if ($bad.Count) { $text += " COULD NOT set to start by hand: $($bad -join ', '). Do not restart the PC before the fault is fixed." }
+    return $text.Trim()
+}
+
+# After a successful run: services an earlier failure set to start by hand start automatically again.
+function Restore-ServicesStartAutomatic {
+    $done = @()
+    foreach ($n in @($script:ApiService, $script:CollectorService)) {
+        if ((Get-ServiceStartMode $n) -ne 'Manual') { continue }
+        Invoke-Act "set service $n back to start automatically" { Set-ServiceStartMode $n 'Automatic' }
+        $done += $n
+    }
+    if ($done.Count) { return "back to automatic start: $($done -join ', ')" }
+    return ''
+}
+
 # ------------------------------------------------- failed install (answer H2)
 # The schema as "version/dirty" ("0/false": no migration yet), or $null when it cannot be read.
 function Get-SchemaState {
@@ -1120,7 +1156,7 @@ function Restore-ServicesAfterFailure {
     $text = "SERVICES LEFT STOPPED on purpose: $why. An older program on a newer database is worse than being down.`n" +
         "    What to do: 1) fix the error shown above; 2) run install\install.ps1 of the NEW release again (with -BackupDir <folder>): it finishes the work and starts the services.`n" +
         "    Or go back: restore the database backup (docs\backup-restore.md, 'Restoring after a failed install'), put the old program files back, then start the services.$bk`n" +
-        "    The services start automatically when the PC restarts: do not restart it before this is fixed."
+        "    $(Set-ServicesStartByHand)"
     if ($notStopped.Count) { $text += "`n    COULD NOT stop: $($notStopped -join ', '). Stop them by hand with Stop-Service." }
     return $text
 }
@@ -1224,6 +1260,19 @@ function Get-BackupTaskPlan {
     return [pscustomobject]$plan
 }
 
+# A password for a new backup account: long, random, and with upper case, lower case and digits (Windows policy).
+function New-AccountPassword {
+    do { $p = New-RandomPassword 32 } until ($p -cmatch '[A-Z]' -and $p -cmatch '[a-z]' -and $p -match '[0-9]')
+    return $p
+}
+
+# Shown once, on the console only: written past PowerShell, so it is in no transcript, log or file.
+function Show-SecretOnce([string]$Label, [string]$Value) {
+    [Console]::WriteLine('')
+    [Console]::WriteLine("  $Label (shown ONCE, not stored or logged): $Value")
+    [Console]::WriteLine('')
+}
+
 # Is this the password of a local account? (Task Scheduler would only refuse it after the dump task is registered.)
 function Test-LocalAccountPassword {
     param([pscredential]$Credential)
@@ -1265,6 +1314,56 @@ function Get-CopyTargetProblem([string]$CopyTo) {
     return "-BackupCopyTo $CopyTo must be \\server\share or a folder on a fixed local drive (such as E:\ems). Nothing was changed."
 }
 
+# test seam: 'NTFS', 'ReFS', 'FAT32', 'exFAT', ...
+function Get-DriveFormat([string]$DriveRoot) { return "$((New-Object IO.DriveInfo($DriveRoot)).DriveFormat)" }
+
+# Can this folder be locked without harm? Returns $null when it can, else why not. Looked at before anything is
+# changed. Locking takes everyone else's access away, so the folder may hold nothing but backups.
+function Get-BackupFolderProblem([string]$Path) {
+    $no = "the backup folder $Path cannot be used:"
+    if ($Path -notmatch '^[A-Za-z]:\\') { return "$no it must be a folder on a local drive (the installer cannot lock a share). Use -BackupCopyTo for the NAS. Nothing was changed." }
+    $drive = $Path.Substring(0, 3)
+    if ($Path.TrimEnd('\').Length -le 2) { return "$no it is a whole drive. Give a folder such as ${drive}Backups\ems. Nothing was changed." }
+    if ((Get-DriveKind $drive) -eq 'Network') { return "$no $drive is a network drive. Use a local folder, and -BackupCopyTo for the NAS. Nothing was changed." }
+    $format = Get-DriveFormat $drive
+    if ($format -notin 'NTFS', 'ReFS') { return "$no drive $drive is $format, which cannot restrict who reads a folder. Use an NTFS or ReFS drive. Nothing was changed." }
+    if (Test-Path -LiteralPath $Path) {
+        $other = @(Get-ChildItem -LiteralPath $Path -Force | Where-Object { $_.PSIsContainer -or $_.Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*-\d{8}-\d{6}\.dump(\.sha256)?(\.part)?$' })
+        if ($other.Count) { return "$no it holds other things than EMS backups ($(($other | Select-Object -First 3 | ForEach-Object { $_.Name }) -join ', ')). Locking it would take other users' access to them away. Give an empty folder, or move them out. Nothing was changed." }
+    }
+    return $null
+}
+
+# Answer 66: only SYSTEM, Administrators and the backup account ($ReaderSid, read only) can read the folder and the
+# dumps in it. Rights added by hand are removed. The folder is created when it is missing.
+function Protect-BackupFolder([string]$Path, [string]$ReaderSid) {
+    Invoke-Act "lock the backup folder $Path (only SYSTEM, Administrators$(if ($ReaderSid) { ' and the backup account' }) can read it)" {
+        if (-not (Test-Path -LiteralPath $Path)) { $null = [IO.Directory]::CreateDirectory($Path) }
+        $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        $none = [Security.AccessControl.PropagationFlags]::None
+        $sec = New-Object Security.AccessControl.DirectorySecurity
+        $sec.SetAccessRuleProtection($true, $false)
+        foreach ($sid in @($script:SidSystem, $script:SidAdmins) + @($script:ExtraTrust)) {
+            $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inh, $none, 'Allow')))
+        }
+        if ($ReaderSid) { $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($ReaderSid)), 'ReadAndExecute', $inh, $none, 'Allow'))) }
+        (Get-Item -LiteralPath $Path -Force).SetAccessControl($sec)
+        Set-AdminOwner $Path
+        # dumps already there keep rights of their own unless they are reset to the folder's
+        foreach ($f in Get-ChildItem -LiteralPath $Path -Force -File) {
+            $null = Invoke-Native 'icacls.exe' @($f.FullName, '/reset', '/Q') -Fail
+            Set-AdminOwner $f.FullName
+        }
+    }
+}
+
+# The SID of the local backup account, '' when there is none.
+function Get-BackupAccountSid {
+    $u = Get-LocalUser -Name $script:BackupAccount -ErrorAction SilentlyContinue
+    if ($u) { return "$($u.SID.Value)" }
+    return ''
+}
+
 # Who besides SYSTEM and Administrators can change what is in a backup folder. Returns '' when nobody can, else the
 # warning. The installer does not lock the folder. A folder that does not exist yet is judged by the one above it.
 function Get-FolderWriteWarning([string]$Path) {
@@ -1280,7 +1379,7 @@ function Get-FolderWriteWarning([string]$Path) {
         if (([int]$r.FileSystemRights -band $rights) -ne 0) { $who += ConvertTo-AccountName $r.IdentityReference.Value }
     }
     if ($who.Count -eq 0) { return '' }
-    return "WARNING: $Path can be changed by: $(($who | Select-Object -Unique) -join ', '). Anyone who can write there can delete a backup, or replace a dump together with its .sha256 file, and a restore runs the dump as the database superuser. The installer does not lock the folder: restrict it by hand."
+    return "WARNING: $Path can be changed by: $(($who | Select-Object -Unique) -join ', '). Anyone who can write there can delete a backup, or replace a dump together with its .sha256 file, and a restore runs the dump as the database superuser. install.ps1 locks the folder it sets up; this one is not locked: restrict it by hand."
 }
 
 # ------------------------------------------------- documents of a release

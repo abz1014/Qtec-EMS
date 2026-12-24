@@ -77,13 +77,15 @@
 .PARAMETER ApiSettings
   Extra API settings as a hashtable, written to config\api.env, for example @{ API_PORT = '3001' }.
 .PARAMETER BackupDir
-  Backup folder. A dump is written here before anything changes when the database already holds data (required then,
+  Backup folder (required, on a local NTFS or ReFS drive). The installer locks it: only SYSTEM, Administrators and
+  the backup account can read it. A dump is written here before anything changes when the database already holds data (required then,
   unless -NoBackup). It is also where the nightly backup task, registered by this installer, writes (a task that
   already exists is left as it is).
 .PARAMETER BackupCopyTo
   Second place for the nightly backup (a share such as \\nas\qtec-ems\<site>\<server>, or a second disk). The folder
-  must exist. On a domain PC give the computer account write access on the share; on a workgroup PC the installer
-  asks for a password for the local account svc-qtec-backup, which does the copy (see docs\backup-restore.md).
+  must exist. On a domain PC give the computer account write access on the share; on a workgroup PC the local account
+  svc-qtec-backup does the copy: a new account gets a random password that is shown once on screen; for an existing
+  one the installer asks for its password (see docs\backup-restore.md).
 .PARAMETER BackupTime
   When the nightly backup runs (HH:mm). Default: 02:00.
 .PARAMETER BackupDbUser
@@ -91,9 +93,11 @@
 .PARAMETER ResetBackupPassword
   Allow a NEW password for a backup login that already exists but has no working stored password.
 .PARAMETER NoBackup
-  You have your own, checked backup: do not take one. (A different release is better installed with upgrade.ps1.)
+  You have your own, checked backup: no backup is taken before this run changes the database. -BackupDir is still
+  required and the nightly backup is still set up. (A different release is better installed with upgrade.ps1.)
 .PARAMETER SkipDatabase
-  Do not touch the database (files and services only).
+  Do not touch the database (files and services only). -BackupDir is still required, but no backup login or task is
+  set up and no folder is locked.
 .PARAMETER SkipServices
   Do not register or start services (files, config and database only).
 .PARAMETER NoStart
@@ -144,7 +148,7 @@ $transcriptOn = $false
 $adminPw = $null; $dbPw = $null
 # what answer H2 needs to know when a run fails
 $run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false }
-$taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @()
+$taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @(); $newAccountPw = $null
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
 $givenOptions = @($PSBoundParameters.Keys)   # which options were typed (the others are defaults)
@@ -167,10 +171,17 @@ try {
     # answer 164: read-only check, before any folder, file, service or database is touched
     $conflict = Get-VersionConflict $Root (Get-ReleaseInfo $ReleaseDir).version
     if ($conflict) { throw $conflict }
-    if ($BackupCopyTo -and -not $BackupDir) { throw '-BackupCopyTo needs -BackupDir (the local backup folder)' }
+    # answer 63: no backup folder, no install. It holds with -NoBackup and -SkipDatabase too.
+    if (-not $BackupDir) { throw 'a backup folder is required: pass -BackupDir <folder> (also with -NoBackup or -SkipDatabase). Nothing was changed.' }
     if ($BackupDir) { $BackupDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BackupDir) }   # the task needs a full path
     if ($BackupDbUser -eq $DbUser) { throw '-BackupDbUser must not be the application login: the backup login is read-only' }
     if ($BackupCopyTo) { $p = Get-CopyTargetProblem $BackupCopyTo; if ($p) { throw $p } }
+    if (-not $SkipDatabase) {
+        # answer 66: both local backup folders get locked, so both must be lockable without harm
+        foreach ($f in @($BackupDir, $(if ($BackupCopyTo -and -not $BackupCopyTo.StartsWith('\\')) { $BackupCopyTo }))) {
+            if ($f) { $p = Get-BackupFolderProblem $f; if ($p) { throw $p } }
+        }
+    }
     if ($ResetBackupPassword -and (-not $BackupDir -or $SkipDatabase)) { throw '-ResetBackupPassword needs -BackupDir and the database (not -SkipDatabase). Nothing was changed.' }
     $run.WasRunning = @(foreach ($n in @($script:ApiService, $script:CollectorService)) {
         $s = Get-Service -Name $n -ErrorAction SilentlyContinue
@@ -307,30 +318,43 @@ try {
                     -Probe { param($pw) $null = Invoke-PsqlSql @q -User $BackupDbUser -Db $probeDb -Password $pw -Sql 'SELECT 1;' }
             }
             if ($taskPlan.RegisterCopy -and -not $WhatIfPreference) {
-                $have = [bool](Get-LocalUser -Name $script:BackupAccount -ErrorAction SilentlyContinue)
-                $p1 = Read-Host -Prompt "Password of the local account $($script:BackupAccount) $(if ($have) { '(it exists)' } else { '(choose one)' }) (hidden)" -AsSecureString
-                if ($p1.Length -eq 0) { throw 'an empty password is not accepted' }
-                $copyCred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$($script:BackupAccount)", $p1)
-                if (-not $have) {
-                    $p2 = Read-Host -Prompt 'The same password again (hidden)' -AsSecureString
-                    $again = New-Object Management.Automation.PSCredential('x', $p2)
-                    if ($copyCred.GetNetworkCredential().Password -cne $again.GetNetworkCredential().Password) { throw 'the two passwords differ; nothing was changed' }
-                } elseif (-not (Test-LocalAccountPassword $copyCred)) {
-                    throw "that is not the password of the local account $($script:BackupAccount). Nothing was changed."
+                if ([bool](Get-LocalUser -Name $script:BackupAccount -ErrorAction SilentlyContinue)) {
+                    # an existing account stays as it is: only its password is asked for, and checked
+                    $p1 = Read-Host -Prompt "Password of the local account $($script:BackupAccount) (it exists) (hidden)" -AsSecureString
+                    if ($p1.Length -eq 0) { throw 'an empty password is not accepted' }
+                    $copyCred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$($script:BackupAccount)", $p1)
+                    if (-not (Test-LocalAccountPassword $copyCred)) { throw "that is not the password of the local account $($script:BackupAccount). Nothing was changed." }
+                } else {
+                    # answer 64: a new account gets a long random password, shown once after the account is made
+                    $newAccountPw = New-AccountPassword
+                    $p1 = New-Object Security.SecureString
+                    $newAccountPw.ToCharArray() | ForEach-Object { $p1.AppendChar($_) }
+                    $copyCred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$($script:BackupAccount)", $p1)
                 }
             }
+        }
+
+        # answer 66: lock the folders before the first dump is written into them
+        if ($taskPlan.UseLogin) {
+            $reader = if ($copyPlan.Mode -eq 'Account' -or (Get-ScheduledTask -TaskName "$($script:BackupTask)-Copy" -ErrorAction SilentlyContinue)) { Get-BackupAccountSid } else { '' }
+            foreach ($f in @($BackupDir, $taskPlan.Dir, $(if ($copyPlan.Mode -eq 'Direct') { $BackupCopyTo })) | Where-Object { $_ } | Select-Object -Unique) {
+                $p = Get-BackupFolderProblem $f
+                if ($p) { $backupNotes += "NOT LOCKED: $p" } else { Protect-BackupFolder $f $reader }
+            }
+        } else {
+            $backupNotes += 'the backup folder was NOT locked: the existing backup task is not one of this install and could lose its access.'
         }
 
         # An existing database with data: stop the services and take the D-2 backup BEFORE anything changes.
         $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
         if ($hasData) {
             Write-Info "database $DbName already holds data"
-            if (-not $BackupDir -and -not $NoBackup) { throw "database $DbName already holds data: pass -BackupDir <folder> for the backup taken first (or -NoBackup if you have your own checked backup). For a new release use upgrade.ps1." }
             # read before anything is stopped: a dirty or unreadable database is refused
             $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw)
             if ($p) { throw $p }
             Stop-EmsServices
-            if ($BackupDir) {
+            if ($NoBackup) { Write-Warn '-NoBackup: no backup is taken before this run changes the database' }
+            else {
                 Invoke-Act "back up $DbName into $BackupDir before changing anything (db\scripts\backup.ps1)" {
                     $env:PGPASSWORD = $adminPw
                     try {
@@ -463,6 +487,8 @@ GRANT ems_app_rw TO $uq;
     # ----------------------------------------------------------------- Services
     if ($SkipServices) {
         Set-Result 'Services' 'skipped (-SkipServices)'
+        $byHand = @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ((Get-ServiceStartMode $n) -eq 'Manual') { $n } })
+        if ($byHand.Count) { Set-Result 'Start type' "still set to start by hand: $($byHand -join ', ') (a run without -SkipServices sets them back)" }
     } else {
         Write-Head 'Services'
         if (-not $WhatIfPreference -and -not (Test-Path $secretFile)) { throw "$secretFile is missing: run without -SkipDatabase first or create it" }
@@ -492,13 +518,22 @@ GRANT ems_app_rw TO $uq;
             }
         }
         Set-Result 'Services' 'ok'
+        $auto = Restore-ServicesStartAutomatic   # answer 65: an earlier failed run may have set them to start by hand
+        if ($auto) { Set-Result 'Start type' $auto }
     }
 
     # ----------------------------------------------------------- Nightly backup
     if ($taskPlan) {
         Write-Head 'Nightly backup'
         if ($taskPlan.RegisterDump -or $taskPlan.RegisterCopy) {
-            if ($taskPlan.RegisterCopy) { Initialize-BackupAccount -Password $(if ($copyCred) { $copyCred.Password }) -BackupDir $taskPlan.Dir }
+            if ($taskPlan.RegisterCopy) {
+                Initialize-BackupAccount -Password $(if ($copyCred) { $copyCred.Password }) -BackupDir $taskPlan.Dir
+                if ($newAccountPw) {
+                    Show-SecretOnce "Password of the new account $($script:BackupAccount)" $newAccountPw
+                    $null = Read-Host -Prompt 'Put it in your password safe now (you need it to store the NAS login), then press Enter' -AsSecureString
+                    $newAccountPw = $null
+                }
+            }
             $what = @(); if ($taskPlan.RegisterDump) { $what += $script:BackupTask }; if ($taskPlan.RegisterCopy) { $what += "$($script:BackupTask)-Copy" }
             Invoke-Act "register $($what -join ' and ') (daily, dump at $($taskPlan.Time)) for $($taskPlan.Dir)" {
                 $t = @{ Dsn = (Get-DbUrl $BackupDbUser $PgHost $PgPort $DbName); Dir = $taskPlan.Dir; Keep = $KeepBackups; Time = $taskPlan.Time
@@ -517,8 +552,6 @@ GRANT ems_app_rw TO $uq;
             if ($f) { $w = Get-FolderWriteWarning $f; if ($w) { $backupNotes += $w } }
         }
         Set-Result 'Nightly backup' $(if (@($taskPlan.Notes).Count) { 'NOT AS ASKED: read the lines below' } else { 'ok (test it once: docs\backup-restore.md)' })
-    } elseif (-not $BackupDir -and -not $SkipDatabase) {
-        Write-Warn 'no -BackupDir: this run did not schedule a nightly backup'
     }
 } catch {
     Write-Host "  ERROR: $($_.Exception.Message)" -ForegroundColor Red
