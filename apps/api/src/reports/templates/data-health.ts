@@ -6,7 +6,7 @@ import {
   snapshotForWindow,
   modelShell,
   numText,
-  reportWindow,
+  reportWindowFor,
   siteDateTimeText,
   type AvailabilityRow,
   type ReportDataPorts,
@@ -37,7 +37,7 @@ async function build(
   requester?: ReportRequester,
 ): Promise<ReportModel> {
   const now = ports.now();
-  const w = reportWindow(params, now);
+  const w = await reportWindowFor(ports, params, now, signal);
   const snap = snapshotForWindow(
     await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
     w.from,
