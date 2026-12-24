@@ -56,12 +56,11 @@ const GENERIC_INCOMPLETE = 'Energy data is incomplete for part of the period';
 const NAMING = [PARTIAL_PREFIX, 'Unmetered / losses:'];
 
 /** The full note of a configured answer, and its short form for the card. */
-export function costNote(warnings: readonly string[], extra?: string) {
+export function costNote(warnings: readonly string[], extra: readonly string[] = []) {
   const named = warnings.some((w) => w.startsWith(PARTIAL_PREFIX));
-  const sentences = [
-    ...warnings.filter((w) => !(named && w === GENERIC_INCOMPLETE)),
-    ...(extra ? [extra] : []),
-  ].map((w) => (w.endsWith('.') ? w : `${w}.`));
+  const sentences = [...warnings.filter((w) => !(named && w === GENERIC_INCOMPLETE)), ...extra].map(
+    (w) => (w.endsWith('.') ? w : `${w}.`),
+  );
   return {
     full: sentences.join(' '),
     short: sentences
@@ -118,7 +117,7 @@ function Wrapped({
   children,
 }: {
   cost: CostResponse;
-  extra?: string;
+  extra?: readonly string[];
   children: React.ReactNode;
 }) {
   if (!cost.configured)
@@ -324,10 +323,18 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
 
   // useQueries returns a new array every render: key the per-area energy by value so the memos below hold.
   const energiesKey = JSON.stringify(
-    parts.map((p) => (p.data ? [energyCost(p.data.totals), !!p.data.incomplete] : null)),
+    parts.map((p) =>
+      p.data
+        ? [
+            energyCost(p.data.totals),
+            !!p.data.incomplete,
+            p.data.warnings.some((w) => w.startsWith(PARTIAL_PREFIX)),
+          ]
+        : null,
+    ),
   );
   const energies = useMemo(
-    () => JSON.parse(energiesKey) as Array<[number | null, boolean] | null>,
+    () => JSON.parse(energiesKey) as Array<[number | null, boolean, boolean] | null>,
     [energiesKey],
   );
 
@@ -338,7 +345,14 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
       const site = sampleTotals(period);
       const siteEnergy = energyCost(site);
       if (siteEnergy === null)
-        return { rows: [], overBy: null, coverage: null, lossHidden: false, incompleteNames: [] };
+        return {
+          rows: [],
+          overBy: null,
+          coverage: null,
+          lossHidden: false,
+          incompleteNames: [],
+          emptyNames: [],
+        };
       const names = areas.length ? areas.map((a) => a.name) : ['Area 1', 'Area 2', 'Area 3'];
       return areaRows(
         names.slice(0, SAMPLE_AREA_SHARES.length).map((name, i) => ({
@@ -360,6 +374,12 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     );
   }, [total.data, areas, energies, period]);
 
+  // areas whose cost is built on some missing data but still counts for the loss (95 to 99 %): marked (answer 200)
+  const partialKey = JSON.stringify(
+    areas.flatMap((a, i) => (energies[i]?.[2] && !energies[i]?.[1] ? [a.name] : [])),
+  );
+  const partialNames = useMemo(() => JSON.parse(partialKey) as string[], [partialKey]);
+
   const csv = useMemo(
     () =>
       model && total.data
@@ -367,16 +387,22 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
             ...csvMeta(total.data.configured, ['Area', 'PKR'], 'energy-cost-by-area'),
             rows: [
               ...model.rows.map((r) => [
-                model.incompleteNames.includes(r.name) ? `${r.name} (incomplete data)` : r.name,
+                model.incompleteNames.includes(r.name)
+                  ? `${r.name} (incomplete data)`
+                  : partialNames.includes(r.name)
+                    ? `${r.name} (partial data)`
+                    : r.name,
                 Math.round(r.value),
               ]),
+              // an area with no cost at all has no bar: its row is here, empty
+              ...model.emptyNames.map((n) => [`${n} (incomplete data)`, null]),
               ...(model.lossHidden
                 ? [['Unmetered / losses: not available, incomplete data', null]]
                 : []),
             ],
           }
         : null,
-    [model, total.data],
+    [model, total.data, partialNames],
   );
   usePublishCsv(doc.id, preset, csv);
 
@@ -405,12 +431,11 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     model.lossHidden
       ? `Unmetered / losses: not available, incomplete data${covText ? ` (${covText})` : ''}.`
       : undefined,
-  ]
-    .filter(Boolean)
-    .join(' ');
+    partialNames.length > 0 ? `Partial data in: ${partialNames.join(', ')}.` : undefined,
+  ].filter((x): x is string => !!x);
   const clearance = noteClearance(total.data);
   return (
-    <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
+    <Wrapped cost={total.data} extra={over}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="hbar"

@@ -195,6 +195,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       incomer: inc,
       children: top.data.summary.childrenKwh,
       childrenEstimated: top.data.summary.childrenEstimatedKwh ?? null,
+      incomerEstimated: top.data.summary.incomerEstimatedKwh ?? null,
       loss: top.data.summary.residualKwh,
       name: top.data.incomer?.name ?? 'Incomer',
       coverage: top.data.coverage ?? null,
@@ -323,12 +324,21 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>{table.name}</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.incomer)}</td>
+            <td className="op-n">
+              {kwhCell(table.incomer)}
+              <EstimatedMark kwh={table.incomerEstimated} />
+            </td>
             <td />
             <td className="op-n">{table.incomer === null ? '—' : fmtNumber(100, 1)}</td>
           </tr>
         </tbody>
       </table>
+      {(table.childrenEstimated ?? 0) > 0 && (
+        <p className="op-cov">
+          Estimated energy of a single meter is not marked on its own row; it is included in the
+          sum.
+        </p>
+      )}
     </div>
   );
 }

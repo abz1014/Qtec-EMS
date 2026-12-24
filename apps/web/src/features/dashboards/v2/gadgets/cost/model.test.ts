@@ -257,3 +257,30 @@ describe('cost model', () => {
 
 const t2 = (h: ReturnType<typeof testHierarchy>, sel: Parameters<typeof resolveGadgetSources>[0]) =>
   costTarget(true, resolveGadgetSources(sel, h), h, false);
+
+describe('cost by area: F-10 cases', () => {
+  const site = { offpeak: 600, peak: 400, mdi: 0, fixed: 0 } as CostComponents;
+
+  it('a low area without a live meter is not named and keeps the loss', () => {
+    const r = areaRows(
+      [
+        { name: 'A', energy: 500 },
+        { name: 'Gone', energy: 100, metered: false, incomplete: true },
+      ],
+      site,
+    );
+    expect(r.coverage).toBeNull();
+    expect(r.lossHidden).toBe(false);
+  });
+
+  it('the site flag alone hides the loss', () => {
+    const r = areaRows([{ name: 'A', energy: 500 }], site, true);
+    expect(r.lossHidden).toBe(true);
+    expect(r.rows.map((x) => x.name)).not.toContain('Unmetered / losses');
+  });
+
+  it('a site without any cost (incomer without data) says the loss is not available', () => {
+    const none = { offpeak: null, peak: null, mdi: null, fixed: null } as CostComponents;
+    expect(areaRows([{ name: 'A', energy: 500 }], none).lossHidden).toBe(true);
+  });
+});

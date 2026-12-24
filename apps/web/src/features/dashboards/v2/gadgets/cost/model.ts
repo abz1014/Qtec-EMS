@@ -92,6 +92,8 @@ export function areaRows(
   coverage: MeterCoverage | null;
   lossHidden: boolean;
   incompleteNames: string[];
+  /** Areas with a live meter and no cost at all. */
+  emptyNames: string[];
 } {
   const rows = areas.flatMap((a) => (a.energy === null ? [] : [{ name: a.name, value: a.energy }]));
   const siteEnergy = energyCost(site);
@@ -116,12 +118,13 @@ export function areaRows(
   return {
     rows,
     overBy,
-    coverage: siteEnergy !== null ? coverage : null,
-    /** No unmetered row could be worked out because data is incomplete. */
-    lossHidden: siteEnergy !== null && (coverage !== null || siteIncomplete),
+    coverage,
+    /** No unmetered row could be worked out: data is incomplete, or the site itself has none. */
+    lossHidden: siteEnergy === null || coverage !== null || siteIncomplete,
     incompleteNames: coverage
       ? [...coverage.missing, ...(coverage.low ?? [])].map((m) => m.name)
       : [],
+    emptyNames: live.filter((a) => a.energy === null).map((a) => a.name),
   };
 }
 

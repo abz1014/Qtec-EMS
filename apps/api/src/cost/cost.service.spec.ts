@@ -392,6 +392,25 @@ describe('CostService: B-2 partial total', () => {
     expect(note).not.toContain('data from 1 of 2 meters (Feeder C)');
     expect(note).not.toContain('no data');
   });
+  it('F-10: over 75 days the share is worked out from all the chunks', async () => {
+    // d-c has every hour of the first 900 of 1800: exactly half
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0) };
+    const svc = make({}, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: unknown } }).energy;
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date; to: Date }) => {
+      const id = x.deviceIds[0]!;
+      const series = [];
+      for (let t = x.from.getTime(); t < x.to.getTime(); t += 3_600_000)
+        if (id === 'd-a' || t < from + 900 * 3_600_000)
+          series.push({ ...bucket('1000'), ts: new Date(t).toISOString() });
+      return { warnings: [], devices: [{ deviceId: id, series }] };
+    };
+    const r = await svc.cost(long as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: 50% of period).',
+    );
+  });
   it('F-10: an unsupported unit is named as a setup problem', async () => {
     const warns = 'tag "e_act_del" of device "d-c" has unsupported unit "kJ"';
     const r = await make({ 'd-c': { warns } }, ['d-a']).cost(q as never);

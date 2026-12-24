@@ -382,6 +382,66 @@ describe('cost gadgets', () => {
     expect(rows.at(-1)).toEqual(['Unmetered / losses: not available, incomplete data', null]);
   });
 
+  const byArea = async (answer: (node: string | null, r: CostResponse) => void) => {
+    hier.value = { data: testHierarchy() };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const r = costResponse(u, true);
+        if (!u.searchParams.get('nodeIds')) r.totals = parts(70);
+        answer(u.searchParams.get('nodeIds'), r);
+        return new Response(JSON.stringify(r), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    const reported: Array<{ rows: unknown[][] } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_30d', options: { view: 'by_area' } }), (_k, c) =>
+      reported.push(c as never),
+    );
+    const note = await screen.findByTestId('cost-warnings');
+    fireEvent.click(note);
+    await screen.findByTestId('chart-hbar');
+    return {
+      text: note.textContent,
+      categories: (chart.calls.at(-1)!.data as { categories: string[] }).categories,
+      rows: reported.filter(Boolean).at(-1)!.rows,
+    };
+  };
+
+  it('by_area: only the site cost incomplete (the incomer) hides the loss and names it', async () => {
+    const r = await byArea((node, c) => {
+      if (node) return;
+      c.incomplete = true;
+      c.warnings = ['The total is partial: data from 0 of 1 meter (Main: comm lost).'];
+    });
+    expect(r.categories).not.toContain('Unmetered / losses');
+    expect(r.text).toContain(
+      'Unmetered / losses: not available, incomplete data (data from 0 of 1 meter (Main: comm lost)).',
+    );
+    expect(r.rows.at(-1)).toEqual(['Unmetered / losses: not available, incomplete data', null]);
+  });
+
+  it('by_area: an area at 97% keeps the loss and is marked, on the card and in the CSV (answer 200)', async () => {
+    const r = await byArea((node, c) => {
+      if (node === 'a') c.warnings = ['The total is partial: incomplete data (X: 97% of period).'];
+    });
+    expect(r.categories).toContain('Unmetered / losses');
+    expect(r.text).toContain('Partial data in: Alpha.');
+    expect(r.rows.map((x) => x[0])).toContain('Alpha (partial data)');
+  });
+
+  it('by_area: an area with no data at all has an empty CSV row and is named', async () => {
+    const r = await byArea((node, c) => {
+      if (node === 'a')
+        c.totals = { offpeak: null, peak: null, mdi: null, fixed: null, total: null };
+    });
+    expect(r.rows).toContainEqual(['Alpha (incomplete data)', null]);
+    expect(r.text).toContain('(Alpha)');
+  });
+
   it('a lone "Energy data is incomplete" warning gets its full stop', () => {
     expect(costNote(['Energy data is incomplete for part of the period']).full).toBe(
       'Energy data is incomplete for part of the period.',

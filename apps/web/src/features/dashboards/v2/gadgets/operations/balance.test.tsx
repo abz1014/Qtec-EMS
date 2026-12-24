@@ -380,3 +380,56 @@ describe('F-10: the balance CSV of an incomplete period', () => {
     expect(csv!.rows[0]!.slice(1)).toEqual([100, 60, null, null]);
   });
 });
+
+describe('Balance by Area: estimated energy', () => {
+  it('marks it on the sum and the incomer rows and says single meters are in the sum', async () => {
+    const meter = (id: string) => ({ nodeId: id, name: id, kind: 'meter', deviceIds: [id] });
+    stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: meter('m1'),
+        children: [meter('m2')],
+        series: [],
+        summary: {
+          incomerKwh: 1000,
+          childrenKwh: 900,
+          residualKwh: 100,
+          residualPct: 10,
+          incomerEstimatedKwh: 70,
+          childrenEstimatedKwh: 30,
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'balance_by_area',
+      title: 'B',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <BalanceByAreaBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('(30 kWh estimated)')).toBeInTheDocument();
+    expect(screen.getByText('(70 kWh estimated)')).toBeInTheDocument();
+    expect(screen.getByText(/single meter is not marked on its own row/)).toBeInTheDocument();
+  });
+});

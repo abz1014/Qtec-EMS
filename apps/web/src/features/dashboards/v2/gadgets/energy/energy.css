@@ -57,8 +57,11 @@
   flex-direction: column;
   height: 100%;
 }
-.cost-note {
+/* two classes: the shell's own rule for buttons must not win */
+.cost-noted .cost-note {
   flex: none;
+  color: #8a5a00;
+  text-decoration: underline dotted;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -73,7 +76,7 @@
   text-align: left;
   cursor: pointer;
 }
-.cost-note-open {
+.cost-noted .cost-note-open {
   display: block;
   max-height: 60%;
   overflow-y: auto;
