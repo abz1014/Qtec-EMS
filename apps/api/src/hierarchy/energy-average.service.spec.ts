@@ -29,6 +29,13 @@ describe('Energy Usage average size limit (owner answer B4)', () => {
     await expect(make().average(query(301))).rejects.toBeInstanceOf(EnergyAverageTooBigException);
   });
 
+  it('exactly 109,800 meter-days pass; one more day is refused', async () => {
+    const leapYear = { ...query(300), to: new Date('2026-01-02T00:00:00Z') }; // 300 x 366
+    await expect(make().average(leapYear)).resolves.toBeDefined();
+    const longer = { ...leapYear, to: new Date('2026-01-03T00:00:00Z') }; // 300 x 367
+    await expect(make().average(longer)).rejects.toBeInstanceOf(EnergyAverageTooBigException);
+  });
+
   it('the setting moves the limit both ways', async () => {
     await expect(make({ maxReportMeterDays: 200_000 }).average(query(301))).resolves.toBeDefined();
     await expect(make({ maxReportMeterDays: 364 }).average(query(1))).rejects.toBeInstanceOf(

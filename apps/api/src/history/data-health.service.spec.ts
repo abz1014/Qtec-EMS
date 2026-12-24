@@ -369,6 +369,18 @@ describe('data health starts at the first reading', () => {
     });
   });
 
+  it('the newer of the stored time and the time seen in the window is the last good reading', async () => {
+    const since = async (stored: Date, inWindow: Date) => {
+      const svc = make({ a: at(-5000) }, { a: 1 }, { first: at(-5000), age: 4 }, { a: stored });
+      (svc.mocks as unknown as Record<string, unknown>).dataHealth = jest
+        .fn()
+        .mockResolvedValue([{ device_id: 'a', good_slots: 1, last_good: inWindow }]);
+      return (await svc.summary({ from, to })).devices[0]!.noData?.since;
+    };
+    expect(await since(at(30), at(10))).toBe(at(30).toISOString());
+    expect(await since(at(10), at(30))).toBe(at(30).toISOString());
+  });
+
   const make = (
     firsts: Record<string, Date>,
     good: Record<string, number>,

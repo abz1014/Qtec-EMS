@@ -10,6 +10,7 @@ export * from "./events";
 export * from "./hierarchy";
 export * from "./library";
 export * from "./live";
+export * from "./metersOnline";
 export * from "./overview";
 export * from "./periods";
 export * from "./powerFactor";

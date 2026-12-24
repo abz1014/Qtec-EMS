@@ -360,7 +360,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     // status table: names and the "Meters online n/N" count
     await page.goto(`/dashboards/plant-energy/status?${Q}`);
     const content = page.locator('#content');
-    await expect(content).toContainText(new RegExp(`Meters online \\d+/${live.length + 1}(?!\\d)`)); // live meters plus the incomer
+    await expect(content).toContainText(`Meters online ${live.length}/${live.length + 1}`); // one meter is offline; the incomer counts
     for (const r of retired)
       await expect(content.getByRole('cell', { name: r.name })).toHaveCount(0);
 

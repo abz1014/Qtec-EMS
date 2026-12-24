@@ -438,7 +438,7 @@ describe('Meter Status', () => {
     expect(within(table).queryByText('B one')).toBeNull();
     await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
     const sum = screen.getByRole('status');
-    expect(sum).toHaveTextContent(/Meters online \d\/3/);
+    expect(sum).toHaveTextContent('Meters online 2/3');
     expect(sum).toHaveTextContent('1 in alarm');
     expect(sum).toHaveTextContent('1 offline');
     const row = within(table).getByText('A two').closest('tr')!;

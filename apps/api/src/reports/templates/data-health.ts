@@ -1,3 +1,4 @@
+import { onlineFraction } from '@qtech-ems/contracts';
 import type { HierarchyNode, ReportModel, ReportParams } from '@qtech-ems/contracts';
 import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
@@ -129,7 +130,7 @@ async function build(
         unit: '',
         note: `${scope.retiredIds.length} retired excluded`,
       },
-      { label: 'Online now', value: String(onlineN), unit: `of ${n}` },
+      { label: 'Meters online', value: onlineFraction(onlineN, n), unit: '' },
       { label: 'Offline now', value: String(offlineN), unit: '' },
       {
         label: 'Average availability',
