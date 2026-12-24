@@ -362,7 +362,9 @@ describe('EnergyPage', () => {
     await waitFor(() => {
       const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
-      expect(last.searchParams.get('grain')).toBe('day');
+      // day bars on the production day (C3): hours are read and added up from 06:00
+      expect(last.searchParams.get('grain')).toBe('hour');
+      expect(last.searchParams.get('from')).toContain('T06:00:00+05:00');
     });
     // ?meters=b keeps only that meter selected (the page reads every meter in one request)
     await waitFor(() =>

@@ -295,9 +295,7 @@ export class CostService {
     to: number,
   ): Promise<{ cut?: PeriodCut }> {
     const cut: PeriodCut = await this.calendar.calendarOf(siteId);
-    return startsProductionDay(cut, from) && !periodNeedsSubHourData(cut, from, to)
-      ? { cut }
-      : {};
+    return startsProductionDay(cut, from) && !periodNeedsSubHourData(cut, from, to) ? { cut } : {};
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */

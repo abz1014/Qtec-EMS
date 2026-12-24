@@ -98,7 +98,9 @@ async function fetchProductionMonths(
 ): Promise<NodeEnergy> {
   const end = Date.parse(to);
   const now = Date.now();
-  const starts = productionBucketStarts(Date.parse(from), end, 'month', cut).filter((s) => s <= now);
+  const starts = productionBucketStarts(Date.parse(from), end, 'month', cut).filter(
+    (s) => s <= now,
+  );
   const [whole, ...months] = await Promise.all([
     read(from, to),
     ...starts.map((s) => {
@@ -173,9 +175,7 @@ export function useNodeEnergy(
           cut!,
         );
       return api.nodeEnergy(
-        days
-          ? { ...rest, grain: 'hour' }
-          : { ...rest, from: hourReadFrom(rest.from, rest.grain) },
+        days ? { ...rest, grain: 'hour' } : { ...rest, from: hourReadFrom(rest.from, rest.grain) },
         signal,
       );
     },

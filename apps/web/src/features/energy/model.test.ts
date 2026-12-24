@@ -242,9 +242,16 @@ describe('presets on the production day (F-1b)', () => {
     expect(toSiteIso(early.to)).toBe('2026-12-01T06:00:00+05:00');
   });
 
-  it('the rolling 7 and 30 days keep their midnight cuts', () => {
-    expect(presetRange('7d', NOW, cut)).toEqual(presetRange('7d', NOW));
-    expect(presetRange('30d', NOW, cut)).toEqual(presetRange('30d', NOW));
+  it('the rolling 7 and 30 days are production days ending with the running one (C3)', () => {
+    for (const [key, n] of [
+      ['7d', 7],
+      ['30d', 30],
+    ] as const) {
+      const r = presetRange(key, NOW, cut);
+      expect(toSiteIso(r.from)).toContain('T06:00:00+05:00');
+      expect(r.to).toBe(presetRange('today', NOW, cut).from + 86_400_000);
+      expect(r.to - r.from).toBe(n * 86_400_000);
+    }
   });
 
   it('day buckets of a production-day range start at the day start', () => {

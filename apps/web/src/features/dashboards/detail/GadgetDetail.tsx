@@ -87,7 +87,7 @@ function Frame({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const cut = usePeriodCut();
+  const cut = useDetailCut(gadget.type, controls.key);
   const spec = detailSpecFor(gadget);
   const problem = controls.key === 'custom' ? customProblem(controls.custom) : null;
   const end = Math.min(period.now, period.current.to);
@@ -216,7 +216,7 @@ function Resolved({
   const def = getGadgetDefinition(gadget.type);
   const spec = detailSpecFor(gadget);
   const valid = controls.key !== 'custom' || customProblem(controls.custom) === null;
-  const cut = usePeriodCut();
+  const cut = useDetailCut(gadget.type, controls.key);
   const custom = useMemo(
     () => (valid ? controls.custom : defaultCustom(now, cut)),
     [valid, controls.custom, now, cut],
@@ -345,6 +345,21 @@ function Resolved({
   );
 }
 
+/** Ranges whose day or month bars the balance service still cuts at midnight. */
+const BALANCE_MIDNIGHT: readonly string[] = [
+  'last_7d',
+  'last_30d',
+  'this_year',
+  'last_12m_over_prev',
+  'custom',
+];
+
+/** The production-day cut of the detail view; the balance gadget keeps midnight where its bars would be part days. */
+function useDetailCut(type: string, key: string) {
+  const cut = usePeriodCut();
+  return type === 'energy_balance' && BALANCE_MIDNIGHT.includes(key) ? undefined : cut;
+}
+
 function useControls(gadget: GadgetDoc, now: number): Controls {
   const cut = usePeriodCut();
   const start = fromPreset(gadget.period, gadget.compare);
@@ -369,7 +384,7 @@ function WithHierarchy(props: {
   controls: Controls;
 }) {
   const h = useHierarchy();
-  const cut = usePeriodCut();
+  const cut = useDetailCut(props.gadget.type, props.controls.key);
   const resolved = useMemo(
     () =>
       resolveGadgetSources(props.gadget.sources, h.data, {

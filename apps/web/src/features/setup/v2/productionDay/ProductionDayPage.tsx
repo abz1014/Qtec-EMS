@@ -207,8 +207,8 @@ function WeekStart({ cal }: { cal: ProductionCalendarResponse }) {
         Week start
       </h2>
       <p className="k2-note">
-        &quot;This week&quot; and &quot;last week&quot; start on this day at the day start. The change
-        applies at once, to past weeks on screen too.
+        &quot;This week&quot; and &quot;last week&quot; start on this day at the day start. The
+        change applies at once, to past weeks on screen too.
       </p>
       <form
         onSubmit={(e) => {

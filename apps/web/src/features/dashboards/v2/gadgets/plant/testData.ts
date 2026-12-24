@@ -91,7 +91,7 @@ export function nodeEnergy(
           : [
               {
                 ts: new Date(t).toISOString(),
-                energy: null,
+                energy: String(per[id]![i]!),
                 energyKwh: per[id]![i]!,
                 nOk: 1,
                 nGap: 0,

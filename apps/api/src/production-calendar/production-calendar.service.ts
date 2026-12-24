@@ -193,11 +193,17 @@ export class ProductionCalendarService {
    * The day the week starts on (owner answer C1), a plain site setting: it is not dated, so it applies to every
    * week shown from now on. Stored like the other site settings; audited with the old and new value.
    */
-  async setWeekStart(siteId: string, body: unknown, req: AuthedRequest): Promise<{ weekStartDay: number }> {
+  async setWeekStart(
+    siteId: string,
+    body: unknown,
+    req: AuthedRequest,
+  ): Promise<{ weekStartDay: number }> {
     await this.zoneOf(siteId);
     const p = WeekStartUpdateSchema.safeParse(body);
     if (!p.success) {
-      throw new BadRequestException('weekStartDay must be a whole number from 1 (Monday) to 7 (Sunday)');
+      throw new BadRequestException(
+        'weekStartDay must be a whole number from 1 (Monday) to 7 (Sunday)',
+      );
     }
     const before = await this.weekStartDay(siteId);
     await this.settings.put(siteId, SETTING_WEEK_START_DAY, { v: p.data.weekStartDay });

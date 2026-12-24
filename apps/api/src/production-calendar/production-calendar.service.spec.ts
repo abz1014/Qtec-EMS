@@ -30,7 +30,9 @@ function make(opts: { tz?: string; supported?: boolean; rows?: unknown[] } = {})
   const audit = { record: jest.fn() };
   const stored = new Map<string, unknown>();
   const settings = {
-    get: jest.fn(async (_s: string, k: string) => (stored.has(k) ? { value: stored.get(k) } : null)),
+    get: jest.fn(async (_s: string, k: string) =>
+      stored.has(k) ? { value: stored.get(k) } : null,
+    ),
     put: jest.fn(async (_s: string, k: string, v: unknown) => void stored.set(k, v)),
   };
   const svc = new ProductionCalendarService(

@@ -28,7 +28,7 @@ export function trendsHref(
     case 'last_30d':
       q.set('preset', '30d');
       break;
-    default:
+    default: {
       q.set('preset', 'custom');
       // a window cut on the production day is named by the date each production day starts
       const date = (ms: number) =>
@@ -37,6 +37,7 @@ export function trendsHref(
           : toDateInput(ms);
       q.set('from', date(period.current.from));
       q.set('to', date(period.current.to - 1));
+    }
   }
   return `/trends/energy?${q.toString()}`;
 }

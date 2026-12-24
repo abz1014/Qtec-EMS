@@ -87,7 +87,8 @@ function stub(configured: boolean, partialDay = -1) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const u = new URL(String(input), 'http://localhost');
-      calls.push(u);
+      // the cards also read the site calendar (C5); these tests count the cost requests
+      if (u.pathname.endsWith('/cost')) calls.push(u);
       return new Response(JSON.stringify(costResponse(u, configured, partialDay)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },

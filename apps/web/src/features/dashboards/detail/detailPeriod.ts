@@ -258,11 +258,7 @@ export function resolveDetailPeriod(
   const buckets = production
     ? productionBucketStarts(cur.from, cur.to, grain, cut!)
     : // a rolling window starts inside an hour; its hour buckets are the whole hours after that
-      bucketStarts(
-        grain === 'hour' ? Math.ceil(cur.from / HOUR) * HOUR : cur.from,
-        cur.to,
-        grain,
-      );
+      bucketStarts(grain === 'hour' ? Math.ceil(cur.from / HOUR) * HOUR : cur.from, cur.to, grain);
   const inProgressIndex =
     now >= cur.from && now < cur.to ? buckets.reduce((a, b, i) => (b <= now ? i : a), 0) : -1;
   return {

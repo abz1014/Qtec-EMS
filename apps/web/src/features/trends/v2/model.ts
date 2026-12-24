@@ -280,8 +280,7 @@ export function parseLegacyQuery(
     if (a !== null && b !== null) {
       if (cut) win(start(q.get('from')!, 0), start(q.get('to')!, 1), 'date range');
       else win(a, b + DAY, 'date range');
-    }
-    else out.notes.push('The dates in the link are not usable, so the default period is shown.');
+    } else out.notes.push('The dates in the link are not usable, so the default period is shown.');
   }
   return out;
 }

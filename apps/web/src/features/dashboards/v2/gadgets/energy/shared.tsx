@@ -37,11 +37,7 @@ export function useResolvedPeriod(
   const cut = usePeriodCut(productionDay !== false);
   return useMemo(() => {
     const used =
-      productionDay === 'cost'
-        ? costPeriodCut(preset, now, cut)
-        : productionDay
-          ? cut
-          : undefined;
+      productionDay === 'cost' ? costPeriodCut(preset, now, cut) : productionDay ? cut : undefined;
     return resolvePeriod(preset, now, 'none', used);
   }, [preset, now, cut, productionDay]);
 }

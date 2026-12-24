@@ -133,11 +133,11 @@ describe('detail frame', () => {
         calls.some(
           (u) =>
             u.pathname.endsWith('/trend') &&
-            u.searchParams.get('from') === '2026-11-26T00:00:00+05:00',
+            u.searchParams.get('from') === '2026-11-26T06:00:00+05:00',
         ),
       ).toBe(true),
     );
-    expect(dialog()).toHaveTextContent('Last 7 d · 2026-11-26 00:00');
+    expect(dialog()).toHaveTextContent('Last 7 d · 2026-11-26 06:00');
   });
 
   it('a custom range asks for dates and explains an invalid one', async () => {
